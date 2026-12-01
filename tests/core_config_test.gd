@@ -1,0 +1,32 @@
+## Headless unit checks for product config, EOS credential validation and name sanitizing.
+## Run: godot --headless --path . -s res://tests/core_config_test.gd
+extends SceneTree
+
+var _failures := 0
+
+
+func _init() -> void:
+	_check("game name", Product.game_name() == "MFT")
+	_check("version set", Product.version() != "" and Product.version() != "0.0.0")
+	_check("numeric version 4 parts", Product.numeric_version().split(".").size() == 4)
+	_check("protocol >= 1", Product.protocol_version() >= 1)
+	_check("max players 1..8", Product.max_players() >= 1 and Product.max_players() <= 8)
+	var missing := EOSConfig.load_from("res://config/does_not_exist.cfg")
+	_check("missing credentials rejected", not missing.ok and missing.error.contains("not found"))
+	var example := EOSConfig.load_from("res://config/eos_credentials.example.cfg")
+	_check("placeholder credentials rejected", not example.ok and example.error.contains("Product ID is missing"))
+	_check("placeholder value not echoed", not example.error.contains("YOUR_"))
+	_check("name trims/collapses", TextRules.sanitize_player_name("  Ann   Lee  ") == "Ann Lee")
+	_check("name strips markup", TextRules.sanitize_player_name("[b]Bob[/b]<i>") == "bBobbi")
+	_check("name keeps unicode letters", TextRules.sanitize_player_name("Zoë-Ł_1") == "Zoë-Ł_1")
+	_check("name max length", TextRules.sanitize_player_name("abcdefghijklmnopqrstuvwxyz").length() == 16)
+	_check("chat strips control chars", TextRules.sanitize_chat("hi" + char(7) + char(0x200B) + "there\n  you", 200) == "hithere you")
+	_check("chat max length", TextRules.sanitize_chat("x".repeat(300), 200).length() == 200)
+	print("core_config_test: ", "PASS" if _failures == 0 else "FAIL (%d)" % _failures)
+	quit(0 if _failures == 0 else 1)
+
+
+func _check(label: String, ok: bool) -> void:
+	if not ok:
+		_failures += 1
+	print("%s: %s" % [label, "OK" if ok else "FAILED"])

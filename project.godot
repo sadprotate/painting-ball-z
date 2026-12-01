@@ -11,8 +11,15 @@ config_version=5
 [application]
 
 config/name="MFT"
+config/version="0.0.1"
 config/features=PackedStringArray("4.7", "Forward Plus")
 config/icon="res://icon.svg"
+
+[autoload]
+
+EOSGRuntime="*res://addons/epic-online-services-godot/runtime.gd"
+Profile="*res://core/instance_profile.gd"
+Settings="*res://core/settings.gd"
 
 [display]
 
@@ -23,9 +30,33 @@ window/stretch/aspect="expand"
 
 project/assembly_name="MFT"
 
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/mft_export/plugin.cfg")
+
+[online]
+
+provider="eos"
+eos_credentials_path="res://config/eos_credentials.cfg"
+operation_timeout_sec=15.0
+p2p_connect_timeout_sec=20.0
+handshake_timeout_sec=10.0
+loading_timeout_sec=45.0
+host_silence_timeout_sec=12.0
+lobby_code_length=6
+chat_max_length=200
+chat_burst_count=5
+chat_burst_window_sec=5.0
+
 [physics]
 
 3d/physics_engine="Jolt Physics"
+
+[product]
+
+studio_name="MFT"
+network_protocol_version=1
+max_players=8
 
 [rendering]
 

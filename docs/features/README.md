@@ -4,4 +4,5 @@ Read only the categories relevant to the current task (CLAUDE.md §3).
 
 | File | Purpose |
 | --- | --- |
+| [architecture.md](architecture.md) | Module layout, autoloads, product configuration (name/version), instance profiles, local settings |
 | [networking.md](networking.md) | EOS integration (EOSG), credentials, initialization, authentication/identity, provider abstraction, P2P transport |

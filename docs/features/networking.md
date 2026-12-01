@@ -43,3 +43,20 @@ Known limits: `EOSGMultiplayerPeer` keeps one static local user ID per process (
 - **GD-EOS (Daylily-Zeleen)** v0.5.2: last release targets Godot 4.2, README states "lack of testing", SDK not redistributed (must be built with the portal SDK), RTC audio access not documented.
 - **Godot EOS (Flying-Rat)** 1.1.0: no documented lobby, P2P, MultiplayerPeer or RTC API; "In Development".
 - **Official EOS C# SDK via Godot .NET**: complete API, but needs the portal SDK download and C# glue for every interface, and moves MFT away from the preferred typed GDScript. Kept as fallback if EOSG fails a required capability.
+
+## EOSG local patch
+`addons/epic-online-services-godot/eos.gd` line 3458 (`RTCAudio.SendAudioOptions.local_user_id`): `HAuth.product_user_id` → `EOSGRuntime.local_product_user_id`. Upstream referenced the sample `HAuth` autoload, which MFT does not register, so the whole `EOS` class failed to compile. Re-apply after upgrading EOSG. Only the `EOSGRuntime` autoload from the addon is registered; the EOSG editor plugin stays disabled.
+
+## EOS credentials (Task 06)
+
+| File | In Git | Purpose |
+| --- | --- | --- |
+| `config/eos_credentials.example.cfg` | Yes | Placeholders and instructions |
+| `config/eos_credentials.cfg` | **No** (`.gitignore`) | Real values: `[eos] product_id, sandbox_id, deployment_id, client_id, client_secret` |
+| `tools/import_eos_credentials.py` | Yes | Converts a `KEY=VALUE` text file (`EOS_PRODUCT_ID=` …) into the real cfg; never prints values |
+
+Path comes from project setting `online/eos_credentials_path`. `net/eos/eos_config.gd` (`EOSConfig.load_from`) validates presence, placeholders (`YOUR_` prefix) and a loose format, and returns errors that name the field but never the value. Exports pack the real cfg into the .pck (export include filter, Task 25), so players never supply credentials. Only a game-client credential (client policy without trusted-server privileges) may be used; anything shipped can be extracted.
+
+**Replacing credentials / using another EOS product:** copy the example to `config/eos_credentials.cfg` (or run `python tools/import_eos_credentials.py <file>`), fill in the five values from the Developer Portal (Product Settings > SDK Download & Credentials). No networking source changes.
+
+Owner status (Batch 01): `Desktop\Creds.txt` has the five keys but empty values, so the importer reports them missing; real EOS tests wait for the values.

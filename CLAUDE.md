@@ -167,3 +167,14 @@ Exclude Godot generated caches, temporary builds, local secrets and credentials 
 ## 8. End-of-batch report
 
 Keep the report concise: completed tasks, focused tests and results, final regression checks, branch, commit and push status, unresolved issues, external setup requirements, and decisions made without explicit user guidance. Include exact human test steps and expected outcomes for changed multiplayer features. State what was not tested. Do not start additional work outside the authorized batch.
+
+## 9. Local development environments
+
+Developer-specific setups, recorded so sessions need not rediscover them. These are not required paths for other developers and must never appear in project code or configuration (§4).
+
+**PG — Windows 10 (verified in batch 00, 2026-12-01)**
+- Godot 4.7.2 stable Mono, not on PATH; call it by full path from `C:\Users\orsin\OneDrive\Desktop\godot\Godot_v4.7.2-stable_mono_win64\`.
+- Command-line use (console output and exit codes): `Godot_v4.7.2-stable_mono_win64_console.exe`. Editor GUI: `Godot_v4.7.2-stable_mono_win64.exe`.
+- Version check, expected `4.7.2.stable.mono.official.ed1daf0bf`, exit 0:
+  - PowerShell: `& "C:\Users\orsin\OneDrive\Desktop\godot\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64_console.exe" --version`
+  - Git Bash: `"/c/Users/orsin/OneDrive/Desktop/godot/Godot_v4.7.2-stable_mono_win64/Godot_v4.7.2-stable_mono_win64_console.exe" --version`

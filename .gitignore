@@ -1,3 +1,9 @@
 # Godot 4+ specific ignores
 .godot/
 /android/
+# Local EOS credentials: never commit (see docs/features/networking.md)
+/config/eos_credentials.cfg
+# Exported builds and temporary artifacts
+/build/
+# Debug symbols
+*.pdb

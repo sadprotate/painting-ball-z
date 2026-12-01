@@ -309,7 +309,13 @@ func join_lobby(lobby: Dictionary) -> Dictionary:
 				opts.presence_enabled = false
 				opts.client_data = tag
 				EOS.Lobby.LobbyInterface.join_lobby(opts), -1.0, on_late)
-	else:
+		# Private (JoinViaPresence) lobbies are found by ID search; if EOS refuses a details-based
+		# join for them, fall back to JoinLobbyById (enabled on every MFT lobby).
+		var refused: bool = joined.get("result_code") in [EOS.Result.LobbyNoPermission, EOS.Result.LobbyNotAllowed, EOS.Result.InvalidParameters]
+		if refused and not bool(lobby.get("public", true)):
+			AppLog.info("eos", "Details join refused (%s); retrying by lobby ID." % EOS.result_str(int(joined.result_code)))
+			details = null
+	if details == null:
 		joined = await _eos_call("Joining the lobby", IEOS.lobby_interface_join_lobby_by_id_callback,
 			func(tag: int) -> void:
 				var opts := EOS.Lobby.JoinLobbyByIdOptions.new()

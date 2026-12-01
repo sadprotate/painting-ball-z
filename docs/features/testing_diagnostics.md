@@ -11,7 +11,8 @@
 - Accidental reuse protection: heartbeat lock per profile (architecture.md); a second instance on a locked profile stays offline with an explanation. The host also rejects a second connection with an identity already in the session.
 - Launcher: `powershell -ExecutionPolicy Bypass -File tools\launch_instances.ps1 -Count 2 -Godot "<Godot console exe>"` (or `-Exe build\windows\MFT.exe`), small tiled windows, profiles dev1..devN; `-Enet` for the dev-only provider; `-EngineArgs "--headless"` for windowless instances.
 - Low-resource / headless clients: `--headless` instances run the full networking stack without rendering or audio; the e2e driver below is the scripted headless client. Rendering windows: `--resolution 960x540`.
-- Separate public IP addresses are not required by MFT's design (EOS P2P identifies peers by PUID and relays when needed). Whether one PC's instances get distinct EOS identities depends on the device credential being stored in the per-profile cache folder: **unverified until EOS credentials exist**. If it is shared per Windows user, the fallback is running extra instances under another Windows account or adding the EOS Developer Authentication Tool for dev identities.
+- Separate public IP addresses are not required (EOS P2P identifies peers by PUID and relays when needed).
+- **EOS identity limit (verified):** the Device ID credential lives in Windows Credential Manager per Windows user, so every instance under one Windows account has the same PUID (dev1 and dev2 both signed in as the same user). Profiles still isolate settings and locks, and fully separate identities for the local ENet path. For two EOS identities on one PC, start the second instance under another Windows account: `runas /user:<OtherAccount> "<path>\build\windows\MFT.exe"` (the account needs a password; its settings live under that account's %APPDATA%). The host also refuses a second connection that uses an identity already in the session.
 - Local instances do not replace real multi-device or multi-person tests.
 
 ## Automated tests (all headless; wrap in `timeout`)
@@ -26,11 +27,14 @@
 | Sessions | `bash tests/e2e/run_pair.sh <godot> <dir> <roles> [--provider=enet] [--e2e-with-app] [--e2e-private]` | see sessions.md; roles `client`, `client_badproto`, `host_leave:client_hostleft`, `host_crash:client_hostleft` |
 | Single-instance | `res://tests/e2e/session_e2e.tscn -- --profile=dev3 --e2e-role=client_cancel|client_badcode` | cancel joining without late failures; code validation |
 | Screenshot | `godot --path . res://tests/probes/screenshot_probe.tscn -- --shot=<png> [--shot-host] [--shot-diag]` | visual check (not headless) |
+| EOS lobbies | `res://tests/probes/eos_lobby_probe.tscn -- --profile=dev1` | real EOS, one identity: public/private lobbies, search, code lookup, leave |
+| Everything | `bash tests/run_regression.sh <godot> <work_dir> [enet|eos]` | runs the rows above (session pairs need two identities, so use `enet` on one PC) |
 
 `<godot>` for PG: see CLAUDE.md §9. Test runs write to `user://dev_profiles/dev*`; delete that folder to reset test identities.
 
-## Batch 01 results (local ENet unless stated)
-Full session (with and without UI), protocol mismatch, invalid/unknown code, cancel joining, graceful host leave ("The host closed the session."), host process kill ("Connection to the host was lost."), chat burst limiting: PASS. EOS: init/platform creation and error paths PASS; real sign-in, lobbies and P2P BLOCKED (credentials empty).
+## Batch 01 results
+Local ENet: full session (with and without UI), private flag, protocol mismatch, invalid/unknown code, cancel joining, graceful host leave ("The host closed the session."), host process kill ("Connection to the host was lost."), chat burst limiting: PASS (`run_regression.sh` 12/12 after a harness fix). Real EOS (one identity): sign-in, persistent PUID, lobby probe, invalid code, exported build sign-in: PASS. Two-identity EOS sessions: HUMAN TEST REQUIRED.
 
-## Known issues
-- Intermittent "4 ObjectDB instances leaked at exit" warning seen once on a headless e2e client at quit; not reproduced with `--verbose`. Re-checked in the final regression pass.
+## Resolved issues
+- "ObjectDB instances leaked at exit": the menu music stream was still playing at shutdown. `Audio.stop_all()` now runs in `App.quit_app()` and `Audio._exit_tree()`, and music is skipped under `--headless` (the dummy driver never releases a playing stream). Windowed and headless exits of the exported build are clean.
+- The harness killed a host and immediately reused its profile; the lock correctly refused it. `run_pair.sh` now waits 7 s after a killed instance.

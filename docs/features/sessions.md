@@ -32,7 +32,7 @@ The host pings each client every second (unreliable), stores RTT per user_id in 
 
 ## Tests
 `tests/e2e/session_e2e.tscn`, driven by `tests/e2e/run_pair.sh <godot_console> <dir> <role> [args]` (host = profile dev1, client = dev2):
-- `client`: join by code, roster, chat both ways, client start refused, ready, start, loading, active, unreliable look, ping, client leave, host leave. Local ENet (`--provider=enet`): PASS (Batch 01 T10). EOS: blocked by missing credentials.
+- `client`: join by code, roster, chat both ways, client start refused, ready, start, loading, active, unreliable look, ping, client leave, host leave. Local ENet (`--provider=enet`): PASS (Batch 01 T10, T27). EOS: needs two identities (one Windows user = one EOS identity) → HUMAN TEST REQUIRED.
 - `client_badproto`: client protocol 999 → host rejects in the handshake, client FAILED "Incompatible version…": PASS (ENet).
 - `client_badcode` (single instance): "AB" → format error; unknown code → FAILED after a finite timeout: PASS (ENet; with EOS the message is "no longer exists or the code is wrong").
 - Recovery (Task 21, ENet): `client_cancel` (cancel while joining → MAIN_MENU, no late failure after the connect timeout), `host_leave:client_hostleft` (client FAILED "The host closed the session." → main menu, lobby left), `host_crash:client_hostleft` (host process killed → "Connection to the host was lost."), chat burst notice in `client`: all PASS.

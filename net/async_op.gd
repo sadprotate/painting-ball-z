@@ -51,7 +51,8 @@ static func success(extra: Dictionary = {}) -> Dictionary:
 	return r
 
 
+## extra never overrides ok/error, so a raw provider result can be attached to a friendly message.
 static func failure(message: String, extra: Dictionary = {}) -> Dictionary:
 	var r := {ok = false, error = message}
-	r.merge(extra, true)
+	r.merge(extra, false)
 	return r

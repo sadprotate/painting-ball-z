@@ -21,4 +21,8 @@ if [ "$ROLE" = "client_badproto" ]; then
 	kill "$HOST" 2>/dev/null
 fi
 wait "$HOST"; H=$?
+if [ "$ROLE" = "client_badproto" ] || [ "$HOST_ROLE" = "host_crash" ]; then
+	# A killed instance leaves its profile lock behind; wait until it counts as stale (6 s).
+	sleep 7
+fi
 echo "host exit=$H client exit=$C"

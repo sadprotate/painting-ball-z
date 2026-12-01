@@ -1,0 +1,128 @@
+## Two-instance session test driver (host + client), headless.
+## Host:   godot --headless --path . res://tests/e2e/session_e2e.tscn -- --profile=dev1 --e2e-role=host --e2e-dir=<dir> [--provider=enet] [--e2e-private]
+## Client: godot --headless --path . res://tests/e2e/session_e2e.tscn -- --profile=dev2 --e2e-role=client --e2e-dir=<dir> [--provider=enet]
+## Extra client roles: client_badcode (invalid code), client_badproto (protocol mismatch).
+## Exit 0 = every step passed; 1 = a step failed (the failing step is printed).
+extends Node
+
+var _args := {}
+var _chat: Array[String] = []
+var _looks := 0
+
+
+func _ready() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--e2e-"):
+			_args[arg.get_slice("=", 0)] = arg.get_slice("=", 1) if arg.contains("=") else "true"
+	Session.chat_received.connect(func(e: Dictionary) -> void: _chat.append(str(e.text)))
+	Session.look_received.connect(func(_u: String, _y: float, _p: float) -> void: _looks += 1)
+	Session.state_changed.connect(func(s: Session.State) -> void:
+		if s == Session.State.LOADING:
+			Session.report_loaded.call_deferred())
+	var role := str(_args.get("--e2e-role", ""))
+	var ok := false
+	match role:
+		"host": ok = await _host()
+		"client": ok = await _client()
+		"client_badcode": ok = await _client_badcode()
+		"client_badproto": ok = await _client_badproto()
+	_log("RESULT %s %s" % [role, "PASS" if ok else "FAIL"])
+	get_tree().quit(0 if ok else 1)
+
+
+func _host() -> bool:
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	Session.host_lobby({name = "E2E lobby", public = not _args.has("--e2e-private"), capacity = 4, late_join = false})
+	if not await _step("lobby created", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+	var file := FileAccess.open(_dir().path_join("code.txt"), FileAccess.WRITE)
+	file.store_string(Session.lobby_code())
+	file.close()
+	_log("code %s" % Session.lobby_code())
+	if not await _step("client in roster", func() -> bool: return Session.roster.size() == 2, 90): return false
+	if not await _step("chat from client", func() -> bool: return "hello from client" in _chat, 20): return false
+	Session.send_chat("hello from host")
+	Session.set_ready(true)
+	if not await _step("all ready", func() -> bool: return Session.all_ready(), 20): return false
+	if Session.start_match() != "":
+		_log("start_match refused")
+		return false
+	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 30): return false
+	if not await _step("unreliable look from client", func() -> bool: return _looks > 0, 15): return false
+	if not await _step("ping measured", func() -> bool: return not Session.pings.is_empty(), 10): return false
+	_log("pings %s" % str(Session.pings))
+	if not await _step("client left", func() -> bool: return Session.roster.size() == 1, 30): return false
+	await Session.leave()
+	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
+
+
+func _client() -> bool:
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	var code := await _read_code()
+	if code == "": return false
+	var error := Session.join_by_code(code)
+	if error != "":
+		_log("join_by_code refused: %s" % error)
+		return false
+	if not await _step("joined lobby", func() -> bool: return Session.state == Session.State.LOBBY, 60): return false
+	if not await _step("roster received", func() -> bool: return Session.roster.size() == 2, 10): return false
+	Session.send_chat("hello from client")
+	if not await _step("chat from host", func() -> bool: return "hello from host" in _chat, 20): return false
+	if Session.start_match() == "":
+		_log("client was allowed to start the match")
+		return false
+	Session.set_ready(true)
+	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 40): return false
+	for i in 20:
+		Session.send_look(0.1 * i, 0.0)
+		await get_tree().create_timer(0.1).timeout
+	await Session.leave()
+	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
+
+
+func _client_badcode() -> bool:
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	var format_error := Session.join_by_code("AB")
+	_log("short code -> %s" % format_error)
+	if format_error == "": return false
+	Session.join_by_code("ZZZZZZ")
+	if not await _step("unknown code fails", func() -> bool: return Session.state == Session.State.FAILED, 60): return false
+	_log("unknown code -> %s" % Session.last_error)
+	Session.acknowledge_failure()
+	return Session.state == Session.State.MAIN_MENU
+
+
+func _client_badproto() -> bool:
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	ProjectSettings.set_setting("product/network_protocol_version", 999)
+	var code := await _read_code()
+	if code == "": return false
+	Session.join_by_code(code)
+	if not await _step("incompatible join fails", func() -> bool: return Session.state == Session.State.FAILED, 60): return false
+	_log("protocol mismatch -> %s" % Session.last_error)
+	return Session.last_error.contains("Incompatible")
+
+
+func _read_code() -> String:
+	var path := _dir().path_join("code.txt")
+	if not await _step("code file", func() -> bool: return FileAccess.file_exists(path), 90):
+		return ""
+	return FileAccess.get_file_as_string(path).strip_edges()
+
+
+func _dir() -> String:
+	return str(_args.get("--e2e-dir", OS.get_user_data_dir()))
+
+
+func _step(label: String, condition: Callable, timeout_sec: float) -> bool:
+	var deadline := Time.get_ticks_msec() + int(timeout_sec * 1000.0)
+	while not condition.call():
+		if Time.get_ticks_msec() > deadline:
+			_log("STEP FAIL %s (state %s, error '%s')" % [label, Session.State.keys()[Session.state], Session.last_error])
+			return false
+		await get_tree().create_timer(0.1).timeout
+	_log("step ok: %s" % label)
+	return true
+
+
+func _log(text: String) -> void:
+	print("E2E[%s] %s" % [_args.get("--e2e-role", "?"), text])

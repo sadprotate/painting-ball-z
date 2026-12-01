@@ -9,10 +9,10 @@ Branch: `MFT-01-PG` (from `main` @ `2388af8`). Developer: PG.
 - [x] 04 — Modular project architecture
 - [x] 05 — Centralized product configuration
 - [x] 06 — Centralized EOS credentials
-- [ ] 07 — EOS initialization
-- [ ] 08 — Authentication and persistent identity
+- [x] 07 — EOS initialization
+- [x] 08 — Authentication and persistent identity
 - [ ] 09 — Player display name
-- [ ] 10 — Network transport and authority
+- [x] 10 — Network transport and authority
 - [ ] 11 — Centralized neutral UI theme
 - [ ] 12 — Foundational audio system
 - [ ] 13 — Main menu
@@ -40,6 +40,8 @@ Branch: `MFT-01-PG` (from `main` @ `2388af8`). Developer: PG.
 - 04: Module layout and autoload order in `docs/features/architecture.md`. `Profile` (instance profiles + heartbeat lock), `Settings`, `TextRules`, `AppLog`. Tests: profile probes PASS (auto → dev1/dev2/dev3; second default instance blocked; invalid name falls back).
 - 05: Product config in project.godot (`application/config/*`, `product/*`, `online/*`) read via `core/product.gd`; Windows export metadata synced by `addons/mft_export`. Version `0.0.1` (from the owner's credentials file). Test `tests/core_config_test.gd`: PASS.
 - 06: `config/eos_credentials.example.cfg` (committed), `config/eos_credentials.cfg` (gitignored), `EOSConfig` validation, `tools/import_eos_credentials.py`. Import of `Desktop\Creds.txt`: values empty → not imported (owner action needed).
+- 07–08: `NetworkProvider`, `Online`, `AsyncOp`, `EOSProvider` init + persistent Device ID login (networking.md). Tests: online probe without credentials → clear config error PASS; fake credentials → SDK init/platform create OK, InvalidCredentials reported clearly, clean shutdown PASS. Real EOS sign-in and PUID persistence: BLOCKED (credentials empty).
+- 10: `Session` (host-authoritative over SceneMultiplayer + provider peer, auth handshake), EOS lobbies/P2P in `EOSProvider`, dev-only `LocalENetProvider`. Tests (local ENet, two headless instances): full session e2e PASS, protocol mismatch rejection PASS, invalid/unknown code PASS. Real EOS P2P: BLOCKED (credentials).
 
 ## Decisions
 - 03 (owner): credentials come from `Desktop\Creds.txt` (the brief's `eos_credentials.txt` does not exist); EOSG download approved; addon committed to the repo rather than installed by a script.
@@ -47,6 +49,9 @@ Branch: `MFT-01-PG` (from `main` @ `2388af8`). Developer: PG.
 - 03: `HAuth.login_anonymous_async` deletes the device ID on every login (new identity each launch), so MFT implements its own persistent Device ID login.
 - 04: Third-party addon patched (one line in `eos.gd`), documented in networking.md.
 - 05: Project Settings (project.godot) chosen as the single source over a separate config file, because the engine already uses `application/config/name|version` for window title, user data folder and export defaults.
+- 10: Added the dev-only local ENet provider (`-- --provider=enet`) because EOS credentials are missing; CLAUDE.md §4 allows it. Labelled "LOCAL ENet (dev only, not EOS)"; never counted as EOS evidence.
+- 10: Session, roster, ready, chat and match logic live together in `net/session.gd` (one protocol); the UI-facing tasks 17–20 are committed with their screens.
+- 10: Join validation uses SceneMultiplayer's authentication hook, so incompatible or unauthorized peers never become connected peers.
 
 ## Questions
 - OPEN (owner): fill the five EOS values in `Desktop\Creds.txt` (or `config/eos_credentials.cfg`). Real EOS init/auth/lobby/P2P tests are blocked until then.

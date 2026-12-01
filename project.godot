@@ -20,6 +20,8 @@ config/icon="res://icon.svg"
 EOSGRuntime="*res://addons/epic-online-services-godot/runtime.gd"
 Profile="*res://core/instance_profile.gd"
 Settings="*res://core/settings.gd"
+Online="*res://net/online.gd"
+Session="*res://net/session.gd"
 
 [display]
 

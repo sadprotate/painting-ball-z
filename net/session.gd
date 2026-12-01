@@ -1,0 +1,832 @@
+extends Node
+## Autoload "Session": player-hosted, host-authoritative session lifecycle built on the
+## provider's lobbies and Godot's high-level multiplayer API (SceneMultiplayer over the
+## provider's MultiplayerPeer). Provider-independent. See docs/features/sessions.md.
+##
+## Authority: the host is multiplayer peer 1 and owns roster, ready states, chat relay and match
+## transitions. Clients send requests (any_peer RPCs) that the host validates; host->client
+## RPCs are "authority" RPCs that clients accept only from peer 1.
+## Identity: roster entries are keyed by stable user_id (provider identity). Peer IDs are
+## transient transport handles; display names are labels only.
+
+signal state_changed(new_state: State)
+signal roster_changed
+signal chat_received(entry: Dictionary)
+signal look_received(user_id: String, yaw: float, pitch: float)
+
+enum State { MAIN_MENU, DISCOVERY, CREATING, JOINING, LOBBY, STARTING, LOADING, ACTIVE, LEAVING, FAILED }
+
+const WORLD_SCENE := "res://world/placeholder_room.tscn"
+const CHAT_HISTORY_LIMIT := 100
+const MEMBERSHIP_GRACE_SEC := 5.0
+const REJECT_DELIVERY_SEC := 0.5
+const SPAWN_COUNT := 8
+
+var state: State = State.MAIN_MENU
+var is_host := false
+## Provider lobby dictionary (code, name, capacity, public, late_join, host_id, ...).
+var lobby: Dictionary = {}
+## user_id -> {user_id, peer_id, name, ready, host, loaded, order, spawn}
+var roster: Dictionary = {}
+## user_id -> round-trip ms measured by the host (clients receive the host's table).
+var pings: Dictionary = {}
+var chat_history: Array[Dictionary] = []
+var match_id := 0
+## User-facing reason for the last failure (state FAILED).
+var last_error := ""
+
+var _generation := 0
+var _retry_action := Callable()
+var _join_op: AsyncOp
+var _join_reject_reason := ""
+var _close_reason := ""
+var _pending_joins: Dictionary = {}  # peer_id -> {user_id, name}
+var _chat_times: Dictionary = {}  # user_id -> Array[float]
+var _next_order := 0
+var _last_host_contact_msec := 0
+var _heartbeat: Timer
+var _load_deadline_msec := 0
+
+
+func _ready() -> void:
+	var mp := multiplayer as SceneMultiplayer
+	mp.server_relay = false
+	mp.auth_callback = _on_auth_data
+	mp.auth_timeout = float(Product.online("handshake_timeout_sec", 10.0))
+	multiplayer.peer_authenticating.connect(_on_peer_authenticating)
+	multiplayer.peer_authentication_failed.connect(_on_peer_authentication_failed)
+	multiplayer.peer_connected.connect(_on_peer_connected)
+	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
+	multiplayer.connected_to_server.connect(_on_connected_to_server)
+	multiplayer.connection_failed.connect(_on_connection_failed)
+	multiplayer.server_disconnected.connect(_on_server_disconnected)
+	Online.provider.lobby_lost.connect(_on_lobby_lost)
+	_heartbeat = Timer.new()
+	_heartbeat.wait_time = 1.0
+	_heartbeat.timeout.connect(_on_heartbeat)
+	add_child(_heartbeat)
+	_heartbeat.start()
+
+
+# --- Queries --------------------------------------------------------------------------------
+
+func local_user_id() -> String:
+	return Online.local_user_id()
+
+
+func is_in_session() -> bool:
+	return state in [State.LOBBY, State.STARTING, State.LOADING, State.ACTIVE]
+
+
+func local_peer_id() -> int:
+	return multiplayer.get_unique_id() if _has_peer() else 0
+
+
+func lobby_code() -> String:
+	return str(lobby.get("code", ""))
+
+
+func host_entry() -> Dictionary:
+	for entry: Dictionary in roster.values():
+		if entry.host:
+			return entry
+	return {}
+
+
+func roster_list() -> Array[Dictionary]:
+	var list: Array[Dictionary] = []
+	for entry: Dictionary in roster.values():
+		list.append(entry)
+	list.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.order < b.order)
+	return list
+
+
+func all_ready() -> bool:
+	if roster.is_empty():
+		return false
+	for entry: Dictionary in roster.values():
+		if not entry.ready:
+			return false
+	return true
+
+
+func can_start() -> bool:
+	return is_host and state == State.LOBBY and all_ready()
+
+
+func connection_status_text() -> String:
+	if not _has_peer():
+		return "No peer connection"
+	match multiplayer.multiplayer_peer.get_connection_status():
+		MultiplayerPeer.CONNECTION_CONNECTED:
+			return "Hosting (P2P)" if is_host else "Connected to host (P2P)"
+		MultiplayerPeer.CONNECTION_CONNECTING:
+			return "Connecting (P2P)"
+	return "Disconnected"
+
+
+func has_retry() -> bool:
+	return _retry_action.is_valid()
+
+
+# --- Discovery ------------------------------------------------------------------------------
+
+func open_browser() -> void:
+	if state == State.MAIN_MENU:
+		_set_state(State.DISCOVERY)
+
+
+func close_browser() -> void:
+	if state == State.DISCOVERY:
+		Online.provider.cancel_pending()
+		_set_state(State.MAIN_MENU)
+
+
+## Returns the provider result ({ok, error, lobbies}); cancelled if the browser closes.
+func search_lobbies() -> Dictionary:
+	var generation := _generation
+	var result := await Online.provider.search_lobbies()
+	if generation != _generation or state != State.DISCOVERY:
+		return AsyncOp.failure("Search cancelled.", {cancelled = true})
+	return result
+
+
+func cancel_search() -> void:
+	Online.provider.cancel_pending()
+
+
+## Compatibility of a lobby's advertised metadata with this build: "" if compatible.
+## Final enforcement happens in the connection handshake, not here.
+static func compatibility_problem(info: Dictionary) -> String:
+	if info.get("partial", false):
+		return ""
+	var protocol := int(info.get("protocol", -1))
+	if protocol != Product.protocol_version():
+		return "Incompatible version: the lobby runs %s (network protocol %d); you run %s (protocol %d)." % [
+			info.get("app_version", "?"), protocol, Product.version(), Product.protocol_version()]
+	return ""
+
+
+# --- Hosting and joining --------------------------------------------------------------------
+
+## options: name, public, capacity, late_join.
+func host_lobby(options: Dictionary) -> void:
+	if not (state in [State.MAIN_MENU, State.FAILED]):
+		return
+	_retry_action = host_lobby.bind(options.duplicate())
+	var generation := _begin(State.CREATING)
+	var opts := options.duplicate()
+	opts.host_name = Settings.get_player_name()
+	AppLog.info("session", "Creating %s lobby '%s' (capacity %d)." % [
+		"public" if opts.get("public", true) else "private", opts.get("name", ""), opts.get("capacity", 0)])
+	var created := await Online.provider.create_lobby(opts)
+	if generation != _generation:
+		if created.ok:
+			Online.provider.leave_lobby()
+		return
+	if not created.ok:
+		await leave(created.error)
+		return
+	lobby = created.lobby
+	lobby.late_join = bool(opts.get("late_join", false))
+	var peer := Online.provider.create_host_peer()
+	if peer == null:
+		await leave("The peer-to-peer host could not start.")
+		return
+	is_host = true
+	multiplayer.multiplayer_peer = peer
+	roster.clear()
+	_next_order = 0
+	_add_roster_entry(local_user_id(), 1, Settings.get_player_name(), true)
+	_set_state(State.LOBBY)
+	_system_chat("Lobby created. Code: %s" % lobby_code(), false)
+	roster_changed.emit()
+
+
+func join_lobby(info: Dictionary) -> void:
+	if not (state in [State.MAIN_MENU, State.DISCOVERY, State.FAILED]):
+		return
+	var code := str(info.get("code", ""))
+	_retry_action = join_by_code.bind(code) if code != "" else join_lobby.bind(info)
+	await _join(info, "")
+
+
+## Returns "" when joining started, otherwise a user-facing format error.
+func join_by_code(raw_code: String) -> String:
+	if not (state in [State.MAIN_MENU, State.DISCOVERY, State.FAILED]):
+		return "Already in a session."
+	var length := int(Product.online("lobby_code_length", 6))
+	var code := LobbyCode.normalize(raw_code)
+	var problem := LobbyCode.validate(code, length)
+	if problem != "":
+		return problem
+	_retry_action = join_by_code.bind(code)
+	_join({}, code)
+	return ""
+
+
+func _join(info: Dictionary, code: String) -> void:
+	var generation := _begin(State.JOINING)
+	var provider := Online.provider
+	if code != "":
+		AppLog.info("session", "Resolving lobby code %s." % code)
+		var found := await provider.find_lobby_by_code(code)
+		if generation != _generation:
+			return
+		if not found.ok:
+			await leave(found.error)
+			return
+		info = found.lobby
+	var problem := _precheck(info, true)
+	if problem != "":
+		await leave(problem)
+		return
+	var joined := await provider.join_lobby(info)
+	if generation != _generation:
+		return
+	if not joined.ok:
+		await leave(joined.error)
+		return
+	lobby = joined.lobby
+	problem = _precheck(lobby, false)
+	if problem != "":
+		await leave(problem)
+		return
+	var peer := provider.create_client_peer(str(lobby.get("host_id", "")))
+	if peer == null:
+		await leave("The peer-to-peer connection could not start.")
+		return
+	is_host = false
+	_join_reject_reason = ""
+	_join_op = AsyncOp.new("Connecting to the host", float(Product.online("p2p_connect_timeout_sec", 20.0)), get_tree())
+	multiplayer.multiplayer_peer = peer
+	var connected := await _join_op.wait()
+	if generation != _generation:
+		return
+	if not connected.ok:
+		var reason: String = _join_reject_reason if _join_reject_reason != "" else str(connected.error)
+		if connected.get("timed_out", false) and _join_reject_reason == "":
+			reason = "Could not establish a peer-to-peer connection to the host (timed out). The host may have left, or the network blocks the connection."
+		await leave(reason)
+		return
+	_last_host_contact_msec = Time.get_ticks_msec()
+	AppLog.info("session", "Joined lobby %s as peer %d." % [lobby_code(), multiplayer.get_unique_id()])
+	_set_state(State.LOBBY)
+
+
+## Early, friendly checks from advertised lobby metadata (the host enforces them again).
+func _precheck(info: Dictionary, check_capacity: bool) -> String:
+	if info.is_empty() or info.get("partial", false):
+		return ""
+	var problem := compatibility_problem(info)
+	if problem != "":
+		return problem
+	if str(info.get("status", "waiting")) != "waiting":
+		return "This lobby's match is already in progress. Joining a running match is not supported in this version."
+	if check_capacity and int(info.get("members", 0)) >= int(info.get("capacity", 1)):
+		return "The lobby is full."
+	return ""
+
+
+## Cancels creating/joining/loading, or leaves the session. Always ends in MAIN_MENU, or in
+## FAILED when a message is given. Cleans up the peer connection and lobby membership.
+func leave(message: String = "") -> void:
+	if state == State.LEAVING:
+		return
+	if state == State.MAIN_MENU or state == State.DISCOVERY:
+		Online.provider.cancel_pending()
+		if message != "":
+			_enter_failed(message)
+		elif state == State.DISCOVERY:
+			_set_state(State.MAIN_MENU)
+		return
+	_generation += 1
+	var had_clients := is_host and multiplayer.get_peers().size() > 0
+	AppLog.info("session", "Leaving (%s)%s." % [State.keys()[state], ": " + message if message != "" else ""])
+	_set_state(State.LEAVING)
+	if _join_op:
+		_join_op.cancel()
+	if had_clients:
+		_rpc_session_closed.rpc("The host closed the session.")
+		await get_tree().create_timer(0.3, true, false, true).timeout
+	_close_peer()
+	Online.provider.cancel_pending()
+	await Online.provider.leave_lobby()
+	_reset_session()
+	if message != "":
+		_enter_failed(message)
+	else:
+		_retry_action = Callable()
+		_set_state(State.MAIN_MENU)
+
+
+func retry() -> void:
+	if state == State.FAILED and _retry_action.is_valid():
+		var action := _retry_action
+		action.call()
+
+
+func acknowledge_failure() -> void:
+	if state == State.FAILED:
+		_set_state(State.MAIN_MENU)
+
+
+func _enter_failed(message: String) -> void:
+	last_error = message
+	AppLog.warn("session", "Failed: %s" % message)
+	_set_state(State.FAILED)
+
+
+func _begin(new_state: State) -> int:
+	_generation += 1
+	last_error = ""
+	_set_state(new_state)
+	return _generation
+
+
+func _set_state(new_state: State) -> void:
+	if state == new_state:
+		return
+	state = new_state
+	AppLog.info("session", "State -> %s" % State.keys()[new_state])
+	state_changed.emit(new_state)
+
+
+func _has_peer() -> bool:
+	return multiplayer.multiplayer_peer != null and not (multiplayer.multiplayer_peer is OfflineMultiplayerPeer)
+
+
+func _close_peer() -> void:
+	if _has_peer():
+		multiplayer.multiplayer_peer.close()
+	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+
+
+func _reset_session() -> void:
+	is_host = false
+	lobby = {}
+	roster.clear()
+	pings.clear()
+	chat_history.clear()
+	_pending_joins.clear()
+	_chat_times.clear()
+	_join_op = null
+	_close_reason = ""
+	roster_changed.emit()
+
+
+# --- Connection handshake (SceneMultiplayer authentication) ------------------------------------
+
+func _hello() -> Dictionary:
+	return {
+		game = Product.game_name(), app_version = Product.version(),
+		protocol = Product.protocol_version(), user_id = local_user_id(), name = Settings.get_player_name(),
+	}
+
+
+func _on_peer_authenticating(peer_id: int) -> void:
+	if not is_host and peer_id == 1:
+		(multiplayer as SceneMultiplayer).send_auth(1, var_to_bytes(_hello()))
+
+
+func _on_auth_data(peer_id: int, data: PackedByteArray) -> void:
+	var message: Variant = bytes_to_var(data)
+	if typeof(message) != TYPE_DICTIONARY:
+		return
+	if is_host:
+		_validate_join(peer_id, message)
+	elif peer_id == 1:
+		if message.get("ok", false):
+			(multiplayer as SceneMultiplayer).complete_auth(1)
+		else:
+			_join_reject_reason = str(message.get("reason", "The host refused the connection."))
+			AppLog.warn("session", "Host rejected the connection: %s" % _join_reject_reason)
+			if _join_op:
+				_join_op.complete(AsyncOp.failure(_join_reject_reason))
+
+
+func _validate_join(peer_id: int, hello: Dictionary) -> void:
+	var mp := multiplayer as SceneMultiplayer
+	var user_id := Online.provider.get_peer_user_id(multiplayer.multiplayer_peer, peer_id)
+	var reason := _join_problem(peer_id, hello, user_id)
+	if reason == "":
+		user_id = user_id if user_id != "" else str(hello.get("user_id", ""))
+		_pending_joins[peer_id] = {user_id = user_id, name = ""}
+		var deadline := Time.get_ticks_msec() + int(MEMBERSHIP_GRACE_SEC * 1000.0)
+		while not Online.provider.is_lobby_member(user_id) and Time.get_ticks_msec() < deadline:
+			await get_tree().create_timer(0.5).timeout
+		if not _pending_joins.has(peer_id):
+			return
+		if not Online.provider.is_lobby_member(user_id):
+			reason = "You are not a member of this lobby."
+	if reason != "":
+		_pending_joins.erase(peer_id)
+		AppLog.info("session", "Rejected peer %d: %s" % [peer_id, reason])
+		mp.send_auth(peer_id, var_to_bytes({ok = false, reason = reason}))
+		await get_tree().create_timer(REJECT_DELIVERY_SEC).timeout
+		if peer_id in mp.get_authenticating_peers():
+			mp.disconnect_peer(peer_id)
+		return
+	var name := TextRules.sanitize_player_name(str(hello.get("name", "")))
+	_pending_joins[peer_id].name = name if TextRules.is_valid_player_name(name) else "Player"
+	mp.send_auth(peer_id, var_to_bytes({ok = true}))
+	mp.complete_auth(peer_id)
+
+
+func _join_problem(peer_id: int, hello: Dictionary, transport_user_id: String) -> String:
+	if str(hello.get("game", "")) != Product.game_name():
+		return "This lobby belongs to a different game."
+	if int(hello.get("protocol", -1)) != Product.protocol_version():
+		return "Incompatible version: the host runs %s (network protocol %d); you run %s (protocol %d). Use the same game version." % [
+			Product.version(), Product.protocol_version(), str(hello.get("app_version", "?")), int(hello.get("protocol", -1))]
+	var claimed := str(hello.get("user_id", ""))
+	if claimed == "" or (transport_user_id != "" and transport_user_id != claimed):
+		return "Your identity could not be verified."
+	for pending: Dictionary in _pending_joins.values():
+		if pending.user_id == claimed:
+			return "This player identity is already joining."
+	if roster.has(claimed):
+		return "This player identity is already in the session (another instance using the same profile?)."
+	if state != State.LOBBY:
+		return "The match is already in progress. Joining a running match is not supported in this version."
+	if roster.size() + _pending_joins.size() >= int(lobby.get("capacity", Product.max_players())):
+		return "The lobby is full."
+	if peer_id == 1:
+		return "Invalid peer."
+	return ""
+
+
+func _on_peer_authentication_failed(peer_id: int) -> void:
+	_pending_joins.erase(peer_id)
+	if not is_host and peer_id == 1 and _join_op:
+		_join_op.complete(AsyncOp.failure(_join_reject_reason if _join_reject_reason != "" else "The connection handshake with the host failed or timed out."))
+
+
+func _on_connected_to_server() -> void:
+	if _join_op:
+		_join_op.complete(AsyncOp.success())
+
+
+func _on_connection_failed() -> void:
+	if _join_op:
+		_join_op.complete(AsyncOp.failure(_join_reject_reason if _join_reject_reason != "" else "Could not connect to the host."))
+
+
+func _on_server_disconnected() -> void:
+	if not is_host and is_in_session():
+		_connection_lost(_close_reason if _close_reason != "" else "Connection to the host was lost.")
+
+
+func _on_lobby_lost(reason: String) -> void:
+	if is_in_session() or state == State.JOINING:
+		_connection_lost(_close_reason if _close_reason != "" else reason)
+
+
+func _connection_lost(reason: String) -> void:
+	AppLog.warn("session", "Connection lost: %s" % reason)
+	_retry_action = Callable()
+	leave(reason)
+
+
+# --- Roster ---------------------------------------------------------------------------------
+
+func _on_peer_connected(peer_id: int) -> void:
+	if not is_host:
+		return
+	var pending: Dictionary = _pending_joins.get(peer_id, {})
+	_pending_joins.erase(peer_id)
+	if pending.is_empty():
+		(multiplayer as SceneMultiplayer).disconnect_peer(peer_id)
+		return
+	_add_roster_entry(pending.user_id, peer_id, pending.name, false)
+	AppLog.info("session", "Player joined: %s (%s, peer %d)." % [pending.name, pending.user_id, peer_id])
+	_broadcast_roster()
+	_send_chat_history(peer_id)
+	_system_chat("%s joined." % pending.name)
+
+
+func _on_peer_disconnected(peer_id: int) -> void:
+	_pending_joins.erase(peer_id)
+	if not is_host:
+		return
+	var entry := _entry_by_peer(peer_id)
+	if entry.is_empty():
+		return
+	roster.erase(entry.user_id)
+	pings.erase(entry.user_id)
+	AppLog.info("session", "Player left: %s (peer %d)." % [entry.name, peer_id])
+	_broadcast_roster()
+	_system_chat("%s left." % entry.name)
+	if state in [State.STARTING, State.LOADING]:
+		_check_all_loaded()
+
+
+func _add_roster_entry(user_id: String, peer_id: int, name: String, host: bool) -> void:
+	roster[user_id] = {
+		user_id = user_id, peer_id = peer_id, name = name, ready = false, host = host,
+		loaded = false, order = _next_order, spawn = -1,
+	}
+	_next_order += 1
+
+
+func _entry_by_peer(peer_id: int) -> Dictionary:
+	for entry: Dictionary in roster.values():
+		if entry.peer_id == peer_id:
+			return entry
+	return {}
+
+
+func _sender_entry() -> Dictionary:
+	return _entry_by_peer(multiplayer.get_remote_sender_id())
+
+
+func _broadcast_roster() -> void:
+	_rpc_roster.rpc(roster_list())
+	roster_changed.emit()
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_roster(entries: Array) -> void:
+	roster.clear()
+	for entry: Variant in entries:
+		if typeof(entry) == TYPE_DICTIONARY and entry.has("user_id"):
+			roster[str(entry.user_id)] = entry
+	roster_changed.emit()
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_session_closed(reason: String) -> void:
+	_close_reason = str(reason)
+
+
+# --- Ready and match start ------------------------------------------------------------------
+
+func set_ready(value: bool) -> void:
+	if state != State.LOBBY:
+		return
+	if is_host:
+		_host_set_ready(local_user_id(), value)
+	else:
+		_rpc_set_ready.rpc_id(1, value)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_set_ready(value: Variant) -> void:
+	if is_host and state == State.LOBBY:
+		var entry := _sender_entry()
+		if not entry.is_empty():
+			_host_set_ready(entry.user_id, bool(value))
+
+
+func _host_set_ready(user_id: String, value: bool) -> void:
+	if roster.has(user_id) and roster[user_id].ready != value:
+		roster[user_id].ready = value
+		_broadcast_roster()
+
+
+## Host only. Returns "" when the match start began, otherwise the reason it cannot start.
+## Clients have no start RPC; the request is refused here and by RPC authority checks.
+func start_match() -> String:
+	if not is_host:
+		return "Only the host can start the match."
+	if state != State.LOBBY:
+		return "The match cannot start right now."
+	if not all_ready():
+		return "Everyone, including the host, must be ready."
+	match_id = randi_range(1, 1 << 30)
+	var spawns := {}
+	var index := 0
+	for entry in roster_list():
+		roster[entry.user_id].spawn = index % SPAWN_COUNT
+		roster[entry.user_id].loaded = false
+		spawns[entry.user_id] = index % SPAWN_COUNT
+		index += 1
+	AppLog.info("session", "Starting match %d with %d players." % [match_id, roster.size()])
+	_set_state(State.STARTING)
+	Online.provider.update_lobby({status = "starting"})
+	_broadcast_roster()
+	_rpc_load_match.rpc(match_id)
+	_begin_loading(match_id)
+	return ""
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_load_match(id: int) -> void:
+	if state == State.LOBBY:
+		_begin_loading(id)
+
+
+func _begin_loading(id: int) -> void:
+	match_id = id
+	_load_deadline_msec = Time.get_ticks_msec() + int(float(Product.online("loading_timeout_sec", 45.0)) * 1000.0)
+	_set_state(State.LOADING)
+
+
+## Called by the world loader once the match scene is instantiated.
+func report_loaded() -> void:
+	if state != State.LOADING:
+		return
+	if is_host:
+		_host_mark_loaded(local_user_id())
+	else:
+		_rpc_loaded.rpc_id(1, match_id)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_loaded(id: Variant) -> void:
+	if is_host and state == State.LOADING and int(id) == match_id:
+		var entry := _sender_entry()
+		if not entry.is_empty():
+			_host_mark_loaded(entry.user_id)
+
+
+func _host_mark_loaded(user_id: String) -> void:
+	if roster.has(user_id):
+		roster[user_id].loaded = true
+		_broadcast_roster()
+		_check_all_loaded()
+
+
+func _check_all_loaded() -> void:
+	if not is_host or state != State.LOADING:
+		return
+	for entry: Dictionary in roster.values():
+		if not entry.loaded:
+			return
+	AppLog.info("session", "All players loaded; match %d active." % match_id)
+	_rpc_match_active.rpc(match_id)
+	_set_state(State.ACTIVE)
+	Online.provider.update_lobby({status = "in_match"})
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_match_active(id: int) -> void:
+	if state == State.LOADING and id == match_id:
+		_set_state(State.ACTIVE)
+
+
+func _check_loading_deadline() -> void:
+	if state != State.LOADING or Time.get_ticks_msec() < _load_deadline_msec:
+		return
+	if not is_host:
+		if Time.get_ticks_msec() > _load_deadline_msec + 10000:
+			_connection_lost("The match did not start in time.")
+		return
+	if not roster.get(local_user_id(), {}).get("loaded", false):
+		return
+	for entry: Dictionary in roster.values():
+		if not entry.loaded:
+			AppLog.warn("session", "%s did not finish loading in time; disconnecting." % entry.name)
+			_rpc_session_closed.rpc_id(entry.peer_id, "You did not finish loading in time.")
+			(multiplayer as SceneMultiplayer).disconnect_peer(entry.peer_id)
+	_check_all_loaded()
+
+
+# --- Chat -----------------------------------------------------------------------------------
+
+func send_chat(text: String) -> void:
+	if not is_in_session():
+		return
+	if is_host:
+		_host_chat(local_user_id(), text)
+	else:
+		_rpc_chat_request.rpc_id(1, text)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_chat_request(text: Variant) -> void:
+	if is_host:
+		var entry := _sender_entry()
+		if not entry.is_empty():
+			_host_chat(entry.user_id, str(text))
+
+
+func _host_chat(user_id: String, raw: String) -> void:
+	var max_length := int(Product.online("chat_max_length", 200))
+	var text := TextRules.sanitize_chat(raw.left(max_length * 4), max_length)
+	if text == "" or not roster.has(user_id):
+		return
+	if not _chat_allowed(user_id):
+		_notice(user_id, "You are sending messages too quickly. Wait a moment.")
+		return
+	_broadcast_chat({kind = "player", user_id = user_id, name = roster[user_id].name, text = text})
+
+
+func _chat_allowed(user_id: String) -> bool:
+	var now := Time.get_ticks_msec() / 1000.0
+	var window := float(Product.online("chat_burst_window_sec", 5.0))
+	var times: Array = _chat_times.get(user_id, [])
+	times = times.filter(func(t: float) -> bool: return now - t < window)
+	if times.size() >= int(Product.online("chat_burst_count", 5)):
+		_chat_times[user_id] = times
+		return false
+	times.append(now)
+	_chat_times[user_id] = times
+	return true
+
+
+func _system_chat(text: String, broadcast: bool = true) -> void:
+	var entry := {kind = "system", user_id = "", name = "", text = text}
+	if broadcast and is_host:
+		_broadcast_chat(entry)
+	else:
+		_receive_chat(entry)
+
+
+func _notice(user_id: String, text: String) -> void:
+	var entry := {kind = "notice", user_id = "", name = "", text = text}
+	if user_id == local_user_id():
+		_receive_chat(entry)
+	elif roster.has(user_id):
+		_rpc_chat.rpc_id(roster[user_id].peer_id, entry)
+
+
+func _broadcast_chat(entry: Dictionary) -> void:
+	_rpc_chat.rpc(entry)
+	_receive_chat(entry)
+
+
+func _send_chat_history(peer_id: int) -> void:
+	for entry in chat_history.slice(maxi(0, chat_history.size() - 20)):
+		if entry.kind != "notice":
+			_rpc_chat.rpc_id(peer_id, entry)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_chat(entry: Dictionary) -> void:
+	_receive_chat(entry)
+
+
+func _receive_chat(entry: Dictionary) -> void:
+	var clean := {
+		kind = str(entry.get("kind", "system")),
+		user_id = str(entry.get("user_id", "")),
+		name = TextRules.sanitize_player_name(str(entry.get("name", ""))),
+		text = TextRules.sanitize_chat(str(entry.get("text", "")), int(Product.online("chat_max_length", 200)) * 2),
+	}
+	chat_history.append(clean)
+	if chat_history.size() > CHAT_HISTORY_LIMIT:
+		chat_history.remove_at(0)
+	chat_received.emit(clean)
+
+
+# --- Heartbeat, ping and look direction (unreliable messages) ------------------------------
+
+func _on_heartbeat() -> void:
+	if not is_in_session():
+		return
+	_check_loading_deadline()
+	if is_host:
+		var now := Time.get_ticks_msec()
+		for peer_id in multiplayer.get_peers():
+			_rpc_ping.rpc_id(peer_id, now)
+		_rpc_pings.rpc(pings)
+	else:
+		var silence := float(Product.online("host_silence_timeout_sec", 12.0))
+		if Time.get_ticks_msec() - _last_host_contact_msec > int(silence * 1000.0):
+			_connection_lost("The host stopped responding.")
+
+
+@rpc("authority", "call_remote", "unreliable")
+func _rpc_ping(sent_msec: int) -> void:
+	_last_host_contact_msec = Time.get_ticks_msec()
+	_rpc_pong.rpc_id(1, sent_msec)
+
+
+@rpc("any_peer", "call_remote", "unreliable")
+func _rpc_pong(sent_msec: Variant) -> void:
+	if is_host:
+		var entry := _sender_entry()
+		if not entry.is_empty():
+			pings[entry.user_id] = maxi(0, Time.get_ticks_msec() - int(sent_msec))
+
+
+@rpc("authority", "call_remote", "unreliable")
+func _rpc_pings(table: Dictionary) -> void:
+	pings = table
+
+
+## Sends the local camera direction (unreliable, ~10 Hz) so other players see where we look.
+func send_look(yaw: float, pitch: float) -> void:
+	if state != State.ACTIVE:
+		return
+	if is_host:
+		_rpc_look.rpc(local_user_id(), yaw, pitch)
+	else:
+		_rpc_look_request.rpc_id(1, yaw, pitch)
+
+
+@rpc("any_peer", "call_remote", "unreliable")
+func _rpc_look_request(yaw: Variant, pitch: Variant) -> void:
+	if is_host and state == State.ACTIVE:
+		var entry := _sender_entry()
+		if not entry.is_empty():
+			var y := float(yaw)
+			var p := clampf(float(pitch), -PI / 2.0, PI / 2.0)
+			_rpc_look.rpc(entry.user_id, y, p)
+			look_received.emit(entry.user_id, y, p)
+
+
+@rpc("authority", "call_remote", "unreliable")
+func _rpc_look(user_id: String, yaw: float, pitch: float) -> void:
+	look_received.emit(user_id, yaw, pitch)

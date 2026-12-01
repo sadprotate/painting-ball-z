@@ -60,3 +60,29 @@ Path comes from project setting `online/eos_credentials_path`. `net/eos/eos_conf
 **Replacing credentials / using another EOS product:** copy the example to `config/eos_credentials.cfg` (or run `python tools/import_eos_credentials.py <file>`), fill in the five values from the Developer Portal (Product Settings > SDK Download & Credentials). No networking source changes.
 
 Owner status (Batch 01): `Desktop\Creds.txt` has the five keys but empty values, so the importer reports them missing; real EOS tests wait for the values.
+
+## Online services, initialization and identity (Tasks 07–08)
+
+- `net/network_provider.gd` (`NetworkProvider`): provider contract: `start()`, `shutdown()`, `cancel_pending()`, lobby coroutines (`create_lobby`, `search_lobbies`, `find_lobby_by_code`, `join_lobby`, `update_lobby`, `leave_lobby`, `is_lobby_member`), transport (`create_host_peer`, `create_client_peer`, `get_peer_user_id`). Signals `status_changed(Status, message)`, `lobby_lost(reason)`. `Status`: OFFLINE, INITIALIZING, AUTHENTICATING, READY, FAILED. Results are `{ok, error (user-facing), ...}`.
+- `net/online.gd` (autoload `Online`): creates the provider from `online/provider` (`eos`), starts it at launch, `retry()`, `is_ready()`, `local_user_id()`. Refuses to start when `Profile.is_locked_elsewhere`. Shuts the provider down on exit.
+- `net/async_op.gd` (`AsyncOp`): one operation with finite timeout and cancel; the first outcome wins. `EOSProvider._eos_call()` wraps every EOSG callback: matches `client_data` = op id, ignores `OperationWillRetry`, and for create/join keeps listening `LATE_CALLBACK_WINDOW_SEC` (60 s) to destroy/leave lobbies that succeed after a timeout or cancel.
+- Init (`EOSProvider._start`): `EOSConfig` → `PlatformInterface.initialize` (product name/version from `Product`) → `create` with `cache_directory = Profile.eos_cache_dir()`, overlay disabled. EOS initializes once per process; Retry re-runs the remaining steps and re-reads credentials. `shutdown()` = release + shutdown at exit.
+- Auth: Connect Device ID. Login (`DeviceidAccessToken`); `NotFound` → `create_device_id` → login; `InvalidUser` → `create_user(continuance_token)` → login again (EOSG initializes its P2P mediator only on a successful login callback). `connect_interface_auth_expiration` → silent re-login. No Epic account, launcher or manual credential entry. The display name sent to EOS is cosmetic; identity = PUID (`Online.local_user_id()`).
+- Error text: `EOSProvider.describe_result()` maps NoConnection/TimedOut, credential/policy errors and rate limiting to readable messages.
+
+Limitations: Device ID identity is per machine, Windows user and profile cache folder; deleting the cache or renaming the game creates a new PUID. Whether the device credential really lives in the cache directory (distinct PUIDs per dev profile) is unverified until real credentials exist (Task 24).
+
+## Lobbies and transport (Tasks 10, 14–16)
+
+- Creation: lobby ID override `LobbyCode.lobby_id_for(code)` (alphanumeric game prefix + code); collisions (`LobbyLobbyAlreadyExists`/`DuplicateNotAllowed`) retry with a new code up to 5 times. Bucket = game name. Public = `PublicAdvertised`; private = `JoinViaPresence` + `enable_join_by_id`. `presence_enabled=false`, `allow_invites=false`, `disable_host_migration=true` (Batch 01), no RTC room yet.
+- Attributes (neutral key → EOS key): name→NAME, host_name→HOSTNAME, code→CODE, app_version→APPVER, protocol→PROTOCOL, status→STATUS (`waiting|starting|in_match`), late_join→LATEJOIN, public→PUBLIC.
+- Code lookup: `EOSGLobbySearch.set_lobby_id`; if not returned (private) → `join_lobby_by_id`. Private join-by-ID with `JoinViaPresence` is unverified until live testing. Fallbacks if EOS refuses it: `InviteOnly` + join-by-ID, else a public lobby flagged PUBLIC=false and filtered from the browser.
+- Searches run one at a time (EOSG's find callback has no request tag).
+- `lobby_lost` fires on member status Closed (any member), or Kicked/Disconnected (self).
+- Transport: `EOSGMultiplayerPeer` (`create_server(socket)`, `create_client(socket, host_puid)`), socket `"S" + code`. EOS P2P does NAT traversal and falls back to Epic relays automatically (default relay control). Godot reliable and unreliable transfer modes are supported.
+
+## Development-only local provider
+`net/local/enet_provider.gd` (`LocalENetProvider`), selected per instance with `-- --provider=enet`, never by project settings. ENet on 127.0.0.1 (or `--enet-address=`), code → UDP port 24600–24799, no browser, identity `local-<profile>-<hex>` stored in the profile. Used to test session logic without EOS; diagnostics show its name ("LOCAL ENet (dev only, not EOS)"). It is not evidence of EOS connectivity.
+
+## Tests
+- `tests/probes/online_probe.tscn` (`-- --profile=<p>`): exit 0 with `status=READY puid=...` when signed in; exit 2 with the message on failure. Batch 01 results: no credentials → clear config error (PASS); fake well-formed credentials → SDK init and platform creation OK, sign-in fails `InvalidCredentials` with a readable message, clean shutdown (PASS). Real sign-in: BLOCKED (owner credentials missing).

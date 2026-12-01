@@ -1,0 +1,153 @@
+# MFT — Claude Code Instructions
+
+## 1. Purpose and scope
+
+MFT (Multiplayer First-person Template) is a reusable Godot 3D multiplayer foundation for Windows PC, supporting solo testing and up to eight connected players. It is a technical template, not a finished game. Mimic and future games will be separate projects derived from MFT. Do not implement game-specific mechanics, story, enemies, teams, difficulty, or content. A future game may have its own GAME.md.
+
+**Read this CLAUDE.md first at the start of every session, including resumed sessions, before inspecting code or other project documentation.** This is the single standing instruction and requirements file for MFT. Follow its directions to load only relevant feature and batch records. Do not create AGENTS.md, DESIGN.md, GAME.md, or standalone root-level planning files for MFT. Create the feature and batch records described below as work progresses. The user's current task batch determines what to implement now; the full scope below is not an instruction to implement everything immediately.
+
+## 2. Development workflow and efficiency (mandatory)
+
+The user will provide substantial development batches split into smaller ordered tasks. Work through the authorized batch sequentially, respecting dependencies. The priority is reliable progress with low token usage and minimal unnecessary testing.
+
+At the beginning of a batch:
+- Inspect the project and relevant existing code, installed Godot version, dependencies, and Git status. Avoid repeatedly reading unrelated files or rediscovering information already established.
+- Identify the ordered tasks and their acceptance criteria. If the batch already supplies an order, follow it unless a dependency makes that impossible.
+- Save the original batch brief in `docs/batches/<batch-id>/PROMPT.md` and maintain `STATUS.md` beside it, with one checkbox per task and sections for Decisions, Questions, Issues, and Check at the end. Use a stable batch identifier from the prompt or the next available sequential identifier. On resume, read these records and inspect Git status; do not restart completed work.
+- Read relevant feature documentation before opening implementation files. Search for specific symbols and read only necessary code ranges; avoid rereading unchanged files. Group necessary design questions before starting. Resolve routine implementation choices independently; ask before irreversible or cross-system decisions. Defer nonblocking questions and continue independent tasks.
+
+For each task:
+1. Implement only the requested change using the simplest maintainable solution.
+2. Run the smallest meaningful test that verifies that change. Include directly affected integration checks only when necessary. Use quick parse, startup, or targeted automated checks as appropriate.
+3. If the focused test fails, fix the relevant problem and rerun that test. Avoid unrelated refactoring. After three distinct attempted fixes with targeted verification, record the failure, attempted approaches and blocker; move to independent tasks. Do not conceal failures or weaken tests to pass. If necessary, undo only your own isolated unsuccessful changes without discarding user work.
+4. Update the affected feature docs and batch STATUS.md, recording what changed, tests and results, and remaining manual checks. Once Git is initialized and the batch branch is authorized, commit the task and its documentation together. Proceed immediately to the next task; do not stop for approval between ordinary tasks.
+
+**Do not run the entire test suite, replay the entire template, rebuild all exports, or repeat already-passed acceptance tests after every task.** Broader checks are justified during a task only if a shared dependency, networking protocol, or critical invariant changed and the check is necessary to avoid building on a broken foundation.
+
+Do not rerun a passing test unless relevant code has changed. Test direct callers and shared dependencies when affected; defer unrelated checks to the final pass. Run imports when needed for new scripts/resources and commit generated Godot UID files when applicable. Do not push and wait for CI between tasks. Screenshots are for visual changes that cannot be checked more cheaply: normally one after image, at most two per task unless justified in STATUS.md; inspect each image, and do not repeat unchanged captures. Leave most visual and experiential checks to humans. Allow simultaneous Godot instances for deliberate multiplayer testing, with distinct identities and isolated instance configuration where needed. Avoid concurrent workloads during performance benchmarks.
+
+When a task needs real players, microphones, another device, external credentials, or internet conditions not available to Claude, perform the feasible focused checks, mark the remaining test as HUMAN TEST REQUIRED, and continue with independent tasks. Never treat a mock, compilation check, or single local client as proof of real multiplayer functionality. If an unverified dependency makes later work unreliable, report the blocker rather than pretending it works.
+
+After completing the entire batch:
+- Perform one proportionate integration/regression pass covering changed systems and critical shared behavior; run a broader suite here if useful, not after each task.
+- Fix regressions caused by the batch and retest the affected behavior. Do not repeatedly rerun unrelated tests.
+- Save a concise completion report in STATUS.md and a practical human playtest checklist in `docs/batches/<batch-id>/PLAYTEST.md`, only at the end of the batch. Include setup, actions, expected observations on host/client, and diagnostic information to collect. Distinguish desktop/laptop tests from tests needing more players.
+- Stop at the batch boundary. Human multiplayer testing and approval occur before starting the next batch or opening a pull request.
+
+Keep explanations, logs, and progress messages concise. Do not paste large files, verbose logs, or repeated summaries unless needed for diagnosis. Reuse existing tools, code, and tests; avoid unnecessary dependencies, abstractions, and speculative features. Efficiency must not come at the cost of correctness, security, or truthful test reporting.
+
+## 3. Persistent implementation knowledge (mandatory)
+
+Maintain short, categorized feature documents under `docs/features/` as features are implemented. The repository is the durable memory across Claude/Opus sessions. Keep an index in `docs/features/README.md` with one line per existing category and its purpose. Read the index and only the relevant category docs for the current task; do not import all documents into context automatically.
+
+Suggested categories (create only when needed; consolidate related features):
+
+| File | Scope |
+| --- | --- |
+| `networking.md` | EOS integration, authentication, transport, identity, provider abstraction |
+| `sessions.md` | Lobby discovery, codes, readiness, match lifecycle, late joining, reconnect, host migration and state recovery |
+| `controls.md` | Keyboard, mouse, controllers if supported, bindings, sensitivity, inversion and input handling |
+| `player.md` | Movement, stamina, cameras, player synchronization and animations |
+| `interactions.md` | Shared physics, pickup/throw, doors, lights, signs and object authority |
+| `communication.md` | Voice and text, audio routing, proximity, occlusion, mute and microphone behavior |
+| `settings_ui.md` | Menus, graphics/audio preferences, persistence and UI conventions |
+| `administration.md` | Host permissions, kicks, voting, timer and match controls |
+| `testing_diagnostics.md` | Test map, test commands, diagnostics, multi-instance setup and human verification procedures |
+
+These are category boundaries, not a mandate to create nine empty files. Keep related features together (for example, never create separate keyboard and mouse documents); split a category only if it becomes unwieldy and update the index. Do not imply controller support is required now merely because it belongs in controls.md if added later.
+
+Each category document must describe the current implementation, including:
+- Purpose, behavior, rules, edge cases and configuration sources.
+- Relevant script/scene paths, classes, functions, signals, interfaces and dependencies; enough to locate code without rescanning the project.
+- Important technical decisions, rationale, and compact dated or batch/task-tagged change history.
+- Targeted test commands and names, expected results, known issues, and outstanding human checks.
+- Failed approaches or provider limitations worth remembering, with evidence and alternatives when known.
+
+Update the relevant category docs after every implemented task, in the same commit as the code when Git is available. Rewrite stale descriptions to reflect current behavior; keep decision history short rather than appending duplicate implementation descriptions. Refer to authoritative configuration keys instead of duplicating values. If documentation disagrees with code, investigate the affected scope and record unresolved discrepancies. Never store secrets or raw voice data in documentation.
+
+Batch records preserve the original prompt, progress, decisions, unresolved issues and playtest results. On human feedback, fix on the same authorized branch, update category docs and STATUS.md, and revise PLAYTEST.md with only the necessary rechecks. Do not create additional reports for every task when STATUS.md and the feature docs suffice.
+
+## 4. Technical architecture
+
+- Use the installed Godot version; confirm actual engine and extension compatibility before integration. Target Windows PC. Preserve the existing project renderer unless a change is necessary and approved.
+- Use modular, preferably typed GDScript with clear boundaries between networking, session/lobby management, player controller, interaction, voice/text chat, settings, UI, and test map.
+- Use Epic Online Services (EOS) initially. Verify the actual Godot integration supports the necessary authentication, lobby, peer transport, and voice capabilities; do not assume SDK features are exposed by the extension. Isolate provider-specific code to facilitate future Steamworks integration. A local ENet test path may be added when requested or useful to an authorized task; do not confuse it with verified EOS networking.
+- Use player-hosted, host-authoritative sessions. Keep stable player identities separate from transient peer IDs. Validate client requests and permissions on the host. Keep world state serializable and transferable from the beginning so late joining and host migration do not require a fundamental rewrite.
+- Avoid hard-coded credentials, IDs, private paths, and secrets. Use documented local configuration and safe placeholders; never commit secrets. If external setup is required, give the user precise instructions and identify what remains unverified.
+- Use lightweight placeholder assets, not production art. Keep gameplay parameters configurable and test-map code separate from reusable systems.
+
+## 5. Template requirements
+
+### Menus and settings
+- Main menu: Host Game, Join Game (browser/code), Settings, Exit. Lobby and in-game pause menus provide settings and appropriate leave/disconnect actions.
+- Persist local preferences: resolution, window/fullscreen mode, VSync, FPS cap, graphics quality, shadows and other supported rendering settings; include a low-spec preset.
+- Audio: master, music, sound effects, ambience, voice, microphone input/output selection where supported, microphone gain/test, push-to-talk/open mic and activation threshold.
+- Controls: keyboard/mouse rebinding, horizontal and vertical sensitivity, independent X/Y inversion, FOV and optional camera effects. Support first-person and toggleable third-person camera.
+
+### Online lobbies and session lifecycle
+- Up to eight players; configurable capacity and late-join permission. Player-hosted public/private lobbies, public browser, unique join code, display names, roster, host indicator, ready/unready, leave and host kick.
+- Host can start when the required players are ready. Support loading, active match, ending, restart and return to lobby. Provide a reusable match timer for testing admin actions.
+- Lobby voice and text chat available immediately upon joining, allowing microphone adjustment before a match. In-game text chat and proximity voice are supported.
+- Late joiners receive current authoritative world/session state, not default initial state.
+- Reserve disconnected players' identities and slots for three minutes; restore state when they reconnect within the window. Expired slots become available. Kicked players must not bypass removal through reconnection.
+
+### Host migration
+- Support both orderly host departure and unexpected host loss. Lobby ownership migration is distinct from migration of running game authority; implement and validate both.
+- Select an eligible connected player with the best measured average latency to the other remaining peers; use deterministic tie-breaking and a documented fallback for missing measurements. Transfer session authority and administrative permissions without conflicting hosts.
+- Preserve match timer, player states, object ownership/positions, doors, light switches and relevant world state. Resume from the latest recoverable authoritative snapshot; disclose any rollback or interruption rather than promising seamless or lossless failover without evidence.
+- Original host may reconnect within the three-minute reservation window as a regular player. Ensure stale host messages cannot override the new authority.
+
+### Player controller and synchronization
+- Walking, sprinting, jumping, crouching, stamina consumption/regeneration, mouse look, collisions, first/third-person views and synchronized visible movement/animations.
+- Configurable movement, stamina and interaction parameters. Interaction crosshair and readable-object interaction.
+- Pick up, carry, drop and throw a networked physics object. Resolve competing pickup requests authoritatively; synchronize state for all clients, including late joiners.
+
+### Voice and text communication
+- Global lobby voice; in-game directional proximity voice with distance attenuation and configurable range. Support reusable global/proximity channel modes.
+- Wall, corner and closed-door occlusion: reduce/muffle or cut voice as appropriate to the obstruction. Verify actual behavior rather than assuming 3D distance attenuation alone provides occlusion.
+- Push-to-talk/open mic, speaking indicators, local mute, individual voice volume, microphone test and text chat. Do not record or clone player voices for this template.
+
+### Administration
+- Host: kick, restart match, return to lobby, add match time and transfer host permissions where supported. Players can initiate vote kicks and mute other players locally.
+- Enforce permissions on the authoritative host; vote-kick rules must be explicit and configurable. Preserve the relevant permissions and moderation state through migration.
+
+### Testing map
+- Small, lightweight 3D arena with eight spawn points and basic obstacles for movement/collision testing.
+- One beach ball for shared physics, pickup, carry, drop and throwing.
+- Wall sign readable through interaction.
+- Door, light switch and lighting/shadow test area. All shared object and light states must synchronize.
+- L-shaped corridor and walls/doors for proximity voice attenuation and occlusion tests.
+- No game-specific content or objectives.
+
+### Diagnostics and multiplayer test support
+- Toggleable overlay: FPS, ping, connection status, provider, player count, lobby code, local player ID, host ID and per-peer latency where measurable. Packet loss only if measured; show unavailable values honestly.
+- Concise network event logging for authentication, join/leave, state synchronization, reconnection, migration and errors; do not log secrets or voice content.
+- Support distinct authenticated identities for multiple game instances. Investigate lightweight/headless test clients if appropriate and supported; separate public IP addresses are not inherently required. Keep the laptop's low-spec limitations in mind.
+
+## 6. Acceptance and human testing
+
+The following is the final template acceptance scope, not a checklist to rerun after every task. Select only the applicable subset during each batch.
+
+- Godot startup and Windows export; persistent settings; low-spec operation.
+- Real EOS authentication and desktop-to-laptop connection, public lobby discovery, private join code, capacity and ready/start flow.
+- Synchronized player movement, ball ownership/physics, door interaction and light/shadow state.
+- Global lobby voice, in-game proximity voice, actual microphone input, corner/wall/door occlusion, text and muting.
+- Late joining, reconnect within three minutes, expired reservation behavior and kick/reconnect restrictions.
+- Unexpected host loss, latency-based successor selection, state preservation and former-host reconnection. Test both host and client views and check for duplicate authority.
+- Host permissions, vote kick, timer adjustment, restart and return to lobby.
+- Full eight-player session, including connection stability, synchronization, performance and communication.
+
+Humans will perform practical multiplayer tests between batches, initially using a desktop and laptop. Multiple authenticated local instances can help test capacity and networking, but do not substitute for real multi-device or eight-human voice/playtesting. Claude should provide short reproducible steps, expected results, and diagnostic information to collect. Record automated and manual results separately as PASS, FAIL, NOT RUN, or HUMAN TEST REQUIRED. Never claim an unperformed test passed.
+
+## 7. Git rules (after repository setup)
+
+- Never commit or push directly to main during development. Initial repository setup is a separate user-authorized operation.
+- Before starting a batch, inspect Git status and confirm the intended base is clean and current. Do not discard changes or silently overwrite existing work. Stop if unexpected changes or an unfinished prior batch make the intended base uncertain.
+- Use the user-specified branch or a dedicated batch branch such as `mft-phase01-pg`. If a branch already exists, inspect it and resume only when its purpose and state are clear; never reset or replace it without authorization. Do not force-push.
+- Commit each completed task with a concise batch/task identifier and title. Push the authorized development branch at batch end when configured and permitted. Do not open a PR until human playtesting is approved; after approval, report CI status if configured, and merge only on explicit instruction.
+- Do not open a pull request until the user approves human playtesting. Do not merge or delete branches without explicit authorization.
+- Exclude Godot generated caches, temporary builds, local secrets and credentials. Preserve existing .gitignore rules and user changes.
+
+## 8. End-of-batch report
+
+Keep the report concise: completed tasks, focused tests and results, final regression checks, unresolved issues, external setup requirements, and decisions made without explicit user guidance. Include exact human test steps and expected outcomes for changed multiplayer features. State what was not tested. Do not start additional work outside the authorized batch.

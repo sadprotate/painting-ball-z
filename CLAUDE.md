@@ -4,23 +4,23 @@
 
 MFT (Multiplayer First-person Template) is a reusable Godot 3D multiplayer foundation for Windows PC, supporting solo testing and up to eight connected players. It is a technical template, not a finished game. Mimic and future games will be separate projects derived from MFT. Do not implement game-specific mechanics, story, enemies, teams, difficulty, or content. A future game may have its own GAME.md.
 
-**Read this CLAUDE.md first at the start of every session, including resumed sessions, before inspecting code or other project documentation.** This is the single standing instruction and requirements file for MFT. Follow its directions to load only relevant feature and batch records. Do not create AGENTS.md, DESIGN.md, GAME.md, or standalone root-level planning files for MFT. Create the feature and batch records described below as work progresses. The user's current task batch determines what to implement now; the full scope below is not an instruction to implement everything immediately.
+**Read this CLAUDE.md first at the start of every session, including resumed sessions, before inspecting code or other project documentation.** This is the single standing instruction and requirements file for MFT; other CLAUDE.md files that Claude Code loads from parent folders belong to other projects and do not apply. Follow its directions to load only relevant feature and batch records. Do not create AGENTS.md, DESIGN.md, GAME.md, or standalone root-level planning files for MFT. Create the feature and batch records described below as work progresses. The user's current task batch determines what to implement now; the full scope below is not an instruction to implement everything immediately.
 
 ## 2. Development workflow and efficiency (mandatory)
 
-The user will provide substantial development batches split into smaller ordered tasks. Work through the authorized batch sequentially, respecting dependencies. The priority is reliable progress with low token usage and minimal unnecessary testing.
+The user will provide substantial numbered development batches (`00`, `01`, `02`, …) split into smaller ordered tasks, each batch on its own branch under the Git workflow in §7. Work through the authorized batch sequentially, respecting dependencies. The priority is reliable progress with low token usage and minimal unnecessary testing.
 
 At the beginning of a batch:
 - Inspect the project and relevant existing code, installed Godot version, dependencies, and Git status. Avoid repeatedly reading unrelated files or rediscovering information already established.
 - Identify the ordered tasks and their acceptance criteria. If the batch already supplies an order, follow it unless a dependency makes that impossible.
-- Save the original batch brief in `docs/batches/<batch-id>/PROMPT.md` and maintain `STATUS.md` beside it, with one checkbox per task and sections for Decisions, Questions, Issues, and Check at the end. Use a stable batch identifier from the prompt or the next available sequential identifier. On resume, read these records and inspect Git status; do not restart completed work.
+- Save the original batch brief in `docs/batch<NN>/PROMPT.md` (e.g. `docs/batch00/`) and maintain `STATUS.md` beside it, with one checkbox per task and sections for Decisions, Questions, Issues, and Check at the end. The batch number and developer initials come from the developer; ask if either is missing and never invent them. On resume, read these records and inspect Git status; do not restart completed work.
 - Read relevant feature documentation before opening implementation files. Search for specific symbols and read only necessary code ranges; avoid rereading unchanged files. Group necessary design questions before starting. Resolve routine implementation choices independently; ask before irreversible or cross-system decisions. Defer nonblocking questions and continue independent tasks.
 
 For each task:
 1. Implement only the requested change using the simplest maintainable solution.
 2. Run the smallest meaningful test that verifies that change. Include directly affected integration checks only when necessary. Use quick parse, startup, or targeted automated checks as appropriate.
 3. If the focused test fails, fix the relevant problem and rerun that test. Avoid unrelated refactoring. After three distinct attempted fixes with targeted verification, record the failure, attempted approaches and blocker; move to independent tasks. Do not conceal failures or weaken tests to pass. If necessary, undo only your own isolated unsuccessful changes without discarding user work.
-4. Update the affected feature docs and batch STATUS.md, recording what changed, tests and results, and remaining manual checks. Once Git is initialized and the batch branch is authorized, commit the task and its documentation together. Proceed immediately to the next task; do not stop for approval between ordinary tasks.
+4. Update the affected feature docs and batch STATUS.md, recording what changed, tests and results, and remaining manual checks. Commit the task and its documentation together on the batch branch. Proceed immediately to the next task; do not stop for approval between ordinary tasks.
 
 **Do not run the entire test suite, replay the entire template, rebuild all exports, or repeat already-passed acceptance tests after every task.** Broader checks are justified during a task only if a shared dependency, networking protocol, or critical invariant changed and the check is necessary to avoid building on a broken foundation.
 
@@ -31,7 +31,7 @@ When a task needs real players, microphones, another device, external credential
 After completing the entire batch:
 - Perform one proportionate integration/regression pass covering changed systems and critical shared behavior; run a broader suite here if useful, not after each task.
 - Fix regressions caused by the batch and retest the affected behavior. Do not repeatedly rerun unrelated tests.
-- Save a concise completion report in STATUS.md and a practical human playtest checklist in `docs/batches/<batch-id>/PLAYTEST.md`, only at the end of the batch. Include setup, actions, expected observations on host/client, and diagnostic information to collect. Distinguish desktop/laptop tests from tests needing more players.
+- Save a concise completion report in STATUS.md and, when applicable, a practical human playtest checklist in `docs/batch<NN>/PLAYTEST.md`, only at the end of the batch. Include setup, actions, expected observations on host/client, and diagnostic information to collect. Distinguish desktop/laptop tests from tests needing more players.
 - Stop at the batch boundary. Human multiplayer testing and approval occur before starting the next batch or opening a pull request.
 
 Keep explanations, logs, and progress messages concise. Do not paste large files, verbose logs, or repeated summaries unless needed for diagnosis. Reuse existing tools, code, and tests; avoid unnecessary dependencies, abstractions, and speculative features. Efficiency must not come at the cost of correctness, security, or truthful test reporting.
@@ -139,15 +139,42 @@ The following is the final template acceptance scope, not a checklist to rerun a
 
 Humans will perform practical multiplayer tests between batches, initially using a desktop and laptop. Multiple authenticated local instances can help test capacity and networking, but do not substitute for real multi-device or eight-human voice/playtesting. Claude should provide short reproducible steps, expected results, and diagnostic information to collect. Record automated and manual results separately as PASS, FAIL, NOT RUN, or HUMAN TEST REQUIRED. Never claim an unperformed test passed.
 
-## 7. Git rules (after repository setup)
+## 7. Batches, branches and Git workflow
 
-- Never commit or push directly to main during development. Initial repository setup is a separate user-authorized operation.
-- Before starting a batch, inspect Git status and confirm the intended base is clean and current. Do not discard changes or silently overwrite existing work. Stop if unexpected changes or an unfinished prior batch make the intended base uncertain.
-- Use the user-specified branch or a dedicated batch branch such as `mft-phase01-pg`. If a branch already exists, inspect it and resume only when its purpose and state are clear; never reset or replace it without authorization. Do not force-push.
-- Commit each completed task with a concise batch/task identifier and title. Push the authorized development branch at batch end when configured and permitted. Do not open a PR until human playtesting is approved; after approval, report CI status if configured, and merge only on explicit instruction.
-- Do not open a pull request until the user approves human playtesting. Do not merge or delete branches without explicit authorization.
-- Exclude Godot generated caches, temporary builds, local secrets and credentials. Preserve existing .gitignore rules and user changes.
+Batch numbers have at least two digits (`00`, `01`, … `10`). Each batch has one branch, `MFT-<batch number>-<developer initials>` (e.g. `MFT-00-PG`, `MFT-01-PG`, `MFT-02-PG`), and one record folder, `docs/batch<NN>/` (PROMPT.md, STATUS.md, PLAYTEST.md); feature knowledge stays in `docs/features/` (§3). The developer supplies the batch number and initials; never invent them.
+
+Permanent workflow:
+1. Read this CLAUDE.md first when starting or resuming a session.
+2. Before starting a new batch, verify that `main` is clean and synchronized with GitHub (fetch, then compare with `origin/main`). Do not discard changes or silently overwrite existing work; stop if unexpected changes or an unfinished prior batch make the base uncertain.
+3. Create the batch branch from the latest `main`.
+4. Never overwrite, reset or recreate an existing branch without permission. If the batch branch already exists, inspect it and resume only when its purpose and state are clear.
+5. Never commit or push directly to `main`.
+6. Complete tasks sequentially without requesting approval between tasks; ask only for the irreversible or cross-system decisions described in §2.
+7. Test only the current task and its directly affected dependencies (§2).
+8. Update the relevant categorized feature documentation (§3) and the batch STATUS.md.
+9. Commit each completed task together with its documentation, using a concise batch/task identifier and title (e.g. `MFT-00 Task 3: Update CLAUDE.md workflow`).
+10. After all tasks, perform one general integration and regression pass appropriate to the batch scope (§2).
+11. Prepare the human playtest checklist (PLAYTEST.md) when applicable.
+12. Push the batch branch to GitHub.
+13. Stop and wait for the developer's approval of the batch or human playtest results.
+14. Once approved, create a pull request targeting `main`; report CI status if CI is configured.
+15. Never merge a pull request without explicit authorization.
+16. After an authorized merge, switch to `main`, pull the latest changes and verify that the working tree is clean.
+17. Never force-push, discard uncommitted work or delete branches without explicit permission.
+
+Exclude Godot generated caches, temporary builds, local secrets and credentials from commits. Preserve existing .gitignore rules and user changes.
 
 ## 8. End-of-batch report
 
-Keep the report concise: completed tasks, focused tests and results, final regression checks, unresolved issues, external setup requirements, and decisions made without explicit user guidance. Include exact human test steps and expected outcomes for changed multiplayer features. State what was not tested. Do not start additional work outside the authorized batch.
+Keep the report concise: completed tasks, focused tests and results, final regression checks, branch, commit and push status, unresolved issues, external setup requirements, and decisions made without explicit user guidance. Include exact human test steps and expected outcomes for changed multiplayer features. State what was not tested. Do not start additional work outside the authorized batch.
+
+## 9. Local development environments
+
+Developer-specific setups, recorded so sessions need not rediscover them. These are not required paths for other developers and must never appear in project code or configuration (§4).
+
+**PG — Windows 10 (verified in batch 00, 2026-12-01)**
+- Godot 4.7.2 stable Mono, not on PATH; call it by full path from `C:\Users\orsin\OneDrive\Desktop\godot\Godot_v4.7.2-stable_mono_win64\`.
+- Command-line use (console output and exit codes): `Godot_v4.7.2-stable_mono_win64_console.exe`. Editor GUI: `Godot_v4.7.2-stable_mono_win64.exe`.
+- Version check, expected `4.7.2.stable.mono.official.ed1daf0bf`, exit 0:
+  - PowerShell: `& "C:\Users\orsin\OneDrive\Desktop\godot\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64_console.exe" --version`
+  - Git Bash: `"/c/Users/orsin/OneDrive/Desktop/godot/Godot_v4.7.2-stable_mono_win64/Godot_v4.7.2-stable_mono_win64_console.exe" --version`

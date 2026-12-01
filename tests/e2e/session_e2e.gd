@@ -28,7 +28,10 @@ func _ready() -> void:
 	var ok := false
 	match role:
 		"host": ok = await _host()
+		"host_leave", "host_crash": ok = await _host_early_exit(role == "host_crash")
 		"client": ok = await _client()
+		"client_hostleft": ok = await _client_hostleft()
+		"client_cancel": ok = await _client_cancel()
 		"client_badcode": ok = await _client_badcode()
 		"client_badproto": ok = await _client_badproto()
 	_log("RESULT %s %s" % [role, "PASS" if ok else "FAIL"])
@@ -72,6 +75,9 @@ func _client() -> bool:
 	if not await _step("roster received", func() -> bool: return Session.roster.size() == 2, 10): return false
 	Session.send_chat("hello from client")
 	if not await _step("chat from host", func() -> bool: return "hello from host" in _chat, 20): return false
+	for i in 7:
+		Session.send_chat("burst %d" % i)
+	if not await _step("chat burst limited", func() -> bool: return _chat.any(func(t: String) -> bool: return t.contains("too quickly")), 10): return false
 	if Session.start_match() == "":
 		_log("client was allowed to start the match")
 		return false
@@ -82,6 +88,48 @@ func _client() -> bool:
 		await get_tree().create_timer(0.1).timeout
 	await Session.leave()
 	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
+
+
+func _host_early_exit(crash: bool) -> bool:
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	Session.host_lobby({name = "E2E lobby", public = true, capacity = 4, late_join = false})
+	if not await _step("lobby created", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+	var file := FileAccess.open(_dir().path_join("code.txt"), FileAccess.WRITE)
+	file.store_string(Session.lobby_code())
+	file.close()
+	if not await _step("client in roster", func() -> bool: return Session.roster.size() == 2, 90): return false
+	await get_tree().create_timer(1.0).timeout
+	if crash:
+		_log("simulating host crash (process kill)")
+		OS.kill(OS.get_process_id())
+	await Session.leave()
+	return Session.state == Session.State.MAIN_MENU
+
+
+func _client_hostleft() -> bool:
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	var code := await _read_code()
+	if code == "" or Session.join_by_code(code) != "": return false
+	if not await _step("joined lobby", func() -> bool: return Session.state == Session.State.LOBBY, 60): return false
+	if not await _step("host gone detected", func() -> bool: return Session.state == Session.State.FAILED, 40): return false
+	_log("host loss -> %s (retry offered: %s)" % [Session.last_error, Session.has_retry()])
+	Session.acknowledge_failure()
+	return Session.state == Session.State.MAIN_MENU and Online.provider.current_lobby_id() == ""
+
+
+func _client_cancel() -> bool:
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	Session.join_by_code("ZZZZZZ")
+	await get_tree().create_timer(1.5).timeout
+	if Session.state != Session.State.JOINING:
+		_log("expected JOINING, got %s" % Session.State.keys()[Session.state])
+		return false
+	await Session.leave()
+	if not await _step("cancel returns to menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 5): return false
+	_log("waiting past the connect timeout for late callbacks...")
+	await get_tree().create_timer(float(Product.online("p2p_connect_timeout_sec", 20.0)) + 5.0).timeout
+	_log("state after wait: %s, error '%s'" % [Session.State.keys()[Session.state], Session.last_error])
+	return Session.state == Session.State.MAIN_MENU and Session.last_error == ""
 
 
 func _client_badcode() -> bool:

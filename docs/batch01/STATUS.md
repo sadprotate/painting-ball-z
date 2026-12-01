@@ -23,10 +23,10 @@ Branch: `MFT-01-PG` (from `main` @ `2388af8`). Developer: PG.
 - [x] 18 — Ready system and start conditions
 - [x] 19 — Basic lobby text chat
 - [x] 20 — Basic match lifecycle
-- [ ] 21 — Navigation, cancellation and failure recovery
-- [ ] 22 — Multiplayer compatibility
-- [ ] 23 — Network diagnostics
-- [ ] 24 — Multiple local instance testing
+- [x] 21 — Navigation, cancellation and failure recovery
+- [x] 22 — Multiplayer compatibility
+- [x] 23 — Network diagnostics
+- [x] 24 — Multiple local instance testing
 - [ ] 25 — Standalone Windows export
 - [ ] 26 — Categorized implementation documentation
 - [ ] 27 — Final integration and regression test
@@ -45,6 +45,10 @@ Branch: `MFT-01-PG` (from `main` @ `2388af8`). Developer: PG.
 - 11: `ui/theme/mft_theme.tres` (grayscale, square, default font) via `gui/theme/custom`; `UIKit` layout helpers. Screenshots (main menu, lobby): layout and theme OK.
 - 12: Buses Master/Music/UI/Effects/Ambience/Voice, `Audio` autoload (volumes persisted per profile, automatic button sounds, de-duplication, non-restarting looped music), `AudioLibrary` resource, generated original WAVs (`tools/generate_audio.py`). Tests: settings probe PASS (volume + mute + name persisted, 6 buses); generator deterministic PASS. Audible check: HUMAN TEST REQUIRED.
 - 09, 13–20: `App` main scene and screens (main menu with name editing, host, join/browser, lobby with chat/ready/start, progress/loading with Cancel, escape menu, settings, dialogs) and `world/placeholder_room.tscn` (room, 8 spawn markers, camera with mouse look, plain avatars turned by unreliable look messages; no nameplates). Tests: compile probe 33/33 PASS; e2e pair with full UI and real world loading (ENet) PASS; name persistence PASS. EOS lobby creation/browser/private code join: BLOCKED (credentials).
+- 21: Cancel (creating/joining/loading) and leave all go through `Session.leave()` with cleanup; failures show a dialog with Retry where meaningful; finite timeouts in `online/*`. New e2e roles: cancel joining, graceful host leave, host process kill, chat burst. All PASS (ENet).
+- 22: Separate app version / protocol version; lobby metadata, browser column, join precheck and handshake enforcement (`client_badproto` PASS).
+- 23: F3 overlay (`ui/diagnostics_overlay.gd`) and `AppLog` categories; screenshot with overlay OK; unmeasured values labelled.
+- 24: `tools/launch_instances.ps1` (tiled windows, dev profiles, optional `-Enet`/`-EngineArgs`), profile isolation and locks, headless scripted clients (`tests/e2e`). Launcher smoke test PASS (2 headless instances, profiles dev1/dev2). Distinct EOS identities per profile: BLOCKED (credentials).
 
 ## Decisions
 - 03 (owner): credentials come from `Desktop\Creds.txt` (the brief's `eos_credentials.txt` does not exist); EOSG download approved; addon committed to the repo rather than installed by a script.

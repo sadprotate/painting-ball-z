@@ -119,9 +119,9 @@ func connection_status_text() -> String:
 		return "No peer connection"
 	match multiplayer.multiplayer_peer.get_connection_status():
 		MultiplayerPeer.CONNECTION_CONNECTED:
-			return "Hosting (P2P)" if is_host else "Connected to host (P2P)"
+			return "Hosting" if is_host else "Connected to host"
 		MultiplayerPeer.CONNECTION_CONNECTING:
-			return "Connecting (P2P)"
+			return "Connecting"
 	return "Disconnected"
 
 

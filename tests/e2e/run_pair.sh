@@ -1,18 +1,22 @@
 #!/usr/bin/env bash
 # Runs a host and one client session_e2e instance (Git Bash) and prints both exit codes.
 # Usage: tests/e2e/run_pair.sh <godot_console_exe> <work_dir> <client_role> [extra args...]
-#   client_role: client | client_badcode | client_badproto
+#   roles: "<client_role>" or "<host_role>:<client_role>"
+#     host roles: host (default) | host_leave | host_crash
+#     client roles: client | client_badproto | client_hostleft
 #   extra args are passed to both instances, e.g. --provider=enet or --e2e-private
 # Logs: <work_dir>/host.log and <work_dir>/client.log
 G="$1"; DIR="$2"; ROLE="$3"; shift 3
+HOST_ROLE=host
+case "$ROLE" in *:*) HOST_ROLE="${ROLE%%:*}"; ROLE="${ROLE#*:}";; esac
 mkdir -p "$DIR"; rm -f "$DIR/code.txt"
 cd "$(dirname "$0")/../.." || exit 2
-timeout 240 "$G" --headless --path . res://tests/e2e/session_e2e.tscn -- --profile=dev1 --e2e-role=host --e2e-dir="$DIR" "$@" > "$DIR/host.log" 2>&1 &
+timeout 240 "$G" --headless --path . res://tests/e2e/session_e2e.tscn -- --profile=dev1 --e2e-role="$HOST_ROLE" --e2e-dir="$DIR" "$@" > "$DIR/host.log" 2>&1 &
 HOST=$!
 sleep 2
 timeout 240 "$G" --headless --path . res://tests/e2e/session_e2e.tscn -- --profile=dev2 --e2e-role="$ROLE" --e2e-dir="$DIR" "$@" > "$DIR/client.log" 2>&1
 C=$?
-if [ "$ROLE" != "client" ]; then
+if [ "$ROLE" = "client_badproto" ]; then
 	# Negative roles never complete the host scenario; stop only our host instance.
 	kill "$HOST" 2>/dev/null
 fi

@@ -50,11 +50,12 @@ Suggested categories (create only when needed; consolidate related features):
 | `player.md` | Movement, stamina, cameras, player synchronization and animations |
 | `interactions.md` | Shared physics, pickup/throw, doors, lights, signs and object authority |
 | `communication.md` | Voice and text, audio routing, proximity, occlusion, mute and microphone behavior |
+| `audio.md` | Audio buses, volumes, centralized audio resources, generated placeholder sounds/music and their replacement |
 | `settings_ui.md` | Menus, graphics/audio preferences, persistence and UI conventions |
 | `administration.md` | Host permissions, kicks, voting, timer and match controls |
 | `testing_diagnostics.md` | Test map, test commands, diagnostics, multi-instance setup and human verification procedures |
 
-These are category boundaries, not a mandate to create nine empty files. Keep related features together (for example, never create separate keyboard and mouse documents); split a category only if it becomes unwieldy and update the index. Do not imply controller support is required now merely because it belongs in controls.md if added later.
+These are category boundaries, not a mandate to create empty files. Keep related features together (for example, never create separate keyboard and mouse documents); split a category only if it becomes unwieldy and update the index. Do not imply controller support is required now merely because it belongs in controls.md if added later.
 
 Each category document must describe the current implementation, including:
 - Purpose, behavior, rules, edge cases and configuration sources.
@@ -77,6 +78,15 @@ Batch records preserve the original prompt, progress, decisions, unresolved issu
 - Use lightweight placeholder assets, not production art. Keep gameplay parameters configurable and test-map code separate from reusable systems.
 
 ## 5. Template requirements
+
+### Permanent design requirements
+- All interfaces are intentionally bland, neutral, grayscale and square, using one centralized, replaceable UI theme. No decorative artwork, game-specific branding or animated backgrounds.
+- Basic generated placeholder audio and neutral menu music are required; every audio asset must be easily replaceable.
+- Centralized product configuration: a developer changes game identity (name, version, network protocol version, studio) and EOS credentials without modifying networking source code. Exported players never supply EOS credentials manually.
+- No infinite loading screens. Every asynchronous network operation handles success, failure, timeout and cancellation. Every menu has an appropriate navigation or exit path. Leaving or cancelling a session cleans up underlying network resources.
+- Player character input is disabled while typing in chat or using menus. Menus never pause the multiplayer world.
+- Player names stay separate from authenticated network identities. Names appear in lobbies, chat, administration and diagnostics, never as floating world nameplates.
+- Preserve the full roadmap (§10) without implementing future batches prematurely.
 
 ### Menus and settings
 - Main menu: Host Game, Join Game (browser/code), Settings, Exit. Lobby and in-game pause menus provide settings and appropriate leave/disconnect actions.
@@ -178,3 +188,15 @@ Developer-specific setups, recorded so sessions need not rediscover them. These 
 - Version check, expected `4.7.2.stable.mono.official.ed1daf0bf`, exit 0:
   - PowerShell: `& "C:\Users\orsin\OneDrive\Desktop\godot\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64_console.exe" --version`
   - Git Bash: `"/c/Users/orsin/OneDrive/Desktop/godot/Godot_v4.7.2-stable_mono_win64/Godot_v4.7.2-stable_mono_win64_console.exe" --version`
+
+## 10. Master roadmap
+
+Batch scope for planning only; implement a batch only when the developer authorizes it (§2). `Roadmap.png` at the project root is the owner's visual reference; this written roadmap and the latest authorized batch brief take precedence where they differ.
+
+- **00 — Development Workflow (completed).** GitHub repository, batch versioning, permanent instructions, documentation practices and development environment.
+- **01 — Multiplayer Foundation & Lobby System.** EOS integration, centralized game and credential configuration, authentication, persistent player identities, player names, main menu, lobby browser, public/private lobbies, lobby codes, ready-up, text chat, P2P transport, match lifecycle, cancellation, connection errors, basic diagnostics, foundational audio system, menu music, menu sounds and standalone Windows exports.
+- **02 — First-Person Controller & Interactive World.** Walking, sprinting, jumping, crouching, stamina, first/third-person cameras, synchronized movement, animations, interactions, networked physics and a lightweight test map: eight spawn points, beach ball with pickup/carry/drop/throw, readable wall signs, doors, light switches, real-time lights and dynamic shadows, movement obstacles, crouching areas, hallways, corners and separate rooms. Basic generated player and interaction sounds (walk/run/crouch footsteps, jump, land, ball pickup/throw/bounce/impact, door open/close, switch clicks, generic interaction). Authoritative out-of-bounds recovery to a valid spawn point with velocity reset and synchronized position; no health or death system. No floating nameplates; no manual ball or object reset controls; objects stay where players leave them during a match.
+- **03 — Communication & Administration.** Global lobby voice, proximity voice, directional 3D audio, configurable distance attenuation, environmental and surface sounds, wall/corner/door occlusion with configurable muffling and full cutoff, microphone controls, speaking indicators, individual voice volumes and muting, lobby and in-game text chat. Immediate host kick, host/player-initiated vote kick with configurable rules and cooldown, player management, match timer, add-time, restart and return-to-lobby. Reusable spatial audio infrastructure shared by voices and environmental sounds; no duplicate playback from overlapping local and network events.
+- **04 — Multiplayer Reliability & Recovery.** Configurable late joining, authoritative world snapshots, three-minute reconnection window, reserved slots, player state restoration, graceful and unexpected host migration, manual host transfer, best-average-latency successor with deterministic tie-breaking, authority transfer, world state preservation and former-host reconnection as a regular player. Preserve timer, player states, object ownership/positions, doors, lights, moderation and admin permissions where applicable.
+- **05 — Complete Settings & Template Customization.** Complete FPS settings, graphics/display options, audio buses and volumes, keyboard/mouse bindings, sensitivity, independent X/Y inversion, cameras, accessibility, persistent preferences, low-spec preset and reusable neutral interfaces. Complete Escape menu (cursor release, resume, settings, player management, host administration, leave match, exit game, selectable/copyable lobby code); the world keeps running while a player uses menus. Easy developer-only configuration of game name, game version, network protocol version, studio name and EOS credentials.
+- **06 — Final Validation & Template Release.** Eight-player testing, artificial latency/loss testing where feasible, performance testing, resource cleanup, optimization, complete regression, final documentation, standalone Windows exports, credential-free template distribution, independent project duplication, separate EOS product verification and release as MFT 1.0.0.

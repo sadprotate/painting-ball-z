@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="AudioLibrary" format=3]
+
+[ext_resource type="Script" path="res://audio/audio_library.gd" id="1"]
+[ext_resource type="AudioStream" path="res://assets/audio/ui/click.wav" id="2"]
+[ext_resource type="AudioStream" path="res://assets/audio/ui/select.wav" id="3"]
+[ext_resource type="AudioStream" path="res://assets/audio/ui/confirm.wav" id="4"]
+[ext_resource type="AudioStream" path="res://assets/audio/ui/back.wav" id="5"]
+[ext_resource type="AudioStream" path="res://assets/audio/ui/notify.wav" id="6"]
+[ext_resource type="AudioStream" path="res://assets/audio/ui/error.wav" id="7"]
+[ext_resource type="AudioStream" path="res://assets/audio/music/menu_loop.wav" id="8"]
+
+[resource]
+script = ExtResource("1")
+ui_click = ExtResource("2")
+ui_select = ExtResource("3")
+ui_confirm = ExtResource("4")
+ui_back = ExtResource("5")
+ui_notify = ExtResource("6")
+ui_error = ExtResource("7")
+menu_music = ExtResource("8")

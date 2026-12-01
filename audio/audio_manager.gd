@@ -1,0 +1,138 @@
+extends Node
+## Autoload "Audio": central playback, bus volumes and automatic interface sounds.
+##
+## Buses (default_bus_layout.tres): Master, Music, UI, Effects, Ambience, Voice. Volumes are
+## linear 0..1, persisted per profile in Settings ([audio] <bus>_volume).
+## Interface sounds are wired automatically for every BaseButton that enters the tree:
+##   pressed -> "click" (override per button with meta "ui_sound" = &"confirm"/&"back"/&"none"),
+##   hover/keyboard focus -> "select". The same sound never plays twice within MIN_REPEAT_MSEC.
+## Music keeps playing across menu screens; play_music() with the current id is a no-op.
+
+const BUSES: PackedStringArray = ["Master", "Music", "UI", "Effects", "Ambience", "Voice"]
+const LIBRARY_PATH := "res://audio/audio_library.tres"
+const MIN_REPEAT_MSEC := 60
+const DEFAULT_VOLUMES := {Master = 0.8, Music = 0.5, UI = 0.8, Effects = 0.8, Ambience = 0.8, Voice = 0.8}
+
+var library: AudioLibrary
+var _music: AudioStreamPlayer
+var _music_id := &""
+var _music_tween: Tween
+var _players: Dictionary = {}  # sound id -> AudioStreamPlayer
+var _last_played: Dictionary = {}  # sound id -> msec
+
+
+func _ready() -> void:
+	library = load(LIBRARY_PATH) as AudioLibrary
+	if library == null:
+		AppLog.error("audio", "Audio library missing at %s; sounds disabled." % LIBRARY_PATH)
+		library = AudioLibrary.new()
+	for bus in BUSES:
+		if AudioServer.get_bus_index(bus) == -1:
+			AppLog.warn("audio", "Bus %s missing from the bus layout; adding it." % bus)
+			AudioServer.add_bus()
+			AudioServer.set_bus_name(AudioServer.bus_count - 1, bus)
+		_apply_volume(bus, get_volume(bus))
+	_music = AudioStreamPlayer.new()
+	_music.bus = "Music"
+	_music.finished.connect(_on_music_finished)
+	add_child(_music)
+	get_tree().node_added.connect(_on_node_added)
+
+
+func get_volume(bus: String) -> float:
+	return clampf(float(Settings.get_value("audio", bus.to_lower() + "_volume", DEFAULT_VOLUMES.get(bus, 0.8))), 0.0, 1.0)
+
+
+func set_volume(bus: String, linear: float) -> void:
+	linear = clampf(linear, 0.0, 1.0)
+	_apply_volume(bus, linear)
+	Settings.set_value("audio", bus.to_lower() + "_volume", linear)
+
+
+## Plays an interface sound: &"click", &"select", &"confirm", &"back", &"notify", &"error".
+func play_ui(id: StringName) -> void:
+	_play("ui_" + id, "UI")
+
+
+## Plays any library sound by id on the given bus (for future systems).
+func play(id: StringName, bus: String = "Effects") -> void:
+	_play(id, bus)
+
+
+func play_music(id: StringName = &"menu_music") -> void:
+	if _music_id == id and _music.playing:
+		return
+	var stream := library.get_stream(id)
+	if stream == null:
+		return
+	if _music_tween:
+		_music_tween.kill()
+	_music_id = id
+	_music.volume_db = 0.0
+	_music.stream = stream
+	_music.play()
+
+
+func stop_music(fade_sec: float = 0.6) -> void:
+	if _music_id == &"":
+		return
+	_music_id = &""
+	if _music_tween:
+		_music_tween.kill()
+	_music_tween = create_tween()
+	_music_tween.tween_property(_music, "volume_db", -40.0, fade_sec)
+	_music_tween.tween_callback(_music.stop)
+
+
+func current_music() -> StringName:
+	return _music_id
+
+
+func _play(id: StringName, bus: String) -> void:
+	var now := Time.get_ticks_msec()
+	if now - int(_last_played.get(id, -100000)) < MIN_REPEAT_MSEC:
+		return
+	var stream := library.get_stream(id)
+	if stream == null:
+		return
+	_last_played[id] = now
+	var player: AudioStreamPlayer = _players.get(id)
+	if player == null:
+		player = AudioStreamPlayer.new()
+		player.bus = bus
+		player.max_polyphony = 2
+		add_child(player)
+		_players[id] = player
+	player.stream = stream
+	player.play()
+
+
+func _apply_volume(bus: String, linear: float) -> void:
+	var index := AudioServer.get_bus_index(bus)
+	if index == -1:
+		return
+	AudioServer.set_bus_volume_db(index, linear_to_db(maxf(linear, 0.0001)))
+	AudioServer.set_bus_mute(index, linear <= 0.001)
+
+
+func _on_music_finished() -> void:
+	if _music_id != &"":
+		_music.play()  # loops any stream format
+
+
+func _on_node_added(node: Node) -> void:
+	var button := node as BaseButton
+	if button == null or button.has_meta("_ui_sounds_wired"):
+		return
+	button.set_meta("_ui_sounds_wired", true)
+	button.pressed.connect(func() -> void:
+		var sound: StringName = button.get_meta("ui_sound", &"click")
+		if sound != &"none":
+			play_ui(sound))
+	var hover := func() -> void:
+		if not button.disabled and button.get_meta("ui_sound", &"click") != &"none":
+			play_ui(&"select")
+	button.mouse_entered.connect(hover)
+	button.focus_entered.connect(func() -> void:
+		if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			hover.call())  # keyboard/controller focus only; mouse already got its hover sound

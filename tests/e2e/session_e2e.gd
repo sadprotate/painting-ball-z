@@ -2,6 +2,7 @@
 ## Host:   godot --headless --path . res://tests/e2e/session_e2e.tscn -- --profile=dev1 --e2e-role=host --e2e-dir=<dir> [--provider=enet] [--e2e-private]
 ## Client: godot --headless --path . res://tests/e2e/session_e2e.tscn -- --profile=dev2 --e2e-role=client --e2e-dir=<dir> [--provider=enet]
 ## Extra client roles: client_badcode (invalid code), client_badproto (protocol mismatch).
+## --e2e-with-app also runs the real UI (ui/app.tscn) so screens and world loading are exercised.
 ## Exit 0 = every step passed; 1 = a step failed (the failing step is printed).
 extends Node
 
@@ -16,9 +17,13 @@ func _ready() -> void:
 			_args[arg.get_slice("=", 0)] = arg.get_slice("=", 1) if arg.contains("=") else "true"
 	Session.chat_received.connect(func(e: Dictionary) -> void: _chat.append(str(e.text)))
 	Session.look_received.connect(func(_u: String, _y: float, _p: float) -> void: _looks += 1)
-	Session.state_changed.connect(func(s: Session.State) -> void:
-		if s == Session.State.LOADING:
-			Session.report_loaded.call_deferred())
+	if _args.has("--e2e-with-app"):
+		# Full UI and real world loading (App calls Session.report_loaded itself).
+		add_child(load("res://ui/app.tscn").instantiate())
+	else:
+		Session.state_changed.connect(func(s: Session.State) -> void:
+			if s == Session.State.LOADING:
+				Session.report_loaded.call_deferred())
 	var role := str(_args.get("--e2e-role", ""))
 	var ok := false
 	match role:

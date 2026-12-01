@@ -1,0 +1,52 @@
+class_name ModalDialog
+extends Control
+## Modal message/confirmation dialog drawn inside the game window with the project theme.
+## Usage: var choice: String = await ModalDialog.ask(parent, "Title", "Message", ["Yes", "No"])
+## Escape selects the cancel choice (default: the last one).
+
+signal closed(choice: String)
+
+var _cancel_choice := ""
+
+
+static func ask(parent: Node, title: String, message: String, choices: PackedStringArray, cancel_choice: String = "") -> String:
+	var dialog := ModalDialog.new()
+	dialog._build(title, message, choices, cancel_choice if cancel_choice != "" else choices[choices.size() - 1])
+	parent.add_child(dialog)
+	return await dialog.closed
+
+
+func _build(title: String, message: String, choices: PackedStringArray, cancel_choice: String) -> void:
+	_cancel_choice = cancel_choice
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.6)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(dim)
+	var box := UIKit.centered_panel(self, Vector2(480, 0))
+	box.add_child(UIKit.label(title, &"HeaderLabel"))
+	box.add_child(UIKit.label(message, &"", true))
+	var row := UIKit.hbox()
+	row.alignment = BoxContainer.ALIGNMENT_END
+	box.add_child(row)
+	var first: Button
+	for choice in choices:
+		var b := UIKit.button(choice, _choose.bind(choice), &"back" if choice == cancel_choice else &"confirm")
+		row.add_child(b)
+		if first == null:
+			first = b
+	first.grab_focus.call_deferred()
+
+
+func _input(event: InputEvent) -> void:
+	if event.is_action_pressed("pause_menu") or event.is_action_pressed("ui_cancel"):
+		get_viewport().set_input_as_handled()
+		_choose(_cancel_choice)
+
+
+func _choose(choice: String) -> void:
+	if is_queued_for_deletion():
+		return
+	closed.emit(choice)
+	queue_free()

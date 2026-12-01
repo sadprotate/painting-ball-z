@@ -11,18 +11,18 @@ Branch: `MFT-01-PG` (from `main` @ `2388af8`). Developer: PG.
 - [x] 06 — Centralized EOS credentials
 - [x] 07 — EOS initialization
 - [x] 08 — Authentication and persistent identity
-- [ ] 09 — Player display name
+- [x] 09 — Player display name
 - [x] 10 — Network transport and authority
-- [ ] 11 — Centralized neutral UI theme
-- [ ] 12 — Foundational audio system
-- [ ] 13 — Main menu
-- [ ] 14 — Public and private lobby creation
-- [ ] 15 — Lobby browser
-- [ ] 16 — Lobby codes
-- [ ] 17 — Multiplayer lobby interface
-- [ ] 18 — Ready system and start conditions
-- [ ] 19 — Basic lobby text chat
-- [ ] 20 — Basic match lifecycle
+- [x] 11 — Centralized neutral UI theme
+- [x] 12 — Foundational audio system
+- [x] 13 — Main menu
+- [x] 14 — Public and private lobby creation
+- [x] 15 — Lobby browser
+- [x] 16 — Lobby codes
+- [x] 17 — Multiplayer lobby interface
+- [x] 18 — Ready system and start conditions
+- [x] 19 — Basic lobby text chat
+- [x] 20 — Basic match lifecycle
 - [ ] 21 — Navigation, cancellation and failure recovery
 - [ ] 22 — Multiplayer compatibility
 - [ ] 23 — Network diagnostics
@@ -42,6 +42,9 @@ Branch: `MFT-01-PG` (from `main` @ `2388af8`). Developer: PG.
 - 06: `config/eos_credentials.example.cfg` (committed), `config/eos_credentials.cfg` (gitignored), `EOSConfig` validation, `tools/import_eos_credentials.py`. Import of `Desktop\Creds.txt`: values empty → not imported (owner action needed).
 - 07–08: `NetworkProvider`, `Online`, `AsyncOp`, `EOSProvider` init + persistent Device ID login (networking.md). Tests: online probe without credentials → clear config error PASS; fake credentials → SDK init/platform create OK, InvalidCredentials reported clearly, clean shutdown PASS. Real EOS sign-in and PUID persistence: BLOCKED (credentials empty).
 - 10: `Session` (host-authoritative over SceneMultiplayer + provider peer, auth handshake), EOS lobbies/P2P in `EOSProvider`, dev-only `LocalENetProvider`. Tests (local ENet, two headless instances): full session e2e PASS, protocol mismatch rejection PASS, invalid/unknown code PASS. Real EOS P2P: BLOCKED (credentials).
+- 11: `ui/theme/mft_theme.tres` (grayscale, square, default font) via `gui/theme/custom`; `UIKit` layout helpers. Screenshots (main menu, lobby): layout and theme OK.
+- 12: Buses Master/Music/UI/Effects/Ambience/Voice, `Audio` autoload (volumes persisted per profile, automatic button sounds, de-duplication, non-restarting looped music), `AudioLibrary` resource, generated original WAVs (`tools/generate_audio.py`). Tests: settings probe PASS (volume + mute + name persisted, 6 buses); generator deterministic PASS. Audible check: HUMAN TEST REQUIRED.
+- 09, 13–20: `App` main scene and screens (main menu with name editing, host, join/browser, lobby with chat/ready/start, progress/loading with Cancel, escape menu, settings, dialogs) and `world/placeholder_room.tscn` (room, 8 spawn markers, camera with mouse look, plain avatars turned by unreliable look messages; no nameplates). Tests: compile probe 33/33 PASS; e2e pair with full UI and real world loading (ENet) PASS; name persistence PASS. EOS lobby creation/browser/private code join: BLOCKED (credentials).
 
 ## Decisions
 - 03 (owner): credentials come from `Desktop\Creds.txt` (the brief's `eos_credentials.txt` does not exist); EOSG download approved; addon committed to the repo rather than installed by a script.

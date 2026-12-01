@@ -34,10 +34,6 @@ window/stretch/aspect="expand"
 
 project/assembly_name="MFT"
 
-[editor_plugins]
-
-enabled=PackedStringArray("res://addons/mft_export/plugin.cfg")
-
 [gui]
 
 theme/custom="res://ui/theme/mft_theme.tres"

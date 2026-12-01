@@ -53,6 +53,10 @@ func _ready() -> void:
 	_on_session_state(Session.state)
 	if Profile.startup_error != "":
 		ModalDialog.ask(_dialogs, "Profile", Profile.startup_error, ["OK"])
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--smoke-exit="):
+			# Test aid: start normally, then leave through the regular exit path after N seconds.
+			get_tree().create_timer(arg.get_slice("=", 1).to_float()).timeout.connect(quit_app)
 
 
 func _process(_delta: float) -> void:
@@ -129,6 +133,9 @@ func quit_app() -> void:
 		var started := Time.get_ticks_msec()
 		while not done[0] and Time.get_ticks_msec() - started < EXIT_LEAVE_LIMIT_MSEC:
 			await get_tree().process_frame
+	Audio.stop_all()
+	await get_tree().process_frame
+	await get_tree().process_frame
 	get_tree().quit()
 
 

@@ -8,7 +8,6 @@
 | `net/` | Online services contract (`NetworkProvider`), async helper, session/lobby/match logic | No |
 | `net/eos/` | EOS implementation of `NetworkProvider`, credential loading (`EOSConfig`) | **Yes — only place that calls EOSG** |
 | `addons/epic-online-services-godot/` | Third-party EOSG GDExtension (patched, see networking.md) | Yes |
-| `addons/mft_export/` | Editor plugin syncing product metadata into Windows exports | No |
 | `audio/`, `assets/audio/` | Audio manager, bus layout, replaceable sound library | No |
 | `ui/` | Theme, screens, dialogs, overlays (no networking calls except through `Session`/`Online`) | No |
 | `world/` | Match world content (Batch 01: placeholder room). Future gameplay goes here | No |
@@ -32,7 +31,7 @@ Single source: **project.godot**, editable in the editor under Project > Project
 | `product/max_players` | Default/maximum lobby capacity, clamped to 1..8 (`Product.HARD_MAX_PLAYERS`) |
 | `online/*` | Provider (`eos`), credentials path, timeouts, lobby code length, chat limits |
 
-Export metadata: `addons/mft_export/product_export_plugin.gd` overrides the Windows preset's `application/product_name`, `file_description`, `company_name`, `file_version` and `product_version` from `Product` at export time (fields are hidden in the export dialog), so the values are never maintained twice. The plugin must stay enabled (`[editor_plugins]`).
+Export metadata: `tools/export_windows.ps1` copies `config/name`, `config/version` (as a four-part number) and `product/studio_name` into the Windows preset (`application/product_name`, `file_description`, `company_name`, `file_version`, `product_version`) in `export_presets.cfg` right before exporting, so the exe's file properties always match. An EditorExportPlugin using `_get_export_option_overrides` was tried first and removed: Godot 4.7.2 never calls it during command-line exports (verified with debug prints; the exe had empty product/company fields). When exporting from the editor UI instead, run the script once after changing these values.
 
 **Renaming the game or changing its version:** edit `application/config/name` / `application/config/version` (and `product/studio_name`) in Project Settings. Nothing else. Changing the name changes the user data folder, so saved settings and the EOS device identity start fresh for the renamed game.
 
@@ -55,4 +54,20 @@ Lock: `<profile dir>/instance.lock` holds `pid unix_time`, rewritten every 2 s; 
 - Gotcha: `-s` scripts run before autoloads exist (autoload names fail to compile there) and a script error inside `_init` leaves Godot running — always wrap test commands in `timeout`.
 
 ## History
-- Batch 01 T04–T05: module layout, `Product`, export metadata plugin, `Profile`, `Settings`, `TextRules`.
+- Batch 01 T04–T05: module layout, `Product`, `Profile`, `Settings`, `TextRules`.
+- Batch 01 T25: export metadata moved from an editor plugin to `tools/export_windows.ps1` (plugin overrides are ignored by CLI exports).
+
+## Windows export (Task 25)
+Prerequisites: Godot 4.7.2 **mono** export templates installed (Editor > Manage Export Templates; PG has them) and a filled `config/eos_credentials.cfg`.
+
+`powershell -ExecutionPolicy Bypass -File tools\export_windows.ps1 -Godot "<Godot console exe>"`
+1. Validates the five credential values (never printed); stops if any is missing. `-AllowMissingCredentials` makes an offline, UI-only test build.
+2. Syncs product metadata into `export_presets.cfg` (preset "Windows Desktop").
+3. Runs `--headless --export-release "Windows Desktop" build/windows/MFT.exe` (`-Output` to change).
+4. Checks the output: `MFT.exe`, `MFT.pck` (contains `config/eos_credentials.cfg` through the preset's include filter), `EOSSDK-Win64-Shipping.dll`, `libeosg.windows.template_release.x86_64.dll`, plus `xaudio2_9redist.dll`. Godot copies GDExtension dependency DLLs automatically.
+
+Output `build/windows/` (gitignored): copy the **whole folder** to another PC and run `MFT.exe`. No Godot, .NET, EOS SDK install, credentials file or Epic account is needed there (Windows 10/11 x64; the renderer falls back from D3D12 to Vulkan/OpenGL when needed). The preset excludes `tests/`, `tools/`, `docs/`, `build/`, `Roadmap.png` and the example credentials. Each PC creates its own device identity on first launch in `%APPDATA%\Godot\app_userdata\MFT\`.
+
+Smoke test of an exported build: `MFT.exe --resolution 640x360 -- --profile=dev7 --smoke-exit=3` starts normally and leaves through the regular exit path after 3 s.
+
+Verified (Batch 01): export with temporary fake credentials → the exported exe initializes EOS from the bundled DLLs and reports `InvalidCredentials`, proving the cfg is packed and read; exe properties MFT / MFT / 0.0.1.0; windowed smoke exit is clean (no leak warnings). Headless runs used to warn about a leaked music stream (dummy audio driver); music is now skipped when headless. Launch on a second PC: HUMAN TEST REQUIRED.

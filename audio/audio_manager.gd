@@ -39,6 +39,23 @@ func _ready() -> void:
 	get_tree().node_added.connect(_on_node_added)
 
 
+func _exit_tree() -> void:
+	stop_all()
+
+
+## Stops and releases every stream. Called before quitting (a stream still playing during engine
+## shutdown is reported as a leaked resource).
+func stop_all() -> void:
+	_music_id = &""
+	if _music_tween:
+		_music_tween.kill()
+	_music.stop()
+	_music.stream = null
+	for player: AudioStreamPlayer in _players.values():
+		player.stop()
+		player.stream = null
+
+
 func get_volume(bus: String) -> float:
 	return clampf(float(Settings.get_value("audio", bus.to_lower() + "_volume", DEFAULT_VOLUMES.get(bus, 0.8))), 0.0, 1.0)
 
@@ -62,6 +79,8 @@ func play(id: StringName, bus: String = "Effects") -> void:
 func play_music(id: StringName = &"menu_music") -> void:
 	if _music_id == id and _music.playing:
 		return
+	if DisplayServer.get_name() == "headless":
+		return  # the dummy audio driver never releases a playing stream (leak warning at exit)
 	var stream := library.get_stream(id)
 	if stream == null:
 		return

@@ -88,6 +88,8 @@ static func action_label(action: StringName) -> String:
 		if event is InputEventKey:
 			var key := event as InputEventKey
 			if key.physical_keycode != KEY_NONE:
+				if DisplayServer.get_name() == "headless":  # no keyboard layout to map through
+					return OS.get_keycode_string(key.physical_keycode)
 				return OS.get_keycode_string(DisplayServer.keyboard_get_keycode_from_physical(key.physical_keycode))
 			return OS.get_keycode_string(key.keycode)
 		if event is InputEventMouseButton:

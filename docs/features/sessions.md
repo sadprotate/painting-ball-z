@@ -32,6 +32,14 @@ MAIN_MENU, DISCOVERY (browser), CREATING, JOINING, LOBBY, STARTING (host only, b
 ## Ping and unreliable messages
 The host pings each client every second (unreliable), stores RTT per user_id in `Session.pings` and broadcasts the table. Clients display the host-measured RTT. Packet loss is not measured. Batch 02 removed the placeholder `send_look` RPCs; player states (`WorldSync`, player.md) are the unreliable traffic now.
 
+## World snapshot (Task 29, Batch 04 entry points)
+`WorldSync` (net/world_sync.gd) "World snapshot" section; the restorable state of a running match keyed by stable ids only:
+- `capture_snapshot() -> {version (SNAPSHOT_VERSION 1), protocol, map, time_ms, players: {user_id: capture_player()}, entities: {net_id: get_state()}}`. Player state: `pos`, `yaw`, `pitch`, `crouched`, `flashlight`, `stamina`, `holding` (net_id); on the host, remote players use their last accepted state and the host's stamina model. Entity states: door `{open, swing}`, switch `{on}`, prop `{holder, tp, t, pos, rot, vel, ang}`.
+- `snapshot_to_bytes()` / `snapshot_from_bytes()` (Godot binary, objects never decoded; malformed → `{}`). Size: 1468 bytes for the test map with one player, so more than one EOS packet (1170): Batch 04 must chunk it on the reliable channel.
+- `restore_snapshot(snap) -> bool` (host or offline; same version and map, else rejected): entity states applied by net_id and broadcast; holders not in the match are cleared (object stays where it was); present players teleported with yaw and stamina (`restore_player`); pitch/crouch/flashlight are owner-controlled and restored only for the host's own character. Unknown ids are skipped and logged.
+- Not yet: late join, reconnect, slot reservation, migration (Batch 04) — these call the functions above; nothing in Batch 02 sends a snapshot over the network.
+- Test: unit `test_world_snapshot` (test map: encode/decode unchanged, keyed by net_id/user_id, malformed rejected, change door/switch/ball/player then restore → all back, other map rejected). PASS.
+
 ## Tests
 `tests/e2e/session_e2e.tscn`, driven by `tests/e2e/run_pair.sh <godot_console> <dir> <role> [args]` (host = profile dev1, client = dev2):
 - `client`: join by code, roster, chat both ways, client start refused, ready, start, loading, active, ping, client leave, host leave. Local ENet (`--provider=enet`): PASS (Batch 01 T10, T27). EOS: needs two identities (one Windows user = one EOS identity) → HUMAN TEST REQUIRED.

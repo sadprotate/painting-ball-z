@@ -28,7 +28,8 @@ Gameplay code reads only these action names (never physical keys), so Batch 05 c
 - Clicking into the window to recapture the cursor never throws: the character sees the click first, while the cursor is still free, and ignores it; `App` then captures. Window focus loss releases held keys (engine behaviour); focus return recaptures when allowed.
 - `PlayerInput.action_label(action)` returns the first binding's short label ("E", "Left Mouse") for prompts, the HUD hint and signs.
 - Tests drive characters with `input.scripted = true` and set fields / call `press(action)` directly.
-- Test: `godot --path . res://tests/probes/input_gate_probe.tscn -- --profile=dev7 --provider=enet` (windowed, needs window focus): walk while captured, escape menu releases the cursor and stops movement at once, world keeps running, crosshair hidden, resume recaptures, focused text field blocks movement. Batch 02: 11/11 PASS.
+- Test: `godot --path . res://tests/probes/input_gate_probe.tscn -- --profile=dev7 --provider=enet` (windowed, needs window focus): walk while captured, escape menu releases the cursor and stops movement at once, world keeps running, crosshair hidden, resume recaptures, focused text field blocks movement, readable sign panel opens with interact, blocks input, closes with interact (without reopening) or Escape (without opening the escape menu). Batch 02: 17/17 PASS.
+- Headless runs: `action_label` uses the physical keycode directly (no keyboard layout mapping without a display server).
 
 ## History
 - Batch 02 T25: gameplay actions added; Batch 01 `pause_menu` and `toggle_diagnostics` kept.

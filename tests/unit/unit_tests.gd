@@ -232,6 +232,61 @@ func test_gameplay_noise() -> void:
 		check(GameNoise.audible_at(Vector3(1, 0, 10)).size() >= 1 and GameNoise.audible_at(Vector3(1, 0, 40)).is_empty(), "audible_at radius")
 
 
+func test_world_snapshot() -> void:
+	var was_host := Session.is_host
+	Session.is_host = true
+	var map := (load("res://world/test_map/test_map.tscn") as PackedScene).instantiate() as MatchWorld
+	add_child(map)
+	var player := (load("res://game/player/player.tscn") as PackedScene).instantiate() as PlayerCharacter
+	var user_id := Session.local_user_id()
+	player.setup(user_id, true, PlayerConfig.load_default())
+	player.input.scripted = true
+	map.players_root.add_child(player)
+	player.teleport(Vector3(3.0, 0.05, 4.0), 0.5)
+	WorldSync.register_player(player)
+	for i in 3:
+		await get_tree().physics_frame
+	var by_id := {}
+	for e in WorldSync.entities:
+		by_id[str(e.get("net_id"))] = e
+	var door := by_id.get("Interaction/DoorWallDoor") as Door
+	var light := by_id.get("Lighting/SpotlightSwitch") as LightSwitch
+	var ball := by_id.get("BeachBall") as NetProp
+	check(door != null and light != null and ball != null, "snapshot: test map entities found")
+	if door == null or light == null or ball == null:
+		map.queue_free()
+		Session.is_host = was_host
+		return
+	var snap := WorldSync.capture_snapshot()
+	var bytes := WorldSync.snapshot_to_bytes(snap)
+	var decoded := WorldSync.snapshot_from_bytes(bytes)
+	print("  snapshot: %d entities, %d players, %d bytes" % [snap.entities.size(), snap.players.size(), bytes.size()])
+	check(decoded == snap, "snapshot survives encoding unchanged")
+	check(decoded.entities.size() == WorldSync.entities.size() and decoded.players.has(user_id), "snapshot keyed by net_id and user_id")
+	check(WorldSync.snapshot_from_bytes(PackedByteArray([1, 2])).is_empty(), "malformed snapshot bytes rejected")
+	var ball_pos: Vector3 = snap.entities["BeachBall"].pos
+	# Change the world, then restore.
+	door.apply_state({open = true, swing = 1.0})
+	light.apply_state({on = true})
+	ball.apply_state({holder = "", pos = Vector3(6, 2, 6), rot = Quaternion.IDENTITY})
+	player.teleport(Vector3(-5.0, 0.05, -5.0), -1.0)
+	player.stamina.value = 10.0
+	await get_tree().physics_frame
+	check(WorldSync.restore_snapshot(decoded), "restore accepted")
+	check(not door.is_open and not light.is_on, "door and switch restored")
+	check(ball.global_position.distance_to(ball_pos) < 0.01, "ball position restored")
+	var saved: Dictionary = snap.players[user_id]
+	check(player.global_position.distance_to(saved.pos) < 0.01 and absf(player.rotation.y - float(saved.yaw)) < 0.001, "player position and yaw restored")
+	check(absf(player.stamina.value - float(snap.players[user_id].stamina)) < 0.01, "player stamina restored")
+	var other := snap.duplicate(true)
+	other.map = "res://elsewhere.tscn"
+	check(not WorldSync.restore_snapshot(other), "snapshot of another map rejected")
+	WorldSync.unregister_player(user_id)
+	map.queue_free()
+	await get_tree().process_frame
+	Session.is_host = was_host
+
+
 func test_sound_library() -> void:
 	var ids: Array[StringName] = [&"jump", &"ball_pickup", &"ball_throw", &"ball_drop", &"ball_impact_concrete",
 		&"ball_impact_metal", &"door_open", &"door_close", &"switch_click", &"flashlight_click", &"emitter_hum"]

@@ -3,7 +3,9 @@
 ## Hosts alone, starts the match, holds "move_forward" and checks: the character walks while the
 ## cursor is captured; opening the escape menu releases the cursor and stops movement at once
 ## (no stuck input) while the world keeps running; closing it resumes; a focused text field
-## blocks movement; the HUD crosshair hides while blocked. Exit 0 = PASS.
+## blocks movement; the HUD crosshair hides while blocked; reading a sign opens its panel (cursor
+## released, input blocked) and the interact key or Escape closes it without opening the escape
+## menu. Exit 0 = PASS.
 extends Node
 
 var _failures := PackedStringArray()
@@ -55,6 +57,25 @@ func _ready() -> void:
 	field.queue_free()
 	Input.action_release(&"move_forward")
 	await _wait(0.3)
+
+	# Readable sign (arena start sign at (4, 0, -10.5), facing +Z).
+	WorldSync.teleport_player(me.user_id, Vector3(4.0, 0.05, -8.8), 0.0)
+	me.pitch = deg_to_rad(-5.0)
+	await _wait(0.4)
+	_check(me.interaction_prompt == "Read sign", "sign prompt in view ('%s')" % me.interaction_prompt)
+	_press(&"interact")
+	await _wait(0.3)
+	_check(ReadablePanel.is_open(), "interact opens the sign panel")
+	_check(Input.mouse_mode == Input.MOUSE_MODE_VISIBLE and not App.instance.gameplay_input_allowed(), "sign panel releases the cursor and blocks input")
+	_press(&"interact")
+	await _wait(0.5)
+	_check(not ReadablePanel.is_open(), "interact closes the panel (and does not reopen it)")
+	_check(Input.mouse_mode == Input.MOUSE_MODE_CAPTURED, "cursor captured after closing")
+	_press(&"interact")
+	await _wait(0.3)
+	_press(&"pause_menu")
+	await _wait(0.4)
+	_check(not ReadablePanel.is_open() and App.instance.gameplay_input_allowed(), "escape closes the panel without opening the menu")
 	_finish()
 
 

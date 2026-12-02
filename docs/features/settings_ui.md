@@ -8,6 +8,7 @@ One theme: `ui/theme/mft_theme.tres`, applied project-wide by `gui/theme/custom`
 - `ui/app.tscn` / `ui/app.gd` (`App`, main scene, `App.instance`): layers — World (3D), UI screens (CanvasLayer 1, gray background), overlays (5: settings, escape menu), dialogs (10), diagnostics (20). Switches screens from `Session.state_changed`; never pauses the tree.
 - `ui/ui_kit.gd` (`UIKit`): `centered_panel`, `vbox`, `hbox`, `label`, `button(text, callable, sound)`, `line_edit`, `readonly_field`, `expand`, `spacer`.
 - `ui/modal_dialog.gd` (`ModalDialog.ask(parent, title, message, choices, cancel) -> choice`): in-window modal; Escape = cancel choice.
+- `ui/readable_panel.gd` (`ReadablePanel.open(title, text)`, `is_open()`): in-match reading panel for signs on the overlay layer (dimmed backdrop, theme panel, Close); a modal panel for input gating; interact/Escape close it; closes itself outside ACTIVE (interactions.md "Signs").
 
 | Session state | Screen |
 | --- | --- |

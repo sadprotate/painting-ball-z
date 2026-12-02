@@ -5,7 +5,7 @@
 ##   --shot-pos=x,y,z           move the local player (--shot-yaw=deg, --shot-pitch=deg)
 ##   --shot-use=id[;id...]      host-side use of entities by net_id (doors, switches)
 ##   --shot-hold                pick up the beach ball      --shot-flashlight   flashlight on
-##   --shot-tp                  third-person view
+##   --shot-tp                  third-person view           --shot-read         read the sign in view
 extends Node
 
 
@@ -59,6 +59,9 @@ func _ready() -> void:
 			me.input.press("flashlight")
 		if opts.has("--shot-tp"):
 			me.set_third_person(true)
+		if opts.has("--shot-read"):
+			await get_tree().create_timer(0.3).timeout
+			me.input.press("interact")
 		if opts.has("--shot-hud"):
 			me.interaction_prompt = "Open door"
 			me.stamina.value = 40.0

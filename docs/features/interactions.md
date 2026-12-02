@@ -47,12 +47,19 @@ Renderer unchanged (Forward+). Shadows on the sun (`directional_shadow_max_dista
 ## Flashlight
 See player.md "Flashlight": `F` toggles a `SpotLight3D` under the head; the flag is part of the player state, so remote players see the light and its direction (head pitch).
 
+## Signs (`game/objects/readable_sign.gd`, `ReadableSign`, `@tool`, Task 28)
+- Board on a post (or `wall_mounted`), built at runtime from exports: `title` (shown on the board, `Label3D`), `text` (multiline), `board_size`, `board_height`, `prompt` ("Read sign"). The board also shows "Read: <interact key>". Collision layer world|interactable, group `interactable`, not a network entity.
+- `interact_locally()` opens `ReadablePanel` (`ui/readable_panel.gd`) on the reader's screen only: title + full text in the theme panel, Close button; the interact key, Escape or Close closes it; it registers with `App.push_modal_panel()` (cursor released, gameplay input blocked, the world keeps running) and closes itself when the match ends. No host round trip.
+- Text placeholders `{action}` (e.g. `{interact}`, `{jump}`) are replaced with the current key label (`ReadableSign.expand_placeholders`, `PlayerInput.action_label`), so instructions follow rebinding. Test map: one sign per area (testing_diagnostics.md "Test map").
+
 ## Tests
 - Unit: `test_prop_snapshot_codec` (size, exact position, rotation, full packet under the EOS limit, malformed rejected, prompt only when free), `test_door_and_switch_state`, `test_door_never_traps` (close refused with a player in the sweep, closes when clear, reopens when someone steps in), `test_surface_lookup`, `test_graphics_settings`. PASS.
 - `bash tests/e2e/run_pair.sh <godot> <dir> host_objects:client_objects --provider=enet`: client walks to the ball and picks it up (ball in hand, hold pose), host's competing request refused, client throws (4/4 impacts heard on the client, impact noise event on the host), ball at rest at the identical position on both (0.0000 m), host opens the door and switches the lamp (client sees both), far door request refused, near request closes the door on both, client flashlight visible on the host, ball dropped when its holder leaves. Batch 02: PASS.
 - Visual (screenshot probe `--shot-match` options, see testing_diagnostics.md): third-person hold pose with both hands on the ball; lighting hall with lamp, spotlight and flashlight. One fix from the captures: flashlight moved ahead of the first-person hands (the hand cast a shadow wedge).
+- Signs: `input_gate_probe` (prompt in view, interact opens the panel, cursor released and input blocked, interact closes without reopening, Escape closes without opening the escape menu) PASS; map probe (6 signs reachable, placeholders resolved) PASS; capture of the open start sign: layout OK. Sign readability at a distance on the laptop: HUMAN TEST REQUIRED.
 - HUMAN TEST REQUIRED: throw feel and the post-throw pause on the thrower's screen, door feel, shadow quality on the laptop, two-PC EOS sync of all objects.
 
 ## History
 - Batch 02 T07, T13–T19: interaction system, ownership, beach ball, doors, switches/fixtures, shadow settings, flashlight.
 - Batch 02 T20: surface definitions/library; T22: object sounds generated.
+- Batch 02 T28: readable signs and reading panel; T29: entity states included in `WorldSync.capture_snapshot()` (sessions.md "World snapshot").

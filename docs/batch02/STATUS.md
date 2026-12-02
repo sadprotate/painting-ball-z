@@ -29,9 +29,9 @@ Branch: `MFT-02-PG` (from `main` @ `b98a161`). Developer: PG.
 - [x] 24 — Reusable gameplay noise infrastructure
 - [x] 25 — Centralized input actions
 - [x] 26 — Input handling and existing gameplay menus
-- [ ] 27 — Lightweight multiplayer testing map
-- [ ] 28 — Readable signs and test instructions
-- [ ] 29 — Serializable player and world state
+- [x] 27 — Lightweight multiplayer testing map
+- [x] 28 — Readable signs and test instructions
+- [x] 29 — Serializable player and world state
 - [ ] 30 — Categorized implementation documentation
 - [ ] 31 — Final integration and regression testing
 - [ ] 32 — Human multiplayer playtest checklist
@@ -47,6 +47,7 @@ Branch: `MFT-02-PG` (from `main` @ `b98a161`). Developer: PG.
 - 10 + 26 (one commit; the HUD visibility depends on the gate): `MatchHud` (crosshair, prompt, stamina bar, notices, controls hint), `PlayerCharacter.interaction_prompt`, `PlayerInput.action_label`, `App.hud()` / `overlay_layer()`. The Batch 01 escape menu already had Resume, Settings, copyable code, Leave Match, Exit Game and no pausing; kept. Tests: compile probe 53 files PASS; HUD screenshot (1, `--shot-match`) — layout OK after moving the stamina bar above the hint; `input_gate_probe` 11/11 PASS. Readability at other resolutions and feel: HUMAN TEST REQUIRED.
 - 07, 13–19 (one commit; entity registry, validation, prop sync and the test-map objects depend on each other): `PlayerInteractor`, WorldSync entities (`register_entities`, `request_interact`/`check_reach`, `broadcast_entity`, prop snapshots, `request_release`, `release_objects_of`), `NetProp` + beach ball, `Door`, `LightSwitch`, `LightFixture`, `GraphicsSettings`, flashlight, `Audio.play_at` (positional pool, refined in T23), `SurfaceLibrary`/`SurfaceDefinition` (completed in T20), `GameNoise` autoload (completed in T24); test map: ground, interaction plaza, lighting building, ball. Task 07: reach/hold/throw/drop now fire from real interactions. Tests: unit 8/8 PASS (prop codec, door/switch state, door never traps, surfaces, graphics); compile probe 71 files PASS; ENet pair `host_objects:client_objects` PASS (see interactions.md); visual: 2 captures (hold pose; lighting hall) — fix: flashlight moved ahead of the first-person hands. Failed approach: rotating a hinge parent of an `AnimatableBody3D` left the physics panel closed (client hit the closed position) → the panel body is moved directly. Sounds (door, switch, ball, flashlight) are wired by id; the generated files come in T21–T22. HUMAN TEST REQUIRED: feel, throw latency on the thrower's screen, EOS two-PC sync.
 - 20–24 (one commit; sounds, surfaces, spatial playback and noise share the footstep/impact paths): generator extended (`tools/generate_audio.py`, 28 new WAVs, UI/music files byte-identical), `tools/build_audio_library.gd` (library ids, footstep randomizers), `PlayerSounds`, head `AudioListener3D`, `Audio.play_at` spatial profiles + duplicate guard, `SoundEmitter`, Effects/Ambience sliders, `NoiseConfig.step_intensity`, noise from footsteps/landings/doors/switches/pickups. Tests: unit 10/10 PASS (`test_sound_library`, `test_gameplay_noise`); compile 75 files PASS; player probe 31/31 PASS; ENet pairs play (incl. 3 client footstep noise events at 0.5 on the host) and objects PASS. Headless leak messages for audio playbacks at exit are a dummy-driver artifact (none windowed); test scripts now stop audio before quitting. HUMAN TEST REQUIRED: listening (balance, surfaces distinct, attenuation, no doubles).
+- 27–29 (one commit; the signs live in the generated map and the snapshot test uses it): generator areas `_movement_area` (jump blocks, stairs + platform + 25° slope, 55° slope, crouch tunnel, out-of-bounds pier) and `_sound_area` (emitter room, quiet room, L-shaped corridor, 5 more doors), `_ramp` and `_sign` helpers; `ReadableSign` + `ReadablePanel`, 6 signs; `WorldSync.capture_snapshot`/`capture_player`/`restore_snapshot`/`restore_player`/`snapshot_to_bytes`/`snapshot_from_bytes`. **Fixed** a controller step-up failure on 0.25 m risers with 0.4 m treads, found by the new map probe (down-sweep hit the next riser's edge → half-distance retry). Tests: map probe 14/14 PASS; player probe 31/31 PASS (re-run after the step-up change); input gate 17/17 PASS (6 new sign checks); unit 11/11 PASS (`test_world_snapshot`); compile 79 files PASS. Captures (2): movement-course sign (title readable on the board) and the open start-sign panel (layout OK). Windowed gate run printed "7 RIDs of type Texture leaked" at exit (sign `Label3D`s freed during quit; no functional effect). HUMAN TEST REQUIRED: course feel, sign readability, emitter audibility through the doors.
 
 ## Decisions
 - 03: Movement is owner-simulated and host-validated (not server-simulated with reconciliation); shared world objects are host-authoritative. Rationale in architecture.md.
@@ -60,6 +61,9 @@ Branch: `MFT-02-PG` (from `main` @ `b98a161`). Developer: PG.
 - 16: Doors swing away from the opener; closing is refused/undone while a player is in the sweep.
 - 23: Sound duplication is prevented by design (one trigger per sound) plus a 40 ms same-id/same-spot guard in `Audio.play_at`; the local player hears from the head, not the third-person camera.
 - 24: Gameplay noise uses the host's view of each player (interpolated proxies) and is independent of audio settings.
+- 27: Sound area rooms and the L corridor are open-top (sunlit, cheap); occlusion in Batch 03 uses walls and doors, not roofs.
+- 28: Signs are local-only interactables (no host round trip, no network state); placeholders follow the current bindings.
+- 29: Snapshots use Godot binary serialization of plain dictionaries (stable ids only); restoring crouch/flashlight of remote players is left to their owners (Batch 04 reconnect flow).
 - 12: The test map is generated by a script (`tools/build_test_map.gd`) so every area stays reproducible and reviewable as code; the outputs are normal scenes.
 
 ## Questions

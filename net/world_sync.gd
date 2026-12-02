@@ -29,6 +29,8 @@ var entities: Array[Node] = []
 const REACH_TOLERANCE := 1.0  # host view of a remote player lags behind; metres of slack
 const LOS_MASK := 1 | 4 | 8
 const MAX_PROPS_PER_PACKET := 28
+## Format version of capture_snapshot() (bump when its fields change incompatibly).
+const SNAPSHOT_VERSION := 1
 
 var _records: Dictionary = {}  # host only: user_id -> validation record
 var _relay: Dictionary = {}  # host only: user_id -> latest accepted record bytes
@@ -459,6 +461,117 @@ func _apply_teleport(tp: int, pos: Vector3, yaw: float, stamina_value: float, re
 	me.stamina.value = clampf(stamina_value, 0.0, me.stamina.max_value)
 	if reason != "":
 		player_recovered.emit(me.user_id, reason)
+
+
+# --- World snapshot (Batch 04 entry points) ---------------------------------------------------
+# The complete restorable state of a running match, keyed only by stable ids: players by user_id
+# (never peer ids or display names), entities by net_id. Plain values only (no objects), so it
+# survives var_to_bytes/bytes_to_var. Late join, reconnect and host migration (Batch 04) send
+# and apply this; Batch 02 provides capture, encoding and host-side restoration.
+
+## The world as this peer's authority sees it. On the host: remote players at their last
+## accepted state with the host's stamina model. {} entries when no world is loaded.
+func capture_snapshot() -> Dictionary:
+	var snap := {
+		version = SNAPSHOT_VERSION, protocol = Product.protocol_version(),
+		map = world.scene_file_path if world else "", time_ms = Time.get_ticks_msec(),
+		players = {}, entities = {},
+	}
+	if world == null:
+		return snap
+	for user_id: String in players:
+		snap.players[user_id] = capture_player(user_id)
+	for entity in entities:
+		snap.entities[str(entity.get("net_id"))] = entity.get_state()
+	return snap
+
+
+## One player's restorable state: position, yaw, pitch, crouch, flashlight, stamina, held object.
+func capture_player(user_id: String) -> Dictionary:
+	var player: PlayerCharacter = players.get(user_id)
+	if player == null:
+		return {}
+	var pos := player.global_position
+	var stamina := player.stamina.value
+	var rec: Dictionary = _records.get(user_id, {})
+	if not rec.is_empty() and user_id != Session.local_user_id():
+		pos = rec.pos
+		stamina = (rec.stamina as Stamina).value
+	var held := held_by(user_id)
+	return {
+		pos = pos, yaw = player.rotation.y, pitch = player.pitch, crouched = player.crouched,
+		flashlight = player.flashlight_on, stamina = stamina, holding = str(held.net_id) if held else "",
+	}
+
+
+## Host (or offline): applies a capture_snapshot() result to the running world of the same map
+## and sends the outcome to every client: entities by net_id (apply_state + broadcast), players
+## present by user_id (teleported with yaw and stamina; held objects of absent players are
+## dropped). Crouch, pitch and flashlight stay owner-controlled: they are restored only for the
+## host's own character. Unknown ids are skipped and logged. Returns false if incompatible.
+func restore_snapshot(snap: Dictionary) -> bool:
+	if world == null or not multiplayer.is_server():
+		return false
+	if int(snap.get("version", 0)) != SNAPSHOT_VERSION or str(snap.get("map", "")) != world.scene_file_path:
+		AppLog.error("world", "Snapshot rejected: version %s, map '%s'." % [snap.get("version"), snap.get("map")])
+		return false
+	var by_id := {}
+	for entity in entities:
+		by_id[str(entity.get("net_id"))] = entity
+	var skipped := 0
+	var entity_states: Dictionary = snap.get("entities", {})
+	for net_id: Variant in entity_states:
+		var entity: Node = by_id.get(str(net_id))
+		var state: Variant = entity_states[net_id]
+		if entity == null or not state is Dictionary:
+			skipped += 1
+			continue
+		var copy := (state as Dictionary).duplicate()
+		if copy.has("holder") and not players.has(str(copy.holder)):
+			copy.holder = ""  # the holder is not in the match: the object stays where it was
+		entity.apply_state(copy)
+		broadcast_entity(entity)
+	var player_states: Dictionary = snap.get("players", {})
+	for user_id: Variant in player_states:
+		var state: Variant = player_states[user_id]
+		if not players.has(str(user_id)) or not state is Dictionary:
+			skipped += 1
+			continue
+		restore_player(str(user_id), state)
+	AppLog.info("world", "Snapshot restored: %d entities, %d players, %d skipped." % [
+			entity_states.size(), player_states.size(), skipped])
+	return true
+
+
+## Host: moves a present player to a captured state (see restore_snapshot).
+func restore_player(user_id: String, state: Dictionary) -> void:
+	var pos: Variant = state.get("pos")
+	var player: PlayerCharacter = players.get(user_id)
+	if player == null or not pos is Vector3 or not (pos as Vector3).is_finite():
+		return
+	var rec: Dictionary = _records.get(user_id, {})
+	if not rec.is_empty():
+		var model := rec.stamina as Stamina
+		model.value = clampf(float(state.get("stamina", model.value)), 0.0, model.max_value)
+	teleport_player(user_id, pos, float(state.get("yaw", 0.0)))
+	if user_id == Session.local_user_id():
+		player.pitch = float(state.get("pitch", 0.0))
+		if bool(state.get("flashlight", false)) != player.flashlight_on:
+			player.set_flashlight(bool(state.get("flashlight", false)))
+
+
+## Snapshot encoding for transfer or storage (Godot binary serialization, objects never decoded).
+## Size grows with players and entities; the test map with 8 players exceeds one EOS packet
+## (1170 bytes), so Batch 04 sends it in chunks over the reliable channel.
+static func snapshot_to_bytes(snap: Dictionary) -> PackedByteArray:
+	return var_to_bytes(snap)
+
+
+static func snapshot_from_bytes(bytes: PackedByteArray) -> Dictionary:
+	if bytes.size() < 4:
+		return {}
+	var value: Variant = bytes_to_var(bytes)
+	return value if value is Dictionary else {}
 
 
 func _rebuild_order_map() -> void:

@@ -329,19 +329,26 @@ func _try_step_up(delta: float) -> void:
 	if test_move(from, up):
 		return  # no headroom
 	var raised := from.translated(up)
-	var probe := motion.normalized() * (config.radius + 0.12)
-	if test_move(raised, probe):
-		return  # still blocked: a wall, not a step
-	var ahead := raised.translated(probe)
-	if not test_move(ahead, Vector3.DOWN * (config.step_height + 0.05), collision):
-		return  # nothing to stand on
-	if collision.get_normal().angle_to(Vector3.UP) > floor_max_angle:
+	# Move ahead at the raised height, up to radius + 0.12 m or the next riser of a staircase.
+	var forward := motion.normalized() * (config.radius + 0.12)
+	if test_move(raised, forward, collision):
+		forward = collision.get_travel()
+		if forward.length() < config.radius * 0.5:
+			return  # still blocked: a wall, not a step
+	# Look for walkable ground below, at the full distance and then half of it (on short treads
+	# the full distance lands on the next riser's edge, which reports a steep normal).
+	for fraction: float in [1.0, 0.5]:
+		var ahead := raised.translated(forward * fraction)
+		if not test_move(ahead, Vector3.DOWN * (config.step_height + 0.05), collision):
+			return  # nothing to stand on
+		if collision.get_normal().angle_to(Vector3.UP) > floor_max_angle:
+			continue
+		var rise := config.step_height - collision.get_travel().length()
+		if rise > 0.01:
+			global_position.y += rise + 0.005
+			if camera_rig:
+				camera_rig.absorb_vertical_jump(rise)
 		return
-	var rise := config.step_height - collision.get_travel().length()
-	if rise > 0.01:
-		global_position.y += rise + 0.005
-		if camera_rig:
-			camera_rig.absorb_vertical_jump(rise)
 
 
 ## Shared by local landings and remote state changes.

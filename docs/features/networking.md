@@ -83,7 +83,10 @@ Limitations (verified Batch 01): the EOS SDK stores the Device ID credential in 
 - **Packet size limit (Batch 02):** `EOSGMultiplayerPeer._put_packet` refuses packets larger than the EOS maximum (1170 bytes; library messages "Failed to send packet. Packet size exceeds limits.") and does not fragment. Every RPC must stay below about 1.1 KB including SceneMultiplayer overhead; gameplay packets are compact binary (architecture.md, "Gameplay architecture"). The local ENet provider has no such limit, so ENet tests alone cannot catch oversize packets: unit tests measure the encoded sizes. EOS P2P does NAT traversal and falls back to Epic relays automatically (default relay control). Godot reliable and unreliable transfer modes are supported.
 
 ## Gameplay traffic (Batch 02)
-`WorldSync` (`net/world_sync.gd`) uses the same SceneMultiplayer peer as `Session`: `_rpc_state` (client→host, unreliable, 37 bytes), `_rpc_states` (host→clients, unreliable, 37 bytes × players), `_rpc_teleport` (host→owner, reliable). Every gameplay packet stays below the 1170-byte EOS limit (unit tests). Details: player.md "Network synchronization".
+`WorldSync` (`net/world_sync.gd`) uses the same SceneMultiplayer peer as `Session`:
+- Players: `_rpc_state` (client→host, unreliable, 37 bytes), `_rpc_states` (host→clients, unreliable, 37 bytes × players), `_rpc_teleport` (host→owner, reliable). Details: player.md "Network synchronization".
+- World entities: `_rpc_interact` and `_rpc_release` (client→host requests, reliable), `_rpc_entity_state` (host→clients, reliable, small dictionaries), `_rpc_props` (host→clients, unreliable, 37-byte prop records, ≤ 28 per packet = 1036 bytes). Details: interactions.md.
+- Every gameplay packet stays below the 1170-byte EOS limit (unit tests measure them). The world snapshot (sessions.md) is larger (1.5 KB for the test map with one player) and is not sent in Batch 02; Batch 04 must chunk it.
 
 ## Development-only local provider
 `net/local/enet_provider.gd` (`LocalENetProvider`), selected per instance with `-- --provider=enet`, never by project settings. ENet on 127.0.0.1 (or `--enet-address=`), code → UDP port 24600–24799, no browser, identity `local-<profile>-<hex>` stored in the profile. Used to test session logic without EOS; diagnostics show its name ("LOCAL ENet (dev only, not EOS)"). It is not evidence of EOS connectivity.

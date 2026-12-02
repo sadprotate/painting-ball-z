@@ -25,6 +25,7 @@ var _loading_world := false
 var _escape_menu: EscapeMenu
 var _settings: SettingsPanel
 var _exiting := false
+var _modal_panels := 0
 
 
 func _enter_tree() -> void:
@@ -237,9 +238,29 @@ func _close_escape_menu() -> void:
 	_update_mouse()
 
 
+## True while the match owns keyboard and mouse: ACTIVE, no menu, settings, dialog or overlay
+## panel open, and no focused text field (Batch 03 chat). PlayerInput reads nothing otherwise.
+func gameplay_input_allowed() -> bool:
+	if Session.state != Session.State.ACTIVE or _escape_menu != null or _settings != null \
+			or _dialogs.get_child_count() > 0 or _exiting or _modal_panels > 0:
+		return false
+	var focus := get_viewport().gui_get_focus_owner()
+	return not (focus is LineEdit or focus is TextEdit)
+
+
+## Overlay panels that need the cursor (e.g. a readable sign) register while open.
+func push_modal_panel() -> void:
+	_modal_panels += 1
+	_update_mouse()
+
+
+func pop_modal_panel() -> void:
+	_modal_panels = maxi(0, _modal_panels - 1)
+	_update_mouse()
+
+
 func _update_mouse() -> void:
-	var capture := Session.state == Session.State.ACTIVE and _escape_menu == null and _settings == null \
-			and _dialogs.get_child_count() == 0 and not _exiting
+	var capture := gameplay_input_allowed()
 	var mode := Input.MOUSE_MODE_CAPTURED if capture else Input.MOUSE_MODE_VISIBLE
 	if Input.mouse_mode != mode:
 		Input.mouse_mode = mode

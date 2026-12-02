@@ -2,7 +2,7 @@
 ## Run: godot --headless --path . res://tests/probes/compile_probe.tscn   (exit 0 = all loaded)
 extends Node
 
-const ROOTS: PackedStringArray = ["res://core", "res://net", "res://audio", "res://ui", "res://world"]
+const ROOTS: PackedStringArray = ["res://core", "res://net", "res://audio", "res://ui", "res://game", "res://world"]
 
 
 func _ready() -> void:

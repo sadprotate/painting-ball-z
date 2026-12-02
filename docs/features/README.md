@@ -5,6 +5,8 @@ Read only the categories relevant to the current task (CLAUDE.md §3).
 | File | Purpose |
 | --- | --- |
 | [architecture.md](architecture.md) | Module layout, autoloads, product configuration (name/version), instance profiles, local settings |
+| [player.md](player.md) | Player character scene, movement, stamina, rig/animation replacement, first-person body, cameras |
+| [controls.md](controls.md) | Input actions, input gating for menus/text, look sensitivity and inversion |
 | [networking.md](networking.md) | EOS integration (EOSG), credentials, initialization, authentication/identity, provider abstraction, P2P transport |
 | [sessions.md](sessions.md) | Session states, host authority, join handshake, roster, ready/start, chat, ping, leave/failure handling |
 | [audio.md](audio.md) | Audio buses, volumes, audio manager, sound library, generated placeholder assets and replacement |

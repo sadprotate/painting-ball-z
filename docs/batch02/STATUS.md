@@ -6,12 +6,12 @@ Branch: `MFT-02-PG` (from `main` @ `b98a161`). Developer: PG.
 - [x] 01 — Project preparation and branch creation
 - [x] 02 — Preserve and refine the permanent roadmap
 - [x] 03 — Review existing player and network architecture
-- [ ] 04 — Reusable full-body player scene
-- [ ] 05 — Core player movement
-- [ ] 06 — Sprinting, jumping and crouching
+- [x] 04 — Reusable full-body player scene
+- [x] 05 — Core player movement
+- [x] 06 — Sprinting, jumping and crouching
 - [ ] 07 — Character animations and physical presence
-- [ ] 08 — First-person and third-person camera systems
-- [ ] 09 — Stamina system
+- [x] 08 — First-person and third-person camera systems
+- [x] 09 — Stamina system
 - [ ] 10 — Basic gameplay HUD
 - [ ] 11 — Multiplayer movement synchronization
 - [ ] 12 — Spawn management and out-of-bounds recovery
@@ -27,7 +27,7 @@ Branch: `MFT-02-PG` (from `main` @ `b98a161`). Developer: PG.
 - [ ] 22 — Generate original interaction sounds
 - [ ] 23 — Positional environmental audio
 - [ ] 24 — Reusable gameplay noise infrastructure
-- [ ] 25 — Centralized input actions
+- [x] 25 — Centralized input actions
 - [ ] 26 — Input handling and existing gameplay menus
 - [ ] 27 — Lightweight multiplayer testing map
 - [ ] 28 — Readable signs and test instructions
@@ -42,10 +42,14 @@ Branch: `MFT-02-PG` (from `main` @ `b98a161`). Developer: PG.
 - 01: Working directory is the MFT repo. Godot `4.7.2.stable.mono.official.ed1daf0bf` (exit 0). After fetch, `main` = `origin/main` = `b98a161` (Batch 01 merge, PR #2), working tree clean. No `MFT-02-PG` existed locally or on GitHub; created from `main`. EOS credentials file (`config/eos_credentials.cfg`, gitignored) left untouched.
 - 02: CLAUDE.md §10 roadmap: batch organization kept (00–06); Batch 02 marked current and Batches 02–06 rewritten with the brief's refinements (voice activation default, dynamic mic intensity, per-speaker processing, communication devices, occlusion in 03; full rebinding etc. in 05). New §5 "Permanent template boundaries" (no health/damage/combat/weapons/death/AI/inventory/classes/sanity/objectives/nameplates/manual resets/game art; out-of-bounds recovery is technical). `Roadmap.png` stays the visual reference; the written roadmap wins.
 - 03: Reviewed Session/App/world/audio/test harness. Architecture recorded in `docs/features/architecture.md` ("Gameplay architecture"): new provider-independent `WorldSync` autoload, owner-simulated host-validated movement, host-authoritative world objects, stable `user_id`/`net_id` identities with `get_state`/`apply_state`, compact binary packets, one trigger per sound, host-only gameplay noise. **Found and fixed a Batch 01 latent bug:** EOSG refuses packets over 1170 bytes (no fragmentation) and the roster broadcast for eight players was 1928 bytes; now an array format (840 bytes). Tests: unit `test_roster_fits_eos_packet` PASS; ENet session pair `client` PASS (roster, chat, ready, match, leave).
+- 04–09, 25 (one commit; the controller, rig, camera, stamina and input actions depend on each other): `game/player/` — `PlayerCharacter` (player.tscn), `PlayerConfig` + `default_player_config.tres`, `Stamina`, `PlayerInput`, `PlayerCamera` + `CameraConfig`, replaceable `CharacterRig` with `ProceduralHumanoidRig` (primitive-mesh humanoid, two-bone IK, procedural idle/breathing/walk/run/crouch/air/land/turn/reach/hold/throw/drop). Input actions in project.godot; `App.gameplay_input_allowed()` gate (Task 26 groundwork). Physics layer names world/player/prop/interactable. Tests: `tests/probes/player_probe.tscn` 31 checks PASS (speeds, diagonal, sprint/stamina drain/exhaustion/regen delay/rate/resume threshold, jump height, landing, no double jump, crouch speed, blocked stand-up and jump under a low ceiling, stairs up/down, 30° slope up/stand, 60° refused, wall, pitch limits, footsteps only when moving); compile probe 43 files PASS. Visual (`tests/probes/character_shot.tscn`, 5 captures — justified: first-person body visibility is the core visual requirement and needed two corrections): hands visible at level view; at −62° hands, knees, shins and feet visible; at −75° chest; full-body self-shadow including the head; other characters complete; third-person walk pose OK. Corrections from the captures: forearms sleeve-coloured with box hands; shorter leg segments so knees no longer hide the feet. Remaining: animation feel, sway/bob comfort → HUMAN TEST REQUIRED.
 
 ## Decisions
 - 03: Movement is owner-simulated and host-validated (not server-simulated with reconciliation); shared world objects are host-authoritative. Rationale in architecture.md.
 - 03: Gameplay replication uses a custom autoload (`WorldSync`) rather than MultiplayerSpawner/MultiplayerSynchronizer: explicit host relay with `server_relay = false`, validation per request, compact packets under the EOS limit, and stable ids for Batch 04.
+- 04: First-person arms are the rig's own arms with camera-space IK targets (not a separate floating viewmodel); head/neck are shadow-only locally so the full-body shadow stays complete.
+- 05: Stairs handled by a step-up routine in the controller (not ramp colliders), so any map with real steps up to `step_height` works.
+- 09: Jump stamina cost is applied but never blocks a jump (configurable to 0).
 
 ## Questions
 

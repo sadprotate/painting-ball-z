@@ -27,7 +27,7 @@ One theme: `ui/theme/mft_theme.tres`, applied project-wide by `gui/theme/custom`
 - **Settings:** volume sliders (Master, Music, Interface) — see audio.md. Opens over any screen; Escape closes.
 
 ## Input rules
-Actions in project.godot: `pause_menu` (Escape), `toggle_diagnostics` (F3). Mouse is captured only in ACTIVE with no menu, settings or dialog open (`App._update_mouse`); world look input (`world/placeholder_room.gd`) runs only while captured, so typing in fields or using menus never moves the camera. Batch 05 adds rebinding.
+Actions and gameplay input gating: see controls.md. The mouse is captured exactly when `App.gameplay_input_allowed()` is true (ACTIVE, no menu/settings/dialog/modal panel, no focused text field); the character reads no input otherwise. Batch 05 adds rebinding.
 
 ## Exit
 Exit buttons ask for confirmation; window close quits directly. `App.quit_app()` leaves the session (waits at most 3 s), then quits; `Online` shuts EOS down on exit.

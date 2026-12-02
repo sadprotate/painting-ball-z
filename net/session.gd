@@ -12,11 +12,9 @@ extends Node
 signal state_changed(new_state: State)
 signal roster_changed
 signal chat_received(entry: Dictionary)
-signal look_received(user_id: String, yaw: float, pitch: float)
 
 enum State { MAIN_MENU, DISCOVERY, CREATING, JOINING, LOBBY, STARTING, LOADING, ACTIVE, LEAVING, FAILED }
 
-const WORLD_SCENE := "res://world/placeholder_room.tscn"
 const CHAT_HISTORY_LIMIT := 100
 const MEMBERSHIP_GRACE_SEC := 5.0
 const REJECT_DELIVERY_SEC := 0.5
@@ -77,6 +75,21 @@ func local_user_id() -> String:
 
 func is_in_session() -> bool:
 	return state in [State.LOBBY, State.STARTING, State.LOADING, State.ACTIVE]
+
+
+## Match scene from project setting game/match_scene (any map whose root extends MatchWorld).
+static func world_scene() -> String:
+	return str(ProjectSettings.get_setting("game/match_scene", "res://world/test_map/test_map.tscn"))
+
+
+## Stable identity behind a transport peer ID ("" if unknown). Gameplay RPCs use this to decide
+## who sent a request, so a client can never act as another player.
+func user_for_peer(peer_id: int) -> String:
+	return str(_entry_by_peer(peer_id).get("user_id", ""))
+
+
+func peer_for_user(user_id: String) -> int:
+	return int(roster.get(user_id, {}).get("peer_id", 0))
 
 
 func local_peer_id() -> int:
@@ -837,7 +850,7 @@ func _receive_chat(entry: Dictionary) -> void:
 	chat_received.emit(clean)
 
 
-# --- Heartbeat, ping and look direction (unreliable messages) ------------------------------
+# --- Heartbeat and ping (unreliable messages) ------------------------------
 
 func _on_heartbeat() -> void:
 	_check_stuck_state()
@@ -872,29 +885,3 @@ func _rpc_pong(sent_msec: Variant) -> void:
 @rpc("authority", "call_remote", "unreliable")
 func _rpc_pings(table: Dictionary) -> void:
 	pings = table
-
-
-## Sends the local camera direction (unreliable, ~10 Hz) so other players see where we look.
-func send_look(yaw: float, pitch: float) -> void:
-	if state != State.ACTIVE:
-		return
-	if is_host:
-		_rpc_look.rpc(local_user_id(), yaw, pitch)
-	else:
-		_rpc_look_request.rpc_id(1, yaw, pitch)
-
-
-@rpc("any_peer", "call_remote", "unreliable")
-func _rpc_look_request(yaw: Variant, pitch: Variant) -> void:
-	if is_host and state == State.ACTIVE:
-		var entry := _sender_entry()
-		if not entry.is_empty():
-			var y := float(yaw)
-			var p := clampf(float(pitch), -PI / 2.0, PI / 2.0)
-			_rpc_look.rpc(entry.user_id, y, p)
-			look_received.emit(entry.user_id, y, p)
-
-
-@rpc("authority", "call_remote", "unreliable")
-func _rpc_look(user_id: String, yaw: float, pitch: float) -> void:
-	look_received.emit(user_id, yaw, pitch)

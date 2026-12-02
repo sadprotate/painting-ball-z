@@ -60,6 +60,12 @@ var _prev_yaw := 0.0
 var _look_sensitivity := Vector2.ONE
 var _shape: CapsuleShape3D
 var _stand_query: PhysicsShapeQueryParameters3D
+## Remote proxies only: interpolation of received states.
+var net_buffer: SnapshotBuffer
+var _net_tp := -1
+var _net_jump := -1
+var _net_land := -1
+var _net_action := -1
 
 @onready var head: Node3D = $Head
 @onready var _collision: CollisionShape3D = $Collision
@@ -116,6 +122,8 @@ func _process(delta: float) -> void:
 		if input.consume("toggle_view"):
 			set_third_person(not camera_rig.third_person)
 		camera_rig.update_camera(delta)
+	else:
+		_remote_update(delta)
 	yaw_rate = lerpf(yaw_rate, wrapf(rotation.y - _prev_yaw, -PI, PI) / maxf(delta, 0.0001), 1.0 - exp(-10.0 * delta))
 	_prev_yaw = rotation.y
 	head.position.y = lerpf(config.eye_height, config.crouch_eye_height, crouch_amount)
@@ -333,6 +341,90 @@ func update_gait(delta: float, speed: float) -> void:
 		footstep.emit(posmod(after, 2), gait)
 	if gait_phase > TAU * 1000.0:
 		gait_phase -= TAU * 1000.0
+
+
+# --- Network (WorldSync) ----------------------------------------------------------------------
+
+## Remote proxies: queue a received state (PlayerStateCodec dictionary) for interpolation.
+func push_net_state(s: Dictionary) -> void:
+	if is_local:
+		return
+	if net_buffer == null:
+		net_buffer = SnapshotBuffer.new()
+		net_buffer.delay_ms = float(ProjectSettings.get_setting("game/interpolation_delay_ms", 100))
+	if int(s.tp) != _net_tp:
+		if _net_tp != -1:
+			net_buffer.clear()  # teleported: snap instead of sliding across the map
+		_net_tp = int(s.tp)
+	net_buffer.push(int(s.t), s, Time.get_ticks_msec())
+
+
+## Host view of a remote player after a correction: snap and wait for fresh states.
+func reset_net_state(pos: Vector3, yaw: float) -> void:
+	if net_buffer:
+		net_buffer.clear()
+	_net_tp = -2
+	global_position = pos
+	rotation.y = yaw
+	velocity = Vector3.ZERO
+
+
+## Local player: applies a host correction or recovery (position, facing, zero velocity).
+func teleport(pos: Vector3, yaw: float) -> void:
+	global_position = pos
+	rotation.y = yaw
+	_prev_yaw = yaw
+	velocity = Vector3.ZERO
+	_coyote = 0.0
+	_jump_buffer = 0.0
+	sprinting = false
+	if crouched and can_stand():
+		_set_crouched(false)
+	input.clear()
+
+
+func _remote_update(delta: float) -> void:
+	if net_buffer == null or net_buffer.is_empty():
+		return
+	var s := net_buffer.sample(Time.get_ticks_msec())
+	global_position = s.pos
+	rotation.y = float(s.yaw)
+	pitch = float(s.pitch)
+	velocity = s.vel
+	var flags := int(s.flags)
+	var crouch_flag := flags & PlayerStateCodec.FLAG_CROUCH != 0
+	if crouch_flag != crouched:
+		_set_crouched(crouch_flag)
+	sprinting = flags & PlayerStateCodec.FLAG_SPRINT != 0
+	grounded = flags & PlayerStateCodec.FLAG_GROUNDED != 0
+	set_flashlight(flags & PlayerStateCodec.FLAG_FLASHLIGHT != 0)
+	stamina.value = float(s.stamina) * stamina.max_value
+	if _net_jump == -1:
+		_net_jump = int(s.jump)
+		_net_land = int(s.land)
+		_net_action = int(s.action_seq)
+	if int(s.jump) != _net_jump:
+		_net_jump = int(s.jump)
+		jump_count = _net_jump
+		rig.play_action(&"jump")
+		jumped.emit()
+	if int(s.land) != _net_land:
+		_net_land = int(s.land)
+		register_landing(float(s.land_strength))
+		land_count = _net_land
+	if int(s.action_seq) != _net_action:
+		_net_action = int(s.action_seq)
+		action_seq = _net_action
+		action_name = s.action
+		if action_name != &"":
+			rig.play_action(action_name, head.global_position + aim_forward() * 0.6)
+	crouch_amount = move_toward(crouch_amount, 1.0 if crouched else 0.0, delta * config.crouch_transition_speed)
+	update_gait(delta, Vector2(velocity.x, velocity.z).length())
+
+
+## Flashlight on/off (Task 19 adds the light; remote peers follow the replicated flag).
+func set_flashlight(on: bool) -> void:
+	flashlight_on = on
 
 
 func _update_rig(delta: float) -> void:

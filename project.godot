@@ -23,6 +23,7 @@ Profile="*res://core/instance_profile.gd"
 Settings="*res://core/settings.gd"
 Online="*res://net/online.gd"
 Session="*res://net/session.gd"
+WorldSync="*res://net/world_sync.gd"
 Audio="*res://audio/audio_manager.gd"
 
 [display]

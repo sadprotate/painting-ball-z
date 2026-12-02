@@ -2,13 +2,16 @@
 ## Host:   godot --headless --path . res://tests/e2e/session_e2e.tscn -- --profile=dev1 --e2e-role=host --e2e-dir=<dir> [--provider=enet] [--e2e-private]
 ## Client: godot --headless --path . res://tests/e2e/session_e2e.tscn -- --profile=dev2 --e2e-role=client --e2e-dir=<dir> [--provider=enet]
 ## Extra client roles: client_badcode (invalid code), client_badproto (protocol mismatch).
+## Gameplay pair (Batch 02): host_play + client_play load the match world (without the UI unless
+## --e2e-with-app) and check movement sync, crouch, host speed correction, out-of-bounds
+## recovery and character cleanup on leave. They hand positions over through files in --e2e-dir.
 ## --e2e-with-app also runs the real UI (ui/app.tscn) so screens and world loading are exercised.
 ## Exit 0 = every step passed; 1 = a step failed (the failing step is printed).
 extends Node
 
 var _args := {}
 var _chat: Array[String] = []
-var _looks := 0
+var _world: Node
 
 
 func _ready() -> void:
@@ -16,10 +19,11 @@ func _ready() -> void:
 		if arg.begins_with("--e2e-"):
 			_args[arg.get_slice("=", 0)] = arg.get_slice("=", 1) if arg.contains("=") else "true"
 	Session.chat_received.connect(func(e: Dictionary) -> void: _chat.append(str(e.text)))
-	Session.look_received.connect(func(_u: String, _y: float, _p: float) -> void: _looks += 1)
 	if _args.has("--e2e-with-app"):
 		# Full UI and real world loading (App calls Session.report_loaded itself).
 		add_child(load("res://ui/app.tscn").instantiate())
+	elif str(_args.get("--e2e-role", "")).ends_with("_play"):
+		Session.state_changed.connect(_load_world_without_app)
 	else:
 		Session.state_changed.connect(func(s: Session.State) -> void:
 			if s == Session.State.LOADING:
@@ -35,6 +39,8 @@ func _ready() -> void:
 		"client_badcode": ok = await _client_badcode()
 		"client_badproto": ok = await _client_badproto()
 		"offline_guard": ok = await _offline_guard()
+		"host_play": ok = await _host_play()
+		"client_play": ok = await _client_play()
 	_log("RESULT %s %s" % [role, "PASS" if ok else "FAIL"])
 	get_tree().quit(0 if ok else 1)
 
@@ -56,7 +62,6 @@ func _host() -> bool:
 		_log("start_match refused")
 		return false
 	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 30): return false
-	if not await _step("unreliable look from client", func() -> bool: return _looks > 0, 15): return false
 	if not await _step("ping measured", func() -> bool: return not Session.pings.is_empty(), 10): return false
 	_log("pings %s" % str(Session.pings))
 	if not await _step("client left", func() -> bool: return Session.roster.size() == 1, 30): return false
@@ -84,9 +89,7 @@ func _client() -> bool:
 		return false
 	Session.set_ready(true)
 	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 40): return false
-	for i in 20:
-		Session.send_look(0.1 * i, 0.0)
-		await get_tree().create_timer(0.1).timeout
+	await get_tree().create_timer(2.5).timeout  # let the host measure pings (unreliable)
 	await Session.leave()
 	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
 
@@ -177,6 +180,126 @@ func _client_badproto() -> bool:
 	if not await _step("incompatible join fails", func() -> bool: return Session.state == Session.State.FAILED, 60): return false
 	_log("protocol mismatch -> %s" % Session.last_error)
 	return Session.last_error.contains("Incompatible")
+
+
+# --- Gameplay pair ------------------------------------------------------------------------
+
+func _load_world_without_app(state: Session.State) -> void:
+	if state == Session.State.LOADING and _world == null:
+		_world = (load(Session.world_scene()) as PackedScene).instantiate()
+		add_child(_world)
+		Session.report_loaded.call_deferred()
+	elif state in [Session.State.LOBBY, Session.State.MAIN_MENU, Session.State.FAILED] and _world != null:
+		_world.queue_free()
+		_world = null
+
+
+func _host_play() -> bool:
+	for file in DirAccess.get_files_at(_dir()):
+		if file.begins_with("mark_"):
+			DirAccess.remove_absolute(_dir().path_join(file))
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	Session.host_lobby({name = "E2E play", public = false, capacity = 4, late_join = false})
+	if not await _step("lobby created", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+	var file := FileAccess.open(_dir().path_join("code.txt"), FileAccess.WRITE)
+	file.store_string(Session.lobby_code())
+	file.close()
+	if not await _step("client in roster", func() -> bool: return Session.roster.size() == 2, 90): return false
+	Session.set_ready(true)
+	if not await _step("all ready", func() -> bool: return Session.all_ready(), 20): return false
+	if Session.start_match() != "":
+		return false
+	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 30): return false
+	if not await _step("both characters spawned", func() -> bool: return WorldSync.players.size() == 2 and WorldSync.local_player() != null, 10): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var proxy: PlayerCharacter = null
+	for p: PlayerCharacter in WorldSync.players.values():
+		if not p.is_local:
+			proxy = p
+	var spawn := proxy.global_position
+	# 1. Client movement arrives and settles where the client stopped.
+	var stopped: Vector3 = str_to_var(await _wait_mark("client_stopped"))
+	if not await _step("client proxy matches client position", func() -> bool: return proxy.global_position.distance_to(stopped) < 0.05, 5): return false
+	_log("client moved %.2f m, proxy error %.3f m" % [spawn.distance_to(stopped), proxy.global_position.distance_to(stopped)])
+	if spawn.distance_to(stopped) < 2.0: return false
+	# 2. Crouch state replicates.
+	await _wait_mark("client_crouched")
+	if not await _step("client proxy crouched", func() -> bool: return proxy.crouched, 3): return false
+	# 3. Host movement reaches the client.
+	me.input.move = Vector2(1, 0)
+	await get_tree().create_timer(1.0).timeout
+	me.input.move = Vector2.ZERO
+	await get_tree().create_timer(0.8).timeout
+	_mark("host_stopped", var_to_str(me.global_position))
+	# 4. Impossible client movement is corrected by the host.
+	await _wait_mark("client_cheated")
+	if not await _step("host corrected speed hack", func() -> bool: return WorldSync.stats.corrections >= 1, 5): return false
+	# 5. Out-of-bounds recovery returns the client to its spawn for everyone.
+	await _wait_mark("client_fell")
+	if not await _step("host recovered client", func() -> bool: return WorldSync.stats.recoveries >= 1, 5): return false
+	if not await _step("client proxy back at spawn", func() -> bool: return proxy.global_position.distance_to(spawn) < 0.3, 5): return false
+	# 6. The client's character disappears when it leaves.
+	var proxy_ref: WeakRef = weakref(proxy)
+	if not await _step("client character removed", func() -> bool: return WorldSync.players.size() == 1 and proxy_ref.get_ref() == null, 30): return false
+	_log("sync stats %s" % str(WorldSync.stats))
+	await Session.leave()
+	if not await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20): return false
+	return await _step("world released", func() -> bool: return WorldSync.world == null and WorldSync.players.is_empty(), 5)
+
+
+func _client_play() -> bool:
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	var code := await _read_code()
+	if code == "" or Session.join_by_code(code) != "": return false
+	if not await _step("joined lobby", func() -> bool: return Session.state == Session.State.LOBBY, 60): return false
+	Session.set_ready(true)
+	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 40): return false
+	if not await _step("both characters spawned", func() -> bool: return WorldSync.players.size() == 2 and WorldSync.local_player() != null, 10): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var host_proxy: PlayerCharacter = null
+	for p: PlayerCharacter in WorldSync.players.values():
+		if not p.is_local:
+			host_proxy = p
+	var spawn := me.global_position
+	await get_tree().create_timer(1.0).timeout
+	me.input.move = Vector2(0, 1)
+	await get_tree().create_timer(1.5).timeout
+	me.input.move = Vector2.ZERO
+	await get_tree().create_timer(0.6).timeout
+	_mark("client_stopped", var_to_str(me.global_position))
+	me.input.crouch = true
+	await get_tree().create_timer(0.3).timeout
+	_mark("client_crouched")
+	var host_stopped: Vector3 = str_to_var(await _wait_mark("host_stopped"))
+	if not await _step("host proxy matches host position", func() -> bool: return host_proxy.global_position.distance_to(host_stopped) < 0.05, 5): return false
+	me.input.crouch = false
+	await get_tree().create_timer(0.5).timeout
+	var before := me.global_position
+	me.global_position += Vector3(8, 0, 0)
+	_mark("client_cheated")
+	if not await _step("speed hack corrected", func() -> bool: return me.global_position.distance_to(before) < 0.5, 5): return false
+	await get_tree().create_timer(0.5).timeout
+	me.global_position = Vector3(me.global_position.x, -20.0, me.global_position.z)
+	_mark("client_fell")
+	if not await _step("recovered to spawn", func() -> bool: return me.global_position.distance_to(spawn) < 0.3 and me.velocity.length() < 0.5, 5): return false
+	await get_tree().create_timer(1.0).timeout
+	await Session.leave()
+	if not await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20): return false
+	return await _step("world released", func() -> bool: return WorldSync.world == null and WorldSync.players.is_empty(), 5)
+
+
+func _mark(mark_name: String, content: String = "1") -> void:
+	var file := FileAccess.open(_dir().path_join("mark_%s.txt" % mark_name), FileAccess.WRITE)
+	file.store_string(content)
+	file.close()
+
+
+func _wait_mark(mark_name: String) -> String:
+	if not await _step("mark " + mark_name, func() -> bool: return FileAccess.file_exists(_dir().path_join("mark_%s.txt" % mark_name)), 30):
+		return "null"
+	return FileAccess.get_file_as_string(_dir().path_join("mark_%s.txt" % mark_name))
 
 
 func _read_code() -> String:

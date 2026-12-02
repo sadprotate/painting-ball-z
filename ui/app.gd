@@ -22,6 +22,7 @@ var _screen: Control
 var _screen_kind := ""
 var _world: Node
 var _loading_world := false
+var _world_path := ""
 var _escape_menu: EscapeMenu
 var _settings: SettingsPanel
 var _exiting := false
@@ -272,11 +273,12 @@ func _load_world() -> void:
 	if _world != null or _loading_world:
 		return
 	_loading_world = true
-	ResourceLoader.load_threaded_request(Session.WORLD_SCENE)
+	_world_path = Session.world_scene()
+	ResourceLoader.load_threaded_request(_world_path)
 
 
 func _poll_world_load() -> void:
-	var status := ResourceLoader.load_threaded_get_status(Session.WORLD_SCENE)
+	var status := ResourceLoader.load_threaded_get_status(_world_path)
 	if status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 		return
 	_loading_world = false
@@ -284,7 +286,7 @@ func _poll_world_load() -> void:
 		AppLog.error("app", "Match scene failed to load (status %d)." % status)
 		Session.leave("The match scene could not be loaded.")
 		return
-	var scene := ResourceLoader.load_threaded_get(Session.WORLD_SCENE) as PackedScene
+	var scene := ResourceLoader.load_threaded_get(_world_path) as PackedScene
 	_world = scene.instantiate()
 	_world_root.add_child(_world)
 	Session.report_loaded()

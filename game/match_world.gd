@@ -1,0 +1,111 @@
+class_name MatchWorld
+extends Node3D
+## Reusable base for match maps (docs/features/player.md "Spawns and recovery").
+## A map scene extends this script and provides spawn points (Marker3D children of a node named
+## "SpawnPoints", in order) and a playable-bounds box. MatchWorld registers with WorldSync,
+## spawns one PlayerCharacter per roster entry at its assigned spawn (Session roster "spawn"),
+## removes players that leave, and answers out-of-bounds and recovery-spawn queries for the host.
+## Map-specific content stays in the map scene; nothing here is game-specific.
+
+@export var player_scene: PackedScene = preload("res://game/player/player.tscn")
+## Gameplay parameters for every player in this map; null uses game/player_config.
+@export var player_config: PlayerConfig
+## Players whose position leaves this box are returned to a spawn point by the host.
+@export var playable_bounds := AABB(Vector3(-60, -15, -60), Vector3(120, 60, 120))
+## A recovery spawn counts as occupied when another player stands within this distance.
+@export var spawn_clearance := 1.2
+
+var players_root: Node3D
+var spawn_points: Array[Node3D] = []
+
+
+func _ready() -> void:
+	if player_config == null:
+		player_config = PlayerConfig.load_default()
+	var holder := get_node_or_null("SpawnPoints")
+	if holder:
+		for child in holder.get_children():
+			if child is Node3D:
+				spawn_points.append(child)
+	if spawn_points.is_empty():
+		AppLog.warn("world", "%s has no spawn points; using the map origin." % name)
+	players_root = Node3D.new()
+	players_root.name = "Players"
+	add_child(players_root)
+	WorldSync.attach_world(self)
+	Session.roster_changed.connect(_sync_players)
+	_sync_players()
+
+
+func _exit_tree() -> void:
+	WorldSync.detach_world(self)
+
+
+## Transform of spawn point index (wrapped); the map origin when the map has none.
+func spawn_transform(index: int) -> Transform3D:
+	if spawn_points.is_empty():
+		return Transform3D(Basis.IDENTITY, Vector3.UP * 0.1)
+	return spawn_points[posmod(index, spawn_points.size())].global_transform
+
+
+## Assigned spawn of a player (from the roster, deterministic on every peer).
+func assigned_spawn(user_id: String) -> int:
+	var entry: Dictionary = Session.roster.get(user_id, {})
+	var index := int(entry.get("spawn", -1))
+	return index if index >= 0 else int(entry.get("order", 0))
+
+
+## Host: where a recovered player goes. The assigned spawn when it is free, otherwise the free
+## spawn nearest to it, otherwise the assigned spawn anyway (never blocks recovery).
+func recovery_spawn(user_id: String) -> Transform3D:
+	var assigned := assigned_spawn(user_id)
+	if spawn_points.is_empty() or _spawn_free(spawn_transform(assigned).origin, user_id):
+		return spawn_transform(assigned)
+	var origin := spawn_transform(assigned).origin
+	var best := -1
+	var best_distance := INF
+	for i in spawn_points.size():
+		var point := spawn_transform(i).origin
+		if _spawn_free(point, user_id) and point.distance_to(origin) < best_distance:
+			best = i
+			best_distance = point.distance_to(origin)
+	return spawn_transform(best if best >= 0 else assigned)
+
+
+func is_out_of_bounds(pos: Vector3) -> bool:
+	return not playable_bounds.has_point(pos)
+
+
+func _spawn_free(point: Vector3, except_user: String) -> bool:
+	for player: PlayerCharacter in WorldSync.players.values():
+		if player.user_id != except_user and player.global_position.distance_to(point) < spawn_clearance:
+			return false
+	return true
+
+
+## Spawns missing roster players and removes players no longer in the roster.
+func _sync_players() -> void:
+	if not is_inside_tree():
+		return
+	for entry: Dictionary in Session.roster.values():
+		if not WorldSync.players.has(entry.user_id):
+			_spawn_player(entry)
+	for user_id: String in WorldSync.players.keys():
+		if not Session.roster.has(user_id):
+			var player: PlayerCharacter = WorldSync.players[user_id]
+			WorldSync.unregister_player(user_id)
+			player.queue_free()
+			AppLog.info("world", "Removed the character of a player who left.")
+
+
+func _spawn_player(entry: Dictionary) -> void:
+	var player := player_scene.instantiate() as PlayerCharacter
+	var is_local: bool = entry.user_id == Session.local_user_id()
+	player.setup(entry.user_id, is_local, player_config)
+	player.display_order = int(entry.order)
+	player.name = "Player_%d" % int(entry.order)
+	var at := spawn_transform(assigned_spawn(entry.user_id))
+	var yaw := at.basis.get_euler().y
+	player.transform = players_root.global_transform.affine_inverse() * Transform3D(Basis(Vector3.UP, yaw), at.origin)
+	players_root.add_child(player)
+	WorldSync.register_player(player)

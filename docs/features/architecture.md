@@ -15,7 +15,7 @@
 | `tests/` | Headless checks and probe scenes | No |
 | `tools/` | Developer scripts (credential import, audio generation); not exported | No |
 
-Autoload order (project.godot `[autoload]`): `EOSGRuntime` (EOSG runtime, ticks the SDK) → `Profile` → `Settings` → later `Audio`, `Online`, `Session`.
+Autoload order (project.godot `[autoload]`): `EOSGRuntime` (EOSG runtime, ticks the SDK) → `Profile` → `Settings` → `Online` → `Session` → `WorldSync` → `Audio`.
 
 Identity rules: the authenticated provider ID (EOS Product User ID) is the stable player identity; display names (`Settings`), transient multiplayer peer IDs and host authority are separate fields and never used as identity. Session state is kept in plain dictionaries keyed by stable ID so it can be serialized for late join and host migration (Batch 04).
 

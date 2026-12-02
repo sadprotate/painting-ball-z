@@ -4,8 +4,9 @@
 
 ## Authority rules
 - Host = multiplayer peer 1. It owns the roster, ready flags, chat relay, match transitions and ping table.
-- Client→host requests are `any_peer` RPCs (`_rpc_set_ready`, `_rpc_chat_request`, `_rpc_loaded`, `_rpc_pong`, `_rpc_look_request`); the host maps the sender's peer ID to a roster entry and validates state and values.
-- Host→client RPCs are `authority` RPCs (only peer 1 is accepted): `_rpc_roster`, `_rpc_chat`, `_rpc_load_match`, `_rpc_match_active`, `_rpc_session_closed`, `_rpc_ping`, `_rpc_pings`, `_rpc_look`.
+- Client→host requests are `any_peer` RPCs (`_rpc_set_ready`, `_rpc_chat_request`, `_rpc_loaded`, `_rpc_pong`; gameplay requests live in `WorldSync`); the host maps the sender's peer ID to a roster entry and validates state and values.
+- Host→client RPCs are `authority` RPCs (only peer 1 is accepted): `_rpc_roster`, `_rpc_chat`, `_rpc_load_match`, `_rpc_match_active`, `_rpc_session_closed`, `_rpc_ping`, `_rpc_pings`.
+- Helpers for gameplay modules: `Session.user_for_peer(peer_id)`, `Session.peer_for_user(user_id)`, `Session.world_scene()` (project setting `game/match_scene`, default `res://world/test_map/test_map.tscn`).
 - `server_relay = false`: clients cannot message each other through the host.
 - Starting is host-only: `start_match()` returns an error on clients and no client start RPC exists.
 
@@ -29,11 +30,11 @@ MAIN_MENU, DISCOVERY (browser), CREATING, JOINING, LOBBY, STARTING (host only, b
 `send_chat(text)` → host `_host_chat`: `TextRules.sanitize_chat` (control characters removed, whitespace collapsed, `online/chat_max_length`), burst limit `online/chat_burst_count` per `online/chat_burst_window_sec` (excess gets a private notice), then broadcast `{kind: player|system|notice, user_id, name, text}`. Receivers sanitize again; the UI renders plain text only. Join/leave system messages; the last 20 messages are sent to new joiners. `Session.chat_history` keeps 100. Signal `chat_received(entry)`.
 
 ## Ping and unreliable messages
-The host pings each client every second (unreliable), stores RTT per user_id in `Session.pings` and broadcasts the table. Clients display the host-measured RTT. `send_look(yaw, pitch)` (unreliable, relayed by the host) drives the placeholder avatars' facing direction, a visible check of unreliable P2P traffic. Packet loss is not measured.
+The host pings each client every second (unreliable), stores RTT per user_id in `Session.pings` and broadcasts the table. Clients display the host-measured RTT. Packet loss is not measured. Batch 02 removed the placeholder `send_look` RPCs; player states (`WorldSync`, player.md) are the unreliable traffic now.
 
 ## Tests
 `tests/e2e/session_e2e.tscn`, driven by `tests/e2e/run_pair.sh <godot_console> <dir> <role> [args]` (host = profile dev1, client = dev2):
-- `client`: join by code, roster, chat both ways, client start refused, ready, start, loading, active, unreliable look, ping, client leave, host leave. Local ENet (`--provider=enet`): PASS (Batch 01 T10, T27). EOS: needs two identities (one Windows user = one EOS identity) → HUMAN TEST REQUIRED.
+- `client`: join by code, roster, chat both ways, client start refused, ready, start, loading, active, ping, client leave, host leave. Local ENet (`--provider=enet`): PASS (Batch 01 T10, T27). EOS: needs two identities (one Windows user = one EOS identity) → HUMAN TEST REQUIRED.
 - `client_badproto`: client protocol 999 → host rejects in the handshake, client FAILED "Incompatible version…": PASS (ENet).
 - `client_badcode` (single instance): "AB" → format error; unknown code → FAILED after a finite timeout: PASS (ENet; with EOS the message is "no longer exists or the code is wrong").
 - Recovery (Task 21, ENet): `client_cancel` (cancel while joining → MAIN_MENU, no late failure after the connect timeout), `host_leave:client_hostleft` (client FAILED "The host closed the session." → main menu, lobby left), `host_crash:client_hostleft` (host process killed → "Connection to the host was lost."), chat burst notice in `client`: all PASS.

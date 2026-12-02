@@ -25,9 +25,8 @@ func _ready() -> void:
 	header.add_child(code)
 	header.add_child(UIKit.button("Copy Code", _copy_code))
 	box.add_child(header)
-	box.add_child(UIKit.label("%s lobby · late joining: %s (in-progress joining not supported yet)" % [
-		"Public" if Session.lobby.get("public", true) else "Private",
-		"allowed" if Session.lobby.get("late_join", false) else "off"], &"DimLabel"))
+	box.add_child(UIKit.label("%s lobby · late joining: unavailable until Batch 04" % [
+		"Public" if Session.lobby.get("public", true) else "Private"], &"DimLabel"))
 	var columns := UIKit.hbox(14)
 	UIKit.expand(columns, true)
 	box.add_child(columns)

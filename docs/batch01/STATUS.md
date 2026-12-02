@@ -108,3 +108,22 @@ Owner results: desktop single-PC test PASS (lobby, chat, placeholder room). Lapt
 - Not verifiable here: a clean Windows PC (this PC has the runtime in System32, and Windows Sandbox is unavailable on Windows Home) → laptop recheck is HUMAN TEST REQUIRED (PLAYTEST.md round 2).
 - Decision: app-local runtime instead of asking players to install the Visual C++ Redistributable, so the build stays standalone. Redistribution terms to be re-checked before a public release (networking.md).
 - Release: new prerelease `v0.0.1-batch01-playtest2` with `MFT-v0.0.1-Batch01-Windows-r2.zip`; the first prerelease was left untouched.
+
+## Human playtest — round 2 and approval (2026-12-02)
+Owner-confirmed with build r2 (`v0.0.1-batch01-playtest2`) on desktop + laptop over real EOS (HUMAN PASS): standalone build launches on both; EOS library loads on both (the Visual C++ runtime issue is resolved on the laptop); different player IDs; names change independently and persist; both PCs host public lobbies and discover/join each other's; both host private lobbies and join them by code; chat both directions; ready/unready sync; both load into the same match; avatar movement (look direction) synchronized; leaving matches; repeated hosting/joining/starting; host departure closes the session as expected for Batch 01. The owner approved the core Batch 01 functionality.
+
+Not confirmed by humans (not counted as passed; most have automated coverage): sounds/music, volume persistence, private lobby absent from the browser, Copy Code, Escape-menu code copy, world running behind the Escape menu, Leave Lobby button, cancel during joining/loading, invalid-code messages, host crash and offline/Retry paths, ping display, full F3 review, player ID unchanged after relaunch. Host migration, late joining and reconnection are not implemented (Batch 04 by design).
+
+## Final corrections (owner request, 2026-12-02)
+- Join screen searches automatically on entry (already did) and now refreshes itself every `online/browser_refresh_sec` (5 s) measured from the end of the previous search: never overlapping, about 12 searches per minute at most, doubling up to 30 s after a failure; Refresh kept; Cancel Search pauses automatic refresh until Refresh; the selected lobby stays selected across refreshes.
+- Late-join option disabled and labelled "unavailable until Batch 04" on the host screen; the lobby header says the same; lobbies are always created with late_join = false.
+- Host migration remains Batch 04 (no change).
+- CLAUDE.md: permanent end-of-batch release workflow (§2, §7 steps 10–19, "Playtest releases"); Batch 01 marked completed in the roadmap.
+- Tests: `tests/probes/browser_probe.tscn` on real EOS → late-join checkbox disabled, automatic first search, a lobby created afterwards appeared after 12.8 s without Refresh (EOS indexing delay included), 3 searches in 16 s, never more than one in flight, no searches after leaving the browser: PASS. Compile probe 31/31 PASS. Session UI pair (ENet) PASS.
+
+## Releases
+| Tag | Commit | ZIP | State |
+| --- | --- | --- | --- |
+| `v0.0.1-batch01-playtest` | `04c6efe` | `MFT-v0.0.1-Batch01-Windows.zip` | OBSOLETE: no Visual C++ runtime, EOS fails on clean Windows (tag kept) |
+| `v0.0.1-batch01-playtest2` | `3ecdf60` | `MFT-v0.0.1-Batch01-Windows-r2.zip` | Approved by the owner's round-2 playtest |
+| `v0.0.1-batch01-playtest3` | final Batch 01 commit | `MFT-v0.0.1-Batch01-Windows-r3.zip` | Final Batch 01 build (browser auto-refresh, late-join label) |

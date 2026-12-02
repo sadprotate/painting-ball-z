@@ -30,6 +30,7 @@ run settings_check 0 timeout 60 "$G" --headless --path . res://tests/probes/sett
 if [ "$P" = "eos" ]; then
 	run online_ready 0 timeout 90 "$G" --headless --path . res://tests/probes/online_probe.tscn -- --profile=dev1
 	run eos_lobbies 0 timeout 200 "$G" --headless --path . res://tests/probes/eos_lobby_probe.tscn -- --profile=dev1
+	run lobby_browser 0 timeout 200 "$G" --headless --path . res://tests/probes/browser_probe.tscn -- --profile=dev1
 	echo "Note: two-identity session pairs below fail on one Windows user with EOS (shared PUID)."
 fi
 pair session_ui client --e2e-with-app

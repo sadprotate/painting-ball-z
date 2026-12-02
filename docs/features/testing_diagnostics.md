@@ -30,6 +30,7 @@
 | EOS lobbies | `res://tests/probes/eos_lobby_probe.tscn -- --profile=dev1` | real EOS, one identity: public/private lobbies, search, code lookup, leave |
 | Offline guard | `res://tests/e2e/session_e2e.tscn -- --profile=dev5 --e2e-role=offline_guard --provider=none` | no lobby action starts without a signed-in provider |
 | Clean-PC DLLs | `python tools/check_dll_dependencies.py build/windows` | every import is in the folder or part of clean Windows (run by the export script) |
+| Lobby browser | `res://tests/probes/browser_probe.tscn -- --profile=dev1` | real EOS: auto search, auto refresh finds a new lobby, ~5 s cadence, no overlap, late-join disabled |
 | Everything | `bash tests/run_regression.sh <godot> <work_dir> [enet|eos]` | runs the rows above (session pairs need two identities, so use `enet` on one PC) |
 
 `<godot>` for PG: see CLAUDE.md §9. Test runs write to `user://dev_profiles/dev*`; delete that folder to reset test identities.

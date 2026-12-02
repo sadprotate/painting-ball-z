@@ -53,4 +53,29 @@ Optional (more players): repeat 6, 9, 12, 13 with 3–4 PCs. Each PC gets its ow
 | # | Result | Notes |
 | --- | --- | --- |
 | Round 1 | Single-PC desktop: PASS (lobby, chat, room). Laptop: FAIL — EOS library not loaded (missing Visual C++ runtime), lobby creation hung | Fixed in r2 |
-| 1–23 (round 2) | HUMAN TEST REQUIRED | |
+| 1 | PASS | Launches on both PCs; EOS library loads on both (r2) |
+| 2 | PASS (partial) | Different player IDs on the two PCs. ID unchanged after relaunch: not confirmed |
+| 3 | PASS (partial) | Names change independently and persist. Invalid-name message: not confirmed |
+| 4 | NOT CONFIRMED | Music and interface sounds |
+| 5 | NOT CONFIRMED | Volume persistence |
+| 6 | PASS | Both PCs host public lobbies and discover/join each other's |
+| 7 | PASS | Both PCs host private lobbies |
+| 8 | NOT CONFIRMED | Private lobby absent from the browser (automated real-EOS check PASS) |
+| 9 | PASS | Joining private lobbies by code, both directions |
+| 10 | NOT CONFIRMED | Copy Code / selectable code field |
+| 11 | PASS (partial) | Chat both directions. Burst limit: not confirmed (automated PASS) |
+| 12 | PASS | Ready/unready synchronization |
+| 13 | PASS | Both players load into the same match; repeated starts work |
+| 14 | PASS (partial) | Avatar look/movement synchronized (live P2P). Ping display: not confirmed |
+| 15 | NOT CONFIRMED | Escape menu code copy |
+| 16 | NOT CONFIRMED | World keeps running while the Escape menu is open |
+| 17 | NOT CONFIRMED | Leave Lobby button |
+| 18 | PASS | Leaving matches; repeated hosting/joining |
+| 19 | NOT CONFIRMED | Cancel during joining/loading (automated ENet PASS) |
+| 20 | NOT CONFIRMED | Invalid code messages (automated real-EOS PASS) |
+| 21 | PASS (partial) | (a) Host departure closes the session as expected. (b) host crash and (c) offline start + Retry: not confirmed |
+| 22 | PASS (partial) | Safe return to the main menu after host departure; other failure paths not confirmed |
+| 23 | NOT CONFIRMED | Full F3 review (EOS library line used to confirm the r2 fix) |
+| r3 | HUMAN TEST REQUIRED (optional) | Join screen searches on entry and refreshes about every 5 s; late-join checkbox shows as unavailable until Batch 04 |
+
+Owner approval (2026-12-02): core Batch 01 functionality approved after the desktop + laptop EOS playtest. Items marked NOT CONFIRMED were not reported and are not counted as passed.

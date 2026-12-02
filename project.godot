@@ -57,6 +57,7 @@ provider="eos"
 eos_credentials_path="res://config/eos_credentials.cfg"
 operation_timeout_sec=15.0
 p2p_connect_timeout_sec=20.0
+browser_refresh_sec=5.0
 handshake_timeout_sec=10.0
 loading_timeout_sec=45.0
 host_silence_timeout_sec=12.0

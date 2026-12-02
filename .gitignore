@@ -8,3 +8,6 @@
 # Debug symbols
 *.pdb
 __pycache__/
+# Godot editor/Windows temporary copies of locked DLLs
+~*.dll
+*.TMP

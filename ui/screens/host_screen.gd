@@ -29,9 +29,12 @@ func _ready() -> void:
 	cap_row.add_child(_capacity)
 	box.add_child(cap_row)
 	_late_join = CheckBox.new()
-	_late_join.text = "Allow late joining"
+	_late_join.text = "Allow late joining (unavailable until Batch 04)"
+	_late_join.disabled = true
+	_late_join.button_pressed = false
+	_late_join.tooltip_text = "Joining a match already in progress is scheduled for Batch 04."
 	box.add_child(_late_join)
-	box.add_child(UIKit.label("Stored with the lobby for later versions. Joining a match already in progress is not supported yet; new players can join only while the lobby is waiting.", &"DimLabel", true))
+	box.add_child(UIKit.label("Players can join only while the lobby is waiting. Joining a running match, reconnection and host migration arrive in Batch 04.", &"DimLabel", true))
 	box.add_child(UIKit.spacer(4))
 	var row := UIKit.hbox()
 	row.alignment = BoxContainer.ALIGNMENT_END
@@ -48,7 +51,7 @@ func _create() -> void:
 		name = lobby_name if lobby_name != "" else "%s's lobby" % Settings.get_player_name(),
 		public = _visibility.selected == 0,
 		capacity = int(_capacity.value),
-		late_join = _late_join.button_pressed,
+		late_join = false,  # Batch 04: enable the checkbox and pass _late_join.button_pressed
 	})
 
 

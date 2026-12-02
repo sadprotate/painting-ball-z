@@ -65,6 +65,7 @@ func host_interact(player: PlayerCharacter) -> void:
 		is_open = true
 	_changed()
 	WorldSync.broadcast_entity(self)
+	GameNoise.emit_noise(global_position, net_id, &"interaction", GameNoise.config.interaction, surface)
 
 
 func get_state() -> Dictionary:

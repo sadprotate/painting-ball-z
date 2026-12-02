@@ -1,7 +1,9 @@
 """Generate MFT's original placeholder sounds and menu music (Python 3 standard library only).
 
 Usage (from the project root):  python tools/generate_audio.py
-Output: assets/audio/ui/*.wav and assets/audio/music/menu_loop.wav (16-bit mono PCM).
+Output: assets/audio/ui/*.wav, assets/audio/music/menu_loop.wav, assets/audio/player/*.wav,
+assets/audio/interactions/*.wav, assets/audio/environment/*.wav (16-bit mono PCM).
+Then run tools/build_audio_library.gd (Godot) to register new ids in audio/audio_library.tres.
 Deterministic: running it again reproduces identical files. Replace any file at the same
 path (or re-point audio/audio_library.tres) to swap in real assets.
 """
@@ -95,6 +97,138 @@ def menu_music():
     write_wav("assets/audio/music/menu_loop.wav", [s * 0.12 for s in out], rate)
 
 
+# --- Batch 02: movement, interaction and environment sounds -------------------------------
+FX_RATE = 22050
+
+
+def noise(n, seed):
+    rng = random.Random(seed)
+    return [rng.uniform(-1.0, 1.0) for _ in range(n)]
+
+
+def lowpass(samples, cutoff, rate=FX_RATE):
+    a = 1.0 - math.exp(-2.0 * math.pi * cutoff / rate)
+    out, y = [], 0.0
+    for x in samples:
+        y += a * (x - y)
+        out.append(y)
+    return out
+
+
+def highpass(samples, cutoff, rate=FX_RATE):
+    low = lowpass(samples, cutoff, rate)
+    return [x - l for x, l in zip(samples, low)]
+
+
+def envelope(n, attack, decay, rate=FX_RATE):
+    return [(min(1.0, (i / rate) / attack) if attack > 0 else 1.0) * math.exp(-(i / rate) / decay) for i in range(n)]
+
+
+def ring(partials, duration, rate=FX_RATE):
+    """Decaying sine partials [(freq, amp, decay)] (metal resonance, hollow ball body)."""
+    n = int(duration * rate)
+    return [sum(a * math.sin(2 * math.pi * f * (i / rate)) * math.exp(-(i / rate) / d) for f, a, d in partials) for i in range(n)]
+
+
+def mix(*tracks):
+    n = max(len(t) for t in tracks)
+    return [sum(t[i] for t in tracks if i < len(t)) for i in range(n)]
+
+
+def scale(samples, gain):
+    return [x * gain for x in samples]
+
+
+def delay(samples, seconds, rate=FX_RATE):
+    return [0.0] * int(seconds * rate) + samples
+
+
+def burst(duration, seed, low, high, attack, decay, gain):
+    n = int(duration * FX_RATE)
+    shaped = lowpass(highpass(noise(n, seed), low), high)
+    return [x * e * gain for x, e in zip(shaped, envelope(n, attack, decay))]
+
+
+def thump(freq_start, freq_end, duration, decay, gain):
+    n = int(duration * FX_RATE)
+    out, phase = [], 0.0
+    for i in range(n):
+        t = i / FX_RATE
+        f = freq_end + (freq_start - freq_end) * math.exp(-t / 0.03)
+        phase += 2 * math.pi * f / FX_RATE
+        out.append(math.sin(phase) * math.exp(-t / decay) * min(1.0, t / 0.002) * gain)
+    return out
+
+
+def movement_sounds():
+    for v in range(4):
+        seed = 100 + v
+        heel = burst(0.09, seed, 120 + v * 15, 1400 + v * 120, 0.002, 0.018, 1.0)
+        toe = burst(0.07, seed + 50, 300, 2600, 0.002, 0.012, 0.55)
+        grit = burst(0.12, seed + 90, 2500, 7000, 0.004, 0.03, 0.12)
+        step = mix(heel, delay(toe, 0.035 + v * 0.004), grit, thump(140, 70, 0.08, 0.02, 0.35))
+        write_wav("assets/audio/player/step_concrete_%d.wav" % (v + 1), step, FX_RATE)
+        clank = ring([(480 + v * 37, 0.5, 0.05), (1210 + v * 53, 0.35, 0.035), (2390 + v * 71, 0.25, 0.022), (3710, 0.12, 0.015)], 0.22)
+        metal = mix(burst(0.08, seed + 200, 200, 3000, 0.001, 0.012, 0.8), scale(clank, 0.6), delay(scale(clank, 0.25), 0.03))
+        write_wav("assets/audio/player/step_metal_%d.wav" % (v + 1), metal, FX_RATE)
+    write_wav("assets/audio/player/land_concrete.wav", mix(thump(120, 55, 0.25, 0.07, 1.0), burst(0.2, 300, 80, 1200, 0.002, 0.04, 0.8), burst(0.15, 301, 2000, 6000, 0.005, 0.04, 0.1)), FX_RATE)
+    write_wav("assets/audio/player/land_metal.wav", mix(thump(120, 55, 0.25, 0.07, 0.8), burst(0.2, 310, 150, 2500, 0.001, 0.03, 0.7),
+        scale(ring([(310, 0.6, 0.16), (870, 0.45, 0.11), (1690, 0.3, 0.08), (2950, 0.15, 0.05)], 0.6), 0.7)), FX_RATE)
+    whoosh = burst(0.22, 320, 300, 1800, 0.06, 0.06, 0.6)
+    write_wav("assets/audio/player/jump.wav", mix(whoosh, scale(burst(0.05, 321, 150, 900, 0.002, 0.012, 1.0), 0.5)), FX_RATE)
+
+
+def interaction_sounds():
+    write_wav("assets/audio/interactions/ball_pickup.wav", mix(burst(0.08, 400, 200, 2200, 0.002, 0.02, 0.8), thump(260, 180, 0.1, 0.03, 0.4)), FX_RATE)
+    write_wav("assets/audio/interactions/ball_throw.wav", burst(0.3, 401, 250, 2500, 0.08, 0.07, 0.8), FX_RATE)
+    write_wav("assets/audio/interactions/ball_drop.wav", burst(0.12, 402, 200, 1500, 0.03, 0.04, 0.5), FX_RATE)
+    body = ring([(170, 0.9, 0.06), (395, 0.35, 0.04), (640, 0.15, 0.025)], 0.25)
+    pop = burst(0.05, 403, 300, 3500, 0.001, 0.008, 0.9)
+    write_wav("assets/audio/interactions/ball_impact_concrete.wav", mix(body, pop, thump(210, 150, 0.15, 0.04, 0.5)), FX_RATE)
+    metal_ring = ring([(820, 0.4, 0.12), (1930, 0.3, 0.08), (3260, 0.15, 0.05)], 0.4)
+    write_wav("assets/audio/interactions/ball_impact_metal.wav", mix(body, pop, scale(metal_ring, 0.5)), FX_RATE)
+    write_wav("assets/audio/interactions/impact_concrete.wav", mix(thump(150, 60, 0.3, 0.06, 1.0), burst(0.25, 410, 100, 1800, 0.001, 0.035, 0.8)), FX_RATE)
+    write_wav("assets/audio/interactions/impact_metal.wav", mix(burst(0.1, 411, 200, 4000, 0.001, 0.012, 0.7),
+        ring([(410, 0.5, 0.2), (1130, 0.4, 0.14), (2240, 0.3, 0.1), (3670, 0.15, 0.06)], 0.7)), FX_RATE)
+    # Door: hinge creak (vibrato sweep) then a soft swing; close: thud, latch click, small ring.
+    n = int(0.5 * FX_RATE)
+    creak, phase = [], 0.0
+    for i in range(n):
+        t = i / FX_RATE
+        f = 420 + 140 * t + 25 * math.sin(2 * math.pi * 23 * t)
+        phase += 2 * math.pi * f / FX_RATE
+        creak.append((math.sin(phase) + 0.3 * math.sin(2 * phase)) * min(1.0, t / 0.05) * max(0.0, 1.0 - t / 0.5) * 0.25)
+    write_wav("assets/audio/interactions/door_open.wav", mix(burst(0.04, 420, 400, 4000, 0.001, 0.006, 0.6), lowpass(creak, 2500), delay(burst(0.35, 421, 150, 900, 0.1, 0.1, 0.3), 0.1)), FX_RATE)
+    latch = mix(burst(0.03, 430, 800, 6000, 0.001, 0.004, 0.8), delay(burst(0.03, 431, 800, 6000, 0.001, 0.004, 0.6), 0.025))
+    write_wav("assets/audio/interactions/door_close.wav", mix(thump(110, 60, 0.3, 0.06, 0.9), burst(0.2, 432, 80, 1200, 0.002, 0.03, 0.6), delay(latch, 0.02),
+        scale(ring([(640, 0.3, 0.08), (1530, 0.2, 0.05)], 0.3), 0.5)), FX_RATE)
+    click = burst(0.02, 440, 1500, 8000, 0.0005, 0.003, 1.0)
+    write_wav("assets/audio/interactions/switch_click.wav", mix(click, delay(scale(click, 0.5), 0.018), scale(ring([(2100, 0.3, 0.01)], 0.05), 0.5)), FX_RATE)
+    write_wav("assets/audio/interactions/flashlight_click.wav", mix(burst(0.02, 450, 2000, 9000, 0.0005, 0.002, 0.8), scale(ring([(3100, 0.3, 0.006)], 0.03), 0.4)), FX_RATE)
+
+
+def environment_sounds():
+    """4 s seamless machine hum for the positional test emitter (whole cycles per loop)."""
+    n = int(4.0 * FX_RATE)
+    rng = random.Random(500)
+    hiss = lowpass(highpass([rng.uniform(-1, 1) for _ in range(n)], 400), 3000)
+    fade = int(0.25 * FX_RATE)
+    for i in range(fade):  # crossfade the end of the hiss into its start: seamless loop
+        w = i / fade
+        hiss[n - fade + i] = hiss[n - fade + i] * (1 - w) + hiss[i] * w
+    out = []
+    for i in range(n):
+        t = i / FX_RATE
+        s = 0.5 * math.sin(2 * math.pi * 60 * t) + 0.3 * math.sin(2 * math.pi * 120 * t)
+        s += 0.12 * math.sin(2 * math.pi * 180 * t) + 0.06 * math.sin(2 * math.pi * 241 * t)
+        s *= 0.85 + 0.15 * math.sin(2 * math.pi * 0.5 * t)
+        out.append(s + 0.05 * hiss[i])
+    write_wav("assets/audio/environment/emitter_hum_loop.wav", [x * 0.5 for x in out], FX_RATE)
+
+
 if __name__ == "__main__":
     ui_sounds()
     menu_music()
+    movement_sounds()
+    interaction_sounds()
+    environment_sounds()

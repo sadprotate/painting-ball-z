@@ -104,6 +104,10 @@ func _ready() -> void:
 	rig.name = "Rig"
 	add_child(rig)
 	rig.set_tint(display_order)
+	var sounds := PlayerSounds.new()
+	sounds.name = "Sounds"
+	sounds.player = self
+	add_child(sounds)
 	_prev_yaw = rotation.y
 	if is_local:
 		refresh_look_settings()
@@ -113,6 +117,10 @@ func _ready() -> void:
 		add_child(camera_rig)
 		rig.set_view_mode(not camera_rig.third_person)
 		interactor = PlayerInteractor.new(self)
+		var listener := AudioListener3D.new()  # hear from the head in first and third person
+		listener.name = "Listener"
+		head.add_child(listener)
+		listener.make_current()
 	else:
 		rig.set_view_mode(false)
 
@@ -462,7 +470,7 @@ func set_flashlight(on: bool) -> void:
 		head.add_child(_flashlight)
 	if _flashlight:
 		_flashlight.visible = on
-	Audio.play_at(&"flashlight_click", head.global_position, -3.0 if is_local else -6.0, 1.05 if on else 0.95)
+	Audio.play_at(&"flashlight_click", head.global_position, -3.0 if is_local else -6.0, 1.05 if on else 0.95, &"quiet")
 
 
 func _update_rig(delta: float) -> void:

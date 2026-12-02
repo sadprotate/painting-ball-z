@@ -79,6 +79,7 @@ func host_interact(player: PlayerCharacter) -> void:
 	_set_holder(player.user_id)
 	_play(&"pickup")
 	WorldSync.broadcast_entity(self, &"pickup")
+	GameNoise.emit_noise(global_position, net_id, &"interaction", GameNoise.config.interaction * 0.5)
 
 
 ## Host: lets go of the prop. pos/dir come from the holder's machine and are checked against the

@@ -36,6 +36,11 @@ Host-authoritative world objects (architecture.md decision 2): the host validate
 - `LightFixture` (`game/objects/light_fixture.gd`): toggles every `Light3D` child and the emissive `Lamp` mesh child together (`set_light_on`).
 - Test map: plaza door lamp + switch (north); lighting building (west): ceiling lamp (on) + switch at the entrance, wall spotlight (off) + switch aimed past a pillar, dark room behind a door. Interior ambient comes from `ReflectionProbe`s with `ambient_mode = color` (hall 0.09 gray, dark room black), so lamps off really darkens the rooms; the roof blocks the sun.
 
+## Surfaces (`game/surfaces/`, Task 20)
+- `SurfaceDefinition` resource: `id`, `display_name`, `footstep_sound`, `landing_sound`, `impact_sound`, `footstep_volume_db`, `noise_multiplier`. Shipped: `concrete.tres`, `metal.tres` (metal +1 dB footsteps, ×1.25 noise).
+- `SurfaceLibrary` (`default_surface_library.tres`, project setting `game/surface_library`): list + `fallback` (concrete). `SurfaceLibrary.surface_of(collider)`: meta `surface` on the collider or its nearest tagged ancestor (stops at the map root); unknown/missing → fallback. Wire id = list index (`index_of`/`by_index`, prop impacts).
+- **Add a surface:** new `SurfaceDefinition` .tres (id, sounds), add it to the library's list, tag colliders with meta `surface = &"<id>"` (the map generator's `_box(..., surface)` does it), add the sounds to the audio library. Test map: concrete ground and walls, metal plate in the arena, metal doors and switch plates.
+
 ## Shadows
 Renderer unchanged (Forward+). Shadows on the sun (`directional_shadow_max_distance` 60 m), lamps, spotlight and the local flashlight; remote flashlights without shadows by default (`PlayerConfig.flashlight_shadows_remote`). Quality infrastructure: `GraphicsSettings` (`core/graphics_settings.gd`, applied by `App._ready`): `[graphics] shadow_quality` low/medium/high → directional and positional atlas sizes 1024/2048/4096 and soft-filter quality. Batch 05 adds the menu and the low-spec preset.
 
@@ -50,3 +55,4 @@ See player.md "Flashlight": `F` toggles a `SpotLight3D` under the head; the flag
 
 ## History
 - Batch 02 T07, T13–T19: interaction system, ownership, beach ball, doors, switches/fixtures, shadow settings, flashlight.
+- Batch 02 T20: surface definitions/library; T22: object sounds generated.

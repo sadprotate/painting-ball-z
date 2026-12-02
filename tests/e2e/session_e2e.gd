@@ -47,6 +47,9 @@ func _ready() -> void:
 		"host_objects": ok = await _host_objects()
 		"client_objects": ok = await _client_objects()
 	_log("RESULT %s %s" % [role, "PASS" if ok else "FAIL"])
+	Audio.stop_all()  # release playing streams before exit (no leak report)
+	await get_tree().process_frame
+	await get_tree().process_frame
 	get_tree().quit(0 if ok else 1)
 
 
@@ -228,6 +231,9 @@ func _host_play() -> bool:
 	if not await _step("client proxy matches client position", func() -> bool: return proxy.global_position.distance_to(stopped) < 0.05, 5): return false
 	_log("client moved %.2f m, proxy error %.3f m" % [spawn.distance_to(stopped), proxy.global_position.distance_to(stopped)])
 	if spawn.distance_to(stopped) < 2.0: return false
+	var steps := GameNoise.recent.filter(func(e: Dictionary) -> bool: return e.category == &"footstep" and e.source_id == proxy.user_id)
+	_log("client footstep noise events on the host: %d (intensity %s)" % [steps.size(), steps[0].intensity if not steps.is_empty() else "-"])
+	if steps.is_empty() or absf(float(steps[0].intensity) - 0.5) > 0.001: return false
 	# 2. Crouch state replicates.
 	await _wait_mark("client_crouched")
 	if not await _step("client proxy crouched", func() -> bool: return proxy.crouched, 3): return false

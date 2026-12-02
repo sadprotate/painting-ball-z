@@ -54,6 +54,7 @@ func host_interact(_player: PlayerCharacter) -> void:
 	_apply()
 	_click()
 	WorldSync.broadcast_entity(self)
+	GameNoise.emit_noise(global_position, net_id, &"interaction", GameNoise.config.interaction * 0.3)
 
 
 func get_state() -> Dictionary:
@@ -82,4 +83,4 @@ func _apply() -> void:
 
 
 func _click() -> void:
-	Audio.play_at(&"switch_click", global_position, 0.0, 1.06 if is_on else 0.94)
+	Audio.play_at(&"switch_click", global_position, 0.0, 1.06 if is_on else 0.94, &"quiet")

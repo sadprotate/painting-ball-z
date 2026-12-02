@@ -73,4 +73,7 @@ func _ready() -> void:
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(shot)
 	print("SHOT saved ", shot)
+	Audio.stop_all()  # release playing streams before exit (no leak report)
+	await get_tree().process_frame
+	await get_tree().process_frame
 	get_tree().quit()

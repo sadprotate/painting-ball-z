@@ -22,11 +22,11 @@ Branch: `MFT-02-PG` (from `main` @ `b98a161`). Developer: PG.
 - [x] 17 — Light switches and environmental lighting
 - [x] 18 — Dynamic shadows
 - [x] 19 — Reusable player flashlight
-- [ ] 20 — Expandable physical surface system
-- [ ] 21 — Generate original movement sounds
-- [ ] 22 — Generate original interaction sounds
-- [ ] 23 — Positional environmental audio
-- [ ] 24 — Reusable gameplay noise infrastructure
+- [x] 20 — Expandable physical surface system
+- [x] 21 — Generate original movement sounds
+- [x] 22 — Generate original interaction sounds
+- [x] 23 — Positional environmental audio
+- [x] 24 — Reusable gameplay noise infrastructure
 - [x] 25 — Centralized input actions
 - [x] 26 — Input handling and existing gameplay menus
 - [ ] 27 — Lightweight multiplayer testing map
@@ -46,6 +46,7 @@ Branch: `MFT-02-PG` (from `main` @ `b98a161`). Developer: PG.
 - 11–12 (one commit; recovery is part of the host validation path): `WorldSync` autoload, `PlayerStateCodec` (37 bytes), `SnapshotBuffer`, player network hooks, `MatchWorld` (spawns, bounds, recovery spawn, player spawn/removal), `game/match_scene` setting, generated test map (`tools/build_test_map.gd`; arena, environment, 8 spawns). Removed the Batch 01 `send_look` RPCs and the placeholder room. Tests: unit codec/buffer PASS; compile probe 52 files PASS; ENet pair `host_play:client_play` PASS without and with the UI (movement sync exact after settling, crouch, host movement, speed-hack correction, out-of-bounds recovery to spawn on both peers, leave cleanup, world released); Batch 01 ENet pair `client` PASS (session.gd changed). EOS two-identity movement sync: HUMAN TEST REQUIRED.
 - 10 + 26 (one commit; the HUD visibility depends on the gate): `MatchHud` (crosshair, prompt, stamina bar, notices, controls hint), `PlayerCharacter.interaction_prompt`, `PlayerInput.action_label`, `App.hud()` / `overlay_layer()`. The Batch 01 escape menu already had Resume, Settings, copyable code, Leave Match, Exit Game and no pausing; kept. Tests: compile probe 53 files PASS; HUD screenshot (1, `--shot-match`) — layout OK after moving the stamina bar above the hint; `input_gate_probe` 11/11 PASS. Readability at other resolutions and feel: HUMAN TEST REQUIRED.
 - 07, 13–19 (one commit; entity registry, validation, prop sync and the test-map objects depend on each other): `PlayerInteractor`, WorldSync entities (`register_entities`, `request_interact`/`check_reach`, `broadcast_entity`, prop snapshots, `request_release`, `release_objects_of`), `NetProp` + beach ball, `Door`, `LightSwitch`, `LightFixture`, `GraphicsSettings`, flashlight, `Audio.play_at` (positional pool, refined in T23), `SurfaceLibrary`/`SurfaceDefinition` (completed in T20), `GameNoise` autoload (completed in T24); test map: ground, interaction plaza, lighting building, ball. Task 07: reach/hold/throw/drop now fire from real interactions. Tests: unit 8/8 PASS (prop codec, door/switch state, door never traps, surfaces, graphics); compile probe 71 files PASS; ENet pair `host_objects:client_objects` PASS (see interactions.md); visual: 2 captures (hold pose; lighting hall) — fix: flashlight moved ahead of the first-person hands. Failed approach: rotating a hinge parent of an `AnimatableBody3D` left the physics panel closed (client hit the closed position) → the panel body is moved directly. Sounds (door, switch, ball, flashlight) are wired by id; the generated files come in T21–T22. HUMAN TEST REQUIRED: feel, throw latency on the thrower's screen, EOS two-PC sync.
+- 20–24 (one commit; sounds, surfaces, spatial playback and noise share the footstep/impact paths): generator extended (`tools/generate_audio.py`, 28 new WAVs, UI/music files byte-identical), `tools/build_audio_library.gd` (library ids, footstep randomizers), `PlayerSounds`, head `AudioListener3D`, `Audio.play_at` spatial profiles + duplicate guard, `SoundEmitter`, Effects/Ambience sliders, `NoiseConfig.step_intensity`, noise from footsteps/landings/doors/switches/pickups. Tests: unit 10/10 PASS (`test_sound_library`, `test_gameplay_noise`); compile 75 files PASS; player probe 31/31 PASS; ENet pairs play (incl. 3 client footstep noise events at 0.5 on the host) and objects PASS. Headless leak messages for audio playbacks at exit are a dummy-driver artifact (none windowed); test scripts now stop audio before quitting. HUMAN TEST REQUIRED: listening (balance, surfaces distinct, attenuation, no doubles).
 
 ## Decisions
 - 03: Movement is owner-simulated and host-validated (not server-simulated with reconciliation); shared world objects are host-authoritative. Rationale in architecture.md.
@@ -57,6 +58,8 @@ Branch: `MFT-02-PG` (from `main` @ `b98a161`). Developer: PG.
 - 14: Players do not collide with props; the host pushes props away from players instead (stable, no standing on the ball, no proxy-induced depenetration impulses).
 - 15: Props leaving the playable bounds return to their map placement automatically (technical recovery, not a reset control).
 - 16: Doors swing away from the opener; closing is refused/undone while a player is in the sweep.
+- 23: Sound duplication is prevented by design (one trigger per sound) plus a 40 ms same-id/same-spot guard in `Audio.play_at`; the local player hears from the head, not the third-person camera.
+- 24: Gameplay noise uses the host's view of each player (interpolated proxies) and is independent of audio settings.
 - 12: The test map is generated by a script (`tools/build_test_map.gd`) so every area stays reproducible and reviewable as code; the outputs are normal scenes.
 
 ## Questions

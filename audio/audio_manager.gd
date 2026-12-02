@@ -21,7 +21,18 @@ var _players: Dictionary = {}  # sound id -> AudioStreamPlayer
 var _last_played: Dictionary = {}  # sound id -> msec
 var _pool: Array[AudioStreamPlayer3D] = []  # positional one-shots (play_at)
 var _pool_next := 0
+var _recent_positional: Dictionary = {}  # "id@cell" -> msec (duplicate guard)
 const POOL_SIZE := 24
+const POSITIONAL_REPEAT_MSEC := 40
+## Spatial profiles for positional sounds (docs/features/audio.md "Positional audio"): bus,
+## attenuation (inverse distance: unit_size = distance of full volume, silent beyond
+## max_distance) and the distance low-pass cutoff.
+const SPATIAL_PROFILES := {
+	effect = {bus = "Effects", unit_size = 4.0, max_distance = 40.0, cutoff = 6000.0},
+	footstep = {bus = "Effects", unit_size = 2.5, max_distance = 28.0, cutoff = 5000.0},
+	quiet = {bus = "Effects", unit_size = 1.5, max_distance = 14.0, cutoff = 6000.0},
+	ambience = {bus = "Ambience", unit_size = 3.0, max_distance = 30.0, cutoff = 4000.0},
+}
 
 
 func _ready() -> void:
@@ -87,13 +98,22 @@ func has_sound(id: StringName) -> bool:
 
 
 ## Positional one-shot in the 3D world (players, objects, environment). volume_db and pitch
-## scale the sound (e.g. by impact strength); unit_size / max_distance set the attenuation
-## (docs/features/audio.md "Positional audio"). Missing sounds are silently skipped.
+## scale the sound (e.g. by impact strength); profile selects bus and attenuation
+## (SPATIAL_PROFILES). The same id at the same spot within 40 ms plays once. Missing sounds are
+## silently skipped. Callers follow the one-trigger rule (architecture.md decision 5).
 func play_at(id: StringName, position: Vector3, volume_db: float = 0.0, pitch: float = 1.0,
-		bus: String = "Effects", unit_size: float = 4.0, max_distance: float = 40.0) -> void:
+		profile: StringName = &"effect") -> void:
 	var stream := library.get_stream(id)
 	if stream == null or not position.is_finite():
 		return
+	var now := Time.get_ticks_msec()
+	var key := "%s@%d,%d,%d" % [id, roundi(position.x * 4.0), roundi(position.y * 4.0), roundi(position.z * 4.0)]
+	if now - int(_recent_positional.get(key, -100000)) < POSITIONAL_REPEAT_MSEC:
+		return
+	if _recent_positional.size() > 256:
+		_recent_positional.clear()
+	_recent_positional[key] = now
+	var spatial: Dictionary = SPATIAL_PROFILES.get(profile, SPATIAL_PROFILES.effect)
 	if _pool.is_empty():
 		for i in POOL_SIZE:
 			var p := AudioStreamPlayer3D.new()
@@ -113,13 +133,24 @@ func play_at(id: StringName, position: Vector3, volume_db: float = 0.0, pitch: f
 	_pool_next = (_pool.find(player) + 1) % POOL_SIZE
 	player.stop()
 	player.stream = stream
-	player.bus = bus
+	player.bus = spatial.bus
 	player.global_position = position
 	player.volume_db = volume_db
 	player.pitch_scale = clampf(pitch, 0.25, 4.0)
-	player.unit_size = unit_size
-	player.max_distance = max_distance
+	player.unit_size = spatial.unit_size
+	player.max_distance = spatial.max_distance
+	player.attenuation_filter_cutoff_hz = spatial.cutoff
 	player.play()
+
+
+## Applies a spatial profile to any AudioStreamPlayer3D (emitters).
+static func apply_profile(player: AudioStreamPlayer3D, profile: StringName) -> void:
+	var spatial: Dictionary = SPATIAL_PROFILES.get(profile, SPATIAL_PROFILES.effect)
+	player.bus = spatial.bus
+	player.unit_size = spatial.unit_size
+	player.max_distance = spatial.max_distance
+	player.attenuation_filter_cutoff_hz = spatial.cutoff
+	player.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
 
 
 func play_music(id: StringName = &"menu_music") -> void:

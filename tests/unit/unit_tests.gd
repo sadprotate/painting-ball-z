@@ -23,6 +23,9 @@ func _ready() -> void:
 			await call(name)
 			print("%s %s" % ["PASS" if _failures.size() == before else "FAIL", name])
 	print("UNIT %d tests, %d failures %s" % [_count, _failures.size(), str(_failures)])
+	Audio.stop_all()  # release playing streams before exit (no leak report)
+	await get_tree().process_frame
+	await get_tree().process_frame
 	get_tree().quit(0 if _failures.is_empty() else 1)
 
 
@@ -200,3 +203,45 @@ func test_graphics_settings() -> void:
 	GraphicsSettings.apply(get_viewport())
 	check(GraphicsSettings.shadow_quality() == "medium", "default shadow quality")
 	check(get_viewport().positional_shadow_atlas_size == 2048, "positional atlas %d" % get_viewport().positional_shadow_atlas_size)
+
+
+func test_gameplay_noise() -> void:
+	var config := GameNoise.config
+	check(config.step_intensity(PlayerCharacter.Gait.CROUCH) == 0.2 and config.step_intensity(PlayerCharacter.Gait.WALK) == 0.5
+		and config.step_intensity(PlayerCharacter.Gait.SPRINT) == 1.0 and config.step_intensity(PlayerCharacter.Gait.IDLE) == 0.0
+		and config.landing == 0.8, "noise intensities 20/50/100 %, landing 80 %")
+	var count := GameNoise.recent.size()
+	GameNoise.emit_noise(Vector3(1, 0, 2), "p1", &"footstep", 0.5, &"metal", 1.25)
+	check(GameNoise.recent.size() == count, "clients and menus emit nothing")
+	var was_host := Session.is_host
+	var was_state := Session.state
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	var received: Array[Dictionary] = []
+	var on_noise := func(e: Dictionary) -> void: received.append(e)
+	GameNoise.noise_emitted.connect(on_noise)
+	GameNoise.emit_noise(Vector3(1, 0, 2), "p1", &"footstep", 0.5, &"metal", 1.25)
+	GameNoise.noise_emitted.disconnect(on_noise)
+	Session.is_host = was_host
+	Session.state = was_state
+	check(received.size() == 1, "host emits one event")
+	if received.size() == 1:
+		var e := received[0]
+		check(e.source_id == "p1" and e.category == &"footstep" and e.surface == &"metal" and absf(e.intensity - 0.625) < 0.001
+			and absf(e.radius - 0.625 * config.full_radius) < 0.001 and e.time_ms > 0, "event fields %s" % str(e))
+		check(GameNoise.audible_at(Vector3(1, 0, 10)).size() >= 1 and GameNoise.audible_at(Vector3(1, 0, 40)).is_empty(), "audible_at radius")
+
+
+func test_sound_library() -> void:
+	var ids: Array[StringName] = [&"jump", &"ball_pickup", &"ball_throw", &"ball_drop", &"ball_impact_concrete",
+		&"ball_impact_metal", &"door_open", &"door_close", &"switch_click", &"flashlight_click", &"emitter_hum"]
+	for surface in SurfaceLibrary.get_default().surfaces:
+		ids.append_array([surface.footstep_sound, surface.landing_sound, surface.impact_sound])
+	var missing := ids.filter(func(id: StringName) -> bool: return not Audio.has_sound(id))
+	check(missing.is_empty(), "missing sounds %s" % str(missing))
+	check(Audio.library.get_stream(&"step_concrete") is AudioStreamRandomizer, "footsteps have variations")
+	check(Audio.has_sound(&"click") or Audio.library.ui_click != null, "Batch 01 interface sounds kept")
+	var emitter := SoundEmitter.new()
+	add_child(emitter)
+	check(emitter.bus == &"Ambience" and emitter.stream is AudioStreamWAV and (emitter.stream as AudioStreamWAV).loop_mode == AudioStreamWAV.LOOP_FORWARD, "emitter loops on Ambience")
+	emitter.queue_free()

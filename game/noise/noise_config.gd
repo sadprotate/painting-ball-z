@@ -16,6 +16,15 @@ extends Resource
 @export var interaction := 0.35
 
 
+## Footstep intensity for a PlayerCharacter.Gait value (0 for idle).
+func step_intensity(gait: int) -> float:
+	match gait:
+		PlayerCharacter.Gait.CROUCH: return crouch_step
+		PlayerCharacter.Gait.WALK: return walk_step
+		PlayerCharacter.Gait.SPRINT: return sprint_step
+	return 0.0
+
+
 static func load_default() -> NoiseConfig:
 	var config := load(str(ProjectSettings.get_setting("game/noise_config", "res://game/noise/default_noise_config.tres"))) as NoiseConfig
 	return config if config else NoiseConfig.new()

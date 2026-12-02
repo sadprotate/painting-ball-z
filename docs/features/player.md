@@ -56,6 +56,9 @@ Values from `PlayerConfig` Stamina group: max 100, sprint cost 15/s, regen 12/s 
 ## Flashlight (Task 19)
 `flashlight` action (F) → `set_flashlight(!flashlight_on)`: a `SpotLight3D` created on first use under `Head` (follows look pitch) at (0.06, −0.08, −0.62), ahead of the first-person hands so they cast no shadow wedge. `PlayerConfig`: `flashlight_color`, `flashlight_energy` (3), `flashlight_range` (20 m), `flashlight_angle` (26°), `flashlight_shadows_local` (true), `flashlight_shadows_remote` (false, performance). The on/off flag travels in the player state (`FLAG_FLASHLIGHT`); remote copies follow it and play `flashlight_click` positionally. No battery.
 
+## Movement sounds and noise (Tasks 21, 24)
+`PlayerSounds` (child "Sounds" of every character) plays footsteps/jump/landing by surface and emits host gameplay noise; see audio.md "Movement sounds" and "Gameplay noise". The local player hears through an `AudioListener3D` on the head.
+
 ## Interaction hooks (Tasks 07, 13)
 Local players own a `PlayerInteractor` (interactions.md), updated after movement each physics frame. `start_action(&"reach"|&"throw"|&"drop", point)` plays the one-shot body animation and replicates it through the action counter; `hold_point` (set by a held `NetProp` on every peer) makes the rig wrap both hands around the object. `get_hold_point(object_radius)` pulls the carry point back from walls.
 

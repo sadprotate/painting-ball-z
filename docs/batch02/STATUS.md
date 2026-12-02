@@ -35,8 +35,8 @@ Branch: `MFT-02-PG` (from `main` @ `b98a161`). Developer: PG.
 - [x] 30 — Categorized implementation documentation
 - [x] 31 — Final integration and regression testing
 - [x] 32 — Human multiplayer playtest checklist
-- [ ] 33 — Windows export and automatic GitHub prerelease
-- [ ] 34 — Batch completion report
+- [x] 33 — Windows export and automatic GitHub prerelease
+- [x] 34 — Batch completion report
 
 ## Progress notes
 - 01: Working directory is the MFT repo. Godot `4.7.2.stable.mono.official.ed1daf0bf` (exit 0). After fetch, `main` = `origin/main` = `b98a161` (Batch 01 merge, PR #2), working tree clean. No `MFT-02-PG` existed locally or on GitHub; created from `main`. EOS credentials file (`config/eos_credentials.cfg`, gitignored) left untouched.
@@ -51,6 +51,7 @@ Branch: `MFT-02-PG` (from `main` @ `b98a161`). Developer: PG.
 - 30: Category docs were updated with each task (player, controls, interactions, audio, networking, sessions, settings_ui, testing_diagnostics, architecture); final pass: index rows cover every Batch 02 topic, networking.md lists all gameplay RPCs with modes and sizes, stale forward references removed. No separate per-task reports.
 - 31: Regression runner extended with the Batch 02 rows (unit, player course, test map, gameplay pair with UI, objects pair). Results (automated): ENet regression 18/18 PASS; EOS single identity: online probe (READY + PUID), EOS lobby probe, lobby browser probe, solo EOS host match with the input gate probe 17/17 — PASS. No regressions found, no fixes needed in this pass. Not run: two independently authenticated EOS clients (one Windows account shares one EOS identity; a second account needs a password) → HUMAN TEST REQUIRED; windowed gate probe and screenshots are not part of the headless runner (run separately in Tasks 26–28).
 - 32: `docs/batch02/PLAYTEST.md`: part A (one PC, solo: body/cameras, movement, stamina, signs, course, out of bounds, ball, door, lights, flashlight, sounds, non-pausing menu, laptop FPS) and part B (desktop + laptop over EOS: spawns, movement/animation sync, flashlight direction, competing pickup, throw convergence, door safety, lights, recovery, release on leave, late-join refusal), diagnostics and known limits.
+- 33: Version 0.0.1 → 0.0.2 and network protocol 1 → 2 (`project.godot`; Batch 01 builds cannot join Batch 02 builds — intended, the gameplay RPCs changed). `tools/export_windows.ps1`: export OK, product metadata synced (0.0.2.0), Visual C++ runtime bundled, `check_dll_dependencies.py` "every dependency is available on clean Windows". `MFT.pck` contains the test map areas, signs and gameplay sounds; no tests/tools/docs. Smoke test of the exported exe (`MFT.exe --headless -- --profile=dev8 --smoke-exit=8`): SDK initialized (MFT 0.0.2), signed in to EOS — PASS. ZIP: 8 files in a top-level `MFT-v0.0.2-Batch02-Windows/` folder, integrity OK, no standalone credential/config/key files (the restricted game-client values are only inside `MFT.pck`), 47.9 MB, SHA-256 `5942c26eea6bc81d1105dd3d0daddf50c216bdb449ec618001cc4ea1da86dd00`.
 
 ## Decisions
 - 03: Movement is owner-simulated and host-validated (not server-simulated with reconciliation); shared world objects are host-authoritative. Rationale in architecture.md.
@@ -75,3 +76,16 @@ Branch: `MFT-02-PG` (from `main` @ `b98a161`). Developer: PG.
 - 03 (fixed): eight-player roster exceeded the EOS packet limit (see notes).
 
 ## Check
+Batch 02 completion report (Task 34):
+- Tasks 01–34 complete on `MFT-02-PG`. Implemented: full-body first-person character with replaceable procedural rig and animations, walk/sprint/jump/crouch, stamina, first/third-person cameras with optional effects, HUD, input actions and gating; host-validated player sync with out-of-bounds recovery; interaction system, host-authoritative object ownership, beach ball physics sync, doors that never trap players, light switches/fixtures, shadows, flashlight; concrete/metal surfaces, generated movement/interaction/environment sounds, positional audio, gameplay noise events (no consumers); generated test map (arena, interaction plaza, lighting building with dark room, movement course, out-of-bounds pier, sound rooms and L corridor) with readable instruction signs; serializable world/player snapshot entry points for Batch 04.
+- Automated results: ENet regression 18/18 PASS; unit 11/11; player course 31/31; test map 14/14; input gate 17/17 (ENet and EOS); EOS single identity sign-in/lobby/browser PASS; exported exe EOS sign-in PASS. Visual checks: 10 captures over the batch (reasons in the notes above).
+- Fixed during the batch: eight-player roster over the EOS packet limit (Batch 01 latent bug); door physics not following a rotating hinge parent; step-up failing on 0.25 m risers with 0.4 m treads.
+- Not tested by Claude (HUMAN TEST REQUIRED, PLAYTEST.md): two EOS identities / desktop + laptop sync of players, ball, doors, lights and flashlight; listening checks; feel (movement, throw, door, camera effects); sign readability; laptop performance.
+- Known limits: thrower sees a short pause before the ball flies; sounds are not occluded yet (Batch 03); no late join, reconnect or migration (Batch 04); world snapshot is larger than one EOS packet (Batch 04 chunks it).
+- Decisions made without explicit guidance: see Decisions (movement authority model, custom WorldSync instead of MultiplayerSynchronizer, generated map, props not colliding with players, step-up instead of ramp colliders, open-top sound area, local-only signs, protocol bump to 2).
+- External setup: none new (same EOS credentials file; never committed).
+
+## Releases
+| Tag | Commit | ZIP | State |
+| --- | --- | --- | --- |
+| `v0.0.2-batch02-playtest` | the commit the tag points to (this STATUS revision) | `MFT-v0.0.2-Batch02-Windows.zip` | Awaiting the owner's playtest |

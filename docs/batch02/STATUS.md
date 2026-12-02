@@ -4,7 +4,7 @@ Branch: `MFT-02-PG` (from `main` @ `b98a161`). Developer: PG.
 
 ## Tasks
 - [x] 01 — Project preparation and branch creation
-- [ ] 02 — Preserve and refine the permanent roadmap
+- [x] 02 — Preserve and refine the permanent roadmap
 - [ ] 03 — Review existing player and network architecture
 - [ ] 04 — Reusable full-body player scene
 - [ ] 05 — Core player movement
@@ -40,6 +40,7 @@ Branch: `MFT-02-PG` (from `main` @ `b98a161`). Developer: PG.
 
 ## Progress notes
 - 01: Working directory is the MFT repo. Godot `4.7.2.stable.mono.official.ed1daf0bf` (exit 0). After fetch, `main` = `origin/main` = `b98a161` (Batch 01 merge, PR #2), working tree clean. No `MFT-02-PG` existed locally or on GitHub; created from `main`. EOS credentials file (`config/eos_credentials.cfg`, gitignored) left untouched.
+- 02: CLAUDE.md §10 roadmap: batch organization kept (00–06); Batch 02 marked current and Batches 02–06 rewritten with the brief's refinements (voice activation default, dynamic mic intensity, per-speaker processing, communication devices, occlusion in 03; full rebinding etc. in 05). New §5 "Permanent template boundaries" (no health/damage/combat/weapons/death/AI/inventory/classes/sanity/objectives/nameplates/manual resets/game art; out-of-bounds recovery is technical). `Roadmap.png` stays the visual reference; the written roadmap wins.
 
 ## Decisions
 

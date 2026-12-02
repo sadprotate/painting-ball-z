@@ -37,6 +37,7 @@ func _process(delta: float) -> void:
 		"%s · F3 to hide" % Product.build_info(),
 		"FPS: %d" % Engine.get_frames_per_second(),
 		"Provider: %s (%s)" % [provider.get_provider_name(), provider.status_message],
+		"EOS library: %s" % ("loaded" if Online.is_eos_library_loaded() else "NOT LOADED"),
 		"Profile: %s" % Profile.display_name(),
 		"Session state: %s%s" % [Session.State.keys()[Session.state], " (host)" if Session.is_host else ""],
 		"Connection: %s" % Session.connection_status_text(),

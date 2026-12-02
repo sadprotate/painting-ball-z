@@ -34,6 +34,7 @@ func _ready() -> void:
 		"client_cancel": ok = await _client_cancel()
 		"client_badcode": ok = await _client_badcode()
 		"client_badproto": ok = await _client_badproto()
+		"offline_guard": ok = await _offline_guard()
 	_log("RESULT %s %s" % [role, "PASS" if ok else "FAIL"])
 	get_tree().quit(0 if ok else 1)
 
@@ -130,6 +131,29 @@ func _client_cancel() -> bool:
 	await get_tree().create_timer(float(Product.online("p2p_connect_timeout_sec", 20.0)) + 5.0).timeout
 	_log("state after wait: %s, error '%s'" % [Session.State.keys()[Session.state], Session.last_error])
 	return Session.state == Session.State.MAIN_MENU and Session.last_error == ""
+
+
+## Run with --provider=none (or a build whose EOS library is missing): no network action may
+## enter CREATING/JOINING; each attempt must fail at once with a readable reason.
+func _offline_guard() -> bool:
+	if not await _step("provider reports failure", func() -> bool: return Online.provider.status == NetworkProvider.Status.FAILED, 10): return false
+	var entered := [false]
+	Session.state_changed.connect(func(s: Session.State) -> void:
+		if s == Session.State.CREATING or s == Session.State.JOINING:
+			entered[0] = true)
+	Session.host_lobby({name = "x", public = true, capacity = 2, late_join = false})
+	_log("host -> %s: %s" % [Session.State.keys()[Session.state], Session.last_error])
+	var ok := Session.state == Session.State.FAILED and Session.last_error.begins_with("Cannot create a lobby")
+	Session.acknowledge_failure()
+	var code_error := Session.join_by_code("7K2QP9")
+	_log("join by code -> %s" % code_error)
+	ok = ok and code_error.begins_with("Cannot join") and Session.state == Session.State.MAIN_MENU
+	Session.join_lobby({code = "7K2QP9", id = "x"})
+	_log("join -> %s: %s" % [Session.State.keys()[Session.state], Session.last_error])
+	ok = ok and Session.state == Session.State.FAILED and Session.last_error.begins_with("Cannot join a lobby")
+	Session.acknowledge_failure()
+	_log("provider name '%s', entered CREATING/JOINING: %s" % [Online.provider.get_provider_name(), entered[0]])
+	return ok and not entered[0] and Session.state == Session.State.MAIN_MENU
 
 
 func _client_badcode() -> bool:

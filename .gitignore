@@ -7,3 +7,4 @@
 /build/
 # Debug symbols
 *.pdb
+__pycache__/

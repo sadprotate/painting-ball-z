@@ -28,6 +28,8 @@
 | Single-instance | `res://tests/e2e/session_e2e.tscn -- --profile=dev3 --e2e-role=client_cancel|client_badcode` | cancel joining without late failures; code validation |
 | Screenshot | `godot --path . res://tests/probes/screenshot_probe.tscn -- --shot=<png> [--shot-host] [--shot-diag]` | visual check (not headless) |
 | EOS lobbies | `res://tests/probes/eos_lobby_probe.tscn -- --profile=dev1` | real EOS, one identity: public/private lobbies, search, code lookup, leave |
+| Offline guard | `res://tests/e2e/session_e2e.tscn -- --profile=dev5 --e2e-role=offline_guard --provider=none` | no lobby action starts without a signed-in provider |
+| Clean-PC DLLs | `python tools/check_dll_dependencies.py build/windows` | every import is in the folder or part of clean Windows (run by the export script) |
 | Everything | `bash tests/run_regression.sh <godot> <work_dir> [enet|eos]` | runs the rows above (session pairs need two identities, so use `enet` on one PC) |
 
 `<godot>` for PG: see CLAUDE.md §9. Test runs write to `user://dev_profiles/dev*`; delete that folder to reset test identities.
@@ -38,3 +40,12 @@ Local ENet: full session (with and without UI), private flag, protocol mismatch,
 ## Resolved issues
 - "ObjectDB instances leaked at exit": the menu music stream was still playing at shutdown. `Audio.stop_all()` now runs in `App.quit_app()` and `Audio._exit_tree()`, and music is skipped under `--headless` (the dummy driver never releases a playing stream). Windowed and headless exits of the exported build are clean.
 - The harness killed a host and immediately reused its profile; the lock correctly refused it. `run_pair.sh` now waits 7 s after a killed instance.
+
+## Getting logs from a player's PC
+1. Close MFT. Press Win+R, type `%APPDATA%\Godot\app_userdata\MFT\logs` and press Enter.
+2. Send the newest `godot*.log` file (by date). It contains no credentials or chat text.
+3. Useful lines: `[online]` (provider and its failure reason), `[eos]` (init, sign-in), `Can't open dynamic library … Error 126` (a DLL or its dependency is missing), `[session]` (state changes, failures).
+F3 now also shows `EOS library: loaded / NOT LOADED`.
+
+## Simulating a missing EOS library
+Copy `build/windows` to a scratch folder, delete `EOSSDK-Win64-Shipping.dll`, run `MFT.exe --headless -- --profile=dev8 --smoke-exit=4`: the log must show Error 126 for libeosg followed by the `[online]` message naming the missing file (Batch 01: PASS). Missing System32 runtime DLLs cannot be simulated on a PC that has them installed; the dependency checker and the module-path check (Process Explorer or `(Get-Process MFT).Modules`) cover that.

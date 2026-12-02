@@ -68,7 +68,7 @@ func _refresh_status() -> void:
 	var ready := provider.is_ready()
 	_host.disabled = not ready
 	_join.disabled = not ready
-	_retry.visible = provider.status == NetworkProvider.Status.FAILED and not Profile.is_locked_elsewhere
+	_retry.visible = provider.status == NetworkProvider.Status.FAILED and not Profile.is_locked_elsewhere and Online.can_retry
 	var text := "%s: %s" % [provider.get_provider_name(), provider.status_message]
 	if ready:
 		text = "%s · Player ID %s" % [provider.status_message, provider.local_user_id]

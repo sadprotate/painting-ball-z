@@ -38,6 +38,7 @@ pair badproto client_badproto
 pair host_leave host_leave:client_hostleft
 pair host_crash host_crash:client_hostleft
 run cancel_join 0 timeout 120 "$G" --headless --path . res://tests/e2e/session_e2e.tscn -- --profile=dev3 --e2e-role=client_cancel $PA
+run offline_guard 0 timeout 90 "$G" --headless --path . res://tests/e2e/session_e2e.tscn -- --profile=dev5 --e2e-role=offline_guard --provider=none
 run bad_code 0 timeout 120 "$G" --headless --path . res://tests/e2e/session_e2e.tscn -- --profile=dev4 --e2e-role=client_badcode $PA
 echo "== Regression summary (provider: $P) =="
 printf '%s\n' "${RESULTS[@]}"

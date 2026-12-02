@@ -46,6 +46,7 @@ var _next_order := 0
 var _last_host_contact_msec := 0
 var _heartbeat: Timer
 var _load_deadline_msec := 0
+var _state_entered_msec := 0
 
 
 func _ready() -> void:
@@ -173,6 +174,8 @@ static func compatibility_problem(info: Dictionary) -> String:
 func host_lobby(options: Dictionary) -> void:
 	if not (state in [State.MAIN_MENU, State.FAILED]):
 		return
+	if not _online_or_fail("create a lobby"):
+		return
 	_retry_action = host_lobby.bind(options.duplicate())
 	var generation := _begin(State.CREATING)
 	var opts := options.duplicate()
@@ -206,6 +209,8 @@ func host_lobby(options: Dictionary) -> void:
 func join_lobby(info: Dictionary) -> void:
 	if not (state in [State.MAIN_MENU, State.DISCOVERY, State.FAILED]):
 		return
+	if not _online_or_fail("join a lobby"):
+		return
 	var code := str(info.get("code", ""))
 	_retry_action = join_by_code.bind(code) if code != "" else join_lobby.bind(info)
 	await _join(info, "")
@@ -215,6 +220,8 @@ func join_lobby(info: Dictionary) -> void:
 func join_by_code(raw_code: String) -> String:
 	if not (state in [State.MAIN_MENU, State.DISCOVERY, State.FAILED]):
 		return "Already in a session."
+	if not Online.is_ready():
+		return "Cannot join: %s" % Online.unavailable_reason()
 	var length := int(Product.online("lobby_code_length", 6))
 	var code := LobbyCode.normalize(raw_code)
 	var problem := LobbyCode.validate(code, length)
@@ -301,6 +308,7 @@ func leave(message: String = "") -> void:
 			_set_state(State.MAIN_MENU)
 		return
 	_generation += 1
+	var leave_generation := _generation
 	var had_clients := is_host and multiplayer.get_peers().size() > 0
 	AppLog.info("session", "Leaving (%s)%s." % [State.keys()[state], ": " + message if message != "" else ""])
 	_set_state(State.LEAVING)
@@ -312,6 +320,8 @@ func leave(message: String = "") -> void:
 	_close_peer()
 	Online.provider.cancel_pending()
 	await Online.provider.leave_lobby()
+	if leave_generation != _generation:
+		return  # the watchdog already finished this leave
 	_reset_session()
 	if message != "":
 		_enter_failed(message)
@@ -337,6 +347,39 @@ func _enter_failed(message: String) -> void:
 	_set_state(State.FAILED)
 
 
+## Refuses to start a network action while online services are unavailable (provider failed,
+## library missing, still signing in): shows the reason instead of entering CREATING/JOINING.
+func _online_or_fail(action: String) -> bool:
+	if Online.is_ready():
+		return true
+	_retry_action = Callable()
+	_enter_failed("Cannot %s: %s" % [action, Online.unavailable_reason()])
+	return false
+
+
+## Last-resort guard against hanging transient states (every provider call already has its own
+## timeout; this covers unexpected script errors). See online/* timeouts.
+func _check_stuck_state() -> void:
+	if not (state in [State.CREATING, State.JOINING, State.LEAVING]):
+		return
+	var op_timeout := float(Product.online("operation_timeout_sec", 15.0))
+	var limit_sec := op_timeout + 10.0 if state == State.LEAVING \
+			else 3.0 * op_timeout + float(Product.online("p2p_connect_timeout_sec", 20.0)) + 15.0
+	if Time.get_ticks_msec() - _state_entered_msec < int(limit_sec * 1000.0):
+		return
+	AppLog.error("session", "%s did not finish within %d s; forcing cleanup." % [State.keys()[state], int(limit_sec)])
+	if state == State.LEAVING:
+		_generation += 1
+		_close_peer()
+		Online.provider.cancel_pending()
+		_reset_session()
+		_retry_action = Callable()
+		_enter_failed("Leaving took too long; the connection was closed locally.")
+	else:
+		_retry_action = Callable()
+		leave("The operation did not finish within %d seconds and was cancelled." % int(limit_sec))
+
+
 func _begin(new_state: State) -> int:
 	_generation += 1
 	last_error = ""
@@ -348,6 +391,7 @@ func _set_state(new_state: State) -> void:
 	if state == new_state:
 		return
 	state = new_state
+	_state_entered_msec = Time.get_ticks_msec()
 	AppLog.info("session", "State -> %s" % State.keys()[new_state])
 	state_changed.emit(new_state)
 
@@ -773,6 +817,7 @@ func _receive_chat(entry: Dictionary) -> void:
 # --- Heartbeat, ping and look direction (unreliable messages) ------------------------------
 
 func _on_heartbeat() -> void:
+	_check_stuck_state()
 	if not is_in_session():
 		return
 	_check_loading_deadline()

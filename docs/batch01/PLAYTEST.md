@@ -1,22 +1,24 @@
 # Batch 01 — Human playtest checklist
 
-Build: `build\windows\` on the desktop (exported from `MFT-01-PG` with the real EOS credentials). Two PCs: **Desktop (D)** and **Laptop (L)**. Record each item as PASS / FAIL / NOT RUN in the table at the end.
+Build: GitHub prerelease `v0.0.1-batch01-playtest2` → `MFT-v0.0.1-Batch01-Windows-r2.zip` (8 files, includes the Visual C++ runtime). The first prerelease (`v0.0.1-batch01-playtest`) does not start EOS on PCs without the Visual C++ runtime; do not use it.
+
+**Round 2 rechecks (after the laptop failure):** on both PCs download and extract the r2 ZIP into a new folder, then run all items below. On the laptop, first confirm item 1 and that F3 shows `EOS library: loaded` and a Player ID. Two PCs: **Desktop (D)** and **Laptop (L)**. Record each item as PASS / FAIL / NOT RUN in the table at the end.
 
 ## Setup
-1. Copy the **whole** `build\windows` folder (MFT.exe, MFT.pck and the DLLs) to the laptop, e.g. by USB stick. Nothing else is needed: no Godot, EOS SDK, credentials file or Epic account.
+1. On each PC download the ZIP from the release page (sign in to GitHub; the repository is private) and extract the **whole** folder (MFT.exe, MFT.pck, 6 DLLs). Nothing else is needed: no Godot, EOS SDK, Visual C++ installer, credentials file or Epic account.
 2. First launch on each PC: if Windows SmartScreen says "Windows protected your PC" (the exe is unsigned), click *More info → Run anyway*. If the firewall asks, allow access on private networks.
 3. If the window stays black on the laptop, close it and start `MFT.exe --rendering-method gl_compatibility` from a terminal in that folder, then note it in the results.
 4. Both PCs need internet access. They do not need to be on the same network.
 
 ## Diagnostics to collect when something fails
 - Press **F3** and screenshot the overlay on **both** PCs.
-- Log file: `%APPDATA%\Godot\app_userdata\MFT\logs\godot.log` (the newest file in that folder). It contains no credentials or chat text.
+- Log file: press Win+R, open `%APPDATA%\Godot\app_userdata\MFT\logs`, send the newest `godot*.log`. It contains no credentials or chat text. A line containing `Error 126` means a DLL is missing.
 - Note the time, the lobby code, which PC was host, and the exact message shown.
 
 ## Tests (expected results in italics)
 | # | Steps | Expected |
 | --- | --- | --- |
-| 1 | Launch MFT on D and L. | *Main menu shows "MFT", "Version 0.0.1 · network protocol 1"; status line turns to "Online (EOS) · Player ID …" within ~10 s; Host/Join become enabled.* |
+| 1 | Launch MFT on D and L. | *Main menu shows "MFT", "Version 0.0.1 · network protocol 1"; status line turns to "Online (EOS) · Player ID …" within ~10 s; Host/Join become enabled. F3: "EOS library: loaded". If online services fail, the status line names the reason and Host/Join stay disabled (no stuck "Creating lobby").* |
 | 2 | Press F3 on both; compare "Local player ID". Close and relaunch D; compare again. | *IDs differ between D and L. D's ID is the same after relaunch.* |
 | 3 | Set names "Desk" on D and "Lap" on L (type, press Save). Try a 1-letter name. Relaunch D. | *"Saved as …"; 1 letter → error message + error sound, name unchanged. Name kept after relaunch.* |
 | 4 | Listen in the main menu; hover and click buttons; open Settings. | *Quiet looping menu music; soft hover tick; click sound; no doubled sounds; music does not restart when changing screens.* |
@@ -50,4 +52,5 @@ Optional (more players): repeat 6, 9, 12, 13 with 3–4 PCs. Each PC gets its ow
 ## Results
 | # | Result | Notes |
 | --- | --- | --- |
-| 1–23 | HUMAN TEST REQUIRED | |
+| Round 1 | Single-PC desktop: PASS (lobby, chat, room). Laptop: FAIL — EOS library not loaded (missing Visual C++ runtime), lobby creation hung | Fixed in r2 |
+| 1–23 (round 2) | HUMAN TEST REQUIRED | |

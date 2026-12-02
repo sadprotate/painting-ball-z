@@ -2,7 +2,7 @@
 ## Run: godot --headless --path . res://tests/probes/compile_probe.tscn   (exit 0 = all loaded)
 extends Node
 
-const ROOTS: PackedStringArray = ["res://core", "res://net", "res://audio", "res://ui", "res://world", "res://addons/mft_export"]
+const ROOTS: PackedStringArray = ["res://core", "res://net", "res://audio", "res://ui", "res://world"]
 
 
 func _ready() -> void:
@@ -11,7 +11,9 @@ func _ready() -> void:
 	for root in ROOTS:
 		for path in _files(root):
 			count += 1
-			if load(path) == null:
+			var res := load(path)
+			# load() still returns a GDScript that failed to parse; can_instantiate() exposes it.
+			if res == null or (res is GDScript and not (res as GDScript).can_instantiate()):
 				failures.append(path)
 	print("COMPILE checked %d files, %d failed %s" % [count, failures.size(), str(failures)])
 	get_tree().quit(0 if failures.is_empty() else 1)

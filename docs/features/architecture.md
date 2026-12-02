@@ -71,3 +71,5 @@ Output `build/windows/` (gitignored): copy the **whole folder** to another PC an
 Smoke test of an exported build: `MFT.exe --resolution 640x360 -- --profile=dev7 --smoke-exit=3` starts normally and leaves through the regular exit path after 3 s.
 
 Verified (Batch 01): export with temporary fake credentials → the exported exe initializes EOS from the bundled DLLs and reports `InvalidCredentials`, proving the cfg is packed and read; exe properties MFT / MFT / 0.0.1.0; windowed smoke exit is clean (no leak warnings). Headless runs used to warn about a leaked music stream (dummy audio driver); music is now skipped when headless. Launch on a second PC: HUMAN TEST REQUIRED.
+
+**Clean-PC portability (Batch 01 playtest fix):** the export also bundles `vcruntime140.dll`, `vcruntime140_1.dll` and `msvcp140.dll` (needed by the EOS SDK; missing on clean Windows) and runs `python tools/check_dll_dependencies.py build/windows`, which must print "every dependency is available on clean Windows". Python 3 is therefore required for exporting. The build folder now has 8 files. Details: networking.md, "Runtime dependencies".

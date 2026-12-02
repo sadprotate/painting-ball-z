@@ -23,10 +23,12 @@ var status: Status = Status.OFFLINE
 var status_message := "Offline"
 ## Stable authenticated identity of the local player ("" until READY).
 var local_user_id := ""
+## Name shown for the base (non-functional) provider, e.g. "EOS (library not loaded)".
+var label := "none"
 
 
 func get_provider_name() -> String:
-	return "none"
+	return label
 
 
 func is_ready() -> bool:

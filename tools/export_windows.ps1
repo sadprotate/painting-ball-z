@@ -7,13 +7,16 @@
   Output: build\windows\ (MFT.exe, MFT.pck, EOS runtime DLLs). Copy the whole folder to another PC.
   The real config\eos_credentials.cfg is packed into MFT.pck; the export stops if it is missing or
   still has placeholders (use -AllowMissingCredentials only for offline UI test builds).
-  Values are never printed. Requires the Godot 4.7.2 mono export templates.
+  Values are never printed. Requires the Godot 4.7.2 mono export templates, Python 3, and the
+  Microsoft Visual C++ 2015-2022 x64 runtime installed on this PC (bundled app-locally into the build).
 #>
 param(
   [Parameter(Mandatory = $true)][string]$Godot,
   [string]$Output = "build\windows\MFT.exe",
-  [switch]$AllowMissingCredentials
+  [switch]$AllowMissingCredentials,
+  [string]$VcRuntimeDir = (Join-Path $env:SystemRoot "System32")
 )
+$VcRuntimeDlls = @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")
 $ErrorActionPreference = "Stop"
 $project = Split-Path -Parent $PSScriptRoot
 Set-Location $project
@@ -70,8 +73,24 @@ Write-Host "Exporting to $outFile ..."
 & $Godot --headless --path $project --export-release "Windows Desktop" $outFile
 if ($LASTEXITCODE -ne 0) { throw "Godot export failed (exit $LASTEXITCODE)." }
 
-$required = @("MFT.exe", "MFT.pck", "EOSSDK-Win64-Shipping.dll", "libeosg.windows.template_release.x86_64.dll")
+# EOSSDK-Win64-Shipping.dll needs the Microsoft Visual C++ 2015-2022 runtime, which a clean Windows
+# install does not have (Batch 01 laptop playtest). Ship it app-locally next to MFT.exe; Windows
+# searches the application folder first. Source: this PC's installed runtime (or -VcRuntimeDir).
+foreach ($dll in $VcRuntimeDlls) {
+  $src = Join-Path $VcRuntimeDir $dll
+  if (-not (Test-Path $src)) { throw "Visual C++ runtime file $src not found. Install the Microsoft Visual C++ Redistributable (x64) on this PC or pass -VcRuntimeDir." }
+  $sig = Get-AuthenticodeSignature $src
+  if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notmatch "Microsoft") { throw "$src is not validly signed by Microsoft." }
+  Copy-Item $src (Join-Path $outDir $dll) -Force
+}
+Write-Host "Bundled Visual C++ runtime $((Get-Item (Join-Path $outDir 'vcruntime140.dll')).VersionInfo.FileVersion): $($VcRuntimeDlls -join ', ')"
+
+$required = @("MFT.exe", "MFT.pck", "EOSSDK-Win64-Shipping.dll", "libeosg.windows.template_release.x86_64.dll", "xaudio2_9redist.dll") + $VcRuntimeDlls
 $missing = $required | Where-Object { -not (Test-Path (Join-Path $outDir $_)) }
 if ($missing) { throw "Export incomplete; missing: $($missing -join ', ')" }
+
+# Every DLL import must be satisfied by clean Windows or by a file in the build folder.
+& python -I (Join-Path $project "tools\check_dll_dependencies.py") $outDir
+if ($LASTEXITCODE -ne 0) { throw "The build depends on DLLs that a clean Windows installation does not provide (see above)." }
 Get-ChildItem $outDir | Select-Object Name, Length | Format-Table -AutoSize
 Write-Host "Export OK: $outDir"

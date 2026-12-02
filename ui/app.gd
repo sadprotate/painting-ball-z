@@ -101,6 +101,16 @@ func dialog_layer() -> Control:
 	return _dialogs
 
 
+## The in-match HUD, or null outside a match.
+func hud() -> MatchHud:
+	return _screen as MatchHud if _screen_kind == "match" and is_instance_valid(_screen) else null
+
+
+## Layer for in-match overlay panels (e.g. readable signs); see push_modal_panel().
+func overlay_layer() -> Control:
+	return _overlay
+
+
 func open_settings() -> void:
 	if _settings:
 		return
@@ -201,13 +211,7 @@ func _show_progress(title: String, cancel_text: String, detail: String, loading_
 func _show_match_hud() -> void:
 	if is_instance_valid(_screen):
 		_screen.queue_free()
-	var hud := Control.new()
-	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var hint := UIKit.label("Placeholder room · mouse: look around · Esc: menu · F3: diagnostics", &"DimLabel")
-	hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
-	hint.position += Vector2(16, -36)
-	hud.add_child(hint)
+	var hud := MatchHud.new()
 	_screen = hud
 	_screen_kind = "match"
 	_screen_holder.add_child(hud)

@@ -53,6 +53,8 @@ var gait_phase := 0.0
 var yaw_rate := 0.0
 ## Global centre of the held object, or null.
 var hold_point: Variant = null
+## Local player only: prompt of the interactable under the crosshair ("" = none), for the HUD.
+var interaction_prompt := ""
 
 var _coyote := 0.0
 var _jump_buffer := 0.0

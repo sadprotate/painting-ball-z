@@ -77,3 +77,23 @@ func clear() -> void:
 	crouch = false
 	look_delta = Vector2.ZERO
 	_pressed.clear()
+
+
+## Short label of the first binding of an action ("E", "Left Mouse", "Shift"), for prompts,
+## hints and signs. Reads the live Input Map, so rebinding (Batch 05) updates every label.
+static func action_label(action: StringName) -> String:
+	if not InputMap.has_action(action):
+		return "?"
+	for event in InputMap.action_get_events(action):
+		if event is InputEventKey:
+			var key := event as InputEventKey
+			if key.physical_keycode != KEY_NONE:
+				return OS.get_keycode_string(DisplayServer.keyboard_get_keycode_from_physical(key.physical_keycode))
+			return OS.get_keycode_string(key.keycode)
+		if event is InputEventMouseButton:
+			match (event as InputEventMouseButton).button_index:
+				MOUSE_BUTTON_LEFT: return "Left Mouse"
+				MOUSE_BUTTON_RIGHT: return "Right Mouse"
+				MOUSE_BUTTON_MIDDLE: return "Middle Mouse"
+				_: return "Mouse %d" % (event as InputEventMouseButton).button_index
+	return "unbound"

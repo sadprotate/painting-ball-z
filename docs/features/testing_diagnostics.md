@@ -28,7 +28,8 @@
 | Settings | `res://tests/probes/settings_probe.tscn -- --profile=dev6 --set` then `--check` | volume/mute/name persistence |
 | Sessions | `bash tests/e2e/run_pair.sh <godot> <dir> <roles> [--provider=enet] [--e2e-with-app] [--e2e-private]` | see sessions.md; roles `client`, `client_badproto`, `host_leave:client_hostleft`, `host_crash:client_hostleft`, `host_play:client_play` (gameplay sync, player.md) |
 | Single-instance | `res://tests/e2e/session_e2e.tscn -- --profile=dev3 --e2e-role=client_cancel|client_badcode` | cancel joining without late failures; code validation |
-| Screenshot | `godot --path . res://tests/probes/screenshot_probe.tscn -- --shot=<png> [--shot-host] [--shot-diag]` | visual check (not headless) |
+| Screenshot | `godot --path . res://tests/probes/screenshot_probe.tscn -- --shot=<png> [--shot-host] [--shot-match] [--shot-diag]` | visual check (not headless) |
+| Input gating | `godot --path . res://tests/probes/input_gate_probe.tscn -- --profile=dev7 --provider=enet` | menus/text fields block movement, cursor release (windowed, controls.md) |
 | EOS lobbies | `res://tests/probes/eos_lobby_probe.tscn -- --profile=dev1` | real EOS, one identity: public/private lobbies, search, code lookup, leave |
 | Offline guard | `res://tests/e2e/session_e2e.tscn -- --profile=dev5 --e2e-role=offline_guard --provider=none` | no lobby action starts without a signed-in provider |
 | Clean-PC DLLs | `python tools/check_dll_dependencies.py build/windows` | every import is in the folder or part of clean Windows (run by the export script) |

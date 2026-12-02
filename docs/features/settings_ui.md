@@ -24,6 +24,7 @@ One theme: `ui/theme/mft_theme.tres`, applied project-wide by `gui/theme/custom`
 - **Join:** code field (Enter or button; format errors inline), public lobby list (Lobby, Host, Players, Status, Version compatibility, Ping = "n/a" because it cannot be measured before joining), Refresh, Cancel Search, Join Selected (double-click), Back/Escape. Searches automatically on entry, then every `online/browser_refresh_sec` (5 s) after the previous search ends (no overlap; failures back off to 30 s; Cancel Search pauses until Refresh); keeps the selection. New EOS lobbies take roughly 5–10 s to appear (EOS indexing). Test: `tests/probes/browser_probe.tscn` (real EOS).
 - **Lobby:** name, selectable code + Copy, visibility/late-join line, roster (name, host marker, READY, host-measured ping, "you"), plain-text chat (`RichTextLabel.add_text`, BBCode off), Ready/Unready, Start (host only, enabled when all ready; enforcement is in `Session`), Settings, Leave (confirmation; Escape also asks).
 - **Escape menu (in match):** Resume, Settings, selectable lobby code + Copy, Leave Match (confirmation), Exit Game (confirmation). Cursor released; world and session keep running.
+- **Match HUD** (`ui/hud/match_hud.gd`, `MatchHud`, created by `App._show_match_hud`, `App.hud()`): centre dot crosshair that becomes a ring while an interactable is targeted; interaction prompt under it (`[<key>]  <PlayerCharacter.interaction_prompt>`, key from `PlayerInput.action_label`, so rebinding updates it); stamina bar (220 × 6 px, bottom centre above the hint; white, dark gray while exhausted; fades out 1.5 s after it is full); notices at the top (`show_notice(text)`, 4 s, e.g. out-of-bounds recovery); two-line controls hint bottom-left built from the Input Map, fading after 20 s. Crosshair and prompt hide while a menu, dialog or text field owns the input. Grayscale only; no health, damage, ammunition, inventory, score, objectives or nameplates. Diagnostics stay on F3 (overlay).
 - **Settings:** volume sliders (Master, Music, Interface) — see audio.md. Opens over any screen; Escape closes.
 
 ## Input rules
@@ -35,4 +36,6 @@ Exit buttons ask for confirmation; window close quits directly. `App.quit_app()`
 ## Tests
 - Visual (Batch 01): one screenshot each of main menu (EOS credentials error shown with Retry) and lobby (local ENet) — layout and theme OK. `tests/probes/screenshot_probe.tscn -- --shot=<png> [--shot-host] [--provider=enet]`.
 - `tests/e2e/run_pair.sh ... client --provider=enet --e2e-with-app`: full session with real screens and world loading on both instances → PASS.
+- Batch 02 HUD: `screenshot_probe.tscn -- --shot=<png> --shot-match --provider=enet` (hosts alone, sample prompt/stamina/notice) — one capture; the stamina bar overlapped the hint and was moved up.
+- `tests/probes/input_gate_probe.tscn` (windowed): escape menu/text field gating, see controls.md → PASS.
 - Interactive navigation, keyboard focus, copy to clipboard: HUMAN TEST REQUIRED.

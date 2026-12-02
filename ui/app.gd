@@ -1,0 +1,291 @@
+class_name App
+extends Node
+## Main scene. Owns the UI layers, switches screens from Session state, loads the match world,
+## manages cursor capture, settings/escape overlays, dialogs and graceful exit.
+## Screens never pause the tree: the multiplayer session keeps running behind every menu.
+
+static var instance: App
+
+const MainMenuScreen := preload("res://ui/screens/main_menu.gd")
+const HostScreen := preload("res://ui/screens/host_screen.gd")
+const JoinScreen := preload("res://ui/screens/join_screen.gd")
+const LobbyScreen := preload("res://ui/screens/lobby_screen.gd")
+const ProgressScreen := preload("res://ui/screens/progress_screen.gd")
+const EXIT_LEAVE_LIMIT_MSEC := 3000
+
+var _world_root: Node3D
+var _background: ColorRect
+var _screen_holder: Control
+var _overlay: Control
+var _dialogs: Control
+var _screen: Control
+var _screen_kind := ""
+var _world: Node
+var _loading_world := false
+var _escape_menu: EscapeMenu
+var _settings: SettingsPanel
+var _exiting := false
+
+
+func _enter_tree() -> void:
+	instance = self
+
+
+func _ready() -> void:
+	get_tree().auto_accept_quit = false
+	var title := Product.title()
+	if Profile.is_dev_profile():
+		title += " [%s]" % Profile.display_name()
+	get_window().title = title
+	_world_root = Node3D.new()
+	_world_root.name = "World"
+	add_child(_world_root)
+	var ui_layer := _layer(1)
+	_background = ColorRect.new()
+	_background.color = Color(0.1, 0.1, 0.1)
+	_background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	ui_layer.add_child(_background)
+	_screen_holder = _full_rect_holder(ui_layer)
+	_overlay = _full_rect_holder(_layer(5))
+	_dialogs = _full_rect_holder(_layer(10))
+	_layer(20).add_child(DiagnosticsOverlay.new())
+	Session.state_changed.connect(_on_session_state)
+	_on_session_state(Session.state)
+	if Profile.startup_error != "":
+		ModalDialog.ask(_dialogs, "Profile", Profile.startup_error, ["OK"])
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--smoke-exit="):
+			# Test aid: start normally, then leave through the regular exit path after N seconds.
+			get_tree().create_timer(arg.get_slice("=", 1).to_float()).timeout.connect(quit_app)
+
+
+func _process(_delta: float) -> void:
+	if _loading_world:
+		_poll_world_load()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		quit_app()
+	elif what == NOTIFICATION_APPLICATION_FOCUS_IN:
+		_update_mouse()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if Session.state != Session.State.ACTIVE:
+		return
+	if event.is_action_pressed("pause_menu"):
+		get_viewport().set_input_as_handled()
+		if _escape_menu:
+			_close_escape_menu()
+		else:
+			_open_escape_menu()
+	elif event is InputEventMouseButton and event.pressed:
+		_update_mouse()
+
+
+# --- Navigation -----------------------------------------------------------------------------
+
+func show_main_menu() -> void:
+	_show(MainMenuScreen, "main")
+
+
+func show_host_screen() -> void:
+	if Session.state == Session.State.MAIN_MENU:
+		_show(HostScreen, "host")
+
+
+func dialog_layer() -> Control:
+	return _dialogs
+
+
+func open_settings() -> void:
+	if _settings:
+		return
+	_settings = SettingsPanel.new()
+	_settings.closed.connect(func() -> void:
+		_settings = null
+		_update_mouse())
+	_overlay.add_child(_settings)
+	_update_mouse()
+
+
+func confirm_exit() -> void:
+	var in_session := Session.state != Session.State.MAIN_MENU and Session.state != Session.State.FAILED
+	var choice := await ModalDialog.ask(_dialogs, "Exit game", "Exit %s?%s" % [Product.game_name(),
+		"\nYou will leave the current session." if in_session else ""], ["Exit", "Cancel"])
+	if choice == "Exit":
+		quit_app()
+
+
+## Leaves any session (bounded wait), then quits. Online shuts the provider down on exit.
+func quit_app() -> void:
+	if _exiting:
+		return
+	_exiting = true
+	AppLog.info("app", "Exiting.")
+	if not (Session.state in [Session.State.MAIN_MENU, Session.State.DISCOVERY, Session.State.FAILED]):
+		var done := [false]
+		var leave := func() -> void:
+			await Session.leave()
+			done[0] = true
+		leave.call()
+		var started := Time.get_ticks_msec()
+		while not done[0] and Time.get_ticks_msec() - started < EXIT_LEAVE_LIMIT_MSEC:
+			await get_tree().process_frame
+	Audio.stop_all()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	get_tree().quit()
+
+
+func _on_session_state(state: Session.State) -> void:
+	if state != Session.State.ACTIVE:
+		_close_escape_menu()
+	match state:
+		Session.State.MAIN_MENU:
+			show_main_menu()
+		Session.State.DISCOVERY:
+			_show(JoinScreen, "join")
+		Session.State.CREATING:
+			_show_progress("Creating lobby", "Cancel", "Creating the lobby with %s." % Online.provider.get_provider_name())
+		Session.State.JOINING:
+			_show_progress("Joining lobby", "Cancel", "Finding the lobby and connecting to the host (peer-to-peer).")
+		Session.State.LOBBY:
+			_unload_world()
+			_show(LobbyScreen, "lobby")
+		Session.State.STARTING, Session.State.LOADING:
+			_show_progress("Loading match", "Cancel", "", true)
+			_load_world()
+		Session.State.ACTIVE:
+			_show_match_hud()
+		Session.State.LEAVING:
+			_show_progress("Leaving", "", "Closing connections.")
+		Session.State.FAILED:
+			show_main_menu()
+			_show_failure()
+	if state in [Session.State.MAIN_MENU, Session.State.FAILED, Session.State.LEAVING, Session.State.DISCOVERY]:
+		_unload_world()
+	_background.visible = state != Session.State.ACTIVE
+	if state == Session.State.ACTIVE:
+		Audio.stop_music()
+	else:
+		Audio.play_music()
+	_update_mouse()
+
+
+func _show(script: GDScript, kind: String, configure: Callable = Callable()) -> void:
+	if _screen_kind == kind and is_instance_valid(_screen):
+		return
+	if is_instance_valid(_screen):
+		_screen.queue_free()
+	var screen: Control = script.new()
+	if configure.is_valid():
+		configure.call(screen)
+	_screen = screen
+	_screen_kind = kind
+	_screen_holder.add_child(screen)
+
+
+func _show_progress(title: String, cancel_text: String, detail: String, loading_roster: bool = false) -> void:
+	_show(ProgressScreen, "progress:" + title, func(screen: Control) -> void:
+		screen.title = title
+		screen.cancel_text = cancel_text
+		screen.show_loading_roster = loading_roster)
+	if detail != "":
+		_screen.set_detail.call_deferred(detail)
+
+
+func _show_match_hud() -> void:
+	if is_instance_valid(_screen):
+		_screen.queue_free()
+	var hud := Control.new()
+	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var hint := UIKit.label("Placeholder room · mouse: look around · Esc: menu · F3: diagnostics", &"DimLabel")
+	hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	hint.position += Vector2(16, -36)
+	hud.add_child(hint)
+	_screen = hud
+	_screen_kind = "match"
+	_screen_holder.add_child(hud)
+
+
+func _show_failure() -> void:
+	Audio.play_ui(&"error")
+	var choices: PackedStringArray = ["Retry", "OK"] if Session.has_retry() else ["OK"]
+	var choice := await ModalDialog.ask(_dialogs, "Connection problem", Session.last_error, choices, "OK")
+	if Session.state != Session.State.FAILED:
+		return
+	if choice == "Retry":
+		Session.retry()
+	else:
+		Session.acknowledge_failure()
+
+
+func _open_escape_menu() -> void:
+	_escape_menu = EscapeMenu.new()
+	_escape_menu.resumed.connect(_close_escape_menu)
+	_overlay.add_child(_escape_menu)
+	_update_mouse()
+
+
+func _close_escape_menu() -> void:
+	if is_instance_valid(_escape_menu):
+		_escape_menu.queue_free()
+	_escape_menu = null
+	_update_mouse()
+
+
+func _update_mouse() -> void:
+	var capture := Session.state == Session.State.ACTIVE and _escape_menu == null and _settings == null \
+			and _dialogs.get_child_count() == 0 and not _exiting
+	var mode := Input.MOUSE_MODE_CAPTURED if capture else Input.MOUSE_MODE_VISIBLE
+	if Input.mouse_mode != mode:
+		Input.mouse_mode = mode
+
+
+# --- Match world ----------------------------------------------------------------------------
+
+func _load_world() -> void:
+	if _world != null or _loading_world:
+		return
+	_loading_world = true
+	ResourceLoader.load_threaded_request(Session.WORLD_SCENE)
+
+
+func _poll_world_load() -> void:
+	var status := ResourceLoader.load_threaded_get_status(Session.WORLD_SCENE)
+	if status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		return
+	_loading_world = false
+	if status != ResourceLoader.THREAD_LOAD_LOADED:
+		AppLog.error("app", "Match scene failed to load (status %d)." % status)
+		Session.leave("The match scene could not be loaded.")
+		return
+	var scene := ResourceLoader.load_threaded_get(Session.WORLD_SCENE) as PackedScene
+	_world = scene.instantiate()
+	_world_root.add_child(_world)
+	Session.report_loaded()
+
+
+func _unload_world() -> void:
+	_loading_world = false
+	if is_instance_valid(_world):
+		_world.queue_free()
+	_world = null
+
+
+func _layer(index: int) -> CanvasLayer:
+	var layer := CanvasLayer.new()
+	layer.layer = index
+	add_child(layer)
+	return layer
+
+
+func _full_rect_holder(parent: Node) -> Control:
+	var holder := Control.new()
+	holder.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(holder)
+	return holder

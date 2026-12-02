@@ -1,0 +1,116 @@
+class_name NetworkProvider
+extends Node
+## Provider-independent online services contract (EOS now, Steamworks later).
+## Online owns one provider; Session uses it for lobbies and to create MultiplayerPeers.
+## Gameplay/session messages travel over Godot's high-level multiplayer API on those peers,
+## so session logic never depends on the provider.
+##
+## Async methods are coroutines returning {ok: bool, error: String (user-facing), ...}.
+## Every one of them must finish on success, failure, timeout (online/*_timeout_sec) or
+## cancel_pending(); results arriving later are ignored and their resources released.
+##
+## Lobby dictionaries (search/find results) use provider-neutral keys:
+##   id, code, name, host_id, host_name, members, capacity, status, app_version,
+##   protocol, late_join, public, joinable
+
+signal status_changed(status: Status, message: String)
+## The backend removed us from the current lobby (closed, kicked, connection lost).
+signal lobby_lost(reason: String)
+
+enum Status { OFFLINE, INITIALIZING, AUTHENTICATING, READY, FAILED }
+
+var status: Status = Status.OFFLINE
+var status_message := "Offline"
+## Stable authenticated identity of the local player ("" until READY).
+var local_user_id := ""
+## Name shown for the base (non-functional) provider, e.g. "EOS (library not loaded)".
+var label := "none"
+
+
+func get_provider_name() -> String:
+	return label
+
+
+func is_ready() -> bool:
+	return status == Status.READY
+
+
+## Initializes the provider and signs in. Safe to call again after FAILED (retry).
+func start() -> void:
+	_set_status(Status.FAILED, "No network provider is configured.")
+
+
+## Releases provider resources. Called once on application exit.
+func shutdown() -> void:
+	pass
+
+
+## Cancels every pending async operation (they return {ok=false, cancelled=true}).
+func cancel_pending() -> void:
+	pass
+
+
+# --- Lobbies -------------------------------------------------------------------------------
+
+## options: name, public, capacity, late_join, host_name. Returns {ok, error, lobby}.
+func create_lobby(_options: Dictionary) -> Dictionary:
+	return AsyncOp.failure("Lobbies are not supported by %s." % get_provider_name())
+
+
+## Public lobbies of this game. Returns {ok, error, lobbies: Array[Dictionary]}.
+func search_lobbies() -> Dictionary:
+	return AsyncOp.failure("Lobby search is not supported by %s." % get_provider_name())
+
+
+## Resolves a lobby code (public or private). Returns {ok, error, lobby} (lobby may be partial).
+func find_lobby_by_code(_code: String) -> Dictionary:
+	return AsyncOp.failure("Lobby codes are not supported by %s." % get_provider_name())
+
+
+## Joins a lobby from search/find. Returns {ok, error, lobby} with an up-to-date host_id.
+func join_lobby(_lobby: Dictionary) -> Dictionary:
+	return AsyncOp.failure("Joining is not supported by %s." % get_provider_name())
+
+
+## Host only: updates public lobby metadata using the neutral keys above (e.g. {status = "in_match"}).
+## Returns {ok, error}.
+func update_lobby(_attributes: Dictionary) -> Dictionary:
+	return AsyncOp.failure("Lobby updates are not supported by %s." % get_provider_name())
+
+
+## Leaves (or, as owner, closes) the current lobby. Always completes.
+func leave_lobby() -> void:
+	pass
+
+
+func current_lobby_id() -> String:
+	return ""
+
+
+## Host-side check that a connecting user really joined our lobby. Providers without a
+## membership service treat the transport connection as membership.
+func is_lobby_member(_user_id: String) -> bool:
+	return true
+
+
+# --- Transport -----------------------------------------------------------------------------
+
+## Peer that accepts client connections for the current lobby (host = peer ID 1).
+func create_host_peer() -> MultiplayerPeer:
+	return null
+
+
+## Peer connecting to the host identified by its stable user ID.
+func create_client_peer(_host_user_id: String) -> MultiplayerPeer:
+	return null
+
+
+## Stable user ID behind a transient multiplayer peer ID ("" if unknown).
+func get_peer_user_id(_peer: MultiplayerPeer, _peer_id: int) -> String:
+	return ""
+
+
+func _set_status(new_status: Status, message: String) -> void:
+	status = new_status
+	status_message = message
+	status_changed.emit(status, message)

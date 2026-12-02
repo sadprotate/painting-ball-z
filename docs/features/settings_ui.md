@@ -1,0 +1,38 @@
+# Settings, UI and navigation
+
+## Theme (Task 11)
+One theme: `ui/theme/mft_theme.tres`, applied project-wide by `gui/theme/custom`. Grayscale, square (StyleBoxFlat without corner radius), Godot's default font at size 18, no artwork or animation. Type variations: `TitleLabel` (44), `HeaderLabel` (24), `DimLabel` (15, gray). Styled: Button, CheckBox, LineEdit, OptionButton, PopupMenu, ItemList, Tree, RichTextLabel, HSlider, ProgressBar, Panel/PanelContainer, TooltipPanel.
+**Replacing the look:** edit or replace the theme resource (or point `gui/theme/custom` elsewhere). Screens set no colors or fonts themselves; `UIKit` only builds layouts and assigns type variations. Layout scales with the window (`display/window/stretch/mode = canvas_items`, aspect `expand`; base 1152×648).
+
+## Structure
+- `ui/app.tscn` / `ui/app.gd` (`App`, main scene, `App.instance`): layers — World (3D), UI screens (CanvasLayer 1, gray background), overlays (5: settings, escape menu), dialogs (10), diagnostics (20). Switches screens from `Session.state_changed`; never pauses the tree.
+- `ui/ui_kit.gd` (`UIKit`): `centered_panel`, `vbox`, `hbox`, `label`, `button(text, callable, sound)`, `line_edit`, `readonly_field`, `expand`, `spacer`.
+- `ui/modal_dialog.gd` (`ModalDialog.ask(parent, title, message, choices, cancel) -> choice`): in-window modal; Escape = cancel choice.
+
+| Session state | Screen |
+| --- | --- |
+| MAIN_MENU | `screens/main_menu.gd` (host screen `screens/host_screen.gd` is a local sub-screen) |
+| DISCOVERY | `screens/join_screen.gd` (code + public browser) |
+| CREATING / JOINING / STARTING / LOADING / LEAVING | `screens/progress_screen.gd` (Cancel except LEAVING; loading shows per-player load state) |
+| LOBBY | `screens/lobby_screen.gd` |
+| ACTIVE | small HUD hint; world visible; `EscapeMenu` on Escape |
+| FAILED | main menu + dialog with the reason, "Retry" when `Session.has_retry()` |
+
+## Screens
+- **Main menu:** game name, version + protocol, editable player name (Save/Enter, validated by `TextRules`, saved per profile), Host / Join / Settings / Exit (confirmation), online status line with Retry. Host/Join disabled until signed in.
+- **Host:** lobby name, Public/Private, capacity 1..`product/max_players`, "Allow late joining" checkbox disabled and labelled unavailable until Batch 04 (lobbies are created with late_join = false).
+- **Join:** code field (Enter or button; format errors inline), public lobby list (Lobby, Host, Players, Status, Version compatibility, Ping = "n/a" because it cannot be measured before joining), Refresh, Cancel Search, Join Selected (double-click), Back/Escape. Searches automatically on entry, then every `online/browser_refresh_sec` (5 s) after the previous search ends (no overlap; failures back off to 30 s; Cancel Search pauses until Refresh); keeps the selection. New EOS lobbies take roughly 5–10 s to appear (EOS indexing). Test: `tests/probes/browser_probe.tscn` (real EOS).
+- **Lobby:** name, selectable code + Copy, visibility/late-join line, roster (name, host marker, READY, host-measured ping, "you"), plain-text chat (`RichTextLabel.add_text`, BBCode off), Ready/Unready, Start (host only, enabled when all ready; enforcement is in `Session`), Settings, Leave (confirmation; Escape also asks).
+- **Escape menu (in match):** Resume, Settings, selectable lobby code + Copy, Leave Match (confirmation), Exit Game (confirmation). Cursor released; world and session keep running.
+- **Settings:** volume sliders (Master, Music, Interface) — see audio.md. Opens over any screen; Escape closes.
+
+## Input rules
+Actions in project.godot: `pause_menu` (Escape), `toggle_diagnostics` (F3). Mouse is captured only in ACTIVE with no menu, settings or dialog open (`App._update_mouse`); world look input (`world/placeholder_room.gd`) runs only while captured, so typing in fields or using menus never moves the camera. Batch 05 adds rebinding.
+
+## Exit
+Exit buttons ask for confirmation; window close quits directly. `App.quit_app()` leaves the session (waits at most 3 s), then quits; `Online` shuts EOS down on exit.
+
+## Tests
+- Visual (Batch 01): one screenshot each of main menu (EOS credentials error shown with Retry) and lobby (local ENet) — layout and theme OK. `tests/probes/screenshot_probe.tscn -- --shot=<png> [--shot-host] [--provider=enet]`.
+- `tests/e2e/run_pair.sh ... client --provider=enet --e2e-with-app`: full session with real screens and world loading on both instances → PASS.
+- Interactive navigation, keyboard focus, copy to clipboard: HUMAN TEST REQUIRED.

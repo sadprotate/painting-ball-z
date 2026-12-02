@@ -10,13 +10,30 @@
 | `addons/epic-online-services-godot/` | Third-party EOSG GDExtension (patched, see networking.md) | Yes |
 | `audio/`, `assets/audio/` | Audio manager, bus layout, replaceable sound library | No |
 | `ui/` | Theme, screens, dialogs, overlays (no networking calls except through `Session`/`Online`) | No |
-| `world/` | Match world content (Batch 01: placeholder room). Future gameplay goes here | No |
+| `game/` | Reusable gameplay systems: player character, rig, camera, stamina, interaction, networked objects, surfaces, gameplay noise (Batch 02) | No |
+| `world/` | Map content only (Batch 02: `world/test_map/`). Removing a map never removes `game/` systems | No |
 | `tests/` | Headless checks and probe scenes | No |
 | `tools/` | Developer scripts (credential import, audio generation); not exported | No |
 
 Autoload order (project.godot `[autoload]`): `EOSGRuntime` (EOSG runtime, ticks the SDK) → `Profile` → `Settings` → later `Audio`, `Online`, `Session`.
 
 Identity rules: the authenticated provider ID (EOS Product User ID) is the stable player identity; display names (`Settings`), transient multiplayer peer IDs and host authority are separate fields and never used as identity. Session state is kept in plain dictionaries keyed by stable ID so it can be serialized for late join and host migration (Batch 04).
+
+## Gameplay architecture (Batch 02 Task 03)
+
+Reviewed Batch 01 and kept unchanged: EOS init/auth/identity (`Online`, `EOSProvider`), lobbies/browser/codes, `Session` lifecycle, chat, handshake/compatibility, diagnostics, cleanup, export/runtime DLL handling. Extended instead of rewritten:
+- `Session` keeps the roster (stable `user_id`, `order`, assigned `spawn`), match lifecycle and peer-to-identity mapping. Gameplay replication is a separate provider-independent autoload, `WorldSync` (`net/world_sync.gd`), on the same SceneMultiplayer peer and with the same rules: host = peer 1, clients send `any_peer` requests only to the host, the host maps the sender's peer ID to a roster identity (a client can never name another player), `server_relay = false` so the host relays explicitly. Provider code stays in `net/eos/`.
+- The match scene path moves from a Session constant to project setting `game/match_scene`; any map whose root uses `MatchWorld` (`game/match_world.gd`) gets spawning, bounds and networked objects.
+- The Batch 01 "look" RPCs and placeholder room are replaced by full player state sync and the test map.
+
+Decisions:
+1. **Movement: owner-simulated, host-validated.** Each peer simulates its own `CharacterBody3D` (no round trip per input) and sends a compact state (position, velocity, yaw/pitch, movement flags, stamina, event counters) at `game/player_send_rate` Hz, unreliable with sequence numbers. The host validates (sanity of values, speed against its own stamina model, out-of-bounds) and corrects with a sequenced teleport; it relays accepted states to the other clients in one batched packet. Remote characters are interpolated about 100 ms behind using the owner's timestamps (clock offset estimated from the lowest observed delay), with short extrapolation. Chosen over full server-side simulation with client reconciliation: far simpler, responsive under EOS relay latency, and adequate for a cooperative template; the host still owns every shared-world decision.
+2. **Shared world: host-authoritative.** Doors, switches, lights, held objects and physics props change only on the host after validating distance, line of sight (host raycast) and ownership; the host broadcasts reliable state changes. Physics props are simulated only on the host; clients show frozen kinematic copies interpolated from unreliable snapshots. Simultaneous requests are resolved in host arrival order.
+3. **Stable identity everywhere.** Players by `user_id`; world objects by `net_id` (explicit, or the node path relative to the map root, identical on every peer). Compact packets use roster `order` and sorted object indices, never node references. Every entity exposes `get_state()`/`apply_state()` dictionaries so Batch 04 can snapshot and restore the world (late join, reconnection and migration are not implemented now).
+4. **Packet budget.** EOSG's `EOSGMultiplayerPeer` rejects any packet above the EOS limit (1170 bytes, verified from the library's error strings "Packet size exceeds limits"); it does not fragment. All gameplay packets are compact binary (`PackedByteArray`), well below 1 KB for eight players. The Batch 01 roster broadcast was 1.9 KB for eight players as dictionaries and is now an array format (0.84 KB), see sessions.md.
+5. **One trigger per sound.** Each sound has exactly one source per peer: local actions play locally and are relayed to others only; host-confirmed world changes play when the state change arrives; footsteps are derived locally on every peer from each character's (interpolated) movement, so no footstep messages exist. Gameplay noise events are generated on the host only (`GameNoise`), independent of audio volume.
+
+Limitations: movement validation is a plausibility check (speed/teleport budget), not anti-cheat; a modified client can still move within those limits. Host authority is fixed for the session until Batch 04 (migration).
 
 ## Product configuration (Task 05)
 

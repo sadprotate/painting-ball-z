@@ -20,6 +20,7 @@
 | --- | --- | --- |
 | EOSG loads | `godot --headless --path . -s res://tests/eosg_smoke_test.gd` | IEOS + EOSG classes |
 | Core config | `godot --headless --path . -s res://tests/core_config_test.gd` | product config, credential validation, name/chat sanitizing |
+| Unit (Batch 02) | `godot --headless --path . res://tests/unit/unit_tests.tscn -- --profile=dev7 --provider=none [--only=<name>]` | packet sizes, encoders, stamina, surfaces, noise, state round trips (grows per task) |
 | Compile all | `godot --headless --path . res://tests/probes/compile_probe.tscn` | every script/scene/resource under core, net, audio, ui, world loads |
 | Profiles | `res://tests/probes/profile_probe.tscn -- --profile=auto` ×3 | dev1/dev2/dev3; default lock |
 | Online | `res://tests/probes/online_probe.tscn -- --profile=dev1` | READY + PUID, or clear failure (exit 2) |

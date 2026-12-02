@@ -14,6 +14,7 @@ The client sends `{game, app_version, protocol, user_id, name}` via `send_auth`.
 
 ## Roster
 `Session.roster`: user_id → `{user_id, peer_id, name, ready, host, loaded, order, spawn}`, broadcast whole (≤ 8 entries) on every change. Keyed by stable identity for future reconnect and migration (Batch 04).
+Wire format (Batch 02): `Session.encode_roster()` sends one array per player `[user_id, peer_id, name, flags(ready=1|host=2|loaded=4), order, spawn]`; `decode_roster_entry()` validates and re-sanitizes names. Reason: EOS packets are capped at 1170 bytes without fragmentation; eight dictionary entries measured 1928 bytes (would fail on EOS with about five or more players), the array format 840 bytes. Unit test `test_roster_fits_eos_packet`.
 
 ## States (`Session.State`)
 MAIN_MENU, DISCOVERY (browser), CREATING, JOINING, LOBBY, STARTING (host only, brief), LOADING, ACTIVE, LEAVING, FAILED (`last_error`; `retry()` when `has_retry()`, `acknowledge_failure()` → MAIN_MENU). Returning a running match to the lobby is a Batch 03 admin control and is not implemented.

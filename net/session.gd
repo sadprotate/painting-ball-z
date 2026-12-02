@@ -585,16 +585,39 @@ func _sender_entry() -> Dictionary:
 
 
 func _broadcast_roster() -> void:
-	_rpc_roster.rpc(roster_list())
+	_rpc_roster.rpc(encode_roster(roster_list()))
 	roster_changed.emit()
+
+
+## Compact wire format: one array per player [user_id, peer_id, name, flags, order, spawn].
+## EOS P2P packets are limited to 1170 bytes and EOSG does not fragment; an eight-player roster
+## as dictionaries is about 1.9 KB, this format about 0.85 KB (docs/features/sessions.md).
+static func encode_roster(entries: Array[Dictionary]) -> Array:
+	var out := []
+	for e in entries:
+		var flags := (1 if e.ready else 0) | (2 if e.host else 0) | (4 if e.loaded else 0)
+		out.append([e.user_id, e.peer_id, e.name, flags, e.order, e.spawn])
+	return out
+
+
+static func decode_roster_entry(item: Variant) -> Dictionary:
+	if typeof(item) != TYPE_ARRAY or item.size() < 6 or str(item[0]) == "":
+		return {}
+	var flags := int(item[3])
+	return {
+		user_id = str(item[0]), peer_id = int(item[1]), name = TextRules.sanitize_player_name(str(item[2])),
+		ready = flags & 1 != 0, host = flags & 2 != 0, loaded = flags & 4 != 0,
+		order = int(item[4]), spawn = int(item[5]),
+	}
 
 
 @rpc("authority", "call_remote", "reliable")
 func _rpc_roster(entries: Array) -> void:
 	roster.clear()
-	for entry: Variant in entries:
-		if typeof(entry) == TYPE_DICTIONARY and entry.has("user_id"):
-			roster[str(entry.user_id)] = entry
+	for item: Variant in entries:
+		var entry := decode_roster_entry(item)
+		if not entry.is_empty():
+			roster[entry.user_id] = entry
 	roster_changed.emit()
 
 

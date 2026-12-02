@@ -33,6 +33,7 @@ func _ready() -> void:
 	players_root.name = "Players"
 	add_child(players_root)
 	WorldSync.attach_world(self)
+	WorldSync.register_entities(self)
 	Session.roster_changed.connect(_sync_players)
 	_sync_players()
 

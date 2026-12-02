@@ -28,6 +28,8 @@ var display_order := 0
 var is_local := false
 var input := PlayerInput.new()
 var stamina: Stamina
+## Local player only: crosshair interaction (game/interaction/player_interactor.gd).
+var interactor: PlayerInteractor
 var rig: CharacterRig
 var camera_rig: PlayerCamera
 
@@ -62,6 +64,7 @@ var _prev_yaw := 0.0
 var _look_sensitivity := Vector2.ONE
 var _shape: CapsuleShape3D
 var _stand_query: PhysicsShapeQueryParameters3D
+var _flashlight: SpotLight3D
 ## Remote proxies only: interpolation of received states.
 var net_buffer: SnapshotBuffer
 var _net_tp := -1
@@ -109,6 +112,7 @@ func _ready() -> void:
 		camera_rig.player = self
 		add_child(camera_rig)
 		rig.set_view_mode(not camera_rig.third_person)
+		interactor = PlayerInteractor.new(self)
 	else:
 		rig.set_view_mode(false)
 
@@ -139,6 +143,9 @@ func _physics_process(delta: float) -> void:
 	input.poll()
 	_update_crouch(delta, input.crouch)
 	_move(delta)
+	if input.consume("flashlight"):
+		set_flashlight(not flashlight_on)
+	interactor.update()
 
 
 # --- Queries --------------------------------------------------------------------------------
@@ -152,9 +159,19 @@ func aim_forward() -> Vector3:
 	return -head.global_basis.z
 
 
-## Where a held object floats (global).
-func get_hold_point() -> Vector3:
-	return head.global_position + aim_forward() * config.hold_distance + Vector3.DOWN * config.hold_drop
+## Where a held object floats (global). With object_radius > 0 the point is pulled back toward
+## the eye when a wall is closer, so carried objects do not sink into geometry.
+func get_hold_point(object_radius: float = 0.0) -> Vector3:
+	var eye := head.global_position
+	var target := eye + aim_forward() * config.hold_distance + Vector3.DOWN * config.hold_drop
+	if object_radius <= 0.0 or not is_inside_tree():
+		return target
+	var query := PhysicsRayQueryParameters3D.create(eye, target, WORLD_LAYER, [get_rid()])
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		return target
+	var allowed := maxf(0.05, eye.distance_to(hit.position) - object_radius)
+	return eye + (target - eye).normalized() * minf(allowed, eye.distance_to(target))
 
 
 func horizontal_speed() -> float:
@@ -424,9 +441,28 @@ func _remote_update(delta: float) -> void:
 	update_gait(delta, Vector2(velocity.x, velocity.z).length())
 
 
-## Flashlight on/off (Task 19 adds the light; remote peers follow the replicated flag).
+## Flashlight on/off: a SpotLight3D under the head (follows look pitch). The local player toggles
+## it (action flashlight); remote peers follow the replicated flag. Shadows: local
+## flashlight_shadows_local, others flashlight_shadows_remote (PlayerConfig). No battery.
 func set_flashlight(on: bool) -> void:
+	if on == flashlight_on:
+		return
 	flashlight_on = on
+	if on and _flashlight == null:
+		_flashlight = SpotLight3D.new()
+		_flashlight.name = "Flashlight"
+		_flashlight.position = Vector3(0.06, -0.08, -0.62)  # ahead of the first-person hands (no self-shadow)
+		_flashlight.light_color = config.flashlight_color
+		_flashlight.light_energy = config.flashlight_energy
+		_flashlight.spot_range = config.flashlight_range
+		_flashlight.spot_angle = config.flashlight_angle
+		_flashlight.spot_angle_attenuation = 0.8
+		_flashlight.shadow_enabled = config.flashlight_shadows_local if is_local else config.flashlight_shadows_remote
+		_flashlight.shadow_bias = 0.03
+		head.add_child(_flashlight)
+	if _flashlight:
+		_flashlight.visible = on
+	Audio.play_at(&"flashlight_click", head.global_position, -3.0 if is_local else -6.0, 1.05 if on else 0.95)
 
 
 func _update_rig(delta: float) -> void:

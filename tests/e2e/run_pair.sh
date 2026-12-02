@@ -2,8 +2,8 @@
 # Runs a host and one client session_e2e instance (Git Bash) and prints both exit codes.
 # Usage: tests/e2e/run_pair.sh <godot_console_exe> <work_dir> <client_role> [extra args...]
 #   roles: "<client_role>" or "<host_role>:<client_role>"
-#     host roles: host (default) | host_leave | host_crash | host_play (with client_play)
-#     client roles: client | client_badproto | client_hostleft | client_play
+#     host roles: host (default) | host_leave | host_crash | host_play (with client_play) | host_objects (with client_objects)
+#     client roles: client | client_badproto | client_hostleft | client_play | client_objects
 #   extra args are passed to both instances, e.g. --provider=enet or --e2e-private
 # Logs: <work_dir>/host.log and <work_dir>/client.log
 G="$1"; DIR="$2"; ROLE="$3"; shift 3

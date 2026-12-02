@@ -19,6 +19,9 @@ var _music_id := &""
 var _music_tween: Tween
 var _players: Dictionary = {}  # sound id -> AudioStreamPlayer
 var _last_played: Dictionary = {}  # sound id -> msec
+var _pool: Array[AudioStreamPlayer3D] = []  # positional one-shots (play_at)
+var _pool_next := 0
+const POOL_SIZE := 24
 
 
 func _ready() -> void:
@@ -54,6 +57,9 @@ func stop_all() -> void:
 	for player: AudioStreamPlayer in _players.values():
 		player.stop()
 		player.stream = null
+	for player in _pool:
+		player.stop()
+		player.stream = null
 
 
 func get_volume(bus: String) -> float:
@@ -74,6 +80,46 @@ func play_ui(id: StringName) -> void:
 ## Plays any library sound by id on the given bus (for future systems).
 func play(id: StringName, bus: String = "Effects") -> void:
 	_play(id, bus)
+
+
+func has_sound(id: StringName) -> bool:
+	return library.get_stream(id) != null
+
+
+## Positional one-shot in the 3D world (players, objects, environment). volume_db and pitch
+## scale the sound (e.g. by impact strength); unit_size / max_distance set the attenuation
+## (docs/features/audio.md "Positional audio"). Missing sounds are silently skipped.
+func play_at(id: StringName, position: Vector3, volume_db: float = 0.0, pitch: float = 1.0,
+		bus: String = "Effects", unit_size: float = 4.0, max_distance: float = 40.0) -> void:
+	var stream := library.get_stream(id)
+	if stream == null or not position.is_finite():
+		return
+	if _pool.is_empty():
+		for i in POOL_SIZE:
+			var p := AudioStreamPlayer3D.new()
+			p.name = "Positional%d" % i
+			p.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
+			add_child(p)
+			_pool.append(p)
+	# Reuse a free voice, else the oldest one (round robin).
+	var player: AudioStreamPlayer3D = null
+	for i in POOL_SIZE:
+		var candidate := _pool[(_pool_next + i) % POOL_SIZE]
+		if not candidate.playing:
+			player = candidate
+			break
+	if player == null:
+		player = _pool[_pool_next]
+	_pool_next = (_pool.find(player) + 1) % POOL_SIZE
+	player.stop()
+	player.stream = stream
+	player.bus = bus
+	player.global_position = position
+	player.volume_db = volume_db
+	player.pitch_scale = clampf(pitch, 0.25, 4.0)
+	player.unit_size = unit_size
+	player.max_distance = max_distance
+	player.play()
 
 
 func play_music(id: StringName = &"menu_music") -> void:

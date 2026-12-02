@@ -39,6 +39,7 @@ func _ready() -> void:
 	if Profile.is_dev_profile():
 		title += " [%s]" % Profile.display_name()
 	get_window().title = title
+	GraphicsSettings.apply(get_viewport())
 	_world_root = Node3D.new()
 	_world_root.name = "World"
 	add_child(_world_root)

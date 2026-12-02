@@ -9,19 +9,19 @@ Branch: `MFT-02-PG` (from `main` @ `b98a161`). Developer: PG.
 - [x] 04 — Reusable full-body player scene
 - [x] 05 — Core player movement
 - [x] 06 — Sprinting, jumping and crouching
-- [ ] 07 — Character animations and physical presence
+- [x] 07 — Character animations and physical presence
 - [x] 08 — First-person and third-person camera systems
 - [x] 09 — Stamina system
 - [x] 10 — Basic gameplay HUD
 - [x] 11 — Multiplayer movement synchronization
 - [x] 12 — Spawn management and out-of-bounds recovery
-- [ ] 13 — Reusable interaction system
-- [ ] 14 — Physical object ownership
-- [ ] 15 — Networked beach ball
-- [ ] 16 — Reusable doors
-- [ ] 17 — Light switches and environmental lighting
-- [ ] 18 — Dynamic shadows
-- [ ] 19 — Reusable player flashlight
+- [x] 13 — Reusable interaction system
+- [x] 14 — Physical object ownership
+- [x] 15 — Networked beach ball
+- [x] 16 — Reusable doors
+- [x] 17 — Light switches and environmental lighting
+- [x] 18 — Dynamic shadows
+- [x] 19 — Reusable player flashlight
 - [ ] 20 — Expandable physical surface system
 - [ ] 21 — Generate original movement sounds
 - [ ] 22 — Generate original interaction sounds
@@ -45,6 +45,7 @@ Branch: `MFT-02-PG` (from `main` @ `b98a161`). Developer: PG.
 - 04–09, 25 (one commit; the controller, rig, camera, stamina and input actions depend on each other): `game/player/` — `PlayerCharacter` (player.tscn), `PlayerConfig` + `default_player_config.tres`, `Stamina`, `PlayerInput`, `PlayerCamera` + `CameraConfig`, replaceable `CharacterRig` with `ProceduralHumanoidRig` (primitive-mesh humanoid, two-bone IK, procedural idle/breathing/walk/run/crouch/air/land/turn/reach/hold/throw/drop). Input actions in project.godot; `App.gameplay_input_allowed()` gate (Task 26 groundwork). Physics layer names world/player/prop/interactable. Tests: `tests/probes/player_probe.tscn` 31 checks PASS (speeds, diagonal, sprint/stamina drain/exhaustion/regen delay/rate/resume threshold, jump height, landing, no double jump, crouch speed, blocked stand-up and jump under a low ceiling, stairs up/down, 30° slope up/stand, 60° refused, wall, pitch limits, footsteps only when moving); compile probe 43 files PASS. Visual (`tests/probes/character_shot.tscn`, 5 captures — justified: first-person body visibility is the core visual requirement and needed two corrections): hands visible at level view; at −62° hands, knees, shins and feet visible; at −75° chest; full-body self-shadow including the head; other characters complete; third-person walk pose OK. Corrections from the captures: forearms sleeve-coloured with box hands; shorter leg segments so knees no longer hide the feet. Remaining: animation feel, sway/bob comfort → HUMAN TEST REQUIRED.
 - 11–12 (one commit; recovery is part of the host validation path): `WorldSync` autoload, `PlayerStateCodec` (37 bytes), `SnapshotBuffer`, player network hooks, `MatchWorld` (spawns, bounds, recovery spawn, player spawn/removal), `game/match_scene` setting, generated test map (`tools/build_test_map.gd`; arena, environment, 8 spawns). Removed the Batch 01 `send_look` RPCs and the placeholder room. Tests: unit codec/buffer PASS; compile probe 52 files PASS; ENet pair `host_play:client_play` PASS without and with the UI (movement sync exact after settling, crouch, host movement, speed-hack correction, out-of-bounds recovery to spawn on both peers, leave cleanup, world released); Batch 01 ENet pair `client` PASS (session.gd changed). EOS two-identity movement sync: HUMAN TEST REQUIRED.
 - 10 + 26 (one commit; the HUD visibility depends on the gate): `MatchHud` (crosshair, prompt, stamina bar, notices, controls hint), `PlayerCharacter.interaction_prompt`, `PlayerInput.action_label`, `App.hud()` / `overlay_layer()`. The Batch 01 escape menu already had Resume, Settings, copyable code, Leave Match, Exit Game and no pausing; kept. Tests: compile probe 53 files PASS; HUD screenshot (1, `--shot-match`) — layout OK after moving the stamina bar above the hint; `input_gate_probe` 11/11 PASS. Readability at other resolutions and feel: HUMAN TEST REQUIRED.
+- 07, 13–19 (one commit; entity registry, validation, prop sync and the test-map objects depend on each other): `PlayerInteractor`, WorldSync entities (`register_entities`, `request_interact`/`check_reach`, `broadcast_entity`, prop snapshots, `request_release`, `release_objects_of`), `NetProp` + beach ball, `Door`, `LightSwitch`, `LightFixture`, `GraphicsSettings`, flashlight, `Audio.play_at` (positional pool, refined in T23), `SurfaceLibrary`/`SurfaceDefinition` (completed in T20), `GameNoise` autoload (completed in T24); test map: ground, interaction plaza, lighting building, ball. Task 07: reach/hold/throw/drop now fire from real interactions. Tests: unit 8/8 PASS (prop codec, door/switch state, door never traps, surfaces, graphics); compile probe 71 files PASS; ENet pair `host_objects:client_objects` PASS (see interactions.md); visual: 2 captures (hold pose; lighting hall) — fix: flashlight moved ahead of the first-person hands. Failed approach: rotating a hinge parent of an `AnimatableBody3D` left the physics panel closed (client hit the closed position) → the panel body is moved directly. Sounds (door, switch, ball, flashlight) are wired by id; the generated files come in T21–T22. HUMAN TEST REQUIRED: feel, throw latency on the thrower's screen, EOS two-PC sync.
 
 ## Decisions
 - 03: Movement is owner-simulated and host-validated (not server-simulated with reconciliation); shared world objects are host-authoritative. Rationale in architecture.md.
@@ -53,6 +54,9 @@ Branch: `MFT-02-PG` (from `main` @ `b98a161`). Developer: PG.
 - 05: Stairs handled by a step-up routine in the controller (not ramp colliders), so any map with real steps up to `step_height` works.
 - 09: Jump stamina cost is applied but never blocks a jump (configurable to 0).
 - 11: Falling speed is not validated (gravity, drops); only horizontal speed and rise. Downward teleports therefore pass validation but end in out-of-bounds recovery when they leave the map.
+- 14: Players do not collide with props; the host pushes props away from players instead (stable, no standing on the ball, no proxy-induced depenetration impulses).
+- 15: Props leaving the playable bounds return to their map placement automatically (technical recovery, not a reset control).
+- 16: Doors swing away from the opener; closing is refused/undone while a player is in the sweep.
 - 12: The test map is generated by a script (`tools/build_test_map.gd`) so every area stays reproducible and reviewable as code; the outputs are normal scenes.
 
 ## Questions

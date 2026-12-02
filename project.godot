@@ -24,6 +24,7 @@ Settings="*res://core/settings.gd"
 Online="*res://net/online.gd"
 Session="*res://net/session.gd"
 WorldSync="*res://net/world_sync.gd"
+GameNoise="*res://game/noise/game_noise.gd"
 Audio="*res://audio/audio_manager.gd"
 
 [display]

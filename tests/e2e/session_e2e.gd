@@ -5,6 +5,9 @@
 ## Gameplay pair (Batch 02): host_play + client_play load the match world (without the UI unless
 ## --e2e-with-app) and check movement sync, crouch, host speed correction, out-of-bounds
 ## recovery and character cleanup on leave. They hand positions over through files in --e2e-dir.
+## Objects pair (Batch 02): host_objects + client_objects check ball pickup, a refused competing
+## pickup, throw with snapshot convergence and impact sounds/noise, door reach validation and
+## sync, light switch, flashlight replication and release of a held ball when its holder leaves.
 ## --e2e-with-app also runs the real UI (ui/app.tscn) so screens and world loading are exercised.
 ## Exit 0 = every step passed; 1 = a step failed (the failing step is printed).
 extends Node
@@ -22,7 +25,7 @@ func _ready() -> void:
 	if _args.has("--e2e-with-app"):
 		# Full UI and real world loading (App calls Session.report_loaded itself).
 		add_child(load("res://ui/app.tscn").instantiate())
-	elif str(_args.get("--e2e-role", "")).ends_with("_play"):
+	elif str(_args.get("--e2e-role", "")).ends_with("_play") or str(_args.get("--e2e-role", "")).ends_with("_objects"):
 		Session.state_changed.connect(_load_world_without_app)
 	else:
 		Session.state_changed.connect(func(s: Session.State) -> void:
@@ -41,6 +44,8 @@ func _ready() -> void:
 		"offline_guard": ok = await _offline_guard()
 		"host_play": ok = await _host_play()
 		"client_play": ok = await _client_play()
+		"host_objects": ok = await _host_objects()
+		"client_objects": ok = await _client_objects()
 	_log("RESULT %s %s" % [role, "PASS" if ok else "FAIL"])
 	get_tree().quit(0 if ok else 1)
 
@@ -288,6 +293,174 @@ func _client_play() -> bool:
 	await Session.leave()
 	if not await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20): return false
 	return await _step("world released", func() -> bool: return WorldSync.world == null and WorldSync.players.is_empty(), 5)
+
+
+func _host_objects() -> bool:
+	for file in DirAccess.get_files_at(_dir()):
+		if file.begins_with("mark_"):
+			DirAccess.remove_absolute(_dir().path_join(file))
+	if not await _host_until_active(): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var client: PlayerCharacter = null
+	for p: PlayerCharacter in WorldSync.players.values():
+		if not p.is_local:
+			client = p
+	var ball := _entity("BeachBall") as NetProp
+	var door := _entity("Interaction/DoorWallDoor") as Door
+	var switch := _entity("Interaction/DoorLampSwitch") as LightSwitch
+	if ball == null or door == null or switch == null:
+		_log("entities missing: %s" % str(WorldSync.entities.map(func(e: Node) -> String: return str(e.get("net_id")))))
+		return false
+	# 1. Client picks the ball up; the host's own competing request is refused.
+	if not await _step("client holds ball", func() -> bool: return ball.holder == client.user_id, 20): return false
+	WorldSync.teleport_player(me.user_id, ball.global_position + Vector3(1.2, -ball.global_position.y + 0.05, 0), 0.0)
+	await get_tree().create_timer(0.3).timeout
+	var refused := int(WorldSync.stats.refused)
+	WorldSync.request_interact(ball, ball.global_position)
+	if not await _step("competing pickup refused", func() -> bool: return int(WorldSync.stats.refused) > refused and ball.holder == client.user_id, 3): return false
+	_mark("host_tried")
+	# 2. Throw: the ball flies, bounces (impact + gameplay noise) and comes to rest.
+	if not await _step("ball thrown", func() -> bool: return ball.holder == "" and ball.linear_velocity.length() > 3.0, 10): return false
+	if not await _step("ball impact", func() -> bool: return ball._impact_seq > 0, 10): return false
+	if not await _step("impact noise event", func() -> bool: return GameNoise.recent.any(func(e: Dictionary) -> bool: return e.category == &"impact"), 3): return false
+	if not await _step("ball at rest", func() -> bool: return ball.sleeping, 25): return false
+	await get_tree().create_timer(0.3).timeout
+	_mark("ball_rest", var_to_str([ball.global_position, ball._impact_seq]))
+	# 3. Door: the host opens it; a far client request is refused; a near one closes it.
+	WorldSync.teleport_player(me.user_id, Vector3(-0.4, 0.05, -22.6), 0.0)
+	await get_tree().create_timer(0.4).timeout
+	_aim_at(me, door.panel_body().global_position)
+	await get_tree().create_timer(0.1).timeout
+	me.input.press("interact")
+	if not await _step("host opened door", func() -> bool: return door.is_open, 3): return false
+	_aim_at(me, switch.global_position)
+	await get_tree().create_timer(0.1).timeout
+	me.input.press("interact")
+	if not await _step("host switched lamp on", func() -> bool: return switch.is_on, 3): return false
+	_mark("door_open")
+	await _wait_mark("far_request")
+	await get_tree().create_timer(1.0).timeout
+	if not door.is_open or int(WorldSync.stats.refused) < 2:
+		_log("far door request was not refused (open %s, refused %d)" % [door.is_open, WorldSync.stats.refused])
+		return false
+	_log("far door request refused")
+	WorldSync.teleport_player(client.user_id, Vector3(0.9, 0.05, -23.0), 0.0)
+	if not await _step("client closed door", func() -> bool: return not door.is_open, 15): return false
+	# 4. Flashlight replication.
+	if not await _step("client flashlight visible", func() -> bool: return client.flashlight_on and client._flashlight != null and client._flashlight.visible, 15): return false
+	# 5. The holder leaves while carrying the ball: it drops.
+	await _wait_mark("client_holding_again")
+	if not await _step("client holds ball again", func() -> bool: return ball.holder == client.user_id, 5): return false
+	if not await _step("ball released on leave", func() -> bool: return ball.holder == "" and not ball.freeze, 30): return false
+	_log("sync stats %s" % str(WorldSync.stats))
+	await Session.leave()
+	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
+
+
+func _client_objects() -> bool:
+	if not await _client_until_active(): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var ball := _entity("BeachBall") as NetProp
+	var door := _entity("Interaction/DoorWallDoor") as Door
+	var switch := _entity("Interaction/DoorLampSwitch") as LightSwitch
+	var lamp := switch.get_node(switch.targets[0]) as LightFixture
+	await get_tree().create_timer(1.0).timeout
+	if not await _walk_to(me, ball.global_position, 1.3): return false
+	_aim_at(me, ball.global_position)
+	await get_tree().create_timer(0.15).timeout
+	me.input.press("interact")
+	if not await _step("holding ball", func() -> bool: return ball.holder == me.user_id, 5): return false
+	if not await _step("ball in hand", func() -> bool: return ball.global_position.distance_to(me.get_hold_point(ball.radius)) < 0.05 and me.hold_point != null, 3): return false
+	await _wait_mark("host_tried")
+	if ball.holder != me.user_id: return false
+	me.pitch = 0.35
+	await get_tree().create_timer(0.15).timeout
+	me.input.press("throw")
+	if not await _step("ball released", func() -> bool: return ball.holder == "" and me.hold_point == null, 5): return false
+	var rest: Array = str_to_var(await _wait_mark("ball_rest"))
+	if not await _step("ball converged", func() -> bool: return ball.global_position.distance_to(rest[0]) < 0.05, 5): return false
+	_log("ball error %.4f m, impacts seen %d of %d" % [ball.global_position.distance_to(rest[0]), ball._seen_impact, rest[1]])
+	if ball._seen_impact != int(rest[1]): return false
+	await _wait_mark("door_open")
+	if not await _step("door open here", func() -> bool: return door.is_open and door.get_open_amount() > 0.99, 3): return false
+	if not await _step("lamp on here", func() -> bool: return switch.is_on and lamp.is_on and lamp.get_node("Light").visible, 3): return false
+	WorldSync.request_interact(door, door.panel_body().global_position)  # from far away
+	_mark("far_request")
+	if not await _step("moved to the door by the host", func() -> bool: return me.global_position.distance_to(Vector3(0.9, 0.05, -23.0)) < 0.3, 15): return false
+	await get_tree().create_timer(0.3).timeout
+	_aim_at(me, door.panel_body().global_position)
+	await get_tree().create_timer(0.15).timeout
+	me.input.press("interact")
+	if not await _step("door closed here", func() -> bool: return not door.is_open and door.get_open_amount() < 0.01, 5): return false
+	me.input.press("flashlight")
+	await get_tree().create_timer(0.5).timeout
+	if not await _walk_to(me, Vector3(0, 0, -12), 1.0): return false  # through the arena opening
+	if not await _walk_to(me, ball.global_position, 1.3): return false
+	_aim_at(me, ball.global_position)
+	await get_tree().create_timer(0.15).timeout
+	me.input.press("interact")
+	if not await _step("holding ball again", func() -> bool: return ball.holder == me.user_id, 5): return false
+	_mark("client_holding_again")
+	await get_tree().create_timer(1.0).timeout
+	await Session.leave()
+	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
+
+
+func _host_until_active() -> bool:
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	Session.host_lobby({name = "E2E objects", public = false, capacity = 4, late_join = false})
+	if not await _step("lobby created", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+	var file := FileAccess.open(_dir().path_join("code.txt"), FileAccess.WRITE)
+	file.store_string(Session.lobby_code())
+	file.close()
+	if not await _step("client in roster", func() -> bool: return Session.roster.size() == 2, 90): return false
+	Session.set_ready(true)
+	if not await _step("all ready", func() -> bool: return Session.all_ready(), 20): return false
+	if Session.start_match() != "": return false
+	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 30): return false
+	return await _step("both characters spawned", func() -> bool: return WorldSync.players.size() == 2 and WorldSync.local_player() != null, 10)
+
+
+func _client_until_active() -> bool:
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	var code := await _read_code()
+	if code == "" or Session.join_by_code(code) != "": return false
+	if not await _step("joined lobby", func() -> bool: return Session.state == Session.State.LOBBY, 60): return false
+	Session.set_ready(true)
+	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 40): return false
+	return await _step("both characters spawned", func() -> bool: return WorldSync.players.size() == 2 and WorldSync.local_player() != null, 10)
+
+
+func _entity(net_id: String) -> Node:
+	for entity in WorldSync.entities:
+		if str(entity.get("net_id")) == net_id:
+			return entity
+	return null
+
+
+func _aim_at(me: PlayerCharacter, point: Vector3) -> void:
+	var dir := point - me.aim_transform().origin
+	me.rotation.y = atan2(-dir.x, -dir.z)
+	me.pitch = atan2(dir.y, Vector2(dir.x, dir.z).length())
+
+
+## Scripted walk toward a point until within stop_distance (horizontal).
+func _walk_to(me: PlayerCharacter, point: Vector3, stop_distance: float) -> bool:
+	var deadline := Time.get_ticks_msec() + 8000
+	while Vector2(point.x - me.global_position.x, point.z - me.global_position.z).length() > stop_distance:
+		if Time.get_ticks_msec() > deadline:
+			me.input.move = Vector2.ZERO
+			_log("STEP FAIL walk to %s (at %s)" % [point, me.global_position])
+			return false
+		var dir := point - me.global_position
+		me.rotation.y = atan2(-dir.x, -dir.z)
+		me.input.move = Vector2(0, 1)
+		await get_tree().physics_frame
+	me.input.move = Vector2.ZERO
+	await get_tree().create_timer(0.3).timeout
+	return true
 
 
 func _mark(mark_name: String, content: String = "1") -> void:

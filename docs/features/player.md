@@ -53,6 +53,12 @@ Values from `PlayerConfig` Stamina group: max 100, sprint cost 15/s, regen 12/s 
 - A map root uses `MatchWorld`: spawn points are the `Marker3D` children of `SpawnPoints` (test map: 8 in a ring of radius 5 facing the centre), `playable_bounds` (AABB), `spawn_clearance` (1.2 m), `player_config`, `player_scene`. It registers with `WorldSync`, spawns one character per roster entry at the roster-assigned spawn (`Session` assigns `spawn` at match start, identical on every peer), and removes the character of anyone who leaves the roster (`roster_changed`).
 - Out of bounds (host only): any accepted state, or the host's own position, outside `playable_bounds` → `WorldSync.recover_player(user_id, reason)`: releases held objects (`release_objects_of`, Task 14), picks `MatchWorld.recovery_spawn()` (assigned spawn if no other player is within `spawn_clearance`, else the free spawn nearest to it, else the assigned one), teleports with zero velocity through the sequenced teleport above, logs "returned to a spawn point" and emits `player_recovered` (host and the affected player). No death, damage, health or score; it is a technical safety net.
 
+## Flashlight (Task 19)
+`flashlight` action (F) → `set_flashlight(!flashlight_on)`: a `SpotLight3D` created on first use under `Head` (follows look pitch) at (0.06, −0.08, −0.62), ahead of the first-person hands so they cast no shadow wedge. `PlayerConfig`: `flashlight_color`, `flashlight_energy` (3), `flashlight_range` (20 m), `flashlight_angle` (26°), `flashlight_shadows_local` (true), `flashlight_shadows_remote` (false, performance). The on/off flag travels in the player state (`FLAG_FLASHLIGHT`); remote copies follow it and play `flashlight_click` positionally. No battery.
+
+## Interaction hooks (Tasks 07, 13)
+Local players own a `PlayerInteractor` (interactions.md), updated after movement each physics frame. `start_action(&"reach"|&"throw"|&"drop", point)` plays the one-shot body animation and replicates it through the action counter; `hold_point` (set by a held `NetProp` on every peer) makes the rig wrap both hands around the object. `get_hold_point(object_radius)` pulls the carry point back from walls.
+
 ## Tests
 - `bash tests/e2e/run_pair.sh <godot> <dir> host_play:client_play --provider=enet [--e2e-with-app]` — two instances: both characters spawn; the client walks 5.26 m and the host's proxy settles at the client's exact position (error 0.000 m); crouch replicates; host movement reaches the client; an 8 m client teleport is corrected by the host; a client dropped below the bounds is returned to its spawn on both sides with zero velocity; leaving removes the character and releases the world. Batch 02: PASS with and without the UI.
 - Unit: `test_player_state_codec` (size, round trip, 8-player relay under the EOS limit, malformed/non-finite rejected, sequence wrap), `test_snapshot_buffer` (offset mapping with jitter, interpolation, extrapolation cap, out-of-order ignored). PASS.
@@ -63,3 +69,4 @@ Values from `PlayerConfig` Stamina group: max 100, sprint cost 15/s, regen 12/s 
 ## History
 - Batch 02 T04–T09: player scene, procedural rig, movement, crouch/stairs/slopes, stamina, cameras and effects.
 - Batch 02 T11–T12: WorldSync state sync with host validation and corrections, interpolation buffer, MatchWorld spawns and out-of-bounds recovery.
+- Batch 02 T07, T13, T19: interaction hooks, hold/reach/throw/drop triggered by real interactions, flashlight.

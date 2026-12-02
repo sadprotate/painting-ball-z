@@ -1,0 +1,10 @@
+[gd_resource type="Resource" script_class="SurfaceLibrary" format=3]
+
+[ext_resource type="Script" path="res://game/surfaces/surface_library.gd" id="1"]
+[ext_resource type="Resource" path="res://game/surfaces/concrete.tres" id="2"]
+[ext_resource type="Resource" path="res://game/surfaces/metal.tres" id="3"]
+
+[resource]
+script = ExtResource("1")
+surfaces = Array[Resource]([ExtResource("2"), ExtResource("3")])
+fallback = ExtResource("2")

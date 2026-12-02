@@ -8,6 +8,11 @@ extends Node
 ## needed, and relays accepted records of every player to all clients in one packet. Remote
 ## characters interpolate through SnapshotBuffer. A client can only ever send its own state: the
 ## host derives the identity from the transport peer, never from packet content.
+##
+## World entities (doors, switches, props; group "net_entity") are indexed by sorted net_id, the
+## same on every peer. Interactions are client requests the host validates (reach, line of sight,
+## the object's own rules) before changing state; state changes go out reliably
+## (broadcast_entity), moving props as compact unreliable snapshots (docs/features/interactions.md).
 
 signal player_added(player: PlayerCharacter)
 signal player_removed(user_id: String)
@@ -16,7 +21,14 @@ signal player_recovered(user_id: String, reason: String)
 
 var world: MatchWorld
 var players: Dictionary = {}  # user_id -> PlayerCharacter
-var stats := {states_sent = 0, states_received = 0, relays_sent = 0, corrections = 0, recoveries = 0}
+var stats := {states_sent = 0, states_received = 0, relays_sent = 0, corrections = 0, recoveries = 0,
+	interactions = 0, refused = 0, prop_packets = 0}
+## World entities by wire index (sorted by net_id).
+var entities: Array[Node] = []
+
+const REACH_TOLERANCE := 1.0  # host view of a remote player lags behind; metres of slack
+const LOS_MASK := 1 | 4 | 8
+const MAX_PROPS_PER_PACKET := 28
 
 var _records: Dictionary = {}  # host only: user_id -> validation record
 var _relay: Dictionary = {}  # host only: user_id -> latest accepted record bytes
@@ -24,11 +36,15 @@ var _order_to_user: Dictionary = {}
 var _local_seq := 0
 var _local_tp := 0
 var _send_accum := 0.0
+var _prop_accum := 0.0
 
 
 func _ready() -> void:
 	Session.roster_changed.connect(_rebuild_order_map)
-	Session.state_changed.connect(func(_s: Session.State) -> void: _rebuild_order_map())
+	Session.state_changed.connect(func(s: Session.State) -> void:
+		_rebuild_order_map()
+		if s == Session.State.ACTIVE and Session.is_host:
+			_broadcast_all_entities())
 
 
 # --- World and player registry --------------------------------------------------------------
@@ -45,8 +61,26 @@ func detach_world(map: MatchWorld) -> void:
 		return
 	world = null
 	players.clear()
+	entities.clear()
 	_records.clear()
 	_relay.clear()
+
+
+## Indexes every "net_entity" below the map (called by MatchWorld once its children are ready).
+## Entities without an explicit net_id get their node path relative to the map root.
+func register_entities(map: MatchWorld) -> void:
+	var found: Array[Node] = []
+	for node in map.get_tree().get_nodes_in_group(&"net_entity"):
+		if map.is_ancestor_of(node):
+			if str(node.get("net_id")) == "":
+				node.set("net_id", str(map.get_path_to(node)))
+			found.append(node)
+	found.sort_custom(func(a: Node, b: Node) -> bool: return str(a.get("net_id")) < str(b.get("net_id")))
+	for i in found.size():
+		found[i].set("net_index", i)
+		if i > 0 and str(found[i].get("net_id")) == str(found[i - 1].get("net_id")):
+			AppLog.error("world", "Duplicate net_id '%s'." % found[i].get("net_id"))
+	entities = found
 
 
 func local_player() -> PlayerCharacter:
@@ -61,6 +95,8 @@ func register_player(player: PlayerCharacter) -> void:
 
 
 func unregister_player(user_id: String) -> void:
+	if Session.is_host:
+		release_objects_of(user_id)
 	players.erase(user_id)
 	_records.erase(user_id)
 	_relay.erase(user_id)
@@ -76,6 +112,8 @@ func player_config() -> PlayerConfig:
 func _physics_process(delta: float) -> void:
 	if world == null or Session.state != Session.State.ACTIVE:
 		return
+	if Session.is_host:
+		_send_props(delta)
 	_send_accum += delta
 	var interval := 1.0 / maxf(1.0, float(ProjectSettings.get_setting("game/player_send_rate", 20.0)))
 	if _send_accum < interval:
@@ -104,6 +142,32 @@ func _physics_process(delta: float) -> void:
 			_rpc_states.rpc(packet)
 			stats.relays_sent += 1
 		_relay.clear()
+
+
+func _send_props(delta: float) -> void:
+	_prop_accum += delta
+	var interval := 1.0 / maxf(1.0, float(ProjectSettings.get_setting("game/prop_send_rate", 20.0)))
+	if _prop_accum < interval:
+		return
+	_prop_accum = fmod(_prop_accum, interval)
+	if multiplayer.get_peers().is_empty():
+		return
+	var now := Time.get_ticks_msec()
+	var packet := PackedByteArray()
+	var count := 0
+	for entity in entities:
+		var prop := entity as NetProp
+		if prop and prop.wants_snapshot(now):
+			packet.append_array(prop.encode_snapshot(now))
+			count += 1
+			if count == MAX_PROPS_PER_PACKET:
+				_rpc_props.rpc(packet)
+				stats.prop_packets += 1
+				packet = PackedByteArray()
+				count = 0
+	if count > 0:
+		_rpc_props.rpc(packet)
+		stats.prop_packets += 1
 
 
 func _local_state(me: PlayerCharacter) -> Dictionary:
@@ -221,9 +285,144 @@ func recover_player(user_id: String, reason: String) -> void:
 	player_recovered.emit(user_id, reason)
 
 
-## Releases every object held by the player (Task 14 fills this in).
-func release_objects_of(_user_id: String) -> void:
-	pass
+## Host: drops every object the player holds where it is (disconnect, recovery, removal).
+func release_objects_of(user_id: String) -> void:
+	if not Session.is_host:
+		return
+	for entity in entities:
+		var prop := entity as NetProp
+		if prop and prop.holder == user_id:
+			prop.host_release(players.get(user_id), false, prop.global_position, Vector3.ZERO)
+
+
+## The prop a player holds, or null.
+func held_by(user_id: String) -> NetProp:
+	for entity in entities:
+		var prop := entity as NetProp
+		if prop and prop.holder == user_id:
+			return prop
+	return null
+
+
+# --- Interactions (client request -> host validation -> reliable state) ---------------------
+
+## Local player: asks the host to use an interactable at the aimed point.
+func request_interact(entity: Node, point: Vector3) -> void:
+	if Session.is_host:
+		_host_interact(Session.local_user_id(), entity, point)
+	elif int(entity.get("net_index")) >= 0:
+		_rpc_interact.rpc_id(1, int(entity.get("net_index")), point)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_interact(index: int, point: Vector3) -> void:
+	if not Session.is_host or world == null or Session.state != Session.State.ACTIVE:
+		return
+	var user_id := Session.user_for_peer(multiplayer.get_remote_sender_id())
+	if user_id != "" and index >= 0 and index < entities.size():
+		_host_interact(user_id, entities[index], point)
+
+
+func _host_interact(user_id: String, entity: Node, point: Vector3) -> void:
+	var player: PlayerCharacter = players.get(user_id)
+	if player == null or not entity.is_in_group(&"interactable"):
+		return
+	var problem := check_reach(player, entity, point)
+	if problem == "" and entity.interaction_prompt(player) == "":
+		problem = "not available"  # e.g. already held by someone else (first request won)
+	if problem != "":
+		stats.refused += 1
+		AppLog.info("interact", "Refused %s for %s: %s." % [entity.get("net_id"), _name(user_id), problem])
+		return
+	stats.interactions += 1
+	entity.host_interact(player)
+
+
+## Host: can this player reach this point on the entity? "" when yes, else the reason.
+func check_reach(player: PlayerCharacter, entity: Node, point: Vector3) -> String:
+	if not point.is_finite():
+		return "invalid point"
+	var eye := player.aim_transform().origin
+	var distance := eye.distance_to(point)
+	if distance > player.config.interact_distance + REACH_TOLERANCE:
+		return "too far (%.1f m)" % distance
+	var bounds: AABB = entity.interaction_bounds() if entity.has_method("interaction_bounds") else collision_bounds(entity)
+	if not bounds.grow(0.35).has_point(point):
+		return "point is not on the object"
+	var exclude: Array[RID] = []
+	var held := held_by(player.user_id)
+	if held:
+		exclude.append(held.get_rid())
+	var query := PhysicsRayQueryParameters3D.create(eye, point, LOS_MASK, exclude)
+	var hit := world.get_world_3d().direct_space_state.intersect_ray(query)
+	if not hit.is_empty() and PlayerInteractor.find_interactable(hit.collider) != entity \
+			and (hit.position as Vector3).distance_to(point) > 0.15:
+		return "line of sight blocked"
+	return ""
+
+
+## Global AABB of every enabled collision shape below a node.
+static func collision_bounds(root: Node) -> AABB:
+	var result := AABB()
+	var first := true
+	for node in root.find_children("*", "CollisionShape3D", true, false):
+		var shape_node := node as CollisionShape3D
+		if shape_node.shape == null or shape_node.disabled:
+			continue
+		var box := shape_node.global_transform * shape_node.shape.get_debug_mesh().get_aabb()
+		result = box if first else result.merge(box)
+		first = false
+	return result
+
+
+## Host: sends an entity's state to every client (reliable). event names a one-shot cue
+## (e.g. &"pickup", &"throw") so each peer plays the matching sound exactly once.
+func broadcast_entity(entity: Node, event: StringName = &"") -> void:
+	if Session.is_host and world != null and not multiplayer.get_peers().is_empty():
+		_rpc_entity_state.rpc(int(entity.get("net_index")), entity.get_state(), event)
+
+
+func _broadcast_all_entities() -> void:
+	for entity in entities:
+		broadcast_entity(entity)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_entity_state(index: int, state: Dictionary, event: StringName) -> void:
+	if world != null and index >= 0 and index < entities.size():
+		entities[index].apply_state(state, event)
+
+
+## Local holder: asks the host to throw or drop the held prop from where the holder sees it.
+func request_release(prop: NetProp, throw: bool) -> void:
+	var me := local_player()
+	if me == null:
+		return
+	if Session.is_host:
+		prop.host_release(me, throw, prop.global_position, me.aim_forward())
+	else:
+		_rpc_release.rpc_id(1, prop.net_index, throw, prop.global_position, me.aim_forward())
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_release(index: int, throw: bool, pos: Vector3, dir: Vector3) -> void:
+	if not Session.is_host or world == null or index < 0 or index >= entities.size():
+		return
+	var user_id := Session.user_for_peer(multiplayer.get_remote_sender_id())
+	var prop := entities[index] as NetProp
+	if prop and user_id != "" and prop.holder == user_id:
+		prop.host_release(players.get(user_id), throw, pos, dir)
+
+
+@rpc("authority", "call_remote", "unreliable")
+func _rpc_props(packet: PackedByteArray) -> void:
+	if world == null:
+		return
+	for i in packet.size() / NetProp.SNAPSHOT_SIZE:
+		var s := NetProp.decode_snapshot(packet, i * NetProp.SNAPSHOT_SIZE)
+		var index := int(s.get("index", -1))
+		if index >= 0 and index < entities.size() and entities[index] is NetProp:
+			(entities[index] as NetProp).push_snapshot(s)
 
 
 # --- Clients: relayed states and corrections ------------------------------------------------

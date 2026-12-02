@@ -91,3 +91,112 @@ func test_snapshot_buffer() -> void:
 	check(absf((buf.newest().pos as Vector3).x - 102.5) < 0.01, "out-of-order state ignored")
 	buf.clear()
 	check(buf.is_empty() and buf.sample(0).is_empty(), "cleared buffer empty")
+
+
+func test_prop_snapshot_codec() -> void:
+	var ball := (load("res://game/objects/beach_ball.tscn") as PackedScene).instantiate() as NetProp
+	add_child(ball)
+	ball.net_index = 513
+	ball.global_transform = Transform3D(Basis(Vector3(0.3, 1, 0.2).normalized(), 1.1), Vector3(-7.25, 0.5, 33.125))
+	ball.linear_velocity = Vector3(3, -4, 0.5)
+	var bytes := ball.encode_snapshot(987654)
+	check(bytes.size() == NetProp.SNAPSHOT_SIZE, "prop snapshot size %d" % bytes.size())
+	var s := NetProp.decode_snapshot(bytes, 0)
+	check(s.index == 513 and s.t == 987654, "prop header")
+	check((s.pos as Vector3).is_equal_approx(ball.global_position), "prop position exact")
+	check((s.rot as Quaternion).angle_to(ball.global_basis.get_rotation_quaternion()) < 0.002, "prop rotation")
+	var packet := PackedByteArray()
+	for i in WorldSync.MAX_PROPS_PER_PACKET:
+		packet.append_array(bytes)
+	check(packet.size() + RPC_HEADROOM <= EOS_PACKET_LIMIT, "full prop packet %d bytes" % packet.size())
+	check(NetProp.decode_snapshot(bytes, 1).is_empty(), "short prop record rejected")
+	var bad := bytes.duplicate()
+	bad.encode_float(6, INF)
+	check(NetProp.decode_snapshot(bad, 0).is_empty(), "non-finite prop record rejected")
+	check(ball.interaction_prompt(null) == ball.prompt, "free prop offers pickup")
+	ball.holder = "someone"
+	check(ball.interaction_prompt(null) == "", "held prop offers nothing")
+	ball.queue_free()
+
+
+func test_door_and_switch_state() -> void:
+	var door := Door.new()
+	add_child(door)
+	check(door.interaction_prompt(null) == door.prompt_open and door.get_obstruction() == 1.0, "closed door")
+	door.apply_state({open = true, swing = -1.0})
+	check(door.is_open and door.swing == -1.0 and door.interaction_prompt(null) == door.prompt_close, "door state applied")
+	for i in 60:
+		await get_tree().physics_frame
+	check(door.get_open_amount() == 1.0 and door.get_obstruction() == 0.0, "door animates open (%.6f, obstruction %.6f)" % [door.get_open_amount(), door.get_obstruction()])
+	check(door.get_state() == {open = true, swing = -1.0}, "door state round trip")
+	door.queue_free()
+	var light := OmniLight3D.new()
+	add_child(light)
+	var sw := LightSwitch.new()
+	add_child(sw)
+	sw.targets = [sw.get_path_to(light)]
+	sw.apply_state({on = false})
+	check(not sw.is_on and not light.visible, "switch turns a plain light off")
+	sw.apply_state({on = true})
+	check(sw.is_on and light.visible and sw.get_state() == {on = true}, "switch turns it on")
+	sw.queue_free()
+	light.queue_free()
+
+
+func test_surface_lookup() -> void:
+	var library := SurfaceLibrary.get_default()
+	check(library.surfaces.size() >= 2 and library.fallback != null, "library loaded")
+	var body := StaticBody3D.new()
+	body.set_meta(&"surface", &"metal")
+	var child := Node3D.new()
+	body.add_child(child)
+	check(SurfaceLibrary.surface_of(child).id == &"metal", "tag found on ancestor")
+	check(SurfaceLibrary.surface_of(Node3D.new()).id == library.fallback.id, "untagged uses fallback")
+	body.set_meta(&"surface", &"unknown")
+	check(SurfaceLibrary.surface_of(body) == library.fallback, "unknown tag uses fallback")
+	check(library.by_index(library.index_of(library.find(&"metal"))).id == &"metal", "wire index round trip")
+	body.free()
+
+
+func test_door_never_traps() -> void:
+	var was_host := Session.is_host
+	Session.is_host = true
+	var door := Door.new()
+	add_child(door)
+	door.apply_state({open = true, swing = 1.0})
+	for i in 50:
+		await get_tree().physics_frame
+	var blocker := StaticBody3D.new()
+	blocker.collision_layer = 2  # player layer
+	var shape := CollisionShape3D.new()
+	var capsule := CapsuleShape3D.new()
+	capsule.radius = 0.3
+	capsule.height = 1.8
+	shape.shape = capsule
+	blocker.add_child(shape)
+	blocker.position = Vector3(0.0, 0.9, -0.5)  # in the closing sweep (swing +1 side)
+	add_child(blocker)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	door.host_interact(null)
+	check(door.is_open, "close refused while a player stands in the sweep")
+	remove_child(blocker)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	door.host_interact(null)
+	check(not door.is_open, "closes when clear")
+	for i in 10:
+		await get_tree().physics_frame
+	add_child(blocker)
+	for i in 5:
+		await get_tree().physics_frame
+	check(door.is_open, "reopens when someone steps into the closing door")
+	blocker.queue_free()
+	door.queue_free()
+	Session.is_host = was_host
+
+
+func test_graphics_settings() -> void:
+	GraphicsSettings.apply(get_viewport())
+	check(GraphicsSettings.shadow_quality() == "medium", "default shadow quality")
+	check(get_viewport().positional_shadow_atlas_size == 2048, "positional atlas %d" % get_viewport().positional_shadow_atlas_size)

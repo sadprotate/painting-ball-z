@@ -5,21 +5,39 @@ extends VoiceTransport
 ## {use_manual_audio_input, use_manual_audio_output} (EOSProvider), so EOS joins the room with the
 ## lobby, never opens audio devices and never plays anything: MFT sends its own 10 ms frames and
 ## renders every participant's decoded PCM itself (audio_before_render, unmixed).
-## EOS may deliver audio callbacks off the main thread: they are only queued under a mutex and
-## emitted from _process. Provider-specific: the only voice code that calls EOS.
+## EOS delivers audio callbacks on its own audio thread (verified: eos_voice_probe --echo): they
+## are only counted and queued under a mutex and emitted from _process. Provider-specific: the
+## only voice code that calls EOS.
+## Room notifications are registered once the room is connected and again after every reconnect
+## (round 3, BUG-001): communication.md "Network voice failure (round 3)".
 
 const CONNECT_TIMEOUT_SEC := 20.0
 const MAX_QUEUE := 400  # ~0.5 s per participant for eight participants
+
+## Development/diagnostic echo mode (`-- --voice-echo`): the EOS voice server returns this
+## player's own audio, which is then played like a remote speaker. Proves the whole EOS path
+## (send, server, receive, playback) on one PC. Never on by default.
+var echo := false
 
 var _lobby_id := ""
 var _room := ""
 var _local_user := ""
 var _render_id := -1
+var _status_id := -1
+var _updated_id := -1
 var _mutex := Mutex.new()
 var _queue: Array = []
+## Raw callback counters, written on the EOS audio thread under _mutex.
+var _raw := {callbacks = 0, own = 0, foreign_room = 0, bad_buffer = 0, overflow = 0, unknown = 0}
+var _events: Array = []  # queued participant notifications (any thread), applied in _process
 var _send_opts: EOS.RTCAudio.SendAudioOptions
 var _connect_deadline := 0
 var _receiving_off: Dictionary = {}
+## Room participants seen through EOS RTC notifications: user_id -> {in_room, audio_status,
+## speaking, frames, last_msec}. Diagnostics only (never audio).
+var participants: Dictionary = {}
+var last_error := ""
+var _retry_accum := 0.0
 
 
 func transport_name() -> String:
@@ -27,8 +45,15 @@ func transport_name() -> String:
 
 
 func _ready() -> void:
+	echo = EOSProvider.voice_echo_requested()
 	IEOS.lobby_interface_rtc_room_connection_changed_callback.connect(_on_room_connection)
 	IEOS.rtc_audio_audio_before_render.connect(_on_before_render)
+	IEOS.rtc_interface_participant_status_changed.connect(_on_participant_status)
+	IEOS.rtc_audio_participant_updated.connect(_on_participant_updated)
+
+
+func echo_enabled() -> bool:
+	return echo
 
 
 func start() -> void:
@@ -38,33 +63,37 @@ func start() -> void:
 	if _lobby_id == "":
 		_set_state(State.FAILED, "No lobby; voice is unavailable.")
 		return
+	_connect_deadline = Time.get_ticks_msec() + int(CONNECT_TIMEOUT_SEC * 1000.0)
+	_set_state(State.CONNECTING, "Connecting to the voice channel.")
+	_resolve_room()
+
+
+## Reads the lobby's RTC room name; retried while connecting (a member who has just joined may
+## not have it yet).
+func _resolve_room() -> void:
 	var room: Dictionary = EOS.Lobby.LobbyInterface.get_rtc_room_name(_lobby_opts(EOS.Lobby.GetRtcRoomNameOptions.new()))
 	_room = str(room.get("rtc_room_name", ""))
 	if _room == "":
-		_set_state(State.FAILED, "This lobby has no voice room (%s)." % EOS.result_str(int(room.get("result_code", -1))))
+		last_error = "no voice room name yet (%s)" % EOS.result_str(int(room.get("result_code", -1)))
 		return
-	var render := EOS.RTCAudio.AddNotifyAudioBeforeRenderOptions.new()
-	render.local_user_id = _local_user
-	render.room_name = _room
-	render.unmixed_audio = true
-	_render_id = EOS.RTCAudio.RTCAudioInterface.add_notify_audio_before_render(render)
 	_send_opts = EOS.RTCAudio.SendAudioOptions.new()
 	_send_opts.local_user_id = _local_user
 	_send_opts.room_name = _room
 	_send_opts.channels = 1
-	_connect_deadline = Time.get_ticks_msec() + int(CONNECT_TIMEOUT_SEC * 1000.0)
-	_set_state(State.CONNECTING, "Connecting to the voice channel.")
+	if last_error.begins_with("no voice room name"):
+		last_error = ""
 	_check_connected()
 
 
 func stop() -> void:
-	if _render_id > 0:
-		EOS.RTCAudio.RTCAudioInterface.remove_notify_audio_before_render(_render_id)
-	_render_id = -1
+	_unregister()
 	_mutex.lock()
 	_queue.clear()
+	_events.clear()
 	_mutex.unlock()
 	_receiving_off.clear()
+	participants.clear()
+	last_error = ""
 	_room = ""
 	_lobby_id = ""
 	_connect_deadline = 0
@@ -73,6 +102,7 @@ func stop() -> void:
 
 func send_frames(frames: PackedInt32Array, sample_rate: int) -> void:
 	if state != State.CONNECTED:
+		stats.frames_not_connected += 1
 		return
 	_send_opts.frames = frames
 	_send_opts.sample_rate = sample_rate
@@ -81,6 +111,7 @@ func send_frames(frames: PackedInt32Array, sample_rate: int) -> void:
 		stats.frames_sent += 1
 	else:
 		stats.send_errors += 1
+		last_error = "send_audio %s" % EOS.result_str(result)
 		if stats.send_errors % 200 == 1:
 			AppLog.warn("voice", "Sending voice failed: %s." % EOS.result_str(result))
 
@@ -116,44 +147,132 @@ func set_admin_mute(user_id: String, muted: bool) -> void:
 	EOS.Lobby.LobbyInterface.hard_mute_member(o)
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if state == State.CONNECTING:
-		_check_connected()
+		if _room == "":
+			_resolve_room()
+		else:
+			_check_connected()
 		if state == State.CONNECTING and Time.get_ticks_msec() > _connect_deadline:
-			_set_state(State.FAILED, "The voice channel did not connect within %d s." % int(CONNECT_TIMEOUT_SEC))
+			_set_state(State.FAILED, "The voice channel did not connect within %d s%s; still retrying." % [int(CONNECT_TIMEOUT_SEC),
+				" (the lobby has no voice room)" if _room == "" else ""])
+	elif state == State.FAILED and _lobby_id != "":
+		# Keep checking after a timeout: a late room connection recovers voice by itself.
+		_retry_accum += delta
+		if _retry_accum >= 1.0:
+			_retry_accum = 0.0
+			if _room == "":
+				_resolve_room()
+			else:
+				_check_connected()
 	_mutex.lock()
 	var pending := _queue
 	_queue = []
+	var events := _events
+	_events = []
 	_mutex.unlock()
+	for e: Array in events:
+		_apply_event(e)
+	var now := Time.get_ticks_msec()
 	for item: Array in pending:
-		stats.frames_received += 1
-		frames_received.emit(item[0], item[1], item[2])
+		var user_id: String = item[0]
+		if user_id == _local_user:
+			stats.echo_frames += 1
+		else:
+			stats.frames_received += 1
+		var p := _participant(user_id)
+		p.frames += 1
+		p.last_msec = now
+		frames_received.emit(user_id, item[1], item[2])
 
 
 func _check_connected() -> void:
+	if _room == "":
+		return
 	var c: Dictionary = EOS.Lobby.LobbyInterface.is_rtc_room_connected(_lobby_opts(EOS.Lobby.IsRtcRoomConnectedOptions.new()))
 	if bool(c.get("is_connected", false)):
-		_set_state(State.CONNECTED, "Connected to the voice channel.")
+		_on_connected()
+
+
+func _on_connected() -> void:
+	if state == State.CONNECTED or _room == "":
+		return
+	_register()
+	_set_state(State.CONNECTED, "Connected to the voice channel%s." % (" (echo test: your own voice comes back)" if echo else ""))
 
 
 func _on_room_connection(data: Dictionary) -> void:
 	if _lobby_id == "" or str(data.get("lobby_id", "")) != _lobby_id:
 		return
 	if bool(data.get("is_connected", false)):
-		_set_state(State.CONNECTED, "Connected to the voice channel.")
+		if _room == "":
+			_resolve_room()
+		_on_connected()
 	elif state != State.OFF:
-		_set_state(State.CONNECTING, "Voice channel interrupted (%s); reconnecting." % EOS.result_str(int(data.get("disconnect_reason", 0))))
+		var reason := EOS.result_str(int(data.get("disconnect_reason", 0)))
+		last_error = "room disconnected (%s)" % reason
+		_set_state(State.CONNECTING, "Voice channel interrupted (%s); reconnecting." % reason)
 		_connect_deadline = Time.get_ticks_msec() + int(CONNECT_TIMEOUT_SEC * 1000.0)
 
 
-## Possibly called on an EOS audio thread: copy and queue only.
+## Registers the room's audio and participant notifications for the connected room. Called on
+## every (re)connection; any earlier registration is removed first, so audio is never delivered
+## twice.
+func _register() -> void:
+	_unregister()
+	var render := EOS.RTCAudio.AddNotifyAudioBeforeRenderOptions.new()
+	render.local_user_id = _local_user
+	render.room_name = _room
+	render.unmixed_audio = true
+	_render_id = EOS.RTCAudio.RTCAudioInterface.add_notify_audio_before_render(render)
+	var status := EOS.RTC.AddNotifyParticipantStatusChangedOptions.new()
+	status.local_user_id = _local_user
+	status.room_name = _room
+	_status_id = EOS.RTC.RTCInterface.add_notify_participant_status_changed(status)
+	var updated := EOS.RTCAudio.AddNotifyParticipantUpdatedOptions.new()
+	updated.local_user_id = _local_user
+	updated.room_name = _room
+	_updated_id = EOS.RTCAudio.RTCAudioInterface.add_notify_participant_updated(updated)
+	stats.registrations += 1
+	if _render_id <= 0:
+		last_error = "receive notification refused by EOS"
+		AppLog.warn("voice", "EOS refused the voice receive notification (id %d): incoming voice cannot play." % _render_id)
+	AppLog.info("voice", "Voice room notifications registered (receive %s, participants %s, audio %s)." % [
+		"ok" if _render_id > 0 else "FAILED", "ok" if _status_id > 0 else "failed", "ok" if _updated_id > 0 else "failed"])
+
+
+func _unregister() -> void:
+	if _render_id > 0:
+		EOS.RTCAudio.RTCAudioInterface.remove_notify_audio_before_render(_render_id)
+	if _status_id > 0:
+		EOS.RTC.RTCInterface.remove_notify_participant_status_changed(_status_id)
+	if _updated_id > 0:
+		EOS.RTCAudio.RTCAudioInterface.remove_notify_participant_updated(_updated_id)
+	_render_id = -1
+	_status_id = -1
+	_updated_id = -1
+
+
+## Possibly called on an EOS audio thread: copy, count and queue only.
 func _on_before_render(data: Dictionary) -> void:
+	_mutex.lock()
+	_raw.callbacks += 1
+	_mutex.unlock()
 	var buffer: Variant = data.get("buffer")
-	if typeof(buffer) != TYPE_DICTIONARY or str(data.get("room_name", "")) != _room:
+	if typeof(buffer) != TYPE_DICTIONARY:
+		_count(&"bad_buffer")
+		return
+	if str(data.get("room_name", "")) != _room:
+		_count(&"foreign_room")
 		return
 	var participant := str(data.get("participant_id", ""))
-	if participant == "" or participant == _local_user:
+	if participant == "":
+		_count(&"unknown")
 		return
+	if participant == _local_user:
+		_count(&"own")
+		if not echo:
+			return
 	var frames := PackedInt32Array(buffer.get("frames", []))
 	var channels := int(buffer.get("channels", 1))
 	if channels > 1:
@@ -165,7 +284,106 @@ func _on_before_render(data: Dictionary) -> void:
 	_mutex.lock()
 	if _queue.size() < MAX_QUEUE:
 		_queue.append([participant, frames, int(buffer.get("sample_rate", 48000))])
+	else:
+		_raw.overflow += 1
 	_mutex.unlock()
+
+
+func _count(key: StringName) -> void:
+	_mutex.lock()
+	_raw[key] += 1
+	_mutex.unlock()
+
+
+func _on_participant_status(data: Dictionary) -> void:
+	if str(data.get("room_name", "")) != _room or _room == "":
+		return
+	_mutex.lock()
+	_events.append([&"status", str(data.get("participant_id", "")), int(data.get("participant_status", -1))])
+	_mutex.unlock()
+
+
+func _on_participant_updated(data: Dictionary) -> void:
+	if str(data.get("room_name", "")) != _room or _room == "":
+		return
+	_mutex.lock()
+	_events.append([&"audio", str(data.get("participant_id", "")), int(data.get("audio_status", -1)), bool(data.get("speaking", false))])
+	_mutex.unlock()
+
+
+func _apply_event(e: Array) -> void:
+	var user_id: String = e[1]
+	if user_id == "":
+		return
+	var p := _participant(user_id)
+	if e[0] == &"status":
+		var joined := int(e[2]) == EOS.RTC.ParticipantStatus.Joined
+		if p.in_room != joined:
+			AppLog.info("voice", "Voice room participant %s %s." % [_short(user_id), "joined" if joined else "left"])
+		p.in_room = joined
+	else:
+		if p.audio_status != int(e[2]):
+			AppLog.info("voice", "Voice room participant %s audio status: %s." % [_short(user_id), _audio_status_text(int(e[2]))])
+		p.audio_status = int(e[2])
+		p.speaking = bool(e[3])
+		p.in_room = true
+
+
+func _participant(user_id: String) -> Dictionary:
+	if not participants.has(user_id):
+		participants[user_id] = {in_room = false, audio_status = -1, speaking = false, frames = 0, last_msec = 0}
+	return participants[user_id]
+
+
+## Remote participants EOS reports in the room (the local player excluded), or -1 if unknown.
+func participant_count() -> int:
+	if state != State.CONNECTED:
+		return -1
+	var n := 0
+	for user_id: String in participants:
+		if user_id != _local_user and participants[user_id].in_room:
+			n += 1
+	return n
+
+
+func diagnostics_lines() -> PackedStringArray:
+	var lines := PackedStringArray()
+	_mutex.lock()
+	var raw := _raw.duplicate()
+	_mutex.unlock()
+	var count := participant_count()
+	lines.append("EOS voice room: %s · receive %s · others in room %s · audio callbacks %d (own %d, other room %d, invalid %d, overflow %d)%s" % [
+		"connected" if state == State.CONNECTED else State.keys()[state].to_lower(),
+		"registered" if _render_id > 0 else ("REFUSED" if stats.registrations > 0 else "not registered"),
+		str(count) if count >= 0 else "?", raw.callbacks, raw.own, raw.foreign_room,
+		raw.bad_buffer + raw.unknown, raw.overflow, " · ECHO TEST" if echo else ""])
+	if last_error != "":
+		lines.append("EOS voice error: %s" % last_error)
+	return lines
+
+
+func participant_summary(user_id: String) -> String:
+	if not participants.has(user_id):
+		return "EOS: not seen in the voice room"
+	var p: Dictionary = participants[user_id]
+	return "EOS: %s, audio %s%s, rx %d (%s)" % ["in room" if p.in_room else "not in room",
+		_audio_status_text(p.audio_status), ", speaking" if p.speaking else "", p.frames,
+		"%.1f s ago" % ((Time.get_ticks_msec() - p.last_msec) / 1000.0) if p.last_msec > 0 else "never"]
+
+
+static func _audio_status_text(status: int) -> String:
+	match status:
+		0: return "unsupported"
+		1: return "enabled"
+		2: return "disabled"
+		3: return "disabled by the host"
+		4: return "not listening"
+	return "unknown"
+
+
+## Last 4 characters of an id: enough to tell participants apart in diagnostics.
+static func _short(user_id: String) -> String:
+	return "…" + user_id.right(4)
 
 
 func _lobby_opts(opts: Object) -> Object:

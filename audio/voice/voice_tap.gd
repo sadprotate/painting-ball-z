@@ -26,6 +26,12 @@ var _cutoff := 20500.0
 var _playback: AudioStreamGeneratorPlayback
 var _rate := 0
 var _capacity := 0
+## Diagnostics: frames handed to the audio stream, frames refused because its buffer was full,
+## buffer resets because playback fell behind (latency limit), frames skipped while inaudible.
+var pushed := 0
+var refused := 0
+var resets := 0
+var skipped := 0
 
 
 static func create(parent: Node, p_kind: Kind, p_profile: VoiceProfile, p_key: String = "") -> VoiceTap:
@@ -55,6 +61,7 @@ static func create(parent: Node, p_kind: Kind, p_profile: VoiceProfile, p_key: S
 ## Converted speaker audio (stereo floats). Starts the stream at the first audible push.
 func push(stereo: PackedVector2Array, rate: int, max_latency_sec: float) -> void:
 	if target_gain < 0.0005 and gain < 0.0005:
+		skipped += 1
 		if _playback != null and player.playing:
 			player.stop()
 			_playback = null
@@ -64,8 +71,20 @@ func push(stereo: PackedVector2Array, rate: int, max_latency_sec: float) -> void
 	var filled := _capacity - _playback.get_frames_available()
 	if filled > int(max_latency_sec * _rate):
 		_playback.clear_buffer()
+		resets += 1
 	if _playback.can_push_buffer(stereo.size()):
 		_playback.push_buffer(stereo)
+		pushed += 1
+	else:
+		refused += 1
+
+
+func is_playing() -> bool:
+	return _playback != null and is_instance_valid(player) and player.playing
+
+
+func kind_name() -> String:
+	return ["global", "direct", "device"][kind]
 
 
 func update(delta: float, smoothing_sec: float) -> void:

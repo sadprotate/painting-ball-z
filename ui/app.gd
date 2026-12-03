@@ -58,6 +58,12 @@ func _ready() -> void:
 	_on_session_state(Session.state)
 	if Profile.startup_error != "":
 		ModalDialog.ask(_dialogs, "Profile", Profile.startup_error, ["OK"])
+	if VoiceSelfTest.requested():
+		# Diagnostic (communication.md "Voice self-test"): EOS voice round trip on this PC.
+		var test := VoiceSelfTest.new()
+		test.finished.connect(func(passed: bool, summary: String) -> void:
+			ModalDialog.ask(_dialogs, "Voice self-test: %s" % ("PASS" if passed else "FAIL"), summary, ["OK"]))
+		add_child(test)
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--smoke-exit="):
 			# Test aid: start normally, then leave through the regular exit path after N seconds.

@@ -40,7 +40,17 @@ var calibrating := false
 var speakers: Dictionary = {}
 ## user_id -> {intensity, route, msec}: host-validated speaking metadata of remote speakers.
 var remote: Dictionary = {}
-var stats := {meta_sent = 0, meta_received = 0, meta_rejected = 0, noise_events = 0}
+const STATS_LOG_SEC := 10.0
+var _stats_log_accum := 0.0
+var _last_stats_key := ""
+var stats := {meta_sent = 0, meta_received = 0, meta_rejected = 0, noise_events = 0, frames_unknown_sender = 0,
+	frames_with_sound = 0}
+## A received frame whose int16 peak exceeds this (about -50 dBFS) counts as "with sound": EOS keeps
+## delivering frames (silence) for room participants who are not talking, so the frame count alone
+## does not prove that speech arrived (round 3, BUG-001).
+const SOUND_PEAK := 100
+## user_id -> [received frames with sound, msec of the last one]. Diagnostics only (never audio).
+var _rx_sound: Dictionary = {}
 
 var _preroll: Array[PackedInt32Array] = []
 var _ptt_armed := false
@@ -301,7 +311,7 @@ func ptt_key_text() -> String:
 func channel_status() -> String:
 	if transport == null:
 		return "unavailable"
-	return "%s: %s" % [transport.transport_name(), VoiceTransport.State.keys()[transport.state].to_lower()]
+	return "%s: %s%s" % [transport.transport_name(), VoiceTransport.State.keys()[transport.state].to_lower(), " (echo test)" if transport.echo_enabled() else ""]
 
 
 # --- Session lifecycle --------------------------------------------------------------------------
@@ -325,6 +335,7 @@ func _end_session() -> void:
 		speaker.queue_free()
 	speakers.clear()
 	remote.clear()
+	_rx_sound.clear()
 	_suppress.erase(&"recording")
 	_device_hold = null
 	tx_route = ""
@@ -485,6 +496,11 @@ func _process(delta: float) -> void:
 			_relay_meta()
 	_update_speaking()
 	_update_playback(delta)
+	if transport != null and transport.state != VoiceTransport.State.OFF:
+		_stats_log_accum += delta
+		if _stats_log_accum >= STATS_LOG_SEC:
+			_stats_log_accum = 0.0
+			_log_stats()
 	if _calibration_left > 0.0:
 		_calibration_left -= delta
 		if _calibration_left <= 0.0:
@@ -630,8 +646,12 @@ func _emit_voice_noise(user_id: String, value: float, route_key: String) -> void
 # --- Playback -----------------------------------------------------------------------------------
 
 func _on_frames(user_id: String, frames: PackedInt32Array, rate: int) -> void:
-	if not Session.roster.has(user_id) or user_id == Session.local_user_id():
+	if not Session.roster.has(user_id):
+		stats.frames_unknown_sender += 1
 		return
+	if user_id == Session.local_user_id() and not transport.echo_enabled():
+		return
+	_count_sound(user_id, frames)
 	if player_prefs(user_id).muted:
 		transport.set_receiving(user_id, false)
 		return
@@ -645,6 +665,26 @@ func _on_frames(user_id: String, frames: PackedInt32Array, rate: int) -> void:
 		add_child(speaker)
 		speakers[user_id] = speaker
 	speaker.push(frames, rate, config.playback_max_latency_ms / 1000.0)
+
+
+func _count_sound(user_id: String, frames: PackedInt32Array) -> void:
+	var loud := false
+	for v in frames:
+		if absi(v) > SOUND_PEAK:
+			loud = true
+			break
+	if not loud:
+		return
+	stats.frames_with_sound += 1
+	var entry: Array = _rx_sound.get(user_id, [0, 0])
+	entry[0] += 1
+	entry[1] = Time.get_ticks_msec()
+	_rx_sound[user_id] = entry
+
+
+## Received frames with sound from user_id since the session started.
+func frames_with_sound(user_id: String) -> int:
+	return int(_rx_sound.get(user_id, [0, 0])[0])
 
 
 func _update_playback(delta: float) -> void:
@@ -849,18 +889,108 @@ func diagnostics_text() -> String:
 		if is_instance_valid(_device_hold):
 			activity += ", via %s" % str(_device_hold.get("display_name"))
 	var device := "default device" if mic.current_input_device() == MicCapture.DEFAULT_DEVICE else "selected device"
-	var mic_text := "%s (%s, level %.0f dB)" % [MicCapture.Status.keys()[mic.status].to_lower(), device, mic.meter_db] \
-			if mic.status != MicCapture.Status.OFF else "off"
-	var text := "Voice: %s · mic %s · %s · %s%s\nVoice playback: %d speakers, %d routes · speaking: %s · meta tx/rx %d/%d · frames tx/rx %d/%d" % [
-		channel_status(), mic_text, MODE_LABELS[effective_mode()], transmission_status(), activity,
-		speakers.size(), _route_count(), ", ".join(speaking) if not speaking.is_empty() else "-",
-		stats.meta_sent, stats.meta_received,
-		transport.stats.frames_sent if transport else 0, transport.stats.frames_received if transport else 0]
+	if mic.failed_device != "":
+		device += " (fallback: the selected device could not be opened)"
+	var mic_text := "%s (%s, input %d Hz, level %.0f dB, %d chunks)" % [MicCapture.Status.keys()[mic.status].to_lower(), device,
+			MicCapture.input_rate(), mic.meter_db, mic.chunks] if mic.status != MicCapture.Status.OFF else "off"
+	var lines := PackedStringArray()
+	lines.append("Voice: %s · mic %s · %s · %s%s" % [channel_status(), mic_text, MODE_LABELS[effective_mode()], transmission_status(), activity])
+	if transport != null:
+		var t: Dictionary = transport.stats
+		lines.append("Voice network (%s): sent %d frames (refused %d, channel down %d) · received %d frames (%d with sound)%s · metadata tx/rx %d/%d" % [
+			transport.transport_name(), t.frames_sent, t.send_errors, t.frames_not_connected, t.frames_received, stats.frames_with_sound,
+			" · echo %d" % t.echo_frames if transport.echo_enabled() else "", stats.meta_sent, stats.meta_received])
+		lines.append_array(transport.diagnostics_lines())
+		for entry: Dictionary in _roster_by_order():
+			var user_id: String = entry.user_id
+			if user_id == Session.local_user_id() and not transport.echo_enabled():
+				continue
+			var who := "you (echo)" if user_id == Session.local_user_id() else str(entry.name)
+			lines.append("  %s …%s: %s · %s · %s" % [who, user_id.right(4), transport.participant_summary(user_id), _sound_summary(user_id), _playback_summary(user_id)])
+	lines.append("Voice output: %s · speakers %d, audible routes %d · speaking: %s%s" % [_output_text(), speakers.size(), _route_count(),
+		", ".join(speaking) if not speaking.is_empty() else "-", " · unknown senders %d" % stats.frames_unknown_sender if stats.frames_unknown_sender > 0 else ""])
 	if transport != null and transport.state == VoiceTransport.State.FAILED:
-		text += "\nVoice error: %s" % transport.status_message
+		lines.append("Voice error: %s" % transport.status_message)
 	elif mic.status == MicCapture.Status.NO_SIGNAL or mic.status == MicCapture.Status.SILENT:
-		text += "\nVoice problem: %s" % mic.status_message
-	return text
+		lines.append("Voice problem: %s" % mic.status_message)
+	return "
+".join(lines)
+
+
+## Logs one line of voice counters every STATS_LOG_SEC while they change (playtest diagnosis:
+## shows whether audio left this PC, reached it and was played). Counts and states only.
+func _log_stats() -> void:
+	var t: Dictionary = transport.stats
+	var parts := PackedStringArray()
+	var key := [t.frames_sent, t.send_errors, t.frames_not_connected, t.frames_received, t.echo_frames,
+		mic.status, transport.state, effective_mode(), transport.participant_count(), speakers.size()]
+	for entry: Dictionary in _roster_by_order():
+		var user_id: String = entry.user_id
+		if user_id == Session.local_user_id() and not transport.echo_enabled():
+			continue
+		var speaker: VoiceSpeaker = speakers.get(user_id)
+		var pushed := 0
+		var gain := 0.0
+		if speaker != null:
+			for tap in speaker.taps:
+				pushed += tap.pushed
+				gain = maxf(gain, tap.gain)
+		key.append(pushed)
+		var summary: String = transport.participant_summary(user_id)
+		key.append(frames_with_sound(user_id))
+		parts.append("%s [%s; %s; played %d, gain %.2f]" % [entry.name, summary if summary != "" else "-", _sound_summary(user_id), pushed, gain])
+	var line := "Voice stats: channel %s, mic %s %d chunks, mode %s, sent %d (refused %d, channel down %d), received %d (%d with sound)%s; %s; output %s" % [
+		VoiceTransport.State.keys()[transport.state].to_lower(), MicCapture.Status.keys()[mic.status].to_lower(), mic.chunks,
+		MODE_LABELS[effective_mode()], t.frames_sent, t.send_errors, t.frames_not_connected, t.frames_received, stats.frames_with_sound,
+		", echo %d" % t.echo_frames if transport.echo_enabled() else "", "; ".join(parts) if not parts.is_empty() else "no other players",
+		_output_text()]
+	if str(key) != _last_stats_key:
+		_last_stats_key = str(key)
+		AppLog.info("voice", line)
+		for extra in transport.diagnostics_lines():
+			AppLog.info("voice", extra)
+
+
+func _roster_by_order() -> Array:
+	var entries := Session.roster.values()
+	entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.order) < int(b.order))
+	return entries
+
+
+## Local playback state of one remote speaker (counts only).
+func _playback_summary(user_id: String) -> String:
+	var prefs := player_prefs(user_id)
+	var flags := ""
+	if prefs.muted:
+		flags += ", muted by you"
+	if is_admin_muted(user_id):
+		flags += ", muted by the host"
+	var speaker: VoiceSpeaker = speakers.get(user_id)
+	if speaker == null:
+		return "playback: none (no audio yet)%s" % flags
+	var parts := PackedStringArray()
+	for tap in speaker.taps:
+		parts.append("%s %s gain %.2f, %d pushed%s%s" % [tap.kind_name(), "playing" if tap.is_playing() else "stopped", tap.gain, tap.pushed,
+			", %d refused" % tap.refused if tap.refused > 0 else "", ", %d resets" % tap.resets if tap.resets > 0 else ""])
+	return "playback: %s · volume %d%%%s" % ["; ".join(parts) if not parts.is_empty() else "no route", roundi(float(prefs.volume) * 100.0), flags]
+
+
+func _sound_summary(user_id: String) -> String:
+	var entry: Array = _rx_sound.get(user_id, [0, 0])
+	if entry[0] == 0:
+		return "with sound 0"
+	return "with sound %d (%.1f s ago)" % [entry[0], (Time.get_ticks_msec() - int(entry[1])) / 1000.0]
+
+
+## Output of the Voice bus (every voice route ends there): its volume and the measured peak.
+func _output_text() -> String:
+	var bus := AudioServer.get_bus_index(&"Voice")
+	if bus < 0:
+		return "no Voice bus"
+	var volume := roundi(db_to_linear(AudioServer.get_bus_volume_db(bus)) * 100.0)
+	var peak := maxf(AudioServer.get_bus_peak_volume_left_db(bus, 0), AudioServer.get_bus_peak_volume_right_db(bus, 0))
+	return "Voice bus %d%%%s, peak %s" % [volume, " MUTED" if AudioServer.is_bus_mute(bus) else "",
+		"%.0f dB" % peak if peak > -100.0 else "silent"]
 
 
 func _route_count() -> int:

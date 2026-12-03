@@ -14,8 +14,11 @@ enum State { OFF, CONNECTING, CONNECTED, FAILED }
 
 var state: State = State.OFF
 var status_message := "Voice channel closed."
-## Counters for diagnostics.
-var stats := {frames_sent = 0, frames_received = 0, send_errors = 0}
+## Counters for diagnostics (per process): frames accepted by the provider, frames received from
+## other participants, frames refused by the provider, own frames returned by an echo test,
+## frames dropped because the channel was not connected, notification registrations.
+var stats := {frames_sent = 0, frames_received = 0, send_errors = 0, echo_frames = 0,
+	frames_not_connected = 0, registrations = 0}
 
 
 func transport_name() -> String:
@@ -38,6 +41,26 @@ func is_connected_to_channel() -> bool:
 
 func send_frames(_frames: PackedInt32Array, _sample_rate: int) -> void:
 	pass
+
+
+## True when the provider returns the local player's own audio (diagnostic echo test).
+func echo_enabled() -> bool:
+	return false
+
+
+## Other participants the provider reports in the voice channel, or -1 when it cannot tell.
+func participant_count() -> int:
+	return -1
+
+
+## Provider-specific diagnostic lines for the F3 overlay (counts and states only, never audio).
+func diagnostics_lines() -> PackedStringArray:
+	return PackedStringArray()
+
+
+## What the provider reports about one participant ("" when it has nothing to say).
+func participant_summary(_user_id: String) -> String:
+	return ""
 
 
 ## Stops or resumes receiving one participant (local mute saves the download where supported).

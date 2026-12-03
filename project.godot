@@ -50,6 +50,10 @@ text_chat_enabled=true
 voice_enabled=true
 voice_config="res://audio/voice/default_voice_config.tres"
 
+[debug]
+
+file_logging/max_log_files=20
+
 [display]
 
 window/stretch/mode="canvas_items"

@@ -1,15 +1,40 @@
 # Batch 03 — Human playtest checklist
 
-Build (round 2): `v0.0.3-batch03-playtest2` → `MFT-v0.0.3-Batch03-Windows-r2.zip` (replaces round 1 `v0.0.3-batch03-playtest`; same version 0.0.3 and network protocol 3, but **use r2 on both PCs**). It cannot join Batch 01/02 builds.
+Build (round 3): `v0.0.3-batch03-playtest3` → `MFT-v0.0.3-Batch03-Windows-r3.zip` (replaces round 2 `v0.0.3-batch03-playtest2` and round 1; same version 0.0.3 and network protocol 3, but **use r3 on both PCs**). It cannot join Batch 01/02 builds.
 
 **Desktop (D)** and **Laptop (L)**. Part A needs one PC (run it on both if time allows; the laptop for performance). Part B needs both. Part C (three or more players) is **deferred to Batch 06** (owner decision, 2026-12-03). Record each item as PASS / FAIL / NOT RUN in the table at the end; for FAIL, add what you saw.
 
-## Round 2 — rechecks first (one PC, about 10 minutes)
-The owner's solo playtest (round 1) passed most of Part A (see "Results"). Round 2 fixes the four solo findings; recheck these first, then go on with Part B.
+## Round 3 — network voice retest first (desktop + laptop, about 20 minutes)
+In the round 2 two-PC test nobody heard the other player (BUG-001). **The root cause is not identified yet**: every part that one PC can test works on the desktop (STATUS.md "Round 3"). Round 3 adds a one-PC network voice self-test and detailed F3 voice counters so this test shows exactly where the voice stops. **Run V1–V3 before anything else; the rest of Part B stays suspended until two-PC voice works.** Use headphones.
+
+Starting MFT with an option: open the extracted folder in Explorer, click the address bar, type `cmd` and press Enter; in the black window type the command shown (for example `MFT.exe -- --voice-selftest`) and press Enter. Close MFT before the next step.
 
 | # | Steps | Expected |
 | --- | --- | --- |
-| R1 | **In-game chat (C01):** in a match press **Enter**, type a message, press Enter. Wait ~15 s. Press Enter again, then **Escape**. | *Bottom-left, above the key hints: a dark chat box with an input line appears; your typed text is visible; after Enter your message appears in the box; ~10 s later the history fades out; Enter shows the history again; Escape closes chat without the escape menu. W/A/S/D/Space/T/E/V do nothing in the game while typing.* |
+| V1 | **Self-test, on each PC (D and L):** `MFT.exe -- --voice-selftest`. Wait about 20 s. Do not touch anything. | *MFT signs in, creates a private test lobby, you hear a short beep, and a dialog says **Voice self-test: PASS** with a list of checks (signed in, voice room connected, tone sent, stream delivered, tone returned with sound, played, Voice bus produced sound). It then returns to the main menu. The microphone is not used.* If FAIL: screenshot the dialog and send the log; continue with V3 anyway. |
+| V2 | *(optional)* **Echo with your real microphone, on each PC:** `MFT.exe -- --voice-echo` → Host Game → Private → Create → accept the microphone notice (voice activation) → talk. Press F3. | *You hear yourself about a quarter of a second late (the EOS voice server sends your own voice back). F3 shows `ECHO TEST`, "sent" rising while you talk and "with sound" rising on the "you (echo)" line.* |
+| V3 | **Two-PC lobby voice:** start MFT normally (no option) on both. D: Host Game → Private → Create. L: join with the code. Both accept the notice (voice activation). Wait 10 s, then press **F3** on both. D counts aloud from 1 to 20 while L stays silent; then L counts while D stays silent. **Screenshot F3 on both PCs while the other one is counting.** | *Both hear each other. F3 on both: `Voice: connected`; `EOS voice room: connected · receive registered · others in room 1`; the other player's line `EOS: in room, audio enabled, rx …` with rx rising (about 100 per second, also in silence: normal) and **"with sound" rising while that player talks**, `playback: global playing`; `Voice output: … peak` moves; on the talker's PC "sent" rises while talking.* |
+| V4 | If V3 passes: push-to-talk (B6), then Part B from B2. If V3 fails: stop, collect the F3 screenshots and the newest log of **both** PCs (below). | |
+| V5 | **Named microphone (BUG-002), laptop:** Settings → Voice → *Microphone*: choose the laptop's microphone **by name** (not "Default"); talk and watch *Microphone input*; then choose each other listed device once and finally the one you use. | *A working named microphone moves the meter like "Default" does. A device that cannot be opened switches back to the system default within about 2 s with a message naming it ("could not be opened, so the system default microphone is used instead"); a device that only delivers silence stays selected with a message suggesting "Default". Nothing crashes or hangs.* Note the exact message and device type (USB, headset, built-in). |
+
+**Reading a V3 failure** (look at the listener's PC unless stated):
+| F3 shows | Meaning |
+| --- | --- |
+| `Voice error:` or `EOS voice error:`, room not "connected", or "receive REFUSED" | the voice room failed on that PC (note the message) |
+| V1 failed on one PC at "stream delivered" or "tone returned" | that PC or its network cannot exchange audio with the EOS voice servers (firewall, VPN, security software or a network that blocks voice traffic) |
+| talker's "sent" stays 0 while talking | nothing leaves the talker's PC: read the talker's `Voice:` line (mode, outgoing state, microphone) |
+| "others in room 0" on either PC | the two players are not in the same voice room |
+| others in room 1, the talker's "rx 0" | EOS delivers nothing from that player |
+| rx rising, "with sound 0" while the other player talks | EOS delivers only silence from that player |
+| "with sound" rising but playback "stopped", gain 0.00, "muted by you/by the host", or Voice bus 0 % | playback on the listener's PC (volume, mute) |
+| "with sound" rising, playback playing, Voice output peak moving, still silent | Windows output device or headphones (Settings > Audio output device) |
+
+## Round 2 — rechecks (one PC, about 10 minutes)
+The owner's solo playtest (round 1) passed most of Part A (see "Results"). Round 2 fixed the four solo findings; recheck these when convenient (they do not need voice). Round 3 also removed the key hints at the bottom of the match screen (UI-001): check that no W/A/S/D or sprint hint appears, while interaction prompts, signs, chat, stamina and the crosshair still do.
+
+| # | Steps | Expected |
+| --- | --- | --- |
+| R1 | **In-game chat (C01):** in a match press **Enter**, type a message, press Enter. Wait ~15 s. Press Enter again, then **Escape**. | *Bottom-left: a dark chat box with an input line appears; your typed text is visible; after Enter your message appears in the box; ~10 s later the history fades out; Enter shows the history again; Escape closes chat without the escape menu. W/A/S/D/Space/T/E/V do nothing in the game while typing.* |
 | R2 | **Push-to-talk indicators (C02):** Lobby → Settings → Voice → *Transmission*: **Push-to-talk**. Speak without holding T: look at *Microphone input* and *Outgoing voice*. Close Settings; in the lobby look at the *Voice:* line under the roster; hold **T** and speak, release. Start a match; hold T (top right). Click into the lobby chat box (or open in-match chat) and press T. | *Settings: the input meter moves (the microphone is heard locally) but "Outgoing voice" says **Not transmitting (push-to-talk paused: settings open)**. Lobby line: "Push-to-talk · Not transmitting (hold T to talk)", "Transmitting to the session" and your `>>` marker only while T is held. Match: "Transmitting" top right only while T is held. With a text field focused the line says "push-to-talk paused: typing in a text field" and nothing is sent. The microphone test and the recording station still work without T (local only, never sent).* |
 | R3 | **Settings window (C03):** Settings → switch Audio ↔ Voice several times; scroll the Voice tab to the bottom; click *Push-to-talk key* (then Escape). | *The window keeps exactly the same size and position on both tabs; everything is readable; the Voice tab scrolls; Close is always visible.* |
 | R4 | **Save feedback (C04):** change any slider or option. Start the *Microphone test*, then Stop; run *Calibrate (3 s)*. | *The footer explains that changes apply immediately and are saved automatically; after each change it shows "Saved. The change is already active." for ~3 s. During the test/calibration a banner says it is local only and nothing is sent; it disappears when they end.* |
@@ -23,8 +48,8 @@ Use **headphones** for every voice test (MFT has no echo cancellation; speakers 
 4. Both PCs need internet access; the same network is not required.
 
 ## Diagnostics to collect when something fails
-- Press **F3** on **both** PCs and screenshot the overlay. New lines: `Voice:` (voice channel, microphone status, device, input level, mode, intensity and hearing range while talking), `Voice playback:` (speakers, routes, who is speaking), `Voice error:` / `Voice problem:` (only when something is wrong), `Acoustics:` (your acoustic zone, active sound sources), `Admin:` (host or player, muted players, running vote). The lobby code is always masked there.
-- Log files: Win+R → `%APPDATA%\Godot\app_userdata\MFT\logs` → newest `godot*.log` (copy right after a failure; Godot keeps five). Useful lines: `[voice]` (channel state, microphone start/stop/device/problems, mute changes), `[eos]` (lobby, RTC voice room, kicks), `[session]` (joins, leaves, removals, restart, return to lobby, end), `[online]`. Logs never contain audio, chat text or credentials; they contain IDs and the lobby code, so share them privately.
+- Press **F3** on **both** PCs and screenshot the overlay. Voice lines (round 3): `Voice:` (voice channel, microphone status, device, input level, mode, outgoing state), `Voice network` (frames sent, received, with sound), `EOS voice room` (connected, other participants), one line per other player (in the room, frames received and with sound, playback), `Voice output` (volume and measured output), `Voice error:` / `EOS voice error:` / `Voice problem:` (only when something is wrong), `Acoustics:` (your acoustic zone, active sound sources), `Admin:` (host or player, muted players, running vote). The lobby code is always masked there.
+- Log files: Win+R → `%APPDATA%\Godot\app_userdata\MFT\logs` → newest `godot*.log` (copy right after a failure; Godot keeps the 20 newest, so do not run other test builds first). Useful lines: `[voice]` (channel state, microphone start/stop/device/problems, mute changes, room notifications, a `Voice stats:` counter line every 10 s), `[voice-test]` (self-test), `[eos]` (lobby, RTC voice room, kicks), `[session]` (joins, leaves, removals, restart, return to lobby, end), `[online]`. Logs never contain audio, chat text or credentials; they contain IDs and the lobby code, so share them privately.
 - Note the time, who was host, where on the map (nearest sign) and the exact message shown.
 
 ## Part A — one PC (solo)
@@ -117,11 +142,24 @@ Round 1 solo playtest (owner, one PC, 2026-12-03, build `v0.0.3-batch03-playtest
 | A14 | not reported | |
 | B14 / B15 (solo) | PASS | Restart and return to lobby with one player; two-PC versions still to test |
 
-Round 2 (build `v0.0.3-batch03-playtest2`):
+Round 2 (owner, desktop + laptop, 2026-12-03, build `v0.0.3-batch03-playtest2`):
+
+| # | Result | Notes |
+| --- | --- | --- |
+| B1 | PASS (connection) | Both PCs joined the session |
+| B2 / B6 voice | **FAIL (BUG-001)** | Nobody heard the other player (voice activation tried); both microphones work locally (recording station); laptop microphone only with the Default device (BUG-002); remaining Part B suspended |
+| R1–R4 | not reported | |
+
+Round 3 (build `v0.0.3-batch03-playtest3`):
 
 | # | D | L | Notes |
 | --- | --- | --- | --- |
+| V1 self-test | | | |
+| V2 echo (optional) | | | |
+| V3 two-PC voice | | | F3 screenshots of both PCs |
+| UI-001 no key hints | | | |
+| BUG-002 named microphone | | | Settings > Voice: select the laptop microphone by name |
 | R1–R4 | | | |
 | A1, A5, A14 | | | |
-| B1–B19 | | | |
+| B1–B19 | | | after V3 passes |
 | C1–C11 | deferred | deferred | Batch 06 |

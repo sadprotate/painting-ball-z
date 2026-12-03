@@ -3,6 +3,8 @@ extends PanelContainer
 ## Toggleable network diagnostics (action toggle_diagnostics, default F3). Shows only values
 ## that are actually measured; everything else is reported as unavailable.
 
+const MAX_WIDTH := 1100.0
+
 var _label: Label
 var _timer := 0.0
 
@@ -14,6 +16,7 @@ func _ready() -> void:
 	_label = Label.new()
 	_label.theme_type_variation = &"DimLabel"
 	_label.add_theme_color_override("font_color", Color(0.9, 0.9, 0.9))
+	_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART  # long voice lines wrap inside the window
 	add_child(_label)
 	visible = false
 
@@ -31,6 +34,7 @@ func _process(delta: float) -> void:
 	if _timer > 0.0:
 		return
 	_timer = 0.25
+	_label.custom_minimum_size.x = clampf(get_viewport_rect().size.x - 48.0, 200.0, MAX_WIDTH)
 	var provider := Online.provider
 	var host := Session.host_entry()
 	var lines := PackedStringArray([

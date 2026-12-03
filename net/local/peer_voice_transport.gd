@@ -10,6 +10,7 @@ extends VoiceTransport
 
 var _muted: Dictionary = {}  # host: user_id -> true
 var _receiving_off: Dictionary = {}
+var _rx: Dictionary = {}  # user_id -> frames received (diagnostics)
 
 
 func transport_name() -> String:
@@ -25,6 +26,7 @@ func start() -> void:
 func stop() -> void:
 	_muted.clear()
 	_receiving_off.clear()
+	_rx.clear()
 	super.stop()
 
 
@@ -101,4 +103,9 @@ func _deliver(user_id: String, data: PackedByteArray, sample_rate: int) -> void:
 	if Session.is_host and _muted.has(user_id):
 		return
 	stats.frames_received += 1
+	_rx[user_id] = int(_rx.get(user_id, 0)) + 1
 	frames_received.emit(user_id, unpack_frames(data), sample_rate)
+
+
+func participant_summary(user_id: String) -> String:
+	return "dev transport: rx %d" % int(_rx.get(user_id, 0))

@@ -7,6 +7,14 @@
 extends Node
 
 var _failures := PackedStringArray()
+## Highest Voice bus output peak seen (dB), sampled every frame: proves received voice is mixed
+## by the audio driver (run windowed for the real Windows driver; headless uses a dummy driver).
+var _voice_peak_db := -200.0
+
+
+func _process(_delta: float) -> void:
+	var bus := AudioServer.get_bus_index(&"Voice")
+	_voice_peak_db = maxf(_voice_peak_db, AudioServer.get_bus_peak_volume_left_db(bus, 0))
 
 
 func _ready() -> void:
@@ -29,6 +37,22 @@ func _ready() -> void:
 	var stats: Dictionary = Voice.transport.stats
 	_check(int(stats.frames_sent) >= 100 and int(stats.send_errors) == 0, "frames accepted by the transport (%s)" % str(stats))
 	_check(not Voice.transmitting, "transmission stopped after the hangover")
+	if Voice.transport.echo_enabled():
+		# --voice-echo (EOS): the voice server returned our own audio and Voice played it.
+		var me := Session.local_user_id()
+		print("INFO echo: transport %s, voice %s, speakers %s" % [str(stats), str(Voice.stats), str(Voice.speakers.keys().size())])
+		for line in Voice.transport.diagnostics_lines():
+			print("INFO " + line)
+		_check(int(stats.echo_frames) >= 50, "EOS echo: own audio received back through the voice server (%d frames)" % int(stats.echo_frames))
+		var speaker: VoiceSpeaker = Voice.speakers.get(me)
+		_check(speaker != null and speaker.taps.size() > 0, "EOS echo: played through a voice speaker")
+		if speaker != null and speaker.taps.size() > 0:
+			var tap: VoiceTap = speaker.taps[0]
+			print("INFO echo playback: %s pushed %d refused %d resets %d skipped %d gain %.2f" % [tap.kind_name(), tap.pushed, tap.refused, tap.resets, tap.skipped, tap.gain])
+		print("INFO audio driver %s, mix rate %d, Voice bus peak %.1f dB" % [AudioServer.get_driver_name() if AudioServer.has_method("get_driver_name") else "?", int(AudioServer.get_mix_rate()), _voice_peak_db])
+		print(Voice.diagnostics_text())
+		if DisplayServer.get_name() != "headless":
+			_check(_voice_peak_db > -40.0, "EOS echo: received voice mixed on the Voice bus (peak %.1f dB)" % _voice_peak_db)
 	# Lifecycle (Task 35): changing the microphone preference mid-transmission stops at once and
 	# releases the microphone; choosing voice activation again reopens it.
 	await _feed(300)

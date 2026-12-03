@@ -514,8 +514,18 @@ func _describe_lobby_error(result: Dictionary) -> String:
 ## Lobby RTC room options: MFT supplies and renders all audio itself (communication.md
 ## "Voice architecture"); EOS never opens audio devices.
 static func rtc_options() -> Dictionary:
-	return {flags = 0, use_manual_audio_input = true, use_manual_audio_output = true,
+	return {flags = EOS.RTC.JoinRoomFlags.EnableEcho if voice_echo_requested() else 0,
+		use_manual_audio_input = true, use_manual_audio_output = true,
 		local_audio_device_input_starts_muted = false}
+
+
+## Diagnostic voice echo test (`MFT.exe -- --voice-echo`, also used by `--voice-selftest`): this
+## instance joins lobby voice rooms in EOS echo mode, so the EOS voice server sends the player's own
+## voice back and MFT plays it. Affects only the instance started with the flag; never on by
+## default (communication.md "Voice self-test").
+static func voice_echo_requested() -> bool:
+	var args := OS.get_cmdline_user_args()
+	return args.has("--voice-echo") or args.has("--voice-selftest")
 
 
 func create_voice_transport() -> VoiceTransport:

@@ -1411,3 +1411,104 @@ Do not merge into main.
 Do not delete the development branch.
 Do not start Batch 04.
 The owner will resume desktop and laptop human testing using the corrected build.
+
+
+---
+
+# Owner brief, 2026-12-03 — Batch 03 Round 2: Critical VOIP Failure
+
+MFT — Batch 03 Round 2: Critical VOIP Failure
+Read CLAUDE.md and the relevant Batch 03 implementation documentation.
+Continue working on MFT-03-PG.
+The owner has begun real two-computer EOS multiplayer testing using the Round 2 standalone Windows build.
+A critical issue has been discovered. All remaining multiplayer testing is suspended until basic network voice communication works.
+BUG-001 — Network VOIP produces no audible communication
+Confirmed human playtest observations:
+
+* Desktop and laptop successfully connect to the multiplayer session.
+* Desktop microphone capture works.
+* Desktop recording station records and plays back microphone audio.
+* Laptop microphone capture works when using the Default input device.
+* Laptop recording station records and plays back microphone audio.
+* Both computers can capture and locally reproduce their own microphone audio.
+* Neither player can hear the other player through network voice communication.
+* Voice activation was tested without successful player-to-player communication.
+
+Previous solo testing also confirmed that the outgoing transmission indicator responds correctly to the push-to-talk key.
+The actual network voice pipeline remains unvalidated.
+Treat this as a critical Batch 03 blocker.
+Investigation requirements
+Trace the complete real EOS voice pipeline from microphone capture to remote audio playback.
+Investigate:
+
+* EOS voice room initialization.
+* Lobby voice room connection status.
+* EOS voice permissions and client policy.
+* Correct room membership for both independent EOS identities.
+* Participant identity mapping.
+* Outgoing microphone audio submission.
+* Voice activation and transmission gating.
+* Push-to-talk transmission gating.
+* Audio format, sample rate and channel compatibility.
+* EOS voice send and receive callbacks.
+* Incoming decoded audio handling.
+* Audio buffering and playback.
+* Godot audio stream initialization.
+* Incoming voice volume and mute states.
+* Global lobby voice routing.
+* Proximity voice routing.
+* Acoustic processing potentially silencing valid voice sources.
+* Voice lifecycle transitions between lobby and gameplay.
+
+Determine the actual cause rather than assuming the microphone or Windows networking is responsible.
+Verify requirements against the installed EOS SDK and EOSG extension implementation.
+Do not unnecessarily replace the existing multiplayer transport or voice architecture.
+Diagnostic improvements
+If necessary, extend F3 diagnostics so the owner can distinguish:
+
+* Voice room connection status.
+* Number of connected voice participants.
+* Microphone capture activity.
+* Actual outgoing audio frame count.
+* Actual incoming audio frame count.
+* Remote playback activity.
+* Voice routing state.
+* Relevant EOS voice errors.
+
+Use concise numerical counters and status indicators.
+Do not log raw microphone audio, credentials or authentication tokens.
+The diagnostics must work in the exported Windows build.
+BUG-002 — Possible microphone device selection issue
+The laptop initially experienced microphone capture difficulties.
+Selecting the Default microphone device allowed successful recording and playback.
+Investigate microphone device enumeration, selection, initialization and fallback behavior.
+Verify that selecting a valid explicitly named microphone works correctly.
+If a device cannot be opened, display a meaningful error and provide an appropriate fallback.
+Do not claim a confirmed root cause without evidence.
+UI-001 — Remove automatic gameplay control hints
+The owner has requested removal of the automatic gameplay control instructions displayed at the bottom of the screen.
+Remove the temporary WASD, sprint and similar tutorial hints, including their automatic fade-out behavior.
+Preserve contextual interaction prompts, readable instructional signs, chat, stamina, crosshair and diagnostics.
+MFT is a template. Future games will implement their own tutorials.
+The complete controls and keybinds interface remains scheduled for Batch 05.
+Record this as a permanent template design requirement.
+Testing
+Prioritize real EOS voice functionality.
+Use multiple independently authenticated EOS identities if feasible.
+Do not treat fake microphone tests, local ENet voice tests, successful room creation or outgoing audio submission alone as proof that remote EOS voice playback works.
+Perform focused tests of the corrected network voice pipeline.
+Preserve all previously validated functionality.
+If independent EOS identities are unavailable, provide sufficient diagnostics for the owner to identify exactly where the pipeline fails during the next two-computer test.
+Perform a proportionate regression pass.
+Documentation and distribution
+Update STATUS.md, PLAYTEST.md and the relevant communication documentation.
+Record the critical network voice failure and the actual investigation results.
+Commit and push the corrections to MFT-03-PG.
+Export the standalone Windows build, verify dependencies, package the ZIP and automatically publish a Batch 03 Round 3 GitHub prerelease.
+Mark Round 2 as superseded while preserving its release tag.
+Provide the updated download link, tested commit, confirmed root cause if identified, actual test results and any remaining limitations.
+Stop for focused human VOIP retesting.
+Do not create a pull request.
+Do not merge into main.
+Do not start Batch 04.
+Basic real two-computer voice communication must be validated before the remaining Batch 03 multiplayer tests resume.

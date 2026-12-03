@@ -141,6 +141,45 @@ func _run() -> void:
 	await _frames(int(FPS * 7.0))
 	_check(player.global_position.x > 28.0, "crouched player passes the tunnel", "x=%.2f" % player.global_position.x)
 
+	# Third-person camera never behind solid geometry: shoulders against walls (both sides), interior
+	# and exterior corners, back to a closed door, crouched under a low roof; yaw sweep ±90° around
+	# the base direction in 15° steps at pitches -60..60°.
+	player.set_third_person(true)
+	var cases := [
+		["right shoulder to wall", Vector3(-23.0, 0.05, -7.55), PI * 0.5, false],
+		["left shoulder to wall", Vector3(-23.0, 0.05, -7.55), -PI * 0.5, false],
+		["interior corner", Vector3(-16.5, 0.05, -7.5), PI * 0.75, false],
+		["exterior corner", Vector3(-15.5, 0.05, -8.5), -PI * 0.25, false],
+		["back to closed door", Vector3(-29.55, 0.05, 4.0), -PI * 0.5, false],
+		["right shoulder to closed door", Vector3(-29.55, 0.05, 4.0), PI, false],
+		["crouched under low roof", Vector3(24.0, 0.05, 5.9), -PI * 0.5, true],
+	]
+	for c: Array in cases:
+		await _place(c[1], c[2])
+		player.input.crouch = c[3]
+		await _frames(30)
+		var bad := []
+		for yaw_step in range(-6, 7):
+			for pitch_deg in [-60, -30, 0, 30, 60]:
+				player.rotation.y = float(c[2]) + deg_to_rad(yaw_step * 15.0)
+				player.pitch = deg_to_rad(pitch_deg)
+				await get_tree().process_frame
+				await get_tree().process_frame
+				if not _camera_clear():
+					bad.append("%d/%d" % [yaw_step * 15, pitch_deg])
+		_check(bad.is_empty(), "third-person camera: %s" % c[0], "%d of 65 views blocked %s" % [bad.size(), str(bad.slice(0, 6))])
+	player.input.crouch = false
+	await _place(Vector3(0.0, 0.05, -6.0), 0.0)  # open arena floor
+	await _frames(30)
+	var arm := player.camera_rig.camera.global_position - player.camera_rig.global_position
+	var expected := Vector2(0.4, 2.8).length()  # CameraConfig defaults: shoulder 0.4 m, distance 2.8 m
+	_check(absf(Vector2(arm.x, arm.z).length() - expected) < 0.1, "third-person camera keeps full distance in the open",
+			"%.2f m (expected %.2f)" % [Vector2(arm.x, arm.z).length(), expected])
+	player.set_third_person(false)
+	await _frames(30)
+	_check(player.camera_rig.camera.global_position.distance_to(player.camera_rig.global_position) < 0.05,
+			"back to first person", "")
+
 	# Out-of-bounds pier: walking off the end leaves the playable bounds.
 	await _place(Vector3(55.0, 0.05, 0.0), -PI * 0.5)
 	player.input.move = Vector2(0, 1)
@@ -151,6 +190,25 @@ func _run() -> void:
 			left_at = i / FPS
 			break
 	_check(left_at > 0.0, "walking off the pier is out of bounds", "after %.2f s" % left_at)
+
+
+## True when the camera is on the open side of every wall: nothing solid between the eye pivot
+## and the camera, and nothing within the near-plane corners (0.09 m) of the camera.
+func _camera_clear() -> bool:
+	var cam := player.camera_rig.camera.global_position
+	var pivot := player.camera_rig.global_position
+	var space := get_world_3d().direct_space_state
+	var ray := PhysicsRayQueryParameters3D.create(pivot, cam, PlayerCharacter.WORLD_LAYER, [player.get_rid()])
+	if not space.intersect_ray(ray).is_empty():
+		return false
+	var sphere := SphereShape3D.new()
+	sphere.radius = 0.09
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = sphere
+	query.transform = Transform3D(Basis.IDENTITY, cam)
+	query.collision_mask = PlayerCharacter.WORLD_LAYER
+	query.exclude = [player.get_rid()]
+	return space.intersect_shape(query, 1).is_empty()
 
 
 func _place(at: Vector3, yaw: float) -> void:

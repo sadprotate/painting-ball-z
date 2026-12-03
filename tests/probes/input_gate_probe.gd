@@ -173,7 +173,46 @@ func _ready() -> void:
 	_check(App.instance._player_panel != null and App.instance._escape_menu == null, "Escape menu Players button opens it")
 	App.instance._player_panel.close()
 	await _wait(0.2)
+	await _settings_window_checks()
 	_finish()
+
+
+## Settings window (playtest round 2, correction 03): the same window rectangle on every tab and
+## while binding the push-to-talk key, inside the screen, content scrollable.
+func _settings_window_checks() -> void:
+	App.instance.open_settings()
+	await _wait(0.3)
+	var panel: SettingsPanel = App.instance._settings
+	var rects := {}
+	for page: String in ["Audio", "Voice"]:
+		panel._show_page(page)
+		await _wait(0.15)
+		rects[page] = panel._window.get_global_rect()
+	panel._begin_binding()
+	await _wait(0.15)
+	rects["binding"] = panel._window.get_global_rect()
+	panel._binding = false
+	panel._refresh_voice()
+	Voice.set_mic_test(true)
+	await _wait(0.15)
+	rects["test"] = panel._window.get_global_rect()
+	Voice.set_mic_test(false)
+	panel._show_page("Audio")
+	await _wait(0.15)
+	rects["Audio again"] = panel._window.get_global_rect()
+	var audio: Rect2 = rects.Audio
+	_check(rects.values().all(func(r: Rect2) -> bool: return r.is_equal_approx(audio)) and panel.get_viewport_rect().encloses(audio),
+			"settings window keeps its size on every tab and fits the screen (%s; screen %s)" % [
+				", ".join(rects.keys().map(func(k: String) -> String: return "%s %s" % [k, rects[k]])), panel.get_viewport_rect().size])
+	var close := panel.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.text == "Close")
+	_check(close.size() == 1 and _on_screen(close[0]), "settings Close button visible on screen")
+	panel._show_page("Voice")
+	await _wait(0.15)
+	panel._scroll.scroll_vertical = 100000
+	await _wait(0.15)
+	_check(panel._scroll.scroll_vertical > 0 and _on_screen(panel._calibration_label), "Voice tab scrolls to its last rows (%d px)" % panel._scroll.scroll_vertical)
+	panel._close()
+	await _wait(0.2)
 
 
 func _press(action: StringName) -> void:

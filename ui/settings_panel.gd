@@ -11,6 +11,10 @@ signal closed
 const SHOWN_BUSES := {Master = "Master volume", Music = "Music", UI = "Interface sounds", Effects = "Effects", Ambience = "Ambience", Voice = "Incoming voice"}
 const LABEL_WIDTH := 170
 const METER_MIN_DB := -70.0
+## One window for every tab (round 2, correction 03): this size, reduced to fit the screen; pages
+## scroll vertically and never widen it (option buttons do not size to their longest item).
+const WINDOW_SIZE := Vector2(720, 620)
+const SCREEN_MARGIN := 24.0
 
 var _pages: Dictionary = {}  # name -> Control
 var _first: Control
@@ -24,6 +28,8 @@ var _calibration_label: Label
 var _test_button: Button
 var _loopback: CheckBox
 var _mode_select: OptionButton
+var _window: Control  # the settings window (PanelContainer)
+var _scroll: ScrollContainer
 
 
 func _ready() -> void:
@@ -33,18 +39,22 @@ func _ready() -> void:
 	dim.color = Color(0, 0, 0, 0.6)
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(dim)
-	var box := UIKit.centered_panel(self, Vector2(580, 0), 12)
+	var box := UIKit.centered_panel(self, Vector2.ZERO, 12)
+	_window = box.get_parent()
+	_fit_window()
+	get_viewport().size_changed.connect(_fit_window)
 	box.add_child(UIKit.label("Settings", &"HeaderLabel"))
 	var tabs := UIKit.hbox()
 	box.add_child(tabs)
 	var group := ButtonGroup.new()
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.custom_minimum_size = Vector2(560, minf(560.0, get_viewport_rect().size.y * 0.68))
-	box.add_child(scroll)
+	_scroll = ScrollContainer.new()
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_RESERVE  # same content width with or without a scrollbar
+	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	box.add_child(_scroll)
 	var pages := UIKit.vbox(0)
 	UIKit.expand(pages)
-	scroll.add_child(pages)
+	_scroll.add_child(pages)
 	for page_name: String in ["Audio", "Voice"]:
 		var tab := UIKit.button(page_name, _show_page.bind(page_name), &"select")
 		tab.toggle_mode = true
@@ -73,6 +83,13 @@ func _ready() -> void:
 func _show_page(page_name: String) -> void:
 	for key: String in _pages:
 		(_pages[key] as Control).visible = key == page_name
+	_scroll.scroll_vertical = 0
+
+
+func _fit_window() -> void:
+	var screen := get_viewport_rect().size
+	_window.custom_minimum_size = Vector2(minf(WINDOW_SIZE.x, screen.x - 2.0 * SCREEN_MARGIN),
+			minf(WINDOW_SIZE.y, screen.y - 2.0 * SCREEN_MARGIN))
 
 
 # --- Audio ------------------------------------------------------------------------------------
@@ -100,6 +117,7 @@ func _build_voice(page: VBoxContainer) -> void:
 		Voice.set_mode(Voice.MODE_LABELS.find(label) as Voice.Mode))
 	var ptt_row := _row(page, "Push-to-talk key")
 	_ptt_button = UIKit.button("", _begin_binding, &"click")
+	_ptt_button.clip_text = true
 	UIKit.expand(_ptt_button)
 	ptt_row.add_child(_ptt_button)
 	_option_row(page, "Microphone", MicCapture.input_devices(), Voice.mic.current_input_device(), func(device: String) -> void:
@@ -225,6 +243,7 @@ func _option_row(page: VBoxContainer, text: String, items: PackedStringArray, cu
 	var row := _row(page, text)
 	var option := OptionButton.new()
 	option.clip_text = true
+	option.fit_to_longest_item = false  # long device names must not widen the window
 	option.custom_minimum_size.x = 220
 	UIKit.expand(option)
 	for item in items:

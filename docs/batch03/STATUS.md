@@ -54,7 +54,7 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 - [x] C02 — Push-to-talk investigation and indicators
 - [x] C03 — Uniform settings window dimensions
 - [x] C04 — Settings save feedback
-- [ ] Regression pass, export and round 2 prerelease
+- [x] Regression pass, export and round 2 prerelease
 
 **Human results, round 1 solo playtest (owner, one PC, build `v0.0.3-batch03-playtest`):** PASS: microphone detection and input level; gain and calibration; local microphone test; Microphone Off; voice settings after restart; recording station and playback, recorded quality, 30 s limit, loop playback; distance attenuation; closed-door muffling; propagation through open doors and around corners; environmental obstruction; metal and concrete footsteps; existing interaction sounds; Tab Player Stats & Management; solo restart; solo return to lobby. FAIL: in-game text chat invisible (C01). UNCLEAR: push-to-talk gating (C02). Details per checklist item: PLAYTEST.md "Results". **Part B (desktop + laptop) is still pending.** All human tests with three or more players (real multiplayer vote kick, PLAYTEST.md Part C) are **deferred to Batch 06** (owner decision); their automated tests stay in the regression suite.
 
@@ -110,6 +110,7 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 
 ## Issues
 - Fixed in Task 38: engine crash at exit after a positional source was registered and freed in the same frame (Tasks 14–18 code); unit `test_sound_library` failing since Tasks 14–18 (stale expectation).
+- Round 2, open (not reproduced): in the round 2 ENet regression one headless e2e **client** process ended with a segmentation fault **after** its scenario had printed PASS (bash job message; all 23 checks PASS by their result lines). It printed no crash handler output and the per-run Godot logs had already rotated, so the pair is unknown. Rerunning all eight client pairs gave exit 0 for every host and client. Cause unknown; possibly an engine/driver shutdown race in headless mode. Watch the exit codes in later regression runs (`run_pair.sh` prints them).
 
 ## Check
 Automated results (Task 40; local = development ENet transport and synthetic microphone unless "EOS"):
@@ -131,6 +132,18 @@ Automated results (Task 40; local = development ENet transport and synthetic mic
 | Batch 01/02 regressions | session pairs, host leave/crash, cancel, offline guard, bad code, player course, test map, gameplay and objects pairs | PASS |
 | EOS one identity | online, lobby, P2P, browser, voice solo probes | PASS |
 | Two EOS identities voice, real microphones, audio perception, EOS kick and hard mute on a second identity, 3+ players over EOS | — | HUMAN TEST REQUIRED (PLAYTEST.md) |
+
+Round 2 (solo playtest corrections; local = development ENet transport):
+| Requirement | Evidence | Result |
+| --- | --- | --- |
+| C01 chat visible, typed text, sent messages, fade, history, Escape, input gate | windowed `input_gate_probe` (on-screen checks with real key events); `--shot-chat` screenshot inspected | PASS |
+| C02 outgoing voice per mode (frames actually sent), indicators, focus/menu/mode-change release | windowed `input_gate_probe` `_outgoing_voice_checks` (synthetic chunks through the real gate and transport) | PASS |
+| C02 two-PC EOS push-to-talk as heard by another player | — | HUMAN TEST REQUIRED (Part B6) |
+| C03 same window rectangle on every tab, binding and test states, fits the screen, scrolls | windowed `input_gate_probe`; screenshots inspected | PASS |
+| C04 save feedback, file written, test/calibration banner | windowed `input_gate_probe`; screenshots inspected | PASS |
+| Windowed input gate (all) | `input_gate_probe` | 59/59 PASS |
+| Regression | `run_regression.sh` enet | 23/23 PASS (one client exit segfault after PASS, not reproduced in 8 pair reruns: Issues) |
+| EOS one-identity probes | not rerun (no EOS, transport or session code changed); exported exe EOS sign-in checked at release | — |
 
 ## Completion report (Task 43)
 - **Tasks:** 01–43 done; none blocked. Everything that needs two EOS identities, real microphones, audio perception or three players is HUMAN TEST REQUIRED (PLAYTEST.md), not claimed.

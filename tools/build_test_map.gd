@@ -87,9 +87,10 @@ func _interaction_area() -> Node3D:
 	return a
 
 
-## West building (roof, lamp-lit): ceiling lamp + switch at the entrance, spotlight + switch on
-## the north wall aimed at a pillar (shadow test), and a dark room behind a second door
-## (interior ambient forced to black; flashlight test).
+## West building (roof): hall with two ceiling lamps (north and south half, a switch each beside
+## the entrance) and a spotlight + switch on the north wall aimed at a pillar (shadow test); a dark
+## room behind a second door (no lamp; flashlight test). Both rooms are InteriorZones with black
+## ambient: with the lamps off, the doors closed and no flashlight they are completely dark.
 func _lighting_area() -> Node3D:
 	var a := Node3D.new()
 	var x0 := -36.0
@@ -100,18 +101,23 @@ func _lighting_area() -> Node3D:
 	_wall_z(a, "EntranceWall", -8.0, 8.0, x1, 3.0, "wall", 0.0, 1.2)
 	_wall_z(a, "DarkRoomWall", -8.0, 8.0, -30.0, 3.0, "wall", 4.0, 1.0)
 	_box(a, "Roof", Vector3(x1 - x0 + 0.3, 0.3, 16.3), Vector3((x0 + x1) * 0.5, 3.15, 0), "dark", CONCRETE)
-	var ceiling := _fixture(a, "CeilingLamp", Vector3(-23.0, 2.85, 0.0), true, 11.0, 1.6)
-	_switch(a, "CeilingLampSwitch", Vector3(-16.18, 1.3, 1.4), -PI * 0.5, [ceiling], true)
+	var north := _fixture(a, "CeilingLampNorth", Vector3(-23.0, 2.85, -4.0), true, 12.0, 2.0, 0.6)
+	var south := _fixture(a, "CeilingLampSouth", Vector3(-23.0, 2.85, 4.0), true, 12.0, 2.0, 0.6)
+	_switch(a, "CeilingLampNorthSwitch", Vector3(-16.18, 1.3, 1.4), -PI * 0.5, [north], true)
+	_switch(a, "CeilingLampSouthSwitch", Vector3(-16.18, 1.3, 1.9), -PI * 0.5, [south], true)
 	var spot := _spot_fixture(a, "Spotlight", Vector3(-26.0, 2.6, -7.6))
 	_switch(a, "SpotlightSwitch", Vector3(-24.0, 1.3, -7.83), 0.0, [spot], false)
 	_box(a, "ShadowPillar", Vector3(0.5, 2.0, 0.5), Vector3(-26.0, 1.0, -4.0), "trim", CONCRETE)
-	_interior_ambient(a, "HallAmbient", Vector3(-23.0, 1.5, 0.0), Vector3(14.0, 3.0, 16.0), Color(0.09, 0.09, 0.09))
-	_interior_ambient(a, "DarkRoomAmbient", Vector3(-33.0, 1.5, 0.0), Vector3(6.0, 3.0, 16.0), Color(0, 0, 0))
+	# Interior zones: inner wall faces, floor, roof underside, and the room-side face of each door
+	# (zone edge on the door's centre plane: x = -16 entrance, x = -30 dark-room door).
+	_interior_zone(a, "HallZone", Vector3(-30.0, -0.05, -7.9), Vector3(-16.0, 3.05, 7.9))
+	_interior_zone(a, "DarkRoomZone", Vector3(-35.9, -0.05, -7.9), Vector3(-30.0, 3.05, 7.9))
 	_sign(a, "LightingSign", Vector3(-17.5, 0, -2.2), PI * 0.5, "Lighting",
-			"Inside: the ceiling lamp switch is beside the entrance, the spotlight switch on the north wall "
-			+ "(it lights the pillar: shadow test). Everyone sees the same light states.\n\n"
-			+ "The door at the back leads to a dark room: turn the lamp off and use the flashlight ({flashlight}). "
-			+ "Other players see your flashlight beam.")
+			"Two switches beside the entrance control the north and south ceiling lamps; the spotlight switch "
+			+ "is on the north wall (it lights the pillar: shadow test). Everyone sees the same light states.\n\n"
+			+ "With every lamp off, the doors closed and no flashlight, the hall is completely dark: only real "
+			+ "lights illuminate it. Use the flashlight ({flashlight}); other players see your beam. "
+			+ "The door at the back leads to a dark room without a lamp.")
 	return a
 
 
@@ -276,7 +282,8 @@ func _door(parent: Node, door_name: String, at: Vector3, rotation_y: float, widt
 
 
 ## Ceiling/wall lamp: LightFixture with an OmniLight3D (shadows on) and an emissive "Lamp" mesh.
-func _fixture(parent: Node, fixture_name: String, at: Vector3, on: bool, light_range: float, energy: float) -> Node3D:
+func _fixture(parent: Node, fixture_name: String, at: Vector3, on: bool, light_range: float, energy: float,
+		attenuation := 1.0) -> Node3D:
 	var fixture := Node3D.new()
 	fixture.set_script(load("res://game/objects/light_fixture.gd"))
 	fixture.name = fixture_name
@@ -286,6 +293,7 @@ func _fixture(parent: Node, fixture_name: String, at: Vector3, on: bool, light_r
 	light.name = "Light"
 	light.position = Vector3(0, -0.2, 0)
 	light.omni_range = light_range
+	light.omni_attenuation = attenuation
 	light.light_energy = energy
 	light.light_color = Color(1.0, 0.97, 0.9)
 	light.shadow_enabled = true
@@ -345,20 +353,14 @@ func _switch(parent: Node, switch_name: String, at: Vector3, rotation_y: float, 
 	sw.set("targets", paths)
 
 
-## Interior ambient override (ReflectionProbe, updated once): rooms under a roof get this ambient
-## instead of the sky's, so switching lamps off makes them dark.
-func _interior_ambient(parent: Node, probe_name: String, center: Vector3, size: Vector3, color: Color) -> void:
-	var probe := ReflectionProbe.new()
-	probe.name = probe_name
-	probe.position = center
-	probe.size = size
-	probe.interior = true
-	probe.update_mode = ReflectionProbe.UPDATE_ONCE
-	probe.ambient_mode = ReflectionProbe.AMBIENT_COLOR
-	probe.ambient_color = color
-	probe.ambient_color_energy = 1.0
-	probe.intensity = 0.3
-	parent.add_child(probe)
+## InteriorZone (game/lighting/interior_zone.gd) between two corners: black ambient, no sky.
+func _interior_zone(parent: Node, zone_name: String, min_corner: Vector3, max_corner: Vector3) -> void:
+	var zone := ReflectionProbe.new()
+	zone.set_script(load("res://game/lighting/interior_zone.gd"))
+	zone.name = zone_name
+	zone.call("fit", min_corner, max_corner)
+	parent.add_child(zone)
+
 
 func _make_materials() -> void:
 	_material("concrete", Color(0.55, 0.55, 0.55), 0.0, 0.95)

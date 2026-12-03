@@ -6,7 +6,7 @@ Read only the categories relevant to the current task (CLAUDE.md §3).
 | --- | --- |
 | [architecture.md](architecture.md) | Module layout, autoloads, product configuration (name/version), instance profiles, local settings |
 | [player.md](player.md) | Player character scene, movement, stamina, rig/animation replacement, first-person body, cameras, flashlight, player state sync and validation, spawns, out-of-bounds recovery |
-| [interactions.md](interactions.md) | Interaction system, networked entities, prop ownership and beach ball, doors, light switches/fixtures, surfaces, shadows, readable signs |
+| [interactions.md](interactions.md) | Interaction system, networked entities, prop ownership and beach ball, doors, light switches/fixtures, interior darkness zones, surfaces, shadows, readable signs |
 | [controls.md](controls.md) | Input actions, input gating for menus/text, look sensitivity and inversion |
 | [networking.md](networking.md) | EOS integration (EOSG), credentials, initialization, authentication/identity, provider abstraction, P2P transport |
 | [sessions.md](sessions.md) | Session states, host authority, join handshake, roster, ready/start, chat, ping, leave/failure handling, world snapshot (Batch 04 entry points) |

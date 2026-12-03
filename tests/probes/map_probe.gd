@@ -6,7 +6,7 @@
 extends Node3D
 
 const FPS := 60.0
-const EXPECTED_ENTITIES := 12  # ball + 8 doors + 3 switches
+const EXPECTED_ENTITIES := 13  # ball + 8 doors + 4 switches
 const EXPECTED_SIGNS := 6
 
 var map: MatchWorld

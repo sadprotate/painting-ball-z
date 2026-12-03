@@ -6,6 +6,7 @@
 ##   --shot-use=id[;id...]      host-side use of entities by net_id (doors, switches)
 ##   --shot-hold                pick up the beach ball      --shot-flashlight   flashlight on
 ##   --shot-tp                  third-person view           --shot-read         read the sign in view
+##   --shot-nohud               hide the HUD                --shot-stats        print image luminance
 extends Node
 
 
@@ -66,6 +67,8 @@ func _ready() -> void:
 			me.interaction_prompt = "Open door"
 			me.stamina.value = 40.0
 			App.instance.hud().show_notice("Returned to a spawn point (out of bounds).")
+		if opts.has("--shot-nohud"):
+			App.instance.hud().visible = false
 		await get_tree().create_timer(1.5).timeout
 	if diag:
 		var toggle := InputEventAction.new()
@@ -74,9 +77,35 @@ func _ready() -> void:
 		Input.parse_input_event(toggle)
 		await get_tree().create_timer(0.6).timeout
 	await RenderingServer.frame_post_draw
-	get_viewport().get_texture().get_image().save_png(shot)
+	var image := get_viewport().get_texture().get_image()
+	image.save_png(shot)
 	print("SHOT saved ", shot)
+	if opts.has("--shot-stats"):
+		_print_stats(image)
 	Audio.stop_all()  # release playing streams before exit (no leak report)
 	await get_tree().process_frame
 	await get_tree().process_frame
 	get_tree().quit()
+
+
+## Luminance of the frame (Rec. 709, sRGB values 0..1) on a 1/4-size copy: mean, 99th percentile,
+## maximum and the share of pixels brighter than 0.02 (visible), for lighting checks.
+func _print_stats(image: Image) -> void:
+	var small := image.duplicate() as Image
+	small.resize(image.get_width() / 4, image.get_height() / 4, Image.INTERPOLATE_BILINEAR)
+	var values := PackedFloat32Array()
+	var bright := 0
+	for y in small.get_height():
+		for x in small.get_width():
+			var c := small.get_pixel(x, y)
+			var lum := 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+			values.append(lum)
+			if lum > 0.02:
+				bright += 1
+	values.sort()
+	var total := 0.0
+	for v in values:
+		total += v
+	print("STATS mean=%.4f p50=%.4f p99=%.4f max=%.4f visible=%.1f%%" % [total / values.size(),
+			values[values.size() / 2], values[int(values.size() * 0.99)], values[values.size() - 1],
+			100.0 * bright / values.size()])

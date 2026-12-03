@@ -163,295 +163,295 @@ size = Vector3(0.5, 0.03, 0.5)
 [sub_resource type="BoxMesh" id="BoxMesh_p2dbv"]
 size = Vector3(0.5, 0.03, 0.5)
 
-[node name="Movement" type="Node3D" unique_id=1037017067]
+[node name="Movement" type="Node3D" unique_id=853981243]
 
-[node name="JumpBlock1" type="StaticBody3D" parent="." unique_id=1415268697]
+[node name="JumpBlock1" type="StaticBody3D" parent="." unique_id=2055179393]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 19, 0.15, -6)
 metadata/surface = &"concrete"
 
-[node name="Shape" type="CollisionShape3D" parent="JumpBlock1" unique_id=1024098746]
+[node name="Shape" type="CollisionShape3D" parent="JumpBlock1" unique_id=411404884]
 shape = SubResource("BoxShape3D_47hfy")
 
-[node name="Mesh" type="MeshInstance3D" parent="JumpBlock1" unique_id=1159373489]
+[node name="Mesh" type="MeshInstance3D" parent="JumpBlock1" unique_id=1745840582]
 material_override = ExtResource("1_vx750")
 mesh = SubResource("BoxMesh_ex7r3")
 
-[node name="JumpBlock2" type="StaticBody3D" parent="." unique_id=735925359]
+[node name="JumpBlock2" type="StaticBody3D" parent="." unique_id=811099159]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 22, 0.3, -6)
 metadata/surface = &"concrete"
 
-[node name="Shape" type="CollisionShape3D" parent="JumpBlock2" unique_id=737643376]
+[node name="Shape" type="CollisionShape3D" parent="JumpBlock2" unique_id=700541588]
 shape = SubResource("BoxShape3D_q18nf")
 
-[node name="Mesh" type="MeshInstance3D" parent="JumpBlock2" unique_id=1884151847]
+[node name="Mesh" type="MeshInstance3D" parent="JumpBlock2" unique_id=320630568]
 material_override = ExtResource("1_vx750")
 mesh = SubResource("BoxMesh_twhcs")
 
-[node name="JumpBlock3" type="StaticBody3D" parent="." unique_id=266884479]
+[node name="JumpBlock3" type="StaticBody3D" parent="." unique_id=2048662415]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 25, 0.5, -6)
 metadata/surface = &"concrete"
 
-[node name="Shape" type="CollisionShape3D" parent="JumpBlock3" unique_id=2143434114]
+[node name="Shape" type="CollisionShape3D" parent="JumpBlock3" unique_id=704187796]
 shape = SubResource("BoxShape3D_qh381")
 
-[node name="Mesh" type="MeshInstance3D" parent="JumpBlock3" unique_id=1618293392]
+[node name="Mesh" type="MeshInstance3D" parent="JumpBlock3" unique_id=53914595]
 material_override = ExtResource("1_vx750")
 mesh = SubResource("BoxMesh_thbtg")
 
-[node name="JumpBlock4" type="StaticBody3D" parent="." unique_id=559824503]
+[node name="JumpBlock4" type="StaticBody3D" parent="." unique_id=1067429572]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 28, 0.75, -6)
 metadata/surface = &"concrete"
 
-[node name="Shape" type="CollisionShape3D" parent="JumpBlock4" unique_id=1241118874]
+[node name="Shape" type="CollisionShape3D" parent="JumpBlock4" unique_id=479334737]
 shape = SubResource("BoxShape3D_atwq5")
 
-[node name="Mesh" type="MeshInstance3D" parent="JumpBlock4" unique_id=1564791111]
+[node name="Mesh" type="MeshInstance3D" parent="JumpBlock4" unique_id=1116472264]
 material_override = ExtResource("1_vx750")
 mesh = SubResource("BoxMesh_jvif4")
 
-[node name="Step1" type="StaticBody3D" parent="." unique_id=1074823853]
+[node name="Step1" type="StaticBody3D" parent="." unique_id=1894304457]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 18.2, 0.125, -10.5)
 metadata/surface = &"concrete"
 
-[node name="Shape" type="CollisionShape3D" parent="Step1" unique_id=983823334]
+[node name="Shape" type="CollisionShape3D" parent="Step1" unique_id=2103727728]
 shape = SubResource("BoxShape3D_dmhh2")
 
-[node name="Mesh" type="MeshInstance3D" parent="Step1" unique_id=1453885472]
+[node name="Mesh" type="MeshInstance3D" parent="Step1" unique_id=2038894293]
 material_override = ExtResource("2_qh0ni")
 mesh = SubResource("BoxMesh_rfd14")
 
-[node name="Step2" type="StaticBody3D" parent="." unique_id=88440004]
+[node name="Step2" type="StaticBody3D" parent="." unique_id=1550602890]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 18.6, 0.25, -10.5)
 metadata/surface = &"concrete"
 
-[node name="Shape" type="CollisionShape3D" parent="Step2" unique_id=2048036235]
+[node name="Shape" type="CollisionShape3D" parent="Step2" unique_id=200655594]
 shape = SubResource("BoxShape3D_k8glc")
 
-[node name="Mesh" type="MeshInstance3D" parent="Step2" unique_id=2133526803]
+[node name="Mesh" type="MeshInstance3D" parent="Step2" unique_id=821931078]
 material_override = ExtResource("2_qh0ni")
 mesh = SubResource("BoxMesh_cxy06")
 
-[node name="Step3" type="StaticBody3D" parent="." unique_id=459605736]
+[node name="Step3" type="StaticBody3D" parent="." unique_id=108581746]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 19, 0.375, -10.5)
 metadata/surface = &"concrete"
 
-[node name="Shape" type="CollisionShape3D" parent="Step3" unique_id=203034160]
+[node name="Shape" type="CollisionShape3D" parent="Step3" unique_id=1381819398]
 shape = SubResource("BoxShape3D_oc13s")
 
-[node name="Mesh" type="MeshInstance3D" parent="Step3" unique_id=821377937]
+[node name="Mesh" type="MeshInstance3D" parent="Step3" unique_id=479410610]
 material_override = ExtResource("2_qh0ni")
 mesh = SubResource("BoxMesh_xm5x2")
 
-[node name="Step4" type="StaticBody3D" parent="." unique_id=2104186360]
+[node name="Step4" type="StaticBody3D" parent="." unique_id=277552061]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 19.4, 0.5, -10.5)
 metadata/surface = &"concrete"
 
-[node name="Shape" type="CollisionShape3D" parent="Step4" unique_id=793208858]
+[node name="Shape" type="CollisionShape3D" parent="Step4" unique_id=891221332]
 shape = SubResource("BoxShape3D_ojx62")
 
-[node name="Mesh" type="MeshInstance3D" parent="Step4" unique_id=1715019412]
+[node name="Mesh" type="MeshInstance3D" parent="Step4" unique_id=1846646804]
 material_override = ExtResource("2_qh0ni")
 mesh = SubResource("BoxMesh_mlcj6")
 
-[node name="Step5" type="StaticBody3D" parent="." unique_id=1069580209]
+[node name="Step5" type="StaticBody3D" parent="." unique_id=611476341]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 19.8, 0.625, -10.5)
 metadata/surface = &"concrete"
 
-[node name="Shape" type="CollisionShape3D" parent="Step5" unique_id=1833474348]
+[node name="Shape" type="CollisionShape3D" parent="Step5" unique_id=270116106]
 shape = SubResource("BoxShape3D_rnat5")
 
-[node name="Mesh" type="MeshInstance3D" parent="Step5" unique_id=1437180267]
+[node name="Mesh" type="MeshInstance3D" parent="Step5" unique_id=566491244]
 material_override = ExtResource("2_qh0ni")
 mesh = SubResource("BoxMesh_i17v6")
 
-[node name="Step6" type="StaticBody3D" parent="." unique_id=803956665]
+[node name="Step6" type="StaticBody3D" parent="." unique_id=860265665]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 20.2, 0.75, -10.5)
 metadata/surface = &"concrete"
 
-[node name="Shape" type="CollisionShape3D" parent="Step6" unique_id=1977620421]
+[node name="Shape" type="CollisionShape3D" parent="Step6" unique_id=1707507961]
 shape = SubResource("BoxShape3D_0gewn")
 
-[node name="Mesh" type="MeshInstance3D" parent="Step6" unique_id=1905382127]
+[node name="Mesh" type="MeshInstance3D" parent="Step6" unique_id=597213819]
 material_override = ExtResource("2_qh0ni")
 mesh = SubResource("BoxMesh_3g8hl")
 
-[node name="Step7" type="StaticBody3D" parent="." unique_id=1880868061]
+[node name="Step7" type="StaticBody3D" parent="." unique_id=1665255534]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 20.6, 0.875, -10.5)
 metadata/surface = &"concrete"
 
-[node name="Shape" type="CollisionShape3D" parent="Step7" unique_id=2064586046]
+[node name="Shape" type="CollisionShape3D" parent="Step7" unique_id=1432942165]
 shape = SubResource("BoxShape3D_asck1")
 
-[node name="Mesh" type="MeshInstance3D" parent="Step7" unique_id=563371953]
+[node name="Mesh" type="MeshInstance3D" parent="Step7" unique_id=2051461998]
 material_override = ExtResource("2_qh0ni")
 mesh = SubResource("BoxMesh_543ww")
 
-[node name="Step8" type="StaticBody3D" parent="." unique_id=1118936996]
+[node name="Step8" type="StaticBody3D" parent="." unique_id=1555630810]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 21, 1, -10.5)
 metadata/surface = &"concrete"
 
-[node name="Shape" type="CollisionShape3D" parent="Step8" unique_id=887147182]
+[node name="Shape" type="CollisionShape3D" parent="Step8" unique_id=770349793]
 shape = SubResource("BoxShape3D_mj2j5")
 
-[node name="Mesh" type="MeshInstance3D" parent="Step8" unique_id=340490474]
+[node name="Mesh" type="MeshInstance3D" parent="Step8" unique_id=1645121537]
 material_override = ExtResource("2_qh0ni")
 mesh = SubResource("BoxMesh_c71fc")
 
-[node name="StairPlatform" type="StaticBody3D" parent="." unique_id=297331762]
+[node name="StairPlatform" type="StaticBody3D" parent="." unique_id=1555206016]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 23.2, 1, -10.5)
 metadata/surface = &"metal"
 
-[node name="Shape" type="CollisionShape3D" parent="StairPlatform" unique_id=918567012]
+[node name="Shape" type="CollisionShape3D" parent="StairPlatform" unique_id=743780916]
 shape = SubResource("BoxShape3D_6kmt7")
 
-[node name="Mesh" type="MeshInstance3D" parent="StairPlatform" unique_id=210093712]
+[node name="Mesh" type="MeshInstance3D" parent="StairPlatform" unique_id=638454697]
 material_override = ExtResource("3_gw41w")
 mesh = SubResource("BoxMesh_6dleo")
 
-[node name="WalkableSlope" type="StaticBody3D" parent="." unique_id=1725261882]
+[node name="WalkableSlope" type="StaticBody3D" parent="." unique_id=715842122]
 transform = Transform3D(-0.90630776, 0.42261827, -8.742278e-08, 0.42261827, 0.90630776, 0, 7.923194e-08, -3.6946464e-08, -1, 27.281101, 0.86405385, -10.5)
 metadata/surface = &"concrete"
 
-[node name="Shape" type="CollisionShape3D" parent="WalkableSlope" unique_id=1717237532]
+[node name="Shape" type="CollisionShape3D" parent="WalkableSlope" unique_id=1154956219]
 shape = SubResource("BoxShape3D_10imn")
 
-[node name="Mesh" type="MeshInstance3D" parent="WalkableSlope" unique_id=241011242]
+[node name="Mesh" type="MeshInstance3D" parent="WalkableSlope" unique_id=1817174384]
 material_override = ExtResource("2_qh0ni")
 mesh = SubResource("BoxMesh_vqnd3")
 
-[node name="SteepBlock" type="StaticBody3D" parent="." unique_id=1232737354]
+[node name="SteepBlock" type="StaticBody3D" parent="." unique_id=1291205020]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 27.5, 1, -15.5)
 metadata/surface = &"concrete"
 
-[node name="Shape" type="CollisionShape3D" parent="SteepBlock" unique_id=1729568501]
+[node name="Shape" type="CollisionShape3D" parent="SteepBlock" unique_id=1043056574]
 shape = SubResource("BoxShape3D_vc4kv")
 
-[node name="Mesh" type="MeshInstance3D" parent="SteepBlock" unique_id=630402272]
+[node name="Mesh" type="MeshInstance3D" parent="SteepBlock" unique_id=201340004]
 material_override = ExtResource("2_qh0ni")
 mesh = SubResource("BoxMesh_fblaw")
 
-[node name="SteepSlope" type="StaticBody3D" parent="." unique_id=353259866]
+[node name="SteepSlope" type="StaticBody3D" parent="." unique_id=973296929]
 transform = Transform3D(0.57357645, -0.81915206, 0, 0.81915206, 0.57357645, 0, 0, 0, 1, 25.42308, 0.91396356, -15.5)
 metadata/surface = &"concrete"
 
-[node name="Shape" type="CollisionShape3D" parent="SteepSlope" unique_id=1835720474]
+[node name="Shape" type="CollisionShape3D" parent="SteepSlope" unique_id=625644823]
 shape = SubResource("BoxShape3D_pokvr")
 
-[node name="Mesh" type="MeshInstance3D" parent="SteepSlope" unique_id=1436714223]
+[node name="Mesh" type="MeshInstance3D" parent="SteepSlope" unique_id=515668380]
 material_override = ExtResource("2_qh0ni")
 mesh = SubResource("BoxMesh_xunkk")
 
-[node name="TunnelWallN" type="StaticBody3D" parent="." unique_id=2138438893]
+[node name="TunnelWallN" type="StaticBody3D" parent="." unique_id=350812309]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 24, 0.8, 4.85)
 metadata/surface = &"concrete"
 
-[node name="Shape" type="CollisionShape3D" parent="TunnelWallN" unique_id=371886075]
+[node name="Shape" type="CollisionShape3D" parent="TunnelWallN" unique_id=1158508388]
 shape = SubResource("BoxShape3D_qg316")
 
-[node name="Mesh" type="MeshInstance3D" parent="TunnelWallN" unique_id=1123220064]
+[node name="Mesh" type="MeshInstance3D" parent="TunnelWallN" unique_id=1745373456]
 material_override = ExtResource("4_cece0")
 mesh = SubResource("BoxMesh_4twr1")
 
-[node name="TunnelWallS" type="StaticBody3D" parent="." unique_id=1427564808]
+[node name="TunnelWallS" type="StaticBody3D" parent="." unique_id=1490351481]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 24, 0.8, 7.15)
 metadata/surface = &"concrete"
 
-[node name="Shape" type="CollisionShape3D" parent="TunnelWallS" unique_id=124656414]
+[node name="Shape" type="CollisionShape3D" parent="TunnelWallS" unique_id=1220114886]
 shape = SubResource("BoxShape3D_b22mb")
 
-[node name="Mesh" type="MeshInstance3D" parent="TunnelWallS" unique_id=361944645]
+[node name="Mesh" type="MeshInstance3D" parent="TunnelWallS" unique_id=1877772592]
 material_override = ExtResource("4_cece0")
 mesh = SubResource("BoxMesh_71tav")
 
-[node name="TunnelRoof" type="StaticBody3D" parent="." unique_id=1277106372]
+[node name="TunnelRoof" type="StaticBody3D" parent="." unique_id=96599531]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 24, 1.45, 6)
 metadata/surface = &"concrete"
 
-[node name="Shape" type="CollisionShape3D" parent="TunnelRoof" unique_id=240578626]
+[node name="Shape" type="CollisionShape3D" parent="TunnelRoof" unique_id=1107149637]
 shape = SubResource("BoxShape3D_dtybk")
 
-[node name="Mesh" type="MeshInstance3D" parent="TunnelRoof" unique_id=1746446103]
+[node name="Mesh" type="MeshInstance3D" parent="TunnelRoof" unique_id=1025687549]
 material_override = ExtResource("5_48cxl")
 mesh = SubResource("BoxMesh_a211e")
 
-[node name="Pier" type="StaticBody3D" parent="." unique_id=831327193]
+[node name="Pier" type="StaticBody3D" parent="." unique_id=1344485808]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 54, -0.1, 0)
 metadata/surface = &"metal"
 
-[node name="Shape" type="CollisionShape3D" parent="Pier" unique_id=1912842106]
+[node name="Shape" type="CollisionShape3D" parent="Pier" unique_id=896829893]
 shape = SubResource("BoxShape3D_0ya1i")
 
-[node name="Mesh" type="MeshInstance3D" parent="Pier" unique_id=1745999639]
+[node name="Mesh" type="MeshInstance3D" parent="Pier" unique_id=240406685]
 material_override = ExtResource("3_gw41w")
 mesh = SubResource("BoxMesh_sqyau")
 
-[node name="EdgeStripe1" type="StaticBody3D" parent="." unique_id=1889544543]
+[node name="EdgeStripe1" type="StaticBody3D" parent="." unique_id=145480241]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 57.75, 0.015, -1.25)
 metadata/surface = &"metal"
 
-[node name="Shape" type="CollisionShape3D" parent="EdgeStripe1" unique_id=2063154197]
+[node name="Shape" type="CollisionShape3D" parent="EdgeStripe1" unique_id=849870483]
 shape = SubResource("BoxShape3D_os3nx")
 
-[node name="Mesh" type="MeshInstance3D" parent="EdgeStripe1" unique_id=1126426994]
+[node name="Mesh" type="MeshInstance3D" parent="EdgeStripe1" unique_id=1115811588]
 material_override = ExtResource("5_48cxl")
 mesh = SubResource("BoxMesh_k858v")
 
-[node name="EdgeStripe2" type="StaticBody3D" parent="." unique_id=130245091]
+[node name="EdgeStripe2" type="StaticBody3D" parent="." unique_id=1871135942]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 57.75, 0.015, -0.75)
 metadata/surface = &"metal"
 
-[node name="Shape" type="CollisionShape3D" parent="EdgeStripe2" unique_id=1719327184]
+[node name="Shape" type="CollisionShape3D" parent="EdgeStripe2" unique_id=1715996583]
 shape = SubResource("BoxShape3D_cnqud")
 
-[node name="Mesh" type="MeshInstance3D" parent="EdgeStripe2" unique_id=1116009465]
+[node name="Mesh" type="MeshInstance3D" parent="EdgeStripe2" unique_id=1138277135]
 material_override = ExtResource("1_vx750")
 mesh = SubResource("BoxMesh_a0h3n")
 
-[node name="EdgeStripe3" type="StaticBody3D" parent="." unique_id=1682898126]
+[node name="EdgeStripe3" type="StaticBody3D" parent="." unique_id=203741192]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 57.75, 0.015, -0.25)
 metadata/surface = &"metal"
 
-[node name="Shape" type="CollisionShape3D" parent="EdgeStripe3" unique_id=401667210]
+[node name="Shape" type="CollisionShape3D" parent="EdgeStripe3" unique_id=1540696979]
 shape = SubResource("BoxShape3D_5jfyn")
 
-[node name="Mesh" type="MeshInstance3D" parent="EdgeStripe3" unique_id=1855901495]
+[node name="Mesh" type="MeshInstance3D" parent="EdgeStripe3" unique_id=642395757]
 material_override = ExtResource("5_48cxl")
 mesh = SubResource("BoxMesh_s4r2l")
 
-[node name="EdgeStripe4" type="StaticBody3D" parent="." unique_id=1731238701]
+[node name="EdgeStripe4" type="StaticBody3D" parent="." unique_id=1468858021]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 57.75, 0.015, 0.25)
 metadata/surface = &"metal"
 
-[node name="Shape" type="CollisionShape3D" parent="EdgeStripe4" unique_id=623575987]
+[node name="Shape" type="CollisionShape3D" parent="EdgeStripe4" unique_id=1007156162]
 shape = SubResource("BoxShape3D_3t5pf")
 
-[node name="Mesh" type="MeshInstance3D" parent="EdgeStripe4" unique_id=1411685882]
+[node name="Mesh" type="MeshInstance3D" parent="EdgeStripe4" unique_id=1346365887]
 material_override = ExtResource("1_vx750")
 mesh = SubResource("BoxMesh_hxgra")
 
-[node name="EdgeStripe5" type="StaticBody3D" parent="." unique_id=971410100]
+[node name="EdgeStripe5" type="StaticBody3D" parent="." unique_id=1317525864]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 57.75, 0.015, 0.75)
 metadata/surface = &"metal"
 
-[node name="Shape" type="CollisionShape3D" parent="EdgeStripe5" unique_id=1362790987]
+[node name="Shape" type="CollisionShape3D" parent="EdgeStripe5" unique_id=2076256764]
 shape = SubResource("BoxShape3D_8kq73")
 
-[node name="Mesh" type="MeshInstance3D" parent="EdgeStripe5" unique_id=620800520]
+[node name="Mesh" type="MeshInstance3D" parent="EdgeStripe5" unique_id=550302676]
 material_override = ExtResource("5_48cxl")
 mesh = SubResource("BoxMesh_b3403")
 
-[node name="EdgeStripe6" type="StaticBody3D" parent="." unique_id=1038308600]
+[node name="EdgeStripe6" type="StaticBody3D" parent="." unique_id=1146128914]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 57.75, 0.015, 1.25)
 metadata/surface = &"metal"
 
-[node name="Shape" type="CollisionShape3D" parent="EdgeStripe6" unique_id=1306901911]
+[node name="Shape" type="CollisionShape3D" parent="EdgeStripe6" unique_id=631157042]
 shape = SubResource("BoxShape3D_3dqbr")
 
-[node name="Mesh" type="MeshInstance3D" parent="EdgeStripe6" unique_id=2089267325]
+[node name="Mesh" type="MeshInstance3D" parent="EdgeStripe6" unique_id=1715204320]
 material_override = ExtResource("1_vx750")
 mesh = SubResource("BoxMesh_p2dbv")
 
-[node name="MovementSign" type="Node3D" parent="." unique_id=489650886]
+[node name="MovementSign" type="Node3D" parent="." unique_id=873963164]
 transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, 16.5, 0, 2.5)
 script = ExtResource("6_mh1io")
 title = "Movement course"
@@ -460,7 +460,7 @@ Stairs to a platform with a walkable slope down the far side; beyond them a slop
 South: a low tunnel, hold {crouch} to pass. You cannot stand up under the roof.
 Sprint {sprint} uses stamina; it refills after a short rest."
 
-[node name="OutOfBoundsSign" type="Node3D" parent="." unique_id=230798207]
+[node name="OutOfBoundsSign" type="Node3D" parent="." unique_id=1331157386]
 transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, 46, 0, 2.5)
 script = ExtResource("6_mh1io")
 title = "Out-of-bounds test"

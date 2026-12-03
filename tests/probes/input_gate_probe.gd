@@ -211,6 +211,7 @@ func _settings_window_checks() -> void:
 	panel._scroll.scroll_vertical = 100000
 	await _wait(0.15)
 	_check(panel._scroll.scroll_vertical > 0 and _on_screen(panel._calibration_label), "Voice tab scrolls to its last rows (%d px)" % panel._scroll.scroll_vertical)
+	await _settings_feedback_checks(panel)
 	panel._close()
 	await _wait(0.2)
 
@@ -310,6 +311,45 @@ func _outgoing_voice_checks() -> void:
 	_check(_frames_sent() == base and not Voice.transmitting and mic.last_level_db > -20.0 			and Voice.transmission_status().contains("microphone test"), "microphone test: meter works, nothing is sent")
 	Voice.set_mic_test(false)
 	mic.set_process(true)
+
+
+## Settings save feedback (playtest round 2, correction 04): a change applies, is written to the
+## profile file and the footer says "Saved"; the microphone test and calibration are shown as
+## separate local states and save nothing.
+func _settings_feedback_checks(panel: SettingsPanel) -> void:
+	panel._show_page("Audio")
+	await _wait(0.1)
+	_check(panel._save_label.text == SettingsPanel.AUTO_SAVE_TEXT and _on_screen(panel._save_label), "settings footer explains automatic saving")
+	var music := (panel._pages.Audio as Control).find_children("*", "HSlider", true, false)[1] as HSlider  # SHOWN_BUSES order: Master, Music
+	var old_value := music.value
+	music.value = 37.0 if not is_equal_approx(old_value, 37.0) else 38.0
+	await _wait(0.1)
+	var disk := ConfigFile.new()
+	disk.load(Profile.settings_path())
+	_check(panel._save_label.text.begins_with("Saved") and is_equal_approx(Audio.get_volume("Music"), music.value / 100.0)
+			and is_equal_approx(float(disk.get_value("audio", "music_volume", -1.0)), music.value / 100.0),
+			"a change applies at once, is written to the profile file and the footer says '%s'" % panel._save_label.text)
+	panel._saved_left = 0.01
+	await _wait(0.1)
+	_check(panel._save_label.text == SettingsPanel.AUTO_SAVE_TEXT, "the Saved note returns to the automatic-saving text")
+	panel._show_page("Voice")
+	var mode := Voice.mode()
+	Voice.set_mic_test(true)
+	await _wait(0.1)
+	_check(panel._test_banner.visible and panel._test_banner.text.begins_with("MICROPHONE TEST RUNNING") and _on_screen(panel._test_banner)
+			and panel._saved_left <= 0.0 and Voice.mode() == mode, "microphone test shown as a separate local state (nothing saved)")
+	Voice.set_mic_test(false)
+	await _wait(0.1)
+	_check(not panel._test_banner.visible, "test banner hidden after the test")
+	Voice.start_calibration()
+	await _wait(0.1)
+	_check(panel._test_banner.visible and panel._test_banner.text.begins_with("CALIBRATING"), "calibration shown as a separate local state")
+	var deadline := Time.get_ticks_msec() + 5000
+	while Voice.calibrating and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	await _wait(0.1)
+	_check(not Voice.calibrating and not panel._test_banner.visible, "calibration banner hidden when it ends")
+	music.value = old_value
 
 
 ## Push-to-talk ignores keys while the game window lacks OS focus. Windows may start the probe

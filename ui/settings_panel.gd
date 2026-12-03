@@ -3,20 +3,25 @@ extends Control
 ## Settings available in this version (docs/features/settings_ui.md): Audio (bus volumes, output
 ## device) and Voice (communication.md "Voice settings": microphone, transmission mode, push-to-
 ## talk key, gain, activation threshold with a live level meter, local microphone test,
-## speaking-level calibration). Only working options are shown. Everything saves per profile at
-## once. Opening settings never pauses the game or the multiplayer session.
+## speaking-level calibration). Only working options are shown. Every change applies and saves per
+## profile at once (no Save button; the footer confirms each save, round 2 correction 04); a
+## banner marks the local microphone test and calibration, which never change the saved settings.
+## Opening settings never pauses the game or the multiplayer session.
 
 signal closed
 
 const SHOWN_BUSES := {Master = "Master volume", Music = "Music", UI = "Interface sounds", Effects = "Effects", Ambience = "Ambience", Voice = "Incoming voice"}
-const LABEL_WIDTH := 170
+const LABEL_WIDTH := 200  # widest row name ("Activation threshold") fits: every control starts at the same x
 const METER_MIN_DB := -70.0
 ## One window for every tab (round 2, correction 03): this size, reduced to fit the screen; pages
 ## scroll vertically and never widen it (option buttons do not size to their longest item).
 const WINDOW_SIZE := Vector2(720, 620)
 const SCREEN_MARGIN := 24.0
+const AUTO_SAVE_TEXT := "Changes apply immediately and are saved automatically for this profile. There is no Save button."
+const SAVED_NOTE_SECONDS := 3.0
 
 var _pages: Dictionary = {}  # name -> Control
+var _tabs: Dictionary = {}  # name -> tab Button
 var _first: Control
 var _binding := false
 var _ptt_button: Button
@@ -30,6 +35,10 @@ var _loopback: CheckBox
 var _mode_select: OptionButton
 var _window: Control  # the settings window (PanelContainer)
 var _scroll: ScrollContainer
+var _save_label: Label
+var _test_banner: Label
+var _saved_left := 0.0
+var _save_failed := false
 
 
 func _ready() -> void:
@@ -60,6 +69,7 @@ func _ready() -> void:
 		tab.toggle_mode = true
 		tab.button_group = group
 		tabs.add_child(tab)
+		_tabs[page_name] = tab
 		var page := UIKit.vbox(10)
 		UIKit.expand(page)
 		pages.add_child(page)
@@ -69,11 +79,19 @@ func _ready() -> void:
 	_build_audio(_pages.Audio)
 	_build_voice(_pages.Voice)
 	_show_page("Audio")
-	box.add_child(UIKit.label("Saved automatically for this profile. Graphics and control settings arrive in a later version.", &"DimLabel", true))
-	var row := UIKit.hbox()
-	row.alignment = BoxContainer.ALIGNMENT_END
-	row.add_child(UIKit.button("Close", _close, &"back"))
+	_test_banner = UIKit.label("", &"", true)
+	_test_banner.visible = false
+	box.add_child(_test_banner)
+	var row := UIKit.hbox(12)
+	_save_label = UIKit.label("", &"DimLabel", true)
+	UIKit.expand(_save_label)
+	row.add_child(_save_label)
+	var close := UIKit.button("Close", _close, &"back")
+	close.size_flags_vertical = Control.SIZE_SHRINK_END
+	row.add_child(close)
 	box.add_child(row)
+	_update_save_label()
+	Settings.saved.connect(_on_saved)
 	Voice.changed.connect(_refresh_voice)
 	Voice.calibration_finished.connect(func(_ok: bool, message: String) -> void: _calibration_label.text = message)
 	_refresh_voice()
@@ -83,6 +101,7 @@ func _ready() -> void:
 func _show_page(page_name: String) -> void:
 	for key: String in _pages:
 		(_pages[key] as Control).visible = key == page_name
+		(_tabs[key] as Button).set_pressed_no_signal(key == page_name)
 	_scroll.scroll_vertical = 0
 
 
@@ -104,6 +123,7 @@ func _build_audio(page: VBoxContainer) -> void:
 	if outputs.size() > 1:
 		_option_row(page, "Output device", outputs, Audio.output_device(), func(device: String) -> void:
 			Audio.set_output_device(device))
+	page.add_child(UIKit.label("Graphics and control settings arrive in a later version.", &"DimLabel", true))
 
 
 # --- Voice ------------------------------------------------------------------------------------
@@ -120,6 +140,9 @@ func _build_voice(page: VBoxContainer) -> void:
 	_ptt_button.clip_text = true
 	UIKit.expand(_ptt_button)
 	ptt_row.add_child(_ptt_button)
+	_tx_label = UIKit.label("", &"", true)
+	UIKit.expand(_tx_label)
+	_row(page, "Outgoing voice").add_child(_tx_label)
 	_option_row(page, "Microphone", MicCapture.input_devices(), Voice.mic.current_input_device(), func(device: String) -> void:
 		Voice.set_input_device(device))
 	_slider_row(page, "Microphone gain", Voice.config.gain_min_db, Voice.config.gain_max_db, 1, Voice.gain_db(), "%+d dB",
@@ -139,9 +162,6 @@ func _build_voice(page: VBoxContainer) -> void:
 	_meter_label = UIKit.label("", &"DimLabel")
 	_meter_label.custom_minimum_size.x = 150
 	meter_row.add_child(_meter_label)
-	_tx_label = UIKit.label("", &"", true)
-	UIKit.expand(_tx_label)
-	_row(page, "Outgoing voice").add_child(_tx_label)
 	var test_row := _row(page, "Microphone test")
 	_test_button = UIKit.button("Start test", _toggle_test, &"click")
 	test_row.add_child(_test_button)
@@ -165,7 +185,35 @@ func _build_voice(page: VBoxContainer) -> void:
 	page.add_child(UIKit.label("The test and calibration are local: nothing is sent while they run. Noise suppression and echo cancellation are not available with this voice system; use headphones to avoid echo. Per-player volume and mute are in Player Management (Tab).", &"DimLabel", true))
 
 
+# --- Save feedback and test state (round 2, correction 04) --------------------------------------
+
+func _on_saved(ok: bool) -> void:
+	_save_failed = not ok
+	_saved_left = SAVED_NOTE_SECONDS if ok else 0.0
+	_update_save_label()
+
+
+func _update_save_label() -> void:
+	if _save_failed:
+		_save_label.text = "Could not save the settings (see the log). Changes stay active until you exit."
+	elif _saved_left > 0.0:
+		_save_label.text = "Saved. The change is already active."
+	else:
+		_save_label.text = AUTO_SAVE_TEXT
+	_save_label.theme_type_variation = &"DimLabel" if not _save_failed and _saved_left <= 0.0 else &""
+
+
+func _refresh_test_banner() -> void:
+	_test_banner.visible = Voice.mic_test or Voice.calibrating
+	if Voice.calibrating:
+		_test_banner.text = "CALIBRATING (local only): speak normally for 3 seconds. Nothing is sent meanwhile; the result is saved when it ends."
+	elif Voice.mic_test:
+		_test_banner.text = "MICROPHONE TEST RUNNING (local only%s): nothing is sent to other players. Your settings are already active and saved; stop the test to talk again." % (
+			", you hear yourself" if Voice.test_monitor else "")
+
+
 func _refresh_voice() -> void:
+	_refresh_test_banner()
 	if _ptt_button == null:
 		return
 	if not _binding:
@@ -181,7 +229,11 @@ func _refresh_voice() -> void:
 	_status_label.text = "\n".join(lines)
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	if _saved_left > 0.0:
+		_saved_left -= delta
+		if _saved_left <= 0.0:
+			_update_save_label()
 	if _meter == null:
 		return
 	_tx_label.text = Voice.transmission_status()

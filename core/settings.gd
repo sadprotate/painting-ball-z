@@ -3,6 +3,8 @@ extends Node
 ## Sections: [player] name; [audio] <bus>_volume (linear 0..1).
 
 signal player_name_changed(new_name: String)
+## After every save attempt; the Settings window shows "Saved" or the failure (settings_ui.md).
+signal saved(ok: bool)
 
 var _config := ConfigFile.new()
 var _path := ""
@@ -31,6 +33,7 @@ func save() -> void:
 	var err := _config.save(_path)
 	if err != OK:
 		AppLog.error("settings", "Could not save %s (error %d)." % [_path, err])
+	saved.emit(err == OK)
 
 
 func get_player_name() -> String:

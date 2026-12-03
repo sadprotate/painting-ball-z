@@ -11,6 +11,9 @@
 ##   --shot-players             Player Management with two sample players and a sample vote
 ##   --shot-other=x,y,z,yaw     another (remote-mode) player there with its flashlight on
 ##   --shot-chat                send a message, show a sample received one, open chat with typed text
+## Any state (main menu, --shot-host lobby or --shot-match):
+##   --shot-settings=Audio|Voice  open Settings on that tab   --shot-mic-test  start the microphone test
+##   --shot-saved                 save the Music volume again (footer shows "Saved")
 extends Node
 
 
@@ -103,6 +106,16 @@ func _ready() -> void:
 			chat._field.text = "Typing a reply"
 			chat._field.caret_column = chat._field.text.length()
 		await get_tree().create_timer(1.5).timeout
+	if opts.has("--shot-settings"):
+		App.instance.open_settings()
+		await get_tree().create_timer(0.3).timeout
+		var settings: SettingsPanel = App.instance._settings
+		settings._show_page(str(opts["--shot-settings"]) if opts["--shot-settings"] != "true" else "Voice")
+		if opts.has("--shot-mic-test"):
+			Voice.set_mic_test(true)
+		if opts.has("--shot-saved"):
+			Audio.set_volume("Music", Audio.get_volume("Music"))
+		await get_tree().create_timer(0.8).timeout
 	if diag:
 		var toggle := InputEventAction.new()
 		toggle.action = &"toggle_diagnostics"

@@ -106,4 +106,5 @@ Not explicitly confirmed (not counted as passed): private lobby join by code in 
 ## Releases
 | Tag | Commit | ZIP | State |
 | --- | --- | --- | --- |
-| `v0.0.2-batch02-playtest` | `6d5f617` | `MFT-v0.0.2-Batch02-Windows.zip` | Playtested 2026-12-03: core approved; corrections C01–C06 requested |
+| `v0.0.2-batch02-playtest` | `6d5f617` | `MFT-v0.0.2-Batch02-Windows.zip` | Playtested 2026-12-03: core approved; corrections C01–C06 requested; superseded by playtest2 |
+| `v0.0.2-batch02-playtest2` | `87ba8d5` | `MFT-v0.0.2-Batch02-Windows-r2.zip` (47.9 MB, SHA-256 `068419b30b86c673176651646f2a30c3e075415c1fa6dcd12ef5ec5b4735ff93`) | Corrections C01–C06; dependency check PASS, exe EOS sign-in PASS; awaiting focused human retest (PLAYTEST.md R1–R8) before PR/merge |

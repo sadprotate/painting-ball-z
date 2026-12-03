@@ -12,6 +12,11 @@ extends Node3D
 
 signal state_changed(open: bool)
 
+## Render layer of the panel and handles (layer 20). Every light illuminates it except OpeningLight
+## daylight, which sits just outside a doorway and would put a hot spot on the closed door's outer
+## face; the panel still casts that light's shadow, so a closed door blocks the daylight (R04).
+const PANEL_RENDER_LAYER := 1 << 19
+
 @export var net_id := ""
 @export var width := 1.0:
 	set(v): width = v; _rebuild()
@@ -19,6 +24,11 @@ signal state_changed(open: bool)
 	set(v): height = v; _rebuild()
 @export var thickness := 0.06:
 	set(v): thickness = v; _rebuild()
+## The visible panel overlaps the frame by this much (sides, top, floor) so a closed door leaves no
+## see-through slot and blocks light completely (playtest R04); the overlap is hidden inside the
+## wall while closed. The collision panel keeps its clearance (1 cm at the sides) for swinging.
+@export var seal := 0.02:
+	set(v): seal = v; _rebuild()
 @export var open_angle := 100.0
 ## Seconds for a full open or close.
 @export var open_time := 0.55
@@ -156,15 +166,17 @@ func _rebuild() -> void:
 	_panel.add_child(shape)
 	var mesh := MeshInstance3D.new()
 	var box_mesh := BoxMesh.new()
-	box_mesh.size = box.size
+	box_mesh.size = box.size + Vector3(seal, seal, 0.0) * 2.0
 	mesh.mesh = box_mesh
 	mesh.material_override = material
+	mesh.layers = PANEL_RENDER_LAYER
 	_panel.add_child(mesh)
 	for side in [-1.0, 1.0]:
 		var handle := MeshInstance3D.new()
 		var handle_mesh := BoxMesh.new()
 		handle_mesh.size = Vector3(0.12, 0.03, 0.04)
 		handle.mesh = handle_mesh
+		handle.layers = PANEL_RENDER_LAYER
 		handle.position = Vector3(width * 0.5 - 0.12, -0.05, side * (thickness * 0.5 + 0.03))
 		_panel.add_child(handle)
 	_apply_pose()

@@ -9,6 +9,9 @@ extends SceneTree
 const OUT := "res://world/test_map/"
 const CONCRETE := &"concrete"
 const METAL := &"metal"
+## Doorway height under the header; doors are built to fill it (no see-through slot above a closed
+## door, playtest R04).
+const DOOR_OPENING := 2.12
 
 var _mats := {}
 
@@ -112,6 +115,9 @@ func _lighting_area() -> Node3D:
 	# (zone edge on the door's centre plane: x = -16 entrance, x = -30 dark-room door).
 	_interior_zone(a, "HallZone", Vector3(-30.0, -0.05, -7.9), Vector3(-16.0, 3.05, 7.9))
 	_interior_zone(a, "DarkRoomZone", Vector3(-35.9, -0.05, -7.9), Vector3(-30.0, 3.05, 7.9))
+	# Daylight through the entrance (playtest R04): a real light just outside the doorway, aimed in;
+	# the closed door blocks it with its shadow, an open door lets it in. Never switched by the door.
+	_opening_light(a, "EntranceDaylight", Vector3(x1 + 0.2, 1.6, 0.0), PI * 0.5)
 	_sign(a, "LightingSign", Vector3(-17.5, 0, -2.2), PI * 0.5, "Lighting",
 			"Two switches beside the entrance control the north and south ceiling lamps; the spotlight switch "
 			+ "is on the north wall (it lights the pillar: shadow test). Everyone sees the same light states.\n\n"
@@ -253,7 +259,7 @@ func _wall_x(parent: Node, wall_name: String, x0: float, x1: float, z: float, he
 	var right := door_x + door_width * 0.5
 	_box(parent, wall_name + "A", Vector3(left - x0, height, 0.3), Vector3((x0 + left) * 0.5, height * 0.5, z), mat, CONCRETE)
 	_box(parent, wall_name + "B", Vector3(x1 - right, height, 0.3), Vector3((right + x1) * 0.5, height * 0.5, z), mat, CONCRETE)
-	_box(parent, wall_name + "Header", Vector3(door_width, height - 2.12, 0.3), Vector3(door_x, (height + 2.12) * 0.5, z), mat, CONCRETE)
+	_box(parent, wall_name + "Header", Vector3(door_width, height - DOOR_OPENING, 0.3), Vector3(door_x, (height + DOOR_OPENING) * 0.5, z), mat, CONCRETE)
 	_door(parent, wall_name + "Door", Vector3(door_x, 0, z), 0.0, door_width)
 
 
@@ -267,7 +273,7 @@ func _wall_z(parent: Node, wall_name: String, z0: float, z1: float, x: float, he
 	var high := door_z + door_width * 0.5
 	_box(parent, wall_name + "A", Vector3(0.3, height, low - z0), Vector3(x, height * 0.5, (z0 + low) * 0.5), mat, CONCRETE)
 	_box(parent, wall_name + "B", Vector3(0.3, height, z1 - high), Vector3(x, height * 0.5, (high + z1) * 0.5), mat, CONCRETE)
-	_box(parent, wall_name + "Header", Vector3(0.3, height - 2.12, door_width), Vector3(x, (height + 2.12) * 0.5, door_z), mat, CONCRETE)
+	_box(parent, wall_name + "Header", Vector3(0.3, height - DOOR_OPENING, door_width), Vector3(x, (height + DOOR_OPENING) * 0.5, door_z), mat, CONCRETE)
 	_door(parent, wall_name + "Door", Vector3(x, 0, door_z), -PI * 0.5, door_width)
 
 
@@ -277,6 +283,7 @@ func _door(parent: Node, door_name: String, at: Vector3, rotation_y: float, widt
 	door.name = door_name
 	door.transform = Transform3D(Basis(Vector3.UP, rotation_y), at)
 	door.set("width", width)
+	door.set("height", DOOR_OPENING)
 	door.set("material", _mats["metal"])
 	parent.add_child(door)
 
@@ -360,6 +367,16 @@ func _interior_zone(parent: Node, zone_name: String, min_corner: Vector3, max_co
 	zone.name = zone_name
 	zone.call("fit", min_corner, max_corner)
 	parent.add_child(zone)
+
+
+## OpeningLight (game/lighting/opening_light.gd): outside light entering through an opening. `at`:
+## centre of the opening just outside the outer wall face; rotation_y turns local -Z into the room.
+func _opening_light(parent: Node, light_name: String, at: Vector3, rotation_y: float) -> void:
+	var light := SpotLight3D.new()
+	light.set_script(load("res://game/lighting/opening_light.gd"))
+	light.name = light_name
+	light.transform = Transform3D(Basis(Vector3.UP, rotation_y) * Basis(Vector3.RIGHT, deg_to_rad(-12.0)), at)
+	parent.add_child(light)
 
 
 func _make_materials() -> void:

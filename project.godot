@@ -11,7 +11,7 @@ config_version=5
 [application]
 
 config/name="MFT"
-config/version="0.0.2"
+config/version="0.0.3"
 run/main_scene="res://ui/app.tscn"
 config/features=PackedStringArray("4.7", "Forward Plus")
 config/icon="res://icon.svg"
@@ -188,7 +188,7 @@ chat_burst_window_sec=5.0
 [product]
 
 studio_name="MFT"
-network_protocol_version=2
+network_protocol_version=3
 max_players=8
 
 [rendering]

@@ -44,7 +44,7 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 - [x] 37 — Test instructions and diagnostics
 - [x] 38 — Performance, privacy and robustness
 - [x] 39 — Categorized implementation documentation
-- [ ] 40 — Final integration and regression testing
+- [x] 40 — Final integration and regression testing
 - [ ] 41 — Human multiplayer playtest checklist
 - [ ] 42 — Windows export and automatic GitHub prerelease
 - [ ] 43 — Batch completion report
@@ -66,6 +66,8 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 - 36–37 (one commit: the map's new content is mostly its instruction signs): test map generator — `VoiceChatSign` and `PlayersSign` in the arena (chat, voice activation, push-to-talk, microphone settings, ranges from `VoiceConfig`; Player Stats & Management, vote-kick rules, host controls), start sign lists chat/push-to-talk/Players keys and the new areas, `SoundSign` rewritten for acoustic testing, `IntercomSign`, `RadioSign`, wall-mounted `RecordingSign` with five numbered recording test marks (near, through the door, round the corner, behind the wall, next room), an unobstructed voice range lane (z 43, start beside the south radio, marks at whisper/normal/shout/maximum ranges generated from `VoiceConfig`), `DarkRoomDrone` environmental emitter + machine box; new generator helpers `_emitter`, `_floor_marker`, `_voice_range_lane`. Existing Batch 02 areas unchanged. F3: voice line adds microphone device/level, intensity, hearing range and device while transmitting, `Voice error`/`Voice problem` lines; new `Acoustics:` and `Admin:` lines; lobby code stays masked. Tests: compile 119 files PASS; map probe 76/76 PASS (12 signs readable with all placeholders resolved, 2 emitters on Ambience); acoustics probe 17/17 PASS after making it pick `TestEmitter` by name (first run failed because it took the first emitter, now the dark-room drone); one screenshot of the range lane with F3 inspected (labels readable, overlay lines correct). HUMAN TEST REQUIRED: sign readability and usefulness, range lane with two players, recording marks with a real microphone.
 
 - 38–39 (one commit: the review's fixes and the consolidated docs): measured and tightened the communication/acoustics cost. Distance culling for voices (no acoustic evaluation beyond the hearing range or at zero listener volume), continuous sources and one-shots (beyond `max_distance`: no ray, no pooled voice); voice playback without per-frame list copies or key strings (`VoiceTap.acoustic_key`, cache keys forgotten with the tap); development voice transport packs int16 (968-byte frames, under the ENet MTU; was 1828-byte int32 packets with MTU warnings). Found and fixed by the new load step: a positional source registered and freed within one frame crashed Godot at exit (silent exit code 127; the deferred anchor was queue-freed before being added) → `Acoustics._attach_anchor`. Found by the full unit suite: `test_sound_library` had failed since Tasks 14–18 because it still expected emitters directly on Ambience (they use a pooled acoustics bus sending to Ambience, like the map probe already checks) → expectation aligned. Tests: acoustics probe 19/19 PASS, exit 0 (58–84 µs per evaluation; 19 sources with a walking listener ≈ 105 µs per frame; far sources culled); unit suite 21/21 PASS incl. new `comm_packet_sizes` (widest chat 932 bytes, dev voice frame 968 bytes, device state); voice pair (local ENet transport) PASS twice (after culling and after packing; no MTU warning). Docs: communication.md performance/robustness table, adding devices, disable/replace/extend table, known limitations, security/privacy additions; audio.md culling, adding positional sounds and rooms, anchor fix; recorder panel description corrected (Loop checkbox).
+
+- 40: Integration/regression pass. ENet regression (23 checks) 22 PASS first run; `settings_check` failed on a stale expectation (exactly 6 audio buses, but the microphone capture bus exists since Task 07) → probe fixed and extended with voice settings persistence → PASS. `voice_solo` (ENet) added to the regression script. Windowed input gate 33/33 PASS. Real EOS with one identity: sign-in, lobbies, P2P, browser, voice solo PASS. Coverage of the Task 40 list in "Check" below. No implementation errors found in this pass (the two fixes in Task 38 came from that task's own tests).
 
 ## Decisions
 - 03: Voice = EOS lobby RTC room with manual input (MFT captures, gates and sends) and manual output (MFT renders each participant's PCM through Godot 2D/3D players). Noise suppression and echo cancellation are not offered (EOS AEC applies only to EOS-captured devices; Godot has none). Voice metadata (intensity, routes) on the existing P2P session. Development ENet provider gets a PCM-over-P2P transport for local tests only.
@@ -91,5 +93,24 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 - Fixed in Task 38: engine crash at exit after a positional source was registered and freed in the same frame (Tasks 14–18 code); unit `test_sound_library` failing since Tasks 14–18 (stale expectation).
 
 ## Check
+Automated results (Task 40; local = development ENet transport and synthetic microphone unless "EOS"):
+| Requirement | Evidence | Result |
+| --- | --- | --- |
+| Lobby text chat, lobby voice architecture | session pairs (chat), voice pair (global lobby voice), EOS voice solo (RTC room, one identity) | PASS |
+| In-game chat, input focus, menus, push-to-talk keys | input gate 33/33 (windowed) | PASS |
+| Transmission modes, voice activation, intensity, noise events | unit `voice_activity`, `speaking_intensity`, `voice_capture_and_modes`; voice pair; voice solo (mode change mid-transmission) | PASS |
+| Voice settings persistence | settings probe (mode, gain, threshold, PTT binding, volumes, per-player prefs) | PASS |
+| Microphone device handling | device list/selection code and fallback; real devices not available to automation | HUMAN TEST REQUIRED |
+| Individual volume, local mute, global mute | voice pair (local mute), admin pair (global mute, unmute) | PASS |
+| Proximity attenuation, direct obstruction, closed/open door, corner, environmental sound | acoustics probe 19/19, voice pair closed/open room step, map probe emitters | PASS (calculation only) |
+| Remote routing, intercom hold-E | voice pair intercom step; map probe devices paired | PASS |
+| Radio demonstration | same routing code and pairing (map probe); no separate radio e2e | PASS (logic) / HUMAN TEST REQUIRED |
+| Recording and playback | unit `voice_recorder` | PASS |
+| Player Stats & Management | input gate panel checks; one capture (Tasks 25–34) | PASS |
+| Vote thresholds 3–8, ties, cooldowns, host protection | unit `vote_kick_rules`; three-instance vote group | PASS |
+| Host kick, exclusion, restart, return to lobby, end session, cleanup | admin pair | PASS |
+| Batch 01/02 regressions | session pairs, host leave/crash, cancel, offline guard, bad code, player course, test map, gameplay and objects pairs | PASS |
+| EOS one identity | online, lobby, P2P, browser, voice solo probes | PASS |
+| Two EOS identities voice, real microphones, audio perception, EOS kick and hard mute on a second identity, 3+ players over EOS | — | HUMAN TEST REQUIRED (PLAYTEST.md) |
 
 ## Releases

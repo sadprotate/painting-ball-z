@@ -38,6 +38,7 @@ run test_map 0 timeout 200 "$G" --headless --fixed-fps 60 --path . res://tests/p
 run acoustics 0 timeout 200 "$G" --headless --fixed-fps 60 --path . res://tests/probes/acoustics_probe.tscn -- --profile=dev7 --provider=none
 run settings_set 0 timeout 60 "$G" --headless --path . res://tests/probes/settings_probe.tscn -- --profile=dev6 $PA --set
 run settings_check 0 timeout 60 "$G" --headless --path . res://tests/probes/settings_probe.tscn -- --profile=dev6 $PA --check
+[ "$P" = "enet" ] && run voice_solo 0 timeout 150 "$G" --headless --path . res://tests/probes/voice_solo_probe.tscn -- --profile=dev1 --provider=enet
 if [ "$P" = "eos" ]; then
 	run online_ready 0 timeout 90 "$G" --headless --path . res://tests/probes/online_probe.tscn -- --profile=dev1
 	run eos_lobbies 0 timeout 200 "$G" --headless --path . res://tests/probes/eos_lobby_probe.tscn -- --profile=dev1

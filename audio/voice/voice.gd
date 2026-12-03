@@ -791,12 +791,24 @@ func diagnostics_text() -> String:
 	for entry: Dictionary in Session.roster.values():
 		if is_speaking(entry.user_id):
 			speaking.append(str(entry.name))
-	return "Voice: %s · mic %s · %s · %s%s\nVoice playback: %d speakers, %d routes · speaking: %s · meta tx/rx %d/%d · frames tx/rx %d/%d" % [
-		channel_status(), MicCapture.Status.keys()[mic.status].to_lower(), MODE_LABELS[effective_mode()], local_status(),
-		" · intensity %.2f" % local_intensity if transmitting else "",
+	var activity := ""
+	if transmitting:
+		activity = " · intensity %.2f, range %.0f m" % [local_intensity, SpeakingIntensity.range_for(local_intensity, config)]
+		if is_instance_valid(_device_hold):
+			activity += ", via %s" % str(_device_hold.get("display_name"))
+	var device := "default device" if mic.current_input_device() == MicCapture.DEFAULT_DEVICE else "selected device"
+	var mic_text := "%s (%s, level %.0f dB)" % [MicCapture.Status.keys()[mic.status].to_lower(), device, mic.meter_db] \
+			if mic.status != MicCapture.Status.OFF else "off"
+	var text := "Voice: %s · mic %s · %s · %s%s\nVoice playback: %d speakers, %d routes · speaking: %s · meta tx/rx %d/%d · frames tx/rx %d/%d" % [
+		channel_status(), mic_text, MODE_LABELS[effective_mode()], local_status(), activity,
 		speakers.size(), _route_count(), ", ".join(speaking) if not speaking.is_empty() else "-",
 		stats.meta_sent, stats.meta_received,
 		transport.stats.frames_sent if transport else 0, transport.stats.frames_received if transport else 0]
+	if transport != null and transport.state == VoiceTransport.State.FAILED:
+		text += "\nVoice error: %s" % transport.status_message
+	elif mic.status == MicCapture.Status.NO_SIGNAL or mic.status == MicCapture.Status.SILENT:
+		text += "\nVoice problem: %s" % mic.status_message
+	return text
 
 
 func _route_count() -> int:

@@ -58,123 +58,144 @@ size = Vector3(0.39999986, 1.2, 12)
 [sub_resource type="BoxMesh" id="BoxMesh_s8s2c"]
 size = Vector3(0.39999986, 1.2, 12)
 
-[node name="Arena" type="Node3D" unique_id=580128189]
+[node name="Arena" type="Node3D" unique_id=1719804485]
 
-[node name="MetalPlate" type="StaticBody3D" parent="." unique_id=742397617]
+[node name="MetalPlate" type="StaticBody3D" parent="." unique_id=1758824207]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8, 0.02, 8)
 metadata/surface = &"metal"
 metadata/acoustic_material = &"none"
 
-[node name="Shape" type="CollisionShape3D" parent="MetalPlate" unique_id=1259102038]
+[node name="Shape" type="CollisionShape3D" parent="MetalPlate" unique_id=1327568646]
 shape = SubResource("BoxShape3D_ar0cm")
 
-[node name="Mesh" type="MeshInstance3D" parent="MetalPlate" unique_id=771874830]
+[node name="Mesh" type="MeshInstance3D" parent="MetalPlate" unique_id=1667439079]
 material_override = ExtResource("1_p50ic")
 mesh = SubResource("BoxMesh_bgvts")
 
-[node name="Wall0L" type="StaticBody3D" parent="." unique_id=922953224]
+[node name="Wall0L" type="StaticBody3D" parent="." unique_id=1299874352]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8, 0.6, -14)
 metadata/surface = &"concrete"
 metadata/acoustic_material = &"low_wall"
 
-[node name="Shape" type="CollisionShape3D" parent="Wall0L" unique_id=777879944]
+[node name="Shape" type="CollisionShape3D" parent="Wall0L" unique_id=680139402]
 shape = SubResource("BoxShape3D_7mkb8")
 
-[node name="Mesh" type="MeshInstance3D" parent="Wall0L" unique_id=51866892]
+[node name="Mesh" type="MeshInstance3D" parent="Wall0L" unique_id=517821051]
 material_override = ExtResource("2_xqkco")
 mesh = SubResource("BoxMesh_nokue")
 
-[node name="Wall0R" type="StaticBody3D" parent="." unique_id=2037946625]
+[node name="Wall0R" type="StaticBody3D" parent="." unique_id=2052007283]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 8, 0.6, -14)
 metadata/surface = &"concrete"
 metadata/acoustic_material = &"low_wall"
 
-[node name="Shape" type="CollisionShape3D" parent="Wall0R" unique_id=827944919]
+[node name="Shape" type="CollisionShape3D" parent="Wall0R" unique_id=435536090]
 shape = SubResource("BoxShape3D_8anum")
 
-[node name="Mesh" type="MeshInstance3D" parent="Wall0R" unique_id=1117468689]
+[node name="Mesh" type="MeshInstance3D" parent="Wall0R" unique_id=1129413756]
 material_override = ExtResource("2_xqkco")
 mesh = SubResource("BoxMesh_j6qqh")
 
-[node name="Wall1L" type="StaticBody3D" parent="." unique_id=851195166]
+[node name="Wall1L" type="StaticBody3D" parent="." unique_id=231814002]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -14, 0.6, 8.000001)
 metadata/surface = &"concrete"
 metadata/acoustic_material = &"low_wall"
 
-[node name="Shape" type="CollisionShape3D" parent="Wall1L" unique_id=530529565]
+[node name="Shape" type="CollisionShape3D" parent="Wall1L" unique_id=92221452]
 shape = SubResource("BoxShape3D_3u7v5")
 
-[node name="Mesh" type="MeshInstance3D" parent="Wall1L" unique_id=1608198334]
+[node name="Mesh" type="MeshInstance3D" parent="Wall1L" unique_id=1728946210]
 material_override = ExtResource("2_xqkco")
 mesh = SubResource("BoxMesh_fwd6w")
 
-[node name="Wall1R" type="StaticBody3D" parent="." unique_id=1024383432]
+[node name="Wall1R" type="StaticBody3D" parent="." unique_id=1708960866]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -14, 0.6, -7.9999995)
 metadata/surface = &"concrete"
 metadata/acoustic_material = &"low_wall"
 
-[node name="Shape" type="CollisionShape3D" parent="Wall1R" unique_id=800587171]
+[node name="Shape" type="CollisionShape3D" parent="Wall1R" unique_id=1871284758]
 shape = SubResource("BoxShape3D_62101")
 
-[node name="Mesh" type="MeshInstance3D" parent="Wall1R" unique_id=2044311442]
+[node name="Mesh" type="MeshInstance3D" parent="Wall1R" unique_id=1872972905]
 material_override = ExtResource("2_xqkco")
 mesh = SubResource("BoxMesh_6ahnw")
 
-[node name="Wall2L" type="StaticBody3D" parent="." unique_id=218447819]
+[node name="Wall2L" type="StaticBody3D" parent="." unique_id=1666776889]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 8.000001, 0.6, 13.999999)
 metadata/surface = &"concrete"
 metadata/acoustic_material = &"low_wall"
 
-[node name="Shape" type="CollisionShape3D" parent="Wall2L" unique_id=1944427989]
+[node name="Shape" type="CollisionShape3D" parent="Wall2L" unique_id=1357713221]
 shape = SubResource("BoxShape3D_fitlf")
 
-[node name="Mesh" type="MeshInstance3D" parent="Wall2L" unique_id=496984098]
+[node name="Mesh" type="MeshInstance3D" parent="Wall2L" unique_id=1044291817]
 material_override = ExtResource("2_xqkco")
 mesh = SubResource("BoxMesh_kug3c")
 
-[node name="Wall2R" type="StaticBody3D" parent="." unique_id=2129957282]
+[node name="Wall2R" type="StaticBody3D" parent="." unique_id=416206876]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7.9999986, 0.6, 14.000001)
 metadata/surface = &"concrete"
 metadata/acoustic_material = &"low_wall"
 
-[node name="Shape" type="CollisionShape3D" parent="Wall2R" unique_id=807288926]
+[node name="Shape" type="CollisionShape3D" parent="Wall2R" unique_id=1666208406]
 shape = SubResource("BoxShape3D_t7dvs")
 
-[node name="Mesh" type="MeshInstance3D" parent="Wall2R" unique_id=1374656166]
+[node name="Mesh" type="MeshInstance3D" parent="Wall2R" unique_id=781860109]
 material_override = ExtResource("2_xqkco")
 mesh = SubResource("BoxMesh_6pm4k")
 
-[node name="Wall3L" type="StaticBody3D" parent="." unique_id=231105929]
+[node name="Wall3L" type="StaticBody3D" parent="." unique_id=1061874801]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 14, 0.6, -8)
 metadata/surface = &"concrete"
 metadata/acoustic_material = &"low_wall"
 
-[node name="Shape" type="CollisionShape3D" parent="Wall3L" unique_id=1494530229]
+[node name="Shape" type="CollisionShape3D" parent="Wall3L" unique_id=2120146669]
 shape = SubResource("BoxShape3D_jgn84")
 
-[node name="Mesh" type="MeshInstance3D" parent="Wall3L" unique_id=1652379424]
+[node name="Mesh" type="MeshInstance3D" parent="Wall3L" unique_id=895460852]
 material_override = ExtResource("2_xqkco")
 mesh = SubResource("BoxMesh_8p1gs")
 
-[node name="Wall3R" type="StaticBody3D" parent="." unique_id=1205166182]
+[node name="Wall3R" type="StaticBody3D" parent="." unique_id=736455876]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 14, 0.6, 8)
 metadata/surface = &"concrete"
 metadata/acoustic_material = &"low_wall"
 
-[node name="Shape" type="CollisionShape3D" parent="Wall3R" unique_id=1086569482]
+[node name="Shape" type="CollisionShape3D" parent="Wall3R" unique_id=377383151]
 shape = SubResource("BoxShape3D_puw13")
 
-[node name="Mesh" type="MeshInstance3D" parent="Wall3R" unique_id=994004512]
+[node name="Mesh" type="MeshInstance3D" parent="Wall3R" unique_id=1286018666]
 material_override = ExtResource("2_xqkco")
 mesh = SubResource("BoxMesh_s8s2c")
 
-[node name="StartSign" type="Node3D" parent="." unique_id=1521653316]
+[node name="StartSign" type="Node3D" parent="." unique_id=474043743]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 0, -10.5)
 script = ExtResource("3_5aq6n")
 title = "MFT test map"
 text = "Technical test map, no objectives.
 
 Move {move_forward} {move_left} {move_back} {move_right}, sprint {sprint}, jump {jump}, crouch {crouch} (hold).
-Use, pick up, read: {interact}. Throw {throw}, drop {drop}. Flashlight {flashlight}. First/third person {toggle_view}. Diagnostics {toggle_diagnostics}. Menu {pause_menu}.
+Use, pick up, read: {interact}. Throw {throw}, drop {drop}. Flashlight {flashlight}. First/third person {toggle_view}. Chat {chat_open}. Push-to-talk {push_to_talk}. Players {player_management}. Diagnostics {toggle_diagnostics}. Menu {pause_menu}.
 
-North: door, lamp switch. West: lighting building and dark room. East: movement course and the out-of-bounds pier. South: sound rooms and L-shaped corridor. The beach ball starts at the arena centre; the plate to the south-west is metal."
+North: door, lamp switch, north radio. West: lighting building and dark room. East: movement course and the out-of-bounds pier. South: sound rooms, L-shaped corridor and intercom rooms. South-west: recording studio. Far south: south radio and the voice range lane. The beach ball starts at the arena centre; the plate to the south-west is metal.
+The two signs to the west explain voice, chat and player management."
+
+[node name="VoiceChatSign" type="Node3D" parent="." unique_id=1378623999]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4, 0, -10.5)
+script = ExtResource("3_5aq6n")
+title = "Voice and text chat"
+text = "Text chat is global: {chat_open} opens it, Enter sends, Escape cancels. Messages fade after a while.
+
+Voice activation is the default: speak and you transmit. Settings > Voice > Transmission switches to push-to-talk (hold {push_to_talk}) or Microphone off; the same page selects the microphone and sets gain and activation threshold, and Microphone test plays your voice back to you only. Settings > Audio > Incoming voice sets how loud others are.
+
+Lobby voice is global. In a match voice is positional: a whisper carries about 5 m, normal speech 15 m, a shout 30 m (marked on the voice range lane, far south). Walls block voice, closed doors muffle it, open doors and corners let it through."
+
+[node name="PlayersSign" type="Node3D" parent="." unique_id=1946070234]
+transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -10.5, 0, -4)
+script = ExtResource("3_5aq6n")
+title = "Players and moderation"
+text = "{player_management} (or the menu's Players button) opens Player Stats & Management: ping, voice state, your own volume and Mute for each player. It is not a scoreboard.
+
+Vote Kick: any player can start a vote against a player who is not the host. Half of the players connected when it starts must vote Yes (rounded up; ties pass); the starter votes Yes automatically, the target can only vote No. The host can never be vote-kicked.
+
+Host only: Mute for All, Kick (no rejoining this session), Restart Match, Return Everyone to Lobby and End Session."

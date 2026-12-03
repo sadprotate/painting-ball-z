@@ -99,6 +99,25 @@ func vote_kick_problem(target: String) -> String:
 	return ""
 
 
+## One F3 overlay line: role, moderation counts and the running vote (names only, never codes).
+func diagnostics_text() -> String:
+	if not (Session.state in [Session.State.LOBBY, Session.State.STARTING, Session.State.LOADING, Session.State.ACTIVE]):
+		return "Admin: -"
+	var muted := 0
+	for entry: Dictionary in Session.roster.values():
+		if entry.get("muted", false):
+			muted += 1
+	var text := "Admin: %s · muted by host: %d" % ["host controls" if Session.is_host else "player", muted]
+	if Session.is_host:
+		text += " · excluded this session: %d" % Session.excluded.size()
+	if vote_active():
+		text += " · vote: %s: %d/%d Yes, %d No, %.0f s left" % [
+			str(vote.target_name), int(vote.yes), int(vote.required), int(vote.no), vote_remaining_sec()]
+	else:
+		text += " · vote: none"
+	return text
+
+
 # --- Actions ------------------------------------------------------------------------------------
 
 func kick(target: String) -> String:

@@ -40,8 +40,8 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 - [x] 33 — Return everyone to lobby
 - [x] 34 — End session
 - [x] 35 — Communication and administration lifecycle integration
-- [ ] 36 — Expand the existing testing environment
-- [ ] 37 — Test instructions and diagnostics
+- [x] 36 — Expand the existing testing environment
+- [x] 37 — Test instructions and diagnostics
 - [ ] 38 — Performance, privacy and robustness
 - [ ] 39 — Categorized implementation documentation
 - [ ] 40 — Final integration and regression testing
@@ -63,6 +63,8 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 
 - 35: Lifecycle matrix documented (sessions.md "Communication and administration lifecycle"); every transition was already exercised by the voice/admin pairs and the vote group (kick, vote, restart, return, end, leave). Added: voice solo probe check that switching to "Microphone off" mid-transmission stops and releases at once and voice activation reopens (ENet run 11/11 PASS); confirmation dialogs of Player Management now vanish with the panel (`ModalDialog.ask(..., owner_node)`), unit `test_dialog_follows_owner` PASS; Batch 04 entry points listed in administration.md. Not run: closing the application mid-session with a real microphone (HUMAN TEST REQUIRED; the exit path calls `Session.leave()` first, unchanged since Batch 01).
 
+- 36–37 (one commit: the map's new content is mostly its instruction signs): test map generator — `VoiceChatSign` and `PlayersSign` in the arena (chat, voice activation, push-to-talk, microphone settings, ranges from `VoiceConfig`; Player Stats & Management, vote-kick rules, host controls), start sign lists chat/push-to-talk/Players keys and the new areas, `SoundSign` rewritten for acoustic testing, `IntercomSign`, `RadioSign`, wall-mounted `RecordingSign` with five numbered recording test marks (near, through the door, round the corner, behind the wall, next room), an unobstructed voice range lane (z 43, start beside the south radio, marks at whisper/normal/shout/maximum ranges generated from `VoiceConfig`), `DarkRoomDrone` environmental emitter + machine box; new generator helpers `_emitter`, `_floor_marker`, `_voice_range_lane`. Existing Batch 02 areas unchanged. F3: voice line adds microphone device/level, intensity, hearing range and device while transmitting, `Voice error`/`Voice problem` lines; new `Acoustics:` and `Admin:` lines; lobby code stays masked. Tests: compile 119 files PASS; map probe 76/76 PASS (12 signs readable with all placeholders resolved, 2 emitters on Ambience); acoustics probe 17/17 PASS after making it pick `TestEmitter` by name (first run failed because it took the first emitter, now the dark-room drone); one screenshot of the range lane with F3 inspected (labels readable, overlay lines correct). HUMAN TEST REQUIRED: sign readability and usefulness, range lane with two players, recording marks with a real microphone.
+
 ## Decisions
 - 03: Voice = EOS lobby RTC room with manual input (MFT captures, gates and sends) and manual output (MFT renders each participant's PCM through Godot 2D/3D players). Noise suppression and echo cancellation are not offered (EOS AEC applies only to EOS-captured devices; Godot has none). Voice metadata (intensity, routes) on the existing P2P session. Development ENet provider gets a PCM-over-P2P transport for local tests only.
 - 07–09: The session microphone stays open in the lobby and match whenever a transmitting mode is accepted (also push-to-talk, so the first syllable is not lost to device start-up); it is closed with "Microphone off", before the notice, outside sessions, and when globally muted. The settings test, calibration and recorder block every transmission while they run.
@@ -78,6 +80,7 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 - 29–30: Cooldown applies per initiator (since their last start) and per target (since the last vote about them ended). A vote is cancelled when the target or the initiator leaves, or when the match restarts/loads; a voter who leaves loses their vote while the requirement stays frozen.
 - 32: Restart reloads the match world on every peer (simplest complete reset of every object, device and the recorder) instead of resetting objects one by one; the voice channel and roster stay.
 - 33: Return to lobby hides the lobby code display again (streamer safety) although the lobby and code stay the same.
+- 36: Range marks and sign ranges are generated from `VoiceConfig` (regenerate the map after changing ranges). Floor marks are mesh + billboard label with no collision or acoustics. The second environmental emitter reuses the placeholder hum at a lower pitch (no new asset).
 
 ## Questions
 

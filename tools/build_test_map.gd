@@ -68,10 +68,33 @@ func _arena() -> Node3D:
 			"Technical test map, no objectives.\n\n"
 			+ "Move {move_forward} {move_left} {move_back} {move_right}, sprint {sprint}, jump {jump}, crouch {crouch} (hold).\n"
 			+ "Use, pick up, read: {interact}. Throw {throw}, drop {drop}. Flashlight {flashlight}. "
-			+ "First/third person {toggle_view}. Diagnostics {toggle_diagnostics}. Menu {pause_menu}.\n\n"
-			+ "North: door, lamp switch. West: lighting building and dark room. "
-			+ "East: movement course and the out-of-bounds pier. South: sound rooms and L-shaped corridor. "
-			+ "The beach ball starts at the arena centre; the plate to the south-west is metal.")
+			+ "First/third person {toggle_view}. Chat {chat_open}. Push-to-talk {push_to_talk}. "
+			+ "Players {player_management}. Diagnostics {toggle_diagnostics}. Menu {pause_menu}.\n\n"
+			+ "North: door, lamp switch, north radio. West: lighting building and dark room. "
+			+ "East: movement course and the out-of-bounds pier. South: sound rooms, L-shaped corridor and "
+			+ "intercom rooms. South-west: recording studio. Far south: south radio and the voice range lane. "
+			+ "The beach ball starts at the arena centre; the plate to the south-west is metal.\n"
+			+ "The two signs to the west explain voice, chat and player management.")
+	var vc := VoiceConfig.load_default()
+	_sign(a, "VoiceChatSign", Vector3(-4.0, 0, -10.5), 0.0, "Voice and text chat",
+			"Text chat is global: {chat_open} opens it, Enter sends, Escape cancels. Messages fade after a while.\n\n"
+			+ "Voice activation is the default: speak and you transmit. Settings > Voice > Transmission switches to "
+			+ "push-to-talk (hold {push_to_talk}) or Microphone off; the same page selects the microphone and sets "
+			+ "gain and activation threshold, and Microphone test plays your voice back to you only. "
+			+ "Settings > Audio > Incoming voice sets how loud others are.\n\n"
+			+ "Lobby voice is global. In a match voice is positional: a whisper carries about %d m, normal speech "
+			% roundi(vc.whisper_range)
+			+ "%d m, a shout %d m (marked on the voice range lane, far south). Walls block voice, closed doors "
+			% [roundi(vc.normal_range), roundi(vc.shout_range)]
+			+ "muffle it, open doors and corners let it through.")
+	_sign(a, "PlayersSign", Vector3(-10.5, 0, -4.0), PI * 0.5, "Players and moderation",
+			"{player_management} (or the menu's Players button) opens Player Stats & Management: ping, voice state, "
+			+ "your own volume and Mute for each player. It is not a scoreboard.\n\n"
+			+ "Vote Kick: any player can start a vote against a player who is not the host. Half of the players "
+			+ "connected when it starts must vote Yes (rounded up; ties pass); the starter votes Yes automatically, "
+			+ "the target can only vote No. The host can never be vote-kicked.\n\n"
+			+ "Host only: Mute for All, Kick (no rejoining this session), Restart Match, Return Everyone to "
+			+ "Lobby and End Session.")
 	return a
 
 
@@ -130,7 +153,12 @@ func _lighting_area() -> Node3D:
 			+ "is on the north wall (it lights the pillar: shadow test). Everyone sees the same light states.\n\n"
 			+ "With every lamp off, the doors closed and no flashlight, the hall is completely dark: only real "
 			+ "lights illuminate it. Use the flashlight ({flashlight}); other players see your beam. "
-			+ "The door at the back leads to a dark room without a lamp.")
+			+ "The door at the back leads to a dark room without a lamp; a machine hums in its far corner "
+			+ "(heard clearly with that door open, strongly muffled with it closed).")
+	# Environmental emitter: a low machine hum in the dark room's far corner (acoustics: the
+	# dark-room door muffles it for the hall and the entrance door again for the outside).
+	_box(a, "DarkRoomMachine", Vector3(0.8, 0.8, 0.8), Vector3(-35.2, 0.4, -7.2), "metal", METAL)
+	_emitter(a, "DarkRoomDrone", Vector3(-35.2, 1.0, -7.2), &"emitter_hum", 0.7, -4.0)
 	return a
 
 
@@ -185,12 +213,7 @@ func _sound_area() -> Node3D:
 	_wall_x(a, "HumRoomSouth", -12.0, -4.0, 28.0, 3.0, "wall")
 	_wall_z(a, "HumRoomWest", 20.0, 28.0, -12.0, 3.0, "wall")
 	_wall_z(a, "ConnectingWall", 20.0, 28.0, -4.0, 3.0, "wall", 26.0, 1.0)
-	var emitter := AudioStreamPlayer3D.new()
-	emitter.set_script(load("res://game/audio/sound_emitter.gd"))
-	emitter.name = "TestEmitter"
-	emitter.position = Vector3(-8.0, 1.0, 25.0)
-	emitter.set("sound_id", &"emitter_hum")
-	a.add_child(emitter)
+	_emitter(a, "TestEmitter", Vector3(-8.0, 1.0, 25.0), &"emitter_hum")
 	_box(a, "EmitterBox", Vector3(0.5, 0.8, 0.5), Vector3(-8.0, 0.4, 25.0), "metal", METAL)
 	# Quiet room (x -4..4, z 20..28), door to the north (facing the arena's south opening).
 	_wall_x(a, "QuietRoomNorth", -4.0, 4.0, 20.0, 3.0, "wall", 0.0, 1.0)
@@ -216,11 +239,16 @@ func _sound_area() -> Node3D:
 	_portal(a, "CorridorNorthPortal", Vector3(9.0, 1.2, 18.0), &"corridor_north", &"", "CorridorNorthEndDoor")
 	_portal(a, "CorridorBendPortal", Vector3(9.0, 1.5, 31.85), &"corridor_north", &"corridor_west")
 	_portal(a, "CorridorWestPortal", Vector3(-6.0, 1.2, 33.0), &"corridor_west", &"", "CorridorWestEndDoor")
-	_sign(a, "SoundSign", Vector3(3.0, 0, 17.0), PI, "Sound area",
-			"West room: a looping test emitter (Ambience volume). Listen through the open and closed doors "
-			+ "and from the room next door; it fades with distance.\n"
-			+ "East: an L-shaped corridor with a door at each end, for corner and door tests.\n"
-			+ "Walls block sound, closed doors muffle it strongly, open doors and the corridor bend let it through.")
+	_sign(a, "SoundSign", Vector3(3.0, 0, 17.0), PI, "Sound and acoustics",
+			"Every positional sound and every voice follows the same rules: solid walls block the direct path, "
+			+ "closed doors muffle strongly, open doors, openings and corners let sound through (quieter and duller "
+			+ "the more bends it takes). Doors fade smoothly while they swing.\n\n"
+			+ "West room: a looping test emitter (Ambience volume). Listen with its doors open and closed, from the "
+			+ "room next door and from behind its walls.\n"
+			+ "East: an L-shaped corridor with a door at each end. With a partner at the far end, talk around the "
+			+ "bend, then close a door.\n"
+			+ "Solo: use the recording station (south-west studio). {toggle_diagnostics} shows the acoustics line "
+			+ "(your zone, active sources).")
 	return a
 
 
@@ -260,7 +288,61 @@ func _comms_area() -> Node3D:
 	station.name = "RecorderStation"
 	station.transform = Transform3D(Basis(Vector3.UP, PI), Vector3(-20.0, 0.0, 28.6))
 	a.add_child(station)
+	# Recording test spots (floor markers): near, through the north door, round the corner (no line
+	# of sight), behind the south wall, and the neighbour room behind the connecting door.
+	for spot: Array in [["1", Vector3(-20.0, 0, 26.0)], ["2", Vector3(-20.0, 0, 17.0)], ["3", Vector3(-26.5, 0, 19.0)],
+			["4", Vector3(-20.0, 0, 31.5)], ["5", Vector3(-28.0, 0, 26.0)]]:
+		_floor_marker(a, "RecordingSpot" + spot[0], spot[1], Vector3(0.6, 0, 0.6), spot[0])
+	_sign(a, "RecordingSign", Vector3(-22.5, 0, 21.825), PI, "Recording station",
+			"Solo acoustic test. Inside: {interact} at the station, Record a few seconds (your own microphone only, "
+			+ "30 s at most), Stop, tick Loop, Play, close the panel and walk to the numbered floor marks:\n"
+			+ "1 near the station: clear.  2 outside, straight through this door: open, then close the door "
+			+ "(strongly muffled).  3 round the corner to the west: no line of sight, it bends through the "
+			+ "doorway.  4 behind the south wall: blocked, only a faint muffled remainder via the door.  "
+			+ "5 next room: through the connecting door, open and closed.\n"
+			+ "The recording stays on this computer, is never sent or saved and is cleared when you leave the match.",
+			true)
+	_sign(a, "IntercomSign", Vector3(21.0, 0, 18.6), PI, "Intercoms",
+			"Intercom A and Intercom B hang on the back walls of the two rooms behind this sign. Hold {interact} "
+			+ "while aiming at one to talk: the other plays your voice with an intercom sound, positioned in its own "
+			+ "room (heard through its door like any sound). Release to stop.\n"
+			+ "Light: white = transmitting, gray = receiving. One talker per intercom. Holding works in every "
+			+ "transmission mode except Microphone off; a host mute and your own Mute apply here too.")
+	_sign(a, "RadioSign", Vector3(-16.2, 0, 40.0), PI, "Radio demonstration",
+			"This radio is paired with the one north of the arena (east of the door and lamp switch). Hold {interact} at "
+			+ "one to talk: the other plays your voice with a radio sound wherever it stands, at any distance. "
+			+ "Release to stop. Nobody needs to carry anything; there are no channels or batteries.")
+	_voice_range_lane(a)
 	return a
+
+
+## Voice range lane (Task 36): open ground south of the sound area, a straight 35 m line from the
+## start mark beside the south radio, with marks at the default whisper, normal and shout ranges
+## (from VoiceConfig at generation time) and at the maximum range. Nothing obstructs it.
+func _voice_range_lane(a: Node3D) -> void:
+	var vc := VoiceConfig.load_default()
+	var start := Vector3(-14.0, 0, 43.0)
+	var length := vc.max_range
+	var line := MeshInstance3D.new()
+	line.name = "VoiceRangeLine"
+	var line_mesh := BoxMesh.new()
+	line_mesh.size = Vector3(length, 0.01, 0.1)
+	line.mesh = line_mesh
+	line.material_override = _mats["trim"]
+	line.position = start + Vector3(length * 0.5, 0.005, 0)
+	a.add_child(line)
+	for mark: Array in [["start", 0.0], ["whisper", vc.whisper_range], ["normal", vc.normal_range],
+			["shout", vc.shout_range], ["limit", vc.max_range]]:
+		var label := "%s %d m" % [mark[0], roundi(mark[1])] if mark[1] > 0.0 else "start"
+		_floor_marker(a, "VoiceRange" + str(mark[0]).capitalize(), start + Vector3(mark[1], 0, 0), Vector3(0.15, 0, 2.0), label)
+	_sign(a, "VoiceRangeSign", Vector3(-16.5, 0, 43.0), PI * 0.5, "Voice range lane",
+			"Two players: one stands at the start mark and talks, the other walks east along the line.\n"
+			+ "Speaking intensity sets how far your voice carries: whisper about %d m, normal speech %d m, shouting "
+			% [roundi(vc.whisper_range), roundi(vc.normal_range)]
+			+ "%d m, never more than %d m. Full volume up to %d m, then it fades to silence at the range. "
+			% [roundi(vc.shout_range), roundi(vc.max_range), roundi(vc.full_volume_distance)]
+			+ "{toggle_diagnostics} shows your current intensity and range while you talk. In the lobby voice is "
+			+ "global, so test this in a match.")
 
 
 ## Wall intercom or radio station (game/objects/voice_device.gd); +Z of the transform faces the user.
@@ -548,6 +630,40 @@ func _sign(parent: Node, sign_name: String, at: Vector3, rotation_y: float, titl
 	sign_node.set("text", text)
 	sign_node.set("wall_mounted", wall_mounted)
 	parent.add_child(sign_node)
+
+
+## Looping environmental sound (game/audio/sound_emitter.gd, Ambience profile, acoustics-shaped).
+func _emitter(parent: Node, node_name: String, at: Vector3, sound_id: StringName, pitch := 1.0, volume_db := 0.0) -> void:
+	var emitter := AudioStreamPlayer3D.new()
+	emitter.set_script(load("res://game/audio/sound_emitter.gd"))
+	emitter.name = node_name
+	emitter.position = at
+	emitter.set("sound_id", sound_id)
+	emitter.pitch_scale = pitch
+	emitter.volume_db = volume_db
+	parent.add_child(emitter)
+
+
+## Floor marking (mesh only: no collision, no acoustics) with a short upright label just above it.
+func _floor_marker(parent: Node, node_name: String, at: Vector3, size: Vector3, text: String) -> void:
+	var mark := MeshInstance3D.new()
+	mark.name = node_name
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3(size.x, 0.012, size.z)
+	mark.mesh = mesh
+	mark.material_override = _mats["trim"]
+	mark.position = at + Vector3(0, 0.006, 0)
+	parent.add_child(mark)
+	var label := Label3D.new()
+	label.name = "Label"
+	label.text = text
+	label.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+	label.font_size = 40
+	label.pixel_size = 0.008
+	label.outline_size = 4
+	label.modulate = Color(0.85, 0.85, 0.85)
+	label.position = Vector3(0, 0.4, 0)
+	mark.add_child(label)
 
 
 func _add(parent: Node, child: Node) -> void:

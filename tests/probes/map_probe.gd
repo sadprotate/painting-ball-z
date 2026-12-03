@@ -7,7 +7,8 @@ extends Node3D
 
 const FPS := 60.0
 const EXPECTED_ENTITIES := 21  # ball + 12 doors + 4 switches + 4 voice devices (Batch 03)
-const EXPECTED_SIGNS := 6
+const EXPECTED_SIGNS := 12  # 6 (Batch 02) + voice/chat, players, intercoms, radio, recording, range lane (Batch 03)
+const EXPECTED_EMITTERS := 2  # sound-area test emitter, dark-room machine (Batch 03)
 
 var map: MatchWorld
 var player: PlayerCharacter
@@ -73,14 +74,16 @@ func _run() -> void:
 			print("  sign not readable: %s" % s.name)
 	_check(signs.size() == EXPECTED_SIGNS and readable == signs.size(), "readable signs reachable", "%d/%d" % [readable, signs.size()])
 
-	# Sound emitter: looping, heard on the Ambience bus.
+	# Sound emitters: looping, heard on the Ambience bus (Batch 03: through a pooled acoustic bus
+	# (Acoustics) that sends to Ambience).
 	var emitters := map.find_children("*", "SoundEmitter", true, false)
-	var emitter := emitters[0] as SoundEmitter if emitters.size() == 1 else null
-	# Batch 03: the emitter plays through a pooled acoustic bus (Acoustics) that sends to Ambience.
-	var emitter_bus := AudioServer.get_bus_index(emitter.bus) if emitter != null else -1
-	_check(emitter != null and emitter.playing and emitter.stream != null and emitter_bus != -1
-			and (emitter.bus == &"Ambience" or AudioServer.get_bus_send(emitter_bus) == &"Ambience"),
-			"test emitter playing", "%d emitters" % emitters.size())
+	var emitters_ok := 0
+	for emitter: SoundEmitter in emitters:
+		var emitter_bus := AudioServer.get_bus_index(emitter.bus)
+		if emitter.playing and emitter.stream != null and emitter_bus != -1 				and (emitter.bus == &"Ambience" or AudioServer.get_bus_send(emitter_bus) == &"Ambience"):
+			emitters_ok += 1
+	_check(emitters.size() == EXPECTED_EMITTERS and emitters_ok == emitters.size(), "environment emitters playing",
+			"%d/%d" % [emitters_ok, emitters.size()])
 
 	# Jump blocks (z = -6, east): 0.3 m is a step, 0.6 m needs a jump.
 	await _place(Vector3(16.5, 0.05, -6.0), -PI * 0.5)

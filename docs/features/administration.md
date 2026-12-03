@@ -45,6 +45,9 @@ Batch 03 Tasks 25–34. Host-authoritative; nothing here is a scoreboard (no sco
 - End session (`Session.end_session`): `_rpc_removed(SESSION_ENDED)` to every client ("Session ended: The host ended the session."), then the normal host leave (peers closed, lobby destroyed, voice transport stopped, microphone released, recorder cleared with the world). Everyone ends on the main menu and can host or join again.
 - No client RPC exists for any host action; host→client messages are authority RPCs (only peer 1 accepted) and `server_relay` is off.
 
+## Diagnostics (Task 37)
+F3 `Admin:` line (`Admin.diagnostics_text()`): host controls or player, number muted by the host, (host only) excluded identities this session, running vote (target name, Yes/required, No, seconds left) or none; "Admin: -" outside a session. Counts and names only.
+
 ## Batch 04 entry points
 Host migration and reconnection must carry over: `Session.excluded` and `Session.admin_muted` (host-only, keyed by stable id; re-apply `Voice.transport.set_admin_mute` on the new host), the roster `muted` flags, and cancel any running vote (`Admin` host state `_vote` is not migrated; cooldowns may reset). Device holders are part of `VoiceDevice.get_state()`; the recorder is local and never migrates. Reconnect within the reservation window must still refuse excluded ids (the handshake check already does).
 
@@ -59,4 +62,5 @@ Host migration and reconnection must carry over: `Session.excluded` and `Session
 | Real EOS: lobby kick, hard mute, two PCs, 3+ players | — | HUMAN TEST REQUIRED (PLAYTEST.md) |
 
 ## History
+- Batch 03 T37: F3 admin line. T36: `PlayersSign` in the arena explains the panel, vote kick and host controls.
 - Batch 03 T25–T34: player management panel, per-player volume/mute UI, host global mute, kick with session exclusion, vote kick, host controls, restart/return/end. Found by the admin pair: a restarted world could start without characters when the new world was created before the old one was freed (same frame) → `WorldSync.attach_world` now detaches the previous world.

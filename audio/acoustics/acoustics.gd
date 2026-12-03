@@ -29,6 +29,13 @@ var _chains_revision := -1
 var _cache: Dictionary = {}  # key -> {msec, source, listener, result}
 var _sources: Array[Dictionary] = []
 var _source_cursor := 0
+# diagnostics_text() rate window
+var _diag_msec := 0
+var _diag_evaluations := 0
+var _diag_hits := 0
+var _diag_rate := 0.0
+var _diag_cached := 0.0
+var _diag_line := ""
 
 
 func _ready() -> void:
@@ -211,6 +218,33 @@ func set_source_volume(player: AudioStreamPlayer3D, volume_db: float) -> void:
 
 func source_count() -> int:
 	return _sources.size()
+
+
+## One F3 overlay line (docs/features/testing_diagnostics.md): listener zone, geometry, active
+## sources and evaluation rate since the previous call (about once a second).
+func diagnostics_text() -> String:
+	if not enabled():
+		return "Acoustics: off (distance only)"
+	var now := Time.get_ticks_msec()
+	var seconds := maxf(0.001, (now - _diag_msec) / 1000.0)
+	var evaluations := int(stats.evaluations) - _diag_evaluations
+	var hits := int(stats.cache_hits) - _diag_hits
+	if now - _diag_msec >= 1000 or _diag_line == "":
+		_diag_rate = evaluations / seconds
+		_diag_cached = 100.0 * hits / maxf(1.0, evaluations + hits)
+		_diag_msec = now
+		_diag_evaluations = int(stats.evaluations)
+		_diag_hits = int(stats.cache_hits)
+	var where := "the open"
+	var listener: Variant = listener_position()
+	if listener is Vector3:
+		var zone := zone_at(listener)
+		if zone != null:
+			where = str(zone.zone_id) if zone.zone_id != &"" else str(zone.name)
+	_diag_line = "Acoustics: listener in %s · %d zones, %d openings · %d sources · %.0f evaluations/s, %.0f%% cached · one-shots %d (%d blocked)" % [
+		where, _zones.size(), _portals.size(), _sources.size(), _diag_rate, _diag_cached,
+		int(stats.one_shots), int(stats.blocked_one_shots)]
+	return _diag_line
 
 
 func _make_anchor(player: AudioStreamPlayer3D) -> Node3D:

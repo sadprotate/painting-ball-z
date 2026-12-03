@@ -53,6 +53,8 @@ func _process(delta: float) -> void:
 	])
 	if Product.voice_enabled():
 		lines.append(Voice.diagnostics_text())
+	lines.append(Acoustics.diagnostics_text())
+	lines.append(Admin.diagnostics_text())
 	_label.text = "\n".join(lines)
 
 

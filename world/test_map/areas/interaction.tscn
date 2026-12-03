@@ -31,56 +31,56 @@ albedo_color = Color(0.95, 0.95, 0.92, 1)
 [sub_resource type="BoxMesh" id="BoxMesh_krptq"]
 size = Vector3(0.35, 0.08, 0.35)
 
-[node name="Interaction" type="Node3D" unique_id=872055519]
+[node name="Interaction" type="Node3D" unique_id=718213654]
 
-[node name="DoorWallA" type="StaticBody3D" parent="." unique_id=251089263]
+[node name="DoorWallA" type="StaticBody3D" parent="." unique_id=552462169]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.25, 1.5, -24)
 metadata/surface = &"concrete"
 metadata/acoustic_material = &"wall"
 
-[node name="Shape" type="CollisionShape3D" parent="DoorWallA" unique_id=555771898]
+[node name="Shape" type="CollisionShape3D" parent="DoorWallA" unique_id=1181390219]
 shape = SubResource("BoxShape3D_veodv")
 
-[node name="Mesh" type="MeshInstance3D" parent="DoorWallA" unique_id=358790045]
+[node name="Mesh" type="MeshInstance3D" parent="DoorWallA" unique_id=598435113]
 material_override = ExtResource("1_htvgk")
 mesh = SubResource("BoxMesh_bdsa4")
 
-[node name="DoorWallB" type="StaticBody3D" parent="." unique_id=579346340]
+[node name="DoorWallB" type="StaticBody3D" parent="." unique_id=555764709]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.25, 1.5, -24)
 metadata/surface = &"concrete"
 metadata/acoustic_material = &"wall"
 
-[node name="Shape" type="CollisionShape3D" parent="DoorWallB" unique_id=1563775441]
+[node name="Shape" type="CollisionShape3D" parent="DoorWallB" unique_id=514750457]
 shape = SubResource("BoxShape3D_t5qa5")
 
-[node name="Mesh" type="MeshInstance3D" parent="DoorWallB" unique_id=348660688]
+[node name="Mesh" type="MeshInstance3D" parent="DoorWallB" unique_id=250319150]
 material_override = ExtResource("1_htvgk")
 mesh = SubResource("BoxMesh_gyajo")
 
-[node name="DoorWallHeader" type="StaticBody3D" parent="." unique_id=332091521]
+[node name="DoorWallHeader" type="StaticBody3D" parent="." unique_id=1003614880]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.56, -24)
 metadata/surface = &"concrete"
 metadata/acoustic_material = &"wall"
 
-[node name="Shape" type="CollisionShape3D" parent="DoorWallHeader" unique_id=209751672]
+[node name="Shape" type="CollisionShape3D" parent="DoorWallHeader" unique_id=1078290711]
 shape = SubResource("BoxShape3D_dn6ry")
 
-[node name="Mesh" type="MeshInstance3D" parent="DoorWallHeader" unique_id=1232607331]
+[node name="Mesh" type="MeshInstance3D" parent="DoorWallHeader" unique_id=1990347866]
 material_override = ExtResource("1_htvgk")
 mesh = SubResource("BoxMesh_nurlj")
 
-[node name="DoorWallDoor" type="Node3D" parent="." unique_id=2021888770]
+[node name="DoorWallDoor" type="Node3D" parent="." unique_id=1025074162]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -24)
 script = ExtResource("2_uohan")
 height = 2.12
 material = ExtResource("3_1f1hv")
 
-[node name="DoorLamp" type="Node3D" parent="." unique_id=1504963254]
+[node name="DoorLamp" type="Node3D" parent="." unique_id=740297234]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.75, -23.55)
 script = ExtResource("4_g4lfl")
 is_on = false
 
-[node name="Light" type="OmniLight3D" parent="DoorLamp" unique_id=591886068]
+[node name="Light" type="OmniLight3D" parent="DoorLamp" unique_id=2098992050]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.2, 0)
 light_color = Color(1, 0.97, 0.9, 1)
 light_energy = 1.2
@@ -88,18 +88,18 @@ shadow_enabled = true
 shadow_bias = 0.05
 omni_range = 7.0
 
-[node name="Lamp" type="MeshInstance3D" parent="DoorLamp" unique_id=531877220]
+[node name="Lamp" type="MeshInstance3D" parent="DoorLamp" unique_id=1519201546]
 material_override = SubResource("StandardMaterial3D_g2ejk")
 cast_shadow = 0
 mesh = SubResource("BoxMesh_krptq")
 
-[node name="DoorLampSwitch" type="Node3D" parent="." unique_id=499637814]
+[node name="DoorLampSwitch" type="Node3D" parent="." unique_id=548236487]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1.3, -23.83)
 script = ExtResource("5_vuyww")
 targets = Array[NodePath]([NodePath("../DoorLamp")])
 is_on = false
 
-[node name="InteractionSign" type="Node3D" parent="." unique_id=1961333279]
+[node name="InteractionSign" type="Node3D" parent="." unique_id=2075564117]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0, -23.825)
 script = ExtResource("6_it4x0")
 title = "Interaction"

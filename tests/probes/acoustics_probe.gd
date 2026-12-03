@@ -108,7 +108,7 @@ func _run() -> void:
 		and AudioServer.get_bus_send(AudioServer.get_bus_index(muffled)) == &"Effects", "muffle bucket bus %s sends to Effects" % muffled, {})
 
 	# Registered emitter (hum room): quieter and muffled outside the closed room.
-	var emitter := map.find_children("*", "SoundEmitter", true, false)[0] as SoundEmitter
+	var emitter := map.find_child("TestEmitter", true, false) as SoundEmitter
 	_camera.global_position = Vector3(-8, HEAD, 22)  # inside the room
 	await _wait(0.8)
 	var inside_db := emitter.volume_db

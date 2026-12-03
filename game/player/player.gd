@@ -303,9 +303,12 @@ func _move(delta: float) -> void:
 
 	var fall_speed := -velocity.y
 	var was_on_floor := is_on_floor()
+	var stepped_up := false
 	if was_on_floor and not jumped_now:
-		_try_step_up(delta)
+		stepped_up = _try_step_up(delta)
 	move_and_slide()
+	if was_on_floor and not jumped_now and not stepped_up and not is_on_floor() and velocity.y <= 0.0:
+		_try_step_down()
 	grounded = is_on_floor()
 	if grounded and not was_on_floor and fall_speed > 1.5:
 		var strength := clampf((fall_speed - 1.5) / 10.0, 0.05, 1.0)
@@ -314,41 +317,71 @@ func _move(delta: float) -> void:
 
 
 ## Climbs a step (stairs, kerbs) up to step_height: when a wall-like obstacle blocks the motion
-## and walkable ground exists just beyond it, lift the body onto it before sliding.
-func _try_step_up(delta: float) -> void:
+## and walkable ground exists just beyond it, lift the body onto it before sliding. Returns true
+## when it lifted the body.
+func _try_step_up(delta: float) -> bool:
 	var motion := Vector3(velocity.x, 0.0, velocity.z) * delta
 	if motion.length() < 0.0005:
-		return
+		return false
 	var collision := KinematicCollision3D.new()
 	var from := global_transform
 	if not test_move(from, motion, collision):
-		return
+		return false
 	if collision.get_normal().angle_to(Vector3.UP) <= floor_max_angle:
-		return  # a walkable slope, not a step
+		return false  # a walkable slope, not a step
 	var up := Vector3.UP * config.step_height
 	if test_move(from, up):
-		return  # no headroom
+		return false  # no headroom
 	var raised := from.translated(up)
 	# Move ahead at the raised height, up to radius + 0.12 m or the next riser of a staircase.
 	var forward := motion.normalized() * (config.radius + 0.12)
 	if test_move(raised, forward, collision):
 		forward = collision.get_travel()
 		if forward.length() < config.radius * 0.5:
-			return  # still blocked: a wall, not a step
+			return false  # still blocked: a wall, not a step
 	# Look for walkable ground below, at the full distance and then half of it (on short treads
 	# the full distance lands on the next riser's edge, which reports a steep normal).
 	for fraction: float in [1.0, 0.5]:
 		var ahead := raised.translated(forward * fraction)
 		if not test_move(ahead, Vector3.DOWN * (config.step_height + 0.05), collision):
-			return  # nothing to stand on
+			return false  # nothing to stand on
 		if collision.get_normal().angle_to(Vector3.UP) > floor_max_angle:
 			continue
 		var rise := config.step_height - collision.get_travel().length()
-		if rise > 0.01:
-			global_position.y += rise + 0.005
-			if camera_rig:
-				camera_rig.absorb_vertical_jump(rise)
-		return
+		if rise <= 0.01:
+			return false
+		global_position.y += rise + 0.005
+		if camera_rig:
+			camera_rig.absorb_vertical_jump(rise)
+		return true
+	return false
+
+
+## Walking down stairs or off a kerb: the capsule's round bottom rolls over the step edge, the
+## contact turns steep and the built-in floor snap gives up, so the body would fall (and land)
+## on every step. When walkable ground lies within step_height below, slide the body down onto
+## it in the same frame (around the edge if needed). Larger drops fall normally.
+func _try_step_down() -> void:
+	var start := global_transform
+	var xform := start
+	var remaining := Vector3.DOWN * (config.step_height + 0.05)
+	var collision := KinematicCollision3D.new()
+	for i in 4:
+		if not test_move(xform, remaining, collision):
+			return  # no ground within reach: a real drop
+		xform.origin += collision.get_travel()
+		var normal := collision.get_normal()
+		if normal.angle_to(Vector3.UP) <= floor_max_angle:
+			if start.origin.y - xform.origin.y > config.step_height + 0.05:
+				return
+			global_position = xform.origin
+			velocity.y = 0.0
+			apply_floor_snap()
+			return
+		remaining = collision.get_remainder().slide(normal)  # around the edge
+		var horizontal := Vector2(velocity.x, velocity.z)
+		if remaining.y > -0.001 or Vector2(remaining.x, remaining.z).dot(horizontal) < 0.0:
+			return  # would move against the direction of travel: not a step down
 
 
 ## Shared by local landings and remote state changes.

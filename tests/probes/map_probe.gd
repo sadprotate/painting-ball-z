@@ -95,6 +95,33 @@ func _run() -> void:
 	player.input.move = Vector2(0, 1)
 	await _frames(int(FPS * 2.5))
 	_check(player.global_position.x < 25.2 and absf(player.global_position.y - 2.0) < 0.05, "up the 25° slope", "x=%.2f y=%.2f" % [player.global_position.x, player.global_position.y])
+	# Keep walking west across the platform and down the stairs (0.25 m risers), walking and
+	# sprinting: ground contact all the way, no landing events.
+	for sprint in [false, true]:
+		await _place(Vector3(23.5, 2.05, -10.5), PI * 0.5)
+		player.input.move = Vector2(0, 1)
+		player.input.sprint = sprint
+		var landings := player.land_count
+		var airborne := 0
+		for i in int(FPS * 2.0):
+			await get_tree().physics_frame
+			if not player.grounded:
+				airborne += 1
+		var label := "sprint" if sprint else "walk"
+		_check(player.global_position.y < 0.05 and player.global_position.x < 18.0 and airborne <= 1 and player.land_count == landings,
+				"stair descent (%s) keeps ground contact" % label,
+				"x=%.2f y=%.2f, %d airborne frames, %d landings" % [player.global_position.x, player.global_position.y, airborne, player.land_count - landings])
+
+	# A drop higher than a step (platform side, 2 m) still falls and lands.
+	await _place(Vector3(23.2, 2.05, -10.5), PI)
+	player.input.move = Vector2(0, 1)
+	var before := player.land_count
+	var was_airborne := false
+	for i in int(FPS * 1.5):
+		await get_tree().physics_frame
+		was_airborne = was_airborne or not player.grounded
+	_check(was_airborne and player.land_count == (before + 1) % 256 and player.global_position.y < 0.05,
+			"2 m drop falls and lands", "landings %d, y=%.2f" % [player.land_count - before, player.global_position.y])
 
 	# Steep slope: walking into it for 3 s does not reach the top.
 	await _place(Vector3(23.0, 0.05, -15.5), -PI * 0.5)

@@ -93,7 +93,7 @@ Failed or reported (corrections requested, owner brief in PROMPT.md): C01 stair 
 Not explicitly confirmed (not counted as passed): private lobby join by code in this build (failed, C04), late-join refusal, remote view of another player's flashlight direction, identical ball resting spot on both PCs, remote view of out-of-bounds recovery, jump blocks and steep slope, ball impact sound on metal, Effects/Ambience sliders, sign close keys, version/protocol text, F3 review beyond FPS and ping.
 
 ## Final corrections (owner brief, 2026-12-03)
-- [ ] C01 — Smooth stair descent
+- [x] C01 — Smooth stair descent: cause and fix in player.md ("Stair descent"). Reproduced first: map stairs 46 airborne frames / 3 landings walking down, player-probe stairs 27 / 2. After `_try_step_down()`: 0 airborne frames and 0 landings walking and sprinting down the map stairs and the probe stairs; a 2 m drop still falls and lands; step-up, slopes, steep slope, jump blocks, tunnel unchanged. Tests: map probe 17/17 PASS, player probe 32/32 PASS. The first version undid step-ups (the lifted body was slid back down before reaching the step) → step-down is skipped in a step-up frame and never moves against the direction of travel. Movement packets unchanged; ENet sync pairs in the final pass. HUMAN TEST REQUIRED: feel of walking down stairs.
 - [ ] C02 — Fully lit and completely dark lighting room
 - [ ] C03 — Third-person camera wall clipping
 - [ ] C04 — Private lobby P2P connection failure

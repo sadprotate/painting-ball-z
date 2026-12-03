@@ -139,12 +139,18 @@ func _run() -> void:
 	player.input.move = Vector2.ZERO
 	await _frames(20)
 	_check(player.global_position.y > 0.95 and player.grounded, "climbs stairs", "y=%.2f z=%.2f" % [player.global_position.y, player.global_position.z])
-	# Walk back down the stairs.
+	# Walk back down the stairs: stays on the ground (no airborne frames, no landing events).
 	player.input.move = Vector2(0, -1)
-	await _frames(int(FPS * 2.0))
+	_landings.clear()
+	var airborne := 0
+	for i in int(FPS * 2.0):
+		await get_tree().physics_frame
+		if not player.grounded:
+			airborne += 1
 	player.input.move = Vector2.ZERO
 	await _frames(20)
 	_check(player.global_position.y < 0.1 and player.grounded, "descends stairs", "y=%.2f" % player.global_position.y)
+	_check(airborne <= 1 and _landings.is_empty(), "stair descent keeps ground contact", "%d airborne frames, %d landings" % [airborne, _landings.size()])
 
 	# Walkable 30° slope, too steep 60° slope.
 	await _place(Vector3(20, 0.05, 0))

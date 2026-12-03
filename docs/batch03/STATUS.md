@@ -2,7 +2,7 @@
 
 Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 
-**State: round 2 (solo playtest corrections) in progress; Part B (desktop + laptop) human testing pending.**
+**State: round 2 (solo playtest corrections) done and published as `v0.0.3-batch03-playtest2`; waiting for the owner's R1–R4 rechecks and Part B (desktop + laptop). Part C deferred to Batch 06.**
 
 ## Tasks
 - [x] 01 — Project preparation and branch creation
@@ -159,4 +159,5 @@ Round 2 (solo playtest corrections; local = development ENet transport):
 ## Releases
 | Tag | Commit | ZIP | State |
 | --- | --- | --- | --- |
-| `v0.0.3-batch03-playtest` | `e829ac4` | `MFT-v0.0.3-Batch03-Windows.zip` (48.2 MB, SHA-256 `eebb2948a15f79fb5639775d972fd8665d62012296a6f0ce542242523072f13e`) | Batch 03 playtest build; dependency check PASS, exe EOS sign-in PASS; ZIP integrity and file list checked (no standalone credentials); awaiting human playtest. https://github.com/sadprotate/MFT/releases/tag/v0.0.3-batch03-playtest |
+| `v0.0.3-batch03-playtest` | `e829ac4` | `MFT-v0.0.3-Batch03-Windows.zip` (48.2 MB, SHA-256 `eebb2948a15f79fb5639775d972fd8665d62012296a6f0ce542242523072f13e`) | Round 1. **Superseded by `v0.0.3-batch03-playtest2`** (title and notes marked; tag kept). Solo playtest done: chat invisible (C01), push-to-talk unclear (C02). https://github.com/sadprotate/MFT/releases/tag/v0.0.3-batch03-playtest |
+| `v0.0.3-batch03-playtest2` | `0a5a5f0` | `MFT-v0.0.3-Batch03-Windows-r2.zip` (48.2 MB, SHA-256 `abca6a77542c6be47900db8d6b5152afcf82560e852b189bb33bdfcac90902a6`) | Round 2 (C01–C04). Dependency check PASS, exe EOS sign-in PASS, ZIP integrity and file list checked (8 files, no standalone credentials), upload confirmed. Awaiting R1–R4 rechecks and Part B. https://github.com/sadprotate/MFT/releases/tag/v0.0.3-batch03-playtest2 |

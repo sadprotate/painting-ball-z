@@ -897,9 +897,9 @@ func diagnostics_text() -> String:
 	lines.append("Voice: %s · mic %s · %s · %s%s" % [channel_status(), mic_text, MODE_LABELS[effective_mode()], transmission_status(), activity])
 	if transport != null:
 		var t: Dictionary = transport.stats
-		lines.append("Voice network (%s): sent %d frames (refused %d, channel down %d) · received %d frames (%d with sound)%s · metadata tx/rx %d/%d" % [
-			transport.transport_name(), t.frames_sent, t.send_errors, t.frames_not_connected, t.frames_received, stats.frames_with_sound,
-			" · echo %d" % t.echo_frames if transport.echo_enabled() else "", stats.meta_sent, stats.meta_received])
+		lines.append("Voice network (%s): sent %d frames (refused %d, channel down %d) · received %d frames%s · with sound %d · metadata tx/rx %d/%d" % [
+			transport.transport_name(), t.frames_sent, t.send_errors, t.frames_not_connected, t.frames_received,
+			" · echo %d" % t.echo_frames if transport.echo_enabled() else "", stats.frames_with_sound, stats.meta_sent, stats.meta_received])
 		lines.append_array(transport.diagnostics_lines())
 		for entry: Dictionary in _roster_by_order():
 			var user_id: String = entry.user_id
@@ -939,10 +939,10 @@ func _log_stats() -> void:
 		var summary: String = transport.participant_summary(user_id)
 		key.append(frames_with_sound(user_id))
 		parts.append("%s [%s; %s; played %d, gain %.2f]" % [entry.name, summary if summary != "" else "-", _sound_summary(user_id), pushed, gain])
-	var line := "Voice stats: channel %s, mic %s %d chunks, mode %s, sent %d (refused %d, channel down %d), received %d (%d with sound)%s; %s; output %s" % [
+	var line := "Voice stats: channel %s, mic %s %d chunks, mode %s, sent %d (refused %d, channel down %d), received %d%s, with sound %d; %s; output %s" % [
 		VoiceTransport.State.keys()[transport.state].to_lower(), MicCapture.Status.keys()[mic.status].to_lower(), mic.chunks,
-		MODE_LABELS[effective_mode()], t.frames_sent, t.send_errors, t.frames_not_connected, t.frames_received, stats.frames_with_sound,
-		", echo %d" % t.echo_frames if transport.echo_enabled() else "", "; ".join(parts) if not parts.is_empty() else "no other players",
+		MODE_LABELS[effective_mode()], t.frames_sent, t.send_errors, t.frames_not_connected, t.frames_received,
+		", echo %d" % t.echo_frames if transport.echo_enabled() else "", stats.frames_with_sound, "; ".join(parts) if not parts.is_empty() else "no other players",
 		_output_text()]
 	if str(key) != _last_stats_key:
 		_last_stats_key = str(key)

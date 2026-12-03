@@ -181,7 +181,7 @@ Capture gain range/default; VAD threshold range/default, activation frames, hang
 
 ### Reading the F3 voice lines
 - `Voice:` channel · microphone (state, default/selected device and fallback, input Hz, level, chunks) · mode · outgoing state.
-- `Voice network (EOS): sent N frames (refused R, channel down C) · received N frames (M with sound) · echo N · metadata tx/rx`: "sent" rises only while transmitting; "refused" = `send_audio` errors; "channel down" = frames dropped because the room was not connected; "received" rises about 100/s per other participant in the room even in silence, "with sound" only while someone's audio has sound.
+- `Voice network (EOS): sent N frames (refused R, channel down C) · received N frames · echo N · with sound M · metadata tx/rx`: "sent" rises only while transmitting; "refused" = `send_audio` errors; "channel down" = frames dropped because the room was not connected; "received" rises about 100/s per other participant in the room even in silence, "with sound" (all senders, echo included) only while someone's audio has sound.
 - `EOS voice room: connected · receive registered · others in room N · audio callbacks N (own, other room, invalid, overflow)`.
 - One line per other player: `Name …abcd: EOS: in room, audio enabled, speaking, rx N (x s ago) · with sound N (x s ago) · playback: <tap> playing gain G, N pushed · volume V %, muted by you / by the host`.
 - `Voice output: Voice bus V %, peak P dB · speakers, audible routes · speaking · unknown senders`.

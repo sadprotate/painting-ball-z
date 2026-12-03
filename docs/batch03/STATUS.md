@@ -67,7 +67,8 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 - [x] BUG-001 — Network voice inaudible between desktop and laptop: investigated, transport hardened, diagnostics and self-test added; **root cause not identified** (needs the two-PC retest)
 - [x] BUG-002 — Microphone device selection: fallback and messages; cause not confirmed
 - [x] UI-001 — Automatic control hints removed; permanent requirement in CLAUDE.md §5
-- [ ] Regression pass, export and round 3 prerelease
+- [x] Regression pass (see Check)
+- [ ] Export and round 3 prerelease
 
 **Owner report (round 2 build, desktop + laptop, real EOS):** both joined the session; both microphones captured and played back locally (recording station); laptop capture worked only with "Default"; push-to-talk indicator correct (solo); **neither player heard the other** (voice activation). All other multiplayer tests suspended until two-PC voice works.
 
@@ -160,6 +161,21 @@ Round 2 (solo playtest corrections; local = development ENet transport):
 | Windowed input gate (all) | `input_gate_probe` | 59/59 PASS |
 | Regression | `run_regression.sh` enet | 23/23 PASS (one client exit segfault after PASS, not reproduced in 8 pair reruns: Issues) |
 | EOS one-identity probes | not rerun (no EOS, transport or session code changed); exported exe EOS sign-in checked at release | — |
+
+Round 3 (critical network voice failure; local = development ENet transport):
+| Requirement | Evidence | Result |
+| --- | --- | --- |
+| EOS voice room, send, voice-server round trip, callback thread, 48/44.1 kHz | `eos_voice_probe --echo` (+ `--early`, `--rate=44100`), real EOS, one identity | PASS |
+| MFT receive → speaker → Voice bus with EOS audio | `voice_solo_probe --voice-echo` headless (171 echo frames, 71 with sound) and windowed (peak −23.9 dB) | PASS |
+| One-PC network voice self-test | `--voice-selftest` windowed from source (150/150 accepted, 105 with sound returned, peak −17 dB); exported exe at release | PASS |
+| EOS voice solo (normal mode) | `voice_solo_probe` dev1: 119 frames accepted, 0 refused, release | PASS |
+| Two PCs hearing each other over EOS | — | **FAIL in round 2 (owner)**; retest HUMAN TEST REQUIRED (PLAYTEST.md V1–V3) |
+| BUG-002 device fallback and messages | windowed `mic_device_probe` | PASS (simulated unopenable device); named live microphone HUMAN TEST REQUIRED (V5) |
+| UI-001 no control hints | match HUD screenshot inspected | PASS |
+| F3 voice lines readable | screenshot inspected (wraps at 1100 px) | PASS |
+| Windowed input gate (chat, push-to-talk, outgoing frames per mode, settings window) | `input_gate_probe` | 59/59 PASS |
+| Regression | `run_regression.sh` enet | 23/23 PASS, no process crashed |
+| Compile | `compile_probe` | 120 files, 0 failed |
 
 ## Completion report (Task 43)
 - **Tasks:** 01–43 done; none blocked. Everything that needs two EOS identities, real microphones, audio perception or three players is HUMAN TEST REQUIRED (PLAYTEST.md), not claimed.

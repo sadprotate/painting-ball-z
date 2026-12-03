@@ -12,7 +12,7 @@ signal opened_changed(is_open: bool)
 const VISIBLE_SECONDS := 10.0
 const FADE_SECONDS := 2.0
 const PANEL_SIZE := Vector2(520, 240)
-## Distance from the bottom-left corner (x) and from the bottom edge (y, above the controls hint).
+## Distance from the bottom-left corner (x) and from the bottom edge (y).
 const MARGIN := Vector2(16, 80)
 
 var is_open := false

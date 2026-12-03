@@ -1,18 +1,20 @@
 # Batch 02 — Human playtest checklist
 
-Build: GitHub prerelease `v0.0.2-batch02-playtest` → `MFT-v0.0.2-Batch02-Windows.zip`. Version 0.0.2, network protocol 2: it cannot join Batch 01 builds (expected), so both PCs need this ZIP.
+Build: round 2 (corrections C01–C06) is GitHub prerelease `v0.0.2-batch02-playtest2` → `MFT-v0.0.2-Batch02-Windows-r2.zip`; round 1 was `v0.0.2-batch02-playtest`. Version 0.0.2, network protocol 2 (unchanged): it cannot join Batch 01 builds. Use the r2 ZIP on both PCs.
+
+**Round 2: run only "Round 2 — focused retest" below** (Parts A and B were tested in round 1; their results are at the end).
 
 Two PCs: **Desktop (D)** and **Laptop (L)**. Part A needs one PC (run it on both, the laptop for performance); Part B needs both. Record each item as PASS / FAIL / NOT RUN in the table at the end.
 
 ## Setup
 1. On each PC download the ZIP from the release page (sign in to GitHub; the repository is private) and extract the **whole** folder into a new folder. Nothing else is needed (no Godot, EOS SDK, Visual C++ installer, credentials file or Epic account).
-2. First launch: if SmartScreen says "Windows protected your PC" (unsigned exe), click *More info → Run anyway*. Allow firewall access on private networks if asked.
+2. First launch: if SmartScreen says "Windows protected your PC" (unsigned exe), click *More info → Run anyway*. A new folder counts as a new program for Windows Firewall: if it asks whether MFT may use the network, allow it on private networks. **The prompt can open behind the game window** (check the taskbar after hosting or joining for the first time), and note on which PC it appeared.
 3. If the window stays black on the laptop, start `MFT.exe --rendering-method gl_compatibility` from a terminal in that folder and note it.
 4. Both PCs need internet access; same network not required.
 
 ## Diagnostics to collect when something fails
 - Press **F3** and screenshot the overlay on **both** PCs (FPS, ping, provider, players, IDs).
-- Log file: Win+R → `%APPDATA%\Godot\app_userdata\MFT\logs` → newest `godot*.log` (no credentials or chat text inside). Useful lines: `[sync]` (corrections, recoveries), `[interact] Refused …` (why the host refused an interaction), `[world]`, `[session]`, `[online]`.
+- Log file: Win+R → `%APPDATA%\Godot\app_userdata\MFT\logs` → newest `godot*.log` (no credentials or chat text inside; it does contain lobby codes and IDs for diagnosis, so share it privately). Godot keeps only the last five logs: copy them right after a failure. Useful lines: `[sync]` (corrections, recoveries), `[interact] Refused …` (why the host refused an interaction), `[world]`, `[session]`, `[online]`, and for connections `[eos] Lobby member …`, `[eos] P2P connection request from …` (host: the joining PC's request arrived), `[eos] P2P connected with … (direct|relayed)`, `… interrupted`, `… closed (<reason>)`.
 - Note the time, which PC was host, where on the map (the nearest sign) and the exact message shown.
 
 ## Part A — one PC (solo host)
@@ -27,7 +29,7 @@ Two PCs: **Desktop (D)** and **Laptop (L)**. Part A needs one PC (run it on both
 | A7 | Walk off the end of the east pier (striped edge). | *Falls, then returns to a spawn point with a notice "Returned to a spawn point"; no damage, no death screen.* |
 | A8 | Beach ball: **E** pick up, look around, **left mouse** throw, pick up again, **G** drop, throw it onto the metal plate (south-west of the arena centre) and onto concrete. | *Both hands hold the ball; throw arcs naturally; hollow bounce sounds, a ringing one on metal; the ball rolls and stays where it stops (no reset).* |
 | A9 | North: open and close the door with **E** from both sides; stand in the doorway and try to close it (third person helps). Use the switch beside it. | *Opens away from you; refuses to close on you; lamp above the door turns on/off with a click.* |
-| A10 | West building: switch the ceiling lamp off and on; switch the spotlight on and look at the pillar's shadow; go through the back door into the dark room; toggle the flashlight with **F**. | *Lamp off → hall dark; spotlight casts a clear pillar shadow; dark room is black; flashlight lights it with shadows, no shadow wedge from your own hand.* |
+| A10 | West building: switch the two ceiling lamps (two switches beside the entrance) off and on; switch the spotlight on and look at the pillar's shadow; go through the back door into the dark room; toggle the flashlight with **F**. | *Both lamps off with the doors closed → hall completely dark; spotlight casts a clear pillar shadow; dark room is black; flashlight lights it with shadows, no shadow wedge from your own hand.* |
 | A11 | Listen: walk on concrete vs the metal plate, sprint, crouch-walk, land a jump; go to the south sound area and walk from the emitter room (hum) to the room next door, the corridor and away. Then Escape → Settings: move Effects and Ambience. | *Footsteps differ by surface, quieter crouched; landing thud; door/switch/flashlight clicks. The hum gets quieter with distance (it still passes through walls — occlusion is Batch 03). Effects changes gameplay sounds, Ambience the hum; no doubled sounds.* |
 | A12 | Throw the ball, press Escape while it rolls, wait, Resume. | *Cursor released, the ball keeps rolling (the world does not pause), Resume captures the mouse again; no stuck movement.* |
 | A13 | **Laptop:** F3 → note FPS standing in the arena, in the lit hall, in the dark room with the flashlight, and looking across the whole map. | *Record the numbers (no target set yet; low-spec presets are Batch 05).* |
@@ -47,6 +49,18 @@ Two PCs: **Desktop (D)** and **Laptop (L)**. Part A needs one PC (run it on both
 | B10 | L: Join Game with D's lobby code while D's match is still running. Then D leaves, hosts again, and both start a new match. | *Join refused: "…already in progress. Joining a running match is not supported in this version." (late join is Batch 04). The new match starts normally with the ball back at the centre.* |
 
 Optional (3–4 PCs): B1, B4 (three players at once), B5, and everyone walking together near the arena; note FPS and ping.
+
+## Round 2 — focused retest (corrections C01–C06)
+| # | PCs | Steps | Expected |
+| --- | --- | --- | --- |
+| R1 | one | East movement course: walk, then sprint, down the stairs from the platform (C01). Then walk off the platform's side. | *Smooth descent that follows each step: no bouncing, no landing sounds per step, no airborne pauses. Walking off a real edge still falls and lands.* |
+| R2 | one, then both | West building (C02): with both doors closed, switch the north and south ceiling lamps on and off one at a time, then both off; flashlight (**F**) on and off; look around the hall and into the dark room. With two PCs: L turns its flashlight on in the dark hall, D watches. | *Both on: evenly lit hall. One on: that half lit. Both off, doors closed, no flashlight: completely black (only the HUD stays readable). Flashlight: only the beam lights the room. Dark room black without a flashlight. D sees L's beam in the dark.* |
+| R3 | one | Third person (**V**, C03): turn the camera all around with the right shoulder against a wall, then the left; in a room corner (inside and outside corner); back and right shoulder to a closed door; crouched inside the low tunnel. | *The camera moves closer instead of showing the other side of a wall, door or ceiling, on both sides; in the open it returns to full distance.* |
+| R4 | both | Private lobby by code (C04): L: Host Game → **Private** → Create. L: Copy Code, then get it to D (Show Code and read it out, or paste it into a message). D: Join Game → paste or type the code (masked; Show Code to check it) → Join by Code. Both F3. Then swap roles (D hosts private, L joins). | *D joins within a few seconds; both F3 overlays show "Transport link: direct" or "relayed". Same in the other direction.* **If it fails:** note the exact message, whether a Windows network prompt appeared (and on which PC), and copy both PCs' logs immediately (the host's log shows whether "P2P connection request from …" arrived). |
+| R5 | both | Retries (C04): D joins L's private lobby with a wrong code, then with the right one. D leaves and joins again with the same code. L leaves, hosts a new private lobby without restarting the game, D joins with the new code. | *Wrong code: "That lobby no longer exists or the code is wrong." (no code shown). Every later join works without restarting either game.* |
+| R6 | both | Browser refresh (C05): D opens Join Game and leaves it open without pressing Refresh. Then L hosts a **Public** lobby. Note the seconds until it appears on D. | *L's lobby appears on its own within about 15 s; the status line's "Updated" time changes every ~5 s.* |
+| R7 | one | Code privacy (C06): host a lobby; read the chat line; press Show Code, Hide Code, Copy Code and paste into Notepad; F3; start the match, Escape; leave, host again. On the Join screen type a code. | *Code shown as "••••••" by default (lobby, Escape menu, F3 "•••••• (hidden)"); chat says "Private lobby created." (or Public) without the code; Show/Hide toggles it everywhere in that session; Copy pastes the real code while the screen stays masked and the confirmation contains no code; a new lobby starts hidden again; the Join field is masked while typing, its Show Code reveals it.* |
+| R8 | both | Short public match: movement, ball throw, door, light switch. | *Still synchronized as in round 1 (regression check).* |
 
 ## Known limits for this batch
 - No voice chat, proximity voice or sound occlusion yet (Batch 03): sounds pass through walls and only fade with distance.
@@ -87,3 +101,5 @@ Round 1 (build `v0.0.2-batch02-playtest`, 2026-12-03, desktop + laptop, owner re
 | B9 | PASS | Non-host leaving with the ball drops it |
 | B10 | NOT RUN | Late-join refusal not reported |
 | — | Noted | Lobby codes visible on screen and in chat (C06, streamer safety) |
+
+Round 2 (build `v0.0.2-batch02-playtest2`): pending. Record R1–R8 as PASS / FAIL / NOT RUN.

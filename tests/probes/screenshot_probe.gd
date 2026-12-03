@@ -8,6 +8,7 @@
 ##   --shot-tp                  third-person view           --shot-read         read the sign in view
 ##   --shot-nohud               hide the HUD                --shot-stats        print image luminance
 ##   --shot-escape              open the Escape menu
+##   --shot-other=x,y,z,yaw     another (remote-mode) player there with its flashlight on
 extends Node
 
 
@@ -48,6 +49,15 @@ func _ready() -> void:
 			WorldSync.teleport_player(me.user_id, Vector3(p[0], p[1], p[2]), deg_to_rad(float(opts.get("--shot-yaw", "0"))))
 			me.pitch = deg_to_rad(float(opts.get("--shot-pitch", "0")))
 			await get_tree().create_timer(0.5).timeout
+		if opts.has("--shot-other"):
+			var o := (opts["--shot-other"] as String).split_floats(",")
+			var other := (load("res://game/player/player.tscn") as PackedScene).instantiate() as PlayerCharacter
+			other.setup("shot-other", false)
+			other.display_order = 2
+			get_tree().current_scene.add_child(other)
+			other.global_position = Vector3(o[0], o[1], o[2])
+			other.rotation.y = deg_to_rad(o[3])
+			other.set_flashlight(true)
 		for id in str(opts.get("--shot-use", "")).split(";", false):
 			for entity in WorldSync.entities:
 				if str(entity.get("net_id")) == id:

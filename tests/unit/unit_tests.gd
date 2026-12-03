@@ -343,3 +343,124 @@ func test_sound_library() -> void:
 	add_child(emitter)
 	check(emitter.bus == &"Ambience" and emitter.stream is AudioStreamWAV and (emitter.stream as AudioStreamWAV).loop_mode == AudioStreamWAV.LOOP_FORWARD, "emitter loops on Ambience")
 	emitter.queue_free()
+
+
+## Playtest R03: another player's flashlight aimed at the viewer causes glare that depends on the
+## beam and view angles and the distance, is blocked by walls, rises and fades smoothly (no
+## flashing), stays capped with several sources, and only remote flashlights are glare sources.
+func test_flashlight_glare() -> void:
+	var camera := Camera3D.new()
+	add_child(camera)
+	camera.global_position = Vector3(0.0, 60.0, 0.0)
+	camera.make_current()
+	var glare := FlashlightGlare.from_config(PlayerConfig.load_default())
+	glare.set_process(false)  # stepped by hand below
+	add_child(glare)
+	var space := camera.get_world_3d().direct_space_state
+	var light := SpotLight3D.new()
+	light.spot_range = 20.0
+	light.spot_angle = 26.0
+	add_child(light)
+	var strength := func(distance: float, beam_off: float, view_off: float) -> float:
+		camera.global_rotation = Vector3(0.0, deg_to_rad(view_off), 0.0)
+		light.global_position = camera.global_position + Vector3(0.0, 0.0, -distance)
+		light.look_at(camera.global_position)
+		light.rotate_y(deg_to_rad(beam_off))
+		return glare.target_strength(light, camera, space)
+	var near: float = strength.call(4.0, 0.0, 0.0)
+	var far: float = strength.call(9.0, 0.0, 0.0)
+	check(near > 0.4, "facing flashlight at 4 m glares (%.2f)" % near)
+	check(far > 0.0 and far < near, "weaker farther away (%.2f < %.2f)" % [far, near])
+	check(strength.call(glare.glare_range + 0.5, 0.0, 0.0) == 0.0, "none beyond the glare range")
+	var edge: float = strength.call(4.0, 14.0, 0.0)
+	check(edge > 0.0 and edge < near, "weaker near the beam edge (%.2f)" % edge)
+	check(strength.call(4.0, 30.0, 0.0) == 0.0, "none when the beam is aimed elsewhere")
+	var side: float = strength.call(4.0, 0.0, 30.0)
+	check(side > 0.0 and side < near, "weaker when the viewer looks to the side (%.2f)" % side)
+	check(strength.call(4.0, 0.0, 90.0) == 0.0, "none when the viewer looks away")
+	strength.call(4.0, 0.0, 0.0)
+	light.visible = false
+	check(glare.target_strength(light, camera, space) == 0.0, "none when the flashlight is off")
+	light.visible = true
+	var wall := StaticBody3D.new()
+	wall.collision_layer = 1
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(2.0, 2.0, 0.1)
+	shape.shape = box
+	wall.add_child(shape)
+	add_child(wall)
+	wall.global_position = camera.global_position + Vector3(0.0, 0.0, -2.0)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	check(glare.target_strength(light, camera, space) == 0.0, "blocked by a wall or closed door")
+	wall.queue_free()
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	# Smooth rise and fall, steps of 50 ms.
+	light.add_to_group(FlashlightGlare.GROUP)
+	var peak := near * glare.intensity
+	glare._process(0.05)
+	var first := glare.total()
+	check(first > 0.0 and first < peak * 0.25, "rises gradually, not instantly (%.2f of %.2f)" % [first, peak])
+	for i in 30:
+		glare._process(0.05)
+	check(absf(glare.total() - peak) < 0.01, "settles at the target (%.2f)" % glare.total())
+	light.visible = false
+	glare._process(0.05)
+	check(glare.total() > peak * 0.8, "fades out instead of cutting off")
+	for i in 50:
+		glare._process(0.05)
+	check(glare.total() == 0.0, "gone after the fade-out")
+	light.visible = true
+	for i in 30:
+		glare._process(0.05)
+	var low := 1.0
+	var high := 0.0
+	for i in 40:  # another player toggling the flashlight 5 times a second for 4 s
+		light.visible = i % 4 < 2
+		glare._process(0.05)
+		if i >= 20:
+			low = minf(low, glare.total())
+			high = maxf(high, glare.total())
+	check(high - low < 0.25 * peak, "fast toggling is damped (ripple %.2f of %.2f)" % [high - low, peak])
+	light.visible = true
+	# Several sources: combined glare and the drawn flares stay within max_total.
+	var extra: Array[SpotLight3D] = []
+	for i in 3:
+		var other := light.duplicate() as SpotLight3D
+		add_child(other)
+		other.global_transform = light.global_transform.translated(Vector3(0.3 * (i + 1), 0.0, 0.0))
+		other.look_at(camera.global_position)
+		other.add_to_group(FlashlightGlare.GROUP)
+		extra.append(other)
+	for i in 40:
+		glare._process(0.05)
+	var drawn := 0.0
+	for item in glare._draw_list:
+		drawn += float(item.strength)
+	check(glare.total() <= glare.max_total + 0.0001 and drawn <= glare.max_total + 0.0001,
+			"four sources capped (total %.2f, drawn %.2f, cap %.2f)" % [glare.total(), drawn, glare.max_total])
+	for other in extra:
+		other.queue_free()
+	light.queue_free()
+	glare.queue_free()
+	camera.queue_free()
+	# Only other players' flashlights are sources (with a bright lens); the local one is not.
+	var scene := load("res://game/player/player.tscn") as PackedScene
+	var remote := scene.instantiate() as PlayerCharacter
+	remote.setup("glare-remote", false)
+	add_child(remote)
+	remote.set_flashlight(true)
+	var lens := remote._flashlight.get_node_or_null("Lens") as MeshInstance3D
+	check(remote._flashlight.is_in_group(FlashlightGlare.GROUP) and lens != null, "remote flashlight is a glare source with a lens")
+	var local := scene.instantiate() as PlayerCharacter
+	local.setup("glare-local", true, PlayerConfig.load_default())
+	local.input.scripted = true
+	add_child(local)
+	local.set_flashlight(true)
+	check(not local._flashlight.is_in_group(FlashlightGlare.GROUP), "own flashlight never glares")
+	check(local.get_node_or_null("FlashlightGlare") is FlashlightGlare, "local player has the glare effect")
+	remote.queue_free()
+	local.queue_free()
+	await get_tree().process_frame

@@ -121,6 +121,10 @@ func _ready() -> void:
 		listener.name = "Listener"
 		head.add_child(listener)
 		listener.make_current()
+		if config.flashlight_glare_enabled:
+			var glare := FlashlightGlare.from_config(config)
+			glare.exclude = [get_rid()]
+			add_child(glare)
 	else:
 		rig.set_view_mode(false)
 
@@ -497,6 +501,28 @@ func _remote_update(delta: float) -> void:
 	update_gait(delta, Vector2(velocity.x, velocity.z).length())
 
 
+## Other players' flashlights: a small bright lens at the light (visible source) and membership in
+## FlashlightGlare.GROUP, so the viewer's FlashlightGlare reacts when the beam points at them.
+func _add_flashlight_lens() -> void:
+	_flashlight.add_to_group(FlashlightGlare.GROUP)
+	if config.flashlight_lens_radius <= 0.0:
+		return
+	var lens := MeshInstance3D.new()
+	lens.name = "Lens"
+	var sphere := SphereMesh.new()
+	sphere.radius = config.flashlight_lens_radius
+	sphere.height = config.flashlight_lens_radius * 2.0
+	sphere.radial_segments = 12
+	sphere.rings = 6
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.albedo_color = config.flashlight_color
+	sphere.material = material
+	lens.mesh = sphere
+	lens.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_flashlight.add_child(lens)
+
+
 ## Flashlight on/off: a SpotLight3D under the head (follows look pitch). The local player toggles
 ## it (action flashlight); remote peers follow the replicated flag. Shadows: local
 ## flashlight_shadows_local, others flashlight_shadows_remote (PlayerConfig). No battery.
@@ -516,6 +542,8 @@ func set_flashlight(on: bool) -> void:
 		_flashlight.shadow_enabled = config.flashlight_shadows_local if is_local else config.flashlight_shadows_remote
 		_flashlight.shadow_bias = 0.03
 		head.add_child(_flashlight)
+		if not is_local:
+			_add_flashlight_lens()
 	if _flashlight:
 		_flashlight.visible = on
 	Audio.play_at(&"flashlight_click", head.global_position, -3.0 if is_local else -6.0, 1.05 if on else 0.95, &"quiet")

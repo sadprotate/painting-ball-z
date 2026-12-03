@@ -78,6 +78,29 @@ extends Resource
 ## Shadows from other players' flashlights (each costs a shadow map; off for low-spec PCs).
 @export var flashlight_shadows_remote := false
 
+@export_group("Flashlight glare")
+## Screen glare when another player's flashlight points at this player's view (FlashlightGlare,
+## visual only). false disables it (e.g. to replace it with another effect).
+@export var flashlight_glare_enabled := true
+## Peak strength of one flare (0..1).
+@export_range(0.0, 1.0, 0.01) var flashlight_glare_intensity := 0.8
+## No glare beyond this distance (also never beyond the light's own range).
+@export_range(1.0, 60.0, 0.5, "suffix:m") var flashlight_glare_range := 14.0
+## The flare fades out when the source is this far from the centre of the view.
+@export_range(5.0, 90.0, 1.0, "suffix:°") var flashlight_glare_view_angle := 50.0
+## Flare radius at full strength, as a share of the screen height.
+@export_range(0.05, 1.0, 0.01) var flashlight_glare_size := 0.35
+## Whole-screen haze at full glare (0 = none).
+@export_range(0.0, 1.0, 0.01) var flashlight_glare_veil := 0.3
+## Cap for the combined glare of several sources.
+@export_range(0.1, 1.0, 0.01) var flashlight_glare_max_total := 0.85
+## Smoothing time constants for the glare to rise and to fade (90 % after ~2.3 × the value; no
+## flashing, fast flashlight toggling is damped).
+@export_range(0.05, 2.0, 0.01, "suffix:s") var flashlight_glare_fade_in := 0.25
+@export_range(0.05, 2.0, 0.01, "suffix:s") var flashlight_glare_fade_out := 0.4
+## Radius of the bright lens drawn at other players' flashlights.
+@export_range(0.0, 0.2, 0.005, "suffix:m") var flashlight_lens_radius := 0.035
+
 
 func pitch_limits() -> Vector2:
 	return Vector2(deg_to_rad(pitch_min), deg_to_rad(pitch_max))

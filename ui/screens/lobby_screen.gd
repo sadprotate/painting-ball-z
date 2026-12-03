@@ -49,6 +49,7 @@ func _ready() -> void:
 	_chat_input.text_submitted.connect(func(_t: String) -> void: _send_chat())
 	chat_row.add_child(_chat_input)
 	chat_row.add_child(UIKit.button("Send", _send_chat))
+	chat_row.visible = Product.text_chat_enabled()
 	right.add_child(chat_row)
 	columns.add_child(right)
 	_connection = UIKit.label("", &"DimLabel")

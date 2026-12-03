@@ -47,3 +47,11 @@ No new dependencies. EOS SDK voice is part of the already-shipped `EOSSDK-Win64-
 - No transcription, voice profiling or analytics. Logs contain states and errors only, never audio.
 - Speaking intensity from other players is clamped by the host and receivers; ranges are capped by configuration, never by the sender.
 - Global mute is enforced by EOS (hard mute) and by every legitimate client; a modified client could still render audio EOS delivers to it — acceptable for a template (documented in administration.md).
+
+## Text chat (Batch 03 Tasks 05–06)
+- Global only, in the lobby and during matches: every connected player receives every valid message regardless of position. No proximity text, private messages, teams or parties.
+- Server side is the Batch 01 `Session` chat (sessions.md "Chat"): host sanitizes (`TextRules.sanitize_chat`: control/format characters removed, whitespace collapsed), truncates to `online/chat_max_length`, rate-limits (`online/chat_burst_count` per `online/chat_burst_window_sec`, private notice when exceeded) and broadcasts; receivers sanitize again and render plain text (no BBCode). System messages (lobby created, joins, leaves, moderation) never contain the lobby code.
+- In-match HUD: `ui/hud/chat_panel.gd` (`ChatPanel`, reusable `Control`; `MatchHud.chat`). Bottom-left; shows the session history (lobby messages included); messages stay visible 10 s after the last activity, then fade over 2 s. `chat_open` (Enter) opens the input and a background and makes the history scrollable (mouse wheel); Enter sends (empty = just close); Escape cancels without opening the escape menu; losing focus closes it. A notify sound plays for other players' messages, the error sound for private notices.
+- Focus (Task 06): while the field has focus `App.gameplay_input_allowed()` is false (controls.md "Input handling"): no movement, jump, sprint, crouch, flashlight, interaction, throw/drop, view toggle or camera; push-to-talk ignores keys while `App.text_input_focused()`. The world keeps running (nothing pauses).
+- Disable: project setting `communication/text_chat_enabled = false` → no HUD chat, the lobby hides its input row, `Session.send_chat` and the host ignore messages (system messages still appear in the lobby log).
+- Test: `input_gate_probe` chat checks (see controls.md) → PASS.

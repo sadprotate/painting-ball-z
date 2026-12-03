@@ -42,6 +42,19 @@ static func online(key: String, default: Variant) -> Variant:
 	return ProjectSettings.get_setting("online/" + key, default)
 
 
+## Reads a communication/* setting (text_chat_enabled, voice_enabled; communication.md).
+static func communication(key: String, default: Variant) -> Variant:
+	return ProjectSettings.get_setting("communication/" + key, default)
+
+
+static func text_chat_enabled() -> bool:
+	return bool(communication("text_chat_enabled", true))
+
+
+static func voice_enabled() -> bool:
+	return bool(communication("voice_enabled", true))
+
+
 static func title() -> String:
 	return "%s %s" % [game_name(), version()]
 

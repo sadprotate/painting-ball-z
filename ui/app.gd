@@ -250,8 +250,18 @@ func gameplay_input_allowed() -> bool:
 	if Session.state != Session.State.ACTIVE or _escape_menu != null or _settings != null \
 			or _dialogs.get_child_count() > 0 or _exiting or _modal_panels > 0:
 		return false
+	return not text_input_focused()
+
+
+## True while a text field (chat) has keyboard focus: push-to-talk and shortcuts stay idle.
+func text_input_focused() -> bool:
 	var focus := get_viewport().gui_get_focus_owner()
-	return not (focus is LineEdit or focus is TextEdit)
+	return focus is LineEdit or focus is TextEdit
+
+
+## Re-evaluates cursor capture after an overlay (chat, panels) opened or closed.
+func refresh_input() -> void:
+	_update_mouse()
 
 
 ## Overlay panels that need the cursor (e.g. a readable sign) register while open.

@@ -55,6 +55,26 @@ func _ready() -> void:
 	await _wait(0.4)
 	_check(me.horizontal_speed() < 0.1, "focused text field blocks movement (%.2f m/s)" % me.horizontal_speed())
 	field.queue_free()
+	await _wait(0.6)
+
+	# In-match text chat (Batch 03): Enter opens, blocks input, Enter sends, Escape cancels.
+	var chat := App.instance.hud().chat
+	_check(chat != null and me.horizontal_speed() > 3.0, "walking again before opening chat")
+	_press(&"chat_open")
+	await _wait(0.4)
+	_check(chat.is_open and not App.instance.gameplay_input_allowed(), "Enter opens chat and blocks gameplay input")
+	_check(me.horizontal_speed() < 0.1 and not _hud_crosshair_visible(), "no movement or crosshair while typing")
+	var before := Session.chat_history.size()
+	chat._field.text = "gate probe message"
+	chat._field.text_submitted.emit(chat._field.text)
+	await _wait(0.6)
+	_check(Session.chat_history.size() == before + 1 and Session.chat_history[-1].text == "gate probe message", "Enter sends the message")
+	_check(not chat.is_open and App.instance.gameplay_input_allowed() and me.horizontal_speed() > 3.0, "sending closes chat and restores input")
+	_press(&"chat_open")
+	await _wait(0.3)
+	_press(&"pause_menu")
+	await _wait(0.4)
+	_check(not chat.is_open and App.instance._escape_menu == null and App.instance.gameplay_input_allowed(), "Escape closes chat without opening the menu")
 	Input.action_release(&"move_forward")
 	await _wait(0.3)
 

@@ -15,6 +15,7 @@ var _stamina_root: Control
 var _stamina_fill: ColorRect
 var _notice: Label
 var _hint: Label
+var chat: ChatPanel
 var _full_for := 0.0
 var _notice_left := 0.0
 var _hint_left := HINT_SECONDS
@@ -56,6 +57,9 @@ func _ready() -> void:
 	_hint.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_hint.position += Vector2(16, -16)
 	add_child(_hint)
+	if Product.text_chat_enabled():
+		chat = ChatPanel.new()
+		add_child(chat)
 	WorldSync.player_recovered.connect(_on_player_recovered)
 
 
@@ -115,13 +119,13 @@ static func _controls_hint() -> String:
 	var parts := PackedStringArray()
 	for item in [["move_forward", "Move"], ["sprint", "Sprint"], ["crouch", "Crouch"], ["jump", "Jump"],
 			["interact", "Interact"], ["throw", "Throw"], ["drop", "Drop"], ["flashlight", "Flashlight"],
-			["toggle_view", "View"], ["pause_menu", "Menu"], ["toggle_diagnostics", "Diagnostics"]]:
+			["toggle_view", "View"], ["chat_open", "Chat"], ["pause_menu", "Menu"], ["toggle_diagnostics", "Diagnostics"]]:
 		var label := PlayerInput.action_label(item[0])
 		if item[0] == "move_forward":
 			label = "%s%s%s%s" % [label, PlayerInput.action_label(&"move_left"), PlayerInput.action_label(&"move_back"), PlayerInput.action_label(&"move_right")]
 		parts.append("%s %s" % [label, item[1]])
-	return "  ·  ".join(parts.slice(0, 5)) + "
-" + "  ·  ".join(parts.slice(5))
+	return "  ·  ".join(parts.slice(0, 6)) + "
+" + "  ·  ".join(parts.slice(6))
 
 
 ## Dot; ring when an interactable is targeted. Dark outline keeps it visible on bright walls.

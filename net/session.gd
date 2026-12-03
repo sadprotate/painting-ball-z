@@ -780,7 +780,7 @@ func _check_loading_deadline() -> void:
 # --- Chat -----------------------------------------------------------------------------------
 
 func send_chat(text: String) -> void:
-	if not is_in_session():
+	if not is_in_session() or not Product.text_chat_enabled():
 		return
 	if is_host:
 		_host_chat(local_user_id(), text)
@@ -797,6 +797,8 @@ func _rpc_chat_request(text: Variant) -> void:
 
 
 func _host_chat(user_id: String, raw: String) -> void:
+	if not Product.text_chat_enabled():
+		return
 	var max_length := int(Product.online("chat_max_length", 200))
 	var text := TextRules.sanitize_chat(raw.left(max_length * 4), max_length)
 	if text == "" or not roster.has(user_id):

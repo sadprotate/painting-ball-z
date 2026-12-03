@@ -27,6 +27,11 @@ WorldSync="*res://net/world_sync.gd"
 GameNoise="*res://game/noise/game_noise.gd"
 Audio="*res://audio/audio_manager.gd"
 
+[communication]
+
+text_chat_enabled=true
+voice_enabled=true
+
 [display]
 
 window/stretch/mode="canvas_items"

@@ -51,6 +51,8 @@ func _process(delta: float) -> void:
 		"Ping: %s" % _ping_text(),
 		"Packet loss: not measured",
 	])
+	if Product.voice_enabled():
+		lines.append(Voice.diagnostics_text())
 	_label.text = "\n".join(lines)
 
 

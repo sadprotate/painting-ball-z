@@ -12,6 +12,7 @@ var _failures := PackedStringArray()
 
 
 func _ready() -> void:
+	Settings.set_value("voice", "consent", "granted")  # no microphone notice dialog in the probe
 	add_child(load("res://ui/app.tscn").instantiate())
 	await _wait(1.5)
 	Session.host_lobby({name = "Input probe", public = false, capacity = 2, late_join = false})
@@ -78,6 +79,34 @@ func _ready() -> void:
 	Input.action_release(&"move_forward")
 	await _wait(0.3)
 
+	# Push-to-talk (Batch 03): transmits only while held with gameplay input free; typing in chat
+	# or opening a menu never transmits and releases a held key (no stuck transmission).
+	Voice.set_mode(Voice.Mode.PUSH_TO_TALK)
+	_key(KEY_T, true)
+	await _wait(0.1)
+	_check(Voice._ptt_held(), "push-to-talk key held arms transmission")
+	_key(KEY_T, false)
+	await _wait(0.1)
+	_check(not Voice._ptt_held(), "releasing push-to-talk stops")
+	_press(&"chat_open")
+	await _wait(0.2)
+	_key(KEY_T, true)
+	await _wait(0.1)
+	_check(not Voice._ptt_held(), "typing T in chat does not transmit")
+	_key(KEY_T, false)
+	_press(&"pause_menu")
+	await _wait(0.3)
+	_key(KEY_T, true)
+	await _wait(0.1)
+	_check(Voice._ptt_held(), "push-to-talk works again after chat")
+	_press(&"pause_menu")
+	await _wait(0.3)
+	_check(App.instance._escape_menu != null and not Voice._ptt_held(), "opening the menu releases a held push-to-talk")
+	_key(KEY_T, false)
+	_press(&"pause_menu")
+	await _wait(0.3)
+	Voice.set_mode(Voice.Mode.VOICE_ACTIVATION)
+
 	# Readable sign (arena start sign at (4, 0, -10.5), facing +Z).
 	WorldSync.teleport_player(me.user_id, Vector3(4.0, 0.05, -8.8), 0.0)
 	me.pitch = deg_to_rad(-5.0)
@@ -107,6 +136,15 @@ func _press(action: StringName) -> void:
 	var release := InputEventAction.new()
 	release.action = action
 	Input.parse_input_event(release)
+
+
+func _key(physical: Key, pressed: bool) -> void:
+	var event := InputEventKey.new()
+	event.physical_keycode = physical
+	event.keycode = physical
+	event.unicode = 116 if physical == KEY_T else 0
+	event.pressed = pressed
+	Input.parse_input_event(event)
 
 
 func _hud_crosshair_visible() -> bool:

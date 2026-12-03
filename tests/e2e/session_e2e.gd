@@ -25,7 +25,8 @@ func _ready() -> void:
 	if _args.has("--e2e-with-app"):
 		# Full UI and real world loading (App calls Session.report_loaded itself).
 		add_child(load("res://ui/app.tscn").instantiate())
-	elif str(_args.get("--e2e-role", "")).ends_with("_play") or str(_args.get("--e2e-role", "")).ends_with("_objects"):
+	elif str(_args.get("--e2e-role", "")).ends_with("_play") or str(_args.get("--e2e-role", "")).ends_with("_objects") \
+			or str(_args.get("--e2e-role", "")).ends_with("_voice"):
 		Session.state_changed.connect(_load_world_without_app)
 	else:
 		Session.state_changed.connect(func(s: Session.State) -> void:
@@ -46,6 +47,8 @@ func _ready() -> void:
 		"client_play": ok = await _client_play()
 		"host_objects": ok = await _host_objects()
 		"client_objects": ok = await _client_objects()
+		"host_voice": ok = await _host_voice()
+		"client_voice": ok = await _client_voice()
 	_log("RESULT %s %s" % [role, "PASS" if ok else "FAIL"])
 	Audio.stop_all()  # release playing streams before exit (no leak report)
 	await get_tree().process_frame
@@ -416,6 +419,176 @@ func _client_objects() -> bool:
 	await get_tree().create_timer(1.0).timeout
 	await Session.leave()
 	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
+
+
+## Batch 03 voice pair (local ENet transport, synthetic microphone; not EOS evidence): lobby
+## voice is global, match voice is spatial with distance and speaking intensity, metadata is
+## validated and bounded by the host, voice noise events, local mute, cleanup on leave.
+func _host_voice() -> bool:
+	for file in DirAccess.get_files_at(_dir()):
+		if file.begins_with("mark_"):
+			DirAccess.remove_absolute(_dir().path_join(file))
+	_prepare_voice()
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	Session.host_lobby({name = "E2E voice", public = false, capacity = 4, late_join = false})
+	if not await _step("lobby created", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+	if not await _step("voice channel connected", func() -> bool: return Voice.transport.is_connected_to_channel(), 10): return false
+	var file := FileAccess.open(_dir().path_join("code.txt"), FileAccess.WRITE)
+	file.store_string(Session.lobby_code())
+	file.close()
+	if not await _step("client in roster", func() -> bool: return Session.roster.size() == 2, 90): return false
+	var client := ""
+	for user_id: String in Session.roster:
+		if user_id != Session.local_user_id():
+			client = user_id
+	# 1. Lobby: client voice arrives and plays globally (no spatial route).
+	await _wait_mark("client_lobby_speaking")
+	if not await _step("client voice received", func() -> bool: return Voice.speakers.has(client) and Voice.transport.stats.frames_received > 20, 5): return false
+	if not await _step("client speaking indicator", func() -> bool: return Voice.is_speaking(client), 3): return false
+	var speaker: VoiceSpeaker = Voice.speakers[client]
+	if not await _step("lobby voice is global", func() -> bool:
+			return speaker.tap(VoiceTap.Kind.GLOBAL) != null and speaker.tap(VoiceTap.Kind.GLOBAL).target_gain > 0.9 and speaker.tap(VoiceTap.Kind.DIRECT) == null, 3): return false
+	await _speak(1.0, 0.0563)
+	_mark("host_lobby_spoke")
+	await _wait_mark("client_heard_host")
+	# 2. Match: spatial voice with distance and speaking intensity.
+	Session.set_ready(true)
+	if not await _step("all ready", func() -> bool: return Session.all_ready(), 20): return false
+	if Session.start_match() != "": return false
+	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 30): return false
+	if not await _step("both characters spawned", func() -> bool: return WorldSync.players.size() == 2 and WorldSync.local_player() != null, 10): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var y := me.global_position.y
+	WorldSync.teleport_player(Session.local_user_id(), Vector3(-12, y, 44), 0.0, "test")
+	WorldSync.teleport_player(client, Vector3(-8, y, 44), 0.0, "test")
+	await get_tree().create_timer(0.6).timeout
+	_mark("placed_near")
+	await _wait_mark("client_speaking_normal")
+	var direct := speaker.tap(VoiceTap.Kind.DIRECT)
+	if not await _step("spatial route at 4 m", func() -> bool:
+			return speaker.tap(VoiceTap.Kind.DIRECT) != null and speaker.tap(VoiceTap.Kind.DIRECT).target_gain > 0.3 and speaker.tap(VoiceTap.Kind.GLOBAL).target_gain == 0.0, 3): return false
+	direct = speaker.tap(VoiceTap.Kind.DIRECT)
+	var normal_intensity := float(Voice.remote.get(client, {}).get("intensity", -1.0))
+	var events := GameNoise.recent.filter(func(e: Dictionary) -> bool: return e.category == &"voice" and e.source_id == client)
+	_log("normal: intensity %.2f, gain %.2f, voice noise events %d (radius %s)" % [normal_intensity, direct.target_gain, events.size(), events[-1].radius if not events.is_empty() else "-"])
+	if events.is_empty() or absf(normal_intensity - 0.5) > 0.2: return false
+	if absf(float(events[-1].radius) - SpeakingIntensity.range_for(float(events[-1].intensity), Voice.config)) > 0.01: return false
+	await _wait_mark("client_spoke_normal")
+	WorldSync.teleport_player(client, Vector3(13, y, 44), 0.0, "test")  # 25 m
+	await get_tree().create_timer(0.6).timeout
+	_mark("placed_far")
+	await _wait_mark("client_speaking_far_normal")
+	_log("normal at 25 m: gain %.3f" % direct.target_gain)
+	if direct.target_gain > 0.0001: return false
+	await _wait_mark("client_shouting")
+	if not await _step("shout audible at 25 m", func() -> bool: return direct.target_gain > 0.01, 3): return false
+	_log("shout at 25 m: intensity %.2f, gain %.3f" % [float(Voice.remote.get(client, {}).get("intensity", -1.0)), direct.target_gain])
+	await _wait_mark("client_shouted")
+	if not await _step("speaking ended", func() -> bool: return not Voice.remote.has(client), 3): return false
+	# 3. Hostile metadata is bounded; invalid device routes are rejected.
+	await _wait_mark("client_sent_bad_meta")
+	await get_tree().create_timer(0.3).timeout
+	var meta: Dictionary = Voice.remote.get(client, {})
+	_log("hostile metadata -> %s" % str(meta))
+	if meta.is_empty() or float(meta.intensity) > 1.0 or str(meta.route) != "": return false
+	# 4. Local mute stops reception; unmute resumes it.
+	var pref_before: Dictionary = Voice.player_prefs(client).duplicate()
+	Voice.set_player_muted(client, true)
+	_mark("host_muted")
+	await _wait_mark("client_spoke_muted")
+	var muted_frames := int(Voice.transport.stats.frames_received)
+	await get_tree().create_timer(0.5).timeout
+	if Voice.transport.stats.frames_received != muted_frames: return false
+	Voice.set_player_muted(client, false)
+	Voice.set_player_volume(client, float(pref_before.volume))
+	_mark("host_unmuted")
+	await _wait_mark("client_spoke_unmuted")
+	if not await _step("unmuted voice received", func() -> bool: return Voice.transport.stats.frames_received > muted_frames + 20, 3): return false
+	# 5. Leaving removes the speaker.
+	if not await _step("client speaker removed", func() -> bool: return not Voice.speakers.has(client), 30): return false
+	_log("voice stats %s transport %s" % [str(Voice.stats), str(Voice.transport.stats)])
+	await Session.leave()
+	if not await _step("voice channel closed", func() -> bool: return Voice.transport.state == VoiceTransport.State.OFF and not Voice.mic.is_requested(&"session"), 10): return false
+	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
+
+
+func _client_voice() -> bool:
+	_prepare_voice()
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	var code := await _read_code()
+	if code == "" or Session.join_by_code(code) != "": return false
+	if not await _step("joined lobby", func() -> bool: return Session.state == Session.State.LOBBY, 60): return false
+	if not await _step("voice channel connected", func() -> bool: return Voice.transport.is_connected_to_channel(), 10): return false
+	if not await _step("session microphone requested", func() -> bool: return Voice.mic.is_requested(&"session"), 3): return false
+	await _speak(0.3, 0.0563)
+	_mark("client_lobby_speaking")
+	await _speak(1.0, 0.0563)
+	await _wait_mark("host_lobby_spoke")
+	var host := Session.host_entry().user_id as String
+	if not await _step("host voice received (global)", func() -> bool:
+			return Voice.speakers.has(host) and Voice.speakers[host].tap(VoiceTap.Kind.GLOBAL) != null, 3): return false
+	_mark("client_heard_host")
+	Session.set_ready(true)
+	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 40): return false
+	if not await _step("both characters spawned", func() -> bool: return WorldSync.players.size() == 2 and WorldSync.local_player() != null, 10): return false
+	WorldSync.local_player().input.scripted = true
+	await _wait_mark("placed_near")
+	await _speak(0.8, 0.0563)  # normal speech (-28 dB)
+	_mark("client_speaking_normal")
+	await _speak(1.2, 0.0563)
+	_mark("client_spoke_normal")
+	await _wait_mark("placed_far")
+	await _speak(0.8, 0.0563)
+	_mark("client_speaking_far_normal")
+	await _speak(0.8, 0.0563)
+	await _speak(0.4, 0.355)  # shouting (-12 dB)
+	_mark("client_shouting")
+	await _speak(1.2, 0.355)
+	_mark("client_shouted")
+	await get_tree().create_timer(1.0).timeout  # transmission ended (watchdog/hangover)
+	Voice._rpc_meta.rpc_id(1, 9999, 65535)  # hostile: out-of-range intensity, unknown route
+	_mark("client_sent_bad_meta")
+	await _wait_mark("host_muted")
+	await _speak(1.0, 0.0563)
+	_mark("client_spoke_muted")
+	await _wait_mark("host_unmuted")
+	await _speak(1.0, 0.0563)
+	_mark("client_spoke_unmuted")
+	await get_tree().create_timer(0.5).timeout
+	await Session.leave()
+	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
+
+
+## Headless instances have no microphone: accept the notice, use voice activation, and stop the
+## real capture loop so only the synthetic chunks from _speak() reach Voice.
+func _prepare_voice() -> void:
+	Settings.set_value("voice", "consent", "granted")
+	Settings.set_value("voice", "mode", Voice.Mode.VOICE_ACTIVATION)
+	Settings.set_value("voice", "gain_db", 0.0)
+	Voice.mic.gain_db = 0.0
+	Voice.mic.set_process(false)
+
+
+## Feeds a 220 Hz sine of the given peak amplitude as real-time 10 ms microphone chunks.
+func _speak(seconds: float, amplitude: float) -> void:
+	var rate := Voice.mic.sample_rate
+	var n := Voice.mic.chunk_frames
+	var start := Time.get_ticks_msec()
+	var sent := 0
+	var phase := 0
+	while Time.get_ticks_msec() - start < int(seconds * 1000.0):
+		var due := (Time.get_ticks_msec() - start) / 10
+		while sent < due:
+			var raw := PackedVector2Array()
+			raw.resize(n)
+			for i in n:
+				var v := amplitude * sin(TAU * 220.0 * float(phase + i) / rate)
+				raw[i] = Vector2(v, v)
+			phase += n
+			Voice.mic._process_chunk(raw)
+			sent += 1
+		await get_tree().process_frame
 
 
 func _host_until_active() -> bool:

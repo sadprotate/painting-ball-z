@@ -207,7 +207,10 @@ func create_lobby(options: Dictionary) -> Dictionary:
 				opts.allow_invites = false
 				opts.enable_join_by_id = true
 				opts.disable_host_migration = true
-				opts.enable_rtc_room = false
+				opts.enable_rtc_room = Product.voice_enabled()
+				if opts.enable_rtc_room:
+					opts.local_rtc_options = rtc_options()
+				opts.rejoin_after_kick_requires_invite = true
 				opts.client_data = tag
 				EOS.Lobby.LobbyInterface.create_lobby(opts),
 			-1.0, func(late: Dictionary) -> void: _release_lobby(str(late.get("lobby_id", "")), true))
@@ -308,6 +311,8 @@ func join_lobby(lobby: Dictionary) -> Dictionary:
 				opts.local_user_id = local_user_id
 				opts.lobby_details = details
 				opts.presence_enabled = false
+				if Product.voice_enabled():
+					opts.local_rtc_options = rtc_options()
 				opts.client_data = tag
 				EOS.Lobby.LobbyInterface.join_lobby(opts), -1.0, on_late)
 		# Private (JoinViaPresence) lobbies are found by ID search; if EOS refuses a details-based
@@ -323,6 +328,8 @@ func join_lobby(lobby: Dictionary) -> Dictionary:
 				opts.local_user_id = local_user_id
 				opts.lobby_id = lobby_id
 				opts.presence_enabled = false
+				if Product.voice_enabled():
+					opts.local_rtc_options = rtc_options()
 				opts.client_data = tag
 				EOS.Lobby.LobbyInterface.join_lobby_by_id(opts), -1.0, on_late)
 	if not joined.ok:
@@ -489,6 +496,17 @@ func _describe_lobby_error(result: Dictionary) -> String:
 # EOS P2P through EOSGMultiplayerPeer (NAT traversal; EOS relays are used automatically when a
 # direct connection fails). Socket name derives from the lobby code so peers of different
 # lobbies never mix. Godot reliable/unreliable transfer modes map to EOS packet reliability.
+
+## Lobby RTC room options: MFT supplies and renders all audio itself (communication.md
+## "Voice architecture"); EOS never opens audio devices.
+static func rtc_options() -> Dictionary:
+	return {flags = 0, use_manual_audio_input = true, use_manual_audio_output = true,
+		local_audio_device_input_starts_muted = false}
+
+
+func create_voice_transport() -> VoiceTransport:
+	return EOSVoiceTransport.new()
+
 
 func create_host_peer() -> MultiplayerPeer:
 	var peer := EOSGMultiplayerPeer.new()

@@ -48,6 +48,75 @@ No new dependencies. EOS SDK voice is part of the already-shipped `EOSSDK-Win64-
 - Speaking intensity from other players is clamped by the host and receivers; ranges are capped by configuration, never by the sender.
 - Global mute is enforced by EOS (hard mute) and by every legitimate client; a modified client could still render audio EOS delivers to it — acceptable for a template (documented in administration.md).
 
+## Voice (Batch 03 Tasks 04, 07–13)
+
+### Components (Task 04 separation)
+| Concern | Code |
+| --- | --- |
+| Orchestration, modes, notice, metadata, playback routing, noise events | `audio/voice/voice.gd` (autoload `Voice`) |
+| Microphone capture, devices, gain, level, availability | `audio/voice/mic_capture.gd` (`MicCapture`, child `Voice/Mic`) |
+| Voice activation | `audio/voice/voice_activity.gd` (`VoiceActivity`, pure logic) |
+| Speaking intensity, hearing range, distance curve, calibration | `audio/voice/speaking_intensity.gd` (`SpeakingIntensity`, pure logic) |
+| Transport contract | `net/voice/voice_transport.gd` (`VoiceTransport`); provider factory `NetworkProvider.create_voice_transport()` |
+| EOS transport | `net/eos/eos_voice_transport.gd` (`EOSVoiceTransport`, the only voice code calling EOS) |
+| Development transport | `net/local/peer_voice_transport.gd` (`PeerVoiceTransport`, `--provider=enet` only) |
+| Per-speaker playback | `audio/voice/voice_speaker.gd` (`VoiceSpeaker`), `audio/voice/voice_tap.gd` (`VoiceTap`: GLOBAL / DIRECT / DEVICE routes) |
+| Audio profiles | `audio/voice/voice_profile.gd` (`VoiceProfile`), `audio/voice/profiles/*.tres` |
+| Acoustics | autoload `Acoustics` (audio.md "Acoustics") |
+| Configuration | `audio/voice/voice_config.gd` (`VoiceConfig`), `audio/voice/default_voice_config.tres`, project setting `communication/voice_config` |
+| Settings UI | `ui/settings_panel.gd` Voice tab (settings_ui.md) |
+| Moderation | administration.md |
+
+Channels: **global** (lobby and any non-match state), **proximity** (direct 3D route in a match) and **explicit routes** (device net_id carried in the metadata; intercoms/radios, "Remote voice routing"). A future team/party channel = another route kind decided in `Voice._update_playback()` plus host validation in `_host_validate_route()`; no membership system exists. Identity is always the stable `user_id` (EOS PUID), never the peer ID. Disable voice with `communication/voice_enabled = false` (no RTC room, no transport, no capture, settings show "disabled"; text chat unaffected).
+
+### Microphone and devices (Task 07)
+- `MicCapture` opens the OS device only while a user requests it: `&"session"` (in LOBBY/STARTING/LOADING/ACTIVE with the notice accepted and a transmitting mode), `&"test"` (settings test), `&"calibration"`, `&"recorder"`. Otherwise the stream is stopped (no continuous capture). The capture bus `VoiceCapture` is muted (never heard).
+- Chunks: 10 ms at the mix rate (`AudioServer.get_mix_rate()`, 44.1 or 48 kHz; EOS accepts both), mono = (L+R)/2 × gain, int16; level = RMS dBFS after gain.
+- Devices: input list/selection `Settings [voice] input_device` (`Default` = system default); output list/selection `Settings [audio] output_device` (`Audio.set_output_device`). A disappearing input device falls back to the default (polled every 2 s).
+- Availability: status OFF / STARTING / OK / NO_SIGNAL (no chunks for 1.5 s: no device or Windows privacy blocks desktop apps) / SILENT (only digital silence for 4 s); messages shown in Settings > Voice and logged once. Failures never block lobby or gameplay.
+
+### Microphone notice and modes (Task 08)
+- First lobby with voice available: App shows the notice (`App._ask_voice_consent`): "Enable microphone" → `Settings [voice] consent = "granted"`; "Keep microphone off"/Escape → `"declined"`. Nothing is captured or sent before "granted". Choosing a transmitting mode in Settings also accepts the notice.
+- Modes (`Settings [voice] mode`): `VOICE_ACTIVATION` (default), `PUSH_TO_TALK`, `OFF`. `Voice.effective_mode()` is OFF until the notice is accepted.
+- Voice activation (`VoiceActivity`): effective threshold = max(player threshold, noise floor + `noise_floor_margin_db`); the floor follows the minimum level (drops at once, rises `noise_floor_rise_db_per_sec`, also while open) so steady fan/hum noise closes the gate within seconds; opens after `activation_frames` frames above it (single clicks ignored), stays open `hangover_ms` after speech (no flicker, no clipped endings); `preroll_ms` of audio before activation is sent when it opens (no clipped starts).
+- Push-to-talk: action `push_to_talk` (default T, physical key; rebindable to a key or mouse button 3–9 in Settings, saved as `Settings [controls] push_to_talk`; Enter/Escape refused). Armed only by a key press while `App.voice_keys_allowed()` (no text field, dialog, settings or escape menu, window focused); any of those releases it (no stuck transmission); leaving the session releases it.
+- Watchdog: a transmission stops if no microphone chunk arrived for 300 ms (device lost).
+- Suppression: the settings mic test, calibration and the recorder block all transmission (`Voice.set_suppressed`); host global mute blocks capture and sending.
+- Microphone disabled: no capture, no sending; incoming voice is unaffected.
+
+### Lobby and proximity voice (Tasks 10–11)
+- The transport starts when the session enters LOBBY (EOS: the lobby's RTC room, joined with the lobby; `EOSVoiceTransport.start()` waits up to 20 s for the room, then FAILED with a message) and stops on MAIN_MENU/FAILED/LEAVING. The same room carries lobby and match voice (no reconnect at match start).
+- Playback: one `VoiceSpeaker` per remote user_id, created on its first audio, removed when it leaves the roster or the session ends (no stale participants). Lobby (and any state without a local character): one GLOBAL 2D tap on the `Voice` bus, no distance or obstruction. ACTIVE match: the DIRECT 3D tap at the speaker's head (`PlayerCharacter.head`), `ATTENUATION_DISABLED` + gain computed by Voice = player volume × `Acoustics.evaluate()` gain × `SpeakingIntensity.distance_gain(distance, range)`; direction from the 3D panning with the head `AudioListener3D`; gain smoothed over `gain_smoothing_sec`. Taps push audio only while audible; buffered audio beyond `playback_max_latency_ms` is dropped.
+- Speaking indicators: `Voice.is_speaking(user_id)` (local: transmitting; remote: recent metadata or audio) → lobby roster `>>` marker, Player Management (Tab), `speaking_changed` signal. HUD top right shows "Transmitting" or a blocking problem (muted by the host, microphone problem).
+- Per-player volume (0–200 %) and local mute: `Voice.player_prefs()` saved in `Settings [voice_players]` by stable id (UI: Player Management); incoming master = `Voice` bus volume (Settings > Audio "Incoming voice").
+
+### Speaking intensity (Task 12)
+- Loudness only (no emotion or state inference). `SpeakingIntensity.level_to_intensity`: ≤ `whisper_level_db` → 0, `normal_level_db` → 0.5, ≥ `shout_level_db` → 1 (piecewise linear in dB), after the player's calibration offset (bounded by `calibration_limit_db`; Settings > Voice "Calibrate (3 s)" measures ordinary speech, median above the VAD threshold).
+- Smoothing: attack `intensity_attack_sec`, release `intensity_release_sec`; noise floor via VAD (intensity only rises while speech is detected).
+- Hearing range: whisper `whisper_range` (5 m) → normal `normal_range` (15 m) → shout `shout_range` (30 m), clamped to [`min_range`, `max_range`] for any input or config; propagation curve `rolloff_curve` (optional Curve) or `(1 − t)^rolloff_exponent` beyond `full_volume_distance`.
+- Gain is applied before intensity is measured; the gain range is bounded (`gain_min_db`..`gain_max_db`), and the range cap makes sensitive microphones unable to exceed `max_range`. No SDK AGC/processing is in the path (EOS manual input), so the measured level is the real (gain-adjusted) level. Accuracy limit: different microphones and distances to the mouth differ by ±10 dB; calibration reduces this; HUMAN TEST REQUIRED for real voices.
+- Listener volume, local mute and per-player volume never change intensity, range or noise events.
+
+### Voice metadata protocol
+- Client → host `Voice._rpc_meta(intensity_u8, route_u16)` unreliable at `metadata_rate_hz` (10 Hz) while transmitting; `_rpc_meta_end()` reliable when it stops. Host validates: sender's user_id from the peer, in the roster, not globally muted; intensity clamped 0..1; route index → device entity that `is_held_by(user_id)` or "" (direct).
+- Host → clients `_rpc_metas(packet)` unreliable at 10 Hz: 4 bytes per transmitting speaker `[roster order u8, intensity u8, route u16]` (8 players = 32 bytes, far under the 1170-byte EOS limit); `_rpc_meta_ended(order)` reliable. Speakers time out after `speaker_timeout_ms`.
+- Limitation: EOS RTC audio does not pass through the host, so the host cannot verify that metadata matches real audio; a modified client could fake bounded speaking metadata (intensity ≤ 1, its own position only).
+
+### Voice noise events (Task 13)
+Host-only, from validated metadata, at most one per speaker per 250 ms (`Voice.NOISE_INTERVAL_MS`), only in ACTIVE: `GameNoise.emit_event(head position, user_id, &"voice", intensity 0..1, radius = hearing range, {channel = &"proximity" | &"device", device})`, plus `&"voice_device"` events at each receiving device speaker for routed voice. Never contain audio or speech content. Globally muted players produce none (metadata rejected).
+
+### Configuration (`VoiceConfig`, `audio/voice/default_voice_config.tres`)
+Capture gain range/default; VAD threshold range/default, activation frames, hangover, pre-roll, noise margin/rise; intensity levels, ranges, min/max, attack/release, calibration limit; proximity full-volume distance, rolloff exponent/curve, gain smoothing; metadata rate, speaker timeout, playback latency; profiles natural/intercom/radio; recorder max seconds. Replace the resource or point `communication/voice_config` at another one.
+
+### Tests (Batch 03)
+| Test | Command | Result |
+| --- | --- | --- |
+| Unit: VAD, intensity/ranges/calibration, capture conversion + modes/notice | `godot --headless --path . res://tests/unit/unit_tests.tscn -- --profile=dev7 --provider=none --only=voice_activity` (also `speaking_intensity`, `voice_capture_and_modes`) | PASS |
+| Voice pair (local ENet transport, synthetic microphone) | `bash tests/e2e/run_pair.sh <godot> <dir> host_voice:client_voice --provider=enet` | PASS: lobby voice global, match voice spatial (normal at 4 m gain 0.75, at 25 m 0; shout at 25 m audible), intensity 0.51/0.96, voice noise events with radius = range, hostile metadata clamped, local mute stops reception, speaker removed on leave, channel and microphone released |
+| Real EOS, one identity | `godot --headless --path . res://tests/probes/voice_solo_probe.tscn -- --profile=dev1` | PASS: lobby RTC room connected via Session, 119 frames accepted (0 errors), transmission ends, room and microphone released |
+| Push-to-talk gating (windowed) | `input_gate_probe` (controls.md) | PASS |
+| Two EOS identities hearing each other, real microphones, devices, Windows privacy denial | — | HUMAN TEST REQUIRED (PLAYTEST.md) |
+
 ## Text chat (Batch 03 Tasks 05–06)
 - Global only, in the lobby and during matches: every connected player receives every valid message regardless of position. No proximity text, private messages, teams or parties.
 - Server side is the Batch 01 `Session` chat (sessions.md "Chat"): host sanitizes (`TextRules.sanitize_chat`: control/format characters removed, whitespace collapsed), truncates to `online/chat_max_length`, rate-limits (`online/chat_burst_count` per `online/chat_burst_window_sec`, private notice when exceeded) and broadcasts; receivers sanitize again and render plain text (no BBCode). System messages (lobby created, joins, leaves, moderation) never contain the lobby code.

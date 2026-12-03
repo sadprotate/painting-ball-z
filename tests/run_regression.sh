@@ -36,6 +36,7 @@ if [ "$P" = "eos" ]; then
 	run eos_lobbies 0 timeout 200 "$G" --headless --path . res://tests/probes/eos_lobby_probe.tscn -- --profile=dev1
 	run eos_p2p 0 timeout 200 "$G" --headless --path . res://tests/probes/eos_p2p_probe.tscn -- --profile=dev1
 	run lobby_browser 0 timeout 200 "$G" --headless --path . res://tests/probes/browser_probe.tscn -- --profile=dev1
+	run voice_solo_eos 0 timeout 150 "$G" --headless --path . res://tests/probes/voice_solo_probe.tscn -- --profile=dev1
 	echo "Note: two-identity session pairs below fail on one Windows user with EOS (shared PUID)."
 fi
 pair session_ui client --e2e-with-app
@@ -43,6 +44,7 @@ pair session_private client --e2e-private
 pair badproto client_badproto
 pair gameplay_ui host_play:client_play --e2e-with-app
 pair objects host_objects:client_objects
+pair voice host_voice:client_voice
 pair host_leave host_leave:client_hostleft
 pair host_crash host_crash:client_hostleft
 run cancel_join 0 timeout 120 "$G" --headless --path . res://tests/e2e/session_e2e.tscn -- --profile=dev3 --e2e-role=client_cancel $PA

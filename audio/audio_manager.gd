@@ -11,6 +11,9 @@ extends Node
 const BUSES: PackedStringArray = ["Master", "Music", "UI", "Effects", "Ambience", "Voice"]
 const LIBRARY_PATH := "res://audio/audio_library.tres"
 const MIN_REPEAT_MSEC := 60
+const OUTPUT_DEFAULT := "Default"
+## Source buses at or above this cutoff bypass their acoustic low-pass.
+const CUTOFF_BYPASS_HZ := 19000.0
 const DEFAULT_VOLUMES := {Master = 0.8, Music = 0.5, UI = 0.8, Effects = 0.8, Ambience = 0.8, Voice = 0.8}
 
 var library: AudioLibrary
@@ -22,6 +25,8 @@ var _last_played: Dictionary = {}  # sound id -> msec
 var _pool: Array[AudioStreamPlayer3D] = []  # positional one-shots (play_at)
 var _pool_next := 0
 var _recent_positional: Dictionary = {}  # "id@cell" -> msec (duplicate guard)
+var _free_buses: Array[String] = []
+var _bus_serial := 0
 const POOL_SIZE := 24
 const POSITIONAL_REPEAT_MSEC := 40
 ## Spatial profiles for positional sounds (docs/features/audio.md "Positional audio"): bus,
@@ -46,6 +51,9 @@ func _ready() -> void:
 			AudioServer.add_bus()
 			AudioServer.set_bus_name(AudioServer.bus_count - 1, bus)
 		_apply_volume(bus, get_volume(bus))
+	var device := str(Settings.get_value("audio", "output_device", OUTPUT_DEFAULT))
+	if device != OUTPUT_DEFAULT:
+		set_output_device(device)
 	_music = AudioStreamPlayer.new()
 	_music.bus = "Music"
 	_music.finished.connect(_on_music_finished)
@@ -182,6 +190,70 @@ func stop_music(fade_sec: float = 0.6) -> void:
 
 func current_music() -> StringName:
 	return _music_id
+
+
+## Output device for all game audio, voices included ("Default" follows the system default).
+## Persisted in Settings [audio] output_device; an unknown device falls back to the default.
+func set_output_device(device: String) -> void:
+	if not (device in AudioServer.get_output_device_list()):
+		device = OUTPUT_DEFAULT
+	AudioServer.output_device = device
+	Settings.set_value("audio", "output_device", device)
+
+
+func output_device() -> String:
+	return AudioServer.output_device
+
+
+# --- Source buses (Batch 03) -----------------------------------------------------------------
+# Long-lived positional sources (voice routes, emitters, recorder playback) get a dedicated bus:
+# effect 0 is the acoustic low-pass (Acoustics sets its cutoff smoothly), then optional extra
+# effects (communication profiles). Buses are reused and never removed, so indices stay stable.
+
+func acquire_bus(send: String, extra_effects: Array[AudioEffect] = []) -> String:
+	var bus_name: String
+	if _free_buses.is_empty():
+		_bus_serial += 1
+		bus_name = "Source%d" % _bus_serial
+		AudioServer.add_bus()
+		AudioServer.set_bus_name(AudioServer.bus_count - 1, bus_name)
+	else:
+		bus_name = _free_buses.pop_back()
+	var index := AudioServer.get_bus_index(bus_name)
+	while AudioServer.get_bus_effect_count(index) > 0:
+		AudioServer.remove_bus_effect(index, 0)
+	var low_pass := AudioEffectLowPassFilter.new()
+	low_pass.cutoff_hz = 20000.0
+	AudioServer.add_bus_effect(index, low_pass)
+	AudioServer.set_bus_effect_enabled(index, 0, false)
+	for effect in extra_effects:
+		AudioServer.add_bus_effect(index, effect)
+	AudioServer.set_bus_send(index, send)
+	AudioServer.set_bus_volume_db(index, 0.0)
+	AudioServer.set_bus_mute(index, false)
+	return bus_name
+
+
+func release_bus(bus_name: String) -> void:
+	var index := AudioServer.get_bus_index(bus_name)
+	if index == -1 or bus_name in _free_buses:
+		return
+	AudioServer.set_bus_mute(index, true)
+	_free_buses.append(bus_name)
+
+
+## Acoustic muffling of a source bus (Hz; >= CUTOFF_BYPASS_HZ disables the filter).
+func set_bus_cutoff(bus_name: String, cutoff_hz: float) -> void:
+	var index := AudioServer.get_bus_index(bus_name)
+	if index == -1 or AudioServer.get_bus_effect_count(index) == 0:
+		return
+	var bypass := cutoff_hz >= CUTOFF_BYPASS_HZ
+	if AudioServer.is_bus_effect_enabled(index, 0) == bypass:
+		AudioServer.set_bus_effect_enabled(index, 0, not bypass)
+	if not bypass:
+		var low_pass := AudioServer.get_bus_effect(index, 0) as AudioEffectLowPassFilter
+		if low_pass and absf(low_pass.cutoff_hz - cutoff_hz) > 1.0:
+			low_pass.cutoff_hz = cutoff_hz
 
 
 func _play(id: StringName, bus: String) -> void:

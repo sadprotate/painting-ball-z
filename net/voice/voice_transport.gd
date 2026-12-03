@@ -1,0 +1,59 @@
+class_name VoiceTransport
+extends Node
+## Voice transport contract (docs/features/communication.md "Voice architecture"). Carries audio
+## only: 10 ms int16 mono frames out, per-participant int16 frames in. Identity is the provider's
+## stable user id. Everything else (who may talk, routing, playback, metadata) lives in Voice.
+## Implementations: EOSVoiceTransport (lobby RTC room, net/eos/), PeerVoiceTransport (development
+## ENet only, net/local/). A future provider returns its own from create_voice_transport().
+## Received frames are delivered on the main thread.
+
+signal frames_received(user_id: String, frames: PackedInt32Array, sample_rate: int)
+signal state_changed(state: State, message: String)
+
+enum State { OFF, CONNECTING, CONNECTED, FAILED }
+
+var state: State = State.OFF
+var status_message := "Voice channel closed."
+## Counters for diagnostics.
+var stats := {frames_sent = 0, frames_received = 0, send_errors = 0}
+
+
+func transport_name() -> String:
+	return "none"
+
+
+## Joins the voice channel of the current session (called on entering the lobby).
+func start() -> void:
+	_set_state(State.FAILED, "Voice is not available with this online provider.")
+
+
+## Leaves the voice channel and drops queued audio.
+func stop() -> void:
+	_set_state(State.OFF, "Voice channel closed.")
+
+
+func is_connected_to_channel() -> bool:
+	return state == State.CONNECTED
+
+
+func send_frames(_frames: PackedInt32Array, _sample_rate: int) -> void:
+	pass
+
+
+## Stops or resumes receiving one participant (local mute saves the download where supported).
+func set_receiving(_user_id: String, _enabled: bool) -> void:
+	pass
+
+
+## Host only: transport-level enforcement of a global mute where the provider supports it.
+func set_admin_mute(_user_id: String, _muted: bool) -> void:
+	pass
+
+
+func _set_state(new_state: State, message: String) -> void:
+	if state == new_state and status_message == message:
+		return
+	state = new_state
+	status_message = message
+	AppLog.info("voice", "Voice channel (%s): %s" % [transport_name(), message])
+	state_changed.emit(new_state, message)

@@ -25,6 +25,7 @@ var _loading_world := false
 var _world_path := ""
 var _escape_menu: EscapeMenu
 var _settings: SettingsPanel
+var _consent_open := false
 var _exiting := false
 var _modal_panels := 0
 
@@ -167,6 +168,7 @@ func _on_session_state(state: Session.State) -> void:
 		Session.State.LOBBY:
 			_unload_world()
 			_show(LobbyScreen, "lobby")
+			_ask_voice_consent.call_deferred()
 		Session.State.STARTING, Session.State.LOADING:
 			_show_progress("Loading match", "Cancel", "", true)
 			_load_world()
@@ -185,6 +187,20 @@ func _on_session_state(state: Session.State) -> void:
 	else:
 		Audio.play_music()
 	_update_mouse()
+
+
+## First lobby with voice available: the microphone notice (communication.md "Microphone
+## notice"). Nothing is captured or sent before "Enable microphone"; Escape keeps it off. The
+## choice is saved per profile and can be changed in Settings > Voice.
+func _ask_voice_consent() -> void:
+	if not Voice.available() or Voice.consent() != "" or _consent_open or Session.state != Session.State.LOBBY:
+		return
+	_consent_open = true
+	var choice := await ModalDialog.ask(_dialogs, "Voice chat",
+		"This session has voice chat. With the microphone enabled, %s transmits your voice to the players in your session while you speak (voice activation; push-to-talk is available in Settings > Voice). Voice is never recorded or stored." % Product.game_name(),
+		["Enable microphone", "Keep microphone off"])
+	_consent_open = false
+	Voice.set_consent(choice == "Enable microphone")
 
 
 func _show(script: GDScript, kind: String, configure: Callable = Callable()) -> void:
@@ -257,6 +273,16 @@ func gameplay_input_allowed() -> bool:
 func text_input_focused() -> bool:
 	var focus := get_viewport().gui_get_focus_owner()
 	return focus is LineEdit or focus is TextEdit
+
+
+## Push-to-talk (and other voice keys) listen in the lobby and match unless a text field,
+## dialog, settings or escape menu has the input or the window lost focus.
+func voice_keys_allowed() -> bool:
+	if _escape_menu != null or _settings != null or _dialogs.get_child_count() > 0 or _exiting:
+		return false
+	if not get_window().has_focus():
+		return false
+	return not text_input_focused()
 
 
 ## Re-evaluates cursor capture after an overlay (chat, panels) opened or closed.

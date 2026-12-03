@@ -16,6 +16,7 @@ var _stamina_fill: ColorRect
 var _notice: Label
 var _hint: Label
 var chat: ChatPanel
+var _voice: Label
 var _full_for := 0.0
 var _notice_left := 0.0
 var _hint_left := HINT_SECONDS
@@ -60,6 +61,12 @@ func _ready() -> void:
 	if Product.text_chat_enabled():
 		chat = ChatPanel.new()
 		add_child(chat)
+	_voice = UIKit.label("", &"DimLabel")
+	_voice.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	_voice.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_voice.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_voice.position += Vector2(-16, 12)
+	add_child(_voice)
 	WorldSync.player_recovered.connect(_on_player_recovered)
 
 
@@ -72,6 +79,7 @@ func _process(delta: float) -> void:
 	_crosshair.queue_redraw()
 	_prompt.text = "[%s]  %s" % [PlayerInput.action_label(&"interact"), prompt] if prompt != "" else ""
 	_update_stamina(player, delta)
+	_voice.text = _voice_text()
 	if _notice_left > 0.0:
 		_notice_left -= delta
 		_notice.modulate.a = clampf(_notice_left / 0.6, 0.0, 1.0)
@@ -142,3 +150,14 @@ class _Crosshair extends Control:
 		else:
 			draw_circle(Vector2.ZERO, 3.0, Color(0, 0, 0, 0.5))
 			draw_circle(Vector2.ZERO, 2.0, Color(0.95, 0.95, 0.95, 0.9))
+
+
+## Local voice state (top right): shown only while transmitting or when something blocks voice.
+func _voice_text() -> String:
+	if not Voice.available():
+		return ""
+	if Voice.transmitting:
+		return "Transmitting%s" % (" (device)" if Voice.tx_route != "" else "")
+	var status := Voice.local_status()
+	return status if status in ["Muted by the host", "Microphone problem"] else ""
+

@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="VoiceProfile" format=3]
+
+[ext_resource type="Script" path="res://audio/voice/voice_profile.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"radio"
+display_name = "Walkie-talkie"
+volume_db = 1.0
+highpass_hz = 500.0
+lowpass_hz = 3000.0
+distortion = 0.35
+distortion_mode = 2
+hearing_range = 6.0

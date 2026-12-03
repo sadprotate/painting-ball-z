@@ -464,3 +464,127 @@ func test_flashlight_glare() -> void:
 	remote.queue_free()
 	local.queue_free()
 	await get_tree().process_frame
+
+
+## Batch 03 Tasks 09/11: voice activation opens on speech after activation_frames, ignores a
+## single click, holds short pauses (hangover), closes after it, and steady background noise
+## above the threshold raises the effective threshold until the gate closes.
+func test_voice_activity() -> void:
+	var cfg := VoiceConfig.new()
+	var vad := VoiceActivity.new()
+	vad.configure(cfg, cfg.default_threshold_db)
+	for i in 50:
+		vad.process(-80.0)
+	check(not vad.active, "vad: silence stays closed")
+	vad.process(-20.0)
+	vad.process(-80.0)
+	check(not vad.active, "vad: a single click does not open")
+	vad.process(-20.0)
+	vad.process(-20.0)
+	check(vad.active, "vad: speech opens after activation_frames")
+	for i in 30:  # 300 ms pause < 450 ms hangover
+		vad.process(-80.0)
+	check(vad.active, "vad: short pause held by the hangover")
+	for i in 20:
+		vad.process(-80.0)
+	check(not vad.active, "vad: closes after the hangover")
+	vad.reset()
+	for i in 3000:  # 30 s of steady noise at -40 dB (above the -46 dB threshold)
+		vad.process(-40.0)
+	check(not vad.active, "vad: steady noise closes the gate (floor %.1f dB)" % vad.noise_floor_db)
+	check(vad.effective_threshold() > -40.0, "vad: effective threshold rose above the noise")
+	vad.process(-15.0)
+	vad.process(-15.0)
+	check(vad.active, "vad: speech over the noise still opens")
+
+
+## Batch 03 Task 11: speaking intensity follows the measured level only, maps whisper/normal/
+## shout to about 5/15/30 m, stays within [min_range, max_range] for any input, and calibration
+## is bounded.
+func test_speaking_intensity() -> void:
+	var cfg := VoiceConfig.new()
+	var si := SpeakingIntensity.new(cfg)
+	check(is_equal_approx(si.level_to_intensity(-60.0), 0.0), "intensity: below whisper = 0")
+	check(is_equal_approx(si.level_to_intensity(cfg.whisper_level_db), 0.0), "intensity: whisper = 0")
+	check(is_equal_approx(si.level_to_intensity(cfg.normal_level_db), 0.5), "intensity: normal = 0.5")
+	check(is_equal_approx(si.level_to_intensity(cfg.shout_level_db), 1.0), "intensity: shout = 1")
+	check(is_equal_approx(si.level_to_intensity(0.0), 1.0), "intensity: above shout = 1")
+	check(is_equal_approx(SpeakingIntensity.range_for(0.0, cfg), 5.0), "range: whisper 5 m")
+	check(is_equal_approx(SpeakingIntensity.range_for(0.5, cfg), 15.0), "range: normal 15 m")
+	check(is_equal_approx(SpeakingIntensity.range_for(1.0, cfg), 30.0), "range: shout 30 m")
+	check(is_equal_approx(SpeakingIntensity.range_for(NAN, cfg), 15.0), "range: NaN -> normal")
+	check(is_equal_approx(SpeakingIntensity.range_for(7.0, cfg), 30.0), "range: out of range clamps")
+	var wild := VoiceConfig.new()
+	wild.whisper_range = 0.2
+	wild.shout_range = 500.0
+	check(SpeakingIntensity.range_for(0.0, wild) >= wild.min_range and SpeakingIntensity.range_for(1.0, wild) <= wild.max_range,
+		"range: bounded by min/max even with extreme config")
+	check(is_equal_approx(SpeakingIntensity.distance_gain(1.0, 15.0, cfg), 1.0), "gain: full volume nearby")
+	check(SpeakingIntensity.distance_gain(15.0, 15.0, cfg) == 0.0, "gain: silent at the range")
+	var previous := 1.0
+	var monotonic := true
+	for d in range(2, 15):
+		var g := SpeakingIntensity.distance_gain(float(d), 15.0, cfg)
+		monotonic = monotonic and g <= previous
+		previous = g
+	check(monotonic, "gain: decreases with distance")
+	var whisper := SpeakingIntensity.range_for(0.0, cfg)
+	var normal := SpeakingIntensity.range_for(0.5, cfg)
+	var shout := SpeakingIntensity.range_for(1.0, cfg)
+	check(SpeakingIntensity.distance_gain(10.0, whisper, cfg) == 0.0 and SpeakingIntensity.distance_gain(10.0, normal, cfg) > 0.0,
+		"dynamic: a whisper is inaudible at 10 m, normal speech audible")
+	check(SpeakingIntensity.distance_gain(25.0, normal, cfg) == 0.0 and SpeakingIntensity.distance_gain(25.0, shout, cfg) > 0.0,
+		"dynamic: normal speech inaudible at 25 m, a shout audible")
+	check(is_equal_approx(SpeakingIntensity.calibration_for(-30.0, cfg), 2.0), "calibration: offset to normal")
+	check(is_equal_approx(SpeakingIntensity.calibration_for(-70.0, cfg), cfg.calibration_limit_db), "calibration: bounded up")
+	check(is_equal_approx(SpeakingIntensity.calibration_for(0.0, cfg), -cfg.calibration_limit_db), "calibration: bounded down")
+	for i in 100:  # 1 s of shouting
+		si.update(cfg.shout_level_db, true, 0.01)
+	check(si.value > 0.9, "smoothing: rises to a shout (%.2f)" % si.value)
+	for i in 300:  # 3 s of silence
+		si.update(-80.0, false, 0.01)
+	check(si.value < 0.1, "smoothing: decays after speech (%.2f)" % si.value)
+
+
+## Batch 03 Tasks 08/09: a synthetic 10 ms chunk is mixed to mono, scaled by gain and converted to
+## int16 with the right level; voice stays off until the microphone notice is accepted; choosing
+## a transmitting mode accepts it; voice metadata fits one EOS packet for eight players.
+func test_voice_capture_and_modes() -> void:
+	var mic: MicCapture = Voice.mic
+	var got := {}
+	var on_chunk := func(frames: PackedInt32Array, _raw: PackedVector2Array, level_db: float) -> void:
+		got.frames = frames
+		got.level = level_db
+	mic.chunk_captured.connect(on_chunk)
+	var saved_gain := mic.gain_db
+	mic.gain_db = 0.0
+	var raw := PackedVector2Array()
+	for i in 480:
+		var s := 0.5 * sin(TAU * 440.0 * i / 48000.0)
+		raw.append(Vector2(s, s))
+	mic._process_chunk(raw)
+	check(got.get("frames", PackedInt32Array()).size() == 480, "capture: one 10 ms chunk = 480 frames")
+	var peak := 0
+	for f: int in got.get("frames", PackedInt32Array()):
+		peak = maxi(peak, absi(f))
+	check(peak > 16000 and peak < 16400, "capture: int16 peak of a 0.5 sine (%d)" % peak)
+	check(absf(float(got.get("level", 0.0)) - (-9.03)) < 0.3, "capture: RMS level %.2f dB" % float(got.get("level", 0.0)))
+	mic.gain_db = 6.0
+	mic._process_chunk(raw)
+	check(absf(float(got.get("level", 0.0)) - (-3.03)) < 0.4, "capture: +6 dB gain applied (%.2f dB)" % float(got.get("level", 0.0)))
+	mic.gain_db = saved_gain
+	mic.chunk_captured.disconnect(on_chunk)
+	var saved_consent: Variant = Settings.get_value("voice", "consent", "")
+	var saved_mode: Variant = Settings.get_value("voice", "mode", Voice.Mode.VOICE_ACTIVATION)
+	Settings.set_value("voice", "consent", "")
+	Settings.set_value("voice", "mode", Voice.Mode.VOICE_ACTIVATION)
+	check(Voice.effective_mode() == Voice.Mode.OFF, "modes: no transmission before the microphone notice")
+	Voice.set_mode(Voice.Mode.PUSH_TO_TALK)
+	check(Voice.consent() == "granted" and Voice.effective_mode() == Voice.Mode.PUSH_TO_TALK, "modes: choosing push-to-talk accepts the notice")
+	Voice.set_consent(false)
+	check(Voice.effective_mode() == Voice.Mode.OFF, "modes: declining keeps the microphone off")
+	check(not mic.is_requested(&"session"), "modes: no session capture outside a session")
+	Settings.set_value("voice", "consent", saved_consent)
+	Settings.set_value("voice", "mode", saved_mode)
+	check(8 * 4 + RPC_HEADROOM < EOS_PACKET_LIMIT, "metadata: eight speakers fit one packet")
+

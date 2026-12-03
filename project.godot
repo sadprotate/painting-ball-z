@@ -16,6 +16,10 @@ run/main_scene="res://ui/app.tscn"
 config/features=PackedStringArray("4.7", "Forward Plus")
 config/icon="res://icon.svg"
 
+[audio]
+
+driver/enable_input=true
+
 [autoload]
 
 EOSGRuntime="*res://addons/epic-online-services-godot/runtime.gd"
@@ -26,11 +30,14 @@ Session="*res://net/session.gd"
 WorldSync="*res://net/world_sync.gd"
 GameNoise="*res://game/noise/game_noise.gd"
 Audio="*res://audio/audio_manager.gd"
+Acoustics="*res://audio/acoustics/acoustics.gd"
+Voice="*res://audio/voice/voice.gd"
 
 [communication]
 
 text_chat_enabled=true
 voice_enabled=true
+voice_config="res://audio/voice/default_voice_config.tres"
 
 [display]
 

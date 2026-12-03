@@ -71,6 +71,11 @@ func current_lobby_id() -> String:
 	return str(_lobby.get("id", ""))
 
 
+## Development voice over the session peer (never EOS evidence).
+func create_voice_transport() -> VoiceTransport:
+	return PeerVoiceTransport.new()
+
+
 func create_host_peer() -> MultiplayerPeer:
 	var peer := ENetMultiplayerPeer.new()
 	if peer.create_server(_port(), Product.max_players()) != OK:

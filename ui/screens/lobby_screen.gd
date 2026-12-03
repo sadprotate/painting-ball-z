@@ -11,6 +11,7 @@ var _ready_button: Button
 var _start_button: Button
 var _start_hint: Label
 var _connection: Label
+var _voice: Label
 
 
 func _ready() -> void:
@@ -35,6 +36,9 @@ func _ready() -> void:
 	_roster = ItemList.new()
 	_roster.focus_mode = Control.FOCUS_NONE
 	left.add_child(UIKit.expand(_roster, true))
+	_voice = UIKit.label("", &"DimLabel", true)
+	_voice.visible = Product.voice_enabled()
+	left.add_child(_voice)
 	columns.add_child(left)
 	var right := UIKit.vbox()
 	UIKit.expand(right, true)
@@ -68,6 +72,8 @@ func _ready() -> void:
 	box.add_child(row)
 	Session.roster_changed.connect(_refresh)
 	Session.chat_received.connect(_append_chat)
+	Voice.speaking_changed.connect(func(_u: String, _on: bool) -> void: _refresh())
+	Voice.changed.connect(_refresh)
 	for entry in Session.chat_history:
 		_append_chat(entry, false)
 	_refresh()
@@ -99,11 +105,13 @@ func _refresh() -> void:
 		var ping := ""
 		if Session.pings.has(entry.user_id):
 			ping = " · %d ms" % int(Session.pings[entry.user_id])
-		var line := "%s%s   %s%s%s" % [
-			entry.name, " (host)" if entry.host else "", "READY" if entry.ready else "not ready", ping,
-			"   (you)" if entry.user_id == Session.local_user_id() else ""]
+		var line := "%s %s%s   %s%s%s%s" % [
+			_voice_mark(entry.user_id), entry.name, " (host)" if entry.host else "", "READY" if entry.ready else "not ready", ping,
+			_voice_note(entry.user_id), "   (you)" if entry.user_id == Session.local_user_id() else ""]
 		_roster.add_item(line)
 	_ready_button.text = "Unready" if _local_ready() else "Ready"
+	if _voice.visible:
+		_voice.text = "Voice: %s · %s" % [Voice.local_status(), Voice.channel_status()]
 	_start_button.disabled = not Session.can_start()
 	if Session.is_host:
 		_start_hint.text = "Start when everyone, including you, is ready." if not Session.all_ready() else "Everyone is ready."
@@ -156,3 +164,19 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("pause_menu"):
 		get_viewport().set_input_as_handled()
 		_leave()
+
+
+## Speaking indicator in front of a roster name (">>" while speaking).
+static func _voice_mark(user_id: String) -> String:
+	return ">>" if Product.voice_enabled() and Voice.is_speaking(user_id) else "  "
+
+
+static func _voice_note(user_id: String) -> String:
+	if not Product.voice_enabled():
+		return ""
+	if Voice.is_admin_muted(user_id):
+		return " · muted by host"
+	if user_id != Session.local_user_id() and Voice.player_prefs(user_id).muted:
+		return " · muted by you"
+	return ""
+

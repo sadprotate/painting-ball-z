@@ -6,7 +6,7 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 
 ## Tasks
 - [x] 01 — Project preparation and branch creation
-- [ ] 02 — Update permanent requirements and preserve the roadmap
+- [x] 02 — Update permanent requirements and preserve the roadmap
 - [ ] 03 — Research and select the voice architecture
 - [ ] 04 — Reusable communication architecture
 - [ ] 05 — Global in-game text chat
@@ -51,6 +51,8 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 
 ## Progress notes
 - 01: Working directory is the MFT repo. Godot `4.7.2.stable.mono.official.ed1daf0bf` (exit 0). After fetch, `main` = `origin/main` = `2156942` (round 3 acceptance merge, PR #4), working tree clean, no merge/rebase in progress, no open pull requests (PRs #1–#4 merged). `origin/MFT-02-PG` is an ancestor of `main`. No `MFT-03-PG` existed locally or on GitHub; created from `main`. Branches `MFT-00/01/02-PG` and the six playtest tags preserved. EOS credentials file (gitignored) and renderer untouched.
+
+- 02: CLAUDE.md: roadmap order 00–06 kept (00–02 completed, 03 current); Batch 03 entry rewritten with the confirmed communication/administration decisions; match timer and add-time removed from §5 (lifecycle, host migration, administration), §6 acceptance and the 03/04 roadmap entries; permanent boundaries extended (match timers/countdowns/duration/add-time, scoring, kills, deaths, rankings/scoreboards, team/party systems, voice cloning/impersonation/transformation, permanent microphone recordings). New §5 voice/text rules (global text only, voice activation default, propagation rules, remote playback, temporary local recorder) and administration rules (Player Stats & Management, global mute, kick exclusion, vote-kick formula, host never vote-kicked). The old line "Do not record … player voices" became: never record other players, recordings are local, temporary and explicit. Playtest release workflow (§7) unchanged.
 
 ## Decisions
 

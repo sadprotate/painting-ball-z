@@ -8,15 +8,16 @@ size = Vector3(100, 1, 100)
 [sub_resource type="BoxMesh" id="BoxMesh_abi7r"]
 size = Vector3(100, 1, 100)
 
-[node name="Ground" type="Node3D" unique_id=401385636]
+[node name="Ground" type="Node3D" unique_id=1543928096]
 
-[node name="Ground" type="StaticBody3D" parent="." unique_id=127198715]
+[node name="Ground" type="StaticBody3D" parent="." unique_id=1214885261]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.5, 0)
 metadata/surface = &"concrete"
+metadata/acoustic_material = &"none"
 
-[node name="Shape" type="CollisionShape3D" parent="Ground" unique_id=1382777366]
+[node name="Shape" type="CollisionShape3D" parent="Ground" unique_id=1459408926]
 shape = SubResource("BoxShape3D_m2twc")
 
-[node name="Mesh" type="MeshInstance3D" parent="Ground" unique_id=1439217370]
+[node name="Mesh" type="MeshInstance3D" parent="Ground" unique_id=22662368]
 material_override = ExtResource("1_lur7p")
 mesh = SubResource("BoxMesh_abi7r")

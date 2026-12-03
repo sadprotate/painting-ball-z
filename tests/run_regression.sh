@@ -29,6 +29,7 @@ run compile_all 0 timeout 90 "$G" --headless --path . res://tests/probes/compile
 run unit 0 timeout 300 "$G" --headless --path . res://tests/unit/unit_tests.tscn -- --profile=dev7 --provider=none
 run player_course 0 timeout 200 "$G" --headless --fixed-fps 60 --path . res://tests/probes/player_probe.tscn -- --profile=dev7 --provider=none
 run test_map 0 timeout 200 "$G" --headless --fixed-fps 60 --path . res://tests/probes/map_probe.tscn -- --profile=dev7 --provider=none
+run acoustics 0 timeout 200 "$G" --headless --fixed-fps 60 --path . res://tests/probes/acoustics_probe.tscn -- --profile=dev7 --provider=none
 run settings_set 0 timeout 60 "$G" --headless --path . res://tests/probes/settings_probe.tscn -- --profile=dev6 $PA --set
 run settings_check 0 timeout 60 "$G" --headless --path . res://tests/probes/settings_probe.tscn -- --profile=dev6 $PA --check
 if [ "$P" = "eos" ]; then

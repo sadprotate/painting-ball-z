@@ -36,6 +36,7 @@
 | Offline guard | `res://tests/e2e/session_e2e.tscn -- --profile=dev5 --e2e-role=offline_guard --provider=none` | no lobby action starts without a signed-in provider |
 | Clean-PC DLLs | `python tools/check_dll_dependencies.py build/windows` | every import is in the folder or part of clean Windows (run by the export script) |
 | Voice solo | `res://tests/probes/voice_solo_probe.tscn -- --profile=dev1 [--provider=enet]` | real EOS (or local) voice channel through Session, frames accepted, release on leave (communication.md) |
+| Acoustics | `godot --headless --fixed-fps 60 --path . res://tests/probes/acoustics_probe.tscn -- --profile=dev7 --provider=none` | walls, doors, openings, bend, around, materials, one-shots, emitter, smooth door, cost (audio.md "Acoustics") |
 | Lobby browser | `res://tests/probes/browser_probe.tscn -- --profile=dev1` | real EOS: auto search, auto refresh finds a new lobby, ~5 s cadence, no overlap, late-join disabled, automatic searches again after a failed join |
 | Everything | `bash tests/run_regression.sh <godot> <work_dir> [enet|eos]` | runs the headless rows above incl. Batch 02 unit/course/map/gameplay pairs (session pairs need two identities, so use `enet` on one PC) |
 

@@ -122,6 +122,16 @@ func play_at(id: StringName, position: Vector3, volume_db: float = 0.0, pitch: f
 		_recent_positional.clear()
 	_recent_positional[key] = now
 	var spatial: Dictionary = SPATIAL_PROFILES.get(profile, SPATIAL_PROFILES.effect)
+	# Acoustics (Batch 03): walls, doors and openings shape the sound once at its start; a
+	# fully blocked sound is not played at all (no duplicate, no leak through walls).
+	var bus: String = spatial.bus
+	var shaped := Acoustics.shape_one_shot(position)
+	if not shaped.is_empty():
+		if float(shaped.gain) < 0.003:
+			return
+		position = shaped.position
+		volume_db += linear_to_db(float(shaped.gain))
+		bus = muffle_bus(bus, float(shaped.cutoff_hz))
 	if _pool.is_empty():
 		for i in POOL_SIZE:
 			var p := AudioStreamPlayer3D.new()
@@ -141,7 +151,7 @@ func play_at(id: StringName, position: Vector3, volume_db: float = 0.0, pitch: f
 	_pool_next = (_pool.find(player) + 1) % POOL_SIZE
 	player.stop()
 	player.stream = stream
-	player.bus = spatial.bus
+	player.bus = bus
 	player.global_position = position
 	player.volume_db = volume_db
 	player.pitch_scale = clampf(pitch, 0.25, 4.0)
@@ -231,6 +241,28 @@ func acquire_bus(send: String, extra_effects: Array[AudioEffect] = []) -> String
 	AudioServer.set_bus_send(index, send)
 	AudioServer.set_bus_volume_db(index, 0.0)
 	AudioServer.set_bus_mute(index, false)
+	return bus_name
+
+
+## Shared low-pass bus for muffled one-shots: the nearest AcousticConfig.one_shot_cutoffs bucket
+## ("<send>_LP<hz>", created on first use, sends to `send`); `send` itself when barely muffled.
+func muffle_bus(send: String, cutoff_hz: float) -> String:
+	var buckets := Acoustics.config.one_shot_cutoffs
+	if cutoff_hz >= 12000.0 or buckets.is_empty():
+		return send
+	var best := buckets[0]
+	for b in buckets:
+		if absf(log(b) - log(cutoff_hz)) < absf(log(best) - log(cutoff_hz)):
+			best = b
+	var bus_name := "%s_LP%d" % [send, roundi(best)]
+	if AudioServer.get_bus_index(bus_name) == -1:
+		AudioServer.add_bus()
+		var index := AudioServer.bus_count - 1
+		AudioServer.set_bus_name(index, bus_name)
+		var low_pass := AudioEffectLowPassFilter.new()
+		low_pass.cutoff_hz = best
+		AudioServer.add_bus_effect(index, low_pass)
+		AudioServer.set_bus_send(index, send)
 	return bus_name
 
 

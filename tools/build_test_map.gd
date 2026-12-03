@@ -61,7 +61,8 @@ func _arena() -> Node3D:
 		for half in [-1, 1]:
 			var center := rot * Vector3(half * 8.0, 0.6, -14.0)
 			var size := rot * Vector3(12.0, 1.2, 0.4)
-			_box(a, "Wall%d%s" % [side, "L" if half < 0 else "R"], size.abs(), center, "wall", CONCRETE)
+			var wall := _box(a, "Wall%d%s" % [side, "L" if half < 0 else "R"], size.abs(), center, "wall", CONCRETE)
+			wall.set_meta(&"acoustic_material", &"low_wall")  # 1.2 m: attenuates, does not block
 	_sign(a, "StartSign", Vector3(4.0, 0, -10.5), 0.0, "MFT test map",
 			"Technical test map, no objectives.\n\n"
 			+ "Move {move_forward} {move_left} {move_back} {move_right}, sprint {sprint}, jump {jump}, crouch {crouch} (hold).\n"
@@ -118,6 +119,11 @@ func _lighting_area() -> Node3D:
 	# Daylight through the entrance (playtest R04): a real light just outside the doorway, aimed in;
 	# the closed door blocks it with its shadow, an open door lets it in. Never switched by the door.
 	_opening_light(a, "EntranceDaylight", Vector3(x1 + 0.2, 1.6, 0.0), PI * 0.5)
+	# Acoustics: hall and dark room are zones; their doors are portals.
+	_zone(a, "HallAcoustics", &"hall", Vector3(-30.0, -0.5, -8.0), Vector3(-16.0, 3.3, 8.0))
+	_zone(a, "DarkRoomAcoustics", &"dark_room", Vector3(-36.0, -0.5, -8.0), Vector3(-30.0, 3.3, 8.0))
+	_portal(a, "EntrancePortal", Vector3(-16.0, 1.2, 0.0), &"hall", &"", "EntranceWallDoor")
+	_portal(a, "DarkRoomPortal", Vector3(-30.0, 1.2, 4.0), &"dark_room", &"hall", "DarkRoomWallDoor")
 	_sign(a, "LightingSign", Vector3(-17.5, 0, -2.2), PI * 0.5, "Lighting",
 			"Two switches beside the entrance control the north and south ceiling lamps; the spotlight switch "
 			+ "is on the north wall (it lights the pillar: shadow test). Everyone sees the same light states.\n\n"
@@ -147,9 +153,10 @@ func _movement_area() -> Node3D:
 	_box(a, "SteepBlock", Vector3(3.0, 2.0, 3.0), Vector3(27.5, 1.0, -15.5), "concrete", CONCRETE)
 	_ramp(a, "SteepSlope", Vector3(24.6, 0.0, -15.5), 0.0, 2.0, 55.0, 3.0)
 	# Crouch tunnel (x 20..28, z 5..7 inside): clearance 1.3 m; standing height is 1.8 m.
-	_box(a, "TunnelWallN", Vector3(8.0, 1.6, 0.3), Vector3(24.0, 0.8, 4.85), "wall", CONCRETE)
-	_box(a, "TunnelWallS", Vector3(8.0, 1.6, 0.3), Vector3(24.0, 0.8, 7.15), "wall", CONCRETE)
-	_box(a, "TunnelRoof", Vector3(8.0, 0.3, 2.6), Vector3(24.0, 1.45, 6.0), "dark", CONCRETE)
+	for tunnel_part in [_box(a, "TunnelWallN", Vector3(8.0, 1.6, 0.3), Vector3(24.0, 0.8, 4.85), "wall", CONCRETE),
+			_box(a, "TunnelWallS", Vector3(8.0, 1.6, 0.3), Vector3(24.0, 0.8, 7.15), "wall", CONCRETE),
+			_box(a, "TunnelRoof", Vector3(8.0, 0.3, 2.6), Vector3(24.0, 1.45, 6.0), "dark", CONCRETE)]:
+		tunnel_part.set_meta(&"acoustic_material", &"low_wall")
 	# Out-of-bounds pier: a metal walkway past the ground's east edge (x = 50) that ends in the void.
 	_box(a, "Pier", Vector3(8.0, 0.2, 3.0), Vector3(54.0, -0.1, 0.0), "metal", METAL)
 	for i in 6:
@@ -196,11 +203,23 @@ func _sound_area() -> Node3D:
 	_wall_x(a, "CorridorSouthInner", -6.0, 8.0, 31.85, 3.0, "wall")
 	_wall_x(a, "CorridorSouthOuter", -6.0, 10.3, 34.15, 3.0, "wall")
 	_wall_z(a, "CorridorWestEnd", 31.7, 34.3, -6.0, 3.0, "wall", 33.0, 1.0)
+	# Acoustics: rooms and the two corridor legs are zones (the rooms are open-top for daylight but
+	# are treated as closed rooms); doors and the corridor bend are portals.
+	_zone(a, "HumRoomAcoustics", &"hum_room", Vector3(-12.0, -0.5, 20.0), Vector3(-4.0, 3.5, 28.0))
+	_zone(a, "QuietRoomAcoustics", &"quiet_room", Vector3(-4.0, -0.5, 20.0), Vector3(4.0, 3.5, 28.0))
+	_zone(a, "CorridorNorthAcoustics", &"corridor_north", Vector3(7.85, -0.5, 18.0), Vector3(10.15, 3.5, 31.85))
+	_zone(a, "CorridorWestAcoustics", &"corridor_west", Vector3(-6.0, -0.5, 31.85), Vector3(10.15, 3.5, 34.15))
+	_portal(a, "HumRoomPortal", Vector3(-8.0, 1.2, 20.0), &"hum_room", &"", "HumRoomNorthDoor")
+	_portal(a, "ConnectingPortal", Vector3(-4.0, 1.2, 26.0), &"hum_room", &"quiet_room", "ConnectingWallDoor")
+	_portal(a, "QuietRoomPortal", Vector3(0.0, 1.2, 20.0), &"quiet_room", &"", "QuietRoomNorthDoor")
+	_portal(a, "CorridorNorthPortal", Vector3(9.0, 1.2, 18.0), &"corridor_north", &"", "CorridorNorthEndDoor")
+	_portal(a, "CorridorBendPortal", Vector3(9.0, 1.5, 31.85), &"corridor_north", &"corridor_west")
+	_portal(a, "CorridorWestPortal", Vector3(-6.0, 1.2, 33.0), &"corridor_west", &"", "CorridorWestEndDoor")
 	_sign(a, "SoundSign", Vector3(3.0, 0, 17.0), PI, "Sound area",
 			"West room: a looping test emitter (Ambience volume). Listen through the open and closed doors "
 			+ "and from the room next door; it fades with distance.\n"
 			+ "East: an L-shaped corridor with a door at each end, for corner and door tests.\n"
-			+ "Voice chat and sound occlusion arrive in a later batch; today sounds fade with distance only.")
+			+ "Walls block sound, closed doors muffle it strongly, open doors and the corridor bend let it through.")
 	return a
 
 
@@ -275,6 +294,30 @@ func _wall_z(parent: Node, wall_name: String, z0: float, z1: float, x: float, he
 	_box(parent, wall_name + "B", Vector3(0.3, height, z1 - high), Vector3(x, height * 0.5, (high + z1) * 0.5), mat, CONCRETE)
 	_box(parent, wall_name + "Header", Vector3(0.3, height - DOOR_OPENING, door_width), Vector3(x, (height + DOOR_OPENING) * 0.5, door_z), mat, CONCRETE)
 	_door(parent, wall_name + "Door", Vector3(x, 0, door_z), -PI * 0.5, door_width)
+
+
+## Acoustic zone (audio/acoustics/acoustic_zone.gd) spanning the box from corner a to corner b.
+func _zone(parent: Node, node_name: String, zone_id: StringName, a: Vector3, b: Vector3) -> void:
+	var zone := Node3D.new()
+	zone.set_script(load("res://audio/acoustics/acoustic_zone.gd"))
+	zone.name = node_name
+	zone.position = (a + b) * 0.5
+	zone.set("zone_id", zone_id)
+	zone.set("size", (b - a).abs())
+	parent.add_child(zone)
+
+
+## Acoustic portal between two zones ("" = outside), optionally through a door (sibling name).
+func _portal(parent: Node, node_name: String, at: Vector3, zone_a: StringName, zone_b: StringName, door_name: String = "") -> void:
+	var portal := Node3D.new()
+	portal.set_script(load("res://audio/acoustics/acoustic_portal.gd"))
+	portal.name = node_name
+	portal.position = at
+	portal.set("zone_a", zone_a)
+	portal.set("zone_b", zone_b)
+	if door_name != "":
+		portal.set("door", NodePath("../" + door_name))
+	parent.add_child(portal)
 
 
 func _door(parent: Node, door_name: String, at: Vector3, rotation_y: float, width: float) -> void:
@@ -404,6 +447,9 @@ func _box(parent: Node, box_name: String, size: Vector3, center: Vector3, mat: S
 	body.name = box_name
 	body.transform = Transform3D(Basis(Vector3.UP, rotation_y), center)
 	body.set_meta(&"surface", surface)
+	# Acoustics (audio.md): walls and roofs block sound by default; floors, blocks, steps, pillars
+	# and other props in the open are acoustically transparent (sound goes around them).
+	body.set_meta(&"acoustic_material", &"wall" if mat in ["wall", "dark"] else &"none")
 	var shape := CollisionShape3D.new()
 	shape.name = "Shape"
 	var box := BoxShape3D.new()

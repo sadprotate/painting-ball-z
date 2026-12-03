@@ -18,11 +18,11 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 - [x] 11 — In-game proximity voice
 - [x] 12 — Dynamic speaking intensity
 - [x] 13 — Voice gameplay noise events
-- [ ] 14 — Universal acoustic architecture
-- [ ] 15 — Solid-wall sound obstruction
-- [ ] 16 — Closed and open door acoustics
-- [ ] 17 — Sound propagation around corners and between rooms
-- [ ] 18 — Integrate all positional sound sources
+- [x] 14 — Universal acoustic architecture
+- [x] 15 — Solid-wall sound obstruction
+- [x] 16 — Closed and open door acoustics
+- [x] 17 — Sound propagation around corners and between rooms
+- [x] 18 — Integrate all positional sound sources
 - [ ] 19 — Reusable remote voice routing
 - [ ] 20 — Basic communication audio profiles
 - [ ] 21 — Two test intercoms
@@ -55,6 +55,7 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 - 03: Inspected EOSG 2.3.1 bindings and C++ sources (RTC audio, lobby RTC options, callback dispatch), Godot capture/device APIs and the existing audio/transport limits. New real-EOS probe `tests/probes/eos_voice_probe.tscn` (one identity): RTC lobby created and connected, manual frames accepted at 48 and 44.1 kHz, sending toggles and owner hard mute OK → PASS. Benchmark: 21 µs (receive) / 34 µs (send) per 10 ms frame in GDScript. Selected EOS lobby RTC voice with manual audio input/output (communication.md "Voice architecture"). Receiving a second identity's audio: HUMAN TEST REQUIRED.
 - 05–06 (one commit; done before 04 because chat does not depend on the voice modules; 04 is grouped with the voice core): `ChatPanel` HUD widget (fading history, Enter/Escape, scrollable), `MatchHud.chat`, `App.text_input_focused()` / `refresh_input()`, project settings `communication/text_chat_enabled` and `voice_enabled` (`Product.text_chat_enabled()` / `voice_enabled()`), host and `send_chat` honour the text switch, lobby input row hidden when disabled. Tests: compile probe 84 files PASS; windowed input gate probe 23/23 PASS (6 new chat checks).
 - 04, 07–13 (one commit: one voice pipeline): autoload `Voice` (modes, microphone notice, push-to-talk, VAD with pre-roll, intensity, host-validated metadata, voice noise events, global/spatial playback, per-player prefs, mic test, calibration, chunk watchdog), `MicCapture`, `VoiceActivity`, `SpeakingIntensity`, `VoiceSpeaker`/`VoiceTap`, `VoiceProfile` + 3 profiles, `VoiceConfig` + default resource, `VoiceTransport` contract with `EOSVoiceTransport` and dev `PeerVoiceTransport`, provider factory, EOS lobbies with RTC room (manual audio) and `rejoin_after_kick_requires_invite`, Audio output device + source bus pool, `Acoustics` baseline (distance only; obstruction in 14–18), `GameNoise.emit_event`, Settings Audio/Voice tabs, microphone notice dialog, lobby speaking/mute markers and voice line, HUD transmit line, F3 voice line, `audio/driver/enable_input`. Tests: compile 100 files PASS; unit `voice_activity`, `speaking_intensity`, `voice_capture_and_modes` PASS; ENet voice pair `host_voice:client_voice` PASS (synthetic microphone; first run exposed a stuck transmission when the microphone stops delivering audio → watchdog added; scenario made race-free); real EOS `voice_solo_probe` (one identity) 8/8 PASS (RTC room via Session, 119 frames accepted, release); windowed input gate 28/28 PASS (5 push-to-talk checks). HUMAN TEST REQUIRED: two identities hearing each other over EOS, real microphones/devices, Windows privacy denial, echo with speakers, intensity with real voices.
+- 14–18 (one commit: one propagation system): autoload `Acoustics` (ray + room/portal graph, cached/staggered, louder route only), `AcousticMaterial` (solid, wall, low_wall, partition, door), `AcousticConfig` + default resource (`audio/acoustic_config`), `AcousticZone`, `AcousticPortal`, `Door.acoustic_material`, `Audio.play_at` shaping + muffle bucket buses, `Acoustics.register_source` (SoundEmitter), voice taps through `evaluate_cached` with cutoff smoothing, test map tags/zones/portals (generator regenerated), signs transparent. Tests: acoustics probe 17/17 PASS (41 µs/evaluation); map probe PASS (emitter bus check updated: it now plays through a pooled bus sending to Ambience); voice pair + new closed-room/open-door step PASS (0.015 @ 419 Hz closed, 0.14 @ 12.3 kHz open); gameplay pair with UI PASS; compile 110 files PASS. Intercom/radio/recorder playback use the same paths in Tasks 19–24. HUMAN TEST REQUIRED: how walls, doors and the corridor actually sound to players.
 
 ## Decisions
 - 03: Voice = EOS lobby RTC room with manual input (MFT captures, gates and sends) and manual output (MFT renders each participant's PCM through Godot 2D/3D players). Noise suppression and echo cancellation are not offered (EOS AEC applies only to EOS-captured devices; Godot has none). Voice metadata (intensity, routes) on the existing P2P session. Development ENet provider gets a PCM-over-P2P transport for local tests only.
@@ -62,6 +63,8 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 - 08: Escape on the microphone notice = "Keep microphone off" (saved; Settings > Voice can enable it). Enter/Escape cannot be bound to push-to-talk.
 - 12: Intensity uses the gain-adjusted RMS level with a per-player calibration offset (±12 dB); no SDK processing is in the path (manual input), so no AGC interferes. Ranges are clamped by configuration (3–35 m).
 - 13: The host emits voice noise events from validated metadata (≤ 1 per speaker per 250 ms); EOS audio does not pass through the host, so the host cannot prove the metadata matches real speech (bounded, documented).
+- 14: Room/portal graph + one ray, not geometric path finding: designers place box zones and portal markers (documented); obstacles inside a zone are passed "around" with a constant muffled factor. Untagged world bodies block (walls block by default); small props are tagged `none`. The open-top sound rooms are treated as closed rooms.
+- 18: One-shots are shaped once at their start (their position does not move); fully blocked one-shots are skipped rather than played silently. Continuous sources move their player to the apparent position (direction of the opening).
 
 ## Questions
 

@@ -642,7 +642,7 @@ func _update_spatial(speaker: VoiceSpeaker, volume: float, meta: Dictionary, rou
 	var best_gain := 0.0
 	var best: VoiceTap = null
 	if character != null:
-		var result := Acoustics.evaluate(character.head.global_position, listener, hearing)
+		var result := Acoustics.evaluate_cached("v:" + speaker.user_id, character.head.global_position, listener)
 		direct.set_position(result.position)
 		direct.cutoff_hz = result.cutoff_hz
 		best_gain = volume * float(result.gain) * SpeakingIntensity.distance_gain(float(result.distance), hearing, config)
@@ -654,7 +654,7 @@ func _update_spatial(speaker: VoiceSpeaker, volume: float, meta: Dictionary, rou
 			var tap := speaker.ensure_tap(VoiceTap.Kind.DEVICE, device.call("voice_profile"), key)
 			var at: Vector3 = device.call("speaker_position")
 			var r: float = device.call("hearing_range", hearing)
-			var result := Acoustics.evaluate(at, listener, r)
+			var result := Acoustics.evaluate_cached("d:%s:%s" % [speaker.user_id, key], at, listener)
 			tap.set_position(result.position)
 			tap.cutoff_hz = result.cutoff_hz
 			var g := volume * float(result.gain) * SpeakingIntensity.distance_gain(float(result.distance), r, config) * float(device.get("volume"))

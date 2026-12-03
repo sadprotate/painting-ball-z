@@ -64,10 +64,13 @@ func _run() -> void:
 			print("  sign not readable: %s" % s.name)
 	_check(signs.size() == EXPECTED_SIGNS and readable == signs.size(), "readable signs reachable", "%d/%d" % [readable, signs.size()])
 
-	# Sound emitter: looping on the Ambience bus.
+	# Sound emitter: looping, heard on the Ambience bus.
 	var emitters := map.find_children("*", "SoundEmitter", true, false)
 	var emitter := emitters[0] as SoundEmitter if emitters.size() == 1 else null
-	_check(emitter != null and emitter.playing and emitter.bus == &"Ambience" and emitter.stream != null,
+	# Batch 03: the emitter plays through a pooled acoustic bus (Acoustics) that sends to Ambience.
+	var emitter_bus := AudioServer.get_bus_index(emitter.bus) if emitter != null else -1
+	_check(emitter != null and emitter.playing and emitter.stream != null and emitter_bus != -1
+			and (emitter.bus == &"Ambience" or AudioServer.get_bus_send(emitter_bus) == &"Ambience"),
 			"test emitter playing", "%d emitters" % emitters.size())
 
 	# Jump blocks (z = -6, east): 0.3 m is a step, 0.6 m needs a jump.

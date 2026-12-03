@@ -505,7 +505,29 @@ func _host_voice() -> bool:
 	_mark("host_unmuted")
 	await _wait_mark("client_spoke_unmuted")
 	if not await _step("unmuted voice received", func() -> bool: return Voice.transport.stats.frames_received > muted_frames + 20, 3): return false
-	# 5. Leaving removes the speaker.
+	# 5. Acoustics: speaker inside the closed hum room, listener outside its west wall; then the
+	# door opens (the sound goes around the corner through the doorway).
+	WorldSync.teleport_player(Session.local_user_id(), Vector3(-14, y, 24), 0.0, "test")
+	WorldSync.teleport_player(client, Vector3(-8, y, 24), 0.0, "test")
+	await get_tree().create_timer(0.6).timeout
+	_mark("placed_room")
+	await _wait_mark("client_speaking_room")
+	await get_tree().create_timer(0.4).timeout
+	var closed_gain := direct.target_gain
+	var closed_cutoff := direct.cutoff_hz
+	var door := _entity("Sound/HumRoomNorthDoor")
+	if door == null:
+		for entity in WorldSync.entities:
+			if str(entity.name) == "HumRoomNorthDoor":
+				door = entity
+	door.apply_state({open = true})
+	WorldSync.broadcast_entity(door)
+	await get_tree().create_timer(1.0).timeout
+	var open_gain := direct.target_gain
+	_log("voice through the closed room: gain %.4f cutoff %d Hz; door open: gain %.4f cutoff %d Hz" % [closed_gain, closed_cutoff, open_gain, direct.cutoff_hz])
+	if not (closed_gain > 0.0 and closed_gain < 0.03 and closed_cutoff < 800.0 and open_gain > 0.1 and direct.cutoff_hz > 5000.0): return false
+	_mark("room_checked")
+	# 6. Leaving removes the speaker.
 	if not await _step("client speaker removed", func() -> bool: return not Voice.speakers.has(client), 30): return false
 	_log("voice stats %s transport %s" % [str(Voice.stats), str(Voice.transport.stats)])
 	await Session.leave()
@@ -555,7 +577,11 @@ func _client_voice() -> bool:
 	await _wait_mark("host_unmuted")
 	await _speak(1.0, 0.0563)
 	_mark("client_spoke_unmuted")
-	await get_tree().create_timer(0.5).timeout
+	await _wait_mark("placed_room")
+	await _speak(0.6, 0.0563)
+	_mark("client_speaking_room")
+	await _speak(2.2, 0.0563)
+	await _wait_mark("room_checked")
 	await Session.leave()
 	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
 

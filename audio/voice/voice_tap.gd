@@ -20,6 +20,7 @@ var key := ""
 var target_gain := 0.0
 var gain := 0.0
 var cutoff_hz := 20500.0
+var _cutoff := 20500.0
 var _playback: AudioStreamGeneratorPlayback
 var _rate := 0
 var _capacity := 0
@@ -72,7 +73,9 @@ func update(delta: float, smoothing_sec: float) -> void:
 	var extra := profile.volume_db if profile != null else 0.0
 	player.volume_db = linear_to_db(gain) + extra if gain > 0.0005 else -80.0
 	if bus != "":
-		Audio.set_bus_cutoff(bus, cutoff_hz)
+		var k := 1.0 - exp(-delta / maxf(smoothing_sec, 0.001))
+		_cutoff = exp(lerpf(log(_cutoff), log(clampf(cutoff_hz, 100.0, 20500.0)), k))
+		Audio.set_bus_cutoff(bus, _cutoff)
 
 
 func set_position(pos: Vector3) -> void:

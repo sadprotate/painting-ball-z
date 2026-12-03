@@ -2,7 +2,9 @@ class_name SoundEmitter
 extends AudioStreamPlayer3D
 ## Positional looping environment sound (test emitter, machinery, ambience). Every peer plays its
 ## own copy; it carries no network state. The stream comes from the audio library by id, so it is
-## replaced centrally; WAV streams are looped from start to end automatically.
+## replaced centrally; WAV streams are looped from start to end automatically. Registered with
+## Acoustics: it plays from its apparent position through a pooled low-pass bus (its node moves;
+## an anchor keeps the original spot).
 
 @export var sound_id: StringName = &"emitter_hum"
 ## Audio.SPATIAL_PROFILES key (bus and attenuation).
@@ -28,3 +30,4 @@ func _ready() -> void:
 			stream.set("loop", true)
 	if start_playing:
 		play()
+	Acoustics.register_source(self)  # walls, doors and openings shape it (audio.md "Acoustics")

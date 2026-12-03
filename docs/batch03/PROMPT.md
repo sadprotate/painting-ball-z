@@ -1267,3 +1267,147 @@ GLOBAL CONSTRAINTS
 * Wait for explicit human approval and merge authorization.
 
 The objective is a complete reusable multiplayer communication, acoustic and administration foundation that future games can extend without rewriting microphone capture, voice routing, positional audio, sound propagation, communication interfaces or session administration.
+
+
+---
+
+# Owner brief, 2026-12-03 — Batch 03 Solo Playtest Corrections
+
+MFT — Batch 03: Solo Playtest Corrections
+Batch 03 implementation is complete, but human multiplayer testing is still pending.
+Read CLAUDE.md and the relevant Batch 03 documentation before beginning.
+Continue working on the existing MFT-03-PG branch. Do not create another development branch. Verify the current Git state before making changes.
+Confirmed solo playtest results
+The following functionality has been successfully tested by the owner:
+
+* Microphone detection and input level.
+* Microphone gain and calibration.
+* Local microphone testing.
+* Microphone Off mode.
+* Voice settings persistence after restarting.
+* Recording station and playback.
+* Good recorded audio quality.
+* 30-second recording limit.
+* Loop playback.
+* Distance attenuation.
+* Closed-door sound muffling.
+* Sound propagation through open doors and around corners.
+* Environmental sound obstruction.
+* Metal and concrete footsteps.
+* Existing interaction sounds.
+* Tab player management interface.
+* Solo match restart.
+* Solo return to lobby.
+
+Preserve all validated functionality.
+CORRECTION 01 — Invisible in-game text chat
+Confirmed human-tested bug.
+Pressing Enter during gameplay appears to activate chat input, but neither the input field nor the messages are visible.
+The owner can type messages and submit them. After returning to the lobby, the messages typed during gameplay appear in the lobby chat history.
+Investigate the underlying cause, including HUD visibility, CanvasLayer ordering, layout, anchors, transparency, focus and chat panel lifecycle.
+Expected behavior:
+
+* Pressing Enter visibly opens the in-game chat input.
+* The player can see the text being typed.
+* Pressing Enter sends the message.
+* Sent and received messages appear in the gameplay HUD.
+* Recent messages gradually fade when chat is inactive.
+* Reopening chat displays recent message history.
+* Escape cancels or closes chat.
+* Gameplay controls remain disabled while typing.
+* Closing chat restores normal gameplay controls.
+* Global chat works regardless of player distance.
+
+Preserve the existing working lobby chat.
+Perform focused tests, including actual graphical visibility. Do not rely exclusively on input-focus or message-delivery assertions.
+CORRECTION 02 — Investigate push-to-talk
+Potential bug requiring investigation.
+The owner selected Push-to-Talk with T as the assigned key.
+However:
+
+* The microphone input meter continued responding without holding T.
+* The local microphone test continued playing microphone audio without holding T.
+* The recording station recorded speech without holding T.
+* The owner could not confidently determine whether network transmission was actually gated by push-to-talk.
+
+These observations do not independently prove that network push-to-talk is broken.
+Distinguish between:
+
+* Raw microphone capture.
+* Microphone input level.
+* Local microphone testing.
+* Explicit local recording.
+* Actual outgoing network voice transmission.
+
+The microphone input meter, microphone test and explicitly activated recording station may operate independently of the ordinary network transmission mode.
+However, actual network transmission must obey the selected communication mode.
+Expected behavior:
+Voice activated
+Automatically transmit when the calibrated speaking threshold is reached.
+Push-to-talk
+
+* Do not transmit ordinary lobby or proximity voice unless the assigned key is held.
+* Begin transmission when the key is held.
+* Stop transmission when the key is released.
+* Prevent stuck transmission when losing focus, opening menus or leaving a session.
+* Apply changes to the selected transmission mode immediately.
+
+Microphone Off
+Prevent outgoing microphone communication.
+Explicit communication devices
+Preserve the existing hold-E intercom and radio transmission behavior, subject to microphone permissions and administrative muting.
+Indicators
+Clearly distinguish microphone input activity from actual outgoing voice transmission.
+The transmitting indicator must not falsely indicate network transmission merely because the microphone detects sound.
+Verify the implementation using focused tests and inspect the actual outgoing voice path.
+Correct any confirmed transmission-gating bug.
+If actual two-computer EOS voice testing cannot be performed, explicitly report that limitation. The owner will test push-to-talk during Part B.
+Do not unnecessarily rewrite the existing voice architecture.
+CORRECTION 03 — Uniform settings window dimensions
+The settings window changes dimensions when switching between Audio and Voice.
+Correct the existing settings layout so all currently implemented categories use consistent window dimensions, margins, alignment and navigation.
+Use scrollable content where necessary.
+Ensure all existing settings remain readable and accessible.
+Do not implement the complete Gameplay, Video, Controls or Keybinds settings overhaul now. That remains scheduled for Batch 05.
+CORRECTION 04 — Clear settings save feedback
+The owner was unsure whether voice settings were being applied because there is no visible Save or Apply button.
+Settings persistence was successfully confirmed after restarting the application.
+Preserve the existing automatic saving and immediate application behavior if it is working correctly.
+Add clear interface feedback indicating that settings are automatically applied and saved.
+Clearly distinguish active settings from microphone testing and calibration states.
+Do not introduce an unnecessary second settings persistence system.
+The complete standardized settings interface remains scheduled for Batch 05.
+TESTING AND DOCUMENTATION
+Perform focused tests of the four corrections and one proportionate regression pass.
+Preserve all validated Batch 01, Batch 02 and Batch 03 functionality.
+Update:
+
+* docs/batch03/STATUS.md
+* docs/batch03/PLAYTEST.md
+* Relevant categorized feature documentation
+
+Record confirmed solo human test results accurately.
+Part B — desktop and laptop testing — remains pending.
+All human tests requiring three or more players are deferred to Batch 06, including real multiplayer vote-kick validation.
+Preserve automated testing of those systems.
+Do not mark deferred or unperformed human tests as passed.
+UPDATED PLAYTEST RELEASE
+Follow the mandatory CLAUDE.md distribution workflow.
+
+* Commit and push corrections to MFT-03-PG.
+* Export the updated standalone Windows build.
+* Verify runtime dependencies.
+* Package the complete Windows ZIP.
+* Automatically publish a Batch 03 Round 2 GitHub prerelease.
+* Target the exact tested commit.
+* Mark the previous prerelease as superseded.
+* Preserve development history and release tags.
+* Provide the downloadable release link.
+
+Report the confirmed causes, corrections, actual tests, remaining limitations and any decisions made without owner guidance.
+Stop after publishing the updated playtest release.
+Do not create a pull request.
+Do not merge into main.
+Do not delete the development branch.
+Do not start Batch 04.
+The owner will resume desktop and laptop human testing using the corrected build.

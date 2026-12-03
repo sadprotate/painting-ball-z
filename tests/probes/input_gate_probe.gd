@@ -65,14 +65,28 @@ func _ready() -> void:
 	await _wait(0.4)
 	_check(chat.is_open and not App.instance.gameplay_input_allowed(), "Enter opens chat and blocks gameplay input")
 	_check(me.horizontal_speed() < 0.1 and not _hud_crosshair_visible(), "no movement or crosshair while typing")
+	# Visibility (playtest round 2, correction 01): the input field and the history are drawn
+	# inside the window, opaque, not only focused.
+	_check(_on_screen(chat._field) and _on_screen(chat._log) and chat.modulate.a > 0.99,
+			"open chat input and history are visible on screen (field %s, window %s)" % [chat._field.get_global_rect(), chat.get_viewport_rect()])
+	await _type_text("hi")
+	await _wait(0.1)
+	_check(chat._field.text == "hi" and chat._field.has_focus(), "typed text appears in the visible field ('%s')" % chat._field.text)
 	var before := Session.chat_history.size()
 	chat._field.text = "gate probe message"
 	chat._field.text_submitted.emit(chat._field.text)
 	await _wait(0.6)
 	_check(Session.chat_history.size() == before + 1 and Session.chat_history[-1].text == "gate probe message", "Enter sends the message")
 	_check(not chat.is_open and App.instance.gameplay_input_allowed() and me.horizontal_speed() > 3.0, "sending closes chat and restores input")
+	_check(chat._log.get_parsed_text().contains("gate probe message") and _on_screen(chat._log) and chat.modulate.a > 0.9,
+			"sent message shown in the HUD history")
+	chat._idle = ChatPanel.VISIBLE_SECONDS + ChatPanel.FADE_SECONDS + 1.0
+	await _wait(0.1)
+	_check(chat.modulate.a < 0.01, "inactive history fades out (alpha %.2f)" % chat.modulate.a)
 	_press(&"chat_open")
 	await _wait(0.3)
+	_check(chat.is_open and chat.modulate.a > 0.99 and chat._log.get_parsed_text().contains("gate probe message"),
+			"reopening shows the recent history")
 	_press(&"pause_menu")
 	await _wait(0.4)
 	_check(not chat.is_open and App.instance._escape_menu == null and App.instance.gameplay_input_allowed(), "Escape closes chat without opening the menu")
@@ -179,6 +193,24 @@ func _key(physical: Key, pressed: bool) -> void:
 func _hud_crosshair_visible() -> bool:
 	var hud := App.instance.hud()
 	return hud != null and hud._crosshair.visible
+
+
+func _on_screen(control: Control) -> bool:
+	var rect := control.get_global_rect()
+	return control.is_visible_in_tree() and rect.size.x > 10.0 and rect.size.y > 10.0 			and control.get_viewport_rect().encloses(rect)
+
+
+## Types into the focused control through real key events (what a player does).
+func _type_text(text: String) -> void:
+	for c in text:
+		for pressed in [true, false]:
+			var key := InputEventKey.new()
+			key.pressed = pressed
+			key.unicode = c.unicode_at(0)
+			key.keycode = OS.find_keycode_from_string(c.to_upper())
+			key.physical_keycode = key.keycode
+			Input.parse_input_event(key)
+		await get_tree().process_frame
 
 
 func _check(condition: bool, label: String) -> void:

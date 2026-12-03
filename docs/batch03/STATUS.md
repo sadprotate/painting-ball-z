@@ -2,7 +2,7 @@
 
 Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 
-**State: in progress.**
+**State: round 2 (solo playtest corrections) in progress; Part B (desktop + laptop) human testing pending.**
 
 ## Tasks
 - [x] 01 — Project preparation and branch creation
@@ -46,8 +46,16 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 - [x] 39 — Categorized implementation documentation
 - [x] 40 — Final integration and regression testing
 - [x] 41 — Human multiplayer playtest checklist
-- [ ] 42 — Windows export and automatic GitHub prerelease
+- [x] 42 — Windows export and automatic GitHub prerelease
 - [x] 43 — Batch completion report
+
+## Round 2 — solo playtest corrections (owner brief 2026-12-03, PROMPT.md)
+- [x] C01 — Invisible in-game text chat
+- [ ] C02 — Push-to-talk investigation and indicators
+- [ ] C03 — Uniform settings window dimensions
+- [ ] C04 — Settings save feedback
+
+- C01: **Cause:** `ChatPanel._ready` applied the bottom-left anchor preset and then assigned `position = (16, -320)`. With anchors set, `position` is absolute in the parent, so the panel sat 320 px above the top of the screen: Enter focused an off-screen field, messages were sent and stored (hence visible later in the lobby log) but nothing was drawn. HUD visibility, CanvasLayer order, transparency and lifecycle were fine. **Fix:** anchor offsets (`PANEL_SIZE`, `MARGIN`; panel 80 px above the bottom, clear of the controls hint). **Tests:** windowed `input_gate_probe` 38/38 PASS (5 new on-screen checks: open input/history inside the window, real key events typed into the visible field, sent message in the visible history, fade-out after inactivity, history on reopen; the old code failed the visibility checks with the field at y = −124); one screenshot (`--shot-chat`: history, a sent and a sample received message, typed text visible, bottom-left above the controls hint) inspected → PASS. Lobby chat untouched. Receiving another player's message over EOS in the HUD: HUMAN TEST REQUIRED (Part B).
 
 ## Progress notes
 - 01: Working directory is the MFT repo. Godot `4.7.2.stable.mono.official.ed1daf0bf` (exit 0). After fetch, `main` = `origin/main` = `2156942` (round 3 acceptance merge, PR #4), working tree clean, no merge/rebase in progress, no open pull requests (PRs #1–#4 merged). `origin/MFT-02-PG` is an ancestor of `main`. No `MFT-03-PG` existed locally or on GitHub; created from `main`. Branches `MFT-00/01/02-PG` and the six playtest tags preserved. EOS credentials file (gitignored) and renderer untouched.

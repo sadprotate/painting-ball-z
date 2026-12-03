@@ -10,6 +10,7 @@
 ##   --shot-escape              open the Escape menu
 ##   --shot-players             Player Management with two sample players and a sample vote
 ##   --shot-other=x,y,z,yaw     another (remote-mode) player there with its flashlight on
+##   --shot-chat                send a message, show a sample received one, open chat with typed text
 extends Node
 
 
@@ -94,6 +95,13 @@ func _ready() -> void:
 				initiator_name = "Another Player", required = 2, yes = 1, no = 0, remaining_ms = 24000,
 				eligible = Session.roster.keys(), voted = ["sample-1"]})
 			App.instance.open_player_panel()
+		if opts.has("--shot-chat"):
+			Session.send_chat("Hello from the match chat.")
+			Session.chat_received.emit({kind = "player", user_id = "sample-0", name = "Sample Player", text = "Received from far away."})
+			var chat := App.instance.hud().chat
+			chat.open()
+			chat._field.text = "Typing a reply"
+			chat._field.caret_column = chat._field.text.length()
 		await get_tree().create_timer(1.5).timeout
 	if diag:
 		var toggle := InputEventAction.new()

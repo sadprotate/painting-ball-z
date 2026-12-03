@@ -11,6 +11,9 @@ signal opened_changed(is_open: bool)
 
 const VISIBLE_SECONDS := 10.0
 const FADE_SECONDS := 2.0
+const PANEL_SIZE := Vector2(520, 240)
+## Distance from the bottom-left corner (x) and from the bottom edge (y, above the controls hint).
+const MARGIN := Vector2(16, 80)
 
 var is_open := false
 var _log: RichTextLabel
@@ -20,10 +23,14 @@ var _idle := 0.0
 
 
 func _ready() -> void:
-	set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
-	custom_minimum_size = Vector2(520, 240)
-	size = custom_minimum_size
-	position = Vector2(16, -320)
+	# Anchored to the bottom-left corner with explicit offsets. (Playtest fix: assigning `position`
+	# after the preset placed the panel 320 px above the top of an already sized HUD, so the
+	# chat worked but was invisible.)
+	set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	offset_left = MARGIN.x
+	offset_right = MARGIN.x + PANEL_SIZE.x
+	offset_bottom = -MARGIN.y
+	offset_top = -MARGIN.y - PANEL_SIZE.y
 	grow_vertical = Control.GROW_DIRECTION_BEGIN
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_background = Panel.new()

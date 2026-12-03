@@ -62,12 +62,24 @@ Optional (3–4 PCs): B1, B4 (three players at once), B5, and everyone walking t
 | R7 | one | Code privacy (C06): host a lobby; read the chat line; press Show Code, Hide Code, Copy Code and paste into Notepad; F3; start the match, Escape; leave, host again. On the Join screen type a code. | *Code shown as "••••••" by default (lobby, Escape menu, F3 "•••••• (hidden)"); chat says "Private lobby created." (or Public) without the code; Show/Hide toggles it everywhere in that session; Copy pastes the real code while the screen stays masked and the confirmation contains no code; a new lobby starts hidden again; the Join field is masked while typing, its Show Code reveals it.* |
 | R8 | both | Short public match: movement, ball throw, door, light switch. | *Still synchronized as in round 1 (regression check).* |
 
+## Round 3 — final refinements R01–R04 (optional; not required before the merge)
+The owner approved Batch 02 and authorized the merge after automated tests of these refinements; no human has tested them yet. Build `v0.0.2-batch02-playtest3`.
+
+| # | PCs | Steps | Expected |
+| --- | --- | --- | --- |
+| F1 | one | Crosshair (R01): in first and then third person (**V**), put the crosshair exactly on the centre of the beach ball, the hall light switches, a door and a sign, from close and from about 2 m. Then aim just above each. | *The prompt appears with the crosshair on the object's centre (no need to aim above it) and **E** acts on that object; just above the object, no prompt. Third person: the prompt names what the crosshair covers, never something hidden from the character.* |
+| F2 | one | F3 privacy (R02): host a lobby, press Show Code, then F3; start the match, Escape → Show Code, F3. | *F3 always shows "•••••• (hidden; …)", even while the lobby or Escape menu shows the code. Copy Code still copies the real code.* |
+| F3 | both | Flashlight glare (R03): in the dark hall, L turns the flashlight on and aims it at D's face from about 3 m, then 8 m; L aims slightly beside D; D looks away; L steps behind a wall or closes a door between them; L toggles the flashlight quickly. Then both aim at each other. | *D sees a bright lens and a soft glare that is stronger close up and when looked at directly, fades when the beam or D's view turns away, disappears behind walls and closed doors, rises and fades smoothly (no flashing, even with quick toggling) and never whites out the screen.* |
+| F4 | one, then both | Daylight (R04): west hall, both ceiling lamps off, flashlight off, doors closed: look around. Open the entrance door from inside, look at the floor and walls; close it; open it halfway (interrupt by stepping back); stand in the doorway. With two PCs: one opens the door while the other watches from inside. | *Closed: completely dark, no light line around the door. Open: daylight enters through the doorway and lights part of the floor, ceiling and far wall; a person in the doorway casts a shadow inside. Closing restores complete darkness. Lamps and flashlights still work as before; both PCs see the same light. From outside, the closed door looks like the other doors.* |
+
 ## Known limits for this batch
 - No voice chat, proximity voice or sound occlusion yet (Batch 03): sounds pass through walls and only fade with distance.
 - No late join, reconnection or host migration (Batch 04): host loss returns everyone to the menu.
 - Graphics/shadow quality, key rebinding and FOV menus are Batch 05.
 - Several instances under one Windows account share one EOS identity; use two PCs (or a second Windows account).
 - After a throw the thrower sees a short pause before the ball flies (no client prediction of thrown objects).
+- Daylight through an open door is one shadowed light at the doorway, not global illumination: it does not bounce off the lit floor into the rest of the room.
+- Flashlight glare is a screen effect drawn from the source's position; it is not a lens simulation and does not affect gameplay.
 
 ## Results
 | # | Result | Notes |
@@ -115,3 +127,12 @@ Round 2 (build `v0.0.2-batch02-playtest2`, 2026-12-03, desktop + laptop, owner r
 | R7 | FAIL (partial) | Hidden by default in the lobby, Join field masked, Copy Code copies the real code while hidden. **Code still visible in F3 (final refinement R02)**. Escape menu and Show/Hide not explicitly reported |
 | R8 | PASS | Both PCs moved and interacted in matches |
 | — | Noted | Interaction needs aiming slightly above the ball and light switches (R01); a flashlight aimed at the other player's view is not perceived as bright (R03) |
+
+Round 3 (build `v0.0.2-batch02-playtest3`): not human-tested. The owner approved Batch 02 and authorized the merge after the automated tests of R01–R04 and the regression pass (STATUS.md); F1–F4 remain HUMAN TEST REQUIRED.
+
+| # | Result | Notes |
+| --- | --- | --- |
+| F1 | HUMAN TEST REQUIRED | Automated: map probe crosshair checks PASS |
+| F2 | HUMAN TEST REQUIRED | Automated: unit `test_lobby_code_privacy` PASS |
+| F3 | HUMAN TEST REQUIRED | Automated: unit `test_flashlight_glare` PASS; one capture |
+| F4 | HUMAN TEST REQUIRED | Automated: luminance measurements (closed 0.0 %, open 61.7 % visible); captures |

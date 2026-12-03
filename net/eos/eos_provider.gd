@@ -354,6 +354,20 @@ func leave_lobby() -> void:
 	await _release_lobby(lobby_id, was_owner)
 
 
+## Host: kicks a lobby member (lobbies are created with rejoin_after_kick_requires_invite, so
+## the player cannot rejoin this lobby by code or browser). Result is logged only.
+func kick_member(user_id: String) -> void:
+	if _lobby_id == "" or not _lobby_is_owner or user_id == "":
+		return
+	var opts := EOS.Lobby.KickMemberOptions.new()
+	opts.lobby_id = _lobby_id
+	opts.local_user_id = local_user_id
+	opts.target_user_id = user_id
+	IEOS.lobby_interface_kick_member_callback.connect(func(data: Dictionary) -> void:
+		AppLog.info("eos", "Lobby kick: %s." % EOS.result_str(int(data.get("result_code", -1)))), CONNECT_ONE_SHOT)
+	EOS.Lobby.LobbyInterface.kick_member(opts)
+
+
 ## True if user_id is currently a member of our lobby (host-side join validation).
 func is_lobby_member(user_id: String) -> bool:
 	var details := _copy_current_details()

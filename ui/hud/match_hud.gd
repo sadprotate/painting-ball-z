@@ -67,6 +67,12 @@ func _ready() -> void:
 	_voice.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_voice.position += Vector2(-16, 12)
 	add_child(_voice)
+	var vote := VoteBanner.new()
+	vote.compact = true
+	vote.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	vote.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	vote.position.y = 84
+	add_child(vote)
 	WorldSync.player_recovered.connect(_on_player_recovered)
 
 
@@ -127,7 +133,7 @@ static func _controls_hint() -> String:
 	var parts := PackedStringArray()
 	for item in [["move_forward", "Move"], ["sprint", "Sprint"], ["crouch", "Crouch"], ["jump", "Jump"],
 			["interact", "Interact"], ["throw", "Throw"], ["drop", "Drop"], ["flashlight", "Flashlight"],
-			["toggle_view", "View"], ["chat_open", "Chat"], ["pause_menu", "Menu"], ["toggle_diagnostics", "Diagnostics"]]:
+			["toggle_view", "View"], ["chat_open", "Chat"], ["player_management", "Players"], ["pause_menu", "Menu"], ["toggle_diagnostics", "Diagnostics"]]:
 		var label := PlayerInput.action_label(item[0])
 		if item[0] == "move_forward":
 			label = "%s%s%s%s" % [label, PlayerInput.action_label(&"move_left"), PlayerInput.action_label(&"move_back"), PlayerInput.action_label(&"move_right")]

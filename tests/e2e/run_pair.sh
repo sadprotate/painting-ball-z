@@ -9,7 +9,7 @@
 G="$1"; DIR="$2"; ROLE="$3"; shift 3
 HOST_ROLE=host
 case "$ROLE" in *:*) HOST_ROLE="${ROLE%%:*}"; ROLE="${ROLE#*:}";; esac
-mkdir -p "$DIR"; rm -f "$DIR/code.txt"
+mkdir -p "$DIR"; rm -f "$DIR/code.txt" "$DIR"/mark_*.txt
 cd "$(dirname "$0")/../.." || exit 2
 timeout 240 "$G" --headless --path . res://tests/e2e/session_e2e.tscn -- --profile=dev1 --e2e-role="$HOST_ROLE" --e2e-dir="$DIR" "$@" > "$DIR/host.log" 2>&1 &
 HOST=$!

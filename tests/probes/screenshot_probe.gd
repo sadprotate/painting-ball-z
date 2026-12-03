@@ -8,6 +8,7 @@
 ##   --shot-tp                  third-person view           --shot-read         read the sign in view
 ##   --shot-nohud               hide the HUD                --shot-stats        print image luminance
 ##   --shot-escape              open the Escape menu
+##   --shot-players             Player Management with two sample players and a sample vote
 ##   --shot-other=x,y,z,yaw     another (remote-mode) player there with its flashlight on
 extends Node
 
@@ -82,6 +83,17 @@ func _ready() -> void:
 			App.instance.hud().visible = false
 		if opts.has("--shot-escape"):
 			App.instance._open_escape_menu()
+		if opts.has("--shot-players"):
+			for i in 2:
+				var id := "sample-%d" % i
+				Session.roster[id] = {user_id = id, peer_id = 1000 + i, name = ["Sample Player", "Another Player"][i], ready = true,
+					host = false, loaded = true, muted = i == 1, order = 10 + i, spawn = 3 + i}
+				Session.pings[id] = 40 + 25 * i
+			Session.roster_changed.emit()
+			Admin._apply_vote({id = 9, target = "sample-0", target_name = "Sample Player", initiator = "sample-1",
+				initiator_name = "Another Player", required = 2, yes = 1, no = 0, remaining_ms = 24000,
+				eligible = Session.roster.keys(), voted = ["sample-1"]})
+			App.instance.open_player_panel()
 		await get_tree().create_timer(1.5).timeout
 	if diag:
 		var toggle := InputEventAction.new()

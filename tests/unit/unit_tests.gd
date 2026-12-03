@@ -637,3 +637,47 @@ func test_voice_recorder() -> void:
 	await get_tree().process_frame
 	mic.set_process(true)
 
+
+## Vote kick rules (Task 30): required Yes per player count, ties pass, frozen requirement,
+## target cannot vote Yes, duplicate/ineligible votes refused, early failure, deadline.
+func test_vote_kick_rules() -> void:
+	var expected := {3: 2, 4: 2, 5: 3, 6: 3, 7: 4, 8: 4}
+	var ok := true
+	for n: int in expected:
+		ok = ok and VoteKick.required_yes(n, 0.5) == expected[n]
+	check(ok, "vote: required Yes = ceil(n × 0.5) for 3..8 players")
+	var roster := {}
+	for id in ["h", "a", "b", "t"]:
+		roster[id] = {name = id.to_upper()}
+	var vote := VoteKick.create(1, "a", "t", roster, 0.5, 30.0, 1000)
+	check(vote.required == 2 and vote.yes_count() == 1 and vote.evaluate(1000) == VoteKick.Result.PENDING, "vote: initiator's Yes counts, 1 of 2")
+	check(vote.cast("t", true) != "" and vote.cast("a", false) != "" and vote.cast("x", true) != "", "vote: target Yes, duplicate and outsider refused")
+	check(vote.cast("t", false) == "" and vote.cast("h", false) == "" and vote.evaluate(1000) == VoteKick.Result.PENDING, "vote: 1 Yes, 2 No, one open -> pending")
+	check(vote.cast("b", true) == "" and vote.evaluate(1000) == VoteKick.Result.PASSED, "vote: 2 Yes 2 No of 4 -> tie passes")
+	var early := VoteKick.create(2, "a", "t", roster, 0.5, 30.0, 0)
+	early.cast("h", false)
+	early.cast("b", false)
+	check(early.evaluate(0) == VoteKick.Result.FAILED, "vote: fails early when the requirement is out of reach")
+	var timed := VoteKick.create(3, "a", "t", roster, 0.5, 30.0, 0)
+	check(timed.evaluate(29999) == VoteKick.Result.PENDING and timed.evaluate(30000) == VoteKick.Result.FAILED, "vote: fails at the deadline")
+	var frozen := VoteKick.create(4, "a", "t", roster, 0.5, 30.0, 0)
+	frozen.forget("h")
+	frozen.forget("b")
+	check(frozen.required == 2 and frozen.evaluate(0) == VoteKick.Result.FAILED, "vote: leaving players never lower the requirement")
+	var three := VoteKick.create(5, "a", "t", {h = {name = "H"}, a = {name = "A"}, t = {name = "T"}}, 0.5, 30.0, 0)
+	three.cast("h", true)
+	check(three.required == 2 and three.evaluate(0) == VoteKick.Result.PASSED, "vote: 3 players, 2 Yes pass")
+	var packet := three.to_packet(0)
+	check((packet.eligible as Array).size() == 3 and var_to_bytes(packet).size() < 1000, "vote: state packet fits one EOS packet (%d bytes)" % var_to_bytes(packet).size())
+
+
+## Roster wire flag for the host global mute (Task 27).
+func test_roster_muted_flag() -> void:
+	var entry := {user_id = "u1", peer_id = 5, name = "Pat", ready = true, host = false, loaded = false, muted = true, order = 2, spawn = 1}
+	var encoded: Array[Dictionary] = [entry]
+	var decoded := Session.decode_roster_entry(Session.encode_roster(encoded)[0])
+	check(decoded.muted and decoded.ready and not decoded.host and decoded.order == 2, "roster: muted flag survives the wire format")
+	entry.muted = false
+	decoded = Session.decode_roster_entry(Session.encode_roster(encoded)[0])
+	check(not decoded.muted, "roster: unmuted flag")
+

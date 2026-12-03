@@ -25,6 +25,7 @@ var _loading_world := false
 var _world_path := ""
 var _escape_menu: EscapeMenu
 var _settings: SettingsPanel
+var _player_panel: PlayerManagementPanel
 var _consent_open := false
 var _exiting := false
 var _modal_panels := 0
@@ -84,6 +85,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			_close_escape_menu()
 		else:
 			_open_escape_menu()
+	elif event.is_action_pressed("player_management") and gameplay_input_allowed():
+		get_viewport().set_input_as_handled()
+		open_player_panel()
 	elif event is InputEventMouseButton and event.pressed:
 		_update_mouse()
 
@@ -154,6 +158,7 @@ func quit_app() -> void:
 
 
 func _on_session_state(state: Session.State) -> void:
+	_close_player_panel()
 	if state != Session.State.ACTIVE:
 		_close_escape_menu()
 	match state:
@@ -170,7 +175,10 @@ func _on_session_state(state: Session.State) -> void:
 			_show(LobbyScreen, "lobby")
 			_ask_voice_consent.call_deferred()
 		Session.State.STARTING, Session.State.LOADING:
+			_close_player_panel()
 			_show_progress("Loading match", "Cancel", "", true)
+			if is_instance_valid(_world) and not _loading_world:
+				_unload_world()  # host restart: drop the old match, load a fresh one
 			_load_world()
 		Session.State.ACTIVE:
 			_show_match_hud()
@@ -237,7 +245,7 @@ func _show_match_hud() -> void:
 func _show_failure() -> void:
 	Audio.play_ui(&"error")
 	var choices: PackedStringArray = ["Retry", "OK"] if Session.has_retry() else ["OK"]
-	var choice := await ModalDialog.ask(_dialogs, "Connection problem", Session.last_error, choices, "OK")
+	var choice := await ModalDialog.ask(_dialogs, Session.last_error_title, Session.last_error, choices, "OK")
 	if Session.state != Session.State.FAILED:
 		return
 	if choice == "Retry":
@@ -253,6 +261,25 @@ func _open_escape_menu() -> void:
 	_update_mouse()
 
 
+## Player Stats & Management (administration.md): Tab in a match, the Escape menu, the lobby.
+func open_player_panel() -> void:
+	if _player_panel or not Session.is_in_session() or not Admin.player_management_enabled():
+		return
+	_close_escape_menu()
+	_player_panel = PlayerManagementPanel.new()
+	_player_panel.closed.connect(func() -> void:
+		_player_panel = null
+		_update_mouse())
+	_overlay.add_child(_player_panel)
+	_update_mouse()
+
+
+func _close_player_panel() -> void:
+	if is_instance_valid(_player_panel):
+		_player_panel.close()
+	_player_panel = null
+
+
 func _close_escape_menu() -> void:
 	if is_instance_valid(_escape_menu):
 		_escape_menu.queue_free()
@@ -263,7 +290,7 @@ func _close_escape_menu() -> void:
 ## True while the match owns keyboard and mouse: ACTIVE, no menu, settings, dialog or overlay
 ## panel open, and no focused text field (Batch 03 chat). PlayerInput reads nothing otherwise.
 func gameplay_input_allowed() -> bool:
-	if Session.state != Session.State.ACTIVE or _escape_menu != null or _settings != null \
+	if Session.state != Session.State.ACTIVE or _escape_menu != null or _settings != null or _player_panel != null \
 			or _dialogs.get_child_count() > 0 or _exiting or _modal_panels > 0:
 		return false
 	return not text_input_focused()

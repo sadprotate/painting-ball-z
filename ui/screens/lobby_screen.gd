@@ -36,6 +36,8 @@ func _ready() -> void:
 	_roster = ItemList.new()
 	_roster.focus_mode = Control.FOCUS_NONE
 	left.add_child(UIKit.expand(_roster, true))
+	var banner := VoteBanner.new()
+	left.add_child(banner)
 	_voice = UIKit.label("", &"DimLabel", true)
 	_voice.visible = Product.voice_enabled()
 	left.add_child(_voice)
@@ -61,6 +63,8 @@ func _ready() -> void:
 	var row := UIKit.hbox()
 	_start_hint = UIKit.expand(UIKit.label("", &"DimLabel", true))
 	row.add_child(_start_hint)
+	if Admin.player_management_enabled():
+		row.add_child(UIKit.button("Players", func() -> void: App.instance.open_player_panel()))
 	row.add_child(UIKit.button("Settings", func() -> void: App.instance.open_settings()))
 	row.add_child(UIKit.button("Leave Lobby", _leave, &"back"))
 	_ready_button = UIKit.button("Ready", func() -> void: Session.set_ready(not _local_ready()), &"confirm")

@@ -16,6 +16,15 @@ run/main_scene="res://ui/app.tscn"
 config/features=PackedStringArray("4.7", "Forward Plus")
 config/icon="res://icon.svg"
 
+[administration]
+
+player_management_enabled=true
+vote_kick_enabled=true
+vote_kick_threshold=0.5
+vote_kick_min_players=3
+vote_kick_duration_sec=30.0
+vote_kick_cooldown_sec=60.0
+
 [audio]
 
 driver/enable_input=true
@@ -33,6 +42,7 @@ GameNoise="*res://game/noise/game_noise.gd"
 Audio="*res://audio/audio_manager.gd"
 Acoustics="*res://audio/acoustics/acoustics.gd"
 Voice="*res://audio/voice/voice.gd"
+Admin="*res://net/admin/admin.gd"
 
 [communication]
 
@@ -131,6 +141,11 @@ chat_open={
 push_to_talk={
 "deadzone": 0.2,
 "events": [Object(InputEventKey,"resource_local_to_scene":false,"resource_name":"","device":-1,"window_id":0,"alt_pressed":false,"shift_pressed":false,"ctrl_pressed":false,"meta_pressed":false,"pressed":false,"keycode":0,"physical_keycode":84,"key_label":0,"unicode":0,"location":0,"echo":false,"script":null)
+]
+}
+player_management={
+"deadzone": 0.2,
+"events": [Object(InputEventKey,"resource_local_to_scene":false,"resource_name":"","device":-1,"window_id":0,"alt_pressed":false,"shift_pressed":false,"ctrl_pressed":false,"meta_pressed":false,"pressed":false,"keycode":0,"physical_keycode":4194306,"key_label":0,"unicode":0,"location":0,"echo":false,"script":null)
 ]
 }
 pause_menu={

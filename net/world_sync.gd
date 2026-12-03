@@ -52,6 +52,8 @@ func _ready() -> void:
 # --- World and player registry --------------------------------------------------------------
 
 func attach_world(map: MatchWorld) -> void:
+	if world != null and world != map:
+		detach_world(world)  # match restart: the old world may still be freeing this frame
 	world = map
 	_local_tp = 0
 	_local_seq = 0

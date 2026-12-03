@@ -23,6 +23,12 @@ pair() { # name, roles
 		RESULTS+=("FAIL  $name ($roles) $out, see $W/$name/")
 	fi
 }
+group() { # name, host role, client roles (comma separated)
+	local name="$1"; local out; out=$(bash tests/e2e/run_group.sh "$G" "$W/$name" "$2" "$3" $PA)
+	local ok=1
+	for role in "$2" ${3//,/ }; do grep -q "RESULT $role PASS" "$W/$name/$role.log" || ok=0; done
+	if [ $ok = 1 ]; then RESULTS+=("PASS  $name ($2 $3)"); else RESULTS+=("FAIL  $name ($2 $3) $out, see $W/$name/"); fi
+}
 run eosg_smoke 0 timeout 60 "$G" --headless --path . -s res://tests/eosg_smoke_test.gd
 run core_config 0 timeout 60 "$G" --headless --path . -s res://tests/core_config_test.gd
 run compile_all 0 timeout 90 "$G" --headless --path . res://tests/probes/compile_probe.tscn -- $PA
@@ -46,6 +52,8 @@ pair badproto client_badproto
 pair gameplay_ui host_play:client_play --e2e-with-app
 pair objects host_objects:client_objects
 pair voice host_voice:client_voice
+pair admin host_admin:client_admin
+group vote host_vote client_vote,client_target
 pair host_leave host_leave:client_hostleft
 pair host_crash host_crash:client_hostleft
 run cancel_join 0 timeout 120 "$G" --headless --path . res://tests/e2e/session_e2e.tscn -- --profile=dev3 --e2e-role=client_cancel $PA

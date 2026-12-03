@@ -1,0 +1,265 @@
+class_name PlayerManagementPanel
+extends Control
+## Player Stats & Management (docs/features/administration.md): connected/maximum players,
+## names with you/host marks, ping to the host (measured by the host; "—" when unknown),
+## speaking and microphone state, your volume and mute per player, vote kick and, for the host,
+## global mute, kick and match controls. Not a scoreboard: no scores, kills, deaths or ranks.
+## Opened with Tab in a match (Escape menu: "Players"), from the lobby with the Players button;
+## Tab or Escape closes it. The cursor is released and gameplay input is blocked while it is
+## open (App); the world keeps running. Every action is validated again by the host.
+##
+## Disable: project setting administration/player_management_enabled = false. Extend: append to
+## row_extensions (func(row: HBoxContainer, entry: Dictionary)) or section_extensions
+## (func(box: VBoxContainer)); they run whenever the panel builds.
+
+signal closed
+
+static var row_extensions: Array[Callable] = []
+static var section_extensions: Array[Callable] = []
+
+const NAME_WIDTH := 210
+const PING_WIDTH := 70
+const VOICE_WIDTH := 170
+const VOLUME_WIDTH := 120
+
+var _rows_box: VBoxContainer
+var _count: Label
+var _status: Label
+var _host_box: VBoxContainer
+var _restart: Button
+var _to_lobby: Button
+var _close_button: Button
+var _rows: Dictionary = {}  # user_id -> {ping, voice, mute, global_mute, vote}
+var _update_left := 0.0
+
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.45)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(dim)
+	var box := UIKit.centered_panel(self, Vector2(900, 0), 10)
+	var header := UIKit.hbox(12)
+	header.add_child(UIKit.expand(UIKit.label("Players", &"HeaderLabel")))
+	_count = UIKit.label("")
+	header.add_child(_count)
+	_close_button = UIKit.button("Close", close, &"back")
+	header.add_child(_close_button)
+	box.add_child(header)
+	box.add_child(UIKit.label("Ping: round trip to the host, measured by the host. Volume and mute apply only to what you hear.", &"DimLabel", true))
+	var columns := UIKit.hbox(8)
+	for column: Array in [["Player", NAME_WIDTH], ["Ping", PING_WIDTH], ["Voice", VOICE_WIDTH], ["Your volume", VOLUME_WIDTH + 52]]:
+		var l := UIKit.label(column[0], &"DimLabel")
+		l.custom_minimum_size.x = column[1]
+		columns.add_child(l)
+	box.add_child(columns)
+	_rows_box = UIKit.vbox(6)
+	box.add_child(_rows_box)
+	var banner := VoteBanner.new()
+	box.add_child(banner)
+	_host_box = UIKit.vbox(6)
+	_host_box.add_child(UIKit.label("Host controls", &"HeaderLabel"))
+	var host_row := UIKit.hbox()
+	_restart = UIKit.button("Restart Match", _restart_match)
+	_to_lobby = UIKit.button("Return Everyone to Lobby", _return_to_lobby)
+	host_row.add_child(_restart)
+	host_row.add_child(_to_lobby)
+	host_row.add_child(UIKit.button("End Session", _end_session, &"back"))
+	_host_box.add_child(host_row)
+	box.add_child(_host_box)
+	for extension in section_extensions:
+		extension.call(box)
+	_status = UIKit.label("", &"DimLabel", true)
+	box.add_child(_status)
+	Session.roster_changed.connect(_rebuild)
+	Voice.changed.connect(_update)
+	Voice.speaking_changed.connect(func(_u: String, _on: bool) -> void: _update())
+	Admin.vote_changed.connect(_update)
+	_rebuild()
+	_close_button.grab_focus.call_deferred()
+
+
+func _process(delta: float) -> void:
+	_update_left -= delta
+	if _update_left <= 0.0:
+		_update_left = 0.25
+		_update()
+
+
+func close() -> void:
+	if is_queued_for_deletion():
+		return
+	closed.emit()
+	queue_free()
+
+
+func _input(event: InputEvent) -> void:
+	if App.instance and App.instance.dialog_layer().get_child_count() > 0:
+		return  # a confirmation dialog owns the keys
+	if event.is_action_pressed("player_management") or event.is_action_pressed("pause_menu"):
+		get_viewport().set_input_as_handled()
+		Audio.play_ui(&"back")
+		close()
+
+
+# --- Rows ---------------------------------------------------------------------------------------
+
+func _rebuild() -> void:
+	if not is_inside_tree():
+		return
+	for child in _rows_box.get_children():
+		child.queue_free()
+	_rows.clear()
+	var me := Session.local_user_id()
+	for entry in Session.roster_list():
+		var user_id: String = entry.user_id
+		var row := UIKit.hbox(8)
+		var name_label := UIKit.label("%s%s%s" % [entry.name, " (you)" if user_id == me else "", " (host)" if entry.host else ""])
+		name_label.custom_minimum_size.x = NAME_WIDTH
+		name_label.clip_text = true
+		row.add_child(name_label)
+		var ping := UIKit.label("", &"DimLabel")
+		ping.custom_minimum_size.x = PING_WIDTH
+		row.add_child(ping)
+		var voice := UIKit.label("", &"DimLabel")
+		voice.custom_minimum_size.x = VOICE_WIDTH
+		voice.clip_text = true
+		row.add_child(voice)
+		var widgets := {ping = ping, voice = voice}
+		if user_id != me:
+			var prefs := Voice.player_prefs(user_id)
+			var slider := HSlider.new()
+			slider.min_value = 0
+			slider.max_value = 200
+			slider.step = 5
+			slider.value = roundi(float(prefs.volume) * 100.0)
+			slider.custom_minimum_size.x = VOLUME_WIDTH
+			slider.focus_mode = Control.FOCUS_NONE
+			var value := UIKit.label("%d%%" % slider.value, &"DimLabel")
+			value.custom_minimum_size.x = 44
+			slider.value_changed.connect(func(v: float) -> void:
+				Voice.set_player_volume(user_id, v / 100.0)
+				value.text = "%d%%" % v)
+			row.add_child(slider)
+			row.add_child(value)
+			var mute := UIKit.button("", func() -> void: Voice.set_player_muted(user_id, not Voice.player_prefs(user_id).muted))
+			row.add_child(mute)
+			widgets.mute = mute
+			if not entry.host and Admin.vote_kick_enabled():
+				var vote := UIKit.button("Vote Kick", _vote_kick.bind(user_id))
+				row.add_child(vote)
+				widgets.vote = vote
+			if Session.is_host and not entry.host:
+				var global_mute := UIKit.button("", _global_mute.bind(user_id))
+				row.add_child(global_mute)
+				widgets.global_mute = global_mute
+				row.add_child(UIKit.button("Kick", _kick.bind(user_id), &"back"))
+		else:
+			var none := UIKit.label("—", &"DimLabel")
+			none.custom_minimum_size.x = VOLUME_WIDTH + 52
+			row.add_child(none)
+		for extension in row_extensions:
+			extension.call(row, entry)
+		_rows_box.add_child(row)
+		_rows[user_id] = widgets
+	_update()
+
+
+func _update() -> void:
+	if not is_inside_tree():
+		return
+	_count.text = "%d / %d connected" % [Session.roster.size(), int(Session.lobby.get("capacity", Product.max_players()))]
+	for user_id: String in _rows:
+		var entry: Dictionary = Session.roster.get(user_id, {})
+		if entry.is_empty():
+			continue
+		var widgets: Dictionary = _rows[user_id]
+		(widgets.ping as Label).text = _ping_text(entry)
+		(widgets.voice as Label).text = _voice_text(user_id)
+		if widgets.has("mute"):
+			(widgets.mute as Button).text = "Unmute" if Voice.player_prefs(user_id).muted else "Mute"
+		if widgets.has("global_mute"):
+			(widgets.global_mute as Button).text = "Unmute for All" if entry.get("muted", false) else "Mute for All"
+		if widgets.has("vote"):
+			var problem := Admin.vote_kick_problem(user_id)
+			(widgets.vote as Button).disabled = problem != ""
+			(widgets.vote as Button).tooltip_text = problem
+	_host_box.visible = Session.is_host
+	var running := Session.state == Session.State.ACTIVE
+	_restart.disabled = not running
+	_to_lobby.disabled = not (Session.state in [Session.State.STARTING, Session.State.LOADING, Session.State.ACTIVE])
+
+
+static func _ping_text(entry: Dictionary) -> String:
+	if entry.host:
+		return "host"
+	if Session.pings.has(entry.user_id):
+		return "%d ms" % int(Session.pings[entry.user_id])
+	return "—"
+
+
+static func _voice_text(user_id: String) -> String:
+	if not Product.voice_enabled():
+		return "—"
+	if user_id == Session.local_user_id():
+		return Voice.local_status()
+	if Voice.is_admin_muted(user_id):
+		return "Muted by the host"
+	var speaking := Voice.is_speaking(user_id)
+	if Voice.player_prefs(user_id).muted:
+		return "Muted by you%s" % (" (speaking)" if speaking else "")
+	return "Speaking" if speaking else "Silent"
+
+
+# --- Actions ------------------------------------------------------------------------------------
+
+func _confirm(title: String, message: String, action: String) -> bool:
+	if App.instance == null:
+		return true
+	return await ModalDialog.ask(App.instance.dialog_layer(), title, message, [action, "Cancel"], "Cancel") == action
+
+
+func _report(error: String, success: String) -> void:
+	if not is_inside_tree():
+		return
+	_status.text = error if error != "" else success
+	Audio.play_ui(&"error" if error != "" else &"confirm")
+
+
+func _player_name(user_id: String) -> String:
+	return str(Session.roster.get(user_id, {}).get("name", "that player"))
+
+
+func _vote_kick(user_id: String) -> void:
+	var player_name := _player_name(user_id)
+	if await _confirm("Vote kick", "Start a vote to remove %s from the session?\nIt passes with %d Yes votes of the %d connected players (ties pass) within %d s." % [
+			player_name, VoteKick.required_yes(Session.roster.size(), Admin.vote_threshold()), Session.roster.size(), roundi(Admin.vote_duration_sec())], "Start Vote"):
+		_report(Admin.start_vote_kick(user_id), "Vote started.")
+
+
+func _global_mute(user_id: String) -> void:
+	var muted := bool(Session.roster.get(user_id, {}).get("muted", false))
+	_report(Admin.set_global_mute(user_id, not muted), "%s is %s for everyone." % [_player_name(user_id), "unmuted" if muted else "muted"])
+
+
+func _kick(user_id: String) -> void:
+	var player_name := _player_name(user_id)
+	if await _confirm("Kick player", "Remove %s from the session now?\nThey cannot rejoin this session (they can join others)." % player_name, "Kick"):
+		_report(Admin.kick(user_id), "%s was removed." % player_name)
+
+
+func _restart_match() -> void:
+	if await _confirm("Restart match", "Restart the match for everyone?\nEveryone returns to a spawn point and all objects, doors, lights and devices reset.", "Restart"):
+		_report(Admin.restart_match(), "Restarting the match.")
+
+
+func _return_to_lobby() -> void:
+	if await _confirm("Return to lobby", "End the match and bring everyone back to the lobby?", "Return to Lobby"):
+		_report(Admin.return_to_lobby(), "Returning to the lobby.")
+
+
+func _end_session() -> void:
+	if await _confirm("End session", "End the session for everyone?\nAll players return to the main menu and the lobby closes.", "End Session"):
+		_report(Admin.end_session(), "Ending the session.")

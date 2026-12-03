@@ -20,6 +20,14 @@ const CHAT_HISTORY_LIMIT := 100
 const MEMBERSHIP_GRACE_SEC := 5.0
 const REJECT_DELIVERY_SEC := 0.5
 const SPAWN_COUNT := 8
+## Why a player was removed (Session._rpc_removed); texts live on the receiving client.
+enum Removal { KICKED, VOTED, SESSION_ENDED }
+const REMOVAL_TEXT := {
+	Removal.KICKED: ["Removed from session", "You were removed from the session by the host."],
+	Removal.VOTED: ["Removed from session", "You were removed from the session by a player vote."],
+	Removal.SESSION_ENDED: ["Session ended", "The host ended the session."],
+}
+const DEFAULT_ERROR_TITLE := "Connection problem"
 
 var state: State = State.MAIN_MENU
 var is_host := false
@@ -28,20 +36,28 @@ var lobby: Dictionary = {}
 ## Streamer safety: lobby codes are masked on screen until the player reveals them (LobbyCodeField).
 ## The choice lasts for the current lobby/session only; every new one starts hidden.
 var code_revealed := false
-## user_id -> {user_id, peer_id, name, ready, host, loaded, order, spawn}
+## user_id -> {user_id, peer_id, name, ready, host, loaded, muted, order, spawn}
+## muted = host global voice mute (administration.md), replicated with the roster.
 var roster: Dictionary = {}
 ## user_id -> round-trip ms measured by the host (clients receive the host's table).
 var pings: Dictionary = {}
 var chat_history: Array[Dictionary] = []
 var match_id := 0
-## User-facing reason for the last failure (state FAILED).
+## User-facing reason for the last failure (state FAILED) and the dialog title for it.
 var last_error := ""
+var last_error_title := DEFAULT_ERROR_TITLE
+## Host, session-level moderation (administration.md), keyed by stable user_id and cleared when
+## the session ends (never permanent): removed players cannot rejoin this session; globally
+## muted players stay muted if they leave and rejoin.
+var excluded: Dictionary = {}
+var admin_muted: Dictionary = {}
 
 var _generation := 0
 var _retry_action := Callable()
 var _join_op: AsyncOp
 var _join_reject_reason := ""
 var _close_reason := ""
+var _close_title := ""
 var _pending_joins: Dictionary = {}  # peer_id -> {user_id, name}
 var _chat_times: Dictionary = {}  # user_id -> Array[float]
 var _next_order := 0
@@ -323,13 +339,13 @@ func _precheck(info: Dictionary, check_capacity: bool) -> String:
 
 ## Cancels creating/joining/loading, or leaves the session. Always ends in MAIN_MENU, or in
 ## FAILED when a message is given. Cleans up the peer connection and lobby membership.
-func leave(message: String = "") -> void:
+func leave(message: String = "", title: String = DEFAULT_ERROR_TITLE, closing_message: String = "The host closed the session.") -> void:
 	if state == State.LEAVING:
 		return
 	if state == State.MAIN_MENU or state == State.DISCOVERY:
 		Online.provider.cancel_pending()
 		if message != "":
-			_enter_failed(message)
+			_enter_failed(message, title)
 		elif state == State.DISCOVERY:
 			_set_state(State.MAIN_MENU)
 		return
@@ -341,7 +357,7 @@ func leave(message: String = "") -> void:
 	if _join_op:
 		_join_op.cancel()
 	if had_clients:
-		_rpc_session_closed.rpc("The host closed the session.")
+		_rpc_session_closed.rpc(closing_message)
 		await get_tree().create_timer(0.3, true, false, true).timeout
 	_close_peer()
 	Online.provider.cancel_pending()
@@ -350,7 +366,7 @@ func leave(message: String = "") -> void:
 		return  # the watchdog already finished this leave
 	_reset_session()
 	if message != "":
-		_enter_failed(message)
+		_enter_failed(message, title)
 	else:
 		_retry_action = Callable()
 		_set_state(State.MAIN_MENU)
@@ -367,8 +383,9 @@ func acknowledge_failure() -> void:
 		_set_state(State.MAIN_MENU)
 
 
-func _enter_failed(message: String) -> void:
+func _enter_failed(message: String, title: String = DEFAULT_ERROR_TITLE) -> void:
 	last_error = message
+	last_error_title = title
 	AppLog.warn("session", "Failed: %s" % message)
 	_set_state(State.FAILED)
 
@@ -443,6 +460,9 @@ func _reset_session() -> void:
 	_chat_times.clear()
 	_join_op = null
 	_close_reason = ""
+	_close_title = ""
+	excluded.clear()
+	admin_muted.clear()
 	set_code_revealed(false)
 	roster_changed.emit()
 
@@ -514,6 +534,8 @@ func _join_problem(peer_id: int, hello: Dictionary, transport_user_id: String) -
 	var claimed := str(hello.get("user_id", ""))
 	if claimed == "" or (transport_user_id != "" and transport_user_id != claimed):
 		return "Your identity could not be verified."
+	if excluded.has(claimed):
+		return "You were removed from this session and cannot rejoin it."
 	for pending: Dictionary in _pending_joins.values():
 		if pending.user_id == claimed:
 			return "This player identity is already joining."
@@ -557,7 +579,7 @@ func _on_lobby_lost(reason: String) -> void:
 func _connection_lost(reason: String) -> void:
 	AppLog.warn("session", "Connection lost: %s" % reason)
 	_retry_action = Callable()
-	leave(reason)
+	leave(reason, _close_title if _close_title != "" else DEFAULT_ERROR_TITLE)
 
 
 # --- Roster ---------------------------------------------------------------------------------
@@ -596,9 +618,11 @@ func _on_peer_disconnected(peer_id: int) -> void:
 func _add_roster_entry(user_id: String, peer_id: int, name: String, host: bool) -> void:
 	roster[user_id] = {
 		user_id = user_id, peer_id = peer_id, name = name, ready = false, host = host,
-		loaded = false, order = _next_order, spawn = -1,
+		loaded = false, muted = admin_muted.has(user_id), order = _next_order, spawn = -1,
 	}
 	_next_order += 1
+	if admin_muted.has(user_id) and Voice.transport:
+		Voice.transport.set_admin_mute(user_id, true)
 
 
 func _entry_by_peer(peer_id: int) -> Dictionary:
@@ -617,13 +641,14 @@ func _broadcast_roster() -> void:
 	roster_changed.emit()
 
 
-## Compact wire format: one array per player [user_id, peer_id, name, flags, order, spawn].
+## Compact wire format: one array per player [user_id, peer_id, name, flags, order, spawn]
+## (flags: ready 1, host 2, loaded 4, muted 8).
 ## EOS P2P packets are limited to 1170 bytes and EOSG does not fragment; an eight-player roster
 ## as dictionaries is about 1.9 KB, this format about 0.85 KB (docs/features/sessions.md).
 static func encode_roster(entries: Array[Dictionary]) -> Array:
 	var out := []
 	for e in entries:
-		var flags := (1 if e.ready else 0) | (2 if e.host else 0) | (4 if e.loaded else 0)
+		var flags := (1 if e.ready else 0) | (2 if e.host else 0) | (4 if e.loaded else 0) | (8 if e.get("muted", false) else 0)
 		out.append([e.user_id, e.peer_id, e.name, flags, e.order, e.spawn])
 	return out
 
@@ -634,7 +659,7 @@ static func decode_roster_entry(item: Variant) -> Dictionary:
 	var flags := int(item[3])
 	return {
 		user_id = str(item[0]), peer_id = int(item[1]), name = TextRules.sanitize_player_name(str(item[2])),
-		ready = flags & 1 != 0, host = flags & 2 != 0, loaded = flags & 4 != 0,
+		ready = flags & 1 != 0, host = flags & 2 != 0, loaded = flags & 4 != 0, muted = flags & 8 != 0,
 		order = int(item[4]), spawn = int(item[5]),
 	}
 
@@ -652,6 +677,17 @@ func _rpc_roster(entries: Array) -> void:
 @rpc("authority", "call_remote", "reliable")
 func _rpc_session_closed(reason: String) -> void:
 	_close_reason = str(reason)
+
+
+## Host -> one client: you are being removed (kick, vote, end of session). The client leaves at
+## once with the matching message; the host disconnects it shortly after anyway.
+@rpc("authority", "call_remote", "reliable")
+func _rpc_removed(kind: int) -> void:
+	var text: Array = REMOVAL_TEXT.get(kind, REMOVAL_TEXT[Removal.KICKED])
+	_close_title = str(text[0])
+	_close_reason = str(text[1])
+	if is_in_session():
+		_connection_lost.call_deferred(_close_reason)
 
 
 # --- Ready and match start ------------------------------------------------------------------
@@ -688,6 +724,12 @@ func start_match() -> String:
 		return "The match cannot start right now."
 	if not all_ready():
 		return "Everyone, including the host, must be ready."
+	_launch_match()
+	return ""
+
+
+## Host: sends everyone (back) to loading with fresh spawn assignments. Used by start and restart.
+func _launch_match() -> void:
 	match_id = randi_range(1, 1 << 30)
 	var spawns := {}
 	var index := 0
@@ -702,13 +744,144 @@ func start_match() -> String:
 	_broadcast_roster()
 	_rpc_load_match.rpc(match_id)
 	_begin_loading(match_id)
-	return ""
 
 
 @rpc("authority", "call_remote", "reliable")
 func _rpc_load_match(id: int) -> void:
-	if state == State.LOBBY:
+	if state == State.LOBBY or state == State.ACTIVE:  # ACTIVE: host restart
 		_begin_loading(id)
+
+
+# --- Host match controls (administration.md) -------------------------------------------------
+
+## Host: full match restart with the same participants. Every peer drops its match world and
+## loads a fresh one (all objects, doors, lights, devices, recorder back to their initial state;
+## players at newly assigned spawns with full stamina). Roster, identities, preferences, global
+## mutes and exclusions are kept; the voice channel stays connected.
+func restart_match() -> String:
+	if not is_host:
+		return "Only the host can restart the match."
+	if state != State.ACTIVE:
+		return "The match is not running."
+	AppLog.info("session", "Host restarts the match.")
+	_system_chat("The host restarted the match.")
+	_launch_match()
+	return ""
+
+
+## Host: ends the running match and brings everyone back to this lobby (same lobby, code and
+## participants; ready flags reset). Voice returns to the global lobby channel.
+func return_to_lobby() -> String:
+	if not is_host:
+		return "Only the host can return everyone to the lobby."
+	if not (state in [State.STARTING, State.LOADING, State.ACTIVE]):
+		return "There is no match to leave."
+	AppLog.info("session", "Host returns everyone to the lobby.")
+	for entry: Dictionary in roster.values():
+		entry.ready = false
+		entry.loaded = false
+		entry.spawn = -1
+	match_id = 0
+	_rpc_return_to_lobby.rpc()
+	set_code_revealed(false)
+	_set_state(State.LOBBY)
+	Online.provider.update_lobby({status = "waiting"})
+	_broadcast_roster()
+	_system_chat("The host returned everyone to the lobby.")
+	return ""
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_return_to_lobby() -> void:
+	if state in [State.STARTING, State.LOADING, State.ACTIVE]:
+		match_id = 0
+		set_code_revealed(false)
+		_set_state(State.LOBBY)
+
+
+## Host: closes the session for everyone (clients see "The host ended the session.").
+func end_session() -> String:
+	if not is_host:
+		return "Only the host can end the session."
+	if not is_in_session():
+		return "There is no session to end."
+	AppLog.info("session", "Host ends the session.")
+	for entry: Dictionary in roster.values():
+		if not entry.host:
+			_rpc_removed.rpc_id(entry.peer_id, Removal.SESSION_ENDED)
+	leave("", DEFAULT_ERROR_TITLE, REMOVAL_TEXT[Removal.SESSION_ENDED][1])
+	return ""
+
+
+## Host: removes a non-host player at once (host kick or a passed vote). The player is excluded
+## from this session by stable identity (cannot rejoin by code or browser until the session
+## ends), told why, removed from the roster (character, held objects, voice speaker and device
+## holds follow) and disconnected; the provider also kicks the lobby membership (EOS: rejoining
+## then requires an invite, which MFT never sends).
+func remove_player(user_id: String, by_vote: bool = false) -> String:
+	if not is_host:
+		return "Only the host can remove players."
+	var entry: Dictionary = roster.get(user_id, {})
+	if entry.is_empty():
+		return "That player is no longer in the session."
+	if entry.host or user_id == local_user_id():
+		return "The host cannot be removed."
+	excluded[user_id] = true
+	var peer_id := int(entry.peer_id)
+	_rpc_removed.rpc_id(peer_id, Removal.VOTED if by_vote else Removal.KICKED)
+	roster.erase(user_id)
+	pings.erase(user_id)
+	_chat_times.erase(user_id)
+	AppLog.info("admin", "%s removed %s (peer %d)." % ["Vote" if by_vote else "Host", user_id, peer_id])
+	_broadcast_roster()
+	_system_chat("%s was removed %s." % [entry.name, "by a player vote" if by_vote else "by the host"])
+	if state in [State.STARTING, State.LOADING]:
+		_check_all_loaded()
+	Online.provider.kick_member(user_id)
+	get_tree().create_timer(REJECT_DELIVERY_SEC).timeout.connect(func() -> void:
+		if _has_peer() and peer_id in multiplayer.get_peers():
+			(multiplayer as SceneMultiplayer).disconnect_peer(peer_id))
+	return ""
+
+
+## Host: global voice mute of another player (all channels: lobby, proximity, devices). Kept in
+## the roster (every legitimate client drops that player's audio and the host rejects their
+## voice metadata) and, where supported, at the transport (EOS lobby hard mute). Does not touch
+## the player's own saved microphone settings.
+func set_admin_muted(user_id: String, muted: bool) -> String:
+	if not is_host:
+		return "Only the host can mute players for everyone."
+	var entry: Dictionary = roster.get(user_id, {})
+	if entry.is_empty():
+		return "That player is no longer in the session."
+	if entry.host or user_id == local_user_id():
+		return "The host cannot be muted for everyone."
+	if bool(entry.get("muted", false)) == muted:
+		return ""
+	entry.muted = muted
+	if muted:
+		admin_muted[user_id] = true
+	else:
+		admin_muted.erase(user_id)
+	if Voice.transport:
+		Voice.transport.set_admin_mute(user_id, muted)
+	AppLog.info("admin", "Host %s %s." % ["muted" if muted else "unmuted", user_id])
+	_broadcast_roster()
+	_notice(user_id, "The host muted your voice for everyone." if muted else "The host unmuted your voice.")
+	_system_chat("%s was %s by the host." % [entry.name, "muted" if muted else "unmuted"])
+	return ""
+
+
+## Host: a system line for everyone (administration messages; never contains the lobby code).
+func system_message(text: String) -> void:
+	if is_host and is_in_session():
+		_system_chat(text)
+
+
+## Host: a private notice to one player.
+func notice(user_id: String, text: String) -> void:
+	if is_host and is_in_session():
+		_notice(user_id, text)
 
 
 func _begin_loading(id: int) -> void:

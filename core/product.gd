@@ -47,6 +47,11 @@ static func communication(key: String, default: Variant) -> Variant:
 	return ProjectSettings.get_setting("communication/" + key, default)
 
 
+## Reads an administration/* setting (player management, vote kick; administration.md).
+static func administration(key: String, default: Variant) -> Variant:
+	return ProjectSettings.get_setting("administration/" + key, default)
+
+
 static func text_chat_enabled() -> bool:
 	return bool(communication("text_chat_enabled", true))
 

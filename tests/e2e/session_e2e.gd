@@ -26,7 +26,7 @@ func _ready() -> void:
 		# Full UI and real world loading (App calls Session.report_loaded itself).
 		add_child(load("res://ui/app.tscn").instantiate())
 	elif str(_args.get("--e2e-role", "")).ends_with("_play") or str(_args.get("--e2e-role", "")).ends_with("_objects") \
-			or str(_args.get("--e2e-role", "")).ends_with("_voice"):
+			or str(_args.get("--e2e-role", "")).ends_with("_voice") or str(_args.get("--e2e-role", "")).ends_with("_admin"):
 		Session.state_changed.connect(_load_world_without_app)
 	else:
 		Session.state_changed.connect(func(s: Session.State) -> void:
@@ -49,6 +49,11 @@ func _ready() -> void:
 		"client_objects": ok = await _client_objects()
 		"host_voice": ok = await _host_voice()
 		"client_voice": ok = await _client_voice()
+		"host_admin": ok = await _host_admin()
+		"client_admin": ok = await _client_admin()
+		"host_vote": ok = await _host_vote()
+		"client_vote": ok = await _client_vote()
+		"client_target": ok = await _client_target()
 	_log("RESULT %s %s" % [role, "PASS" if ok else "FAIL"])
 	Audio.stop_all()  # release playing streams before exit (no leak report)
 	await get_tree().process_frame
@@ -200,7 +205,11 @@ func _client_badproto() -> bool:
 # --- Gameplay pair ------------------------------------------------------------------------
 
 func _load_world_without_app(state: Session.State) -> void:
-	if state == Session.State.LOADING and _world == null:
+	if state == Session.State.LOADING and _world != null:
+		_world.queue_free()  # host restart: fresh world after the old one is gone
+		_world = null
+		await get_tree().process_frame
+	if state == Session.State.LOADING and _world == null and Session.state == Session.State.LOADING:
 		_world = (load(Session.world_scene()) as PackedScene).instantiate()
 		add_child(_world)
 		Session.report_loaded.call_deferred()
@@ -627,6 +636,277 @@ func _client_voice() -> bool:
 
 ## Headless instances have no microphone: accept the notice, use voice activation, and stop the
 ## real capture loop so only the synthetic chunks from _speak() reach Voice.
+# --- Administration pair (Batch 03 Tasks 25-35) --------------------------------------------------
+
+func _host_admin() -> bool:
+	_prepare_voice()
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	Session.host_lobby({name = "E2E admin", public = false, capacity = 4, late_join = false})
+	if not await _step("lobby created", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+	var code := Session.lobby_code()
+	var file := FileAccess.open(_dir().path_join("code.txt"), FileAccess.WRITE)
+	file.store_string(code)
+	file.close()
+	if not await _step("client in roster", func() -> bool: return Session.roster.size() == 2, 90): return false
+	var client := _other_user()
+	# 1. The client tries host powers (refused locally; no RPC exists) and a vote against the host.
+	await _wait_mark("client_tried_host_actions")
+	if not await _step("host unaffected by client attempts", func() -> bool:
+			return Session.state == Session.State.LOBBY and Session.roster.size() == 2 and not Admin.vote_active() and not Session.roster[client].muted, 3): return false
+	# 2. Global mute in the lobby: the muted client's voice is not played; unmute restores it.
+	if Admin.set_global_mute(client, true) != "": return false
+	_mark("muted")
+	await _wait_mark("client_spoke_muted")
+	if not await _step("muted client not heard", func() -> bool: return not Voice.is_speaking(client) and not Voice.speakers.has(client), 2): return false
+	if Admin.set_global_mute(client, false) != "": return false
+	_mark("unmuted")
+	await _wait_mark("client_speaking_unmuted")
+	if not await _step("unmuted client heard", func() -> bool: return Voice.speakers.has(client) and Voice.is_speaking(client), 3): return false
+	await _wait_mark("client_spoke_unmuted")
+	Admin.set_global_mute(client, true)  # must survive restart and return to lobby
+	# 3. Match, then a full restart.
+	Session.set_ready(true)
+	if not await _step("all ready", func() -> bool: return Session.all_ready(), 20): return false
+	if Session.start_match() != "": return false
+	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 30): return false
+	if not await _step("both characters spawned", func() -> bool: return WorldSync.players.size() == 2 and WorldSync.local_player() != null, 10): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var door := _first_door()
+	var ball := _entity_named("BeachBall") as Node3D
+	var ball_start := ball.global_position
+	door.host_interact(me)
+	ball.global_position = ball_start + Vector3(4, 1, 3)
+	WorldSync.teleport_player(Session.local_user_id(), me.global_position + Vector3(6, 0, 6), 0.0, "test")
+	me.stamina.value = 0.0
+	await get_tree().create_timer(0.5).timeout
+	if not await _step("world changed before restart", func() -> bool: return door.is_open and ball.global_position.distance_to(ball_start) > 2.0, 3): return false
+	var door_name := door.name
+	var old_match := Session.match_id
+	await _wait_mark("client_ready_for_restart")
+	if Admin.restart_match() != "": return false
+	if not await _step("match restarted", func() -> bool:
+			return Session.state == Session.State.ACTIVE and Session.match_id != old_match and WorldSync.players.size() == 2 and WorldSync.local_player() != null, 40): return false
+	await get_tree().create_timer(0.5).timeout
+	me = WorldSync.local_player()
+	var spawn := WorldSync.world.spawn_transform(WorldSync.world.assigned_spawn(Session.local_user_id())).origin
+	door = _entity_named(door_name) as Door
+	ball = _entity_named("BeachBall") as Node3D
+	if not await _step("fresh world after restart", func() -> bool:
+			return not door.is_open and ball.global_position.distance_to(ball_start) < 0.5 and Vector2(me.global_position.x - spawn.x, me.global_position.z - spawn.z).length() < 1.0 \
+				and me.stamina.ratio() > 0.99, 5): return false
+	if not await _step("mute and voice channel kept", func() -> bool: return Session.roster[client].muted and Voice.transport.is_connected_to_channel(), 3): return false
+	_mark("restarted")
+	await _wait_mark("client_checked_restart")
+	# 4. Return everyone to the lobby, then play again.
+	if Admin.return_to_lobby() != "": return false
+	if not await _step("back in the lobby", func() -> bool:
+			return Session.state == Session.State.LOBBY and WorldSync.world == null and not Session.all_ready() and Session.lobby_code() == code, 5): return false
+	if not await _step("mute kept in the lobby", func() -> bool: return Session.roster[client].muted and Voice.transport.is_connected_to_channel(), 3): return false
+	await _wait_mark("client_checked_lobby")
+	Session.set_ready(true)
+	if not await _step("all ready again", func() -> bool: return Session.all_ready(), 20): return false
+	if Session.start_match() != "": return false
+	if not await _step("second match active", func() -> bool: return Session.state == Session.State.ACTIVE and WorldSync.players.size() == 2, 40): return false
+	await _wait_mark("client_in_second_match")
+	# 5. Kick: removal, cleanup, exclusion.
+	if Admin.kick(client) != "": return false
+	if not await _step("client removed", func() -> bool:
+			return Session.roster.size() == 1 and WorldSync.players.size() == 1 and Session.excluded.has(client) and not Voice.speakers.has(client), 5): return false
+	if not await _step("removal message", func() -> bool: return _chat.any(func(t: String) -> bool: return t.contains("was removed by the host")), 3): return false
+	_mark("kicked")
+	await _wait_mark("client_rejoin_refused")
+	if not await _step("excluded player not readmitted", func() -> bool: return Session.roster.size() == 1, 3): return false
+	# 6. End the session; a new session admits the player again (no permanent ban); end it too.
+	if Admin.end_session() != "": return false
+	if not await _step("session ended", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20): return false
+	Session.host_lobby({name = "E2E admin 2", public = false, capacity = 4, late_join = false})
+	if not await _step("second lobby created", func() -> bool: return Session.state == Session.State.LOBBY and Session.excluded.is_empty(), 40): return false
+	_mark("new_code", Session.lobby_code())
+	if not await _step("client joined the new session", func() -> bool: return Session.roster.size() == 2 and not Session.roster[_other_user()].muted, 90): return false
+	await _wait_mark("client_in_new_session")
+	if Admin.end_session() != "": return false
+	return await _step("ended for everyone", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
+
+
+func _client_admin() -> bool:
+	_prepare_voice()
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	var code := await _read_code()
+	if code == "" or Session.join_by_code(code) != "": return false
+	if not await _step("joined lobby", func() -> bool: return Session.state == Session.State.LOBBY, 60): return false
+	if not await _step("voice channel connected", func() -> bool: return Voice.transport.is_connected_to_channel(), 10): return false
+	var host := str(Session.host_entry().user_id)
+	var refusals := [Admin.kick(host), Admin.set_global_mute(host, true), Admin.restart_match(), Admin.return_to_lobby(),
+		Admin.end_session(), Admin.start_vote_kick(host)]
+	_log("client refusals: %s" % str(refusals))
+	if refusals.has(""): return false
+	Admin._rpc_vote_start.rpc_id(1, host)  # bypasses the local check: the host must refuse it
+	if not await _step("host refuses a vote against the host", func() -> bool: return _chat.any(func(t: String) -> bool: return t.contains("The host cannot be vote-kicked")), 5): return false
+	_mark("client_tried_host_actions")
+	await _wait_mark("muted")
+	if not await _step("told it is muted", func() -> bool:
+			return Voice.local_status() == "Muted by the host" and not Voice.mic.is_requested(&"session") and _chat.any(func(t: String) -> bool: return t.contains("The host muted your voice")), 5): return false
+	await _speak(0.6, 0.0563)
+	if Voice.transmitting: return false
+	_mark("client_spoke_muted")
+	await _wait_mark("unmuted")
+	if not await _step("unmuted", func() -> bool: return Voice.local_status() != "Muted by the host" and Voice.mic.is_requested(&"session"), 5): return false
+	await _speak(0.5, 0.0563)
+	_mark("client_speaking_unmuted")
+	await _speak(1.0, 0.0563)
+	_mark("client_spoke_unmuted")
+	Session.set_ready(true)
+	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 40): return false
+	if not await _step("both characters spawned", func() -> bool: return WorldSync.players.size() == 2 and WorldSync.local_player() != null, 10): return false
+	var old_match := Session.match_id
+	var door_name := _first_door().name
+	if not await _step("door opened by the host", func() -> bool: return _first_door().is_open, 10): return false
+	_mark("client_ready_for_restart")
+	if not await _step("match restarted", func() -> bool:
+			return Session.state == Session.State.ACTIVE and Session.match_id != old_match and WorldSync.players.size() == 2 and WorldSync.local_player() != null, 40): return false
+	await get_tree().create_timer(0.5).timeout
+	if not await _step("fresh world on the client", func() -> bool:
+			return not (_entity_named(door_name) as Door).is_open and Voice.local_status() == "Muted by the host" and Voice.transport.is_connected_to_channel(), 5): return false
+	_mark("client_checked_restart")
+	if not await _step("returned to the lobby", func() -> bool:
+			return Session.state == Session.State.LOBBY and WorldSync.world == null and WorldSync.local_player() == null \
+				and not bool(Session.roster[Session.local_user_id()].ready) and Session.lobby_code() == code, 20): return false
+	Session.set_ready(true)
+	_mark("client_checked_lobby")
+	if not await _step("second match active", func() -> bool: return Session.state == Session.State.ACTIVE and WorldSync.players.size() == 2, 40): return false
+	_mark("client_in_second_match")
+	if not await _step("removed by the host", func() -> bool:
+			return Session.state == Session.State.FAILED and Session.last_error_title == "Removed from session" and Session.last_error.contains("by the host"), 20): return false
+	if not await _step("voice and microphone released", func() -> bool: return Voice.transport.state == VoiceTransport.State.OFF and not Voice.mic.is_requested(&"session") and WorldSync.world == null, 5): return false
+	Session.acknowledge_failure()
+	await _wait_mark("kicked")
+	if Session.join_by_code(code) != "": return false
+	if not await _step("rejoin refused", func() -> bool: return Session.state == Session.State.FAILED and Session.last_error.contains("cannot rejoin"), 60): return false
+	Session.acknowledge_failure()
+	_mark("client_rejoin_refused")
+	var new_code := (await _wait_mark("new_code")).strip_edges()
+	if Session.join_by_code(new_code) != "": return false
+	if not await _step("joined the new session", func() -> bool: return Session.state == Session.State.LOBBY, 60): return false
+	_mark("client_in_new_session")
+	if not await _step("session ended by the host", func() -> bool:
+			return Session.state == Session.State.FAILED and Session.last_error_title == "Session ended" and Session.last_error == "The host ended the session.", 40): return false
+	Session.acknowledge_failure()
+	return Session.state == Session.State.MAIN_MENU
+
+
+# --- Vote kick group (three instances: tests/e2e/run_group.sh) ------------------------------------
+
+func _host_vote() -> bool:
+	ProjectSettings.set_setting("administration/vote_kick_cooldown_sec", 3.0)
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	Session.host_lobby({name = "E2E vote", public = false, capacity = 4, late_join = false})
+	if not await _step("lobby created", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+	var file := FileAccess.open(_dir().path_join("code.txt"), FileAccess.WRITE)
+	file.store_string(Session.lobby_code())
+	file.close()
+	if not await _step("three players", func() -> bool: return Session.roster.size() == 3, 120): return false
+	var target := (await _wait_mark("id_client_target")).strip_edges()
+	# 1. Initiator Yes, target No, host No: 1 of 2 needed -> fails at once.
+	if not await _step("vote 1 running", func() -> bool:
+			return Admin.vote_active() and int(Admin.vote.required) == 2 and (Admin.vote.eligible as Array).size() == 3 and int(Admin.vote.yes) == 1, 20): return false
+	if not await _step("target voted No", func() -> bool: return int(Admin.vote.get("no", 0)) == 1, 10): return false
+	Admin.cast_vote(false)
+	if not await _step("vote 1 failed", func() -> bool:
+			return not Admin.vote_active() and _chat.any(func(t: String) -> bool: return t.begins_with("Vote failed")) and Session.roster.size() == 3, 5): return false
+	_mark("vote1_done")
+	# 2. Target leaves during a vote -> cancelled; the target may come back (not removed).
+	if not await _step("vote 2 running", func() -> bool: return Admin.vote_active(), 20): return false
+	_mark("vote2_running")
+	if not await _step("vote 2 cancelled", func() -> bool:
+			return not Admin.vote_active() and _chat.any(func(t: String) -> bool: return t.begins_with("Vote cancelled") and t.contains("left the session")), 15): return false
+	if not await _step("target back", func() -> bool: return Session.roster.size() == 3 and Session.roster.has(target), 60): return false
+	_mark("target_back")
+	# 3. Host votes Yes: 2 of 2 -> passes, target removed and excluded.
+	if not await _step("vote 3 running", func() -> bool: return Admin.vote_active(), 25): return false
+	Admin.cast_vote(true)
+	if not await _step("vote 3 passed", func() -> bool:
+			return Session.roster.size() == 2 and not Session.roster.has(target) and Session.excluded.has(target) \
+				and _chat.any(func(t: String) -> bool: return t.contains("removed by a player vote")), 10): return false
+	await _wait_mark("target_rejoin_refused")
+	if not await _step("target not readmitted", func() -> bool: return Session.roster.size() == 2, 3): return false
+	_mark("host_done")
+	await get_tree().create_timer(1.0).timeout
+	await Session.leave()
+	return true
+
+
+func _client_vote() -> bool:
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	var code := await _read_code()
+	if code == "" or Session.join_by_code(code) != "": return false
+	if not await _step("joined lobby", func() -> bool: return Session.state == Session.State.LOBBY, 60): return false
+	if not await _step("three players", func() -> bool: return Session.roster.size() == 3, 60): return false
+	var target := (await _wait_mark("id_client_target")).strip_edges()
+	var host := str(Session.host_entry().user_id)
+	if Admin.start_vote_kick(host) == "": return false
+	if Admin.start_vote_kick(target) != "": return false
+	if not await _step("vote 1 started with my Yes", func() -> bool: return Admin.vote_active() and Admin.local_vote_state() == "yes", 5): return false
+	Admin._rpc_vote_cast.rpc_id(1, int(Admin.vote.id), true)  # duplicate vote
+	if not await _step("duplicate vote refused", func() -> bool: return _chat.any(func(t: String) -> bool: return t.contains("You already voted")), 5): return false
+	await _wait_mark("vote1_done")
+	if Admin.start_vote_kick(target) != "": return false  # the cooldown is only known to the host
+	if not await _step("cooldown refused", func() -> bool:
+			return _chat.any(func(t: String) -> bool: return t.contains("You can start another vote in")) and not Admin.vote_active(), 5): return false
+	await get_tree().create_timer(3.3).timeout
+	if Admin.start_vote_kick(target) != "": return false
+	if not await _step("vote 2 cancelled when the target left", func() -> bool:
+			return _chat.any(func(t: String) -> bool: return t.begins_with("Vote cancelled")) and not Admin.vote_active(), 20): return false
+	await _wait_mark("target_back")
+	await get_tree().create_timer(3.3).timeout
+	if Admin.start_vote_kick(target) != "": return false
+	if not await _step("vote 3 passed", func() -> bool:
+			return _chat.any(func(t: String) -> bool: return t.begins_with("Vote passed")) and Session.roster.size() == 2, 25): return false
+	await _wait_mark("host_done")
+	return await _step("session closed by the host", func() -> bool: return Session.state in [Session.State.FAILED, Session.State.MAIN_MENU], 20)
+
+
+func _client_target() -> bool:
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	var code := await _read_code()
+	if code == "" or Session.join_by_code(code) != "": return false
+	if not await _step("joined lobby", func() -> bool: return Session.state == Session.State.LOBBY, 60): return false
+	_mark("id_client_target", Session.local_user_id())
+	if not await _step("vote against me", func() -> bool: return Admin.vote_active() and str(Admin.vote.target) == Session.local_user_id(), 30): return false
+	Admin._rpc_vote_cast.rpc_id(1, int(Admin.vote.id), true)
+	if not await _step("own Yes refused", func() -> bool: return _chat.any(func(t: String) -> bool: return t.contains("You cannot vote to remove yourself")), 5): return false
+	Admin.cast_vote(false)
+	await _wait_mark("vote1_done")
+	if not await _step("vote 2 against me", func() -> bool: return Admin.vote_active(), 30): return false
+	await _wait_mark("vote2_running")
+	await Session.leave()
+	if not await _step("left", func() -> bool: return Session.state == Session.State.MAIN_MENU and not Admin.vote_active(), 20): return false
+	if Session.join_by_code(code) != "": return false
+	if not await _step("rejoined (not removed)", func() -> bool: return Session.state == Session.State.LOBBY, 60): return false
+	if not await _step("removed by vote", func() -> bool:
+			return Session.state == Session.State.FAILED and Session.last_error_title == "Removed from session" and Session.last_error.contains("player vote"), 40): return false
+	Session.acknowledge_failure()
+	if Session.join_by_code(code) != "": return false
+	if not await _step("rejoin refused", func() -> bool: return Session.state == Session.State.FAILED and Session.last_error.contains("cannot rejoin"), 60): return false
+	Session.acknowledge_failure()
+	_mark("target_rejoin_refused")
+	return true
+
+
+func _other_user() -> String:
+	for user_id: String in Session.roster:
+		if user_id != Session.local_user_id():
+			return user_id
+	return ""
+
+
+func _first_door() -> Door:
+	for entity in WorldSync.entities:
+		if entity is Door:
+			return entity
+	return null
+
+
 func _prepare_voice() -> void:
 	Settings.set_value("voice", "consent", "granted")
 	Settings.set_value("voice", "mode", Voice.Mode.VOICE_ACTIVATION)

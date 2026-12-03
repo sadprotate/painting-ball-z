@@ -10,6 +10,7 @@ Read only the categories relevant to the current task (CLAUDE.md §3).
 | [controls.md](controls.md) | Input actions, input gating for menus/text, look sensitivity and inversion |
 | [networking.md](networking.md) | EOS integration (EOSG), credentials, initialization, authentication/identity, provider abstraction, P2P transport |
 | [communication.md](communication.md) | Text chat, voice architecture (EOS RTC manual audio), microphone, transmission modes, lobby/proximity voice, speaking intensity, remote voice routing, devices, recorder |
+| [administration.md](administration.md) | Player Stats & Management (Tab), per-player volume/mute UI, host global mute, kick and session exclusion, vote kick, restart match, return to lobby, end session |
 | [sessions.md](sessions.md) | Session states, host authority, join handshake, roster, ready/start, chat, ping, leave/failure handling, world snapshot (Batch 04 entry points) |
 | [audio.md](audio.md) | Audio buses, volumes, audio manager, sound library, positional audio, movement sounds, gameplay noise, generated placeholder assets and replacement |
 | [settings_ui.md](settings_ui.md) | Theme, screens and navigation, dialogs, escape menu, settings panel, input rules, exit |

@@ -29,16 +29,16 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 - [x] 22 — Walkie-talkie demonstration
 - [x] 23 — Solo audio recording station
 - [x] 24 — Spatial playback and acoustic testing with the recorder
-- [ ] 25 — Player Stats & Management interface
-- [ ] 26 — Individual voice adjustment and local muting
-- [ ] 27 — Host-controlled global muting
-- [ ] 28 — Host immediate kick
-- [ ] 29 — Vote-kick initiation
-- [ ] 30 — Vote-kick threshold and resolution
-- [ ] 31 — Host administration interface
-- [ ] 32 — Restart match
-- [ ] 33 — Return everyone to lobby
-- [ ] 34 — End session
+- [x] 25 — Player Stats & Management interface
+- [x] 26 — Individual voice adjustment and local muting
+- [x] 27 — Host-controlled global muting
+- [x] 28 — Host immediate kick
+- [x] 29 — Vote-kick initiation
+- [x] 30 — Vote-kick threshold and resolution
+- [x] 31 — Host administration interface
+- [x] 32 — Restart match
+- [x] 33 — Return everyone to lobby
+- [x] 34 — End session
 - [ ] 35 — Communication and administration lifecycle integration
 - [ ] 36 — Expand the existing testing environment
 - [ ] 37 — Test instructions and diagnostics
@@ -59,6 +59,8 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 
 - 19–24 (one commit: one routing system and its test devices): `VoiceDevice` (hold-E endpoint, host-owned `holder`, reach validated each frame, release via the new generic `WorldSync.request_entity_action`), voice device holds in `Voice` (route in the metadata, hold = transmission), DEVICE taps with profile buses and acoustics (only the loudest tap of a speaker plays), profiles natural/intercom/radio, `VoiceRecorder` + `RecorderStation` + `RecorderPanel`, test map comms area (two intercom rooms with doors, two radios, recording studio + neighbour room with doors, zones and portals; generator regenerated, 21 entities). Tests: voice pair step 6 intercom routing PASS (first run: scripted hold released at once because the validity check needed an App before checking for scripted characters → fixed); unit `voice_recorder` PASS; map probe PASS (devices paired, crosshair selects intercom/radio/recorder); compile 115 files PASS. HUMAN TEST REQUIRED: how the intercom/radio profiles sound, hold-E feel, recorder with a real microphone, two-PC routed voice.
 
+- 25–34 (one commit: one moderation/lifecycle layer; restart/return/end are the host controls of Task 31): autoload `Admin` (vote RPCs, configuration `administration/*`, action entry points), `VoteKick` (rules/tally), `Session` removal + exclusion (`remove_player`, `_rpc_removed`, `excluded`), global mute (`set_admin_muted`, roster flag 8, `admin_muted`, EOS hard mute), `restart_match`/`_launch_match`, `return_to_lobby`, `end_session`, failure titles; provider `kick_member` (EOS lobby kick); `PlayerManagementPanel` (Tab, Escape menu, lobby button; extension hooks), `VoteBanner` (lobby, panel, HUD); input action `player_management` (Tab). Tests: unit `vote_kick_rules`, `roster_muted_flag` PASS; admin pair PASS (first run exposed a real restart bug: when the fresh world was created before the old one was freed in the same frame, no characters spawned → `WorldSync.attach_world` detaches a previous world; then two test races fixed); three-instance vote group PASS (one test race fixed); input gate 33/33 PASS; basic session, host leave and gameplay-with-UI pairs re-run after the Session changes: PASS; one panel capture checked. HUMAN TEST REQUIRED: EOS lobby kick + rejoin refusal, EOS hard mute, two PCs and 3+ players, panel usability.
+
 ## Decisions
 - 03: Voice = EOS lobby RTC room with manual input (MFT captures, gates and sends) and manual output (MFT renders each participant's PCM through Godot 2D/3D players). Noise suppression and echo cancellation are not offered (EOS AEC applies only to EOS-captured devices; Godot has none). Voice metadata (intensity, routes) on the existing P2P session. Development ENet provider gets a PCM-over-P2P transport for local tests only.
 - 07–09: The session microphone stays open in the lobby and match whenever a transmitting mode is accepted (also push-to-talk, so the first syllable is not lost to device start-up); it is closed with "Microphone off", before the notice, outside sessions, and when globally muted. The settings test, calibration and recorder block every transmission while they run.
@@ -69,6 +71,11 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 - 18: One-shots are shaped once at their start (their position does not move); fully blocked one-shots are skipped rather than played silently. Continuous sources move their player to the apparent position (direction of the opening).
 - 19: Devices are fixed world objects on channels, not carried items (no inventory boundary). Holding the use key is the transmission (no mode key needed); a device route is only accepted by the host while that player holds the device. When a listener could hear a voice both directly and through a device, only the louder route plays.
 - 23: The recorder keeps audio in memory only, at most 30 s, blocks voice transmission while recording, and is cleared on match end/leave/exit; playback is local and uses the same acoustics as every positional source.
+- 27: Global mute = roster flag enforced by every legitimate client and the host (metadata rejected) plus the EOS lobby hard mute; it persists if the player leaves and rejoins the same session and through restart/return to lobby; cleared when the session ends.
+- 28: Exclusion is by stable user id for the current session only (handshake refusal + EOS lobby kick with rejoin-by-invite); no permanent bans.
+- 29–30: Cooldown applies per initiator (since their last start) and per target (since the last vote about them ended). A vote is cancelled when the target or the initiator leaves, or when the match restarts/loads; a voter who leaves loses their vote while the requirement stays frozen.
+- 32: Restart reloads the match world on every peer (simplest complete reset of every object, device and the recorder) instead of resetting objects one by one; the voice channel and roster stay.
+- 33: Return to lobby hides the lobby code display again (streamer safety) although the lobby and code stay the same.
 
 ## Questions
 

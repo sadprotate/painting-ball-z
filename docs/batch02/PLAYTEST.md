@@ -1,8 +1,8 @@
 # Batch 02 — Human playtest checklist
 
-Build: round 2 (corrections C01–C06) is GitHub prerelease `v0.0.2-batch02-playtest2` → `MFT-v0.0.2-Batch02-Windows-r2.zip`; round 1 was `v0.0.2-batch02-playtest`. Version 0.0.2, network protocol 2 (unchanged): it cannot join Batch 01 builds. Use the r2 ZIP on both PCs.
+Builds: round 1 `v0.0.2-batch02-playtest`, round 2 (corrections C01–C06) `v0.0.2-batch02-playtest2`, round 3 (final refinements R01–R04, final Batch 02 build) `v0.0.2-batch02-playtest3` → `MFT-v0.0.2-Batch02-Windows-r3.zip`. Version 0.0.2, network protocol 2: it cannot join Batch 01 builds.
 
-**Round 2: run only "Round 2 — focused retest" below** (Parts A and B were tested in round 1; their results are at the end).
+**Batch 02 is completed and human-approved (2026-12-03).** The results of all three rounds are at the end.
 
 Two PCs: **Desktop (D)** and **Laptop (L)**. Part A needs one PC (run it on both, the laptop for performance); Part B needs both. Record each item as PASS / FAIL / NOT RUN in the table at the end.
 
@@ -62,8 +62,8 @@ Optional (3–4 PCs): B1, B4 (three players at once), B5, and everyone walking t
 | R7 | one | Code privacy (C06): host a lobby; read the chat line; press Show Code, Hide Code, Copy Code and paste into Notepad; F3; start the match, Escape; leave, host again. On the Join screen type a code. | *Code shown as "••••••" by default (lobby, Escape menu, F3 "•••••• (hidden)"); chat says "Private lobby created." (or Public) without the code; Show/Hide toggles it everywhere in that session; Copy pastes the real code while the screen stays masked and the confirmation contains no code; a new lobby starts hidden again; the Join field is masked while typing, its Show Code reveals it.* |
 | R8 | both | Short public match: movement, ball throw, door, light switch. | *Still synchronized as in round 1 (regression check).* |
 
-## Round 3 — final refinements R01–R04 (optional; not required before the merge)
-The owner approved Batch 02 and authorized the merge after automated tests of these refinements; no human has tested them yet. Build `v0.0.2-batch02-playtest3`.
+## Round 3 — final refinements R01–R04
+Build `v0.0.2-batch02-playtest3`. Not required before the merge of PR #3; the owner ran it afterwards on desktop + laptop (results at the end).
 
 | # | PCs | Steps | Expected |
 | --- | --- | --- | --- |
@@ -80,6 +80,7 @@ The owner approved Batch 02 and authorized the merge after automated tests of th
 - After a throw the thrower sees a short pause before the ball flies (no client prediction of thrown objects).
 - Daylight through an open door is one shadowed light at the doorway, not global illumination: it does not bounce off the lit floor into the rest of the room.
 - Flashlight glare is a screen effect drawn from the source's position; it is not a lens simulation and does not affect gameplay.
+- The laptop's EOS sign-in intermittently timed out after about 15 s in round 3 and succeeded after retrying; cause unconfirmed, investigation planned in Batch 04 (networking.md "Intermittent sign-in timeouts").
 
 ## Results
 | # | Result | Notes |
@@ -128,11 +129,15 @@ Round 2 (build `v0.0.2-batch02-playtest2`, 2026-12-03, desktop + laptop, owner r
 | R8 | PASS | Both PCs moved and interacted in matches |
 | — | Noted | Interaction needs aiming slightly above the ball and light switches (R01); a flashlight aimed at the other player's view is not perceived as bright (R03) |
 
-Round 3 (build `v0.0.2-batch02-playtest3`): not human-tested. The owner approved Batch 02 and authorized the merge after the automated tests of R01–R04 and the regression pass (STATUS.md); F1–F4 remain HUMAN TEST REQUIRED.
+Round 3 (build `v0.0.2-batch02-playtest3`, 2026-12-03, desktop + laptop over real EOS, owner report, after the merge of PR #3). Only explicitly confirmed items are PASS. The owner approved all four refinements and accepted Batch 02.
 
 | # | Result | Notes |
 | --- | --- | --- |
-| F1 | HUMAN TEST REQUIRED | Automated: map probe crosshair checks PASS |
-| F2 | HUMAN TEST REQUIRED | Automated: unit `test_lobby_code_privacy` PASS |
-| F3 | HUMAN TEST REQUIRED | Automated: unit `test_flashlight_glare` PASS; one capture |
-| F4 | HUMAN TEST REQUIRED | Automated: luminance measurements (closed 0.0 %, open 61.7 % visible); captures |
+| F1 | PASS | Crosshair interaction clearly better for the beach ball, doors, switches and signs, including third person. "Just above → no prompt" and the 2 m distance not explicitly reported |
+| F2 | PASS | F3 no longer shows the lobby code; Show Code and Copy Code work. Hide Code and the Escape-menu display not reported separately |
+| F3 | PASS | Glare works in real two-PC EOS play; both players' flashlights on at the same time. Distance, beam/view angle, wall/door blocking and fast toggling not reported individually |
+| F4 | PASS | Outside light enters the dark room through the open doorway; closing restores complete darkness; dynamic shadows still work; lighting synchronized on both PCs. Half-open door, a player's shadow in the doorway and the outside view of the closed door not reported |
+| — | PASS | Also confirmed: automatic lobby browser refresh; desktop hosts, laptop joins; ready-up and match transitions |
+| — | Noted | Laptop EOS sign-in intermittently timed out after about 15 s and succeeded after several retries; multiplayer then worked. Cause unconfirmed; Batch 04 investigation |
+
+Automated results for R01–R04 (before round 3): map probe crosshair checks, unit `test_lobby_code_privacy` and `test_flashlight_glare`, and luminance measurements (door closed 0.0 %, open 61.7 % visible) all PASS (STATUS.md).

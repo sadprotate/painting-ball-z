@@ -2,6 +2,8 @@
 
 Branch: `MFT-02-PG` (from `main` @ `b98a161`). Developer: PG.
 
+**State: completed and human-approved (2026-12-03).** Merged into `main` by PR #3 (merge commit `adf4549`); the round 3 results and closure records were merged afterwards by a documentation-only PR. Final build: `v0.0.2-batch02-playtest3`.
+
 ## Tasks
 - [x] 01 — Project preparation and branch creation
 - [x] 02 — Preserve and refine the permanent roadmap
@@ -74,6 +76,7 @@ Branch: `MFT-02-PG` (from `main` @ `b98a161`). Developer: PG.
 
 ## Issues
 - 03 (fixed): eight-player roster exceeded the EOS packet limit (see notes).
+- Open, for Batch 04 (owner, round 3): the laptop's EOS sign-in intermittently timed out after about 15 s and succeeded after several retries; multiplayer then worked. Cause unconfirmed; observation and investigation leads in networking.md ("Intermittent sign-in timeouts"). Not a Batch 02 blocker (owner).
 
 ## Check
 Batch 02 completion report (Task 34):
@@ -115,11 +118,16 @@ Not explicitly confirmed (not counted as passed): Escape-menu code display and S
 - [x] R03 — Reusable flashlight glare: new `FlashlightGlare` (`game/lighting/flashlight_glare.gd`, interactions.md "Flashlight glare"): other players' flashlights get a bright lens and are glare sources; the local player's effect draws a soft flare at each source plus a light haze, scaled by beam angle, viewing angle and distance, blocked by walls/closed doors (sight ray), smoothed (no flashing; fast toggling damped), several sources capped. All parameters in `PlayerConfig` "Flashlight glare"; `flashlight_glare_enabled = false` disables it. Visual only; flashlight light, sync and shadows unchanged; renderer unchanged. Tests: unit `test_flashlight_glare` PASS (18 checks); one screenshot (other player aiming at the camera in the lit hall): soft flare, scene readable. HUMAN TEST REQUIRED: perceived brightness and comfort on two PCs.
 - [x] R04 — External illumination through open doors: cause: the hall's only outside light source is the sun, which cannot reach it (roof; the doorway faces away from the sun), and the template has no global illumination, so an open door added no light. New reusable `OpeningLight` (`game/lighting/opening_light.gd`, interactions.md "Daylight through openings"): an always-on, shadowed spot light just outside the entrance, aimed in; the closed door blocks it by shadow, an open door lets a daylight wedge in. Not inside the room, never switched by the door, no overlay, renderer unchanged; lamps and flashlights independent. Doors made light-tight (they had a 2.5 cm slot at the top and 1 cm side gaps that showed daylight): full doorway height in the generator and a 2 cm visual `seal` overlap (collision clearance unchanged); door panels on render layer 20 so the daylight does not light the closed door's outer face (hot spot seen in a capture). Measured, lamps off, no flashlight: door closed, 4 views 0.0 % visible (max 0.0000); door open 61.7 % visible (mean 0.071). Tests: map probe 57/57, unit 13/13 PASS. Captures: 3 inspected (justified: the hot spot found in the second needed a verification recapture) plus luminance-only captures. HUMAN TEST REQUIRED: daylight look on both PCs, half-open door, player in the doorway.
 - Final regression after R01–R04 (automated, 2026-12-03): ENet suite `tests/run_regression.sh` 18/18 PASS (eosg smoke, core config, compile 83 files, unit 13/13, player course 32/32, test map 57/57, settings set/check, session UI, private session, bad protocol, gameplay UI pair, objects pair, host leave, host crash, cancel join, offline guard, bad code); real EOS (one identity): online ready, `eos_lobby_probe`, `eos_p2p_probe`, `browser_probe` PASS; windowed `input_gate_probe` PASS. No regressions found; nothing fixed in this pass.
-- Human testing: the owner approved Batch 02 after round 2 (results above, PLAYTEST.md). R01–R04 have **not** been human-tested (PLAYTEST.md "Round 3", F1–F4: HUMAN TEST REQUIRED); per the owner the merge does not wait for them.
+- Human testing: the owner approved Batch 02 after round 2 (results above, PLAYTEST.md). R01–R04 were not human-tested when PR #3 was merged (per the owner the merge did not wait for them); the owner tested and approved them afterwards in round 3 (below).
+
+## Human playtest — round 3 and final acceptance (2026-12-03)
+Build `v0.0.2-batch02-playtest3`, desktop + laptop over real EOS. Owner-confirmed (HUMAN PASS): F1 crosshair interaction clearly better for the beach ball, doors, switches and signs, including third person; F2 F3 no longer shows the lobby code, Show Code and Copy Code work; F3 flashlight glare works in real two-PC EOS play; F4 outside light enters the dark room through the open doorway, closing the door restores complete darkness, dynamic shadows still work. Also confirmed: automatic lobby browser refresh; desktop hosting with the laptop joining; ready-up and match transitions; environmental lighting synchronized on both PCs; both players' flashlights at the same time. **The owner approved all four final refinements and accepted Batch 02 as complete.**
+Observed: intermittent EOS sign-in timeouts of about 15 s on the laptop, resolved by retrying (cause unconfirmed; Issues, for Batch 04).
+Not explicitly confirmed (not counted as passed): F1 "just above the object → no prompt" and the 2 m distance; F2 Hide Code and the Escape-menu display separately; F3 distance, beam/view angle, wall and closed-door blocking and fast toggling individually; F4 the half-open door, a player's shadow in the doorway and the closed door seen from outside. No automated test was rerun for these documentation-only changes.
 
 ## Releases
 | Tag | Commit | ZIP | State |
 | --- | --- | --- | --- |
 | `v0.0.2-batch02-playtest` | `6d5f617` | `MFT-v0.0.2-Batch02-Windows.zip` | Playtested 2026-12-03: core approved; corrections C01–C06 requested; superseded by playtest2 |
 | `v0.0.2-batch02-playtest2` | `87ba8d5` | `MFT-v0.0.2-Batch02-Windows-r2.zip` (47.9 MB, SHA-256 `068419b30b86c673176651646f2a30c3e075415c1fa6dcd12ef5ec5b4735ff93`) | Corrections C01–C06; dependency check PASS, exe EOS sign-in PASS; round 2 human retest: Batch 02 approved; superseded by playtest3 (title and notes marked) |
-| `v0.0.2-batch02-playtest3` | `0d97877` | `MFT-v0.0.2-Batch02-Windows-r3.zip` (48.1 MB, SHA-256 `f11e28b498a1d8ec182e2dde0010900e04dbbd787b2e3b88ee6d8dd04b7614cc`) | Final refinements R01–R04 after the final regression; dependency check PASS, exe EOS sign-in PASS; ZIP integrity and file list checked (no standalone credentials); not human-tested (F1–F4 optional). Final Batch 02 build |
+| `v0.0.2-batch02-playtest3` | `0d97877` | `MFT-v0.0.2-Batch02-Windows-r3.zip` (48.1 MB, SHA-256 `f11e28b498a1d8ec182e2dde0010900e04dbbd787b2e3b88ee6d8dd04b7614cc`) | Final refinements R01–R04 after the final regression; dependency check PASS, exe EOS sign-in PASS; ZIP integrity and file list checked (no standalone credentials); round 3 human playtest 2026-12-03: R01–R04 approved, Batch 02 accepted. Final Batch 02 build |

@@ -180,6 +180,8 @@ func _run() -> void:
 	_check(player.camera_rig.camera.global_position.distance_to(player.camera_rig.global_position) < 0.05,
 			"back to first person", "")
 
+	await _crosshair_cases()
+
 	# Out-of-bounds pier: walking off the end leaves the playable bounds.
 	await _place(Vector3(55.0, 0.05, 0.0), -PI * 0.5)
 	player.input.move = Vector2(0, 1)
@@ -190,6 +192,139 @@ func _run() -> void:
 			left_at = i / FPS
 			break
 	_check(left_at > 0.0, "walking off the pier is out of bounds", "after %.2f s" % left_at)
+
+
+## Playtest R01: the crosshair's centre on an object's visible body selects it, in first and third
+## person; the host accepts the point; aiming above the object or standing out of reach does not
+## select it; an object the camera sees but the eye cannot is not selected.
+func _crosshair_cases() -> void:
+	var objects: Array[Node] = [map.find_child("BeachBall", true, false), map.find_child("DoorLampSwitch", true, false),
+			map.find_child("CeilingLampNorthSwitch", true, false)]
+	objects.append(map.find_children("*", "Door", true, false)[0])
+	objects.append(map.find_children("*", "ReadableSign", true, false)[0])
+	for third in [false, true]:
+		player.set_third_person(third)
+		await _frames(30)
+		var view := "third person" if third else "first person"
+		for obj in objects:
+			var box := _visible_box(obj)
+			var centre := box.get_center()
+			var stand := _stand_point(obj, centre, 1.6)
+			if stand == Vector3.INF:
+				_check(false, "crosshair %s: %s" % [view, obj.name], "no free standing point")
+				continue
+			await _place(stand, 0.0)
+			var aim_error := await _aim_at(centre)
+			var picked := PlayerInteractor.pick(player, player.crosshair_transform())
+			var host := WorldSync.check_reach(player, obj, picked.point) if not picked.is_empty() else "nothing picked"
+			# Before R01 (evidence): the eye ray parallel to the view.
+			var eye := player.aim_transform().origin
+			var old := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(
+					eye, eye + player.aim_forward() * player.config.interact_distance, PlayerInteractor.RAY_MASK, [player.get_rid()]))
+			var old_text := "eye ray: %s" % ("missed" if old.is_empty() or PlayerInteractor.find_interactable(old.collider) != obj
+					else "hit %.2f m below" % ((picked.point.y - old.position.y) if not picked.is_empty() else 0.0))
+			_check(not picked.is_empty() and picked.node == obj and host == "", "crosshair %s centre selects %s" % [view, obj.name],
+					"picked %s, host '%s', aim error %.2f deg, %s" % [picked.get("node", null), host, aim_error, old_text])
+			await _aim_at(Vector3(centre.x, box.end.y + 0.2, centre.z))
+			picked = PlayerInteractor.pick(player, player.crosshair_transform())
+			_check(picked.is_empty() or picked.node != obj, "crosshair %s above %s selects nothing of it" % [view, obj.name], "")
+			var far := _stand_point(obj, centre, player.config.interact_distance + 0.6)
+			if far != Vector3.INF:
+				await _place(far, 0.0)
+				await _aim_at(centre)
+				picked = PlayerInteractor.pick(player, player.crosshair_transform())
+				_check(picked.is_empty() or picked.node != obj, "crosshair %s out of reach of %s" % [view, obj.name], "")
+	player.set_third_person(false)
+	await _frames(30)
+	# Line of sight: a view (as from a third-person camera) that sees a target past a thin wall which
+	# blocks the eye. Synthetic bodies high above the map.
+	await _place(Vector3(0.0, 40.0, 40.0), 0.0)
+	var hover := player.global_position  # restored before each pick (the player falls meanwhile)
+	var eye := player.aim_transform().origin
+	var target := _probe_body(eye + Vector3(0, 0, -2.0), Vector3(0.3, 0.3, 0.3), 8)
+	target.add_to_group(&"interactable")
+	var wall := _probe_body(eye + Vector3(0, 0, -1.0), Vector3(0.3, 0.6, 0.05), 1)
+	await get_tree().physics_frame
+	player.global_position = hover
+	player.velocity = Vector3.ZERO
+	var side_view := Transform3D.IDENTITY.looking_at(Vector3(-0.5, 0, -2.0)).translated(eye + Vector3(0.5, 0, 0))
+	var blocked := PlayerInteractor.pick(player, side_view)
+	wall.queue_free()
+	await get_tree().physics_frame
+	player.global_position = hover
+	var clear := PlayerInteractor.pick(player, side_view)
+	_check(blocked.is_empty() and not clear.is_empty() and clear.node == target,
+			"crosshair target hidden from the eye is not selected", "blocked=%s clear=%s" % [blocked, clear])
+	target.queue_free()
+
+
+## Merged global AABB of the visible meshes (doors: the panel; signs: the board).
+func _visible_box(obj: Node) -> AABB:
+	var root: Node = obj.panel_body() if obj is Door else obj
+	var box := AABB()
+	var first := true
+	for m in root.find_children("*", "MeshInstance3D", true, false):
+		var mi := m as MeshInstance3D
+		if not mi.is_visible_in_tree() or mi.mesh == null:
+			continue
+		var b := mi.global_transform * mi.get_aabb()
+		if obj is ReadableSign and b.size.x < 0.2:
+			continue  # the post
+		box = b if first else box.merge(b)
+		first = false
+	return box
+
+
+## Feet position `distance` m in front of the object (either face), on the floor, with a clear
+## world line from eye height to the target point; Vector3.INF if none.
+func _stand_point(obj: Node, centre: Vector3, distance: float) -> Vector3:
+	var space := get_world_3d().direct_space_state
+	var n := (obj as Node3D).global_basis.z
+	n.y = 0.0
+	if obj is NetProp:
+		n = Vector3.BACK
+	for dir: Vector3 in [n.normalized(), -n.normalized()]:
+		var xz := centre + dir * distance
+		var ground := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(xz.x, centre.y + 1.0, xz.z), Vector3(xz.x, -1.0, xz.z), 1))
+		if ground.is_empty():
+			continue
+		var feet: Vector3 = ground.position + Vector3.UP * 0.05
+		var eye := feet + Vector3.UP * player.config.eye_height
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(eye, centre, 1, [player.get_rid()]))
+		if hit.is_empty() or PlayerInteractor.find_interactable(hit.collider) == obj:
+			return feet
+	return Vector3.INF
+
+
+## Turns the player until the crosshair (camera view axis) points at `point` (the third-person
+## camera moves with the aim, so this iterates); returns the remaining angle in degrees.
+func _aim_at(point: Vector3) -> float:
+	var error := 180.0
+	for i in 40:
+		var view := player.crosshair_transform()
+		error = rad_to_deg((-view.basis.z).angle_to(point - view.origin))
+		if error < 0.1 and i > 2:
+			break
+		var d := (point - view.origin).normalized()
+		player.rotation.y = atan2(-d.x, -d.z)
+		player.pitch = asin(clampf(d.y, -1.0, 1.0))
+		await get_tree().physics_frame
+		await get_tree().process_frame
+	return error
+
+
+func _probe_body(at: Vector3, size: Vector3, layer: int) -> StaticBody3D:
+	var body := StaticBody3D.new()
+	body.collision_layer = layer
+	body.collision_mask = 0
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = size
+	shape.shape = box
+	body.add_child(shape)
+	add_child(body)
+	body.global_position = at
+	return body
 
 
 ## True when the camera is on the open side of every wall: nothing solid between the eye pivot

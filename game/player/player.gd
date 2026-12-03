@@ -167,6 +167,14 @@ func aim_forward() -> Vector3:
 	return -head.global_basis.z
 
 
+## The crosshair's ray (global): the camera's view axis through the screen centre when this player
+## has a camera (first or third person, including head bob), otherwise the eye's aim. Local
+## targeting uses it so the target is what the crosshair covers (playtest R01); reach and line of
+## sight are still measured from the eye (aim_transform), as the host validates them.
+func crosshair_transform() -> Transform3D:
+	return camera_rig.view_transform() if camera_rig != null else head.global_transform
+
+
 ## Where a held object floats (global). With object_radius > 0 the point is pulled back toward
 ## the eye when a wall is closer, so carried objects do not sink into geometry.
 func get_hold_point(object_radius: float = 0.0) -> Vector3:

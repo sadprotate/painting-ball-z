@@ -19,6 +19,7 @@ var _ptt_button: Button
 var _meter: ProgressBar
 var _meter_label: Label
 var _status_label: Label
+var _tx_label: Label
 var _calibration_label: Label
 var _test_button: Button
 var _loopback: CheckBox
@@ -107,7 +108,9 @@ func _build_voice(page: VBoxContainer) -> void:
 		func(v: float) -> void: Voice.set_gain_db(v))
 	_slider_row(page, "Activation threshold", Voice.config.threshold_min_db, Voice.config.threshold_max_db, 1, Voice.threshold_db(), "%d dB",
 		func(v: float) -> void: Voice.set_threshold_db(v))
-	var meter_row := _row(page, "Input level")
+	# Microphone input (any mode, tests included) and outgoing transmission are shown apart
+	# (round 2, correction 02): sound reaching the meter is not proof that anything is sent.
+	var meter_row := _row(page, "Microphone input")
 	_meter = ProgressBar.new()
 	_meter.min_value = METER_MIN_DB
 	_meter.max_value = 0.0
@@ -118,6 +121,9 @@ func _build_voice(page: VBoxContainer) -> void:
 	_meter_label = UIKit.label("", &"DimLabel")
 	_meter_label.custom_minimum_size.x = 150
 	meter_row.add_child(_meter_label)
+	_tx_label = UIKit.label("", &"", true)
+	UIKit.expand(_tx_label)
+	_row(page, "Outgoing voice").add_child(_tx_label)
 	var test_row := _row(page, "Microphone test")
 	_test_button = UIKit.button("Start test", _toggle_test, &"click")
 	test_row.add_child(_test_button)
@@ -145,11 +151,11 @@ func _refresh_voice() -> void:
 	if _ptt_button == null:
 		return
 	if not _binding:
-		_ptt_button.text = _ptt_text()
+		_ptt_button.text = Voice.ptt_key_text()
 	if _mode_select:
 		_mode_select.select(Voice.effective_mode())
 	_test_button.text = "Stop test" if Voice.mic_test else "Start test"
-	var lines := PackedStringArray([Voice.local_status()])
+	var lines := PackedStringArray()
 	if Voice.mic.status != MicCapture.Status.OFF:
 		lines.append(Voice.mic.status_message)
 	if not Voice.available():
@@ -160,27 +166,22 @@ func _refresh_voice() -> void:
 func _process(_delta: float) -> void:
 	if _meter == null:
 		return
+	_tx_label.text = Voice.transmission_status()
 	if Voice.mic.is_running():
 		var level := Voice.mic.meter_db
 		_meter.value = clampf(level, METER_MIN_DB, 0.0)
 		var heard := Voice.activity.effective_threshold()
-		_meter_label.text = "%d dB %s" % [roundi(level), "· speech" if level >= heard else "· below %d" % roundi(heard)]
+		var note := ""
+		if Voice.effective_mode() == Voice.Mode.VOICE_ACTIVATION:
+			note = " · above threshold" if level >= heard else " · below %d" % roundi(heard)
+		_meter_label.text = "%d dB%s" % [roundi(level), note]
 	else:
 		_meter.value = METER_MIN_DB
-		_meter_label.text = "start the test"
+		_meter_label.text = "closed (start the test)"
 
 
 func _toggle_test() -> void:
 	Voice.set_mic_test(not Voice.mic_test, _loopback.button_pressed)
-
-
-func _ptt_text() -> String:
-	for event in InputMap.action_get_events(&"push_to_talk"):
-		if event is InputEventKey:
-			return OS.get_keycode_string(DisplayServer.keyboard_get_keycode_from_physical((event as InputEventKey).physical_keycode))
-		if event is InputEventMouseButton:
-			return "Mouse button %d" % (event as InputEventMouseButton).button_index
-	return "Not set"
 
 
 func _begin_binding() -> void:

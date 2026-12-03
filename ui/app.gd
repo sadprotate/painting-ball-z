@@ -305,11 +305,25 @@ func text_input_focused() -> bool:
 ## Push-to-talk (and other voice keys) listen in the lobby and match unless a text field,
 ## dialog, settings or escape menu has the input or the window lost focus.
 func voice_keys_allowed() -> bool:
-	if _escape_menu != null or _settings != null or _dialogs.get_child_count() > 0 or _exiting:
-		return false
-	if not get_window().has_focus():
-		return false
-	return not text_input_focused()
+	return voice_keys_block_reason() == ""
+
+
+## Test hook (input_gate_probe only): a probe window the OS started behind another application
+## has no focus; the probe checks the focus gate first, then sets this to test the rest.
+var assume_window_focus := false
+
+
+## Why voice keys are ignored right now ("" = they listen); shown in the outgoing voice status.
+func voice_keys_block_reason() -> String:
+	if _settings != null:
+		return "settings open"
+	if _escape_menu != null or _dialogs.get_child_count() > 0 or _exiting:
+		return "menu open"
+	if not get_window().has_focus() and not assume_window_focus:
+		return "game window not focused"
+	if text_input_focused():
+		return "typing in a text field"
+	return ""
 
 
 ## Re-evaluates cursor capture after an overlay (chat, panels) opened or closed.

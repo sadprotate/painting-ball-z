@@ -115,7 +115,7 @@ func _refresh() -> void:
 		_roster.add_item(line)
 	_ready_button.text = "Unready" if _local_ready() else "Ready"
 	if _voice.visible:
-		_voice.text = "Voice: %s · %s" % [Voice.local_status(), Voice.channel_status()]
+		_voice.text = "Voice: %s · %s · %s" % [Voice.MODE_LABELS[Voice.effective_mode()], Voice.transmission_status(), Voice.channel_status()]
 	_start_button.disabled = not Session.can_start()
 	if Session.is_host:
 		_start_hint.text = "Start when everyone, including you, is ready." if not Session.all_ready() else "Everyone is ready."

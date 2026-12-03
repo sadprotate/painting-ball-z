@@ -257,6 +257,47 @@ func local_status() -> String:
 	return MODE_LABELS[mode()]
 
 
+## What actually leaves for the network right now (round 2, correction 02). Always starts with
+## "Transmitting" or "Not transmitting" and the reason. The microphone input level, the local test,
+## calibration and the recorder never count as transmission (they work in every mode and block
+## sending while they run).
+func transmission_status() -> String:
+	if not Product.voice_enabled():
+		return "Not transmitting (voice chat disabled)"
+	if transmitting:
+		return "Transmitting to the session" if tx_route == "" else "Transmitting through a device"
+	if transport == null:
+		return "Not transmitting (voice unavailable)"
+	if not (Session.state in SESSION_STATES):
+		return "Not transmitting (not in a session)"
+	if is_admin_muted(Session.local_user_id()):
+		return "Not transmitting (muted by the host)"
+	if effective_mode() == Mode.OFF:
+		return "Not transmitting (microphone off)"
+	if _suppress.has(&"test") or _suppress.has(&"calibration"):
+		return "Not transmitting (microphone test or calibration running)"
+	if _suppress.has(&"recording"):
+		return "Not transmitting (recording)"
+	if not transport.is_connected_to_channel():
+		return "Not transmitting (voice channel not connected)"
+	if effective_mode() == Mode.PUSH_TO_TALK:
+		var blocked := App.instance.voice_keys_block_reason() if App.instance else ""
+		if blocked != "":
+			return "Not transmitting (push-to-talk paused: %s)" % blocked
+		return "Not transmitting (hold %s to talk)" % ptt_key_text()
+	return "Not transmitting (speak above the activation threshold)"
+
+
+## Display text of the push-to-talk binding (key in the current layout, or mouse button).
+func ptt_key_text() -> String:
+	for event in InputMap.action_get_events(&"push_to_talk"):
+		if event is InputEventKey:
+			return OS.get_keycode_string(DisplayServer.keyboard_get_keycode_from_physical((event as InputEventKey).physical_keycode))
+		if event is InputEventMouseButton:
+			return "Mouse button %d" % (event as InputEventMouseButton).button_index
+	return "the push-to-talk key (not set)"
+
+
 func channel_status() -> String:
 	if transport == null:
 		return "unavailable"
@@ -811,7 +852,7 @@ func diagnostics_text() -> String:
 	var mic_text := "%s (%s, level %.0f dB)" % [MicCapture.Status.keys()[mic.status].to_lower(), device, mic.meter_db] \
 			if mic.status != MicCapture.Status.OFF else "off"
 	var text := "Voice: %s · mic %s · %s · %s%s\nVoice playback: %d speakers, %d routes · speaking: %s · meta tx/rx %d/%d · frames tx/rx %d/%d" % [
-		channel_status(), mic_text, MODE_LABELS[effective_mode()], local_status(), activity,
+		channel_status(), mic_text, MODE_LABELS[effective_mode()], transmission_status(), activity,
 		speakers.size(), _route_count(), ", ".join(speaking) if not speaking.is_empty() else "-",
 		stats.meta_sent, stats.meta_received,
 		transport.stats.frames_sent if transport else 0, transport.stats.frames_received if transport else 0]

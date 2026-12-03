@@ -204,7 +204,7 @@ static func _voice_text(user_id: String) -> String:
 	if not Product.voice_enabled():
 		return "—"
 	if user_id == Session.local_user_id():
-		return Voice.local_status()
+		return Voice.transmission_status()
 	if Voice.is_admin_muted(user_id):
 		return "Muted by the host"
 	var speaking := Voice.is_speaking(user_id)

@@ -13,6 +13,7 @@ var _failures := PackedStringArray()
 
 func _ready() -> void:
 	Settings.set_value("voice", "consent", "granted")  # no microphone notice dialog in the probe
+	get_window().grab_focus()
 	add_child(load("res://ui/app.tscn").instantiate())
 	await _wait(1.5)
 	Session.host_lobby({name = "Input probe", public = false, capacity = 2, late_join = false})
@@ -96,9 +97,12 @@ func _ready() -> void:
 	# Push-to-talk (Batch 03): transmits only while held with gameplay input free; typing in chat
 	# or opening a menu never transmits and releases a held key (no stuck transmission).
 	Voice.set_mode(Voice.Mode.PUSH_TO_TALK)
+	await _ensure_window_focus()
 	_key(KEY_T, true)
 	await _wait(0.1)
-	_check(Voice._ptt_held(), "push-to-talk key held arms transmission")
+	# Push-to-talk listens only while the window has OS focus (App.voice_keys_allowed); a probe
+	# window started behind another application reports it here instead of a false gate failure.
+	_check(Voice._ptt_held(), "push-to-talk key held arms transmission (window focused: %s)" % get_window().has_focus())
 	_key(KEY_T, false)
 	await _wait(0.1)
 	_check(not Voice._ptt_held(), "releasing push-to-talk stops")
@@ -112,7 +116,7 @@ func _ready() -> void:
 	await _wait(0.3)
 	_key(KEY_T, true)
 	await _wait(0.1)
-	_check(Voice._ptt_held(), "push-to-talk works again after chat")
+	_check(Voice._ptt_held(), "push-to-talk works again after chat (window focused: %s)" % get_window().has_focus())
 	_press(&"pause_menu")
 	await _wait(0.3)
 	_check(App.instance._escape_menu != null and not Voice._ptt_held(), "opening the menu releases a held push-to-talk")
@@ -120,6 +124,7 @@ func _ready() -> void:
 	_press(&"pause_menu")
 	await _wait(0.3)
 	Voice.set_mode(Voice.Mode.VOICE_ACTIVATION)
+	await _outgoing_voice_checks()
 
 	# Readable sign (arena start sign at (4, 0, -10.5), facing +Z).
 	WorldSync.teleport_player(me.user_id, Vector3(4.0, 0.05, -8.8), 0.0)
@@ -193,6 +198,108 @@ func _key(physical: Key, pressed: bool) -> void:
 func _hud_crosshair_visible() -> bool:
 	var hud := App.instance.hud()
 	return hud != null and hud._crosshair.visible
+
+
+## Outgoing voice path (playtest round 2, correction 02): the real microphone is paused and loud
+## synthetic 10 ms chunks go through the real capture signal, Voice gate and development
+## transport; the transport's sent-frame counter is what actually leaves for the network.
+func _outgoing_voice_checks() -> void:
+	var mic := Voice.mic
+	mic.set_process(false)
+	var loud := PackedVector2Array()
+	loud.resize(mic.chunk_frames)
+	for i in loud.size():
+		var v := 0.3 * sin(TAU * 300.0 * i / float(mic.sample_rate))
+		loud[i] = Vector2(v, v)
+	var silent := PackedVector2Array()
+	silent.resize(mic.chunk_frames)
+	var hud := App.instance.hud()
+	_check(Voice.transport != null and Voice.transport.is_connected_to_channel(), "voice channel connected (development transport)")
+	Voice.set_mode(Voice.Mode.PUSH_TO_TALK)
+	var base := _frames_sent()
+	_feed(loud, 20)
+	# The HUD voice line may still say "Microphone problem" (real device paused or silent on the
+	# test PC); it must never say "Transmitting" here.
+	_check(_frames_sent() == base and not Voice.transmitting and mic.last_level_db > -20.0 and not hud._voice_text().begins_with("Transmitting") 			and Voice.transmission_status().begins_with("Not transmitting (hold"),
+			"push-to-talk: loud input reaches the meter (%.0f dB) but sends nothing without the key (%d frames, HUD '%s', '%s')" % [
+				mic.last_level_db, _frames_sent() - base, hud._voice_text(), Voice.transmission_status()])
+	_key(KEY_T, true)
+	await _wait(0.1)
+	_feed(loud, 20)
+	_check(_frames_sent() >= base + 20 and Voice.transmitting and hud._voice_text() == "Transmitting" 			and Voice.transmission_status() == "Transmitting to the session", "push-to-talk: holding the key sends (%d frames)" % (_frames_sent() - base))
+	_key(KEY_T, false)
+	await _wait(0.1)
+	base = _frames_sent()
+	_feed(loud, 10)
+	_check(_frames_sent() == base and not Voice.transmitting and not hud._voice_text().begins_with("Transmitting"),
+			"push-to-talk: releasing the key stops sending (%d frames, HUD '%s')" % [_frames_sent() - base, hud._voice_text()])
+	_key(KEY_T, true)
+	await _wait(0.1)
+	_feed(loud, 5)
+	_press(&"pause_menu")
+	await _wait(0.3)
+	base = _frames_sent()
+	_feed(loud, 10)
+	_check(_frames_sent() == base and not Voice.transmitting, "push-to-talk: opening the menu while held stops sending")
+	_press(&"pause_menu")
+	await _wait(0.3)
+	_feed(loud, 10)
+	_check(_frames_sent() == base, "push-to-talk: a key still held after the menu needs a new press")
+	_key(KEY_T, false)
+	await _wait(0.1)
+	_key(KEY_T, true)
+	await _wait(0.1)
+	_feed(loud, 5)
+	Voice.set_mode(Voice.Mode.OFF)
+	_check(not Voice.transmitting and not mic.is_requested(&"session"), "mode change while held releases at once (microphone off)")
+	base = _frames_sent()
+	_feed(loud, 20)
+	_check(_frames_sent() == base and not Voice.transmitting and Voice.transmission_status() == "Not transmitting (microphone off)",
+			"microphone off: nothing is sent, even with the key held")
+	_key(KEY_T, false)
+	await _wait(0.1)
+	Voice.set_mode(Voice.Mode.VOICE_ACTIVATION)
+	base = _frames_sent()
+	_feed(loud, 20)
+	_check(_frames_sent() > base and Voice.transmitting, "voice activation: speech above the threshold sends")
+	_feed(silent, 150)
+	base = _frames_sent()
+	_feed(silent, 10)
+	_check(_frames_sent() == base and not Voice.transmitting, "voice activation: silence stops sending after the hangover")
+	Voice.set_mic_test(true)
+	_feed(loud, 20)
+	_check(_frames_sent() == base and not Voice.transmitting and mic.last_level_db > -20.0 			and Voice.transmission_status().contains("microphone test"), "microphone test: meter works, nothing is sent")
+	Voice.set_mic_test(false)
+	mic.set_process(true)
+
+
+## Push-to-talk ignores keys while the game window lacks OS focus. Windows may start the probe
+## window behind another application: then the focus gate itself is checked (key ignored, reason
+## shown) and the remaining checks run with App.assume_window_focus, reported as such.
+func _ensure_window_focus() -> void:
+	get_window().grab_focus()
+	var deadline := Time.get_ticks_msec() + 2000
+	while not get_window().has_focus() and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	if get_window().has_focus():
+		return
+	_key(KEY_T, true)
+	await _wait(0.1)
+	_check(not Voice._ptt_held() and Voice.transmission_status() == "Not transmitting (push-to-talk paused: game window not focused)",
+			"unfocused window: push-to-talk ignored and the reason shown ('%s')" % Voice.transmission_status())
+	_key(KEY_T, false)
+	await _wait(0.1)
+	App.instance.assume_window_focus = true
+	print("NOTE window has no OS focus: remaining push-to-talk checks use App.assume_window_focus")
+
+
+func _feed(raw: PackedVector2Array, chunks: int) -> void:
+	for i in chunks:
+		Voice.mic._process_chunk(raw)
+
+
+func _frames_sent() -> int:
+	return int(Voice.transport.stats.frames_sent)
 
 
 func _on_screen(control: Control) -> bool:

@@ -128,7 +128,9 @@ func _search(manual: bool) -> void:
 		var selected_id := str(_selected_lobby().get("id", ""))
 		_lobbies = result.lobbies
 		_fill_tree(selected_id)
-		var summary := "No public lobbies found yet. Private lobbies are joined by code." if _lobbies.is_empty() \
+		# EOS lists a new lobby about 5-15 s after creation (measured), so say that the list keeps looking.
+		var summary := "No public lobbies found yet. A new lobby can take up to 15 s to appear; this list " \
+				+ "refreshes itself. Private lobbies are joined by code." if _lobbies.is_empty() \
 				else "%d public lobbies. Ping is measured after joining." % _lobbies.size()
 		_status.text = "%s Updated %s; refreshes every %d s." % [summary, Time.get_time_string_from_system(), int(_interval)]
 	if not _auto_paused:

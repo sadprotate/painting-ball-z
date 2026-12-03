@@ -35,7 +35,7 @@
 | EOS P2P | `res://tests/probes/eos_p2p_probe.tscn -- --profile=dev1` | real EOS, one identity: relay setting, unreachable host (no EOS event in 30 s), cleanup after a failed attempt (retry and re-host on the same socket), two private lobbies in a row |
 | Offline guard | `res://tests/e2e/session_e2e.tscn -- --profile=dev5 --e2e-role=offline_guard --provider=none` | no lobby action starts without a signed-in provider |
 | Clean-PC DLLs | `python tools/check_dll_dependencies.py build/windows` | every import is in the folder or part of clean Windows (run by the export script) |
-| Lobby browser | `res://tests/probes/browser_probe.tscn -- --profile=dev1` | real EOS: auto search, auto refresh finds a new lobby, ~5 s cadence, no overlap, late-join disabled |
+| Lobby browser | `res://tests/probes/browser_probe.tscn -- --profile=dev1` | real EOS: auto search, auto refresh finds a new lobby, ~5 s cadence, no overlap, late-join disabled, automatic searches again after a failed join |
 | Everything | `bash tests/run_regression.sh <godot> <work_dir> [enet|eos]` | runs the headless rows above incl. Batch 02 unit/course/map/gameplay pairs (session pairs need two identities, so use `enet` on one PC) |
 
 `<godot>` for PG: see CLAUDE.md §9. Test runs write to `user://dev_profiles/dev*`; delete that folder to reset test identities.

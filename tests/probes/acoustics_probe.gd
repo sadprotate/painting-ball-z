@@ -145,6 +145,37 @@ func _run() -> void:
 	print("Acoustics.evaluate: %.1f us per call (%d calls)" % [per, n])
 	_check(per < 500.0, "evaluation cost %.1f us" % per, {})
 
+	# Load (Task 38): 16 more continuous sources (about seven talkers with device routes plus
+	# emitters) spread over the map, registered and freed within one frame (regression: that used
+	# to crash the engine at exit); per-frame cost of the staggered update with a walking listener,
+	# and sources beyond their audible distance are culled without a ray.
+	var base_sources := Acoustics.source_count()
+	var extra: Array[AudioStreamPlayer3D] = []
+	for i in 16:
+		var p3 := AudioStreamPlayer3D.new()
+		Audio.apply_profile(p3, &"ambience")
+		p3.position = Vector3(-30.0 + i * 4.0, HEAD, -20.0 + (i % 4) * 14.0)
+		map.add_child(p3)
+		Acoustics.register_source(p3)
+		extra.append(p3)
+	_camera.global_position = Vector3(0, HEAD, 10)
+	var rays_before: int = Acoustics.stats.rays
+	var culled_before: int = Acoustics.stats.culled
+	var frames := 600
+	start = Time.get_ticks_usec()
+	for i in frames:
+		_camera.global_position = Vector3(-20.0 + i * 0.1, HEAD, 10.0)  # walking 6 m/s: caches expire
+		Acoustics._process(1.0 / 60.0)
+	var frame_us := float(Time.get_ticks_usec() - start) / frames
+	var culled: int = Acoustics.stats.culled - culled_before
+	print("Acoustics._process with %d sources: %.1f us per frame, %d rays, %d culled in %d frames" % [
+		Acoustics.source_count(), frame_us, Acoustics.stats.rays - rays_before, culled, frames])
+	_check(frame_us < 1000.0 and culled > 0, "%d continuous sources: %.0f us per frame, far sources culled" % [Acoustics.source_count(), frame_us], {})
+	for p3 in extra:
+		p3.queue_free()
+	await get_tree().process_frame
+	_check(Acoustics.source_count() == base_sources, "extra sources unregistered when freed", {count = Acoustics.source_count()})
+
 
 func _door(door_name: String) -> Node:
 	return map.find_child(door_name, true, false)

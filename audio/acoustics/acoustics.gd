@@ -20,7 +20,7 @@ const MIN_CUTOFF := 250.0
 var config: AcousticConfig
 ## Incremented when zones or portals change (chains rebuilt lazily).
 var revision := 0
-var stats := {evaluations = 0, rays = 0, cache_hits = 0, one_shots = 0, blocked_one_shots = 0}
+var stats := {evaluations = 0, rays = 0, cache_hits = 0, one_shots = 0, blocked_one_shots = 0, culled = 0}
 
 var _zones: Array[AcousticZone] = []
 var _portals: Array[AcousticPortal] = []
@@ -203,7 +203,10 @@ func unregister_source(player: AudioStreamPlayer3D) -> void:
 				player.bus = s.send
 				player.volume_db = s.base_db
 			if s.own_anchor and is_instance_valid(s.anchor):
-				s.anchor.queue_free()
+				if s.anchor.is_inside_tree():
+					s.anchor.queue_free()
+				else:
+					s.anchor.set_meta(&"released", true)  # _attach_anchor frees it
 			_sources.remove_at(i)
 			_cache.erase(player.get_instance_id())
 			return
@@ -252,9 +255,21 @@ func _make_anchor(player: AudioStreamPlayer3D) -> Node3D:
 	# apparent position.
 	var anchor := Node3D.new()
 	anchor.name = "%sAcousticAnchor" % player.name
-	player.get_parent().add_child.call_deferred(anchor)
 	anchor.transform = player.transform
+	_attach_anchor.call_deferred(player.get_parent(), anchor)  # the parent may be busy in _ready
 	return anchor
+
+
+## Deferred anchor insertion. A source registered and freed within one frame marks its anchor
+## "released" before it was ever added: free it here instead (queue_free on the not yet added
+## anchor and adding it afterwards crashed the engine at exit; found by the Task 38 load test).
+func _attach_anchor(parent: Node, anchor: Node3D) -> void:
+	if not is_instance_valid(anchor):
+		return
+	if anchor.has_meta(&"released") or not is_instance_valid(parent) or parent.is_queued_for_deletion():
+		anchor.free()
+		return
+	parent.add_child(anchor)
 
 
 func _process(delta: float) -> void:
@@ -289,7 +304,16 @@ func _update_target(s: Dictionary, listener: Variant) -> void:
 		s.target_cutoff = CUTOFF_OPEN
 		s.target_position = source
 		return
-	var result := evaluate_cached((s.player as Node).get_instance_id(), source, listener)
+	# Distance culling: every route is at least the straight distance long, so beyond the player's
+	# own audible distance nothing can be heard: no ray, no portal search (the player keeps its
+	# last apparent position and fades out).
+	var player := s.player as AudioStreamPlayer3D
+	if player.max_distance > 0.0 and player.attenuation_model != AudioStreamPlayer3D.ATTENUATION_DISABLED \
+			and source.distance_to(listener) > player.max_distance:
+		s.target = 0.0
+		stats.culled += 1
+		return
+	var result := evaluate_cached(player.get_instance_id(), source, listener)
 	s.target = result.gain
 	s.target_cutoff = result.cutoff_hz
 	s.target_position = result.position

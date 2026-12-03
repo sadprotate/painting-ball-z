@@ -1,9 +1,10 @@
 class_name PeerVoiceTransport
 extends VoiceTransport
 ## Development-only voice transport for the local ENet provider (--provider=enet): raw int16
-## frames over the session's SceneMultiplayer peer, relayed by the host (server_relay is off).
+## frames (packed 2 bytes per sample: a 10 ms frame at 48 kHz is 960 bytes, under the ENet MTU)
+## over the session's SceneMultiplayer peer, relayed by the host (server_relay is off).
 ## Lets several local instances exercise capture, routing, playback, mutes and moderation
-## without EOS. Uncompressed (~0.7 Mbit/s per speaker) — acceptable on 127.0.0.1 only; it is
+## without EOS. Uncompressed (~0.77 Mbit/s per speaker at 48 kHz) — acceptable on 127.0.0.1 only; it is
 ## never used with EOS and is not evidence that EOS voice works. Lives at /root/Voice/Transport
 ## on every peer (RPC path). The host drops frames of globally muted players (set_admin_mute).
 
@@ -31,10 +32,28 @@ func send_frames(frames: PackedInt32Array, sample_rate: int) -> void:
 	if state != State.CONNECTED or not Session.is_in_session():
 		return
 	stats.frames_sent += 1
+	var data := pack_frames(frames)
 	if Session.is_host:
-		_relay(Session.local_user_id(), frames, sample_rate, 0)
+		_relay(Session.local_user_id(), data, sample_rate, 0)
 	else:
-		_rpc_frames.rpc_id(1, frames, sample_rate)
+		_rpc_frames.rpc_id(1, data, sample_rate)
+
+
+## int16 samples (in an int32 array, the VoiceTransport contract) -> 2 bytes per sample.
+static func pack_frames(frames: PackedInt32Array) -> PackedByteArray:
+	var data := PackedByteArray()
+	data.resize(frames.size() * 2)
+	for i in frames.size():
+		data.encode_s16(i * 2, clampi(frames[i], -32768, 32767))
+	return data
+
+
+static func unpack_frames(data: PackedByteArray) -> PackedInt32Array:
+	var frames := PackedInt32Array()
+	frames.resize(data.size() / 2)
+	for i in frames.size():
+		frames[i] = data.decode_s16(i * 2)
+	return frames
 
 
 func set_receiving(user_id: String, enabled: bool) -> void:
@@ -52,34 +71,34 @@ func set_admin_mute(user_id: String, muted: bool) -> void:
 
 
 @rpc("any_peer", "call_remote", "unreliable_ordered", 2)
-func _rpc_frames(frames: PackedInt32Array, sample_rate: int) -> void:
+func _rpc_frames(data: PackedByteArray, sample_rate: int) -> void:
 	if not Session.is_host:
 		return
 	var sender := multiplayer.get_remote_sender_id()
 	var user_id := Session.user_for_peer(sender)
-	if user_id == "" or frames.size() > 2048:
+	if user_id == "" or data.size() > 4096:
 		return
-	_relay(user_id, frames, sample_rate, sender)
-	_deliver(user_id, frames, sample_rate)
+	_relay(user_id, data, sample_rate, sender)
+	_deliver(user_id, data, sample_rate)
 
 
-func _relay(user_id: String, frames: PackedInt32Array, sample_rate: int, except_peer: int) -> void:
+func _relay(user_id: String, data: PackedByteArray, sample_rate: int, except_peer: int) -> void:
 	if _muted.has(user_id):
 		return
 	for peer_id in multiplayer.get_peers():
 		if peer_id != except_peer:
-			_rpc_deliver.rpc_id(peer_id, user_id, frames, sample_rate)
+			_rpc_deliver.rpc_id(peer_id, user_id, data, sample_rate)
 
 
 @rpc("authority", "call_remote", "unreliable_ordered", 2)
-func _rpc_deliver(user_id: String, frames: PackedInt32Array, sample_rate: int) -> void:
-	_deliver(user_id, frames, sample_rate)
+func _rpc_deliver(user_id: String, data: PackedByteArray, sample_rate: int) -> void:
+	_deliver(user_id, data, sample_rate)
 
 
-func _deliver(user_id: String, frames: PackedInt32Array, sample_rate: int) -> void:
+func _deliver(user_id: String, data: PackedByteArray, sample_rate: int) -> void:
 	if state != State.CONNECTED or user_id == Session.local_user_id() or _receiving_off.has(user_id):
 		return
 	if Session.is_host and _muted.has(user_id):
 		return
 	stats.frames_received += 1
-	frames_received.emit(user_id, frames, sample_rate)
+	frames_received.emit(user_id, unpack_frames(data), sample_rate)

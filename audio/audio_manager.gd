@@ -122,6 +122,11 @@ func play_at(id: StringName, position: Vector3, volume_db: float = 0.0, pitch: f
 		_recent_positional.clear()
 	_recent_positional[key] = now
 	var spatial: Dictionary = SPATIAL_PROFILES.get(profile, SPATIAL_PROFILES.effect)
+	# Distance culling (Task 38): beyond the profile's max_distance Godot plays it silently anyway;
+	# skip it before the acoustic ray and without taking a pooled voice.
+	var listener: Variant = Acoustics.listener_position()
+	if listener is Vector3 and float(spatial.max_distance) > 0.0 and position.distance_to(listener) > float(spatial.max_distance):
+		return
 	# Acoustics (Batch 03): walls, doors and openings shape the sound once at its start; a
 	# fully blocked sound is not played at all (no duplicate, no leak through walls).
 	var bus: String = spatial.bus

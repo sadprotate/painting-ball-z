@@ -17,6 +17,8 @@ var bus := ""
 var profile: VoiceProfile
 ## Route key: "" for GLOBAL/DIRECT, device net_id for DEVICE.
 var key := ""
+## Acoustics.evaluate_cached key of this route (set by Voice on first use).
+var acoustic_key := ""
 var target_gain := 0.0
 var gain := 0.0
 var cutoff_hz := 20500.0
@@ -84,6 +86,8 @@ func set_position(pos: Vector3) -> void:
 
 
 func free_tap() -> void:
+	if acoustic_key != "":
+		Acoustics.forget(acoustic_key)
 	if is_instance_valid(player):
 		player.stop()
 		player.queue_free()

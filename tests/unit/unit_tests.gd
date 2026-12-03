@@ -341,7 +341,10 @@ func test_sound_library() -> void:
 	check(Audio.has_sound(&"click") or Audio.library.ui_click != null, "Batch 01 interface sounds kept")
 	var emitter := SoundEmitter.new()
 	add_child(emitter)
-	check(emitter.bus == &"Ambience" and emitter.stream is AudioStreamWAV and (emitter.stream as AudioStreamWAV).loop_mode == AudioStreamWAV.LOOP_FORWARD, "emitter loops on Ambience")
+	# Batch 03: registered with Acoustics, the emitter plays through a pooled bus sending to Ambience.
+	var bus_index := AudioServer.get_bus_index(emitter.bus)
+	var on_ambience := emitter.bus == &"Ambience" or (bus_index != -1 and AudioServer.get_bus_send(bus_index) == &"Ambience")
+	check(on_ambience and emitter.stream is AudioStreamWAV and (emitter.stream as AudioStreamWAV).loop_mode == AudioStreamWAV.LOOP_FORWARD, "emitter loops on Ambience")
 	emitter.queue_free()
 
 
@@ -681,6 +684,27 @@ func test_roster_muted_flag() -> void:
 	decoded = Session.decode_roster_entry(Session.encode_roster(encoded)[0])
 	check(not decoded.muted, "roster: unmuted flag")
 
+
+
+## Task 38: communication packets fit one EOS P2P packet (EOSG does not fragment); the development
+## voice transport packs int16 samples and stays under the ENet MTU.
+func test_comm_packet_sizes() -> void:
+	var max_len := int(Product.online("chat_max_length", 200))
+	var wide := String.chr(0x1F600).repeat(max_len * 2)  # 4-byte UTF-8 characters: the widest text
+	var entry := {kind = "player", user_id = "0123456789abcdef0123456789abcdef",
+		name = TextRules.sanitize_player_name(wide), text = TextRules.sanitize_chat(wide, max_len)}
+	var size := var_to_bytes(entry).size()
+	check(size + RPC_HEADROOM <= EOS_PACKET_LIMIT, "chat: widest broadcast %d bytes" % size)
+	check(var_to_bytes(wide.left(max_len)).size() + RPC_HEADROOM <= EOS_PACKET_LIMIT, "chat: widest request")
+	var frames := PackedInt32Array()
+	frames.resize(480)
+	for i in frames.size():
+		frames[i] = (i * 997) % 65536 - 32768
+	var data := PeerVoiceTransport.pack_frames(frames)
+	check(data.size() == 960 and PeerVoiceTransport.unpack_frames(data) == frames, "dev voice: int16 packing round trip")
+	check(var_to_bytes(data).size() + 40 + RPC_HEADROOM < 1392, "dev voice: 10 ms at 48 kHz under the ENet MTU")
+	check(var_to_bytes({holder = "0123456789abcdef0123456789abcdef"}).size() < 128, "voice device state")
+	print("  widest chat broadcast %d bytes, dev voice frame %d bytes (+ RPC header)" % [size, var_to_bytes(data).size()])
 
 
 ## Lifecycle (Task 35): a confirmation dialog owned by a panel vanishes unanswered with it.

@@ -38,8 +38,20 @@ No new dependencies. EOS SDK voice is part of the already-shipped `EOSSDK-Win64-
 ### Performance (measured with a GDScript micro-benchmark, desktop)
 - Receive: int16 Array → stereo float buffer ≈ 21 µs per 10 ms frame per speaker (≈ 2 ms CPU per second per active speaker).
 - Send: capture → gain → int16 + RMS ≈ 34 µs per 10 ms frame (≈ 3.4 ms per second while transmitting).
-- Bandwidth: decided by EOS voice (Opus); MFT metadata ≤ 10 packets/s of a few bytes per transmitting speaker.
+- Bandwidth: decided by EOS voice (Opus, SDK-managed; not measurable from GDScript); MFT metadata ≤ 10 packets/s of a few bytes per transmitting speaker (client → host 2 values; host → all 4 bytes per speaker). Development ENet transport: uncompressed int16, 968-byte packets per 10 ms (≈ 0.77 Mbit/s per talker, local tests only; Task 38 halved it from int32 and brought it under the 1392-byte ENet MTU).
 - Lower-spec laptop: expected 2–3× these numbers, well below a frame budget. HUMAN TEST REQUIRED for real load.
+
+### Performance and robustness review (Batch 03 Task 38)
+| Area | Technique | Evidence |
+| --- | --- | --- |
+| Acoustic paths | per-key cache (`update_interval_sec` 0.1 s / `update_distance` 0.5 m), precomputed zone chains, staggered continuous sources (budget ≈ sources × frame time / interval per frame), one ray per evaluation | acoustics probe: 58–84 µs per evaluation (desktop, varies per run); 19 continuous sources with a walking listener ≈ 105 µs per frame (≈ 0.6 % of a 60 fps frame) |
+| Distance culling | voices: no evaluation when the straight distance ≥ hearing range (every route is at least that long) or the listener's volume for that player is 0; continuous sources and one-shots: nothing beyond the player/profile `max_distance` (no ray, no pooled voice) | probe: far sources culled (`Acoustics.stats.culled`); voice pair unchanged (normal at 25 m gain 0, shout 0.06) |
+| Buffers and players | one reusable stereo buffer per speaker; taps stop their generator when inaudible; source buses pooled (`Audio.acquire_bus`/`release_bus`); 24 pooled one-shot players with a 40 ms duplicate guard; no per-frame list copies or key strings in voice playback | code review; unit `voice_recorder`, `sound_library` |
+| Packets | chat (widest 200 × 4-byte characters) 932 bytes, roster, vote state, voice metadata (32 bytes for 8 speakers), device state all under the 1170-byte EOS limit; reliable for chat, administration, roster and device holds; unreliable for voice metadata and movement | unit `comm_packet_sizes`, `roster_fits_eos_packet`, `vote_kick_rules` |
+| Interference | voice audio never uses the P2P session (EOS RTC); metadata is 10 Hz and tiny; the dev transport uses its own channel (2) | — |
+| Authorisation | audio is sent only while the local player transmits; the RTC room contains lobby members only; local mute stops reception (`update_receiving`); host mute = EOS hard mute; removal = lobby kick | admin pair, voice pair (local transport) |
+| Failures | transport FAILED / microphone NO_SIGNAL or SILENT are reported (Settings, HUD, F3) and never block the lobby or match; transmission watchdog (300 ms) | voice solo probes |
+| Cleanup | speakers removed with their roster entry, taps forget their acoustic cache keys, sources unregister on tree exit; a source registered and freed within one frame no longer crashes the engine at exit (Task 38 fix in `Acoustics._attach_anchor`) | acoustics probe load step (exit code 0) |
 
 ### Security and privacy
 - No audio leaves the PC unless the player accepted the microphone notice and the mode/key/device hold says transmit; the microphone is opened only while transmission or a local test/recording is enabled.
@@ -47,6 +59,8 @@ No new dependencies. EOS SDK voice is part of the already-shipped `EOSSDK-Win64-
 - No transcription, voice profiling or analytics. Logs contain states and errors only, never audio.
 - Speaking intensity from other players is clamped by the host and receivers; ranges are capped by configuration, never by the sender.
 - Global mute is enforced by EOS (hard mute) and by every legitimate client; a modified client could still render audio EOS delivers to it — acceptable for a template (documented in administration.md).
+- Diagnostics (F3) and logs show states, counts and names only: never audio, chat text, credentials, tokens or the lobby code (always masked). Moderation is keyed by stable identity for the current session only (no permanent bans, nothing stored after the session).
+- Clients can only request; every voice route, vote, mute, kick and match control is validated on the host (sender derived from the transport peer, `server_relay` off).
 
 ## Voice (Batch 03 Tasks 04, 07–13, 19–24)
 
@@ -130,18 +144,40 @@ Capture gain range/default; VAD threshold range/default, activation frames, hang
 - Playback: each listener plays a routed voice from every receiving device's speaker (`VoiceTap.Kind.DEVICE`, profile bus) through `Acoustics` and the device's hearing range, and from the talker's head (DIRECT). Only the loudest of those taps gets gain, so a listener near both hears it once (no duplicate, no echo). Devices never re-transmit what they play (no feedback loop); the talking device does not receive itself; the talker never hears their own voice.
 - Indicator light: white while held, light gray while a paired device is transmitting, dark when idle.
 - `WorldSync.request_entity_action(entity, action)` / `_rpc_entity_action` (new, generic): client → host action on an entity's `host_action(player, action)`; the host derives the player from the sender.
-- Test map (comms area): Intercom rooms A (x 14..20) and B (x 22..28), z 20..26, north doors, wall intercoms on channel `intercom_demo` (profile `intercom`); radios `RadioSouth` (−14, 0, 40) and `RadioNorth` (8, 0, −20) on channel `radio_demo` (profile `radio`, pedestals). A device is a fixed test object, not an inventory item: no batteries, frequencies or progression.
+- Test map (comms area): Intercom rooms A (x 14..20) and B (x 22..28), z 20..26, north doors, wall intercoms on channel `intercom_demo` (profile `intercom`); radios `RadioSouth` (−14, 0, 40) and `RadioNorth` (8, 0, −20) on channel `radio_demo` (profile `radio`, pedestals). A device is a fixed test object, not an inventory item: no batteries, frequencies or progression. Signs: `IntercomSign` (21, 18.6), `RadioSign` beside the south radio.
+- **Adding a device:** place a `Node3D` with `game/objects/voice_device.gd` (or call the generator's `_voice_device()`), give paired devices the same `channel`, pick a `profile_id` (or add a `VoiceProfile` to `VoiceConfig.profiles`), set `display_name`, optional `volume`/`range_override`/`pedestal`. It must be a world entity (`net_entity` group; `WorldSync` assigns `net_index`) so holds replicate. A different speaker type (e.g. a speaker without a talk button) implements the routing contract above and joins `net_entity`; Voice finds receivers through `receives_from()`.
 
 ## Audio profiles (Batch 03 Task 20)
 `audio/voice/voice_profile.gd` (`VoiceProfile`) resources in `audio/voice/profiles/`, listed in `VoiceConfig.profiles`: `natural` (unprocessed), `intercom` (+2 dB, 300 Hz–4 kHz band, light atan distortion, 12 m speaker range), `radio` (+1 dB, 500 Hz–3 kHz, lo-fi crunch, 6 m speaker range). Fields: `volume_db`, `highpass_hz`, `lowpass_hz`, `distortion`, `distortion_mode`, `hearing_range`. Each tap's bus gets fresh effect instances (filters first, then distortion) followed by the acoustic low-pass. Only band limiting and mild distortion: no pitch, formant or voice transformation. Replace or edit the .tres files; a profile with all zeros plays the voice unprocessed.
 
 ## Recording station (Batch 03 Tasks 23–24)
-- `game/objects/recorder_station.gd` (`RecorderStation`, interactable, local only) + `audio/voice/voice_recorder.gd` (`VoiceRecorder`) + panel `ui/recorder_panel.gd` (`RecorderPanel`: Record, Stop, Play, Play looped, Clear, duration, input meter, status; modal: cursor released, movement blocked; Escape/E or leaving the match closes it).
+- `game/objects/recorder_station.gd` (`RecorderStation`, interactable, local only) + `audio/voice/voice_recorder.gd` (`VoiceRecorder`) + panel `ui/recorder_panel.gd` (`RecorderPanel`: Record, Stop, Play, Clear, Loop checkbox, duration, input meter, status; modal: cursor released, movement blocked; Escape/E or leaving the match closes it).
 - Records only the local microphone, only after Record, up to `VoiceConfig.recorder_max_seconds` (30 s), in memory as 16-bit PCM: never sent, saved, logged or analysed. Refused while the notice is not accepted or the mode is "Microphone off". While recording, all voice transmission is blocked (suppression `&"recording"`) and the microphone is requested as `&"recorder"`.
 - Playback through the station's own `AudioStreamPlayer3D` (bus Voice) registered with `Acoustics` like any positional source, so walking away, through doors, around corners and behind walls changes it. Looped playback stops after `max_loop_seconds` (300 s). Only the local player hears it.
 - Cleared when the player presses Clear, when the match ends or the player leaves (station leaves the tree), and when the game closes. Records only your own microphone: never other players.
 - It validates capture, playback and the acoustic model, not network voice transmission.
-- Test map: recording block west of the sound area: Studio (x −24..−16) and Neighbour (x −32..−24), z 22..30, `StudioNorthDoor` and `StudioConnectingDoor`, zones `studio`/`neighbour` + portals; station at (−20, 0, 28.6) against the south wall.
+- Test map: recording block west of the sound area: Studio (x −24..−16) and Neighbour (x −32..−24), z 22..30, `StudioNorthDoor` and `StudioConnectingDoor`, zones `studio`/`neighbour` + portals; station at (−20, 0, 28.6) against the south wall. Five numbered floor marks (near; through the north door; round the corner west of the door; behind the south wall; neighbour room) and the wall-mounted `RecordingSign` beside the door guide a solo test of distance, door muffling, open doors, corners and walls (testing_diagnostics.md "Test map").
+
+## Disable, replace or extend (Batch 03 Task 39)
+| System | Disable | Replace / extend |
+| --- | --- | --- |
+| Voice (all) | `communication/voice_enabled = false` (no RTC room, transport, capture or voice settings) | transport: implement `VoiceTransport` and return it from `NetworkProvider.create_voice_transport()` (Steam later); playback/routing stays in `Voice` |
+| Text chat | `communication/text_chat_enabled = false` | `ChatPanel` is a reusable Control; server rules in `Session` (sessions.md "Chat") |
+| Voice tuning | — | `VoiceConfig` resource (`communication/voice_config`): ranges, VAD, gain, curve, rates, recorder length |
+| Audio profiles | profile with all zeros = unprocessed | edit/add `VoiceProfile` .tres files in `VoiceConfig.profiles` |
+| Acoustics | `AcousticConfig.enabled = false` (distance only) | `AcousticConfig` (`audio/acoustic_config`), materials, zones, portals (audio.md "Acoustics") |
+| Devices, recorder | leave them out of the map (they are map objects) | `VoiceDevice` contract; `RecorderStation` is self-contained (station + `VoiceRecorder` + `RecorderPanel`) |
+| Player management, vote kick | `administration/player_management_enabled`, `administration/vote_kick_enabled` | panel extension hooks, `administration/*` thresholds (administration.md) |
+| Sounds | — | audio library ids (audio.md "Library and replacement"); emitters via `SoundEmitter.sound_id` |
+
+## Known limitations (Batch 03)
+- Two EOS identities hearing each other, real microphones, devices, Windows microphone privacy denial and three or more players: not verified by automation (HUMAN TEST REQUIRED, docs/batch03/PLAYTEST.md). Local multi-instance tests use the development ENet transport, not EOS.
+- No echo cancellation or noise suppression (manual EOS audio; Godot has none): use headphones; voice activation plus the noise floor handles steady noise only.
+- Speaking intensity depends on the microphone and its distance to the mouth (±10 dB); calibration narrows it. Metadata is not verifiable against EOS audio (bounded by the host).
+- Acoustics is a box-zone/portal approximation: no reflections or reverb, constant diffraction factor, open-top rooms count as roofed, low walls attenuate instead of routing over.
+- Global mute over EOS relies on the hard mute plus legitimate clients; the development transport has no transport-level enforcement.
+- Vote and moderation state are host-local and are not migrated yet (Batch 04 entry points in administration.md); exclusion lasts for the current session only (no permanent bans).
+- The recorder plays only to the local player and does not test network transmission.
 
 ## Text chat (Batch 03 Tasks 05–06)
 - Global only, in the lobby and during matches: every connected player receives every valid message regardless of position. No proximity text, private messages, teams or parties.

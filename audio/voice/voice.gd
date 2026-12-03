@@ -641,24 +641,34 @@ func _update_spatial(speaker: VoiceSpeaker, volume: float, meta: Dictionary, rou
 	var direct := speaker.ensure_tap(VoiceTap.Kind.DIRECT, config.natural_profile)
 	var best_gain := 0.0
 	var best: VoiceTap = null
+	# Distance culling: every acoustic route is at least the straight distance long and the voice
+	# is silent beyond its hearing range, so out-of-range speakers cost no ray or portal search.
 	if character != null:
-		var result := Acoustics.evaluate_cached("v:" + speaker.user_id, character.head.global_position, listener)
-		direct.set_position(result.position)
-		direct.cutoff_hz = result.cutoff_hz
-		best_gain = volume * float(result.gain) * SpeakingIntensity.distance_gain(float(result.distance), hearing, config)
 		best = direct
-	var gains := {}
+		var head := character.head.global_position
+		if volume > 0.0 and head.distance_to(listener) < hearing:
+			if direct.acoustic_key == "":
+				direct.acoustic_key = "v:" + speaker.user_id
+			var result := Acoustics.evaluate_cached(direct.acoustic_key, head, listener)
+			direct.set_position(result.position)
+			direct.cutoff_hz = result.cutoff_hz
+			best_gain = volume * float(result.gain) * SpeakingIntensity.distance_gain(float(result.distance), hearing, config)
+	var routed: Array[VoiceTap] = []
 	if route != "":
 		for device in _receivers_of(route):
 			var key := str(device.get("net_id"))
 			var tap := speaker.ensure_tap(VoiceTap.Kind.DEVICE, device.call("voice_profile"), key)
+			routed.append(tap)
 			var at: Vector3 = device.call("speaker_position")
 			var r: float = device.call("hearing_range", hearing)
-			var result := Acoustics.evaluate_cached("d:%s:%s" % [speaker.user_id, key], at, listener)
+			if volume <= 0.0 or at.distance_to(listener) >= r:
+				continue
+			if tap.acoustic_key == "":
+				tap.acoustic_key = "d:%s:%s" % [speaker.user_id, key]
+			var result := Acoustics.evaluate_cached(tap.acoustic_key, at, listener)
 			tap.set_position(result.position)
 			tap.cutoff_hz = result.cutoff_hz
 			var g := volume * float(result.gain) * SpeakingIntensity.distance_gain(float(result.distance), r, config) * float(device.get("volume"))
-			gains[tap] = g
 			if g > best_gain:
 				best_gain = g
 				best = tap
@@ -666,9 +676,10 @@ func _update_spatial(speaker: VoiceSpeaker, volume: float, meta: Dictionary, rou
 		if tap.kind == VoiceTap.Kind.GLOBAL:
 			continue
 		tap.target_gain = best_gain if tap == best else 0.0
-	# Drop device taps whose route ended and that faded out.
-	for tap in speaker.taps.duplicate():
-		if tap.kind == VoiceTap.Kind.DEVICE and not gains.has(tap) and tap.gain <= 0.0005:
+	# Drop device taps whose route ended and that faded out (backwards: no copy of the list).
+	for i in range(speaker.taps.size() - 1, -1, -1):
+		var tap := speaker.taps[i]
+		if tap.kind == VoiceTap.Kind.DEVICE and not routed.has(tap) and tap.gain <= 0.0005:
 			speaker.remove_tap(tap)
 
 

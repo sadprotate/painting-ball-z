@@ -45,6 +45,9 @@ Batch 03 Tasks 25–34. Host-authoritative; nothing here is a scoreboard (no sco
 - End session (`Session.end_session`): `_rpc_removed(SESSION_ENDED)` to every client ("Session ended: The host ended the session."), then the normal host leave (peers closed, lobby destroyed, voice transport stopped, microphone released, recorder cleared with the world). Everyone ends on the main menu and can host or join again.
 - No client RPC exists for any host action; host→client messages are authority RPCs (only peer 1 accepted) and `server_relay` is off.
 
+## Batch 04 entry points
+Host migration and reconnection must carry over: `Session.excluded` and `Session.admin_muted` (host-only, keyed by stable id; re-apply `Voice.transport.set_admin_mute` on the new host), the roster `muted` flags, and cancel any running vote (`Admin` host state `_vote` is not migrated; cooldowns may reset). Device holders are part of `VoiceDevice.get_state()`; the recorder is local and never migrates. Reconnect within the reservation window must still refuse excluded ids (the handshake check already does).
+
 ## Tests
 | Test | Command | Result |
 | --- | --- | --- |

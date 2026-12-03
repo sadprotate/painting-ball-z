@@ -30,6 +30,18 @@ MAIN_MENU, DISCOVERY (browser), CREATING, JOINING, LOBBY, STARTING (host only, b
 - `leave(message = "", title, closing_message)`: cancels pending provider operations, host notifies clients (`_rpc_session_closed`), closes the peer, leaves or destroys the lobby, resets; ends in MAIN_MENU, or FAILED(message). Used for cancel (creating/joining/loading), leave lobby, leave match and failures. A generation counter makes late coroutine results harmless.
 - Host loss: `server_disconnected`, provider `lobby_lost`, or no host ping for `online/host_silence_timeout_sec` → FAILED "Connection to the host was lost." → main menu. Host migration is Batch 04.
 
+## Communication and administration lifecycle (Batch 03 Task 35)
+| Transition | Voice | Devices / recorder | Administration / UI |
+| --- | --- | --- | --- |
+| Enter lobby (host or join) | transport starts (EOS lobby RTC room); microphone notice once; global playback | — | Players button; vote banner |
+| Start match / restart | same room stays connected; spatial playback once ACTIVE | restart reloads the world: holds end (`VoiceDevice._exit_tree` → `Voice.end_device_hold`), recorder cleared (`RecorderStation._exit_tree`) | panel and recorder panel close on every state change; running vote cancelled |
+| Return to lobby | back to global playback (no local character) | world freed: holds/recorder cleared | ready reset; mutes/exclusions kept; vote cancelled |
+| Player leaves / kicked / removed by vote | speaker removed (`Voice._on_roster`), device hold released by the host | held objects dropped (`WorldSync.unregister_player`) | vote cancelled if target/initiator; removed player: FAILED with title, transport stopped, microphone released |
+| Leave / end session / connection lost / close app | `Voice._end_session` (transport stopped, speakers freed, holds and suppressions cleared, microphone released) | world freed | `Admin` clears votes and cooldowns; `Session._reset_session` clears exclusions, mutes, roster; `App.quit_app` leaves first |
+| Microphone device lost | chunk watchdog stops transmission after 300 ms; device falls back to the default | device hold stays but sends nothing | HUD/panel show "Microphone problem" |
+| Microphone preference changed (Off, mode, device) | `_update_capture` stops/starts capture at once; transmission released | holds respect "Microphone off" | — |
+Tests: voice pair, admin pair, vote group, `voice_solo_probe` (mode change mid-transmission), unit `test_dialog_follows_owner` (confirmation dialogs owned by a panel vanish with it). Confirmation dialogs of Player Management are tied to the panel (`ModalDialog.ask(..., owner_node)`), so a state change never leaves an orphaned host-action dialog.
+
 ## Chat
 `send_chat(text)` → host `_host_chat`: `TextRules.sanitize_chat` (control characters removed, whitespace collapsed, `online/chat_max_length`), burst limit `online/chat_burst_count` per `online/chat_burst_window_sec` (excess gets a private notice), then broadcast `{kind: player|system|notice, user_id, name, text}`. Receivers sanitize again; the UI renders plain text only. Join/leave system messages; the last 20 messages are sent to new joiners. `Session.chat_history` keeps 100. Signal `chat_received(entry)`.
 

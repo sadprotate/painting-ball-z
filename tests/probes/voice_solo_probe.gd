@@ -24,9 +24,30 @@ func _ready() -> void:
 	await _until(func() -> bool: return Voice.transport.is_connected_to_channel(), 25)
 	_check(Voice.transport.is_connected_to_channel(), "voice channel connected (%s)" % Voice.channel_status())
 	_check(Voice.mic.is_requested(&"session"), "session microphone requested after the notice")
+	await _feed(1200)
+	await get_tree().create_timer(0.6).timeout
+	var stats: Dictionary = Voice.transport.stats
+	_check(int(stats.frames_sent) >= 100 and int(stats.send_errors) == 0, "frames accepted by the transport (%s)" % str(stats))
+	_check(not Voice.transmitting, "transmission stopped after the hangover")
+	# Lifecycle (Task 35): changing the microphone preference mid-transmission stops at once and
+	# releases the microphone; choosing voice activation again reopens it.
+	await _feed(300)
+	_check(Voice.transmitting, "transmitting again")
+	Voice.set_mode(Voice.Mode.OFF)
+	_check(not Voice.transmitting and not Voice.mic.is_requested(&"session"), "Microphone off mid-transmission: stopped and released")
+	Voice.set_mode(Voice.Mode.VOICE_ACTIVATION)
+	_check(Voice.mic.is_requested(&"session"), "voice activation again: microphone requested")
+	await Session.leave()
+	await _until(func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
+	_check(Voice.transport.state == VoiceTransport.State.OFF and not Voice.mic.is_requested(&"session"), "voice channel and microphone released")
+	_finish()
+
+
+## Feeds synthetic speech (220 Hz, -28 dB) as real-time 10 ms chunks for the given time.
+func _feed(msec: int) -> void:
 	var start := Time.get_ticks_msec()
 	var sent := 0
-	while Time.get_ticks_msec() - start < 1200:
+	while Time.get_ticks_msec() - start < msec:
 		while sent < (Time.get_ticks_msec() - start) / 10:
 			var raw := PackedVector2Array()
 			raw.resize(Voice.mic.chunk_frames)
@@ -36,14 +57,6 @@ func _ready() -> void:
 			Voice.mic._process_chunk(raw)
 			sent += 1
 		await get_tree().process_frame
-	await get_tree().create_timer(0.6).timeout
-	var stats: Dictionary = Voice.transport.stats
-	_check(int(stats.frames_sent) >= 100 and int(stats.send_errors) == 0, "frames accepted by the transport (%s)" % str(stats))
-	_check(not Voice.transmitting, "transmission stopped after the hangover")
-	await Session.leave()
-	await _until(func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
-	_check(Voice.transport.state == VoiceTransport.State.OFF and not Voice.mic.is_requested(&"session"), "voice channel and microphone released")
-	_finish()
 
 
 func _until(condition: Callable, timeout_sec: float) -> void:

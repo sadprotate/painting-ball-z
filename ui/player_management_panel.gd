@@ -218,7 +218,7 @@ static func _voice_text(user_id: String) -> String:
 func _confirm(title: String, message: String, action: String) -> bool:
 	if App.instance == null:
 		return true
-	return await ModalDialog.ask(App.instance.dialog_layer(), title, message, [action, "Cancel"], "Cancel") == action
+	return await ModalDialog.ask(App.instance.dialog_layer(), title, message, [action, "Cancel"], "Cancel", self) == action
 
 
 func _report(error: String, success: String) -> void:

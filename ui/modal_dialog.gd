@@ -2,17 +2,21 @@ class_name ModalDialog
 extends Control
 ## Modal message/confirmation dialog drawn inside the game window with the project theme.
 ## Usage: var choice: String = await ModalDialog.ask(parent, "Title", "Message", ["Yes", "No"])
-## Escape selects the cancel choice (default: the last one).
+## Escape selects the cancel choice (default: the last one). With owner_node, the dialog vanishes
+## unanswered when that node leaves the tree (e.g. a panel closed by a session change).
 
 signal closed(choice: String)
 
 var _cancel_choice := ""
 
 
-static func ask(parent: Node, title: String, message: String, choices: PackedStringArray, cancel_choice: String = "") -> String:
+static func ask(parent: Node, title: String, message: String, choices: PackedStringArray, cancel_choice: String = "",
+		owner_node: Node = null) -> String:
 	var dialog := ModalDialog.new()
 	dialog._build(title, message, choices, cancel_choice if cancel_choice != "" else choices[choices.size() - 1])
 	parent.add_child(dialog)
+	if owner_node != null:
+		owner_node.tree_exiting.connect(dialog.queue_free)
 	return await dialog.closed
 
 

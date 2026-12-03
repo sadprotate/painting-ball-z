@@ -681,3 +681,22 @@ func test_roster_muted_flag() -> void:
 	decoded = Session.decode_roster_entry(Session.encode_roster(encoded)[0])
 	check(not decoded.muted, "roster: unmuted flag")
 
+
+
+## Lifecycle (Task 35): a confirmation dialog owned by a panel vanishes unanswered with it.
+func test_dialog_follows_owner() -> void:
+	var layer := Control.new()
+	var owner_panel := Control.new()
+	add_child(layer)
+	add_child(owner_panel)
+	var answered := [false]
+	var ask := func() -> void:
+		await ModalDialog.ask(layer, "Title", "Message", ["Yes", "Cancel"], "Cancel", owner_panel)
+		answered[0] = true
+	ask.call()
+	check(layer.get_child_count() == 1, "dialog: shown")
+	owner_panel.queue_free()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(layer.get_child_count() == 0 and not answered[0], "dialog: removed unanswered with its owner")
+	layer.queue_free()

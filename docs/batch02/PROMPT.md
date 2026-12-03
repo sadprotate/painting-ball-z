@@ -1329,3 +1329,67 @@ Provide a concise final report containing:
 
 Do not start Batch 03.
 I will provide a separate comprehensive Batch 03 development prompt.
+
+# Owner brief, 2026-12-03 — Batch 02 Final Human Acceptance and Closure
+
+MFT — Batch 02 Final Human Acceptance and Closure
+I have completed the final Round 3 human playtest using my desktop and laptop.
+All four final refinements are approved:
+
+* F1: Crosshair interaction alignment works significantly better for the beach ball, doors, switches and signs, including third-person interactions.
+* F2: F3 no longer exposes the lobby code. Show Code and Copy Code work correctly.
+* F3: Flashlight glare works during real two-computer EOS multiplayer testing.
+* F4: External light enters the dark room through the open doorway. Closing the door restores complete darkness. Dynamic shadows remain functional.
+
+Additional confirmations:
+
+* Automatic lobby browser refresh works.
+* Desktop hosting and laptop joining work.
+* Ready-up and match transitions work.
+* Environmental lighting synchronizes between both computers.
+* Both players can use their flashlights simultaneously.
+
+Observation: The laptop initially experienced intermittent EOS authentication timeouts of approximately 15 seconds. Authentication succeeded after several retries, and multiplayer subsequently worked correctly. The cause is unconfirmed. Record this observation for investigation during Batch 04.
+Final documentation
+
+* Record the confirmed human playtest results.
+* Update docs/batch02/STATUS.md.
+* Update docs/batch02/PLAYTEST.md.
+* Confirm Batch 02 is marked completed and human-approved.
+* Confirm the permanent roadmap is current.
+* Do not mark unperformed individual tests as passed.
+
+No gameplay changes or additional Windows build are required.
+Git workflow and final closure
+Follow all permanent CLAUDE.md instructions.
+
+* Perform the documentation updates on MFT-02-PG using a normal fast-forward-safe Git workflow.
+* Commit and push the documentation changes.
+* Create a documentation-only pull request if necessary.
+* I explicitly authorize merging these final documentation changes into main.
+* Verify that all Batch 02 changes are merged.
+* Verify that no Batch 02 pull requests remain open.
+* Preserve the development branches and release tags for historical reference.
+* Do not force-push or discard unrelated changes.
+* Switch to main.
+* Pull the latest changes from origin/main.
+* Confirm local main and origin/main point to the same commit.
+* Confirm the working directory is clean.
+* Confirm there are no outstanding uncommitted changes or unfinished Git operations.
+
+Final report
+Confirm:
+
+* Batch 02 fully completed.
+* Human playtest approved.
+* Documentation updated and merged.
+* Current branch is main.
+* Local and remote main are synchronized.
+* Working directory is clean.
+* No outstanding Batch 02 pull requests.
+* No remaining Batch 02 blockers.
+* Ready to begin Batch 03.
+
+Do not create the Batch 03 branch yet.
+Do not start Batch 03 implementation.
+I will start a new Claude session and provide a separate comprehensive Batch 03 development prompt.

@@ -2,7 +2,7 @@
 
 Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 
-**State: round 3 (critical network voice failure BUG-001, microphone fallback BUG-002, no control hints UI-001) in progress. Two-PC voice must pass (PLAYTEST.md V1–V3) before the rest of Part B. Part C deferred to Batch 06.**
+**State: round 3 (critical network voice failure BUG-001, microphone fallback BUG-002, no control hints UI-001) done and published as `v0.0.3-batch03-playtest3`. BUG-001 root cause not identified: waiting for the owner's two-PC voice retest (PLAYTEST.md V1–V3, V5) before the rest of Part B. Part C deferred to Batch 06.**
 
 ## Tasks
 - [x] 01 — Project preparation and branch creation
@@ -68,7 +68,7 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 - [x] BUG-002 — Microphone device selection: fallback and messages; cause not confirmed
 - [x] UI-001 — Automatic control hints removed; permanent requirement in CLAUDE.md §5
 - [x] Regression pass (see Check)
-- [ ] Export and round 3 prerelease
+- [x] Export and round 3 prerelease (`v0.0.3-batch03-playtest3`)
 
 **Owner report (round 2 build, desktop + laptop, real EOS):** both joined the session; both microphones captured and played back locally (recording station); laptop capture worked only with "Default"; push-to-talk indicator correct (solo); **neither player heard the other** (voice activation). All other multiplayer tests suspended until two-PC voice works.
 
@@ -192,4 +192,5 @@ Round 3 (critical network voice failure; local = development ENet transport):
 | Tag | Commit | ZIP | State |
 | --- | --- | --- | --- |
 | `v0.0.3-batch03-playtest` | `e829ac4` | `MFT-v0.0.3-Batch03-Windows.zip` (48.2 MB, SHA-256 `eebb2948a15f79fb5639775d972fd8665d62012296a6f0ce542242523072f13e`) | Round 1. **Superseded by `v0.0.3-batch03-playtest2`** (title and notes marked; tag kept). Solo playtest done: chat invisible (C01), push-to-talk unclear (C02). https://github.com/sadprotate/MFT/releases/tag/v0.0.3-batch03-playtest |
-| `v0.0.3-batch03-playtest2` | `0a5a5f0` | `MFT-v0.0.3-Batch03-Windows-r2.zip` (48.2 MB, SHA-256 `abca6a77542c6be47900db8d6b5152afcf82560e852b189bb33bdfcac90902a6`) | Round 2 (C01–C04). Dependency check PASS, exe EOS sign-in PASS, ZIP integrity and file list checked (8 files, no standalone credentials), upload confirmed. Awaiting R1–R4 rechecks and Part B. https://github.com/sadprotate/MFT/releases/tag/v0.0.3-batch03-playtest2 |
+| `v0.0.3-batch03-playtest2` | `0a5a5f0` | `MFT-v0.0.3-Batch03-Windows-r2.zip` (48.2 MB, SHA-256 `abca6a77542c6be47900db8d6b5152afcf82560e852b189bb33bdfcac90902a6`) | Round 2 (C01–C04). Dependency check PASS, exe EOS sign-in PASS, ZIP integrity and file list checked (8 files, no standalone credentials), upload confirmed. Two-PC test: no audible network voice (BUG-001). **Superseded by `v0.0.3-batch03-playtest3`** (title and notes marked; tag kept). https://github.com/sadprotate/MFT/releases/tag/v0.0.3-batch03-playtest2 |
+| `v0.0.3-batch03-playtest3` | `24f9dfd` | `MFT-v0.0.3-Batch03-Windows-r3.zip` (48.3 MB, SHA-256 `d30dc70ac2be8b0408cdca21eafa907f008ccbc91342522b934b587871022743`) | Round 3 (BUG-001 diagnostics, self-test and retries; BUG-002; UI-001). Dependency check PASS, exe EOS sign-in PASS, **exported exe voice self-test PASS** (150/150 accepted, 95 tone frames returned with sound, peak −19 dB), ZIP integrity and file list checked (8 files, no standalone credentials), upload confirmed. Awaiting V1–V3/V5. https://github.com/sadprotate/MFT/releases/tag/v0.0.3-batch03-playtest3 |

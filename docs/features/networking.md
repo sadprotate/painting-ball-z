@@ -32,8 +32,8 @@ Evidence: release API listing, `SConstruct` (copies `EOSSDK-Win64-Shipping.dll` 
 | Multiple local instances | Unverified | Separate processes each own an EOS platform; identity isolation depends on where the Device ID is stored (Task 24) |
 | Lobby ownership transfer | Exposed | `lobby_interface_promote_member`; owner change arrives as lobby update |
 | Gameplay authority migration | Not provided by EOS | Must be built in MFT (Batch 04); `EOSGMultiplayerPeer` server/client roles are fixed per socket, so migration means re-creating peers to a new host |
-| RTC voice | Exposed | Lobby RTC room (`enable_rtc_room`, `join_rtc_room`), `RTCInterface`, `RTCAudioInterface` |
-| Per-participant audio | Exposed | `rtc_audio_interface_add_notify_audio_before_render` with `unmixed_audio` → signal `rtc_audio_audio_before_render` carrying `participant_id` + PCM buffer; `send_audio`, `update_receiving`, `update_participant_volume` (Batch 03) |
+| RTC voice | Exposed, **verified live (Batch 03)** | Lobby RTC room (`enable_rtc_room`, `local_rtc_options` with manual audio input/output), `RTCInterface`, `RTCAudioInterface`, lobby `hard_mute_member`. Used for all MFT voice: communication.md "Voice architecture" |
+| Per-participant audio | Exposed | `rtc_audio_interface_add_notify_audio_before_render` with `unmixed_audio` → signal `rtc_audio_audio_before_render` carrying `participant_id` + PCM buffer; `send_audio`, `update_receiving`, `update_participant_volume` (used since Batch 03) |
 | Windows export | Supported | Export plugin copies `EOSSDK-Win64-Shipping.dll` and `xaudio2_9redist.dll` beside the exe |
 | Licensing | MIT (EOSG). EOS SDK runtime binaries are Epic redistributables shipped with the game under the EOS SDK licence; no developer-portal credentials or tokens ship |
 

@@ -85,7 +85,23 @@ Batch 02 completion report (Task 34):
 - Decisions made without explicit guidance: see Decisions (movement authority model, custom WorldSync instead of MultiplayerSynchronizer, generated map, props not colliding with players, step-up instead of ramp colliders, open-top sound area, local-only signs, protocol bump to 2).
 - External setup: none new (same EOS credentials file; never committed).
 
+## Human playtest — round 1 and approval (2026-12-03)
+Build `v0.0.2-batch02-playtest`, desktop + laptop over real EOS. Owner-confirmed (HUMAN PASS): standalone build works on both PCs; player names persist; both PCs host public matches and join each other's; real EOS connectivity; movement synchronization; walking, sprinting, jumping, crouching; stair ascent; crouch tunnel; first-person hands and legs acceptable; first/third-person switching on both PCs; stamina depletion and regeneration; ball pickup, carry, drop, throw, bounce; throwing responsiveness acceptable; simultaneous pickup by both players twice → one owner each time; a non-host leaving while holding the ball drops it; door operation and sync; doors refuse to close on a player; light switches and sync; dynamic shadows; flashlights on both PCs; footstep surface detection; crouch/walk/sprint loudness distinguishable; distance attenuation; readable signs; out-of-bounds recovery; world keeps running behind the Escape menu. Performance: desktop 144 FPS / ~50 ms ping, laptop 60 FPS / ~39 ms ping — acceptable.
+
+Failed or reported (corrections requested, owner brief in PROMPT.md): C01 stair descent bounces step by step; C02 lighting room still visible with both lamps off; C03 third-person camera sees through walls at some angles with the right shoulder against a wall; C04 private lobby joined by code failed ("peer-to-peer connection could not be established", host timed out; retry did not help; public lobby later worked after restarting); C05 public lobby only appeared after pressing Refresh; C06 lobby codes visible on screen and in chat (streamer safety). Walls and doors do not block sound: expected (Batch 03).
+
+Not explicitly confirmed (not counted as passed): private lobby join by code in this build (failed, C04), late-join refusal, remote view of another player's flashlight direction, identical ball resting spot on both PCs, remote view of out-of-bounds recovery, jump blocks and steep slope, ball impact sound on metal, Effects/Ambience sliders, sign close keys, version/protocol text, F3 review beyond FPS and ping.
+
+## Final corrections (owner brief, 2026-12-03)
+- [ ] C01 — Smooth stair descent
+- [ ] C02 — Fully lit and completely dark lighting room
+- [ ] C03 — Third-person camera wall clipping
+- [ ] C04 — Private lobby P2P connection failure
+- [ ] C05 — Automatic lobby browser refresh
+- [ ] C06 — Streamer-safe lobby code privacy
+- [ ] Batch 03 occlusion requirements confirmed in the roadmap
+
 ## Releases
 | Tag | Commit | ZIP | State |
 | --- | --- | --- | --- |
-| `v0.0.2-batch02-playtest` | the commit the tag points to (this STATUS revision) | `MFT-v0.0.2-Batch02-Windows.zip` | Awaiting the owner's playtest |
+| `v0.0.2-batch02-playtest` | `6d5f617` | `MFT-v0.0.2-Batch02-Windows.zip` | Playtested 2026-12-03: core approved; corrections C01–C06 requested |

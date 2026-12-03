@@ -921,3 +921,232 @@ GLOBAL CONSTRAINTS
 * Automatically publish the downloadable human playtest prerelease before handoff.
 
 The objective is a complete, lightweight, reusable physical multiplayer first-person foundation that future games can extend without rewriting movement, cameras, animations, physics, interactions, surface detection, audio or lighting systems.
+
+
+---
+
+# Owner brief, 2026-12-03 — Batch 02 Human Playtest Approval and Final Corrections
+
+MFT — Batch 02 Human Playtest Approval and Final Corrections
+I have completed real multiplayer human playtesting between my desktop and laptop using the Batch 02 standalone Windows prerelease.
+I approve the core functionality of Batch 02. Complete the following corrections before finalizing and merging the batch.
+Continue working on MFT-02-PG. Follow all permanent CLAUDE.md instructions.
+CONFIRMED HUMAN PLAYTEST RESULTS
+The following functionality has been successfully tested:
+
+* Standalone Windows build works on both computers.
+* Player names persist between launches.
+* Both desktop and laptop can host public multiplayer matches.
+* Both computers can join each other's public matches.
+* Real EOS multiplayer connectivity works.
+* Character movement synchronization works.
+* Walking, sprinting, jumping and crouching work well.
+* Ascending stairs works well.
+* Crouching through the tunnel works.
+* First-person hands and legs are visible and acceptable for the template.
+* First-person and third-person camera switching works on both computers.
+* Stamina depletion and regeneration work.
+* Beach ball pickup, carrying, dropping, throwing and bouncing work.
+* Throwing responsiveness is acceptable.
+* Both players attempted to pick up the same beach ball simultaneously on two occasions. Only one player acquired ownership each time.
+* When a non-host player leaves while holding the beach ball, the ball drops correctly.
+* Door operation and synchronization work.
+* Doors correctly refuse to close when a player obstructs the doorway.
+* Light switches and synchronization work.
+* Dynamic shadows work.
+* Flashlights work on both computers.
+* Footstep surface detection works.
+* Crouching, walking and sprinting produce distinguishable sound intensities.
+* Sound attenuation over distance works.
+* Readable signs work.
+* Automatic out-of-bounds recovery works.
+* The multiplayer world continues running while the Escape menu is open.
+
+Performance observations:
+
+* Desktop: 144 FPS, approximately 50 ms ping.
+* Laptop: 60 FPS, approximately 39 ms ping.
+* Both performance results are acceptable on the tested hardware.
+
+Record these results accurately in STATUS.md and PLAYTEST.md.
+Do not mark tests that were not explicitly confirmed as passed.
+CORRECTION 01 — Smooth stair descent
+Ascending stairs works correctly, but walking downstairs causes the character to repeatedly fall or bounce down individual steps.
+Investigate and correct downward ground snapping, step-down handling or the equivalent movement logic.
+Expected behavior:
+
+* Smoothly walk down stairs.
+* Maintain appropriate ground contact.
+* Avoid repeated airborne and landing states during normal stair descent.
+* Avoid unnecessary landing sounds on every step.
+* Preserve normal jumping and falling.
+* Preserve stair ascent, slope handling and multiplayer synchronization.
+
+Perform focused movement regression tests.
+CORRECTION 02 — Fully illuminated and completely dark rooms
+The existing lighting room remains too visible when both lights are switched off.
+Correct the lighting implementation so that the template can demonstrate complete environmental darkness.
+Investigate:
+
+* Ambient environmental lighting.
+* Sky illumination.
+* Indirect illumination.
+* Exposure settings.
+* Emissive materials.
+* Light leakage through walls and doors.
+* Other unintended illumination sources.
+
+The lighting test room must demonstrate the following conditions:
+
+1. All lights on: the room is fully illuminated and comfortably visible.
+2. One light on: partial illumination with appropriate shadows.
+3. All lights off, door closed and all flashlights off: the environment is completely dark.
+4. All lights off and flashlight on: only the flashlight illuminates the environment.
+5. Opening the door may allow appropriate external illumination into the room.
+
+Add or reposition ceiling lights if necessary to properly illuminate the entire room when switched on.
+The HUD must remain readable in darkness.
+Do not simulate darkness using a black UI overlay. Implement actual environmental lighting behavior.
+Preserve dynamic shadows, synchronized light states and flashlight functionality.
+Keep the solution reusable for future games.
+CORRECTION 03 — Third-person camera wall clipping
+Human testing identified an asymmetric camera clipping issue.
+When standing with the left shoulder against a wall and rotating the camera, the wall generally blocks the camera correctly.
+When standing with the right shoulder against a wall and rotating the camera, certain angles allow the camera to see through or inside the wall.
+Investigate third-person camera collision, camera near-plane clipping, collision margins and camera offsets.
+Correct the issue for:
+
+* Left-side wall proximity.
+* Right-side wall proximity.
+* Rotating against walls.
+* Interior and exterior corners.
+* Closed doors.
+* Low ceilings.
+* Other solid environmental geometry.
+
+The third-person camera must not allow players to see through solid walls.
+Preserve normal camera movement and first-person/third-person transitions.
+Perform focused tests on both sides of the character and at multiple camera angles.
+CORRECTION 04 — Private lobby P2P connection failure
+During human testing:
+
+* Laptop created a private lobby.
+* Desktop attempted to join using the lobby code.
+* The connection failed with a message indicating that a peer-to-peer connection could not be established and the host timed out.
+* Retrying did not resolve the issue.
+* Subsequent public lobby hosting initially appeared unreliable.
+* After reopening the game, the laptop hosted a public lobby.
+* The desktop discovered the lobby after manually refreshing.
+* The desktop successfully joined and the multiplayer match worked normally.
+* A Windows network access permission prompt appeared during the successful public connection and was accepted.
+
+Private lobby joining by code worked during Batch 01 human testing.
+Investigate this as a possible regression.
+Review:
+
+* Private lobby creation.
+* Lobby-code resolution.
+* EOS P2P connection establishment.
+* Host/client handshake.
+* Timeout handling.
+* Connection state cleanup after failed attempts.
+* Lobby cleanup after connection failures.
+* Windows network permission interactions where relevant.
+* Differences between public and private lobby connection paths.
+
+Do not assume that the Windows permission prompt was definitively the cause.
+Do not unnecessarily rewrite the existing validated EOS integration.
+Preserve clear error messages and recovery paths.
+Perform all feasible targeted tests. If two independent EOS identities are required to reproduce or verify the issue, explicitly document the outstanding human test.
+CORRECTION 05 — Automatic lobby browser refresh
+During human testing, the desktop did not discover the laptop's public lobby until the Refresh button was manually pressed.
+Batch 01 already implemented:
+
+* Automatic search when opening Join Game.
+* Periodic automatic refresh approximately every five seconds.
+* Prevention of overlapping search requests.
+* Search backoff after errors.
+* Automatic search cancellation when leaving the browser.
+
+Verify that these features remain functional.
+Investigate whether the observed behavior was caused by an actual regression, EOS indexing delay, failed connection cleanup or another condition.
+Restore or correct the implementation only where necessary.
+Retain the manual Refresh button.
+Do not introduce excessive search requests.
+CORRECTION 06 — Streamer-safe lobby code privacy
+Lobby codes must not be unnecessarily exposed to viewers while a player is streaming or recording gameplay.
+Currently, the lobby creation system message displays the lobby code in chat, and the code is visible at the top of the lobby interface.
+Implement the following behavior:
+
+* Hide lobby codes by default.
+* Display a masked representation instead of the actual code.
+* Provide a Show Code / Hide Code toggle.
+* Retain the Copy Code button.
+* Copy Code must copy the actual code even while it is hidden.
+* Copy confirmation must not reveal the actual code.
+* Remove the actual lobby code from lobby creation chat messages.
+* Use a neutral message such as "Private lobby created" instead.
+* Apply consistent code privacy behavior to public and private lobbies.
+* Apply the same privacy behavior in the in-game Escape menu.
+* Reset code visibility to hidden when entering a new lobby or opening a new session.
+* Do not expose lobby codes through unnecessary on-screen notifications or error messages.
+
+Ensure that copying and revealing the code remain straightforward.
+The default experience should be streamer-safe without requiring a separate streamer mode.
+Document this as a permanent reusable interface requirement.
+BATCH 03 REQUIREMENT — Sound occlusion
+Human testing confirmed that positional sounds attenuate correctly over distance, but walls and closed doors do not currently obstruct sound.
+This is expected for Batch 02.
+Do not implement advanced sound occlusion now.
+Confirm that the Batch 03 roadmap explicitly includes:
+
+* Sound obstruction through walls.
+* Sound obstruction through closed doors.
+* Sound propagation around corners.
+* Configurable muffling and attenuation.
+* Configurable complete sound obstruction where appropriate.
+* Environmental sound occlusion.
+* Player footsteps and physical interaction sound occlusion.
+* Proximity voice occlusion.
+* Correct changes when doors open or close.
+
+Keep the reusable sound and door architecture compatible with these requirements.
+FINAL TESTING
+Complete focused testing of all corrections.
+Perform one proportionate final integration and regression pass.
+Preserve the validated Batch 01 and Batch 02 functionality.
+Do not introduce unrelated features or refactoring.
+Record all actual test results, known limitations and outstanding human verification requirements.
+FINAL PLAYTEST RELEASE
+Follow CLAUDE.md:
+
+* Update relevant feature documentation.
+* Update docs/batch02/STATUS.md.
+* Update docs/batch02/PLAYTEST.md.
+* Commit and push the corrections to MFT-02-PG.
+* Export the updated Windows standalone build.
+* Verify all runtime dependencies.
+* Package the complete ZIP.
+* Automatically publish an updated Batch 02 playtest prerelease targeting the exact tested commit.
+* Provide the updated GitHub release link.
+
+APPROVAL AND MERGE AUTHORIZATION
+I approve the core Batch 02 functionality based on my human playtest.
+I authorize creating the Batch 02 pull request and merging into main after the final corrections have been validated.
+However, the private lobby connection failure must not be ignored. If you cannot sufficiently validate the private lobby correction using your available testing environment, publish the corrected prerelease and stop for a focused human retest before merging.
+Also stop if any significant unresolved regression remains.
+Once authorized conditions are satisfied:
+
+* Create the pull request.
+* Verify mergeability and applicable checks.
+* Merge MFT-02-PG into main.
+* Preserve the development branch.
+* Switch to main.
+* Pull the latest changes.
+* Verify local main matches origin/main.
+* Verify the working directory is clean.
+* Record Batch 02 completion.
+
+Provide a concise final report with corrections, actual test results, remaining limitations, release link, pull request link and merge commit if merged.
+Do not start Batch 03.
+I will provide a separate Batch 03 development prompt.

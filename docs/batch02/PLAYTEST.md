@@ -58,6 +58,32 @@ Optional (3–4 PCs): B1, B4 (three players at once), B5, and everyone walking t
 ## Results
 | # | Result | Notes |
 | --- | --- | --- |
-| A1–A13 (D) | | |
-| A1–A13 (L) | | |
-| B1–B10 | | |
+Round 1 (build `v0.0.2-batch02-playtest`, 2026-12-03, desktop + laptop, owner report). Only explicitly confirmed items are PASS.
+
+| # | Result | Notes |
+| --- | --- | --- |
+| A1 | PASS | Standalone build works on both PCs; names persist. Version text not explicitly confirmed |
+| A2 | PASS | Matches hosted (public) on both PCs |
+| A3 | PASS | Hands and legs acceptable; first/third-person switching on both PCs |
+| A4 | PASS | Walk, sprint, jump, crouch; stamina depletion and regeneration |
+| A5 | PASS | Readable signs work (close keys not separately confirmed) |
+| A6 | FAIL (partial) | Stairs up and crouch tunnel PASS; **stair descent bounces step by step (C01)**; jump blocks and steep slope not confirmed |
+| A7 | PASS | Out-of-bounds recovery works |
+| A8 | PASS | Pickup, carry, drop, throw, bounce; ball impact on metal not confirmed |
+| A9 | PASS | Door operation; refuses to close on a player; switch works |
+| A10 | FAIL (partial) | Shadows and flashlights PASS; **room too visible with both lamps off (C02)** |
+| A11 | PASS (partial) | Surface footsteps, crouch/walk/sprint loudness, distance attenuation PASS; Effects/Ambience sliders not confirmed; no occlusion (expected, Batch 03) |
+| A12 | PASS | World keeps running behind the Escape menu |
+| A13 | PASS | Desktop 144 FPS / ~50 ms; laptop 60 FPS / ~39 ms; acceptable |
+| — | FAIL | **Third-person camera sees through a wall at some angles with the right shoulder against it (C03)** |
+| B1 | PASS (public) | Both PCs host public matches and join each other's. **Private lobby by code failed: P2P connection not established, host timed out, retry did not help (C04).** **Public lobby appeared only after Refresh (C05)** |
+| B2 | PASS | Movement synchronization |
+| B3 | PASS (partial) | Flashlights work on both PCs; remote beam direction not explicitly confirmed |
+| B4 | PASS | Simultaneous pickup twice: one owner each time |
+| B5 | PASS (partial) | Throwing responsive; identical resting spot not explicitly confirmed |
+| B6 | PASS | Door sync; refuses to close on the other player |
+| B7 | PASS | Light switch sync, dynamic shadows |
+| B8 | PASS (partial) | Recovery works; remote view not explicitly confirmed |
+| B9 | PASS | Non-host leaving with the ball drops it |
+| B10 | NOT RUN | Late-join refusal not reported |
+| — | Noted | Lobby codes visible on screen and in chat (C06, streamer safety) |

@@ -35,6 +35,41 @@ func check(condition: bool, label: String) -> void:
 		push_error("CHECK FAILED: " + label)
 
 
+## Playtest C06: lobby codes are masked until revealed, Copy copies the real code without
+## revealing it, the reveal state is shared and resets for a new session.
+func test_lobby_code_privacy() -> void:
+	var code := "7K2QP9"
+	Session.lobby = {code = code, public = false}
+	Session.set_code_revealed(false)
+	var field := LobbyCodeField.new()
+	add_child(field)
+	await get_tree().process_frame
+	check(field.shown_text() == "••••••" and not (code in field.shown_text()), "code masked by default")
+	check(field._field.get_theme_font("font").has_char(LobbyCodeField.MASK_CHAR.unicode_at(0)), "theme font has the mask character")
+	check(not field._field.selecting_enabled, "masked code not selectable")
+	var copies := [0]
+	field.copied.connect(func() -> void: copies[0] += 1)
+	field._copy()
+	check(copies[0] == 1 and field.shown_text() == "••••••", "copy keeps the code hidden")
+	if DisplayServer.get_name() != "headless":
+		check(DisplayServer.clipboard_get() == code, "copy puts the real code on the clipboard")
+	field._toggle.pressed.emit()
+	check(Session.code_revealed and field.shown_text() == code and field._toggle.text == "Hide Code", "Show Code reveals")
+	var second := LobbyCodeField.new()
+	add_child(second)
+	await get_tree().process_frame
+	check(second.shown_text() == code, "reveal state shared by code fields of the session")
+	second._toggle.pressed.emit()
+	check(field.shown_text() == "••••••" and field._toggle.text == "Show Code", "Hide Code masks every field")
+	Session.set_code_revealed(true)
+	Session._reset_session()
+	check(not Session.code_revealed, "new session starts hidden")
+	check(LobbyCodeField.mask("") == "-" and LobbyCodeField.display_text("") == "-", "no code shows a dash")
+	field.queue_free()
+	second.queue_free()
+	Session.lobby = {}
+
+
 func test_roster_fits_eos_packet() -> void:
 	var entries: Array[Dictionary] = []
 	for i in 8:

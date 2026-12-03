@@ -7,6 +7,7 @@
 ##   --shot-hold                pick up the beach ball      --shot-flashlight   flashlight on
 ##   --shot-tp                  third-person view           --shot-read         read the sign in view
 ##   --shot-nohud               hide the HUD                --shot-stats        print image luminance
+##   --shot-escape              open the Escape menu
 extends Node
 
 
@@ -69,6 +70,8 @@ func _ready() -> void:
 			App.instance.hud().show_notice("Returned to a spawn point (out of bounds).")
 		if opts.has("--shot-nohud"):
 			App.instance.hud().visible = false
+		if opts.has("--shot-escape"):
+			App.instance._open_escape_menu()
 		await get_tree().create_timer(1.5).timeout
 	if diag:
 		var toggle := InputEventAction.new()

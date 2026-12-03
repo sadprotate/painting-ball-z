@@ -21,6 +21,7 @@ Wire format (Batch 02): `Session.encode_roster()` sends one array per player `[u
 MAIN_MENU, DISCOVERY (browser), CREATING, JOINING, LOBBY, STARTING (host only, brief), LOADING, ACTIVE, LEAVING, FAILED (`last_error`; `retry()` when `has_retry()`, `acknowledge_failure()` → MAIN_MENU). Returning a running match to the lobby is a Batch 03 admin control and is not implemented.
 
 - Host: `host_lobby({name, public, capacity, late_join})` → CREATING → provider lobby → host peer → LOBBY.
+- Lobby creation posts a local system chat line "Public lobby created." / "Private lobby created." (never the code; settings_ui.md "Lobby code privacy").
 - Join: `join_lobby(info)` or `join_by_code(code)` (format errors returned immediately) → JOINING → resolve code → precheck (protocol, status, capacity from lobby metadata) → provider join → client peer → handshake → LOBBY.
 - Start: everyone ready (host included) → `start_match()` → STARTING → `_rpc_load_match` → LOADING everywhere → the world loader calls `report_loaded()` → host waits for all → `_rpc_match_active` → ACTIVE. Lobby status becomes `starting`, then `in_match`. The host disconnects players not loaded within `online/loading_timeout_sec`; clients give up 10 s later.
 - `leave(message = "")`: cancels pending provider operations, host notifies clients (`_rpc_session_closed`), closes the peer, leaves or destroys the lobby, resets; ends in MAIN_MENU, or FAILED(message). Used for cancel (creating/joining/loading), leave lobby, leave match and failures. A generation counter makes late coroutine results harmless.

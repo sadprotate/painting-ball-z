@@ -1,5 +1,5 @@
 extends Control
-## Lobby: name, code (selectable + copy), roster with host and ready states, text chat,
+## Lobby: name, code (masked until revealed, copyable: LobbyCodeField), roster with host and ready states, text chat,
 ## Ready/Unready, host-only Start, Settings, Leave. Permissions are enforced by Session (host);
 ## hiding the Start button for clients is cosmetic only.
 
@@ -19,11 +19,9 @@ func _ready() -> void:
 	var header := UIKit.hbox(12)
 	header.add_child(UIKit.expand(UIKit.label(str(Session.lobby.get("name", "Lobby")), &"HeaderLabel")))
 	header.add_child(UIKit.label("Code"))
-	var code := UIKit.readonly_field(Session.lobby_code())
-	code.size_flags_horizontal = Control.SIZE_SHRINK_END
-	code.custom_minimum_size.x = 130
+	var code := LobbyCodeField.new()
+	code.copied.connect(func() -> void: _start_hint.text = "Lobby code copied to the clipboard.")
 	header.add_child(code)
-	header.add_child(UIKit.button("Copy Code", _copy_code))
 	box.add_child(header)
 	box.add_child(UIKit.label("%s lobby · late joining: unavailable until Batch 04" % [
 		"Public" if Session.lobby.get("public", true) else "Private"], &"DimLabel"))
@@ -136,11 +134,6 @@ func _send_chat() -> void:
 		return
 	Session.send_chat(text)
 	_chat_input.clear()
-
-
-func _copy_code() -> void:
-	DisplayServer.clipboard_set(Session.lobby_code())
-	_start_hint.text = "Lobby code %s copied to the clipboard." % Session.lobby_code()
 
 
 func _start() -> void:

@@ -61,6 +61,10 @@ func _host() -> bool:
 	file.store_string(Session.lobby_code())
 	file.close()
 	_log("code %s" % Session.lobby_code())
+	# Streamer safety (playtest C06): the creation message is neutral and never contains the code.
+	var expected := "%s lobby created." % ("Private" if _args.has("--e2e-private") else "Public")
+	if not await _step("neutral creation message without code", func() -> bool:
+			return Session.chat_history.any(func(e: Dictionary) -> bool: return e.text == expected) 				and not Session.chat_history.any(func(e: Dictionary) -> bool: return Session.lobby_code() in str(e.text)), 5): return false
 	if not await _step("client in roster", func() -> bool: return Session.roster.size() == 2, 90): return false
 	if not await _step("chat from client", func() -> bool: return "hello from client" in _chat, 20): return false
 	Session.send_chat("hello from host")

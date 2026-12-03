@@ -12,6 +12,7 @@ extends Node
 signal state_changed(new_state: State)
 signal roster_changed
 signal chat_received(entry: Dictionary)
+signal code_visibility_changed(revealed: bool)
 
 enum State { MAIN_MENU, DISCOVERY, CREATING, JOINING, LOBBY, STARTING, LOADING, ACTIVE, LEAVING, FAILED }
 
@@ -24,6 +25,9 @@ var state: State = State.MAIN_MENU
 var is_host := false
 ## Provider lobby dictionary (code, name, capacity, public, late_join, host_id, ...).
 var lobby: Dictionary = {}
+## Streamer safety: lobby codes are masked on screen until the player reveals them (LobbyCodeField).
+## The choice lasts for the current lobby/session only; every new one starts hidden.
+var code_revealed := false
 ## user_id -> {user_id, peer_id, name, ready, host, loaded, order, spawn}
 var roster: Dictionary = {}
 ## user_id -> round-trip ms measured by the host (clients receive the host's table).
@@ -98,6 +102,12 @@ func local_peer_id() -> int:
 
 func lobby_code() -> String:
 	return str(lobby.get("code", ""))
+
+
+func set_code_revealed(revealed: bool) -> void:
+	if code_revealed != revealed:
+		code_revealed = revealed
+		code_visibility_changed.emit(revealed)
 
 
 func host_entry() -> Dictionary:
@@ -215,7 +225,8 @@ func host_lobby(options: Dictionary) -> void:
 	_next_order = 0
 	_add_roster_entry(local_user_id(), 1, Settings.get_player_name(), true)
 	_set_state(State.LOBBY)
-	_system_chat("Lobby created. Code: %s" % lobby_code(), false)
+	# Never put the code in chat or notices (streamer safety): it is shown only by LobbyCodeField.
+	_system_chat("%s lobby created." % ("Public" if lobby.get("public", true) else "Private"), false)
 	roster_changed.emit()
 
 
@@ -398,6 +409,7 @@ func _check_stuck_state() -> void:
 func _begin(new_state: State) -> int:
 	_generation += 1
 	last_error = ""
+	set_code_revealed(false)
 	_set_state(new_state)
 	return _generation
 
@@ -431,6 +443,7 @@ func _reset_session() -> void:
 	_chat_times.clear()
 	_join_op = null
 	_close_reason = ""
+	set_code_revealed(false)
 	roster_changed.emit()
 
 

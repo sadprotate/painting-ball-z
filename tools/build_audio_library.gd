@@ -1,0 +1,53 @@
+extends SceneTree
+## Registers the generated gameplay sounds in audio/audio_library.tres (AudioLibrary.extra) and
+## builds AudioStreamRandomizer resources for sounds with variations (audio/streams/<id>.tres).
+## Run after `python tools/generate_audio.py` and an import:
+##   godot --headless --path . --import
+##   godot --headless --path . -s res://tools/build_audio_library.gd -- --provider=none
+## To replace a sound, overwrite the WAV at the same path (or assign another stream to the id in
+## the library inspector); rerunning this script keeps ids and paths stable.
+
+const SINGLE := {
+	&"land_concrete": "player/land_concrete.wav",
+	&"land_metal": "player/land_metal.wav",
+	&"jump": "player/jump.wav",
+	&"ball_pickup": "interactions/ball_pickup.wav",
+	&"ball_throw": "interactions/ball_throw.wav",
+	&"ball_drop": "interactions/ball_drop.wav",
+	&"ball_impact_concrete": "interactions/ball_impact_concrete.wav",
+	&"ball_impact_metal": "interactions/ball_impact_metal.wav",
+	&"impact_concrete": "interactions/impact_concrete.wav",
+	&"impact_metal": "interactions/impact_metal.wav",
+	&"door_open": "interactions/door_open.wav",
+	&"door_close": "interactions/door_close.wav",
+	&"switch_click": "interactions/switch_click.wav",
+	&"flashlight_click": "interactions/flashlight_click.wav",
+	&"emitter_hum": "environment/emitter_hum_loop.wav",
+}
+const VARIED := {
+	&"step_concrete": ["player/step_concrete_1.wav", "player/step_concrete_2.wav", "player/step_concrete_3.wav", "player/step_concrete_4.wav"],
+	&"step_metal": ["player/step_metal_1.wav", "player/step_metal_2.wav", "player/step_metal_3.wav", "player/step_metal_4.wav"],
+}
+
+
+func _initialize() -> void:
+	var library := load("res://audio/audio_library.tres") as AudioLibrary
+	for id: StringName in SINGLE:
+		var stream := load("res://assets/audio/" + SINGLE[id]) as AudioStream
+		if stream == null:
+			push_error("Missing %s (run the generator and an import first)." % SINGLE[id])
+			continue
+		library.extra[id] = stream
+	for id: StringName in VARIED:
+		var randomizer := AudioStreamRandomizer.new()
+		randomizer.playback_mode = AudioStreamRandomizer.PLAYBACK_RANDOM_NO_REPEATS
+		randomizer.random_pitch = 1.08
+		randomizer.random_volume_offset_db = 1.5
+		for file: String in VARIED[id]:
+			randomizer.add_stream(-1, load("res://assets/audio/" + file) as AudioStream)
+		var path := "res://audio/streams/%s.tres" % id
+		ResourceSaver.save(randomizer, path)
+		library.extra[id] = load(path)
+	var err := ResourceSaver.save(library, "res://audio/audio_library.tres")
+	print("Audio library updated (%d extra sounds), error %d." % [library.extra.size(), err])
+	quit()

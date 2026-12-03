@@ -4,8 +4,9 @@
 
 ## Authority rules
 - Host = multiplayer peer 1. It owns the roster, ready flags, chat relay, match transitions and ping table.
-- Client→host requests are `any_peer` RPCs (`_rpc_set_ready`, `_rpc_chat_request`, `_rpc_loaded`, `_rpc_pong`, `_rpc_look_request`); the host maps the sender's peer ID to a roster entry and validates state and values.
-- Host→client RPCs are `authority` RPCs (only peer 1 is accepted): `_rpc_roster`, `_rpc_chat`, `_rpc_load_match`, `_rpc_match_active`, `_rpc_session_closed`, `_rpc_ping`, `_rpc_pings`, `_rpc_look`.
+- Client→host requests are `any_peer` RPCs (`_rpc_set_ready`, `_rpc_chat_request`, `_rpc_loaded`, `_rpc_pong`; gameplay requests live in `WorldSync`); the host maps the sender's peer ID to a roster entry and validates state and values.
+- Host→client RPCs are `authority` RPCs (only peer 1 is accepted): `_rpc_roster`, `_rpc_chat`, `_rpc_load_match`, `_rpc_match_active`, `_rpc_session_closed`, `_rpc_ping`, `_rpc_pings`.
+- Helpers for gameplay modules: `Session.user_for_peer(peer_id)`, `Session.peer_for_user(user_id)`, `Session.world_scene()` (project setting `game/match_scene`, default `res://world/test_map/test_map.tscn`).
 - `server_relay = false`: clients cannot message each other through the host.
 - Starting is host-only: `start_match()` returns an error on clients and no client start RPC exists.
 
@@ -14,11 +15,13 @@ The client sends `{game, app_version, protocol, user_id, name}` via `send_auth`.
 
 ## Roster
 `Session.roster`: user_id → `{user_id, peer_id, name, ready, host, loaded, order, spawn}`, broadcast whole (≤ 8 entries) on every change. Keyed by stable identity for future reconnect and migration (Batch 04).
+Wire format (Batch 02): `Session.encode_roster()` sends one array per player `[user_id, peer_id, name, flags(ready=1|host=2|loaded=4), order, spawn]`; `decode_roster_entry()` validates and re-sanitizes names. Reason: EOS packets are capped at 1170 bytes without fragmentation; eight dictionary entries measured 1928 bytes (would fail on EOS with about five or more players), the array format 840 bytes. Unit test `test_roster_fits_eos_packet`.
 
 ## States (`Session.State`)
 MAIN_MENU, DISCOVERY (browser), CREATING, JOINING, LOBBY, STARTING (host only, brief), LOADING, ACTIVE, LEAVING, FAILED (`last_error`; `retry()` when `has_retry()`, `acknowledge_failure()` → MAIN_MENU). Returning a running match to the lobby is a Batch 03 admin control and is not implemented.
 
 - Host: `host_lobby({name, public, capacity, late_join})` → CREATING → provider lobby → host peer → LOBBY.
+- Lobby creation posts a local system chat line "Public lobby created." / "Private lobby created." (never the code; settings_ui.md "Lobby code privacy").
 - Join: `join_lobby(info)` or `join_by_code(code)` (format errors returned immediately) → JOINING → resolve code → precheck (protocol, status, capacity from lobby metadata) → provider join → client peer → handshake → LOBBY.
 - Start: everyone ready (host included) → `start_match()` → STARTING → `_rpc_load_match` → LOADING everywhere → the world loader calls `report_loaded()` → host waits for all → `_rpc_match_active` → ACTIVE. Lobby status becomes `starting`, then `in_match`. The host disconnects players not loaded within `online/loading_timeout_sec`; clients give up 10 s later.
 - `leave(message = "")`: cancels pending provider operations, host notifies clients (`_rpc_session_closed`), closes the peer, leaves or destroys the lobby, resets; ends in MAIN_MENU, or FAILED(message). Used for cancel (creating/joining/loading), leave lobby, leave match and failures. A generation counter makes late coroutine results harmless.
@@ -28,11 +31,19 @@ MAIN_MENU, DISCOVERY (browser), CREATING, JOINING, LOBBY, STARTING (host only, b
 `send_chat(text)` → host `_host_chat`: `TextRules.sanitize_chat` (control characters removed, whitespace collapsed, `online/chat_max_length`), burst limit `online/chat_burst_count` per `online/chat_burst_window_sec` (excess gets a private notice), then broadcast `{kind: player|system|notice, user_id, name, text}`. Receivers sanitize again; the UI renders plain text only. Join/leave system messages; the last 20 messages are sent to new joiners. `Session.chat_history` keeps 100. Signal `chat_received(entry)`.
 
 ## Ping and unreliable messages
-The host pings each client every second (unreliable), stores RTT per user_id in `Session.pings` and broadcasts the table. Clients display the host-measured RTT. `send_look(yaw, pitch)` (unreliable, relayed by the host) drives the placeholder avatars' facing direction, a visible check of unreliable P2P traffic. Packet loss is not measured.
+The host pings each client every second (unreliable), stores RTT per user_id in `Session.pings` and broadcasts the table. Clients display the host-measured RTT. Packet loss is not measured. Batch 02 removed the placeholder `send_look` RPCs; player states (`WorldSync`, player.md) are the unreliable traffic now.
+
+## World snapshot (Task 29, Batch 04 entry points)
+`WorldSync` (net/world_sync.gd) "World snapshot" section; the restorable state of a running match keyed by stable ids only:
+- `capture_snapshot() -> {version (SNAPSHOT_VERSION 1), protocol, map, time_ms, players: {user_id: capture_player()}, entities: {net_id: get_state()}}`. Player state: `pos`, `yaw`, `pitch`, `crouched`, `flashlight`, `stamina`, `holding` (net_id); on the host, remote players use their last accepted state and the host's stamina model. Entity states: door `{open, swing}`, switch `{on}`, prop `{holder, tp, t, pos, rot, vel, ang}`.
+- `snapshot_to_bytes()` / `snapshot_from_bytes()` (Godot binary, objects never decoded; malformed → `{}`). Size: 1468 bytes for the test map with one player, so more than one EOS packet (1170): Batch 04 must chunk it on the reliable channel.
+- `restore_snapshot(snap) -> bool` (host or offline; same version and map, else rejected): entity states applied by net_id and broadcast; holders not in the match are cleared (object stays where it was); present players teleported with yaw and stamina (`restore_player`); pitch/crouch/flashlight are owner-controlled and restored only for the host's own character. Unknown ids are skipped and logged.
+- Not yet: late join, reconnect, slot reservation, migration (Batch 04) — these call the functions above; nothing in Batch 02 sends a snapshot over the network.
+- Test: unit `test_world_snapshot` (test map: encode/decode unchanged, keyed by net_id/user_id, malformed rejected, change door/switch/ball/player then restore → all back, other map rejected). PASS.
 
 ## Tests
 `tests/e2e/session_e2e.tscn`, driven by `tests/e2e/run_pair.sh <godot_console> <dir> <role> [args]` (host = profile dev1, client = dev2):
-- `client`: join by code, roster, chat both ways, client start refused, ready, start, loading, active, unreliable look, ping, client leave, host leave. Local ENet (`--provider=enet`): PASS (Batch 01 T10, T27). EOS: needs two identities (one Windows user = one EOS identity) → HUMAN TEST REQUIRED.
+- `client`: join by code, roster, chat both ways, client start refused, ready, start, loading, active, ping, client leave, host leave. Local ENet (`--provider=enet`): PASS (Batch 01 T10, T27). EOS: needs two identities (one Windows user = one EOS identity) → HUMAN TEST REQUIRED.
 - `client_badproto`: client protocol 999 → host rejects in the handshake, client FAILED "Incompatible version…": PASS (ENet).
 - `client_badcode` (single instance): "AB" → format error; unknown code → FAILED after a finite timeout: PASS (ENet; with EOS the message is "no longer exists or the code is wrong").
 - Recovery (Task 21, ENet): `client_cancel` (cancel while joining → MAIN_MENU, no late failure after the connect timeout), `host_leave:client_hostleft` (client FAILED "The host closed the session." → main menu, lobby left), `host_crash:client_hostleft` (host process killed → "Connection to the host was lost."), chat burst notice in `client`: all PASS.

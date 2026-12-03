@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="SurfaceDefinition" format=3]
+
+[ext_resource type="Script" path="res://game/surfaces/surface_definition.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"metal"
+display_name = "Metal"
+footstep_sound = &"step_metal"
+landing_sound = &"land_metal"
+impact_sound = &"impact_metal"
+footstep_volume_db = 1.0
+noise_multiplier = 1.25

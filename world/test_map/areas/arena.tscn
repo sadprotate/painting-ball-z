@@ -1,0 +1,171 @@
+[gd_scene format=3]
+
+[ext_resource type="Material" path="res://world/test_map/materials/metal.tres" id="1_p50ic"]
+[ext_resource type="Material" path="res://world/test_map/materials/wall.tres" id="2_xqkco"]
+[ext_resource type="Script" path="res://game/objects/readable_sign.gd" id="3_5aq6n"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_ar0cm"]
+size = Vector3(6, 0.04, 6)
+
+[sub_resource type="BoxMesh" id="BoxMesh_bgvts"]
+size = Vector3(6, 0.04, 6)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_7mkb8"]
+size = Vector3(12, 1.2, 0.4)
+
+[sub_resource type="BoxMesh" id="BoxMesh_nokue"]
+size = Vector3(12, 1.2, 0.4)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_8anum"]
+size = Vector3(12, 1.2, 0.4)
+
+[sub_resource type="BoxMesh" id="BoxMesh_j6qqh"]
+size = Vector3(12, 1.2, 0.4)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_3u7v5"]
+size = Vector3(0.39999947, 1.2, 12)
+
+[sub_resource type="BoxMesh" id="BoxMesh_fwd6w"]
+size = Vector3(0.39999947, 1.2, 12)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_62101"]
+size = Vector3(0.39999947, 1.2, 12)
+
+[sub_resource type="BoxMesh" id="BoxMesh_6ahnw"]
+size = Vector3(0.39999947, 1.2, 12)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_fitlf"]
+size = Vector3(12, 1.2, 0.39999896)
+
+[sub_resource type="BoxMesh" id="BoxMesh_kug3c"]
+size = Vector3(12, 1.2, 0.39999896)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_t7dvs"]
+size = Vector3(12, 1.2, 0.39999896)
+
+[sub_resource type="BoxMesh" id="BoxMesh_6pm4k"]
+size = Vector3(12, 1.2, 0.39999896)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_jgn84"]
+size = Vector3(0.39999986, 1.2, 12)
+
+[sub_resource type="BoxMesh" id="BoxMesh_8p1gs"]
+size = Vector3(0.39999986, 1.2, 12)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_puw13"]
+size = Vector3(0.39999986, 1.2, 12)
+
+[sub_resource type="BoxMesh" id="BoxMesh_s8s2c"]
+size = Vector3(0.39999986, 1.2, 12)
+
+[node name="Arena" type="Node3D" unique_id=1776182232]
+
+[node name="MetalPlate" type="StaticBody3D" parent="." unique_id=932694326]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8, 0.02, 8)
+metadata/surface = &"metal"
+
+[node name="Shape" type="CollisionShape3D" parent="MetalPlate" unique_id=292363345]
+shape = SubResource("BoxShape3D_ar0cm")
+
+[node name="Mesh" type="MeshInstance3D" parent="MetalPlate" unique_id=2115253142]
+material_override = ExtResource("1_p50ic")
+mesh = SubResource("BoxMesh_bgvts")
+
+[node name="Wall0L" type="StaticBody3D" parent="." unique_id=1372351812]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8, 0.6, -14)
+metadata/surface = &"concrete"
+
+[node name="Shape" type="CollisionShape3D" parent="Wall0L" unique_id=91970438]
+shape = SubResource("BoxShape3D_7mkb8")
+
+[node name="Mesh" type="MeshInstance3D" parent="Wall0L" unique_id=629996228]
+material_override = ExtResource("2_xqkco")
+mesh = SubResource("BoxMesh_nokue")
+
+[node name="Wall0R" type="StaticBody3D" parent="." unique_id=1534667796]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 8, 0.6, -14)
+metadata/surface = &"concrete"
+
+[node name="Shape" type="CollisionShape3D" parent="Wall0R" unique_id=488013463]
+shape = SubResource("BoxShape3D_8anum")
+
+[node name="Mesh" type="MeshInstance3D" parent="Wall0R" unique_id=1364319614]
+material_override = ExtResource("2_xqkco")
+mesh = SubResource("BoxMesh_j6qqh")
+
+[node name="Wall1L" type="StaticBody3D" parent="." unique_id=1325546587]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -14, 0.6, 8.000001)
+metadata/surface = &"concrete"
+
+[node name="Shape" type="CollisionShape3D" parent="Wall1L" unique_id=1798912133]
+shape = SubResource("BoxShape3D_3u7v5")
+
+[node name="Mesh" type="MeshInstance3D" parent="Wall1L" unique_id=757442834]
+material_override = ExtResource("2_xqkco")
+mesh = SubResource("BoxMesh_fwd6w")
+
+[node name="Wall1R" type="StaticBody3D" parent="." unique_id=845945089]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -14, 0.6, -7.9999995)
+metadata/surface = &"concrete"
+
+[node name="Shape" type="CollisionShape3D" parent="Wall1R" unique_id=302609778]
+shape = SubResource("BoxShape3D_62101")
+
+[node name="Mesh" type="MeshInstance3D" parent="Wall1R" unique_id=1700840956]
+material_override = ExtResource("2_xqkco")
+mesh = SubResource("BoxMesh_6ahnw")
+
+[node name="Wall2L" type="StaticBody3D" parent="." unique_id=1634294226]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 8.000001, 0.6, 13.999999)
+metadata/surface = &"concrete"
+
+[node name="Shape" type="CollisionShape3D" parent="Wall2L" unique_id=500208666]
+shape = SubResource("BoxShape3D_fitlf")
+
+[node name="Mesh" type="MeshInstance3D" parent="Wall2L" unique_id=963370666]
+material_override = ExtResource("2_xqkco")
+mesh = SubResource("BoxMesh_kug3c")
+
+[node name="Wall2R" type="StaticBody3D" parent="." unique_id=1133162364]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7.9999986, 0.6, 14.000001)
+metadata/surface = &"concrete"
+
+[node name="Shape" type="CollisionShape3D" parent="Wall2R" unique_id=242066839]
+shape = SubResource("BoxShape3D_t7dvs")
+
+[node name="Mesh" type="MeshInstance3D" parent="Wall2R" unique_id=1250387041]
+material_override = ExtResource("2_xqkco")
+mesh = SubResource("BoxMesh_6pm4k")
+
+[node name="Wall3L" type="StaticBody3D" parent="." unique_id=1512098185]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 14, 0.6, -8)
+metadata/surface = &"concrete"
+
+[node name="Shape" type="CollisionShape3D" parent="Wall3L" unique_id=666212367]
+shape = SubResource("BoxShape3D_jgn84")
+
+[node name="Mesh" type="MeshInstance3D" parent="Wall3L" unique_id=2060416854]
+material_override = ExtResource("2_xqkco")
+mesh = SubResource("BoxMesh_8p1gs")
+
+[node name="Wall3R" type="StaticBody3D" parent="." unique_id=1848263503]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 14, 0.6, 8)
+metadata/surface = &"concrete"
+
+[node name="Shape" type="CollisionShape3D" parent="Wall3R" unique_id=986795530]
+shape = SubResource("BoxShape3D_puw13")
+
+[node name="Mesh" type="MeshInstance3D" parent="Wall3R" unique_id=1285016092]
+material_override = ExtResource("2_xqkco")
+mesh = SubResource("BoxMesh_s8s2c")
+
+[node name="StartSign" type="Node3D" parent="." unique_id=1133527346]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 0, -10.5)
+script = ExtResource("3_5aq6n")
+title = "MFT test map"
+text = "Technical test map, no objectives.
+
+Move {move_forward} {move_left} {move_back} {move_right}, sprint {sprint}, jump {jump}, crouch {crouch} (hold).
+Use, pick up, read: {interact}. Throw {throw}, drop {drop}. Flashlight {flashlight}. First/third person {toggle_view}. Diagnostics {toggle_diagnostics}. Menu {pause_menu}.
+
+North: door, lamp switch. West: lighting building and dark room. East: movement course and the out-of-bounds pier. South: sound rooms and L-shaped corridor. The beach ball starts at the arena centre; the plate to the south-west is metal."

@@ -12,11 +12,10 @@ extends Node
 signal state_changed(new_state: State)
 signal roster_changed
 signal chat_received(entry: Dictionary)
-signal look_received(user_id: String, yaw: float, pitch: float)
+signal code_visibility_changed(revealed: bool)
 
 enum State { MAIN_MENU, DISCOVERY, CREATING, JOINING, LOBBY, STARTING, LOADING, ACTIVE, LEAVING, FAILED }
 
-const WORLD_SCENE := "res://world/placeholder_room.tscn"
 const CHAT_HISTORY_LIMIT := 100
 const MEMBERSHIP_GRACE_SEC := 5.0
 const REJECT_DELIVERY_SEC := 0.5
@@ -26,6 +25,9 @@ var state: State = State.MAIN_MENU
 var is_host := false
 ## Provider lobby dictionary (code, name, capacity, public, late_join, host_id, ...).
 var lobby: Dictionary = {}
+## Streamer safety: lobby codes are masked on screen until the player reveals them (LobbyCodeField).
+## The choice lasts for the current lobby/session only; every new one starts hidden.
+var code_revealed := false
 ## user_id -> {user_id, peer_id, name, ready, host, loaded, order, spawn}
 var roster: Dictionary = {}
 ## user_id -> round-trip ms measured by the host (clients receive the host's table).
@@ -79,12 +81,33 @@ func is_in_session() -> bool:
 	return state in [State.LOBBY, State.STARTING, State.LOADING, State.ACTIVE]
 
 
+## Match scene from project setting game/match_scene (any map whose root extends MatchWorld).
+static func world_scene() -> String:
+	return str(ProjectSettings.get_setting("game/match_scene", "res://world/test_map/test_map.tscn"))
+
+
+## Stable identity behind a transport peer ID ("" if unknown). Gameplay RPCs use this to decide
+## who sent a request, so a client can never act as another player.
+func user_for_peer(peer_id: int) -> String:
+	return str(_entry_by_peer(peer_id).get("user_id", ""))
+
+
+func peer_for_user(user_id: String) -> int:
+	return int(roster.get(user_id, {}).get("peer_id", 0))
+
+
 func local_peer_id() -> int:
 	return multiplayer.get_unique_id() if _has_peer() else 0
 
 
 func lobby_code() -> String:
 	return str(lobby.get("code", ""))
+
+
+func set_code_revealed(revealed: bool) -> void:
+	if code_revealed != revealed:
+		code_revealed = revealed
+		code_visibility_changed.emit(revealed)
 
 
 func host_entry() -> Dictionary:
@@ -202,7 +225,8 @@ func host_lobby(options: Dictionary) -> void:
 	_next_order = 0
 	_add_roster_entry(local_user_id(), 1, Settings.get_player_name(), true)
 	_set_state(State.LOBBY)
-	_system_chat("Lobby created. Code: %s" % lobby_code(), false)
+	# Never put the code in chat or notices (streamer safety): it is shown only by LobbyCodeField.
+	_system_chat("%s lobby created." % ("Public" if lobby.get("public", true) else "Private"), false)
 	roster_changed.emit()
 
 
@@ -273,7 +297,9 @@ func _join(info: Dictionary, code: String) -> void:
 	if not connected.ok:
 		var reason: String = _join_reject_reason if _join_reject_reason != "" else str(connected.error)
 		if connected.get("timed_out", false) and _join_reject_reason == "":
-			reason = "Could not establish a peer-to-peer connection to the host (timed out). The host may have left, or the network blocks the connection."
+			reason = "Could not establish a peer-to-peer connection to the host (timed out). The host may have left, " \
+					+ "or a firewall blocks the connection. If Windows asked whether MFT may use the network, allow it " \
+					+ "on both computers (it can be hidden behind the game window), then try again."
 		await leave(reason)
 		return
 	_last_host_contact_msec = Time.get_ticks_msec()
@@ -383,6 +409,7 @@ func _check_stuck_state() -> void:
 func _begin(new_state: State) -> int:
 	_generation += 1
 	last_error = ""
+	set_code_revealed(false)
 	_set_state(new_state)
 	return _generation
 
@@ -416,6 +443,7 @@ func _reset_session() -> void:
 	_chat_times.clear()
 	_join_op = null
 	_close_reason = ""
+	set_code_revealed(false)
 	roster_changed.emit()
 
 
@@ -585,16 +613,39 @@ func _sender_entry() -> Dictionary:
 
 
 func _broadcast_roster() -> void:
-	_rpc_roster.rpc(roster_list())
+	_rpc_roster.rpc(encode_roster(roster_list()))
 	roster_changed.emit()
+
+
+## Compact wire format: one array per player [user_id, peer_id, name, flags, order, spawn].
+## EOS P2P packets are limited to 1170 bytes and EOSG does not fragment; an eight-player roster
+## as dictionaries is about 1.9 KB, this format about 0.85 KB (docs/features/sessions.md).
+static func encode_roster(entries: Array[Dictionary]) -> Array:
+	var out := []
+	for e in entries:
+		var flags := (1 if e.ready else 0) | (2 if e.host else 0) | (4 if e.loaded else 0)
+		out.append([e.user_id, e.peer_id, e.name, flags, e.order, e.spawn])
+	return out
+
+
+static func decode_roster_entry(item: Variant) -> Dictionary:
+	if typeof(item) != TYPE_ARRAY or item.size() < 6 or str(item[0]) == "":
+		return {}
+	var flags := int(item[3])
+	return {
+		user_id = str(item[0]), peer_id = int(item[1]), name = TextRules.sanitize_player_name(str(item[2])),
+		ready = flags & 1 != 0, host = flags & 2 != 0, loaded = flags & 4 != 0,
+		order = int(item[4]), spawn = int(item[5]),
+	}
 
 
 @rpc("authority", "call_remote", "reliable")
 func _rpc_roster(entries: Array) -> void:
 	roster.clear()
-	for entry: Variant in entries:
-		if typeof(entry) == TYPE_DICTIONARY and entry.has("user_id"):
-			roster[str(entry.user_id)] = entry
+	for item: Variant in entries:
+		var entry := decode_roster_entry(item)
+		if not entry.is_empty():
+			roster[entry.user_id] = entry
 	roster_changed.emit()
 
 
@@ -814,7 +865,7 @@ func _receive_chat(entry: Dictionary) -> void:
 	chat_received.emit(clean)
 
 
-# --- Heartbeat, ping and look direction (unreliable messages) ------------------------------
+# --- Heartbeat and ping (unreliable messages) ------------------------------
 
 func _on_heartbeat() -> void:
 	_check_stuck_state()
@@ -849,29 +900,3 @@ func _rpc_pong(sent_msec: Variant) -> void:
 @rpc("authority", "call_remote", "unreliable")
 func _rpc_pings(table: Dictionary) -> void:
 	pings = table
-
-
-## Sends the local camera direction (unreliable, ~10 Hz) so other players see where we look.
-func send_look(yaw: float, pitch: float) -> void:
-	if state != State.ACTIVE:
-		return
-	if is_host:
-		_rpc_look.rpc(local_user_id(), yaw, pitch)
-	else:
-		_rpc_look_request.rpc_id(1, yaw, pitch)
-
-
-@rpc("any_peer", "call_remote", "unreliable")
-func _rpc_look_request(yaw: Variant, pitch: Variant) -> void:
-	if is_host and state == State.ACTIVE:
-		var entry := _sender_entry()
-		if not entry.is_empty():
-			var y := float(yaw)
-			var p := clampf(float(pitch), -PI / 2.0, PI / 2.0)
-			_rpc_look.rpc(entry.user_id, y, p)
-			look_received.emit(entry.user_id, y, p)
-
-
-@rpc("authority", "call_remote", "unreliable")
-func _rpc_look(user_id: String, yaw: float, pitch: float) -> void:
-	look_received.emit(user_id, yaw, pitch)

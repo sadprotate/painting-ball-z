@@ -1,13 +1,30 @@
 [gd_resource type="Resource" script_class="AudioLibrary" format=3]
 
 [ext_resource type="Script" path="res://audio/audio_library.gd" id="1"]
+[ext_resource type="AudioStream" path="res://assets/audio/player/land_concrete.wav" id="1_fmk5k"]
 [ext_resource type="AudioStream" path="res://assets/audio/ui/click.wav" id="2"]
+[ext_resource type="AudioStream" path="res://assets/audio/player/land_metal.wav" id="2_jyhnp"]
 [ext_resource type="AudioStream" path="res://assets/audio/ui/select.wav" id="3"]
+[ext_resource type="AudioStream" path="res://assets/audio/player/jump.wav" id="3_7s8xb"]
 [ext_resource type="AudioStream" path="res://assets/audio/ui/confirm.wav" id="4"]
+[ext_resource type="AudioStream" path="res://assets/audio/interactions/ball_pickup.wav" id="4_ssafa"]
 [ext_resource type="AudioStream" path="res://assets/audio/ui/back.wav" id="5"]
+[ext_resource type="AudioStream" path="res://assets/audio/interactions/ball_throw.wav" id="5_oqhk4"]
 [ext_resource type="AudioStream" path="res://assets/audio/ui/notify.wav" id="6"]
+[ext_resource type="AudioStream" path="res://assets/audio/interactions/ball_drop.wav" id="6_0qo07"]
 [ext_resource type="AudioStream" path="res://assets/audio/ui/error.wav" id="7"]
+[ext_resource type="AudioStream" path="res://assets/audio/interactions/ball_impact_concrete.wav" id="7_ni27t"]
 [ext_resource type="AudioStream" path="res://assets/audio/music/menu_loop.wav" id="8"]
+[ext_resource type="AudioStream" path="res://assets/audio/interactions/ball_impact_metal.wav" id="8_86pxo"]
+[ext_resource type="AudioStream" path="res://assets/audio/interactions/impact_concrete.wav" id="9_jiekr"]
+[ext_resource type="AudioStream" path="res://assets/audio/interactions/impact_metal.wav" id="10_px7uv"]
+[ext_resource type="AudioStream" path="res://assets/audio/interactions/door_open.wav" id="11_eg01u"]
+[ext_resource type="AudioStream" path="res://assets/audio/interactions/door_close.wav" id="12_m1mco"]
+[ext_resource type="AudioStream" path="res://assets/audio/interactions/switch_click.wav" id="13_f0ujs"]
+[ext_resource type="AudioStream" path="res://assets/audio/interactions/flashlight_click.wav" id="14_5xlbu"]
+[ext_resource type="AudioStream" path="res://assets/audio/environment/emitter_hum_loop.wav" id="15_7cl0v"]
+[ext_resource type="AudioStream" path="res://audio/streams/step_concrete.tres" id="16_ihyf1"]
+[ext_resource type="AudioStream" path="res://audio/streams/step_metal.tres" id="17_innq0"]
 
 [resource]
 script = ExtResource("1")
@@ -18,3 +35,22 @@ ui_back = ExtResource("5")
 ui_notify = ExtResource("6")
 ui_error = ExtResource("7")
 menu_music = ExtResource("8")
+extra = Dictionary[StringName, AudioStream]({
+&"ball_drop": ExtResource("6_0qo07"),
+&"ball_impact_concrete": ExtResource("7_ni27t"),
+&"ball_impact_metal": ExtResource("8_86pxo"),
+&"ball_pickup": ExtResource("4_ssafa"),
+&"ball_throw": ExtResource("5_oqhk4"),
+&"door_close": ExtResource("12_m1mco"),
+&"door_open": ExtResource("11_eg01u"),
+&"emitter_hum": ExtResource("15_7cl0v"),
+&"flashlight_click": ExtResource("14_5xlbu"),
+&"impact_concrete": ExtResource("9_jiekr"),
+&"impact_metal": ExtResource("10_px7uv"),
+&"jump": ExtResource("3_7s8xb"),
+&"land_concrete": ExtResource("1_fmk5k"),
+&"land_metal": ExtResource("2_jyhnp"),
+&"step_concrete": ExtResource("16_ihyf1"),
+&"step_metal": ExtResource("17_innq0"),
+&"switch_click": ExtResource("13_f0ujs")
+})

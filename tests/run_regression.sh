@@ -2,7 +2,8 @@
 # Batch regression pass (Git Bash). Runs every automated check headlessly and prints a summary.
 # Usage: bash tests/run_regression.sh <godot_console_exe> <work_dir> [provider]
 #   provider: enet (default; development-only local transport) or eos (needs real credentials)
-# Session tests over enet do NOT prove EOS connectivity.
+# Session tests over enet do NOT prove EOS connectivity. Not included (windowed, needs focus):
+# tests/probes/input_gate_probe.tscn and the screenshot probe.
 G="$1"; W="$2"; P="${3:-enet}"
 cd "$(dirname "$0")/.." || exit 2
 mkdir -p "$W"
@@ -25,17 +26,23 @@ pair() { # name, roles
 run eosg_smoke 0 timeout 60 "$G" --headless --path . -s res://tests/eosg_smoke_test.gd
 run core_config 0 timeout 60 "$G" --headless --path . -s res://tests/core_config_test.gd
 run compile_all 0 timeout 90 "$G" --headless --path . res://tests/probes/compile_probe.tscn -- $PA
+run unit 0 timeout 300 "$G" --headless --path . res://tests/unit/unit_tests.tscn -- --profile=dev7 --provider=none
+run player_course 0 timeout 200 "$G" --headless --fixed-fps 60 --path . res://tests/probes/player_probe.tscn -- --profile=dev7 --provider=none
+run test_map 0 timeout 200 "$G" --headless --fixed-fps 60 --path . res://tests/probes/map_probe.tscn -- --profile=dev7 --provider=none
 run settings_set 0 timeout 60 "$G" --headless --path . res://tests/probes/settings_probe.tscn -- --profile=dev6 $PA --set
 run settings_check 0 timeout 60 "$G" --headless --path . res://tests/probes/settings_probe.tscn -- --profile=dev6 $PA --check
 if [ "$P" = "eos" ]; then
 	run online_ready 0 timeout 90 "$G" --headless --path . res://tests/probes/online_probe.tscn -- --profile=dev1
 	run eos_lobbies 0 timeout 200 "$G" --headless --path . res://tests/probes/eos_lobby_probe.tscn -- --profile=dev1
+	run eos_p2p 0 timeout 200 "$G" --headless --path . res://tests/probes/eos_p2p_probe.tscn -- --profile=dev1
 	run lobby_browser 0 timeout 200 "$G" --headless --path . res://tests/probes/browser_probe.tscn -- --profile=dev1
 	echo "Note: two-identity session pairs below fail on one Windows user with EOS (shared PUID)."
 fi
 pair session_ui client --e2e-with-app
 pair session_private client --e2e-private
 pair badproto client_badproto
+pair gameplay_ui host_play:client_play --e2e-with-app
+pair objects host_objects:client_objects
 pair host_leave host_leave:client_hostleft
 pair host_crash host_crash:client_hostleft
 run cancel_join 0 timeout 120 "$G" --headless --path . res://tests/e2e/session_e2e.tscn -- --profile=dev3 --e2e-role=client_cancel $PA

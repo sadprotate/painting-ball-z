@@ -1,0 +1,568 @@
+class_name PlayerCharacter
+extends CharacterBody3D
+## Reusable networked first-person character (game/player/player.tscn).
+##
+## Local mode (is_local): reads PlayerInput, simulates movement with CharacterBody3D (walk,
+## sprint with stamina, jump with coyote time and buffering, crouch with a standing-clearance
+## check, slopes, step-up for stairs), owns the camera rig and sends its state through WorldSync.
+## Remote mode: a proxy positioned from interpolated network states (WorldSync); it keeps its
+## collision so players bump into each other, and animates/plays footsteps from that state.
+##
+## Visuals come from a replaceable CharacterRig (PlayerConfig.rig_scene). Gameplay parameters:
+## PlayerConfig (game/player/default_player_config.tres). Camera preferences: CameraConfig and
+## Settings. No nameplates are ever shown. See docs/features/player.md.
+
+signal footstep(foot: int, gait: int)
+signal jumped
+signal landed(strength: float)
+signal view_changed(first_person: bool)
+
+enum Gait { IDLE, WALK, SPRINT, CROUCH }
+
+const WORLD_LAYER := 1
+const PLAYER_LAYER := 2
+
+var config: PlayerConfig
+var user_id := ""
+var display_order := 0
+var is_local := false
+var input := PlayerInput.new()
+var stamina: Stamina
+## Local player only: crosshair interaction (game/interaction/player_interactor.gd).
+var interactor: PlayerInteractor
+var rig: CharacterRig
+var camera_rig: PlayerCamera
+
+# Replicated movement state (owner-simulated, host-validated).
+var pitch := 0.0
+var crouched := false
+var sprinting := false
+var grounded := true
+var flashlight_on := false
+## Event counters: a change tells remote peers that a jump/landing/action happened.
+var jump_count := 0
+var land_count := 0
+var land_strength := 0.0
+var action_seq := 0
+var action_name := &""
+## Global position the last reach action aimed at (local only).
+var action_point := Vector3.ZERO
+
+# Presentation (derived locally on every peer).
+var crouch_amount := 0.0
+var gait := Gait.IDLE
+var gait_phase := 0.0
+var yaw_rate := 0.0
+## Global centre of the held object, or null.
+var hold_point: Variant = null
+## Local player only: prompt of the interactable under the crosshair ("" = none), for the HUD.
+var interaction_prompt := ""
+
+var _coyote := 0.0
+var _jump_buffer := 0.0
+var _prev_yaw := 0.0
+var _look_sensitivity := Vector2.ONE
+var _shape: CapsuleShape3D
+var _stand_query: PhysicsShapeQueryParameters3D
+var _flashlight: SpotLight3D
+## Remote proxies only: interpolation of received states.
+var net_buffer: SnapshotBuffer
+var _net_tp := -1
+var _net_jump := -1
+var _net_land := -1
+var _net_action := -1
+
+@onready var head: Node3D = $Head
+@onready var _collision: CollisionShape3D = $Collision
+
+
+## Call before adding to the tree.
+func setup(p_user_id: String, p_is_local: bool, p_config: PlayerConfig = null) -> void:
+	user_id = p_user_id
+	is_local = p_is_local
+	config = p_config
+
+
+func _ready() -> void:
+	if config == null:
+		config = PlayerConfig.load_default()
+	stamina = Stamina.new(config)
+	_shape = (_collision.shape as CapsuleShape3D).duplicate() as CapsuleShape3D
+	_collision.shape = _shape
+	_shape.radius = config.radius
+	_set_crouched(false)
+	collision_layer = PLAYER_LAYER
+	collision_mask = WORLD_LAYER | PLAYER_LAYER
+	floor_max_angle = deg_to_rad(config.max_floor_angle)
+	floor_snap_length = config.floor_snap
+	floor_stop_on_slope = true
+	floor_constant_speed = true
+	floor_block_on_wall = true
+	head.position.y = config.eye_height
+	var scene := config.rig_scene if config.rig_scene else load("res://game/player/rig/procedural_humanoid_rig.tscn") as PackedScene
+	rig = scene.instantiate() as CharacterRig
+	rig.name = "Rig"
+	add_child(rig)
+	rig.set_tint(display_order)
+	var sounds := PlayerSounds.new()
+	sounds.name = "Sounds"
+	sounds.player = self
+	add_child(sounds)
+	_prev_yaw = rotation.y
+	if is_local:
+		refresh_look_settings()
+		camera_rig = PlayerCamera.new()
+		camera_rig.name = "CameraRig"
+		camera_rig.player = self
+		add_child(camera_rig)
+		rig.set_view_mode(not camera_rig.third_person)
+		interactor = PlayerInteractor.new(self)
+		var listener := AudioListener3D.new()  # hear from the head in first and third person
+		listener.name = "Listener"
+		head.add_child(listener)
+		listener.make_current()
+		if config.flashlight_glare_enabled:
+			var glare := FlashlightGlare.from_config(config)
+			glare.exclude = [get_rid()]
+			add_child(glare)
+	else:
+		rig.set_view_mode(false)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if is_local:
+		input.handle_event(event)
+
+
+func _process(delta: float) -> void:
+	if is_local:
+		_apply_look()
+		if input.consume("toggle_view"):
+			set_third_person(not camera_rig.third_person)
+		camera_rig.update_camera(delta)
+	else:
+		_remote_update(delta)
+	yaw_rate = lerpf(yaw_rate, wrapf(rotation.y - _prev_yaw, -PI, PI) / maxf(delta, 0.0001), 1.0 - exp(-10.0 * delta))
+	_prev_yaw = rotation.y
+	head.position.y = lerpf(config.eye_height, config.crouch_eye_height, crouch_amount)
+	head.rotation.x = pitch
+	_update_rig(delta)
+
+
+func _physics_process(delta: float) -> void:
+	if not is_local:
+		return
+	input.poll()
+	_update_crouch(delta, input.crouch)
+	_move(delta)
+	if input.consume("flashlight"):
+		set_flashlight(not flashlight_on)
+	interactor.update()
+
+
+# --- Queries --------------------------------------------------------------------------------
+
+## Eye position and aim (global), identical on every peer for the same state.
+func aim_transform() -> Transform3D:
+	return head.global_transform
+
+
+func aim_forward() -> Vector3:
+	return -head.global_basis.z
+
+
+## The crosshair's ray (global): the camera's view axis through the screen centre when this player
+## has a camera (first or third person, including head bob), otherwise the eye's aim. Local
+## targeting uses it so the target is what the crosshair covers (playtest R01); reach and line of
+## sight are still measured from the eye (aim_transform), as the host validates them.
+func crosshair_transform() -> Transform3D:
+	return camera_rig.view_transform() if camera_rig != null else head.global_transform
+
+
+## Where a held object floats (global). With object_radius > 0 the point is pulled back toward
+## the eye when a wall is closer, so carried objects do not sink into geometry.
+func get_hold_point(object_radius: float = 0.0) -> Vector3:
+	var eye := head.global_position
+	var target := eye + aim_forward() * config.hold_distance + Vector3.DOWN * config.hold_drop
+	if object_radius <= 0.0 or not is_inside_tree():
+		return target
+	var query := PhysicsRayQueryParameters3D.create(eye, target, WORLD_LAYER, [get_rid()])
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		return target
+	var allowed := maxf(0.05, eye.distance_to(hit.position) - object_radius)
+	return eye + (target - eye).normalized() * minf(allowed, eye.distance_to(target))
+
+
+func horizontal_speed() -> float:
+	return Vector2(velocity.x, velocity.z).length()
+
+
+func is_first_person() -> bool:
+	return is_local and camera_rig != null and not camera_rig.third_person
+
+
+func set_third_person(enabled: bool) -> void:
+	if camera_rig == null or camera_rig.third_person == enabled:
+		return
+	camera_rig.third_person = enabled
+	view_changed.emit(not enabled)
+
+
+## Starts a one-shot body animation that other players see (reach, throw, drop).
+func start_action(action: StringName, point: Vector3 = Vector3.ZERO) -> void:
+	action_seq = (action_seq + 1) % 256
+	action_name = action
+	action_point = point
+	rig.play_action(action, point)
+
+
+func refresh_look_settings() -> void:
+	var base := config.mouse_sensitivity
+	_look_sensitivity = Vector2(
+		float(Settings.get_value("controls", "look_sensitivity_x", base)) * (-1.0 if Settings.get_value("controls", "invert_x", false) else 1.0),
+		float(Settings.get_value("controls", "look_sensitivity_y", base)) * (-1.0 if Settings.get_value("controls", "invert_y", false) else 1.0))
+
+
+# --- Local simulation ------------------------------------------------------------------------
+
+func _apply_look() -> void:
+	var delta_px := input.consume_look()
+	if camera_rig:
+		camera_rig.add_look_motion(delta_px)
+	if delta_px == Vector2.ZERO:
+		return
+	rotation.y = wrapf(rotation.y - delta_px.x * _look_sensitivity.x, -PI, PI)
+	var limits := config.pitch_limits()
+	pitch = clampf(pitch - delta_px.y * _look_sensitivity.y, limits.x, limits.y)
+
+
+func _update_crouch(delta: float, want_crouch: bool) -> void:
+	if want_crouch and not crouched:
+		_set_crouched(true)
+	elif not want_crouch and crouched and can_stand():
+		_set_crouched(false)
+	crouch_amount = move_toward(crouch_amount, 1.0 if crouched else 0.0, delta * config.crouch_transition_speed)
+
+
+func _set_crouched(value: bool) -> void:
+	crouched = value
+	var height := config.crouch_height if value else config.standing_height
+	_shape.height = height
+	_collision.position.y = height * 0.5
+
+
+## True when nothing blocks the standing capsule above a crouched character.
+func can_stand() -> bool:
+	if not crouched or not is_inside_tree():
+		return true
+	if _stand_query == null:
+		var probe := CapsuleShape3D.new()
+		probe.radius = config.radius * 0.9
+		probe.height = config.standing_height - 0.08
+		_stand_query = PhysicsShapeQueryParameters3D.new()
+		_stand_query.shape = probe
+		_stand_query.collision_mask = collision_mask
+		_stand_query.exclude = [get_rid()]
+	var height := (_stand_query.shape as CapsuleShape3D).height
+	_stand_query.transform = Transform3D(Basis(), global_position + Vector3.UP * (0.1 + height * 0.5))
+	return get_world_3d().direct_space_state.intersect_shape(_stand_query, 1).is_empty()
+
+
+func _move(delta: float) -> void:
+	var wish := Vector3(input.move.x, 0.0, -input.move.y)
+	if wish.length() > 1.0:
+		wish = wish.normalized()  # diagonal movement is never faster
+	wish = global_basis * wish
+	wish.y = 0.0
+	var moving_input := wish.length() > 0.1
+	var horizontal := Vector3(velocity.x, 0.0, velocity.z)
+	var wants_sprint := input.sprint and moving_input and not crouched and input.move.y > -0.1
+	sprinting = wants_sprint and stamina.can_sprint()
+	stamina.tick(delta, sprinting and horizontal.length() > config.min_step_speed)
+	if not stamina.can_sprint():
+		sprinting = false  # exhausted: back to walking, movement continues
+	var speed := config.crouch_speed if crouched else (config.sprint_speed if sprinting else config.walk_speed)
+	var accel := config.air_acceleration
+	if is_on_floor():
+		accel = config.ground_acceleration if moving_input else config.ground_deceleration
+	horizontal = horizontal.move_toward(wish * speed, accel * delta)
+	velocity.x = horizontal.x
+	velocity.z = horizontal.z
+
+	if is_on_floor():
+		_coyote = config.coyote_time
+	else:
+		_coyote -= delta
+	if input.consume("jump"):
+		_jump_buffer = config.jump_buffer_time
+	else:
+		_jump_buffer -= delta
+	var jumped_now := false
+	if _jump_buffer > 0.0 and _coyote > 0.0 and can_stand():
+		if crouched:
+			_set_crouched(false)
+		velocity.y = config.jump_velocity
+		_jump_buffer = 0.0
+		_coyote = 0.0
+		jumped_now = true
+		stamina.on_jump()
+		jump_count = (jump_count + 1) % 256
+		rig.play_action(&"jump")
+		jumped.emit()
+	if not is_on_floor() and not jumped_now:
+		velocity.y -= config.gravity * delta
+
+	var fall_speed := -velocity.y
+	var was_on_floor := is_on_floor()
+	var stepped_up := false
+	if was_on_floor and not jumped_now:
+		stepped_up = _try_step_up(delta)
+	move_and_slide()
+	if was_on_floor and not jumped_now and not stepped_up and not is_on_floor() and velocity.y <= 0.0:
+		_try_step_down()
+	grounded = is_on_floor()
+	if grounded and not was_on_floor and fall_speed > 1.5:
+		var strength := clampf((fall_speed - 1.5) / 10.0, 0.05, 1.0)
+		register_landing(strength)
+	update_gait(delta, horizontal_speed())
+
+
+## Climbs a step (stairs, kerbs) up to step_height: when a wall-like obstacle blocks the motion
+## and walkable ground exists just beyond it, lift the body onto it before sliding. Returns true
+## when it lifted the body.
+func _try_step_up(delta: float) -> bool:
+	var motion := Vector3(velocity.x, 0.0, velocity.z) * delta
+	if motion.length() < 0.0005:
+		return false
+	var collision := KinematicCollision3D.new()
+	var from := global_transform
+	if not test_move(from, motion, collision):
+		return false
+	if collision.get_normal().angle_to(Vector3.UP) <= floor_max_angle:
+		return false  # a walkable slope, not a step
+	var up := Vector3.UP * config.step_height
+	if test_move(from, up):
+		return false  # no headroom
+	var raised := from.translated(up)
+	# Move ahead at the raised height, up to radius + 0.12 m or the next riser of a staircase.
+	var forward := motion.normalized() * (config.radius + 0.12)
+	if test_move(raised, forward, collision):
+		forward = collision.get_travel()
+		if forward.length() < config.radius * 0.5:
+			return false  # still blocked: a wall, not a step
+	# Look for walkable ground below, at the full distance and then half of it (on short treads
+	# the full distance lands on the next riser's edge, which reports a steep normal).
+	for fraction: float in [1.0, 0.5]:
+		var ahead := raised.translated(forward * fraction)
+		if not test_move(ahead, Vector3.DOWN * (config.step_height + 0.05), collision):
+			return false  # nothing to stand on
+		if collision.get_normal().angle_to(Vector3.UP) > floor_max_angle:
+			continue
+		var rise := config.step_height - collision.get_travel().length()
+		if rise <= 0.01:
+			return false
+		global_position.y += rise + 0.005
+		if camera_rig:
+			camera_rig.absorb_vertical_jump(rise)
+		return true
+	return false
+
+
+## Walking down stairs or off a kerb: the capsule's round bottom rolls over the step edge, the
+## contact turns steep and the built-in floor snap gives up, so the body would fall (and land)
+## on every step. When walkable ground lies within step_height below, slide the body down onto
+## it in the same frame (around the edge if needed). Larger drops fall normally.
+func _try_step_down() -> void:
+	var start := global_transform
+	var xform := start
+	var remaining := Vector3.DOWN * (config.step_height + 0.05)
+	var collision := KinematicCollision3D.new()
+	for i in 4:
+		if not test_move(xform, remaining, collision):
+			return  # no ground within reach: a real drop
+		xform.origin += collision.get_travel()
+		var normal := collision.get_normal()
+		if normal.angle_to(Vector3.UP) <= floor_max_angle:
+			if start.origin.y - xform.origin.y > config.step_height + 0.05:
+				return
+			global_position = xform.origin
+			velocity.y = 0.0
+			apply_floor_snap()
+			return
+		remaining = collision.get_remainder().slide(normal)  # around the edge
+		var horizontal := Vector2(velocity.x, velocity.z)
+		if remaining.y > -0.001 or Vector2(remaining.x, remaining.z).dot(horizontal) < 0.0:
+			return  # would move against the direction of travel: not a step down
+
+
+## Shared by local landings and remote state changes.
+func register_landing(strength: float) -> void:
+	land_count = (land_count + 1) % 256
+	land_strength = strength
+	rig.play_action(&"land", Vector3.ZERO, strength)
+	landed.emit(strength)
+
+
+## Advances the locomotion cycle and emits footstep(foot, gait) at each foot plant. Runs for
+## local and remote characters alike, so footsteps follow the visible movement on every peer
+## and a character standing still never produces footsteps.
+func update_gait(delta: float, speed: float) -> void:
+	if grounded and speed > config.min_step_speed:
+		gait = Gait.CROUCH if crouched else (Gait.SPRINT if sprinting else Gait.WALK)
+	else:
+		gait = Gait.IDLE
+		return
+	var before := floori(gait_phase / PI)
+	gait_phase += speed / config.step_length(gait) * PI * delta
+	var after := floori(gait_phase / PI)
+	if after != before:
+		footstep.emit(posmod(after, 2), gait)
+	if gait_phase > TAU * 1000.0:
+		gait_phase -= TAU * 1000.0
+
+
+# --- Network (WorldSync) ----------------------------------------------------------------------
+
+## Remote proxies: queue a received state (PlayerStateCodec dictionary) for interpolation.
+func push_net_state(s: Dictionary) -> void:
+	if is_local:
+		return
+	if net_buffer == null:
+		net_buffer = SnapshotBuffer.new()
+		net_buffer.delay_ms = float(ProjectSettings.get_setting("game/interpolation_delay_ms", 100))
+	if int(s.tp) != _net_tp:
+		if _net_tp != -1:
+			net_buffer.clear()  # teleported: snap instead of sliding across the map
+		_net_tp = int(s.tp)
+	net_buffer.push(int(s.t), s, Time.get_ticks_msec())
+
+
+## Host view of a remote player after a correction: snap and wait for fresh states.
+func reset_net_state(pos: Vector3, yaw: float) -> void:
+	if net_buffer:
+		net_buffer.clear()
+	_net_tp = -2
+	global_position = pos
+	rotation.y = yaw
+	velocity = Vector3.ZERO
+
+
+## Local player: applies a host correction or recovery (position, facing, zero velocity).
+func teleport(pos: Vector3, yaw: float) -> void:
+	global_position = pos
+	rotation.y = yaw
+	_prev_yaw = yaw
+	velocity = Vector3.ZERO
+	_coyote = 0.0
+	_jump_buffer = 0.0
+	sprinting = false
+	if crouched and can_stand():
+		_set_crouched(false)
+	input.clear()
+
+
+func _remote_update(delta: float) -> void:
+	if net_buffer == null or net_buffer.is_empty():
+		return
+	var s := net_buffer.sample(Time.get_ticks_msec())
+	global_position = s.pos
+	rotation.y = float(s.yaw)
+	pitch = float(s.pitch)
+	velocity = s.vel
+	var flags := int(s.flags)
+	var crouch_flag := flags & PlayerStateCodec.FLAG_CROUCH != 0
+	if crouch_flag != crouched:
+		_set_crouched(crouch_flag)
+	sprinting = flags & PlayerStateCodec.FLAG_SPRINT != 0
+	grounded = flags & PlayerStateCodec.FLAG_GROUNDED != 0
+	set_flashlight(flags & PlayerStateCodec.FLAG_FLASHLIGHT != 0)
+	stamina.value = float(s.stamina) * stamina.max_value
+	if _net_jump == -1:
+		_net_jump = int(s.jump)
+		_net_land = int(s.land)
+		_net_action = int(s.action_seq)
+	if int(s.jump) != _net_jump:
+		_net_jump = int(s.jump)
+		jump_count = _net_jump
+		rig.play_action(&"jump")
+		jumped.emit()
+	if int(s.land) != _net_land:
+		_net_land = int(s.land)
+		register_landing(float(s.land_strength))
+		land_count = _net_land
+	if int(s.action_seq) != _net_action:
+		_net_action = int(s.action_seq)
+		action_seq = _net_action
+		action_name = s.action
+		if action_name != &"":
+			rig.play_action(action_name, head.global_position + aim_forward() * 0.6)
+	crouch_amount = move_toward(crouch_amount, 1.0 if crouched else 0.0, delta * config.crouch_transition_speed)
+	update_gait(delta, Vector2(velocity.x, velocity.z).length())
+
+
+## Other players' flashlights: a small bright lens at the light (visible source) and membership in
+## FlashlightGlare.GROUP, so the viewer's FlashlightGlare reacts when the beam points at them.
+func _add_flashlight_lens() -> void:
+	_flashlight.add_to_group(FlashlightGlare.GROUP)
+	if config.flashlight_lens_radius <= 0.0:
+		return
+	var lens := MeshInstance3D.new()
+	lens.name = "Lens"
+	var sphere := SphereMesh.new()
+	sphere.radius = config.flashlight_lens_radius
+	sphere.height = config.flashlight_lens_radius * 2.0
+	sphere.radial_segments = 12
+	sphere.rings = 6
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.albedo_color = config.flashlight_color
+	sphere.material = material
+	lens.mesh = sphere
+	lens.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_flashlight.add_child(lens)
+
+
+## Flashlight on/off: a SpotLight3D under the head (follows look pitch). The local player toggles
+## it (action flashlight); remote peers follow the replicated flag. Shadows: local
+## flashlight_shadows_local, others flashlight_shadows_remote (PlayerConfig). No battery.
+func set_flashlight(on: bool) -> void:
+	if on == flashlight_on:
+		return
+	flashlight_on = on
+	if on and _flashlight == null:
+		_flashlight = SpotLight3D.new()
+		_flashlight.name = "Flashlight"
+		_flashlight.position = Vector3(0.06, -0.08, -0.62)  # ahead of the first-person hands (no self-shadow)
+		_flashlight.light_color = config.flashlight_color
+		_flashlight.light_energy = config.flashlight_energy
+		_flashlight.spot_range = config.flashlight_range
+		_flashlight.spot_angle = config.flashlight_angle
+		_flashlight.spot_angle_attenuation = 0.8
+		_flashlight.shadow_enabled = config.flashlight_shadows_local if is_local else config.flashlight_shadows_remote
+		_flashlight.shadow_bias = 0.03
+		head.add_child(_flashlight)
+		if not is_local:
+			_add_flashlight_lens()
+	if _flashlight:
+		_flashlight.visible = on
+	Audio.play_at(&"flashlight_click", head.global_position, -3.0 if is_local else -6.0, 1.05 if on else 0.95, &"quiet")
+
+
+func _update_rig(delta: float) -> void:
+	rig.velocity_local = global_basis.inverse() * Vector3(velocity.x, 0.0, velocity.z)
+	rig.gait = gait
+	rig.gait_phase = gait_phase
+	rig.crouch_amount = crouch_amount
+	rig.grounded = grounded
+	rig.vertical_speed = velocity.y
+	rig.look_pitch = pitch
+	rig.yaw_rate = yaw_rate
+	rig.hold_point = hold_point
+	if camera_rig and is_first_person():
+		rig.view_transform = camera_rig.view_transform()
+		rig.fp_hand_offset = camera_rig.hand_offset
+	else:
+		rig.view_transform = head.global_transform
+		rig.fp_hand_offset = Vector3.ZERO
+	rig.update_pose(delta)

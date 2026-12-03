@@ -1,0 +1,58 @@
+class_name CharacterRig
+extends Node3D
+## Replaceable character visuals. PlayerCharacter instantiates PlayerConfig.rig_scene (whose root
+## must extend this class), writes the animation inputs below every frame and calls update_pose().
+## The rig is purely visual: it never moves the body, and gameplay never reads it.
+##
+## To replace the placeholder: create a scene with your model (e.g. an imported glTF with a
+## Skeleton3D and AnimationTree), give its root a script that extends CharacterRig, map the inputs
+## to your animation parameters in update_pose(), implement set_view_mode() (hide the head for the
+## local first-person view, keep its shadow) and play_action(), then assign the scene to
+## PlayerConfig.rig_scene. See docs/features/player.md, "Replacing the character".
+##
+## Rig space: origin at the character's feet, facing -Z, Y up.
+
+## Horizontal velocity in rig space (m/s).
+var velocity_local := Vector3.ZERO
+## PlayerCharacter.Gait (IDLE, WALK, SPRINT, CROUCH).
+var gait := 0
+## Locomotion cycle in radians; a foot is planted at every multiple of PI (left at even, right at odd).
+var gait_phase := 0.0
+## 0 = standing, 1 = fully crouched (smoothed).
+var crouch_amount := 0.0
+var grounded := true
+var vertical_speed := 0.0
+## Aim pitch in radians (positive = up).
+var look_pitch := 0.0
+## Body turn rate in radians per second (for turning in place).
+var yaw_rate := 0.0
+## Global transform of the eyes/camera (aim): used for first-person hands and held objects.
+var view_transform := Transform3D()
+## Global position of a held object's centre, or null when the hands are empty.
+var hold_point: Variant = null
+var hold_radius := 0.25
+## Camera-space offset added to first-person hands (sway and bob).
+var fp_hand_offset := Vector3.ZERO
+## True for the locally controlled character in first-person view.
+var first_person := false
+
+
+## Local first-person view on/off: hide the head (keep its shadow), switch to view-space hands.
+func set_view_mode(local_first_person: bool) -> void:
+	first_person = local_first_person
+
+
+## One-shot animation: &"reach" (point = global target), &"throw", &"drop", &"jump",
+## &"land" (strength 0..1).
+func play_action(_action: StringName, _point: Vector3 = Vector3.ZERO, _strength: float = 1.0) -> void:
+	pass
+
+
+## Apply the inputs above. Called every rendered frame.
+func update_pose(_delta: float) -> void:
+	pass
+
+
+## Cosmetic per-player variation (e.g. clothing shade by roster order).
+func set_tint(_index: int) -> void:
+	pass

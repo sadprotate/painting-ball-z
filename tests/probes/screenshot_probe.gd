@@ -1,5 +1,14 @@
 ## Runs the real app (ui/app.tscn), optionally drives it, and saves one PNG of the window.
-## Run (not headless): godot --path . res://tests/probes/screenshot_probe.tscn -- --shot=<png> [--shot-host] [--shot-diag] [--provider=enet]
+## Run (not headless): godot --path . res://tests/probes/screenshot_probe.tscn -- --shot=<png> [--shot-host] [--shot-match] [--shot-diag] [--provider=enet]
+## --shot-match hosts alone and starts the match. Then, in order:
+##   --shot-hud                 fill the HUD with sample values (prompt, stamina, notice)
+##   --shot-pos=x,y,z           move the local player (--shot-yaw=deg, --shot-pitch=deg)
+##   --shot-use=id[;id...]      host-side use of entities by net_id (doors, switches)
+##   --shot-hold                pick up the beach ball      --shot-flashlight   flashlight on
+##   --shot-tp                  third-person view           --shot-read         read the sign in view
+##   --shot-nohud               hide the HUD                --shot-stats        print image luminance
+##   --shot-escape              open the Escape menu
+##   --shot-other=x,y,z,yaw     another (remote-mode) player there with its flashlight on
 extends Node
 
 
@@ -7,6 +16,11 @@ func _ready() -> void:
 	var shot := ""
 	var host := false
 	var diag := "--shot-diag" in OS.get_cmdline_user_args()
+	var match_shot := "--shot-match" in OS.get_cmdline_user_args()
+	var opts := {}
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--shot-"):
+			opts[arg.get_slice("=", 0)] = arg.get_slice("=", 1) if arg.contains("=") else "true"
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--shot="):
 			shot = arg.get_slice("=", 1)
@@ -19,6 +33,56 @@ func _ready() -> void:
 		Session.send_chat("Hello from the lobby chat.")
 		Session.set_ready(true)
 		await get_tree().create_timer(1.0).timeout
+	if match_shot:
+		Session.host_lobby({name = "Screenshot match", public = false, capacity = 4, late_join = false})
+		await get_tree().create_timer(1.5).timeout
+		Session.set_ready(true)
+		await get_tree().create_timer(0.5).timeout
+		Session.start_match()
+		while Session.state != Session.State.ACTIVE:
+			await get_tree().process_frame
+		await get_tree().create_timer(1.5).timeout
+		var me := WorldSync.local_player()
+		me.input.scripted = true
+		if opts.has("--shot-pos"):
+			var p := (opts["--shot-pos"] as String).split_floats(",")
+			WorldSync.teleport_player(me.user_id, Vector3(p[0], p[1], p[2]), deg_to_rad(float(opts.get("--shot-yaw", "0"))))
+			me.pitch = deg_to_rad(float(opts.get("--shot-pitch", "0")))
+			await get_tree().create_timer(0.5).timeout
+		if opts.has("--shot-other"):
+			var o := (opts["--shot-other"] as String).split_floats(",")
+			var other := (load("res://game/player/player.tscn") as PackedScene).instantiate() as PlayerCharacter
+			other.setup("shot-other", false)
+			other.display_order = 2
+			get_tree().current_scene.add_child(other)
+			other.global_position = Vector3(o[0], o[1], o[2])
+			other.rotation.y = deg_to_rad(o[3])
+			other.set_flashlight(true)
+		for id in str(opts.get("--shot-use", "")).split(";", false):
+			for entity in WorldSync.entities:
+				if str(entity.get("net_id")) == id:
+					entity.host_interact(me)
+		if opts.has("--shot-hold"):
+			for entity in WorldSync.entities:
+				if entity is NetProp:
+					entity.host_interact(me)
+					break
+		if opts.has("--shot-flashlight"):
+			me.input.press("flashlight")
+		if opts.has("--shot-tp"):
+			me.set_third_person(true)
+		if opts.has("--shot-read"):
+			await get_tree().create_timer(0.3).timeout
+			me.input.press("interact")
+		if opts.has("--shot-hud"):
+			me.interaction_prompt = "Open door"
+			me.stamina.value = 40.0
+			App.instance.hud().show_notice("Returned to a spawn point (out of bounds).")
+		if opts.has("--shot-nohud"):
+			App.instance.hud().visible = false
+		if opts.has("--shot-escape"):
+			App.instance._open_escape_menu()
+		await get_tree().create_timer(1.5).timeout
 	if diag:
 		var toggle := InputEventAction.new()
 		toggle.action = &"toggle_diagnostics"
@@ -26,6 +90,35 @@ func _ready() -> void:
 		Input.parse_input_event(toggle)
 		await get_tree().create_timer(0.6).timeout
 	await RenderingServer.frame_post_draw
-	get_viewport().get_texture().get_image().save_png(shot)
+	var image := get_viewport().get_texture().get_image()
+	image.save_png(shot)
 	print("SHOT saved ", shot)
+	if opts.has("--shot-stats"):
+		_print_stats(image)
+	Audio.stop_all()  # release playing streams before exit (no leak report)
+	await get_tree().process_frame
+	await get_tree().process_frame
 	get_tree().quit()
+
+
+## Luminance of the frame (Rec. 709, sRGB values 0..1) on a 1/4-size copy: mean, 99th percentile,
+## maximum and the share of pixels brighter than 0.02 (visible), for lighting checks.
+func _print_stats(image: Image) -> void:
+	var small := image.duplicate() as Image
+	small.resize(image.get_width() / 4, image.get_height() / 4, Image.INTERPOLATE_BILINEAR)
+	var values := PackedFloat32Array()
+	var bright := 0
+	for y in small.get_height():
+		for x in small.get_width():
+			var c := small.get_pixel(x, y)
+			var lum := 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+			values.append(lum)
+			if lum > 0.02:
+				bright += 1
+	values.sort()
+	var total := 0.0
+	for v in values:
+		total += v
+	print("STATS mean=%.4f p50=%.4f p99=%.4f max=%.4f visible=%.1f%%" % [total / values.size(),
+			values[values.size() / 2], values[int(values.size() * 0.99)], values[values.size() - 1],
+			100.0 * bright / values.size()])

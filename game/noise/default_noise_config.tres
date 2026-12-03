@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="NoiseConfig" format=3]
+
+[ext_resource type="Script" path="res://game/noise/noise_config.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+full_radius = 24.0
+crouch_step = 0.2
+walk_step = 0.5
+sprint_step = 1.0
+landing = 0.8
+impact_scale = 1.0
+interaction = 0.35

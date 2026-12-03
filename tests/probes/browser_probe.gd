@@ -50,6 +50,21 @@ func _ready() -> void:
 	Session.close_browser()
 	await get_tree().create_timer(6.0).timeout
 	_check("no searches after leaving the browser", Session.state == Session.State.MAIN_MENU, "")
+
+	# Playtest C05: after a failed join, the browser must search again on its own.
+	Session.open_browser()
+	await get_tree().process_frame
+	var error := Session.join_by_code(LobbyCode.generate(int(Product.online("lobby_code_length", 6))))
+	await _wait(func() -> bool: return Session.state == Session.State.FAILED, 60)
+	_check("join with an unused code fails", error == "" and Session.state == Session.State.FAILED, error if error != "" else Session.last_error)
+	Session.acknowledge_failure()
+	Session.open_browser()
+	await get_tree().process_frame
+	screen = App.instance._screen
+	await _wait(func() -> bool: return screen.searches_completed >= 2, 30)
+	_check("browser refreshes automatically after a failed join", screen.searches_completed >= 2,
+		"%d searches" % screen.searches_completed)
+	Session.close_browser()
 	_finish()
 
 

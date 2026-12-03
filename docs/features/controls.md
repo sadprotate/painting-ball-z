@@ -1,0 +1,36 @@
+# Controls and input
+
+## Input actions (project.godot `[input]`, Batch 02 Task 25)
+Gameplay code reads only these action names (never physical keys), so Batch 05 can remap them through the Input Map. WASD use physical key codes (layout-independent positions).
+
+| Action | Default | Used by |
+| --- | --- | --- |
+| `move_forward` / `move_back` / `move_left` / `move_right` | W / S / A / D | `PlayerInput.move` |
+| (look) | mouse motion | `PlayerInput.look_delta` (`screen_relative`, resolution-independent) |
+| `sprint` | Left Shift (hold) | sprint |
+| `crouch` | Left Ctrl (hold) | crouch |
+| `jump` | Space | jump |
+| `interact` | E | interact / pick up |
+| `throw` | Left mouse button | throw held object |
+| `drop` | G | drop held object |
+| `flashlight` | F | flashlight toggle |
+| `toggle_view` | V | first/third person |
+| `chat_open` | Enter | **reserved for Batch 03** (no handler yet) |
+| `push_to_talk` | T | **reserved for Batch 03** (no voice yet; nothing pretends to transmit) |
+| `pause_menu` | Escape | escape menu, closes overlays (Batch 01) |
+| `toggle_diagnostics` | F3 | diagnostics overlay (Batch 01) |
+
+## Input handling
+- `PlayerInput` (`game/player/player_input.gd`): held states (`move`, `sprint`, `crouch`) are polled each physics frame; one-shot presses (`jump`, `interact`, `throw`, `drop`, `flashlight`, `toggle_view`) are recorded from `_unhandled_input` and consumed once (`consume(action)`); mouse motion accumulates until `consume_look()`.
+- Gate: `PlayerInput.gameplay_allowed()` = cursor captured **and** `App.gameplay_input_allowed()` (match ACTIVE; no escape menu, settings, dialog or modal panel such as a readable sign; no focused `LineEdit`/`TextEdit`). While blocked, `poll()` zeroes held inputs and drops pending presses and look motion, so menus or text entry never move, turn, jump, interact, throw or drop, and keys held when a menu opens stop acting immediately (no stuck movement). Gameplay UI events consumed by controls never reach `_unhandled_input`.
+- `App.push_modal_panel()` / `pop_modal_panel()` let overlay panels take the cursor; `_update_mouse()` captures the cursor exactly when `gameplay_input_allowed()` is true.
+- Mouse look: `[controls] look_sensitivity_x`, `look_sensitivity_y` (rad/px, default `PlayerConfig.mouse_sensitivity`), `invert_x`, `invert_y` in the profile's settings file; `PlayerCharacter.refresh_look_settings()` re-reads them.
+- Clicking into the window to recapture the cursor never throws: the character sees the click first, while the cursor is still free, and ignores it; `App` then captures. Window focus loss releases held keys (engine behaviour); focus return recaptures when allowed.
+- `PlayerInput.action_label(action)` returns the first binding's short label ("E", "Left Mouse") for prompts, the HUD hint and signs.
+- Tests drive characters with `input.scripted = true` and set fields / call `press(action)` directly.
+- Test: `godot --path . res://tests/probes/input_gate_probe.tscn -- --profile=dev7 --provider=enet` (windowed, needs window focus): walk while captured, escape menu releases the cursor and stops movement at once, world keeps running, crosshair hidden, resume recaptures, focused text field blocks movement, readable sign panel opens with interact, blocks input, closes with interact (without reopening) or Escape (without opening the escape menu). Batch 02: 17/17 PASS.
+- Headless runs: `action_label` uses the physical keycode directly (no keyboard layout mapping without a display server).
+
+## History
+- Batch 02 T25: gameplay actions added; Batch 01 `pause_menu` and `toggle_diagnostics` kept.
+- Batch 02 T26: gating verified with the real app; action labels for UI.

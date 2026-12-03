@@ -7,7 +7,7 @@ extends Control
 
 signal closed
 
-const SHOWN_BUSES := {Master = "Master volume", Music = "Music", UI = "Interface sounds"}
+const SHOWN_BUSES := {Master = "Master volume", Music = "Music", UI = "Interface sounds", Effects = "Effects", Ambience = "Ambience"}
 
 
 func _ready() -> void:

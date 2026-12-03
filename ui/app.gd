@@ -22,9 +22,11 @@ var _screen: Control
 var _screen_kind := ""
 var _world: Node
 var _loading_world := false
+var _world_path := ""
 var _escape_menu: EscapeMenu
 var _settings: SettingsPanel
 var _exiting := false
+var _modal_panels := 0
 
 
 func _enter_tree() -> void:
@@ -37,6 +39,7 @@ func _ready() -> void:
 	if Profile.is_dev_profile():
 		title += " [%s]" % Profile.display_name()
 	get_window().title = title
+	GraphicsSettings.apply(get_viewport())
 	_world_root = Node3D.new()
 	_world_root.name = "World"
 	add_child(_world_root)
@@ -97,6 +100,16 @@ func show_host_screen() -> void:
 
 func dialog_layer() -> Control:
 	return _dialogs
+
+
+## The in-match HUD, or null outside a match.
+func hud() -> MatchHud:
+	return _screen as MatchHud if _screen_kind == "match" and is_instance_valid(_screen) else null
+
+
+## Layer for in-match overlay panels (e.g. readable signs); see push_modal_panel().
+func overlay_layer() -> Control:
+	return _overlay
 
 
 func open_settings() -> void:
@@ -199,13 +212,7 @@ func _show_progress(title: String, cancel_text: String, detail: String, loading_
 func _show_match_hud() -> void:
 	if is_instance_valid(_screen):
 		_screen.queue_free()
-	var hud := Control.new()
-	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var hint := UIKit.label("Placeholder room · mouse: look around · Esc: menu · F3: diagnostics", &"DimLabel")
-	hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
-	hint.position += Vector2(16, -36)
-	hud.add_child(hint)
+	var hud := MatchHud.new()
 	_screen = hud
 	_screen_kind = "match"
 	_screen_holder.add_child(hud)
@@ -237,9 +244,29 @@ func _close_escape_menu() -> void:
 	_update_mouse()
 
 
+## True while the match owns keyboard and mouse: ACTIVE, no menu, settings, dialog or overlay
+## panel open, and no focused text field (Batch 03 chat). PlayerInput reads nothing otherwise.
+func gameplay_input_allowed() -> bool:
+	if Session.state != Session.State.ACTIVE or _escape_menu != null or _settings != null \
+			or _dialogs.get_child_count() > 0 or _exiting or _modal_panels > 0:
+		return false
+	var focus := get_viewport().gui_get_focus_owner()
+	return not (focus is LineEdit or focus is TextEdit)
+
+
+## Overlay panels that need the cursor (e.g. a readable sign) register while open.
+func push_modal_panel() -> void:
+	_modal_panels += 1
+	_update_mouse()
+
+
+func pop_modal_panel() -> void:
+	_modal_panels = maxi(0, _modal_panels - 1)
+	_update_mouse()
+
+
 func _update_mouse() -> void:
-	var capture := Session.state == Session.State.ACTIVE and _escape_menu == null and _settings == null \
-			and _dialogs.get_child_count() == 0 and not _exiting
+	var capture := gameplay_input_allowed()
 	var mode := Input.MOUSE_MODE_CAPTURED if capture else Input.MOUSE_MODE_VISIBLE
 	if Input.mouse_mode != mode:
 		Input.mouse_mode = mode
@@ -251,11 +278,12 @@ func _load_world() -> void:
 	if _world != null or _loading_world:
 		return
 	_loading_world = true
-	ResourceLoader.load_threaded_request(Session.WORLD_SCENE)
+	_world_path = Session.world_scene()
+	ResourceLoader.load_threaded_request(_world_path)
 
 
 func _poll_world_load() -> void:
-	var status := ResourceLoader.load_threaded_get_status(Session.WORLD_SCENE)
+	var status := ResourceLoader.load_threaded_get_status(_world_path)
 	if status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 		return
 	_loading_world = false
@@ -263,7 +291,7 @@ func _poll_world_load() -> void:
 		AppLog.error("app", "Match scene failed to load (status %d)." % status)
 		Session.leave("The match scene could not be loaded.")
 		return
-	var scene := ResourceLoader.load_threaded_get(Session.WORLD_SCENE) as PackedScene
+	var scene := ResourceLoader.load_threaded_get(_world_path) as PackedScene
 	_world = scene.instantiate()
 	_world_root.add_child(_world)
 	Session.report_loaded()

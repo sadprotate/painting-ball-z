@@ -37,8 +37,15 @@ func _ready() -> void:
 	var code_row := UIKit.hbox()
 	code_row.add_child(UIKit.label("Lobby code"))
 	_code = UIKit.line_edit("e.g. 7K2QP9", 12)
+	_code.secret = true  # streamer safety: typed or pasted codes stay masked until shown
+	_code.secret_character = LobbyCodeField.MASK_CHAR
 	_code.text_submitted.connect(func(_t: String) -> void: _join_code())
 	code_row.add_child(_code)
+	var show_code := UIKit.button("Show Code")
+	show_code.pressed.connect(func() -> void:
+		_code.secret = not _code.secret
+		show_code.text = "Show Code" if _code.secret else "Hide Code")
+	code_row.add_child(show_code)
 	code_row.add_child(UIKit.button("Join by Code", _join_code, &"confirm"))
 	box.add_child(code_row)
 	_code_message = UIKit.label("Works for public and private lobbies.", &"DimLabel", true)
@@ -128,7 +135,9 @@ func _search(manual: bool) -> void:
 		var selected_id := str(_selected_lobby().get("id", ""))
 		_lobbies = result.lobbies
 		_fill_tree(selected_id)
-		var summary := "No public lobbies found yet. Private lobbies are joined by code." if _lobbies.is_empty() \
+		# EOS lists a new lobby about 5-15 s after creation (measured), so say that the list keeps looking.
+		var summary := "No public lobbies found yet. A new lobby can take up to 15 s to appear; this list " \
+				+ "refreshes itself. Private lobbies are joined by code." if _lobbies.is_empty() \
 				else "%d public lobbies. Ping is measured after joining." % _lobbies.size()
 		_status.text = "%s Updated %s; refreshes every %d s." % [summary, Time.get_time_string_from_system(), int(_interval)]
 	if not _auto_paused:

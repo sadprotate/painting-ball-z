@@ -25,6 +25,7 @@ var _pending: Array[AsyncOp] = []
 var _lobby_id := ""
 var _lobby_code := ""
 var _lobby_is_owner := false
+var _links := {}  # remote PUID -> "direct" | "relayed", for the current P2P peer
 
 
 func _ready() -> void:
@@ -451,6 +452,8 @@ func _on_lobby_member_status(data: Dictionary) -> void:
 		return
 	var status_code := int(data.get("current_status", -1))
 	var target := str(data.get("target_user_id", ""))
+	if target != local_user_id:
+		AppLog.info("eos", "Lobby member %s: %s." % [target, EOS.Lobby.LobbyMemberStatus.find_key(status_code)])
 	var lost_reason := ""
 	if status_code == EOS.Lobby.LobbyMemberStatus.Closed:
 		lost_reason = "The lobby was closed."
@@ -493,6 +496,7 @@ func create_host_peer() -> MultiplayerPeer:
 	if err != OK:
 		AppLog.error("eos", "P2P host peer could not start (error %d)." % err)
 		return null
+	_watch_peer(peer)
 	AppLog.info("eos", "P2P host listening on socket %s." % _socket_name())
 	return peer
 
@@ -503,6 +507,7 @@ func create_client_peer(host_user_id: String) -> MultiplayerPeer:
 	if err != OK:
 		AppLog.error("eos", "P2P client peer could not start (error %d)." % err)
 		return null
+	_watch_peer(peer)
 	AppLog.info("eos", "P2P connecting to host %s on socket %s." % [host_user_id, _socket_name()])
 	return peer
 
@@ -510,6 +515,36 @@ func create_client_peer(host_user_id: String) -> MultiplayerPeer:
 func get_peer_user_id(peer: MultiplayerPeer, peer_id: int) -> String:
 	var eos_peer := peer as EOSGMultiplayerPeer
 	return eos_peer.get_peer_user_id(peer_id) if eos_peer else ""
+
+
+func transport_links() -> String:
+	return ", ".join(_links.values()) if not _links.is_empty() else ""
+
+
+## P2P lifecycle evidence for the log and diagnostics (playtest C04): whether a connection request
+## reached the host, whether the link is direct or relayed, interruptions and the close reason.
+## EOS itself reports nothing while a host is unreachable (verified: no event within 30 s), so a
+## missing "connection request" line on the host means the request never arrived.
+func _watch_peer(peer: EOSGMultiplayerPeer) -> void:
+	_links.clear()
+	peer.incoming_connection_request.connect(func(data: Variant) -> void:
+		AppLog.info("eos", "P2P connection request from %s." % _p2p_field(data, "remote_user_id")))
+	peer.peer_connection_established.connect(func(data: Variant) -> void:
+		var link := "relayed" if int(_p2p_field(data, "network_type", 0)) == EOS.P2P.NetworkType.RelayedConnection else "direct"
+		_links[str(_p2p_field(data, "remote_user_id"))] = link
+		AppLog.info("eos", "P2P %s with %s (%s)." % [
+			"reconnected" if int(_p2p_field(data, "connection_type", 0)) == EOS.P2P.ConnectionEstablishedType.Reconnection else "connected",
+			_p2p_field(data, "remote_user_id"), link]))
+	peer.peer_connection_interrupted.connect(func(data: Variant) -> void:
+		AppLog.warn("eos", "P2P connection with %s interrupted; EOS is trying to restore it." % _p2p_field(data, "remote_user_id")))
+	peer.peer_connection_closed.connect(func(data: Variant) -> void:
+		_links.erase(str(_p2p_field(data, "remote_user_id")))
+		AppLog.info("eos", "P2P connection with %s closed (%s)." % [_p2p_field(data, "remote_user_id"),
+			EOS.P2P.ConnectionClosedReason.find_key(int(_p2p_field(data, "reason", 0)))]))
+
+
+static func _p2p_field(data: Variant, key: String, fallback: Variant = "?") -> Variant:
+	return (data as Dictionary).get(key, fallback) if typeof(data) == TYPE_DICTIONARY else fallback
 
 
 func _socket_name() -> String:

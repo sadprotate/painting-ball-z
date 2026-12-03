@@ -1,0 +1,15 @@
+[gd_resource type="AudioStreamRandomizer" format=3]
+
+[ext_resource type="AudioStream" path="res://assets/audio/player/step_concrete_1.wav" id="1_yc6vk"]
+[ext_resource type="AudioStream" path="res://assets/audio/player/step_concrete_2.wav" id="2_n6w4t"]
+[ext_resource type="AudioStream" path="res://assets/audio/player/step_concrete_3.wav" id="3_1s53u"]
+[ext_resource type="AudioStream" path="res://assets/audio/player/step_concrete_4.wav" id="4_2tau0"]
+
+[resource]
+random_pitch = 1.08
+random_volume_offset_db = 1.5
+streams_count = 4
+stream_0/stream = ExtResource("1_yc6vk")
+stream_1/stream = ExtResource("2_n6w4t")
+stream_2/stream = ExtResource("3_1s53u")
+stream_3/stream = ExtResource("4_2tau0")

@@ -47,7 +47,7 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 - [x] 40 — Final integration and regression testing
 - [x] 41 — Human multiplayer playtest checklist
 - [ ] 42 — Windows export and automatic GitHub prerelease
-- [ ] 43 — Batch completion report
+- [x] 43 — Batch completion report
 
 ## Progress notes
 - 01: Working directory is the MFT repo. Godot `4.7.2.stable.mono.official.ed1daf0bf` (exit 0). After fetch, `main` = `origin/main` = `2156942` (round 3 acceptance merge, PR #4), working tree clean, no merge/rebase in progress, no open pull requests (PRs #1–#4 merged). `origin/MFT-02-PG` is an ancestor of `main`. No `MFT-03-PG` existed locally or on GitHub; created from `main`. Branches `MFT-00/01/02-PG` and the six playtest tags preserved. EOS credentials file (gitignored) and renderer untouched.
@@ -118,4 +118,18 @@ Automated results (Task 40; local = development ENet transport and synthetic mic
 | EOS one identity | online, lobby, P2P, browser, voice solo probes | PASS |
 | Two EOS identities voice, real microphones, audio perception, EOS kick and hard mute on a second identity, 3+ players over EOS | — | HUMAN TEST REQUIRED (PLAYTEST.md) |
 
+## Completion report (Task 43)
+- **Tasks:** 01–43 done; none blocked. Everything that needs two EOS identities, real microphones, audio perception or three players is HUMAN TEST REQUIRED (PLAYTEST.md), not claimed.
+- **Voice architecture:** EOS lobby RTC voice with manual audio input/output (MFT captures, gates and renders; SDK does Opus and relays); metadata over the host-authoritative P2P session; `VoiceTransport` contract (EOS / development ENet). No echo cancellation or noise suppression (not available with manual audio).
+- **Routing:** global (lobby), proximity (3D, intensity-based range 5/15/30 m, capped 35 m), explicit device routes (intercoms, radios) with natural/intercom/radio profiles; loudest route only; recorder local only.
+- **Acoustics:** one ray + box zones/portals, door state blending, cached/staggered/culled; shared by one-shots, emitters, voices, devices and the recorder.
+- **Administration:** Player Stats & Management (Tab), per-player volume/mute, host global mute (roster + EOS hard mute), kick with session exclusion (handshake + EOS lobby kick), vote kick (ceil(n × 0.5), ties pass, host protected, cooldowns), restart, return to lobby, end session.
+- **Tests:** see "Check" (ENet regression 23/23 after one stale-probe fix, input gate 33/33, EOS one-identity probes PASS, export and exe EOS sign-in PASS).
+- **Configuration:** microphone/voice settings in Settings > Voice (saved per profile, `Settings [voice]`, `[voice_players]`, `[controls] push_to_talk`); `VoiceConfig` (`communication/voice_config`); `AcousticConfig` (`audio/acoustic_config`), zones/portals/materials in the map; profiles `audio/voice/profiles/`; device channels on `VoiceDevice` nodes; vote kick `administration/*` in `project.godot`; switches `communication/voice_enabled`, `communication/text_chat_enabled`.
+- **Decisions without explicit owner guidance:** listed under "Decisions" (notably: lobby RTC room as the single voice channel; recorder ≤ 30 s in memory; restart reloads the world; return to lobby hides the code; vote cancelled on restart/target or initiator leave; cooldowns per initiator and per target; culling and int16 dev packets; protocol 3).
+- **Stop:** waiting for the owner's playtest results and approval. No pull request, no merge, no Batch 04 branch.
+
 ## Releases
+| Tag | Commit | ZIP | State |
+| --- | --- | --- | --- |
+| `v0.0.3-batch03-playtest` | `e829ac4` | `MFT-v0.0.3-Batch03-Windows.zip` (48.2 MB, SHA-256 `eebb2948a15f79fb5639775d972fd8665d62012296a6f0ce542242523072f13e`) | Batch 03 playtest build; dependency check PASS, exe EOS sign-in PASS; ZIP integrity and file list checked (no standalone credentials); awaiting human playtest. https://github.com/sadprotate/MFT/releases/tag/v0.0.3-batch03-playtest |

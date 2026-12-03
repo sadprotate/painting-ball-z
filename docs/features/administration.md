@@ -59,7 +59,8 @@ Host migration and reconnection must carry over: `Session.excluded` and `Session
 | Admin pair (local ENet) | `bash tests/e2e/run_pair.sh <godot> <dir> host_admin:client_admin --provider=enet` | PASS: client host-actions refused (6), forged vote against the host refused by the host; global mute (client told, capture stopped, nothing heard on the host), unmute (heard again); restart (new match id, door/ball/position/stamina reset on both, mute and voice channel kept); return to lobby (same code, world gone, ready reset) and second match; kick (roster, character, speaker, exclusion, message; client "Removed from session", voice released; rejoin refused); end session; new session admits the player; end session for everyone ("Session ended") |
 | Vote group (three instances, local ENet) | `bash tests/e2e/run_group.sh <godot> <dir> host_vote client_vote,client_target --provider=enet` | PASS: vote against the host refused; vote 1 (2 of 3 needed): initiator auto-Yes, duplicate refused, target Yes refused, target No + host No → failed early; cooldown refused; vote 2 cancelled when the target left (target rejoins, not excluded); vote 3 passed with the host's Yes → target removed by vote, rejoin refused |
 | Layout | `screenshot_probe ... --shot-match --shot-players` | checked once (Batch 03) |
-| Real EOS: lobby kick, hard mute, two PCs, 3+ players | — | HUMAN TEST REQUIRED (PLAYTEST.md) |
+| Real EOS: lobby kick, hard mute, two PCs | — | HUMAN TEST REQUIRED (PLAYTEST.md Part B) |
+| Real multiplayer vote kick and other 3+ player human tests | — | Deferred to Batch 06 (owner decision, Batch 03 round 2); the automated group and unit rules above stay in the regression suite |
 
 ## History
 - Batch 03 T37: F3 admin line. T36: `PlayersSign` in the arena explains the panel, vote kick and host controls.

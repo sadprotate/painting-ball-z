@@ -23,12 +23,12 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 - [x] 16 — Closed and open door acoustics
 - [x] 17 — Sound propagation around corners and between rooms
 - [x] 18 — Integrate all positional sound sources
-- [ ] 19 — Reusable remote voice routing
-- [ ] 20 — Basic communication audio profiles
-- [ ] 21 — Two test intercoms
-- [ ] 22 — Walkie-talkie demonstration
-- [ ] 23 — Solo audio recording station
-- [ ] 24 — Spatial playback and acoustic testing with the recorder
+- [x] 19 — Reusable remote voice routing
+- [x] 20 — Basic communication audio profiles
+- [x] 21 — Two test intercoms
+- [x] 22 — Walkie-talkie demonstration
+- [x] 23 — Solo audio recording station
+- [x] 24 — Spatial playback and acoustic testing with the recorder
 - [ ] 25 — Player Stats & Management interface
 - [ ] 26 — Individual voice adjustment and local muting
 - [ ] 27 — Host-controlled global muting
@@ -57,6 +57,8 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 - 04, 07–13 (one commit: one voice pipeline): autoload `Voice` (modes, microphone notice, push-to-talk, VAD with pre-roll, intensity, host-validated metadata, voice noise events, global/spatial playback, per-player prefs, mic test, calibration, chunk watchdog), `MicCapture`, `VoiceActivity`, `SpeakingIntensity`, `VoiceSpeaker`/`VoiceTap`, `VoiceProfile` + 3 profiles, `VoiceConfig` + default resource, `VoiceTransport` contract with `EOSVoiceTransport` and dev `PeerVoiceTransport`, provider factory, EOS lobbies with RTC room (manual audio) and `rejoin_after_kick_requires_invite`, Audio output device + source bus pool, `Acoustics` baseline (distance only; obstruction in 14–18), `GameNoise.emit_event`, Settings Audio/Voice tabs, microphone notice dialog, lobby speaking/mute markers and voice line, HUD transmit line, F3 voice line, `audio/driver/enable_input`. Tests: compile 100 files PASS; unit `voice_activity`, `speaking_intensity`, `voice_capture_and_modes` PASS; ENet voice pair `host_voice:client_voice` PASS (synthetic microphone; first run exposed a stuck transmission when the microphone stops delivering audio → watchdog added; scenario made race-free); real EOS `voice_solo_probe` (one identity) 8/8 PASS (RTC room via Session, 119 frames accepted, release); windowed input gate 28/28 PASS (5 push-to-talk checks). HUMAN TEST REQUIRED: two identities hearing each other over EOS, real microphones/devices, Windows privacy denial, echo with speakers, intensity with real voices.
 - 14–18 (one commit: one propagation system): autoload `Acoustics` (ray + room/portal graph, cached/staggered, louder route only), `AcousticMaterial` (solid, wall, low_wall, partition, door), `AcousticConfig` + default resource (`audio/acoustic_config`), `AcousticZone`, `AcousticPortal`, `Door.acoustic_material`, `Audio.play_at` shaping + muffle bucket buses, `Acoustics.register_source` (SoundEmitter), voice taps through `evaluate_cached` with cutoff smoothing, test map tags/zones/portals (generator regenerated), signs transparent. Tests: acoustics probe 17/17 PASS (41 µs/evaluation); map probe PASS (emitter bus check updated: it now plays through a pooled bus sending to Ambience); voice pair + new closed-room/open-door step PASS (0.015 @ 419 Hz closed, 0.14 @ 12.3 kHz open); gameplay pair with UI PASS; compile 110 files PASS. Intercom/radio/recorder playback use the same paths in Tasks 19–24. HUMAN TEST REQUIRED: how walls, doors and the corridor actually sound to players.
 
+- 19–24 (one commit: one routing system and its test devices): `VoiceDevice` (hold-E endpoint, host-owned `holder`, reach validated each frame, release via the new generic `WorldSync.request_entity_action`), voice device holds in `Voice` (route in the metadata, hold = transmission), DEVICE taps with profile buses and acoustics (only the loudest tap of a speaker plays), profiles natural/intercom/radio, `VoiceRecorder` + `RecorderStation` + `RecorderPanel`, test map comms area (two intercom rooms with doors, two radios, recording studio + neighbour room with doors, zones and portals; generator regenerated, 21 entities). Tests: voice pair step 6 intercom routing PASS (first run: scripted hold released at once because the validity check needed an App before checking for scripted characters → fixed); unit `voice_recorder` PASS; map probe PASS (devices paired, crosshair selects intercom/radio/recorder); compile 115 files PASS. HUMAN TEST REQUIRED: how the intercom/radio profiles sound, hold-E feel, recorder with a real microphone, two-PC routed voice.
+
 ## Decisions
 - 03: Voice = EOS lobby RTC room with manual input (MFT captures, gates and sends) and manual output (MFT renders each participant's PCM through Godot 2D/3D players). Noise suppression and echo cancellation are not offered (EOS AEC applies only to EOS-captured devices; Godot has none). Voice metadata (intensity, routes) on the existing P2P session. Development ENet provider gets a PCM-over-P2P transport for local tests only.
 - 07–09: The session microphone stays open in the lobby and match whenever a transmitting mode is accepted (also push-to-talk, so the first syllable is not lost to device start-up); it is closed with "Microphone off", before the notice, outside sessions, and when globally muted. The settings test, calibration and recorder block every transmission while they run.
@@ -65,6 +67,8 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 - 13: The host emits voice noise events from validated metadata (≤ 1 per speaker per 250 ms); EOS audio does not pass through the host, so the host cannot prove the metadata matches real speech (bounded, documented).
 - 14: Room/portal graph + one ray, not geometric path finding: designers place box zones and portal markers (documented); obstacles inside a zone are passed "around" with a constant muffled factor. Untagged world bodies block (walls block by default); small props are tagged `none`. The open-top sound rooms are treated as closed rooms.
 - 18: One-shots are shaped once at their start (their position does not move); fully blocked one-shots are skipped rather than played silently. Continuous sources move their player to the apparent position (direction of the opening).
+- 19: Devices are fixed world objects on channels, not carried items (no inventory boundary). Holding the use key is the transmission (no mode key needed); a device route is only accepted by the host while that player holds the device. When a listener could hear a voice both directly and through a device, only the louder route plays.
+- 23: The recorder keeps audio in memory only, at most 30 s, blocks voice transmission while recording, and is cleared on match end/leave/exit; playback is local and uses the same acoustics as every positional source.
 
 ## Questions
 

@@ -31,6 +31,7 @@ func _initialize() -> void:
 	_add_area(root, "lighting", _lighting_area())
 	_add_area(root, "movement", _movement_area())
 	_add_area(root, "sound", _sound_area())
+	_add_area(root, "comms", _comms_area())
 	var ball := (load("res://game/objects/beach_ball.tscn") as PackedScene).instantiate() as Node3D
 	ball.name = "BeachBall"
 	ball.position = Vector3(0, 0.3, 0)
@@ -221,6 +222,59 @@ func _sound_area() -> Node3D:
 			+ "East: an L-shaped corridor with a door at each end, for corner and door tests.\n"
 			+ "Walls block sound, closed doors muffle it strongly, open doors and the corridor bend let it through.")
 	return a
+
+
+## Batch 03 communication area: two intercom rooms (south-east), paired radio stations far apart
+## (south range and north plaza), and the recording block (south-west): a studio with the
+## recording station and a neighbouring room behind a connecting door.
+func _comms_area() -> Node3D:
+	var a := Node3D.new()
+	# Intercom rooms A (x 14..20) and B (x 22..28), z 20..26, doors to the north.
+	for room in [["IntercomRoomA", 14.0, 17.0, &"intercom_a"], ["IntercomRoomB", 22.0, 25.0, &"intercom_b"]]:
+		var x0: float = room[1]
+		var door_x: float = room[2]
+		_wall_x(a, room[0] + "North", x0, x0 + 6.0, 20.0, 3.0, "wall", door_x, 1.0)
+		_wall_x(a, room[0] + "South", x0, x0 + 6.0, 26.0, 3.0, "wall")
+		_wall_z(a, room[0] + "West", 20.0, 26.0, x0, 3.0, "wall")
+		_wall_z(a, room[0] + "East", 20.0, 26.0, x0 + 6.0, 3.0, "wall")
+		_zone(a, room[0] + "Acoustics", room[3], Vector3(x0, -0.5, 20.0), Vector3(x0 + 6.0, 3.5, 26.0))
+		_portal(a, room[0] + "Portal", Vector3(door_x, 1.2, 20.0), room[3], &"", room[0] + "NorthDoor")
+		_voice_device(a, room[0] + "Intercom", Vector3(door_x, 1.45, 25.83), PI, &"intercom_demo", &"intercom",
+				"Intercom " + ("A" if x0 < 20.0 else "B"), false)
+	# Paired radio stations: south (start of the voice range) and north plaza.
+	_voice_device(a, "RadioSouth", Vector3(-14.0, 0.0, 40.0), PI, &"radio_demo", &"radio", "Radio (south)", true)
+	_voice_device(a, "RadioNorth", Vector3(8.0, 0.0, -20.0), 0.0, &"radio_demo", &"radio", "Radio (north)", true)
+	# Recording block: studio (x -24..-16) and neighbour room (x -32..-24), z 22..30.
+	_wall_x(a, "StudioNorth", -24.0, -16.0, 22.0, 3.0, "wall", -20.0, 1.0)
+	_wall_x(a, "StudioSouth", -32.0, -16.0, 30.0, 3.0, "wall")
+	_wall_z(a, "StudioEast", 22.0, 30.0, -16.0, 3.0, "wall")
+	_wall_z(a, "StudioConnecting", 22.0, 30.0, -24.0, 3.0, "wall", 26.0, 1.0)
+	_wall_x(a, "NeighbourNorth", -32.0, -24.0, 22.0, 3.0, "wall")
+	_wall_z(a, "NeighbourWest", 22.0, 30.0, -32.0, 3.0, "wall")
+	_zone(a, "StudioAcoustics", &"studio", Vector3(-24.0, -0.5, 22.0), Vector3(-16.0, 3.5, 30.0))
+	_zone(a, "NeighbourAcoustics", &"neighbour", Vector3(-32.0, -0.5, 22.0), Vector3(-24.0, 3.5, 30.0))
+	_portal(a, "StudioPortal", Vector3(-20.0, 1.2, 22.0), &"studio", &"", "StudioNorthDoor")
+	_portal(a, "StudioConnectingPortal", Vector3(-24.0, 1.2, 26.0), &"studio", &"neighbour", "StudioConnectingDoor")
+	var station := Node3D.new()
+	station.set_script(load("res://game/objects/recorder_station.gd"))
+	station.name = "RecorderStation"
+	station.transform = Transform3D(Basis(Vector3.UP, PI), Vector3(-20.0, 0.0, 28.6))
+	a.add_child(station)
+	return a
+
+
+## Wall intercom or radio station (game/objects/voice_device.gd); +Z of the transform faces the user.
+func _voice_device(parent: Node, node_name: String, at: Vector3, rotation_y: float, channel: StringName,
+		profile_id: StringName, display_name: String, pedestal: bool) -> void:
+	var device := Node3D.new()
+	device.set_script(load("res://game/objects/voice_device.gd"))
+	device.name = node_name
+	device.transform = Transform3D(Basis(Vector3.UP, rotation_y), at)
+	device.set("channel", channel)
+	device.set("profile_id", profile_id)
+	device.set("display_name", display_name)
+	device.set("pedestal", pedestal)
+	parent.add_child(device)
 
 
 func _spawn_points(root: Node3D) -> void:

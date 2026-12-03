@@ -395,6 +395,26 @@ func _rpc_entity_state(index: int, state: Dictionary, event: StringName) -> void
 		entities[index].apply_state(state, event)
 
 
+## Generic follow-up request on an entity (e.g. &"release" of a held voice device). The host
+## calls entity.host_action(player, action); the entity validates it (Batch 03).
+func request_entity_action(entity: Node, action: StringName) -> void:
+	if Session.is_host:
+		var player: PlayerCharacter = players.get(Session.local_user_id())
+		if player != null and entity.has_method("host_action"):
+			entity.host_action(player, action)
+	elif int(entity.get("net_index")) >= 0 and Session.is_in_session():
+		_rpc_entity_action.rpc_id(1, int(entity.get("net_index")), action)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_entity_action(index: int, action: StringName) -> void:
+	if not Session.is_host or world == null or index < 0 or index >= entities.size():
+		return
+	var player: PlayerCharacter = players.get(Session.user_for_peer(multiplayer.get_remote_sender_id()))
+	if player != null and entities[index].has_method("host_action"):
+		entities[index].host_action(player, action)
+
+
 ## Local holder: asks the host to throw or drop the held prop from where the holder sees it.
 func request_release(prop: NetProp, throw: bool) -> void:
 	var me := local_player()

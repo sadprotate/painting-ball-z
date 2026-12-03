@@ -6,7 +6,7 @@
 extends Node3D
 
 const FPS := 60.0
-const EXPECTED_ENTITIES := 13  # ball + 8 doors + 4 switches
+const EXPECTED_ENTITIES := 21  # ball + 12 doors + 4 switches + 4 voice devices (Batch 03)
 const EXPECTED_SIGNS := 6
 
 var map: MatchWorld
@@ -49,6 +49,15 @@ func _run() -> void:
 		ids[e.get("net_id")] = true
 	_check(WorldSync.entities.size() == EXPECTED_ENTITIES and ids.size() == EXPECTED_ENTITIES,
 			"networked entities with unique ids", "%d entities, %d ids" % [WorldSync.entities.size(), ids.size()])
+	# Voice devices (Batch 03): each pairs with at least one other device and has a known profile.
+	var devices := WorldSync.entities.filter(func(e: Node) -> bool: return e is VoiceDevice)
+	var paired := 0
+	for d: VoiceDevice in devices:
+		var partners := devices.filter(func(o: VoiceDevice) -> bool: return o != d and o.receives_from(d.net_id))
+		if partners.size() >= 1 and d.voice_profile() != null:
+			paired += 1
+	_check(devices.size() == 4 and paired == 4 and map.find_children("*", "RecorderStation", true, false).size() == 1,
+			"voice devices paired, recording station present", "%d/%d paired" % [paired, devices.size()])
 
 	# Signs: each one found by an interaction ray from 1.5 m in front of its board.
 	var signs := get_tree().get_nodes_in_group(&"interactable").filter(func(n: Node) -> bool: return n is ReadableSign)
@@ -205,6 +214,8 @@ func _crosshair_cases() -> void:
 			map.find_child("CeilingLampNorthSwitch", true, false)]
 	objects.append(map.find_children("*", "Door", true, false)[0])
 	objects.append(map.find_children("*", "ReadableSign", true, false)[0])
+	for device_name in ["IntercomRoomAIntercom", "RadioSouth", "RecorderStation"]:
+		objects.append(map.find_child(device_name, true, false))
 	for third in [false, true]:
 		player.set_third_person(third)
 		await _frames(30)

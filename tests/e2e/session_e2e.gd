@@ -527,7 +527,36 @@ func _host_voice() -> bool:
 	_log("voice through the closed room: gain %.4f cutoff %d Hz; door open: gain %.4f cutoff %d Hz" % [closed_gain, closed_cutoff, open_gain, direct.cutoff_hz])
 	if not (closed_gain > 0.0 and closed_gain < 0.03 and closed_cutoff < 800.0 and open_gain > 0.1 and direct.cutoff_hz > 5000.0): return false
 	_mark("room_checked")
-	# 6. Leaving removes the speaker.
+	# 6. Remote voice routing: the client holds Intercom A (room A); the host stands in room B next
+	# to Intercom B. The voice plays only from Intercom B's speaker (intercom profile), never
+	# twice; walking out of reach releases the device on the host.
+	var intercom_a := _entity_named("IntercomRoomAIntercom") as VoiceDevice
+	var intercom_b := _entity_named("IntercomRoomBIntercom") as VoiceDevice
+	var radio := _entity_named("RadioSouth") as VoiceDevice
+	if intercom_a == null or intercom_b == null or radio == null: return false
+	if not (intercom_b.receives_from(intercom_a.net_id) and not intercom_a.receives_from(intercom_a.net_id) and not radio.receives_from(intercom_a.net_id)):
+		_log("pairing wrong")
+		return false
+	WorldSync.teleport_player(Session.local_user_id(), Vector3(25, y, 24.0), PI, "test")
+	WorldSync.teleport_player(client, Vector3(17, y, 24.6), PI, "test")
+	await get_tree().create_timer(0.6).timeout
+	_mark("placed_intercom")
+	if not await _step("client holds intercom A", func() -> bool: return intercom_a.is_held_by(client), 5): return false
+	await _wait_mark("client_speaking_intercom")
+	if not await _step("routed voice from intercom B", func() -> bool:
+			var tap := speaker.tap(VoiceTap.Kind.DEVICE, intercom_b.net_id)
+			return tap != null and tap.target_gain > 0.5 and speaker.tap(VoiceTap.Kind.DIRECT).target_gain == 0.0, 3): return false
+	var device_tap := speaker.tap(VoiceTap.Kind.DEVICE, intercom_b.net_id)
+	var routed := GameNoise.recent.filter(func(e: Dictionary) -> bool: return e.category == &"voice_device" and e.source_id == client)
+	var bus_effects := AudioServer.get_bus_effect_count(AudioServer.get_bus_index(device_tap.bus))
+	_log("intercom: device gain %.2f, direct %.2f, route %s, device noise events %d, bus effects %d" % [
+		device_tap.target_gain, speaker.tap(VoiceTap.Kind.DIRECT).target_gain, Voice.remote.get(client, {}).get("route", "?"), routed.size(), bus_effects])
+	if routed.is_empty() or str(Voice.remote.get(client, {}).get("route", "")) != intercom_a.net_id or bus_effects < 3: return false
+	WorldSync.teleport_player(client, Vector3(17, y, 21.0), PI, "test")  # out of reach, still talking
+	if not await _step("host released the device", func() -> bool: return not intercom_a.is_held_by(client), 3): return false
+	if not await _step("route rejected after release", func() -> bool: return str(Voice.remote.get(client, {}).get("route", "")) == "" and device_tap.target_gain == 0.0, 3): return false
+	_mark("intercom_checked")
+	# 7. Leaving removes the speaker.
 	if not await _step("client speaker removed", func() -> bool: return not Voice.speakers.has(client), 30): return false
 	_log("voice stats %s transport %s" % [str(Voice.stats), str(Voice.transport.stats)])
 	await Session.leave()
@@ -582,6 +611,16 @@ func _client_voice() -> bool:
 	_mark("client_speaking_room")
 	await _speak(2.2, 0.0563)
 	await _wait_mark("room_checked")
+	await _wait_mark("placed_intercom")
+	var intercom := _entity_named("IntercomRoomAIntercom") as VoiceDevice
+	intercom.begin_local_hold()
+	await _speak(0.6, 0.0563)
+	_mark("client_speaking_intercom")
+	var talk_until := Time.get_ticks_msec() + 15000
+	while not FileAccess.file_exists(_dir().path_join("mark_intercom_checked.txt")) and Time.get_ticks_msec() < talk_until:
+		await _speak(0.3, 0.0563)
+	if is_instance_valid(intercom):
+		intercom.end_local_hold()
 	await Session.leave()
 	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
 
@@ -640,6 +679,13 @@ func _client_until_active() -> bool:
 	Session.set_ready(true)
 	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 40): return false
 	return await _step("both characters spawned", func() -> bool: return WorldSync.players.size() == 2 and WorldSync.local_player() != null, 10)
+
+
+func _entity_named(node_name: String) -> Node:
+	for entity in WorldSync.entities:
+		if is_instance_valid(entity) and str(entity.name) == node_name:
+			return entity
+	return null
 
 
 func _entity(net_id: String) -> Node:

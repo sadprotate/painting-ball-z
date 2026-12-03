@@ -588,3 +588,52 @@ func test_voice_capture_and_modes() -> void:
 	Settings.set_value("voice", "mode", saved_mode)
 	check(8 * 4 + RPC_HEADROOM < EOS_PACKET_LIMIT, "metadata: eight speakers fit one packet")
 
+
+## Recording station (Task 24): explicit start, refused while the microphone is off, blocks
+## voice transmission while recording, bounded duration, local looped playback through the
+## acoustics, cleared on demand. Synthetic chunks; a real microphone is a HUMAN TEST.
+func test_voice_recorder() -> void:
+	var mic: MicCapture = Voice.mic
+	mic.set_process(false)  # headless: synthetic chunks only
+	var saved_consent: Variant = Settings.get_value("voice", "consent", "")
+	var saved_mode: Variant = Settings.get_value("voice", "mode", Voice.Mode.VOICE_ACTIVATION)
+	var saved_max := Voice.config.recorder_max_seconds
+	var station := RecorderStation.new()
+	add_child(station)
+	var recorder := station.recorder
+	Settings.set_value("voice", "consent", "granted")
+	Settings.set_value("voice", "mode", Voice.Mode.OFF)
+	check(recorder.start() != "" and not recorder.recording and not mic.is_requested(&"recorder"), "recorder: refused while the microphone is off")
+	Settings.set_value("voice", "mode", Voice.Mode.VOICE_ACTIVATION)
+	Voice.config.recorder_max_seconds = 0.5
+	check(station.start_recording() == "" and recorder.recording, "recorder: explicit start")
+	check(Voice._suppress.has(&"recording") and mic.is_requested(&"recorder"), "recorder: transmission blocked and microphone requested while recording")
+	var raw := PackedVector2Array()
+	raw.resize(mic.chunk_frames)
+	for i in raw.size():
+		var v := 0.2 * sin(TAU * 300.0 * i / float(mic.sample_rate))
+		raw[i] = Vector2(v, v)
+	for i in 30:
+		mic._process_chunk(raw)
+	check(recorder.recording and absf(recorder.seconds() - 0.3) < 0.02, "recorder: records chunks (%.2f s)" % recorder.seconds())
+	for i in 40:
+		mic._process_chunk(raw)
+	check(not recorder.recording and recorder.seconds() < 0.52, "recorder: stops at the maximum duration (%.2f s)" % recorder.seconds())
+	check(not Voice._suppress.has(&"recording") and not mic.is_requested(&"recorder"), "recorder: suppression and microphone released")
+	var wav := recorder.make_stream(true)
+	check(wav.loop_mode == AudioStreamWAV.LOOP_FORWARD and wav.loop_end == wav.data.size() / 2 and wav.mix_rate == mic.sample_rate, "recorder: looping 16-bit stream")
+	var sources := Acoustics.source_count()
+	station.play(true)
+	check(station.is_playing() and station.looping and sources >= 1, "recorder: local looped playback through a registered acoustics source (%d)" % sources)
+	station.max_loop_seconds = 0.05
+	station._process(0.1)
+	check(not station.is_playing(), "recorder: looped playback stops after max_loop_seconds")
+	station.clear()
+	check(not recorder.has_recording() and recorder.seconds() == 0.0 and station.player.stream == null, "recorder: clear frees the recording")
+	Voice.config.recorder_max_seconds = saved_max
+	Settings.set_value("voice", "consent", saved_consent)
+	Settings.set_value("voice", "mode", saved_mode)
+	station.queue_free()
+	await get_tree().process_frame
+	mic.set_process(true)
+

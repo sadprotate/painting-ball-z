@@ -48,7 +48,7 @@ No new dependencies. EOS SDK voice is part of the already-shipped `EOSSDK-Win64-
 - Speaking intensity from other players is clamped by the host and receivers; ranges are capped by configuration, never by the sender.
 - Global mute is enforced by EOS (hard mute) and by every legitimate client; a modified client could still render audio EOS delivers to it — acceptable for a template (documented in administration.md).
 
-## Voice (Batch 03 Tasks 04, 07–13)
+## Voice (Batch 03 Tasks 04, 07–13, 19–24)
 
 ### Components (Task 04 separation)
 | Concern | Code |
@@ -115,7 +115,30 @@ Capture gain range/default; VAD threshold range/default, activation frames, hang
 | Voice pair (local ENet transport, synthetic microphone) | `bash tests/e2e/run_pair.sh <godot> <dir> host_voice:client_voice --provider=enet` | PASS: lobby voice global, match voice spatial (normal at 4 m gain 0.75, at 25 m 0; shout at 25 m audible), intensity 0.51/0.96, voice noise events with radius = range, hostile metadata clamped, local mute stops reception, speaker removed on leave, channel and microphone released |
 | Real EOS, one identity | `godot --headless --path . res://tests/probes/voice_solo_probe.tscn -- --profile=dev1` | PASS: lobby RTC room connected via Session, 119 frames accepted (0 errors), transmission ends, room and microphone released |
 | Push-to-talk gating (windowed) | `input_gate_probe` (controls.md) | PASS |
+| Voice pair step 6: intercom routing (local transport) | same voice pair | PASS: client holds Intercom A → host grants the hold, voice plays only from Intercom B's speaker (device gain 0.97, direct 0.00, intercom profile bus with 4 effects), 3 `voice_device` noise events, hold released by the host after the client lets go |
+| Unit: recording station | `... unit_tests.tscn -- --profile=dev7 --provider=none --only=voice_recorder` | PASS: refused with the microphone off, explicit start, transmission blocked and microphone requested while recording, stops at the maximum, released after, looping 16-bit stream, playback through a registered acoustics source, loop limit, clear |
+| Map probe: devices | `map_probe` | PASS: 4 devices each paired with another, recorder present; crosshair selects an intercom, a radio and the recorder in first and third person, not from above or out of reach |
 | Two EOS identities hearing each other, real microphones, devices, Windows privacy denial | — | HUMAN TEST REQUIRED (PLAYTEST.md) |
+
+## Remote voice routing (Batch 03 Tasks 19, 21–22)
+- Reusable endpoint: `game/objects/voice_device.gd` (`VoiceDevice`, `net_entity` + `interactable`). Exports `channel` (devices with the same channel are paired), `profile_id`, `display_name`, `volume`, `range_override`, `pedestal` (floor station instead of a wall panel). Any future speaker type only has to provide the contract Voice uses: `receives_from(route_key)`, `speaker_position()`, `voice_profile()`, `hearing_range(voice_range)`, `is_held_by(user_id)`, plus `volume`.
+- Talking: hold E while aiming at the device (`interact_locally` → `begin_local_hold()`: `Voice.begin_device_hold(self)` sets `Voice.tx_route` = the device `net_id`, and `WorldSync.request_interact` asks the host). The hold is the transmission: it ignores push-to-talk and voice activation, but respects "Microphone off", the notice, host mute and suppressions. Release E, leave reach (interact distance + tolerance), open a menu/text field or leave the match → `end_local_hold()` (`WorldSync.request_entity_action(self, &"release")`). Scripted test characters release explicitly.
+- Authority: the host owns `holder` (one talker per device; a second player sees no prompt), validates reach every frame (`_host_hold_valid`, +0.5 m slack), releases when the talker leaves, walks away or the match ends, and replicates `holder` (`get_state`/`apply_state`, so late join in Batch 04 restores it). Voice metadata carries the route index; the host accepts it only while `is_held_by(sender)` (`Voice._host_validate_route`), otherwise the voice is plain proximity.
+- Playback: each listener plays a routed voice from every receiving device's speaker (`VoiceTap.Kind.DEVICE`, profile bus) through `Acoustics` and the device's hearing range, and from the talker's head (DIRECT). Only the loudest of those taps gets gain, so a listener near both hears it once (no duplicate, no echo). Devices never re-transmit what they play (no feedback loop); the talking device does not receive itself; the talker never hears their own voice.
+- Indicator light: white while held, light gray while a paired device is transmitting, dark when idle.
+- `WorldSync.request_entity_action(entity, action)` / `_rpc_entity_action` (new, generic): client → host action on an entity's `host_action(player, action)`; the host derives the player from the sender.
+- Test map (comms area): Intercom rooms A (x 14..20) and B (x 22..28), z 20..26, north doors, wall intercoms on channel `intercom_demo` (profile `intercom`); radios `RadioSouth` (−14, 0, 40) and `RadioNorth` (8, 0, −20) on channel `radio_demo` (profile `radio`, pedestals). A device is a fixed test object, not an inventory item: no batteries, frequencies or progression.
+
+## Audio profiles (Batch 03 Task 20)
+`audio/voice/voice_profile.gd` (`VoiceProfile`) resources in `audio/voice/profiles/`, listed in `VoiceConfig.profiles`: `natural` (unprocessed), `intercom` (+2 dB, 300 Hz–4 kHz band, light atan distortion, 12 m speaker range), `radio` (+1 dB, 500 Hz–3 kHz, lo-fi crunch, 6 m speaker range). Fields: `volume_db`, `highpass_hz`, `lowpass_hz`, `distortion`, `distortion_mode`, `hearing_range`. Each tap's bus gets fresh effect instances (filters first, then distortion) followed by the acoustic low-pass. Only band limiting and mild distortion: no pitch, formant or voice transformation. Replace or edit the .tres files; a profile with all zeros plays the voice unprocessed.
+
+## Recording station (Batch 03 Tasks 23–24)
+- `game/objects/recorder_station.gd` (`RecorderStation`, interactable, local only) + `audio/voice/voice_recorder.gd` (`VoiceRecorder`) + panel `ui/recorder_panel.gd` (`RecorderPanel`: Record, Stop, Play, Play looped, Clear, duration, input meter, status; modal: cursor released, movement blocked; Escape/E or leaving the match closes it).
+- Records only the local microphone, only after Record, up to `VoiceConfig.recorder_max_seconds` (30 s), in memory as 16-bit PCM: never sent, saved, logged or analysed. Refused while the notice is not accepted or the mode is "Microphone off". While recording, all voice transmission is blocked (suppression `&"recording"`) and the microphone is requested as `&"recorder"`.
+- Playback through the station's own `AudioStreamPlayer3D` (bus Voice) registered with `Acoustics` like any positional source, so walking away, through doors, around corners and behind walls changes it. Looped playback stops after `max_loop_seconds` (300 s). Only the local player hears it.
+- Cleared when the player presses Clear, when the match ends or the player leaves (station leaves the tree), and when the game closes. Records only your own microphone: never other players.
+- It validates capture, playback and the acoustic model, not network voice transmission.
+- Test map: recording block west of the sound area: Studio (x −24..−16) and Neighbour (x −32..−24), z 22..30, `StudioNorthDoor` and `StudioConnectingDoor`, zones `studio`/`neighbour` + portals; station at (−20, 0, 28.6) against the south wall.
 
 ## Text chat (Batch 03 Tasks 05–06)
 - Global only, in the lobby and during matches: every connected player receives every valid message regardless of position. No proximity text, private messages, teams or parties.

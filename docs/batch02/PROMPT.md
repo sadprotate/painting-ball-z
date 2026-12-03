@@ -1150,3 +1150,182 @@ Once authorized conditions are satisfied:
 Provide a concise final report with corrections, actual test results, remaining limitations, release link, pull request link and merge commit if merged.
 Do not start Batch 03.
 I will provide a separate Batch 03 development prompt.
+
+
+# Owner brief, 2026-12-03 — Batch 02 Final Human Approval and Merge
+
+MFT — Batch 02 Final Human Approval and Merge
+I have completed the Round 2 human playtest using my desktop and laptop.
+I approve Batch 02. Complete the four final refinements below before merging.
+Continue working on MFT-02-PG and follow all permanent CLAUDE.md instructions.
+CONFIRMED ROUND 2 HUMAN PLAYTEST RESULTS
+
+* Laptop successfully hosted a private lobby.
+* Desktop successfully joined the laptop's private lobby using its code.
+* Both players successfully readied up, started the match, moved and interacted.
+* Desktop successfully hosted a private lobby.
+* Laptop successfully joined the desktop's private lobby using its code.
+* Both players successfully started the match.
+* Entering an incorrect lobby code produces an appropriate error.
+* Retrying with the correct code succeeds without restarting the application.
+* Creating additional lobbies works.
+* Automatic public lobby discovery works without pressing Refresh.
+* A newly created public lobby appeared within approximately 15 seconds.
+* Lobby codes are hidden by default in the lobby interface.
+* The join-by-code field is masked.
+* Copy Code correctly copies the real code while hidden.
+* Walking downstairs is now smooth.
+* Sprinting downstairs is now smooth.
+* Ascending stairs and traversing ramps work correctly.
+* Jumping and landing work correctly.
+* Movement feels good.
+* Stamina depletion, movement slowdown and regeneration work correctly.
+* The room becomes completely dark when both ceiling lights are off.
+* Turning on one ceiling light produces partial illumination.
+* Turning on both lights produces appropriate illumination.
+* Dynamic shadows work.
+* Flashlight illumination works.
+* Lighting changes synchronize between both computers.
+* Third-person camera wall clipping appears resolved on both sides of the character.
+* The third-person camera cannot see through closed doors.
+* Switching back to first person works correctly.
+* Approaching player footsteps sound good.
+
+The private lobby connection issue is no longer a merge blocker.
+Do not claim that the original connection failure's root cause was definitively established. The current build successfully passed real two-computer private lobby testing in both directions.
+Record all confirmed human results accurately.
+FINAL REFINEMENT 01 — Crosshair interaction alignment
+Human testing identified that interacting with objects requires aiming slightly above their visible center.
+This occurs with the beach ball and light switches.
+Investigate:
+
+* Interaction ray origin.
+* Camera orientation.
+* Crosshair screen position.
+* Ray direction.
+* Interaction collision shapes.
+* Object interaction target offsets.
+* Differences between first-person and third-person aiming.
+
+Correct the interaction system so that aiming the center of the crosshair directly at the visible body of an interactable object permits interaction when within range and line of sight.
+The interaction prompt must correspond accurately to the object the player is aiming at.
+Apply the correction to the reusable interaction architecture rather than introducing separate arbitrary offsets for individual objects.
+Verify:
+
+* Beach ball.
+* Light switches.
+* Doors.
+* Readable signs.
+* First-person interaction.
+* Third-person interaction.
+* Interaction distance validation.
+* Obstruction and line-of-sight validation.
+
+Preserve authoritative interaction validation and exclusive object ownership.
+FINAL REFINEMENT 02 — F3 lobby code privacy
+Human testing confirmed that the lobby code is still visible in the F3 diagnostic overlay.
+Correct this.
+
+* Always mask or omit the actual lobby code in F3.
+* Do not reveal the actual lobby code through diagnostic text, notifications or copy confirmations.
+* Preserve all other useful diagnostics.
+* Retain Show Code, Hide Code and Copy Code functionality in the lobby and Escape menu.
+* Copy Code must continue copying the actual code while hidden.
+
+There is no requirement to introduce interactive buttons into F3. Keep the diagnostic overlay simple.
+Players can use the Escape menu to reveal or copy the code when necessary.
+Preserve the permanent streamer-safe interface requirement.
+FINAL REFINEMENT 03 — Reusable flashlight glare
+When a player aims a flashlight directly toward another player's eyes or camera, the receiving player currently does not perceive a sufficiently bright light source.
+Implement a lightweight, reusable flashlight glare effect.
+Requirements:
+
+* Make the active flashlight's light source visibly bright.
+* Produce noticeable but comfortable directional glare when aimed toward another player's viewpoint.
+* Scale the effect according to distance and relevant viewing angles.
+* Prevent the effect through solid walls and closed doors.
+* Remove the effect smoothly when the flashlight is switched off, obstructed or aimed elsewhere.
+* Support multiple flashlight sources without producing excessive accumulated glare.
+* Keep the effect lightweight enough for lower-performance computers.
+* Expose configurable intensity, range and other relevant parameters.
+* Allow future developers to disable or replace the effect.
+
+Do not use rapid flashing or strobing.
+Do not introduce combat, damage, blindness status effects or game-specific mechanics.
+This is strictly a reusable visual lighting effect.
+Preserve the existing synchronized flashlight state, orientation, environmental illumination and shadows.
+Do not change the renderer merely to implement this effect.
+FINAL REFINEMENT 04 — External illumination through open doors
+The lighting room now correctly becomes completely dark when its interior lights are off.
+However, opening the door while the interior lights are off does not allow noticeable external illumination into the room.
+Correct the testing environment's lighting arrangement so that opening the door allows external light to enter and partially illuminate the interior.
+Expected behavior:
+
+1. Interior lights off, door closed and flashlights off: complete environmental darkness.
+2. Interior lights off and door open: external illumination enters through the doorway.
+3. Closing the door restores darkness.
+4. Interior lights operate independently.
+5. Flashlights continue working correctly.
+6. Player and object shadows remain functional.
+7. Both players observe consistent environmental lighting states.
+
+Investigate the placement, range, direction and shadow settings of external light sources.
+Use actual lighting and physical shadow obstruction.
+Do not implement a hidden interior light that automatically switches on when the door opens.
+Do not use a screen overlay to simulate environmental darkness.
+Keep the solution reusable, performant and compatible with the existing renderer.
+PRESERVE THE ROADMAP
+Do not implement Batch 03 features now.
+Wall, corner and closed-door sound occlusion remain scheduled for Batch 03, covering environmental sounds, footsteps, physical interactions and proximity voice.
+Late joining, reconnection and host migration remain scheduled for Batch 04.
+Complete graphics, audio and control customization remains scheduled for Batch 05.
+Preserve all permanent template exclusions, including no health, damage, combat, death, inventory, enemy AI or game-specific mechanics.
+FINAL TESTING AND RELEASE
+Perform focused tests of the four refinements.
+Perform one proportionate final integration and regression pass.
+Preserve validated Batch 01 and Batch 02 functionality.
+Update:
+
+* docs/batch02/STATUS.md
+* docs/batch02/PLAYTEST.md
+* Relevant categorized feature documentation
+* CLAUDE.md where permanent requirements need updating
+
+Record confirmed human tests separately from automated tests and outstanding unverified items.
+Commit and push the final corrections to MFT-02-PG.
+Follow the mandatory distribution workflow:
+
+* Export the updated Windows standalone build.
+* Verify runtime dependencies.
+* Package the complete Windows ZIP.
+* Automatically publish a Round 3 GitHub prerelease targeting the exact tested commit.
+* Provide the release link.
+* Mark superseded builds appropriately while preserving development history.
+
+FINAL MERGE AUTHORIZATION
+I explicitly approve Batch 02 and authorize creating the pull request and merging MFT-02-PG into main after the four final refinements pass their focused tests and the regression pass.
+No additional broad human playtest round is required before merging.
+If a significant unresolved regression or implementation blocker remains, stop and report it before merging.
+Do not claim the owner has human-tested the four new refinements.
+After merging:
+
+* Preserve the development branch.
+* Switch to main.
+* Pull the latest changes.
+* Verify local main matches origin/main.
+* Verify the working directory is clean.
+* Mark Batch 02 completed in the permanent roadmap.
+
+Provide a concise final report containing:
+
+* Final corrections.
+* Actual test results.
+* Known limitations.
+* Final Windows prerelease link.
+* Pull request link.
+* Tested commit.
+* Merge commit.
+* Clean and synchronized main confirmation.
+
+Do not start Batch 03.
+I will provide a separate comprehensive Batch 03 development prompt.

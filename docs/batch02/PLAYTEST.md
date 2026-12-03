@@ -102,4 +102,16 @@ Round 1 (build `v0.0.2-batch02-playtest`, 2026-12-03, desktop + laptop, owner re
 | B10 | NOT RUN | Late-join refusal not reported |
 | — | Noted | Lobby codes visible on screen and in chat (C06, streamer safety) |
 
-Round 2 (build `v0.0.2-batch02-playtest2`): pending. Record R1–R8 as PASS / FAIL / NOT RUN.
+Round 2 (build `v0.0.2-batch02-playtest2`, 2026-12-03, desktop + laptop, owner report). Only explicitly confirmed items are PASS.
+
+| # | Result | Notes |
+| --- | --- | --- |
+| R1 | PASS | Walking and sprinting down stairs smooth; ascent, ramps, jump and landing fine. Walking off an edge not explicitly reported |
+| R2 | PASS | Completely dark with both lamps off, partial with one, appropriate with both; shadows; flashlight; lighting synchronized. Remote beam in the dark and dark room not explicitly reported. **New: no outside light through an open door (final refinement R04)** |
+| R3 | PASS | No clipping on either side, no view through closed doors, back to first person. Corners and tunnel not explicitly reported |
+| R4 | PASS | Private lobby by code in both directions; ready, start, movement, interaction. Transport link line not reported |
+| R5 | PASS | Wrong code → appropriate error; right code works without restart; additional lobbies work |
+| R6 | PASS | Public lobby appeared without Refresh within about 15 s |
+| R7 | FAIL (partial) | Hidden by default in the lobby, Join field masked, Copy Code copies the real code while hidden. **Code still visible in F3 (final refinement R02)**. Escape menu and Show/Hide not explicitly reported |
+| R8 | PASS | Both PCs moved and interacted in matches |
+| — | Noted | Interaction needs aiming slightly above the ball and light switches (R01); a flashlight aimed at the other player's view is not perceived as bright (R03) |

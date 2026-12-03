@@ -103,6 +103,18 @@ Not explicitly confirmed (not counted as passed): private lobby join by code in 
 - Final regression pass after C01–C06 (2026-12-03): ENet regression 18/18 PASS (unit 12/12, player course, test map 26/26, session/private/badproto/gameplay/objects/host-leave/host-crash pairs, cancel join, offline guard, bad code); real EOS single identity: sign-in READY, lobby probe PASS, P2P probe 11/11 PASS, browser probe 11/11 PASS (new lobby after 4.7 s without Refresh); input gate (windowed, ENet) 0 failures. Two-identity EOS checks (private join by code, retries) remain HUMAN TEST REQUIRED: PLAYTEST.md "Round 2" R4–R5.
 - Merge gate: per the owner brief the PR and merge wait for the focused human retest of the private lobby (C04 cannot be verified with one EOS identity).
 
+## Human playtest — round 2 and final approval (2026-12-03)
+Build `v0.0.2-batch02-playtest2`, desktop + laptop over real EOS. Owner-confirmed (HUMAN PASS): laptop hosted a private lobby and the desktop joined by code; desktop hosted a private lobby and the laptop joined by code; both directions readied, started the match, moved and interacted; a wrong code gives an appropriate error; retrying with the right code works without restarting; additional lobbies can be created; public lobby discovery works without Refresh, a new public lobby appeared within about 15 s; lobby codes hidden by default in the lobby; Join-by-Code field masked; Copy Code copies the real code while hidden; walking and sprinting down stairs smooth; stair ascent and ramps; jumping and landing; movement feel; stamina depletion, slowdown and regeneration; lighting room completely dark with both ceiling lamps off, partial light with one, appropriate light with both; dynamic shadows; flashlight illumination; lighting changes synchronized; third-person camera clipping resolved on both sides and no view through closed doors; switching back to first person; approaching footsteps sound good. Owner: C04 is no longer a merge blocker; Batch 02 approved subject to four final refinements; merge authorized after their focused tests and the regression pass.
+Not established: the root cause of the round 1 private-lobby failure (the current build passed two-PC private lobby tests in both directions).
+Reported: interacting needs aiming slightly above the centre of the ball and light switches (R01); lobby code visible in F3 (R02); a flashlight aimed at another player's view is not perceived as bright (R03); with the lamps off, opening the door lets no noticeable outside light in (R04).
+Not explicitly confirmed (not counted as passed): Escape-menu code display and Show/Hide Code, "Transport link" line, remote flashlight beam in the dark hall, dark room, camera in corners and the low tunnel, walking off a real edge after the stair change.
+
+## Final refinements (owner brief, 2026-12-03, merge authorized after they pass)
+- [ ] R01 — Crosshair interaction alignment
+- [ ] R02 — F3 lobby code privacy
+- [ ] R03 — Reusable flashlight glare
+- [ ] R04 — External illumination through open doors
+
 ## Releases
 | Tag | Commit | ZIP | State |
 | --- | --- | --- | --- |

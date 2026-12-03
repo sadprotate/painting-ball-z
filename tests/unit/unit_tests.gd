@@ -62,6 +62,14 @@ func test_lobby_code_privacy() -> void:
 	second._toggle.pressed.emit()
 	check(field.shown_text() == "••••••" and field._toggle.text == "Show Code", "Hide Code masks every field")
 	Session.set_code_revealed(true)
+	check(not (code in DiagnosticsOverlay.lobby_code_text()) and DiagnosticsOverlay.lobby_code_text().begins_with("••••••"),
+			"F3 never shows the code, even when revealed")
+	var overlay := DiagnosticsOverlay.new()
+	add_child(overlay)
+	overlay.visible = true
+	overlay._process(1.0)
+	check(not (code in overlay._label.text) and overlay._label.text.contains("Lobby code: ••••••"), "F3 overlay text masked")
+	overlay.queue_free()
 	Session._reset_session()
 	check(not Session.code_revealed, "new session starts hidden")
 	check(LobbyCodeField.mask("") == "-" and LobbyCodeField.display_text("") == "-", "no code shows a dash")

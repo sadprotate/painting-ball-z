@@ -89,7 +89,7 @@ Batch records preserve the original prompt, progress, decisions, unresolved issu
 - No infinite loading screens. Every asynchronous network operation handles success, failure, timeout and cancellation. Every menu has an appropriate navigation or exit path. Leaving or cancelling a session cleans up underlying network resources.
 - Player character input is disabled while typing in chat or using menus. Menus never pause the multiplayer world.
 - Player names stay separate from authenticated network identities. Names appear in lobbies, chat, administration and diagnostics, never as floating world nameplates.
-- Streamer-safe lobby codes: every on-screen lobby code (lobby, in-game menus, diagnostics) is masked by default with a Show Code/Hide Code toggle and a Copy Code action that copies the real code without revealing it. Codes never appear in chat, notifications or error messages. The reveal choice resets to hidden for every new lobby or session. Use the shared code display component for all future code displays.
+- Streamer-safe lobby codes: every on-screen lobby code (lobby, in-game menus) is masked by default with a Show Code/Hide Code toggle and a Copy Code action that copies the real code without revealing it. Diagnostic overlays always mask it. Codes never appear in chat, notifications, copy confirmations or error messages. The reveal choice resets to hidden for every new lobby or session. Use the shared code display component for all future code displays.
 - Preserve the full roadmap (§10) without implementing future batches prematurely.
 
 ### Permanent template boundaries

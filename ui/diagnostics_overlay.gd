@@ -42,8 +42,7 @@ func _process(delta: float) -> void:
 		"Session state: %s%s" % [Session.State.keys()[Session.state], " (host)" if Session.is_host else ""],
 		"Connection: %s" % Session.connection_status_text(),
 		"Transport link: %s" % (provider.transport_links() if provider.transport_links() != "" else "-"),
-		"Lobby code: %s" % (LobbyCodeField.display_text(Session.lobby_code())
-				+ ("" if Session.code_revealed or Session.lobby_code() == "" else " (hidden)")),
+		"Lobby code: %s" % lobby_code_text(),
 		"Players: %s" % (("%d/%d" % [Session.roster.size(), int(Session.lobby.get("capacity", 0))]) if Session.is_in_session() else "-"),
 		"Local player ID: %s" % (provider.local_user_id if provider.local_user_id != "" else "not signed in"),
 		"Local name: %s" % Settings.get_player_name(),
@@ -53,6 +52,13 @@ func _process(delta: float) -> void:
 		"Packet loss: not measured",
 	])
 	_label.text = "\n".join(lines)
+
+
+## Never the real code, even after Show Code (streamer safety, playtest R02): diagnostics are
+## often on screen while streaming. Reveal or copy it in the lobby or the Escape menu.
+static func lobby_code_text() -> String:
+	var code := Session.lobby_code()
+	return LobbyCodeField.mask(code) + " (hidden; Show/Copy Code in the lobby or Escape menu)" if code != "" else "-"
 
 
 func _ping_text() -> String:

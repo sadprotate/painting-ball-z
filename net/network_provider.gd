@@ -110,6 +110,12 @@ func get_peer_user_id(_peer: MultiplayerPeer, _peer_id: int) -> String:
 	return ""
 
 
+## Diagnostics: how the current transport connections run (e.g. "direct", "relayed"), "" if the
+## provider cannot tell.
+func transport_links() -> String:
+	return ""
+
+
 func _set_status(new_status: Status, message: String) -> void:
 	status = new_status
 	status_message = message

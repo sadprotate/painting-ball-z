@@ -1,7 +1,7 @@
 # Testing and diagnostics
 
 ## Diagnostics overlay (Task 23)
-`ui/diagnostics_overlay.gd` (`DiagnosticsOverlay`, CanvasLayer 20 in `App`), toggled by action `toggle_diagnostics` (F3) on every screen. Refreshes 4×/s: build info, FPS, provider + status, profile, session state (+host), connection status, lobby code, players/capacity, local player ID (provider identity), local name, local peer ID, host name + ID, ping (host: per-player RTT; client: own RTT as measured by the host), packet loss "not measured". Values that are not measured are labelled so, never estimated.
+`ui/diagnostics_overlay.gd` (`DiagnosticsOverlay`, CanvasLayer 20 in `App`), toggled by action `toggle_diagnostics` (F3) on every screen. Refreshes 4×/s: build info, FPS, provider + status, profile, session state (+host), connection status, transport link (EOS: direct or relayed per P2P connection; "-" when unknown), lobby code, players/capacity, local player ID (provider identity), local name, local peer ID, host name + ID, ping (host: per-player RTT; client: own RTT as measured by the host), packet loss "not measured". Values that are not measured are labelled so, never estimated.
 
 ## Logging
 `AppLog` (`core/app_log.gd`): one line per event, `[time] LEVEL [category] message`, to stdout/stderr and Godot's log file (`%APPDATA%\Godot\app_userdata\<game>\logs\godot.log`; concurrent instances share that folder, so use `--log-file <path>` per instance when logs must be separate). Categories: `profile`, `online`, `eos`, `enet`, `session`, `app`, `audio`, `settings`. Logged: SDK init/shutdown, sign-in result and PUID, lobby create/join/leave/close, code collisions, P2P host/client start, handshake rejections with reason, join/leave, state transitions, match start/load/active, timeouts, failures. Never logged: credentials, tokens, chat text, voice.
@@ -32,6 +32,7 @@
 | Input gating | `godot --path . res://tests/probes/input_gate_probe.tscn -- --profile=dev7 --provider=enet` | menus/text fields/sign panel block movement, cursor release (windowed, controls.md) |
 | Test map | `godot --headless --fixed-fps 60 --path . res://tests/probes/map_probe.tscn -- --profile=dev7 --provider=none` | spawns, entity ids, signs, emitter, movement course, out-of-bounds pier ("Test map" below) |
 | EOS lobbies | `res://tests/probes/eos_lobby_probe.tscn -- --profile=dev1` | real EOS, one identity: public/private lobbies, search, code lookup, leave |
+| EOS P2P | `res://tests/probes/eos_p2p_probe.tscn -- --profile=dev1` | real EOS, one identity: relay setting, unreachable host (no EOS event in 30 s), cleanup after a failed attempt (retry and re-host on the same socket), two private lobbies in a row |
 | Offline guard | `res://tests/e2e/session_e2e.tscn -- --profile=dev5 --e2e-role=offline_guard --provider=none` | no lobby action starts without a signed-in provider |
 | Clean-PC DLLs | `python tools/check_dll_dependencies.py build/windows` | every import is in the folder or part of clean Windows (run by the export script) |
 | Lobby browser | `res://tests/probes/browser_probe.tscn -- --profile=dev1` | real EOS: auto search, auto refresh finds a new lobby, ~5 s cadence, no overlap, late-join disabled |

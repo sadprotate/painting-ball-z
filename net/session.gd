@@ -286,7 +286,9 @@ func _join(info: Dictionary, code: String) -> void:
 	if not connected.ok:
 		var reason: String = _join_reject_reason if _join_reject_reason != "" else str(connected.error)
 		if connected.get("timed_out", false) and _join_reject_reason == "":
-			reason = "Could not establish a peer-to-peer connection to the host (timed out). The host may have left, or the network blocks the connection."
+			reason = "Could not establish a peer-to-peer connection to the host (timed out). The host may have left, " \
+					+ "or a firewall blocks the connection. If Windows asked whether MFT may use the network, allow it " \
+					+ "on both computers (it can be hidden behind the game window), then try again."
 		await leave(reason)
 		return
 	_last_host_contact_msec = Time.get_ticks_msec()

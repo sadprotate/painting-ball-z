@@ -41,6 +41,7 @@ func _process(delta: float) -> void:
 		"Profile: %s" % Profile.display_name(),
 		"Session state: %s%s" % [Session.State.keys()[Session.state], " (host)" if Session.is_host else ""],
 		"Connection: %s" % Session.connection_status_text(),
+		"Transport link: %s" % (provider.transport_links() if provider.transport_links() != "" else "-"),
 		"Lobby code: %s" % (Session.lobby_code() if Session.lobby_code() != "" else "-"),
 		"Players: %s" % (("%d/%d" % [Session.roster.size(), int(Session.lobby.get("capacity", 0))]) if Session.is_in_session() else "-"),
 		"Local player ID: %s" % (provider.local_user_id if provider.local_user_id != "" else "not signed in"),

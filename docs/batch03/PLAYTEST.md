@@ -22,6 +22,10 @@ Two PCs over EOS (D host, L client). Automated tests already cover the logic; th
 | H4 | **Kicked-player exclusion (B16):** in the **lobby** (late joining in a running match is a Batch 04 feature): D: the lobby's **Players** button → L's row → **Kick** (confirm). L tries to rejoin the same lobby with the code and from the browser. Then D hosts a new lobby and L joins it. | *L's rejoin is refused: "You were removed from this session and cannot rejoin it." L can join the new lobby (no permanent ban).* |
 | H5 | **End Session (B18):** in a match D: Tab → **End Session** (confirm). | *L: "Session ended — The host ended the session." and the main menu; D on the main menu; both can host/join again; the microphone is released.* |
 
+### Owner results reported in the Batch 04 brief (2026-12-04)
+Human PASS (owner, desktop + laptop over EOS, Batch 03 build): **H1** North and South radios; **H2** host global mute and unmute; remote voice routing; individual voice volume; local mute; host kick (the kick itself; the rejoin attempt is H4); Restart Match; Return Everyone to Lobby.
+Still outstanding, moved to the Batch 04 playtest (`docs/batch04/PLAYTEST.md`): **H3** administrative global mute through intercoms and through radios (two separate checks); **H4** kicked-player session exclusion, now in an otherwise joinable **active match** (late joining exists since Batch 04); **H5** the explicit End Session action; visual check of the simplified **Voice Chat Setup / Voice chat ready** dialogs; visual check of the improved **F3** overlay. Not claimed as passed.
+
 ## Deferred to Batch 06 (three or more players)
 Part C below (C1–C11: vote-kick initiation and resolution, the 50 % approval threshold, tied votes, cooldowns, group moderation, local mute with three players), plus multiple simultaneous speakers, multi-player voice routing (several talkers, intercoms with more than two players) and eight-player performance and stability. None of these has been human-tested.
 

@@ -46,7 +46,7 @@ Branch: `MFT-04-PG` (from `main` @ `62cbb88`). Developer: PG. Target version: 0.
 - [x] 39 — Limited network reliability investigation
 - [x] 40 — Resource cleanup and shutdown
 - [x] 41 — Diagnostics and clean status presentation
-- [ ] 42 — Update Batch 03 human validation records
+- [x] 42 — Update Batch 03 human validation records
 - [x] 43 — Testing environment and development test tools
 - [ ] 44 — Focused automated recovery tests
 - [ ] 45 — Final integration and regression testing
@@ -67,6 +67,7 @@ Branch: `MFT-04-PG` (from `main` @ `62cbb88`). Developer: PG. Target version: 0.
 - **06, 07, 24, 41, 43 (interface):** Host screen "Allow joining a match in progress" (on by default); lobby line states it; browser Players counts reserved places, Status Waiting / In progress / In progress (joinable), auto refresh and Refresh kept; admission messages are short (recovery.md). Player Stats & Management: host-only **Host** menu per row (Mute for All, Make Host, Kick) so rows fit 1152 px (two screenshots: before overflowed, after fits), "Reconnecting" rows, "N reconnecting" count, vote dialog counts connected players. F3: players with reserved times, recovery line, snapshot line, dev tools line (one screenshot). `DevTools` (`--dev-tools`: F8 interruption, F9 host crash) + `--reservation-sec`. Compile 133/133.
 - **38, 40:** Reviewed every exit path (overlay Leave, Cancel while loading, Exit Game, deadlines). New e2e steps in `client_recover`: rejoin the running match, simulated interruption, Leave while reconnecting → main menu at once and still there 4 s later; lobby, world, snapshot queues, roster, epoch, voice transport and rejoin record all released. PASS (ENet). Documented in recovery.md "Cancellation, failure and cleanup".
 - **39:** Limited to the application (no router/Wi-Fi/firewall/ISP work, per brief). Sign-in timeouts: automatic retries (`online/sign_in_attempts` 3, waits 2/5 s) and use of a late EOS answer, with timing logs (networking.md). Real EOS: normal sign-in PASS; forced 0.3 s timeout via a temporary `override.cfg` (removed) → late answer used, READY: PASS. Recovery reliability on lossy links: the client loop, snapshot resends and incomplete-transfer detection cover lost packets; ENet packet-throttle note in sessions.md stays. Laptop behaviour: HUMAN TEST REQUIRED.
+- **42:** Batch 03 records updated with the owner's results from the Batch 04 brief (docs/batch03/PLAYTEST.md "Owner results reported in the Batch 04 brief", STATUS.md closure and check table). Outstanding checks moved into the Batch 04 PLAYTEST.md (Task 47); nothing marked passed that the owner did not report.
 
 ## Decisions
 - D1 (Task 04, no owner guidance): host successor = EOS lobby owner; deterministic fallback by join order because client↔client latency cannot be measured in the star topology (CLAUDE.md §5 asks for best measured latency; documented deviation, recovery.md).

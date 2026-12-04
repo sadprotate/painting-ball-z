@@ -9,7 +9,8 @@
   # With an exported build:
   powershell -ExecutionPolicy Bypass -File tools\launch_instances.ps1 -Count 3 -Exe "build\windows\MFT.exe"
 .NOTES
-  -Enet uses the development-only local ENet provider (not EOS).
+  -Enet uses the development-only local ENet provider (not EOS); with -Exe it also passes --dev-tools,
+  which an exported game needs before it accepts development options.
   -EngineArgs passes extra Godot arguments, e.g. "--headless" or "--quit-after 600".
 #>
 param(
@@ -29,6 +30,7 @@ for ($i = 1; $i -le $Count; $i++) {
   $engine = "--resolution ${Width}x${Height} --position ${x},${y} $EngineArgs"
   $user = "-- --profile=dev$i"
   if ($Enet) { $user += " --provider=enet" }
+  if ($Enet -and $Exe) { $user += " --dev-tools" }  # an exported game accepts development options only with --dev-tools
   if ($Exe) {
     Start-Process -FilePath $Exe -ArgumentList "$engine $user"
   } else {

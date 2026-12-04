@@ -209,10 +209,11 @@ func reservation_left(user_id: String) -> float:
 
 
 ## Reservation length: online/reservation_sec (default 180 s), or a developer override with
-## `-- --reservation-sec=N` for testing (testing_diagnostics.md). Never set from a player menu.
+## `-- --reservation-sec=N` for testing (testing_diagnostics.md; only with the developer
+## configuration, Product.developer_mode()). Never set from a player menu.
 static func reservation_sec() -> float:
 	for arg in OS.get_cmdline_user_args():
-		if arg.begins_with("--reservation-sec="):
+		if arg.begins_with("--reservation-sec=") and Product.developer_mode():
 			return clampf(arg.get_slice("=", 1).to_float(), 5.0, 3600.0)
 	return float(Product.online("reservation_sec", 180.0))
 

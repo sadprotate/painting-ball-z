@@ -40,6 +40,14 @@ static func max_players() -> int:
 	return clampi(int(ProjectSettings.get_setting("product/max_players", HARD_MAX_PLAYERS)), 1, HARD_MAX_PLAYERS)
 
 
+## Developer configuration (testing_diagnostics.md "Development test tools"): a run from the editor
+## or a debug export, or an exported game started with `-- --dev-tools`. Test overrides that change
+## session behaviour (`--reservation-sec`, `--provider=enet`) are ignored without it, so they can
+## never be active in ordinary play by accident.
+static func developer_mode() -> bool:
+	return OS.is_debug_build() or "--dev-tools" in OS.get_cmdline_user_args()
+
+
 ## Reads an online/* setting with a fallback.
 static func online(key: String, default: Variant) -> Variant:
 	return ProjectSettings.get_setting("online/" + key, default)

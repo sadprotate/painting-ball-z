@@ -43,7 +43,7 @@ func create_lobby(options: Dictionary) -> Dictionary:
 	_lobby = {
 		id = LobbyCode.lobby_id_for(code), code = code, host_id = local_user_id,
 		name = str(options.get("name", "Lobby")), host_name = str(options.get("host_name", "")),
-		capacity = int(options.get("capacity", Product.max_players())), members = 1,
+		capacity = clampi(int(options.get("capacity", Product.max_players())), 1, Product.max_players()), members = 1,
 		status = "waiting", app_version = Product.version(), protocol = Product.protocol_version(),
 		late_join = bool(options.get("late_join", false)), public = bool(options.get("public", true)),
 	}

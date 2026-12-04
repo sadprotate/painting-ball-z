@@ -362,6 +362,8 @@ Round 6 tests (2026-12-03, desktop): unit `voice_certificates` (+ `repair_result
   a returning client keeps its chat history (no duplicate history is sent).
 - Limit (EOSG): no `JoinRTCRoom`/`LeaveRTCRoom` bindings, so voice can only follow lobby membership.
 
+Human (owner, real EOS, desktop + laptop, Batch 04 closure): two-way voice after a late join, after a match restart under a new host and after host migration and reconnection; host global mute also blocks intercoms, radios and the local recording station: PASS. Not human-tested: voice after an F8/Wi-Fi interruption without restarting (Batch 06).
+
 ## Text chat (Batch 03 Tasks 05–06)
 - Global only, in the lobby and during matches: every connected player receives every valid message regardless of position. No proximity text, private messages, teams or parties.
 - Server side is the Batch 01 `Session` chat (sessions.md "Chat"): host sanitizes (`TextRules.sanitize_chat`: control/format characters removed, whitespace collapsed), truncates to `online/chat_max_length`, rate-limits (`online/chat_burst_count` per `online/chat_burst_window_sec`, private notice when exceeded) and broadcasts; receivers sanitize again and render plain text (no BBCode). System messages (lobby created, joins, leaves, moderation) never contain the lobby code.

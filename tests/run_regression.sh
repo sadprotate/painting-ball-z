@@ -60,6 +60,7 @@ pair host_leave host_leave:client_hostleft
 pair host_crash host_crash:client_hostleft
 group recovery host_recover client_recover,client_late_recover --reservation-sec=8
 group migration host_migrate client_succ_migrate,client_follow_migrate --reservation-sec=8
+pair devkeys host_devkeys:client_devkeys --e2e-with-app --dev-tools --reservation-sec=8
 run cancel_join 0 timeout 120 "$G" --headless --path . res://tests/e2e/session_e2e.tscn -- --profile=dev3 --e2e-role=client_cancel $PA
 run offline_guard 0 timeout 90 "$G" --headless --path . res://tests/e2e/session_e2e.tscn -- --profile=dev5 --e2e-role=offline_guard --provider=none
 run bad_code 0 timeout 120 "$G" --headless --path . res://tests/e2e/session_e2e.tscn -- --profile=dev4 --e2e-role=client_badcode $PA

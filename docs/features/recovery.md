@@ -202,6 +202,11 @@ everything (`SessionRecovery.abort`, phase TERMINATED/reset).
   departing host, loaded during a match. Ranking: average measured latency to the other candidates
   only when every pair is measured (never in MFT's star topology); otherwise join order, then user ID
   (`explain` gives the reason for F3/log). Decision D1.
+- **Owner decision (Batch 04 closure, 2026-12-04):** join order is accepted for the current template.
+  Preferred final behaviour: the eligible player with the lowest average latency to the remaining
+  players, taking connection reliability (e.g. heartbeat probe loss) into account where meaningful;
+  join order stays the fallback when peer-to-peer measurements are missing. Carried to Batch 06
+  (implement or validate with several real players); needs client↔client measurements first.
 - **Voluntary transfer (Task 24):** host → `offer_transfer(user_id)` (Player Stats & Management "Make
   Host") → the player sees "Become host" Accept/Decline (`online/host_transfer_reply_sec`) → on accept
   the host runs `_hand_over(successor, leaving = false)`: freeze RPC (HOST_TRANSFER everywhere),
@@ -229,6 +234,12 @@ everything (`SessionRecovery.abort`, phase TERMINATED/reset).
   the old host never serves the new epoch; stale-epoch messages are ignored.
 - **Objects (Task 30):** holders are user IDs and survive migration; held objects of departed or
   not-returning players are released; props switch kinematic ↔ simulated through `on_authority`.
+- **Held objects in future games (owner, closure):** the template's rule — an away player's held
+  object is released (`WorldSync.release_objects_of`, called from `Session` and `SessionRecovery`)
+  and drops where it is — is accepted. A game can define its own rules for physical world objects,
+  inventory items and equipped items during disconnection and reconnection (e.g. keep an equipped
+  item with the reserved player, return a carried object to its stand) by replacing those calls and
+  storing the extra state in its entities' `get_state`/`set_state`. MFT has no inventory or equipment.
 - **Lobby continuity (Task 31):** same EOS lobby, code, name, visibility and settings; the code display
   stays masked (streamer-safe rules unchanged).
 - **Admin (Tasks 32–33):** `is_host` moves with authority; the old host loses kick/mute/end controls
@@ -265,6 +276,9 @@ Reconnect after a dropped link: < 1 s. Late join (3.6 KB snapshot): < 1 s. Volun
 players: < 1 s. Unexpected host loss (process killed): about 11 s to detect (no heartbeat), one 10 s
 attempt at the old host, then takeover and reconnection in < 1 s (about 22 s total). EOS timings are
 not measured (one PUID per Windows user): HUMAN TEST REQUIRED.
+Human (owner, real EOS, desktop + laptop, 2026-12-04): host process ended in Task Manager → play resumed
+after about 10 s (one measurement). The owner accepts about 20 s for the template; the synchronized
+freeze during recovery stays.
 
 ### Rollback (Task 29)
 Graceful handover and voluntary transfer: none (the departing host's snapshot is applied after a
@@ -321,4 +335,9 @@ unsent work is lost. Players see "Recovering session..." and then "X is now the 
 - Unexpected host loss detection takes up to ~12 s (heartbeat silence or transport timeout).
 - A player whose own connection is down during a host change may miss it; it returns through the
   lobby owner (EOS) or the deterministic rule (ENet) within the recovery timeout, else fails cleanly.
-- EOS promotion timing after a crash is unverified.
+- EOS promotion after a crash: about 10 s in the owner's two-PC test (one measurement).
+- Human-tested over real EOS (Batch 04 closure, docs/batch04/PLAYTEST.md "Results"): late join with
+  state, late-join refusal, voluntary transfer, graceful and crash migration, rejoin after restart,
+  reservation expiry, kick exclusion, End Session, voice after recovery. Not human-tested (Batch 06):
+  reconnection after a temporary interruption without restarting (F8/Wi-Fi), reconnection with late
+  joining disabled, three or more players.

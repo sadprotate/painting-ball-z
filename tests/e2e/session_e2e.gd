@@ -68,6 +68,8 @@ func _ready() -> void:
 		"host_migrate": ok = await _host_migrate()
 		"client_succ_migrate": ok = await _client_succ_migrate()
 		"client_follow_migrate": ok = await _client_follow_migrate()
+		"host_devkeys": ok = await _host_devkeys()
+		"client_devkeys": ok = await _client_devkeys()
 	_log("RESULT %s %s" % [role, "PASS" if ok else "FAIL"])
 	Audio.stop_all()  # release playing streams before exit (no leak report)
 	await get_tree().process_frame
@@ -131,6 +133,7 @@ func _client() -> bool:
 		return false
 	Session.set_ready(true)
 	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 40): return false
+	if not await _step("developer keys only with --dev-tools", func() -> bool: return DevTools.requested() or _dev_tools_node() == null, 1): return false
 	# Round 6: host → client probe loss and the F3 top line (client side).
 	if not await _step("packet loss measured", func() -> bool: return Session.packet_loss() >= 0.0, 10): return false
 	if not await _step("ping received from host", func() -> bool: return Session.pings.has(Session.local_user_id()), 5): return false
@@ -1062,6 +1065,67 @@ func _client_recover() -> bool:
 			and (Voice.transport == null or Voice.transport.state == VoiceTransport.State.OFF) and RejoinRecord.load_valid().is_empty(), 5): return false
 	_mark("cancel_done")
 	return true
+
+
+## Batch 04 closure: the developer keys through the real input path (app + `--dev-tools`), not only
+## the functions behind them. Host: F8 is refused with a notice, F9 simulates a host crash.
+func _host_devkeys() -> bool:
+	_clear_marks()
+	if not await _step("dev tools present", func() -> bool: return DevTools.requested() and _dev_tools_node() != null, 10): return false
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	Session.host_lobby({name = "E2E dev keys", public = true, capacity = 4, late_join = true})
+	if not await _step("lobby created", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+	_write_code()
+	if not await _step("client in roster", func() -> bool: return Session.roster.size() == 2, 90): return false
+	Session.set_ready(true)
+	if not await _step("all ready", func() -> bool: return Session.all_ready(), 30): return false
+	if Session.start_match() != "": return false
+	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 40): return false
+	await _mark_wait("f8_done", 120)
+	await _press_key(KEY_F8)
+	if not await _step("F8 on the host: refused with a notice", func() -> bool: return _chat.any(func(t: String) -> bool: return t.contains("interruption needs a client")) \
+			and not Session.recovery.is_active() and Session.state == Session.State.ACTIVE, 5): return false
+	await _press_key(KEY_F9)
+	if not await _step("F9: simulated host crash, back to the main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20): return false
+	var rejoin := not RejoinRecord.load_valid().is_empty()
+	RejoinRecord.clear()  # keep the dev1 profile clean for later tests
+	return await _step("rejoin record kept", func() -> bool: return rejoin, 1)
+
+
+## Client: F8 drops the host link, the client reconnects; after the host's F9 it takes over.
+func _client_devkeys() -> bool:
+	if not await _join_and_ready("id_client_devkeys"): return false
+	await _press_key(KEY_F8)
+	if not await _step("F8: reconnecting", func() -> bool: return Session.recovery.is_active(), 5): return false
+	if not await _step("F8: reconnected", func() -> bool: return not Session.recovery.is_active() and Session.state == Session.State.ACTIVE \
+			and Session.link_up() and WorldSync.local_player() != null, 40): return false
+	_mark("f8_done")
+	if not await _step("host F9: took over as host", func() -> bool: return Session.is_host and Session.state == Session.State.ACTIVE \
+			and not Session.recovery.is_active() and Session.epoch == 1, 60): return false
+	await Session.leave()
+	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
+
+
+func _dev_tools_node() -> Node:
+	if App.instance == null:
+		return null
+	for child in App.instance.get_children():
+		if child is DevTools:
+			return child
+	return null
+
+
+func _press_key(keycode: Key) -> void:
+	var down := InputEventKey.new()
+	down.keycode = keycode
+	down.physical_keycode = keycode
+	down.pressed = true
+	Input.parse_input_event(down)
+	await get_tree().process_frame
+	var up := down.duplicate() as InputEventKey
+	up.pressed = false
+	Input.parse_input_event(up)
+	await get_tree().process_frame
 
 
 func _client_late_recover() -> bool:

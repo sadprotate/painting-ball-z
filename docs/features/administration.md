@@ -64,6 +64,10 @@ Host migration and reconnection must carry over: `Session.excluded` and `Session
 - Kicked players stay excluded through reconnection, application restart and migration; exclusion is
   checked before readmission even when late joining is enabled (recovery group e2e).
 - "Make Host" (voluntary transfer): see settings_ui.md / recovery.md.
+- Human (owner, real EOS, two PCs, Batch 04 closure): administrative authority moves to the new host
+  and stays there after the old host reconnects; host global mute blocks intercom, radio and the local
+  recording station; a kicked player cannot rejoin a joinable active match (repeated attempts); End
+  Session returns both PCs to the main menu: PASS.
 
 ## Tests
 | Test | Command | Result |
@@ -73,7 +77,7 @@ Host migration and reconnection must carry over: `Session.excluded` and `Session
 | Admin pair (local ENet) | `bash tests/e2e/run_pair.sh <godot> <dir> host_admin:client_admin --provider=enet` | PASS: client host-actions refused (6), forged vote against the host refused by the host; global mute (client told, capture stopped, nothing heard on the host), unmute (heard again); restart (new match id, door/ball/position/stamina reset on both, mute and voice channel kept); return to lobby (same code, world gone, ready reset) and second match; kick (roster, character, speaker, exclusion, message; client "Removed from session", voice released; rejoin refused); end session; new session admits the player; end session for everyone ("Session ended") |
 | Vote group (three instances, local ENet) | `bash tests/e2e/run_group.sh <godot> <dir> host_vote client_vote,client_target --provider=enet` | PASS: vote against the host refused; vote 1 (2 of 3 needed): initiator auto-Yes, duplicate refused, target Yes refused, target No + host No → failed early; cooldown refused; vote 2 cancelled when the target left (target rejoins, not excluded); vote 3 passed with the host's Yes → target removed by vote, rejoin refused |
 | Layout | `screenshot_probe ... --shot-match --shot-players` | checked once (Batch 03) |
-| Real EOS: lobby kick, hard mute, two PCs | — | HUMAN TEST REQUIRED (PLAYTEST.md Part B) |
+| Real EOS: lobby kick, hard mute, two PCs | — | PASS (owner: Batch 03 approval; Batch 04 B13–B15) |
 | Real multiplayer vote kick and other 3+ player human tests | — | Deferred to Batch 06 (owner decision, Batch 03 round 2); the automated group and unit rules above stay in the regression suite |
 
 ## History

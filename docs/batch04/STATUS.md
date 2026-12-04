@@ -87,12 +87,14 @@ Branch: `MFT-04-PG` (from `main` @ `62cbb88`). Developer: PG. Target version: 0.
 - D8 (Task 43): developer tools only behind `-- --dev-tools` (also in exported builds, for the human playtest); F7 previews the Batch 03 voice chat setup dialogs with a scripted result so the carried visual check is possible on a PC that already has the certificate.
 - D9 (Task 39): sign-in retries only on timeouts (3 attempts), accepting a late success; other EOS errors are shown at once.
 - D10 (Task 31): the new host retries failed lobby attribute updates every 3 s (EOS ownership may arrive after the migrate message).
+- D11 (closure): the F8 report did not reproduce, so no implementation changed and v0.0.4 was not rebuilt or republished; only tests and documents changed.
+- D12 (closure, owner): join-order host selection accepted for now; lowest average latency with connection reliability is the preferred final behaviour, carried to Batch 06 with join order as the fallback.
 
 ## Questions
 
 ## Issues
 - I2 (Task 45, fixed): exit-time segfault of the `-s` EOS test scripts introduced by Task 39's late sign-in listener.
-- I3 (open, not a defect found in testing): EOS promotion timing after a crash, P2P to the new host's socket and voice continuity need two EOS identities: HUMAN TEST REQUIRED (PLAYTEST.md Part B).
+- I3 (closed by the owner's playtest, 2026-12-04): EOS promotion after a crash (Task Manager, about 10 s), P2P to the new host and voice continuity PASS with two real identities.
 - I1 (Task 44, fixed): EOS epoch socket names with `-` were refused by EOSG; found by the real-EOS probe, not by ENet.
 
 ## Releases
@@ -104,17 +106,18 @@ Branch: `MFT-04-PG` (from `main` @ `62cbb88`). Developer: PG. Target version: 0.
 | Area | Automated (this desktop) | Result | Human |
 | --- | --- | --- | --- |
 | Unit (recovery state machine, registry, snapshots, host selection, admission, reservations, rejoin record + Batch 01–03) | `unit_tests` | PASS | — |
-| Late join, reservation, reconnect, kick exclusion, intentional leave, cancel during recovery | ENet recovery group | PASS | Part B (B2–B7, B14) |
-| Voluntary transfer, crash migration, reservation expiry, End Session without migration | ENet migration group | PASS | Part B (B8–B11, B15) |
-| Host leaves / host crashes in the lobby → takeover | ENet `host_leave`, `host_crash` pairs | PASS | Part B (B10, B11) |
-| Batches 01–03 (sessions, gameplay, objects, voice, admin, vote, acoustics, settings, map, course) | ENet regression | PASS | Batch 03 approved; carried checks in Part B |
-| EOS sign-in (incl. forced timeout → late answer), lobbies, epoch-1 socket, recovery attributes, P2P cleanup, browser, voice room, certificate check | real EOS, one identity | PASS | laptop sign-in B18 |
-| Two EOS identities: promotion after a crash, P2P on the new host socket, voice after recovery | — | NOT RUN (needs two identities) | **HUMAN TEST REQUIRED** |
-| Input gating, menus | windowed `input_gate_probe` | PASS | Part A |
-| Player panel layout, F3 | screenshots (3) | checked | A3, A4 |
+| Late join, reservation, reconnect, kick exclusion, intentional leave, cancel during recovery | ENet recovery group | PASS | PASS: B2, B3, B6, B7, B14. NOT RUN: B4, B5 → Batch 06 |
+| Voluntary transfer, crash migration, reservation expiry, End Session without migration | ENet migration group | PASS | PASS: B8–B11, B15 |
+| Host leaves / host crashes in the lobby → takeover | ENet `host_leave`, `host_crash` pairs | PASS | PASS in a match (B10, B11) |
+| Batches 01–03 (sessions, gameplay, objects, voice, admin, vote, acoustics, settings, map, course) | ENet regression | PASS | Batch 03 approved; carried H3–H5 PASS (B13–B15) |
+| EOS sign-in (incl. forced timeout → late answer), lobbies, epoch-1 socket, recovery attributes, P2P cleanup, browser, voice room, certificate check | real EOS, one identity | PASS | laptop sign-in B18 not reported |
+| Two EOS identities: promotion after a crash, P2P on the new host socket, voice after recovery | — | NOT RUN (needs two identities) | PASS (owner, desktop + laptop; crash recovery about 10 s) |
+| Input gating, menus | windowed `input_gate_probe` | PASS | Part A not reported |
+| Player panel layout, F3 | screenshots (3) | checked | A3, A4 not reported (F3 → Batch 06) |
+| Developer keys F8/F9 through the input path; none without `--dev-tools` (closure) | ENet `devkeys` pair; `session_ui`, `session_private` | PASS | F8 not activated by the owner (A5, B4 → Batch 06) |
 | Three or more players | — | NOT RUN | Deferred to Batch 06 (Part C) |
 
-## Completion report
+## Completion report (before the human playtest; see Closure)
 - **Done:** Tasks 01–49 on `MFT-04-PG`: late joining with authoritative state, 3-minute reservations and reconnection (also after a restart: Rejoin), kick exclusion, voluntary host transfer, graceful handover, automatic crash migration with authority epochs and split-brain step-down, state snapshots (players, ball, doors, lights, moderation, admin), browser/lobby/panel/F3 updates, developer test tools, sign-in timeout retries, Batch 03 records, docs, playtest checklist, version 0.0.4 / protocol 4, export and prerelease.
 - **Automated:** unit 33/33; ENet regression 27/27 PASS (after the two fixes in Task 45); real EOS with one identity PASS (sign-in incl. forced timeout, lobby/epoch socket/attributes, P2P, browser, voice room, certificate check); windowed input checks 0 failures; exported exe EOS sign-in PASS.
 - **Not tested (HUMAN TEST REQUIRED):** everything with two EOS identities — real late join, reconnect, host transfer and crash migration over EOS, P2P to the new host, voice after recovery, the laptop's sign-in behaviour, carried Batch 03 checks (PLAYTEST.md Parts A and B). Three or more players: deferred to Batch 06 (Part C).
@@ -122,3 +125,24 @@ Branch: `MFT-04-PG` (from `main` @ `62cbb88`). Developer: PG. Target version: 0.
 - **Decisions without owner guidance:** D1–D10 above.
 - **External setup:** none beyond Batch 03 (same EOS product; the restricted client values are packed in `MFT.pck`).
 - Stopped at the batch boundary: no pull request, no merge, no Batch 05 branch.
+
+## Closure (owner brief "Batch 04 Human Approval and Final Closure", 2026-12-04)
+- [x] C01 — Human validation recorded: real EOS, desktop + laptop, two identities (PLAYTEST.md "Results"). Batch 04 approved; no confirmed gameplay bugs.
+- [x] C02 — F8 developer key investigated: No reproducible defect. F8 is handled by `DevTools` (`ui/dev_tools.gd`), which exists only when the game starts with `-- --dev-tools` (the flag after `--`), and acts only on a **client** in a session that is not already recovering (on the host it shows "DEV: interruption needs a client in a session."). Automated checks (2026-12-04): new ENet pair `devkeys` (`host_devkeys` + `client_devkeys`, full app + `--dev-tools`) presses the real keys through `Input.parse_input_event`: client F8 → reconnecting → reconnected; host F8 → refused with the notice; host F9 → simulated crash, rejoin record kept, the client takes over at epoch 1: PASS. `session_ui` and `session_private` now also check that no developer keys exist without `--dev-tools`: PASS. Exported v0.0.4 exe started from Windows PowerShell 5.1 with `.\MFT.exe -- --dev-tools`: log "Development test tools enabled" (PowerShell passes `--` through unchanged); with the flag before `--` (`MFT.exe --dev-tools`) or from a double-click/shortcut the tools stay off. Likely causes (unconfirmed; the playtest setup is not observable here): the game was started without `-- --dev-tools`, F8 was pressed on the host, or the laptop's F8 is a hardware key (Fn+F8). How to confirm next time: F3 shows a `Dev tools: ON` line and the log contains `[dev] Development test tools enabled`.
+- [x] C03 — Outstanding human checks carried to Batch 06, not marked human-tested: B4 (reconnection after a temporary interruption without restarting), B5 (reserved reconnection with late joining disabled), A5 (voice chat setup / certificate repair dialogs), A4 (F3), Part C (three or more players, group recovery).
+- [x] C04 — Host selection: join order accepted (D12); connection-quality selection carried to Batch 06 (recovery.md "Host selection").
+- [x] C05 — Held objects: current behaviour accepted; customization note for future games (recovery.md "Held objects in future games"). No inventory or equipment mechanics.
+- [x] C06 — Technical limits accepted: about 20 s migration budget (human crash test about 10 s), synchronized freeze kept; no network, firewall, router or certificate changes.
+- [x] C07 — Documents: this file, PLAYTEST.md, recovery.md, testing_diagnostics.md, administration.md, communication.md, networking.md, CLAUDE.md roadmap (Batch 04 completed and human-approved; Batch 06 carry-overs). `tests/run_regression.sh` gains the `devkeys` pair.
+- [x] C08 — Tests run for the closure (only what changed): `devkeys` pair PASS; `session_ui` and `session_private` pairs PASS; exported exe dev-tools flag check PASS. No implementation change, so no full regression and no new export (release stays `v0.0.4-batch04-playtest`).
+- [x] C09 — Pull request and merge: see the final closure report (the merge commit cannot be recorded on the branch before merging).
+
+### Confirmed defects
+None from the human playtest.
+
+### Technical uncertainties (not defects; Batch 06)
+- Why F8 could not be activated (C02): not reproduced; probable launch-option or keyboard cause.
+- Laptop EOS sign-in timeouts: mitigated by automatic retries (Task 39); no laptop observation or log from this playtest; cause unconfirmed (networking.md).
+- EOS host promotion and recovery time: one human measurement (about 10 s); behaviour with three or more players, consecutive migrations and reconnection during a migration unmeasured.
+- Successor by join order instead of measured latency (D1, D12).
+- The owner's Wi-Fi sometimes drops during ordinary gaming; not investigated (out of scope); recovery is designed for such interruptions.

@@ -59,5 +59,42 @@ To be played with friends before MFT 1.0 acceptance. **Not human-tested; do not 
 ## Automated coverage (reference, not a substitute)
 STATUS.md "Check". Local ENet tests prove session logic only; real EOS was tested with one identity (sign-in, lobbies, epoch socket, attributes). Two-identity EOS behaviour — lobby promotion after a crash, P2P on the new host socket, voice continuity — is exactly what Part B checks.
 
-## Results
-(fill in)
+## Results — owner, 2026-12-04 (desktop + laptop, real EOS, two identities)
+**Batch 04 approved.** No confirmed gameplay bugs. The owner's first observations about the beach ball interaction and the microphone recording were rechecked later in the same playtest: both behaved correctly. Human results only; automated and simulated results are in STATUS.md "Check".
+
+| # | Result | Owner's observation |
+| --- | --- | --- |
+| A1 | Not reported separately | The late-join checkbox was used for B2/B3. |
+| A2 | PASS (automatic refresh) | Automatic lobby browser refresh. Players/Status columns not reported separately. |
+| A3 | Not reported | — |
+| A4 | Not reported | Carried F3 visual check → Batch 06. |
+| A5 | NOT RUN | Developer keys were not activated (see "F8 developer key"). Visual check of the voice chat setup (certificate repair) dialogs → Batch 06. |
+| A6 | Not reported | — |
+| B1 | Not reported separately | Joining worked throughout B2–B15. |
+| B2 | PASS | Joined an active match; existing world state, beach ball position, door and light states synchronized; two-way voice after the late join. |
+| B3 | PASS | Refused when late joining was disabled. |
+| B4 | NOT RUN | F8 could not be activated. Automatic reconnection after a temporary interruption **without restarting** is not human-tested → Batch 06. |
+| B5 | NOT RUN | Reserved-player reconnection with late joining disabled → Batch 06. |
+| B6 | PASS | The three-minute reservation expired; the place became available; the player joined normally and spawned at the normal starting position. |
+| B7 | PASS | Rejoin offered after restarting the application; original character position restored. |
+| B8 | PASS | Host transfer request and acceptance; administrative authority moved to the new host; match restart under the new host; voice after the restart. |
+| B9 | PASS | The replacement host keeps administrative authority. |
+| B10 | PASS | Automatic host migration when the host left on purpose; the original host reconnected as a regular player. |
+| B11 | PASS | Host process ended in Task Manager (F9 not used): gameplay froze during recovery and resumed; recovery took **about 10 s**; beach ball interactions worked after the migration; the original host reconnected as a regular player. |
+| B12 | PASS | Voice after host migration and reconnection. |
+| B13 | PASS | Host global mute works and blocks intercom and radio transmission and the local recording station. |
+| B14 | PASS | A kicked player could not rejoin the otherwise joinable active match, including repeated attempts. |
+| B15 | PASS | End Session returned both computers to the main menu. |
+| B16 | Not reported | — |
+| B17 | Not reported | — |
+| B18 | Not reported | No laptop sign-in observation or log; the sign-in timeout question stays open (networking.md). |
+
+### F8 developer key (closure investigation)
+No reproducible defect. F8 is handled by `DevTools` (`ui/dev_tools.gd`), which exists only when the game starts with `-- --dev-tools` (the flag after `--`), and acts only on a **client** in a session that is not already recovering (on the host it shows "DEV: interruption needs a client in a session."). Automated checks (2026-12-04): new ENet pair `devkeys` (`host_devkeys` + `client_devkeys`, full app + `--dev-tools`) presses the real keys through `Input.parse_input_event`: client F8 → reconnecting → reconnected; host F8 → refused with the notice; host F9 → simulated crash, rejoin record kept, the client takes over at epoch 1: PASS. `session_ui` and `session_private` now also check that no developer keys exist without `--dev-tools`: PASS. Exported v0.0.4 exe started from Windows PowerShell 5.1 with `.\MFT.exe -- --dev-tools`: log "Development test tools enabled" (PowerShell passes `--` through unchanged); with the flag before `--` (`MFT.exe --dev-tools`) or from a double-click/shortcut the tools stay off. Likely causes (unconfirmed; the playtest setup is not observable here): the game was started without `-- --dev-tools`, F8 was pressed on the host, or the laptop's F8 is a hardware key (Fn+F8). How to confirm next time: F3 shows a `Dev tools: ON` line and the log contains `[dev] Development test tools enabled`.
+
+### Carried to Batch 06 (not human-tested; do not mark as passed)
+- B4: automatic reconnection after a temporary interruption without restarting the application (client: `.\MFT.exe -- --dev-tools`, then F8 on the **client** — Fn+F8 on laptops where F8 is a hardware key — or Wi-Fi off ~10 s and on).
+- B5: reserved-player reconnection when ordinary late joining is disabled.
+- A5: visual check of the voice chat setup (certificate repair) dialogs (F7 preview); A4: F3 visual check.
+- Part C: group recovery and every test with three or more players, plus validating connection-quality-based host selection (recovery.md "Host selection").
+- Not reported above (A1, A3, A6, B1, B16–B18): recheck when convenient; not marked passed.

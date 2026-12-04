@@ -2,7 +2,7 @@
 
 Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 
-**State: round 4 (critical voice and microphone corrections, owner brief "Batch 03 Round 4") in progress. Round 3 published as `v0.0.3-batch03-playtest3`; its two-PC test failed (laptop never joined the EOS voice room; microphones went silent after device changes). Part C deferred to Batch 06.**
+**State: round 4 (critical voice and microphone corrections) done and published as `v0.0.3-batch03-playtest4`. Microphone cause confirmed and fixed; voice room cause not confirmed (the joining laptop was never connected to the EOS voice room; this build records EOS's reason). Waiting for the owner's two-PC retest (PLAYTEST.md "Round 4", W0–W8) before the rest of Part B. Part C deferred to Batch 06.**
 
 ## Tasks
 - [x] 01 — Project preparation and branch creation
@@ -82,7 +82,7 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 - [x] P01 — Joining client never connects to the EOS voice room: investigated; cause **not confirmed** (no EOS reason was recorded in round 3); evidence collection added (below); joiner path HUMAN TEST REQUIRED
 - [x] P05 — Diagnostic precision (F3, periodic log, EOS SDK log)
 - [x] P04/P06/P07 — Pipeline verification and regression (one PC; two-PC voice HUMAN TEST REQUIRED, PLAYTEST.md "Round 4")
-- [ ] Release round 4 prerelease
+- [x] Release round 4 prerelease (`v0.0.3-batch03-playtest4`, Releases)
 
 **Round 3 two-PC playtest logs (same session; the laptop clock reads exactly 3 h earlier, minutes and seconds match):**
 - Desktop (host): EOS sign-in, public lobby, voice room connected within 1 s, notifications registered, own participant joined and audio enabled; laptop joined the lobby and P2P (relayed from the desktop's view); match started with 2 players; 5,289 frames sent, 0 refused, **0 received, 0 other participants, laptop "not seen in the voice room"** for the whole session.
@@ -220,4 +220,5 @@ Round 3 (critical network voice failure; local = development ENet transport):
 | --- | --- | --- | --- |
 | `v0.0.3-batch03-playtest` | `e829ac4` | `MFT-v0.0.3-Batch03-Windows.zip` (48.2 MB, SHA-256 `eebb2948a15f79fb5639775d972fd8665d62012296a6f0ce542242523072f13e`) | Round 1. **Superseded by `v0.0.3-batch03-playtest2`** (title and notes marked; tag kept). Solo playtest done: chat invisible (C01), push-to-talk unclear (C02). https://github.com/sadprotate/MFT/releases/tag/v0.0.3-batch03-playtest |
 | `v0.0.3-batch03-playtest2` | `0a5a5f0` | `MFT-v0.0.3-Batch03-Windows-r2.zip` (48.2 MB, SHA-256 `abca6a77542c6be47900db8d6b5152afcf82560e852b189bb33bdfcac90902a6`) | Round 2 (C01–C04). Dependency check PASS, exe EOS sign-in PASS, ZIP integrity and file list checked (8 files, no standalone credentials), upload confirmed. Two-PC test: no audible network voice (BUG-001). **Superseded by `v0.0.3-batch03-playtest3`** (title and notes marked; tag kept). https://github.com/sadprotate/MFT/releases/tag/v0.0.3-batch03-playtest2 |
-| `v0.0.3-batch03-playtest3` | `24f9dfd` | `MFT-v0.0.3-Batch03-Windows-r3.zip` (48.3 MB, SHA-256 `d30dc70ac2be8b0408cdca21eafa907f008ccbc91342522b934b587871022743`) | Round 3 (BUG-001 diagnostics, self-test and retries; BUG-002; UI-001). Dependency check PASS, exe EOS sign-in PASS, **exported exe voice self-test PASS** (150/150 accepted, 95 tone frames returned with sound, peak −19 dB), ZIP integrity and file list checked (8 files, no standalone credentials), upload confirmed. Awaiting V1–V3/V5. https://github.com/sadprotate/MFT/releases/tag/v0.0.3-batch03-playtest3 |
+| `v0.0.3-batch03-playtest3` | `24f9dfd` | `MFT-v0.0.3-Batch03-Windows-r3.zip` (48.3 MB, SHA-256 `d30dc70ac2be8b0408cdca21eafa907f008ccbc91342522b934b587871022743`) | Round 3 (BUG-001 diagnostics, self-test and retries; BUG-002; UI-001). Dependency check PASS, exe EOS sign-in PASS, **exported exe voice self-test PASS** (150/150 accepted, 95 tone frames returned with sound, peak −19 dB), ZIP integrity and file list checked (8 files, no standalone credentials), upload confirmed. Two-PC test failed (laptop never in the voice room; microphones silent after device changes). **Superseded by `v0.0.3-batch03-playtest4`** (title and notes marked; tag kept). https://github.com/sadprotate/MFT/releases/tag/v0.0.3-batch03-playtest3 |
+| `v0.0.3-batch03-playtest4` | `827db06` | `MFT-v0.0.3-Batch03-Windows-r4.zip` (48.3 MB, SHA-256 `a9cd45d975e71b7b56043eb30fc50f53aea18f442d4c246e7d895b957e965e76`) | Round 4 (microphone lifecycle fix; EOS SDK log, voice room evidence, clock check). Dependency check PASS, exported exe EOS sign-in and **voice self-test checks all PASS** (150/150 accepted, 80 tone frames returned with sound, peak −18 dB, `[eos-sdk]` lines present, no tokens or lobby IDs), ZIP integrity and file list checked (8 files, no standalone credentials), upload confirmed. Awaiting W0–W8. https://github.com/sadprotate/MFT/releases/tag/v0.0.3-batch03-playtest4 |

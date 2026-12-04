@@ -10,8 +10,8 @@ Branch: `MFT-04-PG` (from `main` @ `62cbb88`). Developer: PG. Target version: 0.
 - [x] 03 — Preserve the master roadmap
 - [x] 04 — Research the existing multiplayer architecture
 - [x] 05 — Reusable multiplayer recovery state machine
-- [ ] 06 — Configurable late joining
-- [ ] 07 — Active lobby discovery and admission
+- [x] 06 — Configurable late joining
+- [x] 07 — Active lobby discovery and admission
 - [x] 08 — Reusable world state registry
 - [x] 09 — Authoritative world state snapshots
 - [x] 10 — Snapshot distribution and consistency
@@ -28,7 +28,7 @@ Branch: `MFT-04-PG` (from `main` @ `62cbb88`). Developer: PG. Target version: 0.
 - [x] 21 — Session exclusion and reconnection security
 - [x] 22 — Host candidate eligibility
 - [x] 23 — Host connection quality assessment
-- [ ] 24 — Voluntary host transfer
+- [x] 24 — Voluntary host transfer
 - [x] 25 — Graceful host departure
 - [x] 26 — Unexpected host loss detection
 - [x] 27 — Automatic host migration
@@ -45,9 +45,9 @@ Branch: `MFT-04-PG` (from `main` @ `62cbb88`). Developer: PG. Target version: 0.
 - [ ] 38 — Recovery cancellation and failure handling
 - [ ] 39 — Limited network reliability investigation
 - [ ] 40 — Resource cleanup and shutdown
-- [ ] 41 — Diagnostics and clean status presentation
+- [x] 41 — Diagnostics and clean status presentation
 - [ ] 42 — Update Batch 03 human validation records
-- [ ] 43 — Testing environment and development test tools
+- [x] 43 — Testing environment and development test tools
 - [ ] 44 — Focused automated recovery tests
 - [ ] 45 — Final integration and regression testing
 - [ ] 46 — Categorized implementation documentation
@@ -64,6 +64,7 @@ Branch: `MFT-04-PG` (from `main` @ `62cbb88`). Developer: PG. Target version: 0.
   - Tests: unit 33/33 PASS (new: recovery state machine, registry incl. cross-scope restore, snapshot transfer, host selector, admission, reservations/session state, rejoin record). ENet e2e PASS: recovery group, migration group, `host_leave`/`host_crash` + `client_hostleft` (now takeover), admin pair, objects pair, vote group. ENet proves session logic only; EOS two-identity behaviour is HUMAN TEST REQUIRED.
   - Bugs found by e2e and fixed: old host reserved players during its own handover (now ignored while handing over); RESTORING waited for released players (released places now count as back); world sections of the handover snapshot were skipped because their dependency was restored in a separate pass (registry fixed, unit check added); a crashed host was waited for (now only reserved).
   - Changed expectations: `client_hostleft` takes over instead of failing; `host_vote` ends with End Session (Leave now hands over); `client_admin` accepts the late-join refusal for a kicked player when late joining is off (exclusion in a joinable match is covered by the recovery group).
+- **06, 07, 24, 41, 43 (interface):** Host screen "Allow joining a match in progress" (on by default); lobby line states it; browser Players counts reserved places, Status Waiting / In progress / In progress (joinable), auto refresh and Refresh kept; admission messages are short (recovery.md). Player Stats & Management: host-only **Host** menu per row (Mute for All, Make Host, Kick) so rows fit 1152 px (two screenshots: before overflowed, after fits), "Reconnecting" rows, "N reconnecting" count, vote dialog counts connected players. F3: players with reserved times, recovery line, snapshot line, dev tools line (one screenshot). `DevTools` (`--dev-tools`: F8 interruption, F9 host crash) + `--reservation-sec`. Compile 133/133.
 
 ## Decisions
 - D1 (Task 04, no owner guidance): host successor = EOS lobby owner; deterministic fallback by join order because client↔client latency cannot be measured in the star topology (CLAUDE.md §5 asks for best measured latency; documented deviation, recovery.md).

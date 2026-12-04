@@ -64,18 +64,33 @@ func _process(delta: float) -> void:
 		"Connection: %s" % Session.connection_status_text(),
 		"Transport link: %s" % (provider.transport_links() if provider.transport_links() != "" else "-"),
 		"Lobby code: %s" % lobby_code_text(),
-		"Players: %s" % (("%d/%d" % [Session.roster.size(), int(Session.lobby.get("capacity", 0))]) if Session.is_in_session() else "-"),
+		"Players: %s" % (("%d/%d connected%s" % [Session.connected_count(), int(Session.lobby.get("capacity", 0)), _reserved_text()]) if Session.is_in_session() else "-"),
 		"Local player ID: %s" % (provider.local_user_id if provider.local_user_id != "" else "not signed in"),
 		"Local name: %s" % Settings.get_player_name(),
 		"Local peer ID: %s" % (str(Session.local_peer_id()) if Session.local_peer_id() != 0 else "-"),
 		"Host: %s" % ("%s (%s)" % [host.name, host.user_id] if not host.is_empty() else "-"),
 		"Ping and packet loss per player: %s" % _ping_text(),
 	])
+	if Session.is_in_session() or Session.recovery.phase != RecoveryState.Phase.NONE:
+		lines.append(Session.recovery_node.diagnostics_text())
+		lines.append(StateSync.diagnostics_text())
+	if DevTools.requested():
+		lines.append(DevTools.diagnostics_text())
 	if Product.voice_enabled():
 		lines.append(Voice.diagnostics_text())
 	lines.append(Acoustics.diagnostics_text())
 	lines.append(Admin.diagnostics_text())
 	_label.text = "\n".join(lines)
+
+
+## ", 1 reserved: Ann 2:41 left" (reservation times: the host's clock; clients from the last session state).
+static func _reserved_text() -> String:
+	var parts := PackedStringArray()
+	for entry in Session.roster_list():
+		if entry.get("away", false):
+			var left := Session.reservation_left(entry.user_id)
+			parts.append("%s %s" % [entry.name, "%d:%02d left" % [int(left) / 60, int(left) % 60] if left >= 0.0 else "reconnecting"])
+	return ", %d reserved: %s" % [parts.size(), ", ".join(parts)] if not parts.is_empty() else ""
 
 
 ## Never the real code, even after Show Code (streamer safety, playtest R02): diagnostics are

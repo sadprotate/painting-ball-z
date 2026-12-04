@@ -56,6 +56,8 @@ func _ready() -> void:
 	_layer(7).add_child(RecoveryOverlay.new())
 	_dialogs = _full_rect_holder(_layer(10))
 	_layer(20).add_child(DiagnosticsOverlay.new())
+	if DevTools.requested():
+		add_child(DevTools.new())
 	Session.recovery_node.transfer_offered.connect(_on_transfer_offered)
 	Session.recovery_node.transfer_finished.connect(func(_ok: bool, text: String) -> void: Session.local_notice(text))
 	Session.state_changed.connect(_on_session_state)

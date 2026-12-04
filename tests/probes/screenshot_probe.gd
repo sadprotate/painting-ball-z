@@ -9,6 +9,7 @@
 ##   --shot-nohud               hide the HUD                --shot-stats        print image luminance
 ##   --shot-escape              open the Escape menu
 ##   --shot-players             Player Management with two sample players and a sample vote
+##   --shot-away                with --shot-players: the second sample player is reconnecting (Batch 04)
 ##   --shot-other=x,y,z,yaw     another (remote-mode) player there with its flashlight on
 ##   --shot-chat                send a message, show a sample received one, open chat with typed text
 ## Any state (main menu, --shot-host lobby or --shot-match):
@@ -91,7 +92,8 @@ func _ready() -> void:
 			for i in 2:
 				var id := "sample-%d" % i
 				Session.roster[id] = {user_id = id, peer_id = 1000 + i, name = ["Sample Player", "Another Player"][i], ready = true,
-					host = false, loaded = true, muted = i == 1, order = 10 + i, spawn = 3 + i}
+					host = false, loaded = true, muted = i == 1, order = 10 + i, spawn = 3 + i,
+					away = i == 1 and "--shot-away" in OS.get_cmdline_user_args()}
 				Session.pings[id] = 40 + 25 * i
 			Session.roster_changed.emit()
 			Admin._apply_vote({id = 9, target = "sample-0", target_name = "Sample Player", initiator = "sample-1",

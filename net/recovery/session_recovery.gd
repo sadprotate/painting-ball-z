@@ -586,11 +586,10 @@ func dev_host_loss() -> void:
 
 func diagnostics_text() -> String:
 	var rs := Session.recovery
-	var lines: PackedStringArray = ["Recovery: %s · epoch %d" % [rs.summary(), Session.epoch]]
+	var lines: PackedStringArray = ["Recovery: %s · epoch %d · %d interruptions, %d reconnects, %d host changes, %d handovers, %d failures" % [
+		rs.summary(), Session.epoch, stats.interruptions, stats.reconnects, stats.migrations, stats.handovers, stats.failures]]
 	if rs.last_error != "":
 		lines.append("Last recovery error: %s" % rs.last_error)
-	lines.append("Recovery counts: %d interruptions, %d reconnects, %d host changes, %d handovers, %d failures" % [
-		stats.interruptions, stats.reconnects, stats.migrations, stats.handovers, stats.failures])
 	if last_choice != "":
 		lines.append("Successor rule: %s" % last_choice)
 	return "\n".join(lines)

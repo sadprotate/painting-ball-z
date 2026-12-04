@@ -122,6 +122,8 @@ func interaction_point() -> Vector3:
 
 
 func host_interact(player: PlayerCharacter) -> void:
+	if Voice.is_admin_muted(player.user_id):
+		return  # B06-V10: a muted player cannot take a device (and block it for others)
 	if holder == "" or holder == player.user_id:
 		holder = player.user_id
 		WorldSync.broadcast_entity(self)
@@ -163,7 +165,7 @@ func _process(_delta: float) -> void:
 ## Local talker: still holding E with gameplay input, still in reach, still in the match.
 func _local_hold_valid() -> bool:
 	var me := WorldSync.local_player()
-	if Session.state != Session.State.ACTIVE or me == null:
+	if Session.state != Session.State.ACTIVE or me == null or Voice.is_admin_muted(Session.local_user_id()):
 		return false
 	if me.input.scripted:
 		return true  # scripted test characters release explicitly
@@ -174,8 +176,9 @@ func _local_hold_valid() -> bool:
 
 func _host_hold_valid() -> bool:
 	var talker: PlayerCharacter = WorldSync.players.get(holder)
-	if talker == null or Session.state != Session.State.ACTIVE or Session.is_away(holder) or Session.is_frozen():
-		return false  # left, reserved (connection lost) or the session is frozen (host change)
+	if talker == null or Session.state != Session.State.ACTIVE or Session.is_away(holder) or Session.is_frozen() \
+			or Voice.is_admin_muted(holder):
+		return false  # left, reserved (connection lost), frozen (host change) or muted by the host (B06-V10)
 	return talker.aim_transform().origin.distance_to(interaction_point()) <= talker.config.interact_distance + WorldSync.REACH_TOLERANCE + 0.5
 
 

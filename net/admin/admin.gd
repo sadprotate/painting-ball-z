@@ -26,7 +26,7 @@ func _ready() -> void:
 	Session.recovery.phase_changed.connect(_on_recovery_phase)
 	# Vote cooldowns survive a host change (recovery.md "Administration"); the running vote does not.
 	StateSync.registry.register("admin", 1, _capture_section, _restore_section,
-		{scope = StateRegistry.Scope.SESSION, depends_on = ["session"]})
+		{scope = StateRegistry.Scope.SESSION, depends_on = ["session"], validate = validate_section})
 	var timer := Timer.new()
 	timer.wait_time = 0.25
 	timer.timeout.connect(_tick)
@@ -386,6 +386,15 @@ func _capture_section(_ctx: Dictionary) -> Variant:
 			out[user_id] = now - int(table[user_id])
 		return out
 	return {initiator_ago = since.call(_initiator_last), target_ago = since.call(_target_last), next_vote_id = _next_vote_id}
+
+
+## Snapshot check of the "admin" section (B06 O-11): cooldown tables are dictionaries.
+static func validate_section(data: Variant) -> String:
+	if not data is Dictionary:
+		return "admin section is not a dictionary"
+	if not (data as Dictionary).get("initiator_ago", {}) is Dictionary or not (data as Dictionary).get("target_ago", {}) is Dictionary:
+		return "admin cooldown tables are malformed"
+	return ""
 
 
 func _restore_section(data: Variant, ctx: Dictionary) -> void:

@@ -1289,6 +1289,9 @@ func test_batch06_fixes() -> void:
 	var forged := Session.admission({game = Product.game_name(), protocol = Product.protocol_version() + 1,
 		app_version = "9.9\n[host] fake line" + "x".repeat(200)}, "", {})
 	check(not str(forged.reason).contains("\n") and str(forged.reason).length() < 200, "Task 30: remote version text is cleaned (%s)" % forged.reason)
+	# O-11: the admin section is checked before a new host restores it.
+	check(Admin.validate_section({initiator_ago = {}, target_ago = {}, next_vote_id = 3}) == "" and Admin.validate_section([]) != ""
+		and Admin.validate_section({initiator_ago = [1, 2]}) != "", "O-11: admin section validator")
 
 
 ## Task 19: the rejoin record holds only code, name, provider and time, and expires.

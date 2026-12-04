@@ -73,7 +73,9 @@ func echo_enabled() -> bool:
 func start() -> void:
 	stop()
 	_lobby_id = Online.provider.current_lobby_id()
+	_mutex.lock()  # read by the EOS audio thread (_on_before_render)
 	_local_user = Online.local_user_id()
+	_mutex.unlock()
 	if _lobby_id == "":
 		_set_state(State.FAILED, "No lobby; voice is unavailable.")
 		return
@@ -102,7 +104,9 @@ func _query_room() -> Dictionary:
 
 func _resolve_room() -> void:
 	var q := _query_room()
+	_mutex.lock()
 	_room = q.name
+	_mutex.unlock()
 	if _room == "":
 		last_error = "no voice room name (%s)" % q.name_result
 		return
@@ -124,7 +128,9 @@ func stop() -> void:
 	_receiving_off.clear()
 	participants.clear()
 	last_error = ""
+	_mutex.lock()
 	_room = ""
+	_mutex.unlock()
 	_lobby_id = ""
 	_connect_deadline = 0
 	_last_query = ""
@@ -346,23 +352,27 @@ func _unregister() -> void:
 
 ## Possibly called on an EOS audio thread: copy, count and queue only.
 func _on_before_render(data: Dictionary) -> void:
+	# B06 O-03: the room, user and echo flag are copied under the mutex (written on the main thread).
 	_mutex.lock()
 	_raw.callbacks += 1
+	var room := _room
+	var local_user := _local_user
+	var echo_on := echo
 	_mutex.unlock()
 	var buffer: Variant = data.get("buffer")
 	if typeof(buffer) != TYPE_DICTIONARY:
 		_count(&"bad_buffer")
 		return
-	if str(data.get("room_name", "")) != _room:
+	if str(data.get("room_name", "")) != room:
 		_count(&"foreign_room")
 		return
 	var participant := str(data.get("participant_id", ""))
 	if participant == "":
 		_count(&"unknown")
 		return
-	if participant == _local_user:
+	if participant == local_user:
 		_count(&"own")
-		if not echo:
+		if not echo_on:
 			return
 	var frames := PackedInt32Array(buffer.get("frames", []))
 	var channels := int(buffer.get("channels", 1))

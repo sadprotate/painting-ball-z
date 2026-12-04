@@ -241,7 +241,12 @@ everything (`SessionRecovery.abort`, phase TERMINATED/reset).
 - **Unexpected loss (Tasks 26–27):** clients detect as above. EOS: the lobby service promotes a new
   owner; the owner re-promotes the `HostSelector` choice once if that is someone else; the final owner
   takes over at `max(epoch, lobby EPOCH) + 1`, others connect to it. ENet dev: one attempt at the old
-  host, then everyone computes the same `HostSelector` successor. The new host rebuilds from its own
+  host, then everyone computes the same `HostSelector` successor. Before trying the old host, a
+  reconnecting client reads the lobby record (`find_lobby_by_code`): no record (`partial`) means the
+  host ended the session ("The host ended the session.", no takeover; B06-S12); a newer epoch announced
+  by another player is followed instead of a takeover. The record itself refuses an update from a stale
+  host when another player already hosts a newer epoch (`EnetProvider.update_lobby` fails and emits
+  `lobby_owner_changed`), so a stalled former host cannot overwrite the successor (B06-S13). The new host rebuilds from its own
   replica + the last session envelope; the lost host gets a normal reservation (nobody waits for it).
 - **Takeover (`_take_over`):** restore session section → `Session.become_host` (new server peer at the
   new epoch; other players become `away` + `returning`; reservations kept; admin mutes reapplied;

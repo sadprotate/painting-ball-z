@@ -230,7 +230,18 @@ func _resolve_target(attempt: int) -> Dictionary:
 		if owner == _old_host:
 			return {host_id = owner, epoch = maxi(s.epoch, lobby_epoch)}
 		return {host_id = owner, epoch = maxi(lobby_epoch, s.epoch + 1)}
-	# No lobby service (local ENet): the same host once, then the deterministic successor.
+	# No lobby service (local ENet): the same host once, then the deterministic successor. A lobby
+	# that no longer exists was closed by its host (End Session, close): never take it over
+	# (B06-S12; with EOS the lobby's "Closed" notice ends the session instead).
+	var listed: Dictionary = await p.find_lobby_by_code(s.lobby_code())
+	var record: Dictionary = listed.get("lobby", {}) if listed.get("ok", false) else {}
+	if bool(record.get("partial", false)):
+		return {fail = "The host ended the session."}
+	# A newer host already announced itself in the local record (e.g. after this PC stalled as host).
+	var announced := str(record.get("host_id", ""))
+	if announced != "" and announced != me and int(record.get("epoch", -1)) > s.epoch \
+			and int(_failures.get(announced, 0)) < ATTEMPTS_PER_CANDIDATE:
+		return {host_id = announced, epoch = int(record.epoch)}
 	if _old_host != me and not _failures.has(_old_host) and attempt == 1:
 		return {host_id = _old_host, epoch = s.epoch}
 	var exclude: Array = [_old_host]

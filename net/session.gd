@@ -1176,7 +1176,7 @@ func _sender_entry() -> Dictionary:
 
 func _broadcast_roster() -> void:
 	if link_up():
-		_rpc_roster.rpc(encode_roster(roster_list()))
+		_rpc_clients(_rpc_roster, encode_roster(roster_list()))
 	_session_dirty = true
 	roster_changed.emit()
 
@@ -1646,8 +1646,21 @@ func _notice(user_id: String, text: String) -> void:
 
 func _broadcast_chat(entry: Dictionary) -> void:
 	if link_up():
-		_rpc_chat.rpc(entry)
+		_rpc_clients(_rpc_chat, entry)
 	_receive_chat(entry)
+
+
+## Host: sends to each connected client. A plain broadcast (rpc()) made while a disconnect is
+## being handled also addresses ENet peers already torn down whose disconnect has not been
+## delivered yet ("Unable to send packet on channel 0, max channels: 0"; B06-S11).
+func _rpc_clients(method: Callable, arg: Variant) -> void:
+	var enet := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	for peer_id in multiplayer.get_peers():
+		if enet != null:
+			var link := enet.get_peer(peer_id)
+			if link == null or link.get_state() != ENetPacketPeer.STATE_CONNECTED:
+				continue
+		method.rpc_id(peer_id, arg)
 
 
 func _send_chat_history(peer_id: int) -> void:

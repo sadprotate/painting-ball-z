@@ -62,6 +62,11 @@ pair host_crash host_crash:client_hostleft
 group recovery host_recover client_recover,client_late_recover --reservation-sec=8
 group migration host_migrate client_succ_migrate,client_follow_migrate --reservation-sec=8
 pair devkeys host_devkeys:client_devkeys --e2e-with-app --dev-tools --reservation-sec=8
+# Batch 06 Tasks 27-28 (ENet only: local stalls, cuts and simulated participants; not EOS evidence).
+if [ "$P" = "enet" ]; then
+	E2E_TIMEOUT=700 pair adverse host_adverse:client_adverse
+	E2E_TIMEOUT=420 group capacity host_group client_group,client_group,client_group --e2e-clients=3 --e2e-soak-sec=60 --e2e-walk-sec=6
+fi
 # ENet only: an ENet join waits for its connect timeout, so it can be cancelled; EOS rejects the
 # unknown code in under a second (Batch 06 Task 08).
 [ "$P" = "enet" ] && run cancel_join 0 timeout 120 "$G" --headless --path . res://tests/e2e/session_e2e.tscn -- --profile=dev3 --e2e-role=client_cancel $PA

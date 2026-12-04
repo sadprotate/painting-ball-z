@@ -13,8 +13,9 @@ extends RefCounted
 ##   on_authority(as_host: bool)                optional: this peer became / stopped being host
 ## Context keys: reason ("late_join", "reconnect", "migration", "restore", "session"), as_host
 ## (restoring as the authority), local_user_id, epoch.
-## Sections restore in dependency order; a section whose dependency (in the same restore pass) is
-## missing, failed or skipped is skipped too. Versions are per section: a snapshot section with another version is rejected.
+## Sections restore in dependency order; a section whose dependency is part of the same restore
+## pass but failed or was skipped is skipped too (a dependency absent from the snapshot, or outside
+## the pass's scopes, does not block it; B06 O-11). Versions are per section: a snapshot section with another version is rejected.
 
 enum Scope { SESSION, WORLD }
 

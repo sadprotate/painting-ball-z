@@ -55,7 +55,9 @@ Host migration and reconnection must carry over: `Session.excluded` and `Session
 - Authority follows the gameplay host (`Session.is_host`): after a transfer or migration the new host
   gets every host control and the old host none (it returns as a regular player, or is reserved/released).
 - Migrated with the `session`/`admin` state sections (recovery.md): exclusions, admin mutes (reapplied
-  to the voice transport by `Session.become_host`), vote-kick cooldowns (as ages), next vote id.
+  to the voice transport by `Session.become_host`), vote-kick cooldowns (as ages), next vote id. The
+  `admin` section has a validator (`Admin.validate_section`): a malformed section is rejected before
+  restore instead of resetting the cooldown tables (O-11).
 - An active vote is cancelled on every host change (`Session.host_changed`) or recovery phase on a
   client, with the local notice "The vote was cancelled because the host changed."; votes are refused
   while recovering ("Votes are paused while the session recovers."); thresholds count connected players

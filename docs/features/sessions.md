@@ -5,7 +5,7 @@
 ## Authority rules
 - Host = multiplayer peer 1. It owns the roster, ready flags, chat relay, match transitions and ping table.
 - Client→host requests are `any_peer` RPCs (`_rpc_set_ready`, `_rpc_chat_request`, `_rpc_loaded`, `_rpc_pong`; gameplay requests live in `WorldSync`); the host maps the sender's peer ID to a roster entry and validates state and values.
-- Host→client RPCs are `authority` RPCs (only peer 1 is accepted): `_rpc_roster`, `_rpc_chat`, `_rpc_load_match`, `_rpc_match_active`, `_rpc_session_closed`, `_rpc_removed`, `_rpc_return_to_lobby`, `_rpc_ping`, `_rpc_pings`.
+- Host→client RPCs are `authority` RPCs (only peer 1 is accepted): `_rpc_roster`, `_rpc_chat`, `_rpc_load_match`, `_rpc_match_active`, `_rpc_session_closed`, `_rpc_removed`, `_rpc_return_to_lobby`, `_rpc_ping`, `_rpc_pings`. Roster and chat broadcasts go through `_rpc_clients` (one `rpc_id` per peer, skipping ENet peers that are no longer connected), so a broadcast from a disconnect handler never hits a torn-down peer (B06-S11).
 - Host-only actions (start, restart, return to lobby, end session, kick, global mute; administration.md) run locally on the host; no client RPC exists for them.
 - Helpers for gameplay modules: `Session.user_for_peer(peer_id)`, `Session.peer_for_user(user_id)`, `Session.world_scene()` (project setting `game/match_scene`, default `res://world/test_map/test_map.tscn`).
 - `server_relay = false`: clients cannot message each other through the host.

@@ -1595,8 +1595,14 @@ func test_display_confirmation() -> void:
 	DisplayConfirm.current()._process(VideoSettings.CONFIRM_SECONDS + 0.5)
 	check(not DisplayConfirm.is_open() and Settings.get_setting("video/resolution") == VideoSettings.default_resolution(), "display: no answer reverts")
 	VideoSettings.request_display_change("video/display_mode", "fullscreen")
+	var def: Dictionary = Settings._defs["video/display_mode"]
+	var real_apply: Variant = def.get("apply", null)
+	var applied := [0]
+	def.apply = func(_value: Variant) -> void: applied[0] += 1
 	DisplayConfirm.current().finish(true)
+	def.apply = real_apply
 	check(Settings.get_setting("video/display_mode") == "fullscreen" and stored.call("video/display_mode") == "fullscreen", "display: Keep stores")
+	check(applied[0] == 0, "B06-U17: Keep stores without applying the display again (applied %d time(s))" % applied[0])
 	Settings.reset_category("video")
 	check(VideoSettings.parse_resolution("1280x720") == Vector2i(1280, 720) and VideoSettings.parse_resolution("12x7") == Vector2i.ZERO
 			and VideoSettings.parse_resolution("wide") == Vector2i.ZERO, "display: resolution text validated")

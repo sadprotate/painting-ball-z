@@ -44,7 +44,7 @@ Stored in the profile settings file, not as registered settings: `[keybinds] <ac
 - **Analog movement:** `Input.get_vector` with a circular deadzone = Left Stick Deadzone (rescaled, magnitude kept, never above 1, diagonals not faster). The same deadzones are set on the stick actions (`InputActions.apply_deadzones`).
 - **Analog camera:** `PlayerInput.look_stick` → `stick_turn`: quadratic response × `PlayerConfig.stick_look_speed` (180°/s horizontal, 120°/s vertical at full deflection) × Controller Camera Sensitivity × delta; added to mouse look; the shared Invert X/Y applies once to both; first and third person alike.
 - **Vibration:** `InputDevices.vibrate(weak, strong, seconds)` hook respecting `controller/vibration`; nothing in MFT vibrates, so the setting stays hidden until a game sets `vibration_used = true`.
-- **Menus:** focus navigation with D-pad/left stick, A accept, B back everywhere, LB/RB switch settings categories; `App.focus_default()` focuses the top-most menu's first control when navigation arrives with nothing focused.
+- **Menus:** focus navigation with D-pad/left stick, A accept, B back everywhere, LB/RB switch settings categories; `App.focus_default()` focuses the top-most menu's first control when controller navigation, or an arrow key, arrives with nothing focused (that press only gives focus; Enter, Escape and Tab keep their meaning; B06-U16, ENet `session_ui` step "keyboard focus").
 - `game/controller_enabled = false` disables controller bindings and hides the Controller category.
 - **Text chat:** a controller opens chat (Text Chat binding) and B closes it, but typing needs a keyboard. No on-screen keyboard (accepted by the owner, Batch 05 closure); a future game may add one.
 

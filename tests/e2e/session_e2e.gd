@@ -133,6 +133,7 @@ func _host() -> bool:
 
 func _client() -> bool:
 	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	if App.instance and not await _keyboard_focus_fallback(): return false
 	var code := await _read_code()
 	if code == "": return false
 	var error := Session.join_by_code(code)
@@ -2018,6 +2019,32 @@ func _metric(tag: String) -> Dictionary:
 		resources = int(Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT))}
 	_log("METRIC %s mem=%.1fMB objects=%d nodes=%d orphans=%d resources=%d" % [tag, m.mem, m.objects, m.nodes, m.orphans, m.resources])
 	return m
+
+
+## B06-U16: on the main menu with nothing focused, an arrow key focuses the first control and does
+## nothing else (no screen change); Escape with nothing focused is left alone.
+func _keyboard_focus_fallback() -> bool:
+	if not await _step("main menu shown", func() -> bool: return App.instance._screen_kind == "main", 20): return false
+	await get_tree().process_frame
+	var owner := get_viewport().gui_get_focus_owner()
+	if owner:
+		owner.release_focus()
+	var press := func(keycode: Key) -> void:
+		for pressed in [true, false]:
+			var key := InputEventKey.new()
+			key.keycode = keycode
+			key.physical_keycode = keycode
+			key.pressed = pressed
+			Input.parse_input_event(key)
+	press.call(KEY_ESCAPE)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if get_viewport().gui_get_focus_owner() != null:
+		_log("STEP FAIL keyboard focus: Escape took the focus")
+		return false
+	press.call(KEY_DOWN)
+	return await _step("keyboard focus: an arrow key focuses the menu", func() -> bool:
+		return get_viewport().gui_get_focus_owner() is Button and App.instance._screen_kind == "main", 3)
 
 
 ## Task 37 (`--e2e-profile`, measurement only): frame cost per system on the host while the clients

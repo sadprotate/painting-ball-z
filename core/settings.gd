@@ -268,11 +268,17 @@ func has_pending() -> bool:
 	return not _pending.is_empty()
 
 
+## Stores the pending values. They were applied when they became pending (set_pending), so they
+## are not applied again: Keep Changes never moves or resizes the window a second time (B06-U17).
 func commit_pending() -> void:
 	var values := _pending.duplicate()
 	_pending.clear()
 	for id: String in values:
-		set_setting(id, values[id])
+		_config.set_value(id.get_slice("/", 0), id.get_slice("/", 1), values[id])
+		_cache[id] = values[id]
+		setting_changed.emit(id, values[id])
+	if not values.is_empty():
+		_mark_dirty()
 
 
 func discard_pending() -> void:

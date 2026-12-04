@@ -61,10 +61,14 @@ func _ready() -> void:
 		"mode %d" % window.mode)
 	VideoSettings.request_display_change("video/display_mode", "windowed")
 	await _wait(1.0)
+	var moved := window.position + Vector2i(37, 23)
+	window.position = moved  # the player moves the window while the confirmation is open
+	await _frames(5)
 	DisplayConfirm.current().finish(true)
 	await _frames(10)
 	_check(window.mode == Window.MODE_WINDOWED and window.size == Vector2i(1024, 768), "back to windowed with the saved size",
 		"mode %d size %s" % [window.mode, window.size])
+	_check(window.position == moved, "B06-U17: Keep Changes leaves a moved window where it is", "position %s, moved to %s" % [window.position, moved])
 
 	# A saved monitor that is not connected, and a saved size larger than the monitor.
 	Settings.set_setting("video/monitor", screens)

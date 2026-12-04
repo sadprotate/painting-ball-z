@@ -37,9 +37,9 @@ Branch: `MFT-06-PG` (from `main` @ `a154aee`). Developer: PG. Target validation 
 - [ ] 27 — Maximum-capacity simulated multiplayer
 - [ ] 28 — Controlled adverse network conditions
 ### Phase D — Security and integrity
-- [ ] 29 — Multiplayer authority and authorization
-- [ ] 30 — Network input validation
-- [ ] 31 — Credentials and sensitive information
+- [x] 29 — Multiplayer authority and authorization
+- [x] 30 — Network input validation
+- [x] 31 — Credentials and sensitive information
 - [ ] 32 — Certificate security
 - [ ] 33 — Dependency review
 ### Phase E — Bug correction and stabilization
@@ -98,6 +98,7 @@ Branch: `MFT-06-PG` (from `main` @ `a154aee`). Developer: PG. Target validation 
 - **21:** new windowed `tests/probes/display_probe.tscn` (application window only; no Windows display settings touched; renderer unchanged; no excluded effect enabled): 38 checks PASS on one 1920×1080 60 Hz monitor (modes, sizes, real 15 s rollback, Keep/Revert, missing monitor, oversized size, V-Sync, FPS limit measured 30.0, render scale, presets, AA/shadows/AO/bloom). Found and fixed B06-U15 (monitor fallback). Unit `test_display_confirmation`, `test_graphics_presets` unchanged and passing. Multiple monitors: not available here (HUMAN).
 - **24:** reviewed scene/player/peer/EOS/lobby/voice/audio/recording/physics/timer/reservation/migration/UI/signal lifecycles through the Task 07 reviews plus exit-time leak tracing (`--verbose`, `Node.print_orphan_nodes()`). Found and fixed two exit leaks: B06-L01 (dev-tools F7 preview transport never freed; `devkeys` leaked every run) and B06-L02 (audio playbacks alive at exit: a focus sound could start after `stop_all()`, and exit paths quit before the audio thread released stopped streams; new `Audio.shutdown()`). Harness vs application: B06-L02 affected `App.quit_app()` as well as the test exits; B06-L01 only `--dev-tools`; the session harness now leaves the session before quitting, as the application does. Tests: compile, unit 43, `player_course`, `test_map` ×6, `acoustics`, `voice_solo`, ENet `session_ui` ×4, `devkeys` ×2, `host_crash`: PASS with clean exits. Remaining O-12 items (EOSG release message, `-s` scripts) → Task 08.
 - **25:** new ENet pair roles `host_cycles:client_cycles` (`session_e2e.gd`, `--e2e-cycles`): 20 lobby join/leave/ready/unready/voice-mode/settings cycles, 20 match cycles (every fifth a restart or return to lobby), 10 voluntary host transfers, 10 host losses with automatic takeover and rejoin, then End Session. Full run PASS (host 198 s, client 196 s). `METRIC` (Performance monitors) after each cycle: lobby nodes 24→24, match nodes 749→749, resources flat (160 lobby, 394 match), no orphan nodes, memory +0.1 MB; client object count +26 over the lobby cycles but back to the host's level at the end (2270 vs 2265: pending timers, not retained). One rejoin during a takeover timed out and succeeded on retry (O-13). `run_pair.sh` gained `E2E_TIMEOUT`.
+- **29–31:** authority review (Task 07 reviews re-checked: every `any_peer` RPC derives the user from the transport sender and checks host role/epoch; admin, vote and recovery permissions host-side; no client-trusted authority found) and input validation (decoders bounded, names/chat re-sanitized on the host). Found and fixed B06-W11 (request flooding, releases during a freeze) and B06-S10 (unfiltered remote version text). O-01: lobby codes no longer appear in MFT log lines (fingerprint tag). O-02: SDK log redaction hardened (fails closed). O-08: remaining items classified (climb rate accepted as a peer-hosted limit; step-down ordering harmless). Credentials: only `config/eos_credentials.example.cfg` (placeholders) is tracked; `eos_credentials.cfg`, `build/` and now `override.cfg` are ignored; `tools/export_windows.ps1` and `tools/import_eos_credentials.py` never print values; no ZIP/PCK/EXE/key files tracked. Recording privacy unchanged (in-memory, never sent or written; communication.md). Tests: compile 139, unit 43, ENet `objects`, `gameplay_ui`, `session_ui`, `admin`, `client_badproto` PASS; logs of those runs contain no lobby code.
 
 ## Original technical baseline (Task 03)
 | Item | Value |

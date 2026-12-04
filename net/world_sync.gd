@@ -35,11 +35,16 @@ const RETURN_TOLERANCE := 3.0
 ## the fastest plausible fall (m/s) for a claimed velocity.
 const CLOCK_ALLOWANCE_SEC := 0.25
 const MAX_FALL_SPEED := 60.0
+## Host: interaction, entity-action and release requests per player (token bucket; B06-W11). Each
+## accepted request is broadcast to every player, so a flooding client was amplified.
+const REQUEST_RATE := 10.0  # per second
+const REQUEST_BURST := 10.0
 ## Format version of capture_snapshot() (bump when its fields change incompatibly).
 const SNAPSHOT_VERSION := 1
 
 var _records: Dictionary = {}  # host only: user_id -> validation record
 var _relay: Dictionary = {}  # host only: user_id -> latest accepted record bytes
+var _request_budget: Dictionary = {}  # host only: user_id -> [tokens, last msec]
 var _order_to_user: Dictionary = {}
 var _local_seq := 0
 var _local_tp := 0
@@ -365,9 +370,9 @@ func _host_interact(user_id: String, entity: Node, point: Vector3) -> void:
 	var player: PlayerCharacter = players.get(user_id)
 	if player == null or not entity.is_in_group(&"interactable"):
 		return
-	if Session.is_frozen() or not Session.roster.get(user_id, {}).get("loaded", false):
+	if Session.is_frozen() or not Session.roster.get(user_id, {}).get("loaded", false) or not _request_allowed(user_id):
 		stats.refused += 1
-		return  # the session is frozen or this player is still synchronizing
+		return  # the session is frozen, this player is still synchronizing, or requests too fast
 	var problem := check_reach(player, entity, point)
 	if problem == "" and entity.interaction_prompt(player) == "":
 		problem = "not available"  # e.g. already held by someone else (first request won)
@@ -467,15 +472,15 @@ func _rpc_entity_action(index: int, action: StringName) -> void:
 	if not Session.is_host or world == null or index < 0 or index >= entities.size():
 		return
 	var player: PlayerCharacter = players.get(Session.user_for_peer(multiplayer.get_remote_sender_id()))
-	if player != null and entities[index].has_method("host_action"):
+	if player != null and entities[index].has_method("host_action") and _request_allowed(player.user_id):
 		entities[index].host_action(player, action)
 
 
 ## Local holder: asks the host to throw or drop the held prop from where the holder sees it.
 func request_release(prop: NetProp, throw: bool) -> void:
 	var me := local_player()
-	if me == null:
-		return
+	if me == null or Session.is_frozen():
+		return  # B06-W11: not while frozen (a handover snapshot already holds the current state)
 	if Session.is_host:
 		prop.host_release(me, throw, prop.global_position, me.aim_forward())
 	else:
@@ -488,8 +493,23 @@ func _rpc_release(index: int, throw: bool, pos: Vector3, dir: Vector3) -> void:
 		return
 	var user_id := Session.user_for_peer(multiplayer.get_remote_sender_id())
 	var prop := entities[index] as NetProp
+	if Session.is_frozen() or not _request_allowed(user_id):
+		stats.refused += 1
+		return
 	if prop and user_id != "" and prop.holder == user_id:
 		prop.host_release(players.get(user_id), throw, pos, dir)
+
+
+## Host: one more request from this player within REQUEST_RATE/REQUEST_BURST (B06-W11).
+func _request_allowed(user_id: String) -> bool:
+	var now := Time.get_ticks_msec()
+	var bucket: Array = _request_budget.get(user_id, [REQUEST_BURST, now])
+	var tokens := minf(REQUEST_BURST, float(bucket[0]) + (now - int(bucket[1])) / 1000.0 * REQUEST_RATE)
+	if tokens < 1.0:
+		_request_budget[user_id] = [tokens, now]
+		return false
+	_request_budget[user_id] = [tokens - 1.0, now]
+	return true
 
 
 @rpc("authority", "call_remote", "unreliable")
@@ -682,6 +702,7 @@ func prepare_return(user_id: String, pos: Variant, yaw: Variant) -> void:
 func _on_authority(as_host: bool) -> void:
 	_records.clear()
 	_relay.clear()
+	_request_budget.clear()
 	if as_host:
 		for user_id: String in players:
 			var player: PlayerCharacter = players[user_id]

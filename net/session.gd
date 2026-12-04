@@ -25,6 +25,9 @@ const CHAT_HISTORY_LIMIT := 100
 const MEMBERSHIP_GRACE_SEC := 5.0
 const REJECT_DELIVERY_SEC := 0.5
 const SPAWN_COUNT := 8
+## Longest version text from another instance shown in messages and logs (B06 Task 30: remote
+## strings are cleaned of control characters and truncated before use).
+const VERSION_LABEL_MAX := 24
 ## Why a player was removed (Session._rpc_removed); texts live on the receiving client.
 enum Removal { KICKED, VOTED, SESSION_ENDED }
 const REMOVAL_TEXT := {
@@ -322,7 +325,7 @@ static func compatibility_problem(info: Dictionary) -> String:
 	var protocol := int(info.get("protocol", -1))
 	if protocol != Product.protocol_version():
 		return "Incompatible version: the lobby runs %s (network protocol %d); you run %s (protocol %d)." % [
-			info.get("app_version", "?"), protocol, Product.version(), Product.protocol_version()]
+			TextRules.sanitize_chat(str(info.get("app_version", "?")), VERSION_LABEL_MAX), protocol, Product.version(), Product.protocol_version()]
 	return ""
 
 
@@ -406,7 +409,7 @@ func _join(info: Dictionary, code: String) -> void:
 	var generation := _begin(State.JOINING)
 	var provider := Online.provider
 	if code != "":
-		AppLog.info("session", "Resolving lobby code %s." % code)
+		AppLog.info("session", "Resolving lobby code %s." % LobbyCode.log_tag(code))
 		var found := await provider.find_lobby_by_code(code)
 		if generation != _generation:
 			return
@@ -451,7 +454,7 @@ func _join(info: Dictionary, code: String) -> void:
 					+ "on both computers (it can be hidden behind the game window), then try again."
 		await leave(reason)
 		return
-	AppLog.info("session", "Joined lobby %s as peer %d." % [lobby_code(), multiplayer.get_unique_id()])
+	AppLog.info("session", "Joined lobby %s as peer %d." % [LobbyCode.log_tag(lobby_code()), multiplayer.get_unique_id()])
 	_after_connected()
 
 
@@ -916,7 +919,7 @@ static func admission(hello: Dictionary, transport_user_id: String, ctx: Diction
 		return _refusal("This lobby belongs to a different game.")
 	if int(hello.get("protocol", -1)) != Product.protocol_version():
 		return _refusal("Incompatible version: the host runs %s (network protocol %d); you run %s (protocol %d). Use the same game version." % [
-			Product.version(), Product.protocol_version(), str(hello.get("app_version", "?")), int(hello.get("protocol", -1))])
+			Product.version(), Product.protocol_version(), TextRules.sanitize_chat(str(hello.get("app_version", "?")), VERSION_LABEL_MAX), int(hello.get("protocol", -1))])
 	var claimed := str(hello.get("user_id", ""))
 	if claimed == "" or (transport_user_id != "" and transport_user_id != claimed):
 		return _refusal("Your identity could not be verified.")

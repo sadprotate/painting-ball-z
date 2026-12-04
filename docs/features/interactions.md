@@ -84,7 +84,8 @@ See player.md "Flashlight": `F` toggles a `SpotLight3D` under the head; the flag
   simulated; `set_sim_frozen(on)` holds props (keeping velocity) during a freeze. Holders are user IDs,
   so a carried object stays carried through a host change when its holder returns; objects of players
   who are reserved, leave or do not return are released where they are (no reset).
-- Interactions are refused by the host while the session is frozen or the requester is not loaded.
+- Interactions are refused by the host while the session is frozen or the requester is not loaded; releases (drop/throw of a held prop) are refused while frozen too (B06-W11).
+- Request rate (B06-W11, Batch 06 Task 29): per player, interaction, device and release requests share a token bucket (`WorldSync.REQUEST_RATE` per second, bursts of `REQUEST_BURST`; reset on authority change). Requests over the limit are refused and counted (`stats.refused`); normal play stays far below it. Protects the host from a modified client's request flood.
 - Voice devices: holds end when the holder is away or the session is frozen (`VoiceDevice._host_hold_valid`).
 
 ## Tests

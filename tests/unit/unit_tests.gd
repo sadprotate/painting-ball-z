@@ -642,6 +642,11 @@ func test_eos_log_redaction() -> void:
 		check(not s.contains(leaked), "SDK log redaction removes %s (%s)" % [leaked, s])
 	check(s.contains("api.example.com/rtc/join") and s.contains("19:27:01") and s.begins_with("LogEOSRTC"), "SDK log redaction keeps hosts, times and text (%s)" % s)
 	check(EOSSdkLog.sanitize("x".repeat(1000)).length() <= EOSSdkLog.MAX_LINE_CHARS + 1, "SDK log lines are truncated")
+	# B06 O-02: plain "key: value", tokens in URL paths, compressed IPv6.
+	var gaps := EOSSdkLog.sanitize("AccessToken: T0KEN1 PASSWORD = pw77 url wss://media.example.com/ws/aGVsbG8td29ybGQtc2VjcmV0LXRva2Vu/join from ::1 and 2001:db8::7 at 19:27:01")
+	for leaked in ["T0KEN1", "pw77", "aGVsbG8td29ybGQtc2VjcmV0LXRva2Vu", "::1", "2001", "db8"]:
+		check(not gaps.contains(leaked), "SDK log redaction removes %s (%s)" % [leaked, gaps])
+	check(gaps.contains("media.example.com/ws/<redacted>/join") and gaps.contains("19:27:01"), "SDK log keeps hosts and short path segments (%s)" % gaps)
 	var saved_prefix := EOSSdkLog.lobby_prefix
 	EOSSdkLog.lobby_prefix = LobbyCode.lobby_id_for("")
 	var lobby_line := EOSSdkLog.sanitize("Created lobby has an associated RTC Room. LobbyId=[%s] RoomName=[conf+-1]" % LobbyCode.lobby_id_for("ZH6BAB"))
@@ -1266,6 +1271,24 @@ func test_batch06_fixes() -> void:
 		Settings.erase_value(InputActions.KEYBOARD_SECTION, "move_forward")
 	else:
 		Settings.set_value(InputActions.KEYBOARD_SECTION, "move_forward", saved_kb)
+	# B06-W11: interaction requests per player are limited (burst, then the refill rate).
+	WorldSync._request_budget.erase("rate-test")
+	var allowed := 0
+	for i in 15:
+		if WorldSync._request_allowed("rate-test"):
+			allowed += 1
+	check(allowed == int(WorldSync.REQUEST_BURST), "B06-W11: a burst of requests is limited (%d of 15)" % allowed)
+	await get_tree().create_timer(0.25, true, false, true).timeout
+	check(WorldSync._request_allowed("rate-test") and WorldSync._request_allowed("rate-test"), "B06-W11: requests allowed again after a pause")
+	WorldSync._request_budget.erase("rate-test")
+	# O-01: logs carry a tag, not the lobby code; the code and its lobby ID give the same tag.
+	var tag := LobbyCode.log_tag("7K2QP9")
+	check(tag == LobbyCode.log_tag(LobbyCode.lobby_id_for("7K2QP9")) and not tag.contains("7K2QP9") and tag.length() == 7
+		and tag != LobbyCode.log_tag("7K2QP8"), "O-01: lobby code log tag (%s)" % tag)
+	# Task 30: a client's version text reaches the refusal (and the host log) cleaned and short.
+	var forged := Session.admission({game = Product.game_name(), protocol = Product.protocol_version() + 1,
+		app_version = "9.9\n[host] fake line" + "x".repeat(200)}, "", {})
+	check(not str(forged.reason).contains("\n") and str(forged.reason).length() < 200, "Task 30: remote version text is cleaned (%s)" % forged.reason)
 
 
 ## Task 19: the rejoin record holds only code, name, provider and time, and expires.

@@ -35,3 +35,13 @@ static func validate(code: String, length: int) -> String:
 static func lobby_id_for(code: String) -> String:
 	var prefix := RegEx.create_from_string("[^A-Z0-9]").sub(Product.game_name().to_upper(), "", true).left(12)
 	return (prefix if prefix != "" else "GAME") + code
+
+
+## Log form of a lobby code or code-derived lobby ID (B06-O01, streamer safety): a short tag that is
+## the same on every PC for the same lobby (logs can be matched) but does not reveal the code.
+static func log_tag(code_or_id: String) -> String:
+	if code_or_id == "":
+		return "(none)"
+	var prefix := lobby_id_for("")
+	var code := code_or_id.substr(prefix.length()) if code_or_id.begins_with(prefix) and code_or_id.length() > prefix.length() else code_or_id
+	return "#" + code.sha256_text().left(6)

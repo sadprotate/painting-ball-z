@@ -322,7 +322,7 @@ func create_lobby(options: Dictionary) -> Dictionary:
 	_lobby_code = code
 	_lobby_is_owner = true
 	_update_redaction()
-	AppLog.info("eos", "Lobby %s created (%s, capacity %d)." % [_lobby_id, "public" if is_public else "private", capacity])
+	AppLog.info("eos", "Lobby %s created (%s, capacity %d)." % [LobbyCode.log_tag(_lobby_id), "public" if is_public else "private", capacity])
 	log_rtc_room("after creating the lobby")
 	var updated := await update_lobby({
 		name = str(options.get("name", "Lobby")),
@@ -445,7 +445,7 @@ func join_lobby(lobby: Dictionary) -> Dictionary:
 	_lobby_code = str(current.get("code", "")) if str(current.get("code", "")) != "" else str(lobby.get("code", ""))
 	current.code = _lobby_code
 	_update_redaction()
-	AppLog.info("eos", "Joined lobby %s (host %s)." % [_lobby_id, current.get("host_id", "?")])
+	AppLog.info("eos", "Joined lobby %s (host %s)." % [LobbyCode.log_tag(_lobby_id), current.get("host_id", "?")])
 	log_rtc_room("after joining the lobby")
 	return AsyncOp.success({lobby = current})
 
@@ -553,7 +553,7 @@ func _release_lobby(lobby_id: String, as_owner: bool) -> void:
 			func(tag: int) -> void:
 				EOS.Lobby.LobbyInterface.leave_lobby(_options(EOS.Lobby.LeaveLobbyOptions.new(),
 					{lobby_id = lobby_id, local_user_id = local_user_id, client_data = tag})))
-	AppLog.info("eos", "%s %s: %s." % [label, lobby_id, "done" if result.ok else result.error])
+	AppLog.info("eos", "%s %s: %s." % [label, LobbyCode.log_tag(lobby_id), "done" if result.ok else result.error])
 
 
 func _new_search() -> EOSGLobbySearch:
@@ -661,7 +661,7 @@ func _on_lobby_member_status(data: Dictionary) -> void:
 		lost_reason = "Disconnected from the lobby service."
 		lobby_lost_kind = "disconnected"
 	if lost_reason != "":
-		AppLog.warn("eos", "Lobby %s lost: %s" % [_lobby_id, lost_reason])
+		AppLog.warn("eos", "Lobby %s lost: %s" % [LobbyCode.log_tag(_lobby_id), lost_reason])
 		_lobby_id = ""
 		_lobby_is_owner = false
 		_reset_rtc()

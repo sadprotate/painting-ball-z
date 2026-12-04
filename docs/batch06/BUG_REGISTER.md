@@ -19,6 +19,7 @@ Every confirmed defect found in Batch 06, including those corrected at once. Upd
 | B06-S06 | Chat | Low | Unicode line separators forge fake chat lines | Resolved |
 | B06-S08 | Sessions | Low | The host admits players while leaving or ending the session | Resolved |
 | B06-S09 | Diagnostics | Cosmetic | Client reservation countdown (F3, player panel) frozen | Resolved |
+| B06-S10 | Sessions | Low | A client's version text is written unfiltered into the host log and the refusal message (line forging, unbounded length) | Resolved |
 | B06-R01 | Recovery | Medium | A player who drops during a cancelled handover stays "connected" forever | Resolved |
 | B06-R02 | Recovery | Medium | Reservations extended by the session snapshot's age after a host crash | Resolved |
 | B06-R03 | Recovery | Medium | A host transfer can run while the match is starting or loading | Resolved |
@@ -55,6 +56,7 @@ Every confirmed defect found in Batch 06, including those corrected at once. Upd
 | B06-W08 | Player sync | Low | The reconnect handshake's yaw accepts NaN/INF | Resolved |
 | B06-W09 | Camera | Low | At a high Camera Height the third-person camera passes behind a wall the player faces | Resolved |
 | B06-W10 | Player | Low | Facing a wall or door up close, the flashlight sits behind it (far side lit, near surface dark) | Resolved |
+| B06-W11 | World | Low | A modified client can flood interaction requests (no per-player limit), and releases/device actions skip the recovery freeze | Resolved |
 | B06-U01 | Settings | Medium | Settings a game adds to MFT's sections are erased at every start | Resolved |
 | B06-U02 | Input/UI | Medium | A controller press with nothing focused also activates the control it focuses (reveals the lobby code) | Resolved |
 | B06-U03 | Input/UI | Medium | Menus react to rebindable actions bound to a mouse button or A before their buttons do | Resolved |
@@ -106,6 +108,8 @@ Fields per entry: system · severity · status; repro; expected / actual; eviden
 **B06-S08** — Sessions · Low · Resolved — while the host was leaving or ending the session, a pending hello could still be admitted. Action: admission state "closed" ("The session is closing.") when `_ending` or not in a session. Verification: compile, unit `test_admission_rules`, ENet `host_leave`, `admin` (end session) PASS.
 
 **B06-S09** — Diagnostics · Cosmetic · Resolved — clients showed the reservation time from the last session snapshot without counting down. Action: clients subtract the time since that snapshot arrived (`_replica_msec`). Verification: unit `test_batch06_fixes` PASS.
+
+**B06-S10** — Sessions · Low · Resolved — code trace (Task 30): `Session.admission()` put the client's `hello.app_version` into the refusal text unfiltered; the host logs that text and sends it back. A modified client could forge log lines (newlines) or send a very long string; the lobby browser's compatibility text did the same with the lobby attribute. Action: both use `TextRules.sanitize_chat(…, VERSION_LABEL_MAX)` (control characters removed, 24 characters). Verification: unit `test_batch06_fixes` (forged version text), ENet `client_badproto` PASS. Commit: "MFT-06 Tasks 29-31 …".
 
 ### Recovery, state synchronization and administration
 **B06-R01** — Recovery · Medium · Resolved
@@ -195,6 +199,8 @@ Fields per entry: system · severity · status; repro; expected / actual; eviden
 
 **B06-W10** — Player · Low · Resolved — repro: `map_probe` `_flashlight_at_wall`: facing the north wall or a closed door at contact distance, the light (fixed 0.62 m ahead of the head) was past the 0.3 m wall in 10 of 12 poses (first and third person, pitch −45/0/45°). Expected: the surface in front lit. Root cause: fixed offset with no collision. Action: `_place_flashlight()` pulls the light back along its offset to 0.08 m before the first surface each frame (one ray per lit flashlight). Verification: 0 of 12; unit (flashlight glare) and ENet `gameplay_ui`, `objects` PASS. Visual confirmation in a dark room: HUMAN. Commit: "MFT-06 Task 14 …".
 
+**B06-W11** — World · Low · Resolved — code trace (Tasks 29–30, from O-08): `WorldSync` accepted any number of pickup/drop/throw/use requests per player per frame (each one re-validated and replicated by the host), and `request_release`/`_rpc_release` ran while recovery froze the world (other requests already checked `Session.is_frozen()`). Only a modified client can send such traffic; impact is host work and bandwidth, not authority. Action: per-player token bucket (`REQUEST_RATE` 10/s, `REQUEST_BURST` 10; reset on authority change) on interaction, device and release requests; releases refused while frozen. Normal play stays far below the limit. Verification: unit `test_batch06_fixes` (burst limited, refill), ENet `objects`, `gameplay_ui`, `admin` PASS. Commit: "MFT-06 Tasks 29-31 …".
+
 ### Settings, input and interface
 **B06-U01** — Settings · Medium · Resolved — `_remove_obsolete` deleted, at every start, keys in MFT's sections that were not registered yet; games register their own settings later (documented extension path), so their saved values were lost. Action: unregistered keys are kept; MFT's own renamed keys are still converted by `_migrate`. Verification: unit settings tests, `settings_set`/`settings_check` PASS.
 
@@ -232,14 +238,14 @@ Fields per entry: system · severity · status; repro; expected / actual; eviden
 ## Unconfirmed observations
 | ID | System | Observation | Evidence so far | Next step |
 | --- | --- | --- | --- | --- |
-| O-01 | Privacy/logs | Lobby codes and code-derived EOS lobby IDs appear in MFT's own log lines (documented as intended in settings_ui.md); release notes ask players to send logs. | Code read | Task 31 (sensitive information review) decides. |
-| O-02 | EOS logs | `EOSSdkLog.sanitize` gaps: plain `key: value`, case variants, tokens in URL paths, compressed IPv6, version numbers matched as IPv4; `_sub` fails open. None of these formats seen in real SDK output. | Code read (EOS review) | Task 31. |
+| O-01 | Privacy/logs | Lobby codes and code-derived EOS lobby IDs appear in MFT's own log lines (documented as intended in settings_ui.md); release notes ask players to send logs. | Code read | Resolved (Task 31): MFT log lines use `LobbyCode.log_tag()` (a stable 6-character fingerprint, the same for the code and its lobby ID; unit `test_batch06_fixes`); SDK lines already showed `<lobby>`. ENet logs of `session_ui`, `admin`, `objects`, `gameplay_ui` contain no code. Local files that need the code keep it (RejoinRecord, ENet dev lobby records; settings_ui.md). |
+| O-02 | EOS logs | `EOSSdkLog.sanitize` gaps: plain `key: value`, case variants, tokens in URL paths, compressed IPv6, version numbers matched as IPv4; `_sub` fails open. None of these formats seen in real SDK output. | Code read (EOS review) | Hardened (Task 31): `key: value` and `key = value` forms, URL path segments of 20+ characters, leading/embedded `::` IPv6 forms; a pattern that cannot be used drops the line (fails closed). Version numbers stay masked as `<ip>` (safe over-redaction). Unit `test_eos_log_redaction`, `test_voice_failure_classification` PASS. Not a confirmed leak. |
 | O-03 | EOS voice | Audio-thread read of `_room`, `_local_user`, `echo` in `_on_before_render` without the mutex. | Code read; small window | Task 24. |
 | O-04 | EOS voice | Any SSL certificate line from RTC/WebSocket/Lobby categories counts as the voice certificate problem (could offer the voice repair for a lobby websocket failure). Kept: it matches the validated repair, and a lobby websocket failure fails the lobby itself. | Code read | Task 32. |
 | O-05 | Voice | The session microphone stays open while the voice channel is FAILED (Windows mic indicator on, nothing sent). | Code read | Task 17 decision. |
 | O-06 | Voice | A player muted while holding an intercom keeps it busy (nothing transmitted). | Code read | Task 18. |
 | O-07 | Docs | communication.md "Reserved players are not speakers" and the tap bus order are inaccurate. | Code read | Task 60. |
-| O-08 | World | No rate limit on interaction requests; release/device actions skip the freeze gate; a client may climb ~15 m/s within the per-packet rise limit; host step-down never calls `authority_changed(false)` (works by ordering). | Code read | Tasks 29–30. |
+| O-08 | World | No rate limit on interaction requests; release/device actions skip the freeze gate; a client may climb ~15 m/s within the per-packet rise limit; host step-down never calls `authority_changed(false)` (works by ordering). | Code read | Rate limit and freeze gate: B06-W11 (resolved). Climb rate: accepted limitation of player-hosted sessions (the host bounds each packet; MFT has no anti-cheat; a game adds stricter movement validation). Step-down: no observable effect (the next epoch's `authority_changed(true)` on the new host and the snapshot apply in order; `migration`, `host_crash`, Task 25 cycles PASS); left as is. |
 | O-09 | UI | Keyboard-only players get no default focus after a dialog closes; `--reservation-sec`, `--provider=enet`, `--voice-echo`, `--smoke-exit` work without `--dev-tools`; Keep Changes re-applies the display (re-centres a moved window). | Code read | Tasks 22, 46. |
 | O-10 | Settings | Reset Defaults (Video) returns the display to windowed defaults without the 15 s confirmation. Kept: the windowed default is the safe state the confirmation protects, and CLAUDE.md forbids unnecessary confirmations. | Code read | None (by design). |
 | O-11 | State | `admin` section has no validator; StateRegistry header says missing dependencies skip a section (code only skips failed ones); a former host's kicks could be lost in a rare split-brain sequence. | Code read | Tasks 29–30, 60. |

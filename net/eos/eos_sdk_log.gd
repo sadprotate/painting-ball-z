@@ -18,6 +18,9 @@ extends Node
 signal voice_failure_detected(kind: String, detail: String)
 
 const MAX_QUEUE := 500
+## Written instead of a line that could not be redacted (a broken pattern; fails closed).
+const REDACTION_FAILED := "(SDK log line not written: redaction unavailable)"
+const URL_SEGMENT_CHARS := 20
 ## Info lines: bursts up to BURST_LINES (a voice room join logs about 40 lines in one second), then
 ## LINES_PER_SEC; the rest are counted and summarized. Warnings and errors are always written.
 const BURST_LINES := 200.0
@@ -207,9 +210,12 @@ static func _level_name(level: int) -> String:
 
 
 ## Removes anything sensitive from an SDK log message: JSON web tokens, bearer/basic values,
-## key=value secrets (token, secret, password, auth, key, credential, signature), URL query
-## strings, IPv4/IPv6 addresses and the given terms; lobby IDs become <lobby> and voice room names
+## key=value, key: value and JSON secrets (token, secret, password, auth, key, credential,
+## signature), URL query strings and long URL path segments (opaque IDs), IPv4/IPv6 addresses
+## (including compressed IPv6) and the given terms; lobby IDs become <lobby> and voice room names
 ## their fingerprint (EOSProvider.room_tag, as in MFT's own lines). Truncates to MAX_LINE_CHARS.
+## Fails closed: a pattern that cannot be used replaces the whole line (B06 O-02). Version numbers
+## such as 1.19.1.2 read as IPv4 addresses and are masked too (accepted: over-redaction is safe).
 static func sanitize(text: String, terms: PackedStringArray = []) -> String:
 	var out := text.replace("\n", " ").replace("\r", " ").strip_edges()
 	if out.contains("RoomName=["):
@@ -226,11 +232,13 @@ static func sanitize(text: String, terms: PackedStringArray = []) -> String:
 			out = out.replace(term, "<redacted>")
 	out = _sub(out, "eyJ[A-Za-z0-9_\\-]+\\.[A-Za-z0-9_\\-]+\\.?[A-Za-z0-9_\\-]*", "<token>")
 	out = _sub(out, "(?i)\\b(bearer|basic)\\s+[^\\s,;]+", "$1 <redacted>")
-	out = _sub(out, "(?i)([\\w\\-]*(?:token|secret|password|passwd|credential|signature|auth|apikey|api_key)[\\w\\-]*)(\"\\s*:\\s*\"?|\\s*=\\s*\"?)[^\\s,;&\"'}\\]]+", "$1$2<redacted>")
+	out = _sub(out, "(?i)([\\w\\-]*(?:token|secret|password|passwd|credential|signature|auth|apikey|api_key)[\\w\\-]*)(\"?\\s*[:=]\\s*\"?)[^\\s,;&\"'}\\]]+", "$1$2<redacted>")
 	out = _sub(out, "(?i)(https?|wss?|turns?|stuns?):(//)?([^\\s?/]+)([^\\s?]*)\\?[^\\s]*", "$1:$2$3$4?<redacted>")
+	out = _redact_url_paths(out)
 	out = _sub(out, "\\b\\d{1,3}(?:\\.\\d{1,3}){3}(?::\\d+)?\\b", "<ip>")
 	out = _sub(out, "(?i)\\b(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}\\b", "<ip>")
-	out = _sub(out, "(?i)\\b[0-9a-f]{1,4}::(?:[0-9a-f]{1,4}:?)*[0-9a-f]{0,4}\\b", "<ip>")
+	out = _sub(out, "(?i)\\b(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4}::(?:[0-9a-f]{1,4}:?)*[0-9a-f]{0,4}\\b", "<ip>")
+	out = _sub(out, "(?i)(?<![\\w:])::(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4}\\b", "<ip>")
 	if out.length() > MAX_LINE_CHARS:
 		out = out.left(MAX_LINE_CHARS) + "…"
 	return out
@@ -243,4 +251,23 @@ static func _sub(text: String, pattern: String, replacement: String) -> String:
 	if not _regex_cache.has(pattern):
 		_regex_cache[pattern] = RegEx.create_from_string(pattern)
 	var re: RegEx = _regex_cache[pattern]
-	return re.sub(text, replacement, true) if re.is_valid() else text
+	return re.sub(text, replacement, true) if re.is_valid() else REDACTION_FAILED
+
+
+## URL path segments of URL_SEGMENT_CHARS or more characters (opaque IDs or tokens) become
+## <redacted>; short segments such as /rtc/join stay readable.
+static func _redact_url_paths(text: String) -> String:
+	if not _regex_cache.has("url_path"):
+		_regex_cache["url_path"] = RegEx.create_from_string("(?i)\\b(?:https?|wss?|turns?|stuns?)://[^\\s/?\\])\"']+(/[^\\s?\\])\"']*)")
+	var re: RegEx = _regex_cache["url_path"]
+	if not re.is_valid():
+		return REDACTION_FAILED
+	var matches := re.search_all(text)
+	matches.reverse()
+	for m in matches:
+		var parts := m.get_string(1).split("/")
+		for i in parts.size():
+			if parts[i].length() >= URL_SEGMENT_CHARS:
+				parts[i] = "<redacted>"
+		text = text.left(m.get_start(1)) + "/".join(parts) + text.substr(m.get_end(1))
+	return text

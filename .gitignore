@@ -3,6 +3,8 @@
 /android/
 # Local EOS credentials: never commit (see docs/features/networking.md)
 /config/eos_credentials.cfg
+# Local engine overrides used for diagnosis (e.g. a temporary EOS timeout); never commit
+/override.cfg
 # Exported builds and temporary artifacts
 /build/
 # Debug symbols

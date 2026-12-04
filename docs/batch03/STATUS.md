@@ -2,7 +2,7 @@
 
 Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 
-**State: round 5 (confirmed EOS SSL certificate failure) done and published as `v0.0.3-batch03-playtest5`. The laptop's EOS SDK rejects Epic's voice server certificate (round 4 log); the mechanism is confirmed by analysis and reproduction (Windows root store without `Amazon Root CA 1` and `Starfield Services Root CA G2`); the laptop's actual store is not confirmed yet. Batch 03 stays blocked until two-PC voice works (PLAYTEST.md "Round 5"). Part C deferred to Batch 06.**
+**State: Batch 03 completed and human-approved (owner, 2026-12-03).** The round 5 desktop + laptop EOS playtest passed the core checks: the built-in voice certificate repair fixed the laptop and the two PCs talked over EOS voice (PLAYTEST.md "Results"). Round 6 (final corrections: simpler voice chat setup dialogs, F3 FPS/ping/packet loss line, radio demonstration documented) is done and released as `v0.0.3-batch03-playtest6` (Releases); the owner authorized the pull request and merge into `main` once these corrections passed their tests. Open human checks: Batch 04 (radios, host global mute, admin mute through devices, kicked-player exclusion, End Session) and Batch 06 (three or more players). The round 6 corrections are not human-tested.
 
 ## Tasks
 - [x] 01 — Project preparation and branch creation
@@ -144,9 +144,9 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 - [x] 03 — Certificate repair dialogs simplified ("Voice chat setup" / "Voice chat ready", Retry / Details / Continue Without Voice); repair mechanism unchanged
 - [x] 04 — F3 top line: FPS, ping, packet loss (measured from the existing heartbeat probes)
 - [x] 05 — Radio demonstration verified and documented; human test deferred to Batch 04
-- [ ] 06 — Outstanding human checks carried into Batch 04; group tests into Batch 06
-- [ ] 07 — Focused tests and one regression pass; outstanding technical issues reviewed
-- [ ] 08 — Final documentation, roadmap
+- [x] 06 — Outstanding human checks carried into Batch 04; group tests into Batch 06 (PLAYTEST.md, CLAUDE.md roadmap)
+- [x] 07 — Focused tests and one regression pass; outstanding technical issues reviewed
+- [x] 08 — Final documentation, roadmap (Batch 03 completed)
 - [ ] 09 — Export, package, release round 6
 - [ ] 10 — Pull request and merge into `main`
 
@@ -159,13 +159,29 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
   - `ModalDialog`: optional `focus_choice`.
   - Tests: compile 123/0; unit 25/25 (incl. `repair_result` wording and non-technical texts); new `voice_setup_dialog_probe` 15/15 (scripted transport, never the real repair); `voice_cert_flow_probe` 19/19 with real EOS (one screenshot inspected: neutral dialog over the lobby, Not Now focused, code masked); `voice_cert_probe` 12/12. The real repair was not run and this desktop's certificate store was not changed.
 - 04 (round 6): F3 shows the version line, then `FPS: 144 | Ping: 33 ms | Packet loss: 0%` in a larger white font, then the unchanged technical lines (lobby code still masked).
-  - Ping: the host's latest measured round trip (client: own; host: highest client). Packet loss: new `net/probe_loss.gd` `ProbeLoss` on the existing unreliable heartbeat ping/pong (no new message, network protocol unchanged): host = round trip per client, client = host → this PC from send-time gaps (host frame hitches are not loss), last 30 probes, "measuring…" until 5 are due; "not in a session" / "no other players" otherwise.
+  - Ping: the host's latest measured round trip (client: own; host: highest client). Packet loss: new `net/probe_loss.gd` `ProbeLoss` on the existing unreliable heartbeat ping/pong (no new message, network protocol unchanged): host = round trip per client, client = host → this PC from send-time gaps (frame hitches on either PC are not loss), last 30 probes, "measuring…" until 5 are due; "not in a session" / "no other players" otherwise.
   - Tests: compile 124/0; unit 26/26 (new `test_probe_loss`; F3 masking still PASS); ENet `session_ui` and `session_private` pairs PASS on host and client (`FPS: 145 | Ping: 6–7 ms | Packet loss: 0%`); one F3 screenshot inspected (prominent line, masked code).
 - 05 (round 6): the paired radio demonstration **is implemented** (Batch 03 Tasks 19–22) and unchanged. Two fixed pedestal stations on channel `radio_demo`, profile `radio`:
   - **South radio** `RadioSouth` (x −14, z 40): far south of the map, at the start of the voice range lane, with the "Radio demonstration" sign beside it (west).
   - **North radio** `RadioNorth` (x 8, z −20): north side of the arena, about 8 m east of the north door and its lamp switch, on the arena side of the door wall.
   - Use: aim at one and hold E while talking; the other plays the voice with a radio sound from its own position. No handheld radios, inventory, batteries or channels.
   - Automated: map probe (new check: both stations where the signs say, paired with each other only, radio profile, sign present) PASS; voice pair routing (intercom route not heard on the radios) PASS in the regression. Remote voice routing is human-validated through the intercoms (round 5); the radios themselves are **not human-tested: carried into Batch 04** (not a merge blocker, owner decision).
+- 06 (round 6): carried into Batch 04 (PLAYTEST.md "Carried into Batch 04" H1–H5, CLAUDE.md roadmap 04): radios, host global mute and unmute, admin mute through intercoms/radios, kicked-player exclusion (the kick itself passed; the rejoin attempt was inconclusive because the match was running and late joining does not exist yet; H4 tests it from the lobby), explicit End Session. Deferred to Batch 06 (PLAYTEST.md Part C and "Deferred to Batch 06", roadmap 06): vote kick, 50 % threshold, ties, multiple simultaneous speakers, group moderation, multi-player routing, eight players. Automated coverage of all of these is unchanged and still passes (admin, vote and voice pairs).
+- 07 (round 6): regression pass and issue review.
+  - First ENet regression: 22/23; `session_ui` failed in the new loss check: the client measured 67 % right after its map load because pings buffered during its own freeze counted as overdue, and the host check then failed because the client had left. Fixed: the client counts only gaps between pings received (`ProbeLoss.host_loss`). A later pair run showed real loss (71 %/80 %) after a match start (Issues), so the pair checks only format and range; the arithmetic is unit-tested.
+  - Leak warning: the unit run's "1 ObjectDB instance was leaked" came from a test `Node3D` never freed → fixed. Other intermittent exit-time leak warnings stay open (Issues).
+  - Final ENet regression `run_regression.sh` (now with `voice_setup`): **24/24 PASS**, no process crashed (the round 2 client segfault was not seen in any round 6 run). F3 lines from the pairs: `Packet loss: 0%`, ping 6–13 ms.
+  - Windowed `input_gate_probe`: first run 58/59 (`walking again before opening chat`: speed > 3 m/s 0.6 s after closing a text field; timing-dependent, run straight after the regression; movement code unchanged this round), rerun **59/59 PASS**.
+  - EOS (one identity, dev1): `voice_cert_flow_probe` 19/19, `voice_cert_probe` 12/12. Exported exe: see Releases.
+
+Round 6 check (automated on this desktop vs. human):
+| Item | Automated | Human |
+| --- | --- | --- |
+| Voice chat setup dialogs (consent, success, failure, cancel, once per run) | `voice_setup_dialog_probe` 15/15, `voice_cert_flow_probe` 19/19 (real EOS, injected failure) | NOT RUN (owner approved without retest; only visible on a PC missing the certificate) |
+| Repair mechanism unchanged and secure | `voice_cert_probe` 12/12; `EOSCertificates.repair` untouched; real repair NOT RUN here | PASS in round 5 (laptop) |
+| F3 FPS / ping / packet loss line | unit `test_probe_loss`, session pairs (format, range, values logged), screenshot | NOT RUN |
+| Radio demonstration | map probe radio check, voice pair routing | Batch 04 (H1) |
+| Batch 01–03 regressions | ENet regression 24/24, input gate 59/59 | round 5 two-PC results (PLAYTEST.md) |
 
 ## Progress notes
 - 01: Working directory is the MFT repo. Godot `4.7.2.stable.mono.official.ed1daf0bf` (exit 0). After fetch, `main` = `origin/main` = `2156942` (round 3 acceptance merge, PR #4), working tree clean, no merge/rebase in progress, no open pull requests (PRs #1–#4 merged). `origin/MFT-02-PG` is an ancestor of `main`. No `MFT-03-PG` existed locally or on GitHub; created from `main`. Branches `MFT-00/01/02-PG` and the six playtest tags preserved. EOS credentials file (gitignored) and renderer untouched.
@@ -230,9 +246,11 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 - Round 3: **BUG-001 open** (root cause not identified; two-PC retest PLAYTEST.md V1–V3). BUG-002 cause not confirmed.
 - Round 4: **BUG-001 cause still not confirmed** (joiner's voice room; needs the round 4 two-PC logs with EOS SDK lines). BUG-002 cause confirmed and fixed.
 - Round 4: pre-existing (round 3 code too, checked with `git stash`): the unit run prints `SCRIPT ERROR: Trying to assign invalid previously freed instance` from `acoustics.gd:298` without failing a test. **Fixed in round 5** (validity checked before the typed assignment).
-- Round 5: pre-existing (also without this round's changes, checked with `git stash`): the unit run ends with "1 ObjectDB instance was leaked at exit"; no test fails; not investigated (unrelated to this round).
+- Round 5: pre-existing (also without this round's changes, checked with `git stash`): the unit run ends with "1 ObjectDB instance was leaked at exit"; no test fails. **Fixed in round 6:** `test_surface_lookup` created a `Node3D` it never freed (found with `--verbose`; test code only); the verbose unit run is now clean.
+- Round 6 review of exit warnings: other headless test processes sometimes end with "N ObjectDB instances were leaked at exit" (round 6 regression run 1: player course 13 instances + "5 resources still in use", voice pair host 4; earlier rounds' logs show the same in other probes and pairs, never consistently). A verbose rerun of the player probe was clean, so the cause is not identified; it happens only when a test process quits and no test fails. Open, low priority (watch in Batch 04).
+- Round 6: right after a match start, one automated ENet pair in three measured 71 % / 80 % heartbeat probe loss (client / host, consistent), the others 0 %. Probably ENet's packet throttle discarding unreliable packets under heavy reliable match-start traffic (not confirmed); the measurement itself is unit-tested. The pair checks only the format and range. Not observed over EOS yet (sessions.md "Ping and unreliable messages").
 - Round 5: a scratch `-s` script run from the project folder on 2026-12-03 loaded the project's autoloads and signed in briefly with the default profile (sign-in cancelled at quit; no settings changed: the microphone fallback it logged is runtime-only). The evidence had already been copied. Scratch scripts now run outside the project folder.
-- Round 5: **BUG-001 cause identified** (laptop's EOS SDK rejects the voice server certificate; most likely missing Windows roots). Open until the laptop passes the voice self-test and two-PC voice works.
+- Round 5: BUG-001 cause identified (laptop's EOS SDK rejected the voice server certificate; missing Windows roots). **Closed in round 6:** the owner confirmed the in-game repair fixed the laptop and two-PC EOS voice works (PLAYTEST.md round 5 results).
 - Round 4: one manual compile-probe run on 2026-12-03 was started without `--profile`, so it signed in briefly with the default profile and wrote to the default log folder; the owner's logs had already been copied to `build/evidence/` before any test run. The compile row in testing_diagnostics.md now includes the profile arguments.
 - Round 3: **evidence lost:** probe runs on the desktop on 2026-12-03 rotated the owner's round 2 desktop playtest logs away before they were read (Godot kept 5 files). The laptop's logs were not available to Claude. Now 20 files are kept and PLAYTEST.md asks not to run other builds before sending logs.
 
@@ -294,6 +312,13 @@ Round 3 (critical network voice failure; local = development ENet transport):
 - **Configuration:** microphone/voice settings in Settings > Voice (saved per profile, `Settings [voice]`, `[voice_players]`, `[controls] push_to_talk`); `VoiceConfig` (`communication/voice_config`); `AcousticConfig` (`audio/acoustic_config`), zones/portals/materials in the map; profiles `audio/voice/profiles/`; device channels on `VoiceDevice` nodes; vote kick `administration/*` in `project.godot`; switches `communication/voice_enabled`, `communication/text_chat_enabled`.
 - **Decisions without explicit owner guidance:** listed under "Decisions" (notably: lobby RTC room as the single voice channel; recorder ≤ 30 s in memory; restart reloads the world; return to lobby hides the code; vote cancelled on restart/target or initiator leave; cooldowns per initiator and per target; culling and int16 dev packets; protocol 3).
 - **Stop:** waiting for the owner's playtest results and approval. No pull request, no merge, no Batch 04 branch.
+
+## Final closure (round 6)
+- **Batch 03 completed and human-approved** (owner, 2026-12-03). Human: the round 5 desktop + laptop EOS playtest (PLAYTEST.md "Results"). Automated: "Check" and the round 6 section above.
+- **Final corrections:** voice chat setup dialogs; F3 FPS/ping/packet-loss line with packet loss measured from heartbeat probes; radio demonstration documented and checked by the map probe; a test-only leak fixed.
+- **Decisions without explicit owner guidance (round 6):** the setup dialog appears by itself once per game run in the lobby (and stays available through the Enable Voice Chat button); Not Now has the keyboard focus so Enter in chat cannot consent; the success dialog also offers Later (an exit path besides Restart Game); the failure dialog's Details shows the technical text and returns; packet loss = lost heartbeat probes (host: round trip, client: host → this PC), no new network message and no protocol change; F3 shows the highest client's ping and loss on the host; the e2e pairs check the F3 format and range, not the loss value.
+- **Carried into Batch 04:** PLAYTEST.md H1–H5. **Deferred to Batch 06:** three or more players.
+- **Open technical issues:** intermittent exit-time leak warnings in test processes; probe loss seen on ENet right after a match start (cause not confirmed); the round 2 one-off client segfault after PASS (not seen since). None blocks the merge.
 
 ## Releases
 | Tag | Commit | ZIP | State |

@@ -123,7 +123,7 @@ func packet_loss(user_id := "") -> float:
 	if is_host:
 		var peer := peer_for_user(user_id)
 		return _loss.peer_loss(peer, Time.get_ticks_msec()) if peer != 0 else -1.0
-	return _loss.host_loss(Time.get_ticks_msec())
+	return _loss.host_loss()
 
 
 func local_peer_id() -> int:
@@ -1078,7 +1078,7 @@ func _on_heartbeat() -> void:
 @rpc("authority", "call_remote", "unreliable")
 func _rpc_ping(sent_msec: int) -> void:
 	_last_host_contact_msec = Time.get_ticks_msec()
-	_loss.received(sent_msec, _last_host_contact_msec)
+	_loss.received(sent_msec)
 	_rpc_pong.rpc_id(1, sent_msec)
 
 

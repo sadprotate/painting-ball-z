@@ -197,7 +197,9 @@ func test_surface_lookup() -> void:
 	var child := Node3D.new()
 	body.add_child(child)
 	check(SurfaceLibrary.surface_of(child).id == &"metal", "tag found on ancestor")
-	check(SurfaceLibrary.surface_of(Node3D.new()).id == library.fallback.id, "untagged uses fallback")
+	var untagged := Node3D.new()
+	check(SurfaceLibrary.surface_of(untagged).id == library.fallback.id, "untagged uses fallback")
+	untagged.free()  # round 6: was never freed (the "1 ObjectDB instance was leaked at exit" warning)
 	body.set_meta(&"surface", &"unknown")
 	check(SurfaceLibrary.surface_of(body) == library.fallback, "unknown tag uses fallback")
 	check(library.by_index(library.index_of(library.find(&"metal"))).id == &"metal", "wire index round trip")
@@ -878,22 +880,27 @@ func test_probe_loss() -> void:
 	check(is_equal_approx(h.peer_loss(2, 63000), 1.0) and (h._sent[2] as Array).size() <= 34, "host: window of 30 probes, bounded memory")
 	h.forget(2)
 	check(h.peer_loss(2, 63000) == -1.0, "host: forgotten peer")
-	# Client: one way, from the host's send times.
+	# Client: one way, from gaps in the host's send times.
 	var c := ProbeLoss.new()
 	for i in 10:
 		if i != 4 and i != 7:
-			c.received(i * 1000 + 500000, 20000 + i * 1000)
-	c.received(503000, 29100)  # a duplicate of t=3000 is ignored
-	check(is_equal_approx(c.host_loss(29200), 0.2), "client: 2 of 10 pings missing")
+			c.received(i * 1000 + 500000)
+	c.received(503000)  # a duplicate of t=3000 is ignored
+	check(is_equal_approx(c.host_loss(), 0.2), "client: 2 of 10 pings missing")
 	var hitch := ProbeLoss.new()
 	for t in [0, 1000, 2000, 4500, 4516, 5000, 6000]:  # host frame hitch: late pings sent in a burst
-		hitch.received(t, t + 30)
-	check(hitch.host_loss(6100) == 0.0, "client: a host hitch is not loss")
-	check(is_equal_approx(hitch.host_loss(6030 + 3600), 3.0 / 10.0), "client: overdue pings count as lost")
+		hitch.received(t)
+	check(hitch.host_loss() == 0.0, "client: a host hitch is not loss")
+	var late := ProbeLoss.new()
+	for t in [0, 1000, 2000, 3000, 4000]:
+		late.received(t)
+	for t in [7000, 6000, 5000]:  # read out of order after this PC's own hitch
+		late.received(t)
+	check(late.host_loss() == 0.0, "client: pings read late or out of order after a local hitch are not loss")
 	var few := ProbeLoss.new()
-	few.received(0, 0)
-	few.received(1000, 1000)
-	check(few.host_loss(1100) == -1.0 and ProbeLoss.new().host_loss(0) == -1.0, "client: not measured before 5 probes")
+	few.received(0)
+	few.received(1000)
+	check(few.host_loss() == -1.0 and ProbeLoss.new().host_loss() == -1.0, "client: not measured before 5 probes")
 
 
 func test_voice_failure_classification() -> void:

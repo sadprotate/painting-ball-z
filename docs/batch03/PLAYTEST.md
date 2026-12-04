@@ -1,10 +1,31 @@
 # Batch 03 — Human playtest checklist
 
-Build (round 5): `v0.0.3-batch03-playtest5` → `MFT-v0.0.3-Batch03-Windows-r5.zip` (replaces rounds 1–4; same version 0.0.3 and network protocol 3, but **use r5 on both PCs**). It cannot join Batch 01/02 builds.
+Build (round 6, final): `v0.0.3-batch03-playtest6` → `MFT-v0.0.3-Batch03-Windows-r6.zip` (replaces rounds 1–5; same version 0.0.3 and network protocol 3, but **use r6 on both PCs**). It cannot join Batch 01/02 builds.
 
-**Desktop (D)** and **Laptop (L)**. Part A needs one PC (run it on both if time allows; the laptop for performance). Part B needs both. Part C (three or more players) is **deferred to Batch 06** (owner decision, 2026-12-03). Record each item as PASS / FAIL / NOT RUN in the table at the end; for FAIL, add what you saw.
+**Batch 03 is completed and human-approved (owner, 2026-12-03)** on the round 5 two-PC results ("Results" below). No further Batch 03 playtest is required. The open human checks are carried into Batch 04 and Batch 06 (sections below).
 
-## Round 5 — voice certificate on the laptop, then two-PC voice (about 20 minutes)
+**Desktop (D)** and **Laptop (L)**. Part A needs one PC. Part B needs both. Part C (three or more players) is **deferred to Batch 06**. Record each item as PASS / FAIL / NOT RUN; for FAIL, add what you saw.
+
+## Round 6 — final corrections (optional look, not required)
+The round 6 build only changes two things; neither has been human-tested:
+- **F3:** the line under the version now reads `FPS: … | Ping: … ms | Packet loss: …%` in a larger font. On the host it shows the highest client's values; "measuring…" for the first few seconds.
+- **Voice chat setup:** the certificate repair now appears as a short **Voice chat setup** dialog (Enable Voice Chat / Not Now), then **Voice chat ready** (Restart Game) or, if Windows cannot fetch the certificate, Retry / Details / Continue Without Voice. It only appears on a PC that lacks the certificate: the laptop has it now, so it will normally not be seen again.
+
+## Carried into Batch 04 (owner decision, 2026-12-03)
+Two PCs over EOS (D host, L client). Automated tests already cover the logic; these are the missing human observations.
+
+| # | Steps | Expected |
+| --- | --- | --- |
+| H1 | **Radios (B12):** start a match. **South radio:** go to the far south of the map, to the start of the voice range lane (a straight line of floor marks); the radio is a floor-standing pedestal with a small light, and the **Radio demonstration** sign is beside it (west). **North radio:** north side of the arena, about 8 m east of the north door and its lamp switch, on the arena side of that wall. D at one radio, L at the other: aim at it, **hold E** and talk; release. Both directions. Then L walks away from the north radio while D talks. | *Each hears the other with a band-limited "radio" sound from the radio's position, at any distance between the radios; releasing E stops it at once; walking away from the radio makes it quieter.* |
+| H2 | **Host global mute (B8):** D: Tab → L's row → **Mute for All** (confirm). L talks. Then **Unmute for All**. | *L gets "The host muted your voice for everyone." and the HUD shows "Muted by the host"; D hears nothing from L; after unmute L is heard again and gets a notice.* |
+| H3 | **Admin mute through devices:** while L is muted for all, L holds E at an intercom (or radio) and talks; D listens at the paired one. Then unmute and repeat. | *Nothing from L through the device while muted; heard through it after unmute.* |
+| H4 | **Kicked-player exclusion (B16):** in the **lobby** (late joining in a running match is a Batch 04 feature): D: the lobby's **Players** button → L's row → **Kick** (confirm). L tries to rejoin the same lobby with the code and from the browser. Then D hosts a new lobby and L joins it. | *L's rejoin is refused: "You were removed from this session and cannot rejoin it." L can join the new lobby (no permanent ban).* |
+| H5 | **End Session (B18):** in a match D: Tab → **End Session** (confirm). | *L: "Session ended — The host ended the session." and the main menu; D on the main menu; both can host/join again; the microphone is released.* |
+
+## Deferred to Batch 06 (three or more players)
+Part C below (C1–C11: vote-kick initiation and resolution, the 50 % approval threshold, tied votes, cooldowns, group moderation, local mute with three players), plus multiple simultaneous speakers, multi-player voice routing (several talkers, intercoms with more than two players) and eight-player performance and stability. None of these has been human-tested.
+
+## Round 5 — voice certificate on the laptop, then two-PC voice (about 20 minutes) — done, PASS (results below)
 Round 4 result: the desktop's voice self-test passed; the **laptop's failed** because its copy of Epic's software rejected the security certificate of Epic's voice server ("unable to get local issuer certificate"). Epic's voice servers use Amazon certificates, which a Windows PC trusts through one of two root certificates: **Amazon Root CA 1** or **Starfield Services Root Certificate Authority - G2**. Windows adds them by itself only when a Windows program meets them, and the voice part of Epic's software cannot make Windows do that. The laptop most likely has neither. **R1 checks that without changing anything.** This build:
 - names the cause in the lobby, the self-test and F3;
 - checks which root certificates Windows has;

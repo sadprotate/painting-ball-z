@@ -60,20 +60,38 @@ Path comes from project setting `online/eos_credentials_path`. `net/eos/eos_conf
 
 **Replacing credentials / using another EOS product:** copy the example to `config/eos_credentials.cfg` (or run `python tools/import_eos_credentials.py <file>`), fill in the five values from the Developer Portal (Product Settings > SDK Download & Credentials). No networking source changes.
 
-Owner status (Batch 01): `Desktop\Creds.txt` has the five keys but empty values, so the importer reports them missing; real EOS tests wait for the values.
+MFT status: real game-client credentials have been configured on PG's PC since the Batch 01 playtest, unchanged since then (Batch 06 Task 51 checked the file date, never its contents); real EOS validated by the probes and every human playtest.
 
-## Configuring another game's EOS project (Batch 05 Task 44)
-A game derived from MFT uses its own EOS product; no networking source changes are needed. Review in Batch 05: every EOS project value is in one place, `config/eos_credentials.cfg`, plus the game identity in project.godot. The MFT configuration was not changed and no credential was rotated.
+## Configuring another game's EOS project (Batch 05 Task 44; Batch 06 Task 51)
+A game derived from MFT uses **its own** EOS product, sandbox, deployment and client; no networking source changes are needed. Every EOS project value is in one file, `config/eos_credentials.cfg`, plus the identity values in project.godot. Never ship MFT's credentials in another game and never point a separately named game at MFT's deployment. Batch 06 review: the MFT configuration was not changed, no credential was rotated, no EOS project was created and the owner's Epic account was not touched.
 | What | Where | Ships with the game? |
 | --- | --- | --- |
 | Display name (EOS product name at SDK init), version | `application/config/name`, `application/config/version` (architecture.md) | Yes (project settings) |
 | Application ID (public lobby bucket, handshake, lobby-ID prefix) | `product/app_id` (architecture.md "Product configuration"; Batch 06 Task 48) | Yes (project settings) |
+| Local data folder (EOS device identity cache, settings) | `application/config/custom_user_dir_name` | Yes (project settings) |
 | Network compatibility | `product/network_protocol_version` (bump on incompatible changes; separate from the display version) | Yes |
-| Product ID, Sandbox ID, Deployment ID | `config/eos_credentials.cfg` `[eos] product_id`, `sandbox_id`, `deployment_id` (Developer Portal > Product Settings; the deployment selects the sandbox's environment, e.g. Live) | Yes, packed in `MFT.pck` |
-| Client ID and client secret | same file, `client_id`, `client_secret`: a **game-client** credential whose client policy allows device-ID sign-in (Connect), lobbies, P2P and voice, and has no trusted-server privileges | Yes, packed in `MFT.pck` (extractable by design, therefore restricted) |
+| Product ID, Sandbox ID, Deployment ID | `config/eos_credentials.cfg` `[eos] product_id`, `sandbox_id`, `deployment_id` (Developer Portal > Product Settings; the deployment selects the sandbox's environment, e.g. Live) | Yes, packed in `<Game>.pck` |
+| Client ID and client secret | same file, `client_id`, `client_secret`: a **game-client** credential whose client policy allows device-ID sign-in (Connect), lobbies, P2P and voice, and has no trusted-server privileges | Yes, packed in `<Game>.pck` (extractable by design, therefore restricted) |
 | Developer Portal accounts, organization/admin tokens, trusted-server or other privileged client credentials | never in the project | **Never** |
 | Provider choice | `online/provider` (`eos`); credentials path `online/eos_credentials_path` | Yes |
-Steps for a new game: (1) set the name, version and protocol version; (2) in the Developer Portal create the game's product with a sandbox and deployment, enable the EOS services MFT uses (Connect with device ID, Lobbies with RTC voice rooms, P2P), and create a client with a game-client policy; (3) copy `config/eos_credentials.example.cfg` to `config/eos_credentials.cfg` (gitignored) or run `python tools/import_eos_credentials.py <KEY=VALUE file>` and fill the five values; (4) run `online_probe` (READY + PUID) and the EOS probes, then export with `tools/export_windows.ps1` (validates the values without printing them). The voice certificate checks and repair (communication.md) need no per-game values. Changing the game name changes the user data folder, so device identities and settings start fresh for the new game.
+| Voice certificate checks and repair | none: Epic's public endpoints and roots are the same for every product (communication.md) | n/a |
+
+Steps for a new game:
+1. Start from a clean copy: a `git clone` has no `config/eos_credentials.cfg` (gitignored); after a plain folder copy, delete that file first.
+2. In project.godot set the display name, version, `product/app_id`, `custom_user_dir_name` and `product/template_origin` (architecture.md "Product configuration"); keep or reset the protocol version.
+3. In the Developer Portal (the game's own organization/product, done by its owner): create the product with a sandbox and deployment, enable the EOS services MFT uses (Connect with device ID, Lobbies with RTC voice rooms, P2P) and create a client with a game-client policy.
+4. Copy `config/eos_credentials.example.cfg` to `config/eos_credentials.cfg` or run `python tools/import_eos_credentials.py <KEY=VALUE file>`, and fill the five values. Never commit the file.
+5. Verify (below), then export with `tools/export_windows.ps1` (validates the values without printing them and packs them into the .pck).
+
+What can be verified where:
+| Check | Needs |
+| --- | --- |
+| The five values are present, not placeholders, loosely well-formed (`EOSConfig.load_from`, `tools/export_windows.ps1`); the file is gitignored and only packed into the .pck; the ZIP holds no standalone credential file (`-Zip` check) | Local only |
+| Identity separation: new `app_id` changes the lobby bucket, handshake and lobby-ID prefix; new data folder keeps settings and device identity apart (`core_config_test`, ENet pairs) | Local only (ENet; no EOS) |
+| SDK initialization and device-ID sign-in (`online_probe`: READY + PUID) | The game's live EOS product |
+| Lobby create/search/join by code, attributes, owner migration (`eos_lobby_probe`, `browser_probe`) | Live product with Lobbies enabled in the client policy |
+| P2P transport and handshake (`eos_p2p_probe`), voice rooms (`voice_solo_probe`) | Live product with P2P and voice; a two-PC playtest for real connectivity |
+Wrong but well-formed values can only fail at SDK initialization or sign-in (the provider reports a readable failure and never logs the values); this was not exercised with another product. The local checks above were verified in MFT; sign-in and lobby checks of a separately configured product cannot be verified until that product exists (Batch 06 Task 51 created none).
 
 ## Online services, initialization and identity (Tasks 07–08)
 

@@ -2,7 +2,7 @@
 
 Targeted list for the owner's own testing: what Batch 06 changed, what automation cannot establish, and the checks carried from Batches 03–05. Nothing here has been human-tested yet; every result starts as NOT RUN. Technical completion (STATUS.md) and human acceptance are separate.
 
-**Build:** `MFT-v0.0.6-Batch06-Windows.zip` from the GitHub prerelease `v0.0.6-batch06-playtest` (link in STATUS.md "Release"). Unzip the whole folder on each PC and run `MFT.exe`. Settings, player name and EOS identity from 0.0.5 are kept (same data folder). If Windows asks whether MFT may use the network, allow it (the prompt can hide behind the game window).
+**Build:** `MFT-v0.0.6-Batch06-Windows.zip` from the GitHub prerelease [`v0.0.6-batch06-playtest`](https://github.com/sadprotate/MFT/releases/tag/v0.0.6-batch06-playtest) (SHA-256 in the release notes and STATUS.md "Releases"). Unzip the whole folder on each PC and run `MFT.exe`. Settings, player name and EOS identity from 0.0.5 are kept (same data folder). If Windows asks whether MFT may use the network, allow it (the prompt can hide behind the game window).
 
 **Roles:** D = desktop, L = laptop, H = host, P2…P8 = other players. Two instances under one Windows account share one EOS identity, so each extra player needs another PC or Windows account.
 

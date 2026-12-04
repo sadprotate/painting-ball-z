@@ -82,10 +82,10 @@ Branch: `MFT-06-PG` (from `main` @ `a154aee`). Developer: PG. Target validation 
 - [x] 64 — Final security and stability review
 - [x] 65 — Preserve outstanding human validation (`PLAYTEST.md`)
 ### Phase L — Distribution and report
-- [ ] 66 — Windows export verification
-- [ ] 67 — Automatic GitHub validation prerelease
-- [ ] 68 — Final technical completion report
-- [ ] 69 — Stop for owner acceptance
+- [x] 66 — Windows export verification
+- [x] 67 — Automatic GitHub validation prerelease
+- [x] 68 — Final technical completion report
+- [x] 69 — Stop for owner acceptance
 
 ## Task notes
 - **01:** working directory `C:\Users\orsin\OneDrive\Desktop\MFT`; Godot `4.7.2.stable.mono.official.ed1daf0bf`. `main` clean and equal to `origin/main` @ `a154aee` (Batch 05 merge, PR #7, `MFT-05-PG` merged); no open PRs, no merge/rebase/cherry-pick/bisect in progress, no stashes. `MFT-06-PG` created from `main`; branches `MFT-00..05-PG` and all 14 release tags preserved. EOS configuration and renderer untouched.
@@ -136,6 +136,10 @@ Branch: `MFT-06-PG` (from `main` @ `a154aee`). Developer: PG. Target validation 
 - **63:** "Final performance comparison (Task 63)" below. No reproducible Batch 06 regression; no optimization needed or applied. The V-Sync frame-time p99 rose from 16.9 to 31.4 ms on this desktop today in every phase including the main menu, but the baseline commit `2d17d3e`, measured in a temporary worktree outside the repository (removed afterwards) under the same conditions, gives the same 31.4 ms: environmental frame pacing (mean still 16.67 ms, no dropped frames, stutters 0). Walking uncapped 553–557 FPS against 576 in Task 04: the baseline commit today gives 553, same cause.
 - **64:** register: 70 confirmed defects, all Resolved (19 Medium, 45 Low including 1 latent, 6 Cosmetic; no Critical or High); 15 observations with a disposition (new O-15). Authority and exclusion: `authz` (13 forged host-only messages refused), `admin`/`vote` exclusion and rejoin refusal pass; no known bypass. Leaks: Task 24 fixes hold; the Task 62 exit logs are clean except the harness-terminated `badproto` host (identical since the Task 03 baseline) and O-15 (Godot ReflectionProbe atlas, reproduced in an empty project; exit-time only; testing_diagnostics.md). Performance: no regression (Task 63). Certificates: only `TLSOptions.client(roots)`, nothing unsafe (Task 32 result re-checked). Sensitive information: a non-printing scan compared the five values of the local credentials file with the full Git history of every branch and tag (32 MB of patches), all tracked files, the build folder (except the .pck, where they belong), the player log folder and the Task 62 logs: 0 occurrences of any value; no private keys or access tokens; one generic `client_secret = "…"` match is the placeholder in the upstream EOSG README. Lobby codes: 0 occurrences in non-harness log lines (16 codes, 81 logs). No recording files in the data folder. Dependencies: unchanged since Task 33; the export checks the Microsoft signature of the bundled VC runtime and every DLL import (Task 66). Accepted limitations are documented (BUG_REGISTER accepted rows, O-05, O-13, O-14, O-15, D-13; uncertainty: laptop sign-in timeouts). No known blocker to technical acceptance; this is not a claim of being bug-free or secure against every attack, and human group validation is still open.
 - **65:** `PLAYTEST.md`: one targeted list instead of new long procedures: Part A one PC (about 15 min), Part B desktop + laptop over EOS (about 25 min), Part C group. It covers the systems touched by Batch 06 corrections (B06-U16 keyboard focus, U17 Keep Changes, V10 mute while holding an intercom, S12 End Session during reconnection, O-13 rejoin during takeover) and refactoring (identity, app ID and version: A1, B1; demo content move: B2), and keeps the checks carried from Batches 03–05 by reference to their PLAYTEST parts. Every result NOT RUN; technical completion and human acceptance stay separate.
+- **66 (tested commit `0da4b99`):** `tools/export_windows.ps1 -Godot <console exe> -Zip -ZipSuffix Batch06`: export OK, metadata MFT 0.0.6.0 (studio MFT; `export_presets.cfg` already in sync, unchanged), Visual C++ runtime 14.51 bundled (Microsoft signature checked), `check_dll_dependencies.py` "every dependency is available on clean Windows", Package OK: `build/MFT-v0.0.6-Batch06-Windows.zip`, 8 files in one top-level folder, 48,445,036 bytes, SHA-256 `9d83fdd2cb2c2f0176a161ca4826ac0ce91c0fe2a6380a51f44b20249f9c0fd6` (`.sha256` beside it). Checked from a fresh extraction of the ZIP (scratchpad): ZIP integrity OK; exe file properties "MFT", "MFT", 0.0.6.0; `MFT.exe --headless -- --profile=dev8 --smoke-exit=10`: SDK initialized (MFT 0.0.6), "Starting MFT 0.0.6 · protocol 4 · Godot 4.7.2-stable (official)", signed in to EOS, network online, exit 0: PASS. Developer gate: without `--dev-tools`, `--provider=enet` and `--reservation-sec=10` are each ignored with one warning and EOS is used; with `-- --dev-tools`, local ENet and the F7/F8/F9 tools are enabled: PASS. Windowed start (D3D12, windowed 1152×648, main menu, regular exit through "Exiting." and "Shut down.", no errors). `.pck` listing (390 files): `.godot`, addons, assets, audio, config (only `config/eos_credentials.cfg`, the restricted game-client values), core, game, net, ui, world, icon, project.binary; no tests, tools, docs, example credentials, `override.cfg`, recordings or validation-copy files. The data folder holds no recording files; the Task 52–56 disposable copy and its data folder no longer exist. Renderer and runtime-dependency solution unchanged. Menus: startup to the main menu verified here; menu behaviour by the editor-runtime probes (Task 62) and the exported copy (Task 56); human A1–A2.
+- **67:** `MFT-06-PG` pushed (new remote branch, `0da4b99`). Prerelease `v0.0.6-batch06-playtest` "MFT v0.0.6 — Batch 06 Playtest" created by `gh release create --target 0da4b99… --prerelease` with the ZIP and its `.sha256`; GitHub reports both assets uploaded, the ZIP at 48,445,036 bytes with digest `sha256:9d83fdd2…0fd6` (same as the local file); the tag resolves to `0da4b99`. Notes: commit, version, changes, file list, SHA-256, install/run, logs, verification, known limits, credentials. Repository still private; previous branches and the 14 earlier tags untouched. This record and the PLAYTEST link are a documentation-only commit after the tested commit (docs are not part of the export).
+- **68:** "Completion report" below (also given to the owner).
+- **69:** stopped at the batch boundary: no pull request, no merge, no branch or tag deleted, no new batch, no MFT 1.0.0, no closure. Waiting for the owner's human validation results.
 
 ## Original technical baseline (Task 03)
 | Item | Value |
@@ -189,6 +193,7 @@ Same PC, same probe and arguments as Task 04 (`tests/perf_run.ps1`, editor runti
 | Exit cleanliness | ObjectDB leaks in some runs (O-12) | none from MFT; engine warning O-15 | O-15 present | Task 24 fixes hold |
 
 - Not comparable or not measured: voice processing (no voice-processing change after Task 37, whose per-system measurement is in note 37); EOS traffic (needs two identities); the owner's laptop. The release export excludes `tests/`, so the probe cannot run in the exported exe; Task 66 records process measurements of the exported exe instead.
+- Exported exe (Task 66, not the probe): main menu, windowed 1152×648, V-Sync, 10 samples after 10 s: CPU 1.8 % of 4 cores, private memory 375 MB, working set 321 MB, GPU 3 % (editor runtime: 0.0–1.2 %, 400 MB). Package: ZIP 48,445,036 bytes against 48,219,340 for Batch 05 (+0.5 %): exe and DLLs unchanged in size, `.pck` +11.9 KB.
 - These numbers describe this PC only and are not guarantees for other hardware.
 
 ## Baseline: known limitations and outstanding checks (Task 05)
@@ -220,6 +225,54 @@ Consolidated from docs/batch03–05 PLAYTEST.md/STATUS.md and the feature docs a
 **Unconfirmed observations (cause not established):** intermittent laptop EOS sign-in timeouts (mitigated by 3 automatic attempts and use of a late answer, B04 T39; no laptop log yet); ENet packet-loss spikes right after match start in about one run in three (71 %/80 %, probably ENet's packet throttle discarding unreliable packets; never observed over EOS); F8 not activated on the owner's PCs in B04 (no defect reproduced; likely flag placement, host vs client or Fn key).
 
 **Previously resolved (kept for history, not reopened):** music stream leak at exit (B01); harness reusing a killed instance's profile (B01); voice certificate root missing on the laptop (B03 round 5, human-validated repair); microphone silent after device changes (B03 round 4); exit-time segfault of `-s` EOS scripts (B04 T45); "ObjectDB instances leaked at exit" at the end of unit-test runs from UI sounds playing at teardown — classified as a test artefact in B05 (re-examined in Task 24).
+
+## Releases
+| Tag | Commit | ZIP | SHA-256 |
+| --- | --- | --- | --- |
+| [`v0.0.6-batch06-playtest`](https://github.com/sadprotate/MFT/releases/tag/v0.0.6-batch06-playtest) (prerelease, "MFT v0.0.6 — Batch 06 Playtest") | `0da4b9976feb36610e7ff8bbea36a0d57e6212bc` | `MFT-v0.0.6-Batch06-Windows.zip` (48,445,036 bytes) | `9d83fdd2cb2c2f0176a161ca4826ac0ce91c0fe2a6380a51f44b20249f9c0fd6` |
+
+## Completion report (Task 68, before the owner's human validation)
+- **Baseline:** start `a154aee` (main, Batch 05 merge), 0.0.5, protocol 4; automated suite 27/27 PASS; performance in "Performance baseline (Task 04)" (60 FPS with V-Sync in every phase, 595 FPS uncapped in the match, match start 0.5 s, ENet crash recovery 11 s).
+- **Defects:** 70 confirmed (0 Critical, 0 High, 19 Medium, 45 Low including 1 latent, 6 Cosmetic), 70 resolved with focused tests, 0 unresolved. 54 from the Task 07 six-system audit, 16 from the stress, security, UI and lifecycle tasks. Observations O-01–O-15 all have a disposition. Accepted limitations: O-05 (microphone stays open while a voice channel retries), O-08 climb rate (peer-hosted), O-12 addon release message, O-13 rejoin during a takeover may need a retry, O-14 `override.cfg` in exports, O-15 engine ReflectionProbe exit warning, D-13 join-order host selection.
+- **Testing (automated/simulated, this PC):**
+  - ENet regression 30/30 PASS and unit 43/43;
+  - 20+20 lobby/match cycles with 10 transfers and 10 host losses;
+  - a 30-minute endurance run with 4 instances (81 rounds);
+  - 8 simulated players plus a ninth refused;
+  - adverse-condition stalls (packet loss and latency simulation NOT RUN);
+  - an authorization test with 13 forged host messages and 42 hostile requests refused;
+  - windowed input 63/63 and display 0 failures.
+
+  Real EOS (one identity): sign-in lifecycle (Task 08), lobby, P2P, browser, voice, certificate checks, exported-exe sign-in: PASS. Human validation in Batch 06: none yet (PLAYTEST.md, all NOT RUN).
+- **Security:**
+  - 0 known host-command or exclusion bypasses;
+  - fixed B06-W11 (request flooding), B06-S10 (remote version text), B06-S13 (stale host overwriting the lobby record), O-01 (lobby codes out of the logs) and O-02 (SDK log redaction);
+  - development overrides gated behind `--dev-tools`;
+  - certificate verification enabled (no unsafe mode);
+  - no credential value in Git history, tracked files, the build or the logs;
+  - dependencies unchanged (Godot 4.7.2, EOSG 2.3.1, SDK 1.19.1.2, signed VC runtime).
+
+  Remaining: O-14; peer-hosted sessions trust the host for its own simulation; the game-client credentials ship inside the .pck by design.
+- **Performance:** no Batch 06 regression; no optimization applied (Task 38: the only candidate, about 5 kB/s of host upload at 8 players, not worth the risk). Limits: host upload about 50 kB/s with 8 players; laptop and EOS traffic not measured.
+- **Refactoring:**
+  - unused variable removed;
+  - demo ball moved into `world/test_map/`;
+  - one map selection (`game/match_scene`);
+  - identity, app ID, data folder and template origin centralized;
+  - developer gate added;
+  - no protected network path restructured (Task 39).
+
+  Regression after it: 30/30, no functional change.
+- **Template:**
+  - demo map removable (validated in a disposable copy: rename, replacement map, extensions, export, all PASS);
+  - EOS portability documented;
+  - developer guide `docs/features/template_guide.md`.
+- **Distribution:** "Releases" above; branch `MFT-06-PG` pushed.
+- **Decisions without owner guidance:**
+  - D-13 (join-order host selection kept);
+  - no optimization applied (Task 38);
+  - observations O-14 and O-15 accepted;
+  - the release targets the tested code commit `0da4b99`, and the records follow in a docs-only commit.
 
 ## Decisions
 - **D-13 (Task 13, routine decision within the brief's own fallback):** keep deterministic join-order host selection. Client↔client latency is not measurable in the current EOS star topology; EOSG offers no raw P2P API, so measurement would need a second mesh peer per player (up to 28 extra connections for eight players) that cannot be validated on one PC. Limitation and future work: recovery.md "Batch 06 Task 13 review". No latency is fabricated and latency to the previous host is not used.

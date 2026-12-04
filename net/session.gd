@@ -41,6 +41,8 @@ var code_revealed := false
 var roster: Dictionary = {}
 ## user_id -> round-trip ms measured by the host (clients receive the host's table).
 var pings: Dictionary = {}
+## Packet loss of the heartbeat probes (F3; ProbeLoss, packet_loss()).
+var _loss := ProbeLoss.new()
 var chat_history: Array[Dictionary] = []
 var match_id := 0
 ## User-facing reason for the last failure (state FAILED) and the dialog title for it.
@@ -110,6 +112,18 @@ func user_for_peer(peer_id: int) -> String:
 
 func peer_for_user(user_id: String) -> int:
 	return int(roster.get(user_id, {}).get("peer_id", 0))
+
+
+## Measured packet loss of the heartbeat probes (0..1), or -1 when not measured yet (F3,
+## testing_diagnostics.md "Diagnostics overlay"). Host: round trip to `user_id`'s peer. Client:
+## the host's probes that did not reach this PC (`user_id` ignored).
+func packet_loss(user_id := "") -> float:
+	if not is_in_session():
+		return -1.0
+	if is_host:
+		var peer := peer_for_user(user_id)
+		return _loss.peer_loss(peer, Time.get_ticks_msec()) if peer != 0 else -1.0
+	return _loss.host_loss(Time.get_ticks_msec())
 
 
 func local_peer_id() -> int:
@@ -455,6 +469,7 @@ func _reset_session() -> void:
 	lobby = {}
 	roster.clear()
 	pings.clear()
+	_loss = ProbeLoss.new()
 	chat_history.clear()
 	_pending_joins.clear()
 	_chat_times.clear()
@@ -601,6 +616,7 @@ func _on_peer_connected(peer_id: int) -> void:
 
 func _on_peer_disconnected(peer_id: int) -> void:
 	_pending_joins.erase(peer_id)
+	_loss.forget(peer_id)
 	if not is_host:
 		return
 	var entry := _entry_by_peer(peer_id)
@@ -1051,6 +1067,7 @@ func _on_heartbeat() -> void:
 		var now := Time.get_ticks_msec()
 		for peer_id in multiplayer.get_peers():
 			_rpc_ping.rpc_id(peer_id, now)
+			_loss.sent(peer_id, now)
 		_rpc_pings.rpc(pings)
 	else:
 		var silence := float(Product.online("host_silence_timeout_sec", 12.0))
@@ -1061,12 +1078,14 @@ func _on_heartbeat() -> void:
 @rpc("authority", "call_remote", "unreliable")
 func _rpc_ping(sent_msec: int) -> void:
 	_last_host_contact_msec = Time.get_ticks_msec()
+	_loss.received(sent_msec, _last_host_contact_msec)
 	_rpc_pong.rpc_id(1, sent_msec)
 
 
 @rpc("any_peer", "call_remote", "unreliable")
 func _rpc_pong(sent_msec: Variant) -> void:
 	if is_host:
+		_loss.answered(multiplayer.get_remote_sender_id(), int(sent_msec))
 		var entry := _sender_entry()
 		if not entry.is_empty():
 			pings[entry.user_id] = maxi(0, Time.get_ticks_msec() - int(sent_msec))

@@ -862,6 +862,40 @@ func test_voice_certificates() -> void:
 			or lower.contains("epic") or lower.contains("game-specific")), "player-facing text is non-technical: %s" % text.left(40))
 
 
+func test_probe_loss() -> void:
+	# Host: round trip; a ping counts once it is ANSWER_TIMEOUT_MSEC old.
+	var h := ProbeLoss.new()
+	for i in 10:
+		h.sent(2, i * 1000)
+		if i != 3:
+			h.answered(2, i * 1000)
+	h.answered(2, 99999)  # never sent: ignored
+	check(is_equal_approx(h.peer_loss(2, 12000), 0.1), "host: 1 of 10 probes lost")
+	check(is_equal_approx(h.peer_loss(2, 10000), 0.125), "host: probes still within the answer time are not counted")
+	check(h.peer_loss(2, 6000) == -1.0 and h.peer_loss(5, 12000) == -1.0, "host: fewer than 5 probes due or unknown peer = not measured")
+	for i in range(10, 60):
+		h.sent(2, i * 1000)
+	check(is_equal_approx(h.peer_loss(2, 63000), 1.0) and (h._sent[2] as Array).size() <= 34, "host: window of 30 probes, bounded memory")
+	h.forget(2)
+	check(h.peer_loss(2, 63000) == -1.0, "host: forgotten peer")
+	# Client: one way, from the host's send times.
+	var c := ProbeLoss.new()
+	for i in 10:
+		if i != 4 and i != 7:
+			c.received(i * 1000 + 500000, 20000 + i * 1000)
+	c.received(503000, 29100)  # a duplicate of t=3000 is ignored
+	check(is_equal_approx(c.host_loss(29200), 0.2), "client: 2 of 10 pings missing")
+	var hitch := ProbeLoss.new()
+	for t in [0, 1000, 2000, 4500, 4516, 5000, 6000]:  # host frame hitch: late pings sent in a burst
+		hitch.received(t, t + 30)
+	check(hitch.host_loss(6100) == 0.0, "client: a host hitch is not loss")
+	check(is_equal_approx(hitch.host_loss(6030 + 3600), 3.0 / 10.0), "client: overdue pings count as lost")
+	var few := ProbeLoss.new()
+	few.received(0, 0)
+	few.received(1000, 1000)
+	check(few.host_loss(1100) == -1.0 and ProbeLoss.new().host_loss(0) == -1.0, "client: not measured before 5 probes")
+
+
 func test_voice_failure_classification() -> void:
 	var W := EOS.Logging.LogLevel.Warning
 	var E := EOS.Logging.LogLevel.Error

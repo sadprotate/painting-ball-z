@@ -142,7 +142,7 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 ## Round 6 — final corrections, human approval and merge (owner brief 2026-12-03 "Batch 03 Final Corrections, Human Approval and Merge", PROMPT.md)
 - [x] 01/02 — Round 5 human results recorded (PLAYTEST.md "Results", round 5 table; only explicitly confirmed items marked PASS)
 - [x] 03 — Certificate repair dialogs simplified ("Voice chat setup" / "Voice chat ready", Retry / Details / Continue Without Voice); repair mechanism unchanged
-- [ ] 04 — F3 top line: FPS, ping, packet loss
+- [x] 04 — F3 top line: FPS, ping, packet loss (measured from the existing heartbeat probes)
 - [ ] 05 — Radio demonstration verified and documented; human test deferred to Batch 04
 - [ ] 06 — Outstanding human checks carried into Batch 04; group tests into Batch 06
 - [ ] 07 — Focused tests and one regression pass; outstanding technical issues reviewed
@@ -158,6 +158,9 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
   - Lobby: button "Enable Voice Chat…"; the setup dialog appears by itself once per game run when voice fails this way (not during `--voice-selftest`).
   - `ModalDialog`: optional `focus_choice`.
   - Tests: compile 123/0; unit 25/25 (incl. `repair_result` wording and non-technical texts); new `voice_setup_dialog_probe` 15/15 (scripted transport, never the real repair); `voice_cert_flow_probe` 19/19 with real EOS (one screenshot inspected: neutral dialog over the lobby, Not Now focused, code masked); `voice_cert_probe` 12/12. The real repair was not run and this desktop's certificate store was not changed.
+- 04 (round 6): F3 shows the version line, then `FPS: 144 | Ping: 33 ms | Packet loss: 0%` in a larger white font, then the unchanged technical lines (lobby code still masked).
+  - Ping: the host's latest measured round trip (client: own; host: highest client). Packet loss: new `net/probe_loss.gd` `ProbeLoss` on the existing unreliable heartbeat ping/pong (no new message, network protocol unchanged): host = round trip per client, client = host → this PC from send-time gaps (host frame hitches are not loss), last 30 probes, "measuring…" until 5 are due; "not in a session" / "no other players" otherwise.
+  - Tests: compile 124/0; unit 26/26 (new `test_probe_loss`; F3 masking still PASS); ENet `session_ui` and `session_private` pairs PASS on host and client (`FPS: 145 | Ping: 6–7 ms | Packet loss: 0%`); one F3 screenshot inspected (prominent line, masked code).
 
 ## Progress notes
 - 01: Working directory is the MFT repo. Godot `4.7.2.stable.mono.official.ed1daf0bf` (exit 0). After fetch, `main` = `origin/main` = `2156942` (round 3 acceptance merge, PR #4), working tree clean, no merge/rebase in progress, no open pull requests (PRs #1–#4 merged). `origin/MFT-02-PG` is an ancestor of `main`. No `MFT-03-PG` existed locally or on GitHub; created from `main`. Branches `MFT-00/01/02-PG` and the six playtest tags preserved. EOS credentials file (gitignored) and renderer untouched.

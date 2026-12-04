@@ -50,8 +50,8 @@ Branch: `MFT-04-PG` (from `main` @ `62cbb88`). Developer: PG. Target version: 0.
 - [x] 43 — Testing environment and development test tools
 - [x] 44 — Focused automated recovery tests
 - [x] 45 — Final integration and regression testing
-- [ ] 46 — Categorized implementation documentation
-- [ ] 47 — Human playtest checklist
+- [x] 46 — Categorized implementation documentation
+- [x] 47 — Human playtest checklist
 - [ ] 48 — Windows export and automatic GitHub prerelease
 - [ ] 49 — Batch completion report
 
@@ -70,6 +70,9 @@ Branch: `MFT-04-PG` (from `main` @ `62cbb88`). Developer: PG. Target version: 0.
 - **42:** Batch 03 records updated with the owner's results from the Batch 04 brief (docs/batch03/PLAYTEST.md "Owner results reported in the Batch 04 brief", STATUS.md closure and check table). Outstanding checks moved into the Batch 04 PLAYTEST.md (Task 47); nothing marked passed that the owner did not report.
 - **44:** Coverage map in recovery.md "Tests". Added: voice transport connected again after reconnect and after crash migration (e2e), recovery group lobby now public. **Real EOS** (one identity) `eos_lobby_probe` extended: owner = host, re-host on the epoch-1 socket, recovery attributes read back. Its first run FAILED: EOSG rejects `-` in socket names ("Socket id is not valid"), so every EOS host change would have failed to create the new host socket; ENet could not show this. Fixed (`"S" + code + "E" + epoch`); rerun PASS (public and private). ENet groups and pairs PASS. Two-identity EOS (promotion, P2P on the new epoch, RTC continuity): HUMAN TEST REQUIRED.
 - **45:** Full ENet regression (`run_regression.sh`, now 27 entries): first run 24/27 — `eosg_smoke` and `core_config` segfaulted at exit (caused by Task 39: a sign-in cancelled by the quick shutdown of these `-s` scripts kept a late-answer listener connected while the EOS platform was released; confirmed by running the pre-Task-39 provider: exit 0) → listeners are no longer kept during shutdown; `migration` was reported FAIL only because its successor role ends by a deliberate process kill without a RESULT line → the role logs its PASS before the kill. Reruns after the fixes: smoke, core config, migration group, recovery group, host crash pair PASS; all other entries PASS in the first run. Real EOS (one identity): online, `eos_lobby_probe`, `eos_p2p_probe`, `browser_probe` (its Batch 01 expectation of a disabled late-join checkbox updated), `voice_solo_probe`, `voice_cert_probe`: PASS. Windowed `input_gate_probe`: 0 failures. Also fixed during the pass: a new host retries failed lobby attribute updates (D10); F9 keeps the rejoin record.
+- **46:** Feature docs updated with each task: recovery.md (implementation, tests, limits), sessions.md, networking.md, administration.md, interactions.md, player.md, communication.md, settings_ui.md, testing_diagnostics.md (incl. Batch 04 results), architecture.md (autoloads, folders, `[online]` keys).
+- **47:** `docs/batch04/PLAYTEST.md`: Part A (one PC, 6 checks incl. the carried F3 and voice-setup visual checks via F7), Part B (desktop + laptop, 18 checks incl. carried H3–H5, safe simulation with `--dev-tools` F8/F9, Wi-Fi toggle or Task Manager; no Windows setting changes), Part C (deferred to Batch 06, not marked passed).
+- **48 (version):** product version 0.0.4, network protocol 4 (`project.godot`; the export script syncs the exe metadata).
 
 ## Decisions
 - D1 (Task 04, no owner guidance): host successor = EOS lobby owner; deterministic fallback by join order because client↔client latency cannot be measured in the star topology (CLAUDE.md §5 asks for best measured latency; documented deviation, recovery.md).

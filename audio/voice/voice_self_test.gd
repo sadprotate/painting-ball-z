@@ -48,6 +48,11 @@ func _run() -> void:
 		return _finish("no voice transport")
 	if not _check(Voice.transport.echo_enabled(), "echo mode requested for this lobby", "only the EOS provider supports the echo test"):
 		return _finish("echo test unsupported")
+	# Round 5: provider readiness (EOS: Windows root certificates for the voice service). Not
+	# fatal: the room join below is the authoritative result.
+	var ready: Dictionary = Voice.transport.readiness_check()
+	if not ready.is_empty():
+		_check(bool(ready.ok), str(ready.label), str(ready.detail))
 	Session.host_lobby({name = "Voice self-test", public = false, capacity = 1, late_join = false})
 	await _until(func() -> bool: return Session.state in [Session.State.LOBBY, Session.State.FAILED], 40)
 	if not _check(Session.state == Session.State.LOBBY, "private test lobby created", Session.last_error):

@@ -12,12 +12,19 @@ var _cancel_choice := ""
 
 static func ask(parent: Node, title: String, message: String, choices: PackedStringArray, cancel_choice: String = "",
 		owner_node: Node = null) -> String:
+	var dialog := open(parent, title, message, choices, cancel_choice, owner_node)
+	return await dialog.closed
+
+
+## Non-blocking variant: returns the dialog (await `closed`, or free it to dismiss it unanswered).
+static func open(parent: Node, title: String, message: String, choices: PackedStringArray, cancel_choice: String = "",
+		owner_node: Node = null) -> ModalDialog:
 	var dialog := ModalDialog.new()
 	dialog._build(title, message, choices, cancel_choice if cancel_choice != "" else choices[choices.size() - 1])
 	parent.add_child(dialog)
 	if owner_node != null:
 		owner_node.tree_exiting.connect(dialog.queue_free)
-	return await dialog.closed
+	return dialog
 
 
 func _build(title: String, message: String, choices: PackedStringArray, cancel_choice: String) -> void:

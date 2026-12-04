@@ -205,6 +205,83 @@ Capture gain range/default; VAD threshold range/default, activation frames, hang
 
 **Changes (round 4):** EOS SDK log in MFT's log, always-on room event logging, before-join notification, room queries with result codes (name accepted only with `Success`), clock check and network status, timeout line with the last EOS voice/lobby warning, honest FAILED text ("Still waiting for Epic's voice service"), F3 room line (networking.md "Lobby voice room and EOS SDK log"). Desktop self-test with the new logging: PASS (2026-12-03, dev1). The joiner path needs a second identity: HUMAN TEST REQUIRED (docs/batch03/PLAYTEST.md "Round 4").
 
+## Voice certificate failure (round 5, BUG-001 cause)
+**Laptop evidence (round 4 build, voice self-test, owner 2026-12-03; log preserved outside the repository):** sign-in, the private lobby and the room join start work; every EOS attempt to reach the voice signaling server (`signaling-service-prod.use1.live.rtcp.on.epicgames.com`, at 0, 2, 5 and 20 s) ends with `LogWebSockets Warning: Lws(Error): SSL error: unable to get local issuer certificate (preverify_ok=0;err=20;depth=2)` → `[MediaService] Connection error … WebSocketConnectionError … "client connect failed"` → `Conference End. ResultCode=[EOS_NoConnection] Details=[Failed to initialize a websocket connection]`. Clock within 5 s of Epic (the 3 h difference was the UTC−08:00 time zone). The desktop passes the same test. Round 4's timeout line showed a later SDK timing warning (`TickTracker`) instead of this error (fixed: see below).
+
+**Mechanism (confirmed by analysis and reproduction on the desktop, 2026-12-03):**
+- `EOSSDK-Win64-Shipping.dll` is 1.19.1.2-53289219. Its voice signaling uses libwebsockets 3.0 with OpenSSL 1.1.1n, whose trusted roots are copied from the Windows `ROOT` store (`CertOpenSystemStoreW`/`CertEnumCertificatesInStore` imports, then `X509_STORE_add_cert`). Its HTTP uses libcurl with Windows' Schannel instead, so sign-in uses Windows' own verification. Evidence: DLL imports and strings, plus Epic's lobby websocket and voice behaving differently on the laptop.
+- Epic's voice server sends `use1.live.rtcp.on.epicgames.com` → `Amazon RSA 2048 M01` → `Amazon Root CA 1` **cross-signed by `Starfield Services Root Certificate Authority - G2`** (depth 2).
+  - OpenSSL accepts it only if the store holds `Amazon Root CA 1` (self-signed) or `Starfield Services Root CA G2`.
+  - The lobby websocket (`api.epicgames.dev`) chains to `GTS Root R4` cross-signed by `GlobalSign Root CA`, which is long present in Windows. That is why lobbies work and voice does not.
+- Desktop store (the same enumeration as the SDK, read-only): `Starfield Services Root CA G2` present, in `LocalMachine\AuthRoot`, the store where Windows' automatic root certificate update puts roots it fetches on demand; `Amazon Root CA 1` absent.
+- Reproduction with this store minus those two roots:
+  - OpenSSL fails with exactly `depth=2 … Amazon Root CA 1 … verify error:num=20:unable to get local issuer certificate`.
+  - Godot's mbedTLS fails with `-0x2700` (certificate verification failed) (`voice_cert_probe`).
+  - With the full store, both verify.
+- Windows downloads missing roots from Microsoft's trusted root program only when a Windows TLS client (Schannel/CryptoAPI) meets them; the SDK's OpenSSL never triggers that. A PC that has never used a Windows TLS client on an Amazon-chained site therefore lacks both roots.
+
+**Not confirmed:**
+- The laptop's actual store contents (read-only check: PLAYTEST.md "Round 5" R1).
+- Why Windows has not fetched the root there: no Windows TLS client met it yet, automatic root updates turned off by policy, or Microsoft's update servers unreachable.
+- Whether the SDK reads the store once per process or per connection, so the repair tells the player to restart.
+
+**External reports (read 2026-12-03):**
+- Unreal forum "EOS SDK missing certificate for voice" (2026-04): the same error, fixed by installing `Starfield Services Root CA G2`. SDKs 1.17.0 to 1.19.0.3 did not help, and shipping a `cacert.pem` through Unreal's `[Http]DefaultCACertFile` had no effect.
+- Unreal forum "Rare certificates issues on EOS 1.17.1.3" (2025-11 to 2026-01): the same SSL text on the lobby websocket. That variant has other causes (DNS, antivirus, firewall; Epic staff) and remains unresolved.
+- Epic knowledge base article (SebBergy, updated 2026-11-18): "AWS transitioning to a different root certificate". Its remedies, in order:
+  1. Use SDK 1.17.1.3 or later. MFT has 1.19.1.2 and still fails.
+  2. Run Windows Update.
+  3. Pull the certificate with `curl https://account-public-service-prod03.ol.epicgames.com/account/`. That service has the same Amazon chain (verified); Windows' `curl.exe` uses Schannel, so Windows fetches the root.
+- EOS SDK release notes up to 1.20.1.2 (2026-12-01) list no certificate change. EOSG 3.0.0 (SDK 1.20.1.2, released 2026-12-03) is a major plugin update with regenerated bindings and no documented fix: not adopted in Batch 03.
+- Amazon Trust Services repository: subject public key hashes `Amazon Root CA 1` `fbe30180…` and `Starfield Services Root CA G2` `2b071c59…` (`EOSCertificates.VOICE_ROOTS`). They are verified against Epic's chain and the desktop store. Mozilla plans to remove Starfield G2 in April 2027, and Google removed it in 2023; Microsoft trusts both.
+
+**What MFT does now (`net/eos/eos_certificates.gd` `EOSCertificates`, child of `EOSProvider`):**
+- **Read-only root check** (`check_store`, at sign-in and after a rejected certificate). It reads the same Windows store as the SDK (`OS.get_system_ca_certificates()`, unexpired roots only), hashes each root's subject public key (`spki_sha256`, a small DER reader) and logs "Windows root certificates for Epic's voice service …: Amazon Root CA 1 present/missing, Starfield Services Root CA G2 present/missing (N roots in the store)". It warns when both are missing.
+- **Failure classification** (`EOSSdkLog.classify`/`_track_voice`):
+  - SSL/TLS certificate lines from RTC, WebSockets or Lobby categories → `certificate`.
+  - Websocket connection failures without one → `connection`.
+  - SDK timing warnings are ignored.
+  - The most important problem of the lobby is kept (`voice_problem`): certificate > connection > error > warning; a later, lesser line never replaces it. It is reset on leaving.
+  - `voice_failure_detected` reaches `EOSProvider._on_voice_failure` (`rtc.failure`, F3 "failure: certificate"). The voice server host comes from the SDK's join line.
+- **Immediate, specific failure:** on `certificate` the voice channel fails at once with `EOSVoiceTransport.CERTIFICATE_MESSAGE`, shown in the lobby. The 20 s timeout names the likely cause:
+  - offline network;
+  - certificate;
+  - voice server unreachable (firewall, proxy, security program);
+  - no voice room;
+  - EOS never started joining (room membership);
+  - otherwise still waiting.
+  
+  Microphone problems stay separate (`Microphone:` line). A late room connection still recovers the channel.
+- **Voice server check** (`verify_server`, once per host after a certificate failure). It opens a TCP connection and a TLS handshake that verifies the chain and the name against the current Windows roots, then closes; no data is sent. Results: trusted / untrusted (missing root, or a program intercepting secure connections) / unreachable (firewall, proxy, network) / no address / timeout.
+- **Repair, started by the player only:**
+  - Where: "Repair voice certificate…" in the lobby while voice is not connected, and on a failed voice self-test (`VoiceTransport.repair_action`/`run_repair`, `ui/voice_repair.gd` `VoiceRepair`).
+  - It explains the step and asks for confirmation; Escape cancels and nothing runs.
+  - It then runs `%SystemRoot%\System32\curl.exe` (absolute path, fixed arguments, no `--ssl-no-revoke`) on Epic's documented URL in a thread (≤ 30 s), reads the store again, and reports "Windows now has …, Restart MFT" (button `Restart MFT`, same command line) or "Windows did not add … Run Windows Update".
+  - MFT installs no certificate, never disables, bypasses or ignores certificate verification, changes no Windows setting and sends no player data.
+  - A Windows without `curl.exe` (before Windows 10 1803) gets the Windows Update message.
+- Self-test: `PASS/FAIL Windows root certificates for Epic's voice service (…)` before the room join (not fatal). On FAIL the result dialog offers the repair.
+
+**Rejected:**
+- Disabling or relaxing verification: forbidden, and not possible in the SDK anyway.
+- An application-local CA bundle: the SDK has no option for it (`EOS_Platform_Options` has none), the forum report shows Unreal's setting does not reach the SDK, and OpenSSL's `SSL_CERT_FILE` would be an undocumented, unverified side channel.
+- Installing certificates from the game.
+- Running the repair automatically or silently.
+- Spawning PowerShell, or `certutil -urlfetch`: commonly flagged by security software.
+- Upgrading to EOSG 3.0.0 in this batch.
+
+**Distribution strategy (for MFT-based games):**
+1. Ship the detection, checks and the player-started repair (this round).
+2. Document a pre-flight for players and testers: R1/R2 in PLAYTEST.md "Round 5". A store page or installer FAQ can say "if voice reports a missing certificate, use Repair voice certificate or run Windows Update".
+3. An installer, if a future game has one, may run the same Windows TLS request with the player's consent. It must never import certificates itself.
+4. Re-check Epic's chain and the SDK release notes when updating the EOS SDK (Batch 06 release check), and update `VOICE_ROOTS` if Epic's voice service changes CA.
+
+Tests (2026-12-03, desktop, which has the root):
+- unit `voice_certificates` and `voice_failure_classification` (lines from the laptop log): PASS.
+- `voice_cert_probe` 12/12 PASS: store; voice server trusted; laptop condition reproduced by removing the two roots; unreachable; no address; runner and exit codes; missing `curl.exe`.
+- `voice_cert_flow_probe` 14/14 PASS with real EOS (dev1): the laptop's SSL line injected, the channel fails with the message, lobby button and text, F3 lines, server check, real connection recovers, leave forgets, confirmation gate.
+
+The real repair was not run (it can add a root to this PC's store). Laptop: HUMAN TEST REQUIRED.
+
 ### Voice self-test
 `MFT.exe -- --voice-selftest` (source: `godot --path . -- --voice-selftest`): `VoiceSelfTest` (`audio/voice/voice_self_test.gd`, added by `App._ready`) waits for sign-in, hosts a private one-player lobby in echo mode, sends 1.5 s of a quiet 330 Hz tone (never the microphone) straight to the transport and checks: frames accepted, the server delivers this player's stream, the tone came back (frames with sound ≥ half of the sent frames), played through a voice speaker, Voice bus peak above −60 dB (windowed only). It logs `[voice-test]` lines with the transport diagnostics, leaves the lobby and shows a PASS/FAIL dialog; the player hears a short tone. It proves sign-in, room connection, sending, the server round trip, receiving and playback on that PC and network; it cannot prove that two players hear each other. `MFT.exe -- --voice-echo` starts the normal game in echo mode: host a lobby and speak to hear your real microphone back through EOS.
 
@@ -214,7 +291,9 @@ Capture gain range/default; VAD threshold range/default, activation frames, hang
 - `Audio output: selected … · in use …` (`Audio.output_device()` vs `active_output_device()`).
 - `Voice network (EOS): sent N frames (with sound S, refused R, channel down C) · received N frames (with sound M) · echo N · metadata tx/rx`: "sent" rises only while transmitting, "with sound" only for frames whose chunk had sound; "refused" = `send_audio` errors; "channel down" = frames dropped because the room was not connected; "received" rises about 100/s per other participant in the room even in silence, its "with sound" (all senders, echo included) only while someone's audio has sound.
 - `EOS voice room: connected · receive registered · others in room N · audio callbacks N (own, other room, invalid, overflow)`.
-- `EOS room #xxxxxxxx · name <result> · connected query <result> · EOS join notifications N · room events N, connected/disconnected x s ago (reason) · network online · clock within 5 s of Epic` (round 4): the fingerprint must be equal on both PCs; "EOS join notifications 0" means EOS never tried to join the room; `EOS SDK (last voice/lobby warning): …` follows when EOS logged one.
+- `EOS room #xxxxxxxx · name <result> · connected query <result> · EOS join notifications N · room events N, connected/disconnected x s ago (reason) · failure: certificate|connection · network online · clock within 5 s of Epic` (round 4/5): the fingerprint must be equal on both PCs; "EOS join notifications 0" means EOS never tried to join the room; "failure" appears when the SDK log classified one (round 5).
+- `Voice certificates: Amazon Root CA 1 present/missing, Starfield Services Root CA G2 present/missing (N roots in the store) · voice server check trusted|untrusted|unreachable (<host>) · repair …` (round 5): at least one root must be present; "untrusted" = this PC's roots do not verify Epic's voice server.
+- `EOS SDK (most important voice/lobby problem): …` (round 5; round 4 showed the last one, which a later timing warning could replace).
 - One line per other player: `Name …abcd: EOS: in room, audio enabled, speaking, rx N (x s ago) · with sound N (x s ago) · playback: <tap> playing gain G, N pushed · volume V %, muted by you / by the host`.
 - `Voice output: Voice bus V %, peak P dB · speakers, audible routes · speaking · unknown senders`.
 - `EOS voice error:` (refusals, disconnects), `Voice error:` (channel failed), `Voice problem:` (microphone). Player ids are shortened to their last 4 characters; lobby codes stay masked.
@@ -253,7 +332,7 @@ Capture gain range/default; VAD threshold range/default, activation frames, hang
 | Sounds | — | audio library ids (audio.md "Library and replacement"); emitters via `SoundEmitter.sound_id` |
 
 ## Known limitations (Batch 03)
-- **Network voice between two PCs failed in the round 2 playtest (BUG-001); root cause not identified ("Network voice failure").** Two EOS identities hearing each other, real microphones, devices, Windows microphone privacy denial and three or more players: not verified by automation (HUMAN TEST REQUIRED, docs/batch03/PLAYTEST.md). Local multi-instance tests use the development ENet transport, not EOS; the EOS echo test proves one participant's server round trip only.
+- **Network voice between two PCs failed in the round 2–4 playtests (BUG-001).** Round 5: the laptop's EOS SDK rejects Epic's voice server certificate because, most likely, its Windows root store lacks both voice roots ("Voice certificate failure"); detection, checks and a player-started repair are in place. The laptop's store and the repair: HUMAN TEST REQUIRED. Two EOS identities hearing each other, real microphones, devices, Windows microphone privacy denial and three or more players: not verified by automation (HUMAN TEST REQUIRED, docs/batch03/PLAYTEST.md). Local multi-instance tests use the development ENet transport, not EOS; the EOS echo test proves one participant's server round trip only.
 - No echo cancellation or noise suppression (manual EOS audio; Godot has none): use headphones; voice activation plus the noise floor handles steady noise only.
 - Speaking intensity depends on the microphone and its distance to the mouth (±10 dB); calibration narrows it. Metadata is not verifiable against EOS audio (bounded by the host).
 - Acoustics is a box-zone/portal approximation: no reflections or reverb, constant diffraction factor, open-top rooms count as roofed, low walls attenuate instead of routing over.

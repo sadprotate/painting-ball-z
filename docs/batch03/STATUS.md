@@ -2,7 +2,7 @@
 
 Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 
-**State: round 4 (critical voice and microphone corrections) done and published as `v0.0.3-batch03-playtest4`. Microphone cause confirmed and fixed; voice room cause not confirmed (the joining laptop was never connected to the EOS voice room; this build records EOS's reason). Waiting for the owner's two-PC retest (PLAYTEST.md "Round 4", W0–W8) before the rest of Part B. Part C deferred to Batch 06.**
+**State: round 5 (confirmed EOS SSL certificate failure) in progress. The laptop's EOS SDK rejects Epic's voice server certificate (round 4 log); the mechanism is confirmed by analysis and reproduction (Windows root store without `Amazon Root CA 1` and `Starfield Services Root CA G2`); the laptop's actual store is not confirmed yet. Batch 03 stays blocked until two-PC voice works (PLAYTEST.md "Round 5"). Part C deferred to Batch 06.**
 
 ## Tasks
 - [x] 01 — Project preparation and branch creation
@@ -77,12 +77,56 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 - UI-001: **(a1e1290)** removed the match HUD hint label, its text builder and fade (`match_hud.gd`), and the chat offset reserved for it; interaction prompts, signs, chat, stamina, crosshair and diagnostics unchanged; CLAUDE.md §5 permanent requirement. **Tests:** match HUD screenshot inspected (no hint, prompt and crosshair present); compile probe PASS.
 
 ## Round 4 — critical voice and microphone corrections (owner brief 2026-12-03 "Batch 03 Round 4", PROMPT.md)
-- [x] Evidence preserved before any test run: desktop `%APPDATA%\Godotpp_userdata\MFT\logs` (21 files) and the attached laptop log copied to `build/evidence/batch03-r3/` (Git-ignored, not committed)
+- [x] Evidence preserved before any test run: desktop `%APPDATA%\Godot\app_userdata\MFT\logs` (21 files) and the attached laptop log copied to `build/evidence/batch03-r3/` (Git-ignored, not committed)
 - [x] P02/P03 — Microphone lifecycle and device switching: root cause confirmed and fixed (below)
 - [x] P01 — Joining client never connects to the EOS voice room: investigated; cause **not confirmed** (no EOS reason was recorded in round 3); evidence collection added (below); joiner path HUMAN TEST REQUIRED
 - [x] P05 — Diagnostic precision (F3, periodic log, EOS SDK log)
 - [x] P04/P06/P07 — Pipeline verification and regression (one PC; two-PC voice HUMAN TEST REQUIRED, PLAYTEST.md "Round 4")
 - [x] Release round 4 prerelease (`v0.0.3-batch03-playtest4`, Releases)
+
+## Round 5 — confirmed EOS SSL certificate failure (owner brief 2026-12-03 "Batch 03 Round 5", PROMPT.md)
+- [x] Evidence preserved before any test run: the attached laptop self-test log and the desktop's latest logs copied to `build/evidence/batch03-r4/` (Git-ignored, not committed)
+- [x] P01 — Certificate dependency identified (below; communication.md "Voice certificate failure")
+- [x] P02 — Secure distribution solution: player-started repair through Windows' own root retrieval (Epic's documented procedure), clear messages, documented official procedure and strategy
+- [x] P03 — Certificate diagnostics: read-only root store check, voice server verification check, failure classification (certificate / connection / room membership / offline / timeout), preserved SDK error, F3 and log lines
+- [x] P04 — Microphone lifecycle and voice architecture unchanged; acoustics script error fixed
+- [ ] Regression pass, export, release round 5
+
+- P01 **confirmed:**
+  - Laptop log: every voice signaling attempt fails with `SSL error: unable to get local issuer certificate (preverify_ok=0;err=20;depth=2)` → `WebSocketConnectionError` → `EOS_NoConnection`. Clock fine (UTC−08:00 zone).
+  - EOS SDK 1.19.1.2-53289219 (EOSG 2.3.1) voice websockets use OpenSSL 1.1.1n, trusting only the roots copied from the Windows `ROOT` store. HTTP uses Schannel.
+  - Epic's voice server chain ends at `Amazon Root CA 1` cross-signed by `Starfield Services Root CA G2` (depth 2). The lobby websocket's chain ends at `GlobalSign Root CA`, which is why lobbies work.
+  - Desktop: Starfield G2 present (`LocalMachine\AuthRoot`, fetched by Windows' automatic root update), Amazon Root CA 1 absent.
+  - Removing those two roots from the desktop's store reproduces the laptop's exact OpenSSL error (`depth=2 … num=20`) and an mbedTLS verification failure. With the full store, both verify.
+  - Amazon's published key hashes match both roots.
+  
+  **Not confirmed:** the laptop's store contents and why Windows has not fetched a root there (read-only check R1).
+  
+  **External:**
+  - The forum report matches (Starfield G2 install fixed it; SDK updates to 1.19.0.3 did not).
+  - Epic's knowledge base: SDK ≥ 1.17.1.3, then Windows Update, then Epic's `curl` command. MFT's SDK is newer than 1.17.1.3 and still fails.
+  - The EOS release notes up to 1.20.1.2 list no certificate fix.
+- P02/P03 **changes:**
+  - `EOSCertificates` (`net/eos/eos_certificates.gd`): store check at sign-in by subject public key hash; voice server TLS verification check; player-started repair running `%SystemRoot%\System32\curl.exe` on Epic's documented URL, then re-reading the store.
+  - `EOSSdkLog.classify`: certificate > connection > error > warning; timing warnings ignored; the most important problem is kept per lobby.
+  - `EOSVoiceTransport`: immediate certificate failure message; timeout message names the cause (offline, certificate, unreachable server, no room, never joined, waiting).
+  - Generic `VoiceTransport.repair_action/repair_explanation/run_repair/readiness_check`; `VoiceRepair` dialog flow (confirmation, progress notice, result, Restart MFT); lobby repair button and failure text; self-test readiness line and repair choice; `ModalDialog.open`.
+  - MFT installs no certificate, never relaxes verification, changes no setting.
+- P04: `acoustics.gd` checked a freed source anchor (and player) after assigning it to a typed variable, which is a script error → now checked first; the unit run no longer prints it, acoustics probe 0 failures. Microphone and voice architecture unchanged.
+- Tests (2026-12-03, desktop):
+  - compile 123/0;
+  - unit 25/25 (new `voice_certificates`, `voice_failure_classification` with the laptop's lines);
+  - `voice_cert_probe` 12/12 (attempts: probe string escapes ×2, then a TCP timeout reported as "timeout" instead of "unreachable" → mapped to unreachable);
+  - `voice_cert_flow_probe` 14/14 with real EOS dev1 (attempt 1 found the voice server check skipped when no join line had named the host yet → retried from the transport); one lobby screenshot inspected (message and button readable, code masked).
+  
+  The real repair was not run (it can add a root to this PC; owner approval). Laptop: HUMAN TEST REQUIRED (PLAYTEST.md "Round 5").
+- Regression (2026-12-03, desktop, after all round 5 changes):
+  - `run_regression.sh … enet` 23/23 PASS;
+  - windowed `input_gate_probe` 59/59 PASS;
+  - real EOS voice self-test from source (dev1) PASS, including the new root certificate line;
+  - `OS.execute` of a console program from the windowed (non-console) Godot binary opens no console window (checked against a positive control).
+  
+  Not rerun (unchanged): `mic_device_probe`.
 
 **Round 3 two-PC playtest logs (same session; the laptop clock reads exactly 3 h earlier, minutes and seconds match):**
 - Desktop (host): EOS sign-in, public lobby, voice room connected within 1 s, notifications registered, own participant joined and audio enabled; laptop joined the lobby and P2P (relayed from the desktop's view); match started with 2 players; 5,289 frames sent, 0 refused, **0 received, 0 other participants, laptop "not seen in the voice room"** for the whole session.
@@ -143,6 +187,11 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 - R4: EOS SDK log default: voice and lobby categories Info, others Warning (about 40 lines per room join, a few per session otherwise); `--eos-log=verbose` for deeper runs. Lobby IDs, room names, tokens, addresses and product values are removed or fingerprinted before writing. MFT's own pre-existing log lines (lobby create/join, P2P socket) still contain the lobby code as before; logs are private files, never shown on screen.
 - R4: Clock check uses the Connect ID token's issue time (no extra network request or service).
 - R4: Evidence for this round is kept only in the Git-ignored `build/evidence/batch03-r3/` (raw logs contain lobby codes and PUIDs).
+- R5: The certificate repair runs only when the player chooses it after an explanation (never automatically or silently), uses Epic's documented request through Windows' own `curl.exe` (absolute System32 path, fixed arguments, revocation checks left on) and reports from a fresh read of the store, not from curl's exit code. Not PowerShell or `certutil` (commonly flagged by security software), no certificate import, no application-local bundle (the SDK has no option for it).
+- R5: Roots are identified by the SHA-256 of their subject public key, as Amazon recommends for pinning (`EOSCertificates.VOICE_ROOTS`), so reissued or cross-signed copies of the same root count.
+- R5: EOSG 3.0.0 / EOS SDK 1.20.1.2 (released 2026-12-03) not adopted: a major plugin update with regenerated bindings and no documented certificate change; re-evaluate in Batch 06.
+- R5: The voice certificate check runs once at sign-in (read-only, no network); the TLS check against Epic's voice server runs only after the SDK rejected a certificate.
+- R5: After a successful repair the player is asked to restart MFT ("Restart MFT" keeps the command line), because it is not known whether the SDK re-reads the Windows store per connection.
 - 36: Range marks and sign ranges are generated from `VoiceConfig` (regenerate the map after changing ranges). Floor marks are mesh + billboard label with no collision or acoustics. The second environmental emitter reuses the placeholder hum at a lower pitch (no new asset).
 
 ## Questions
@@ -152,7 +201,10 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 - Round 2, open (not reproduced): in the round 2 ENet regression one headless e2e **client** process ended with a segmentation fault **after** its scenario had printed PASS (bash job message; all 23 checks PASS by their result lines). It printed no crash handler output and the per-run Godot logs had already rotated, so the pair is unknown. Rerunning all eight client pairs gave exit 0 for every host and client. Cause unknown; possibly an engine/driver shutdown race in headless mode. Watch the exit codes in later regression runs (`run_pair.sh` prints them).
 - Round 3: **BUG-001 open** (root cause not identified; two-PC retest PLAYTEST.md V1–V3). BUG-002 cause not confirmed.
 - Round 4: **BUG-001 cause still not confirmed** (joiner's voice room; needs the round 4 two-PC logs with EOS SDK lines). BUG-002 cause confirmed and fixed.
-- Round 4: pre-existing (round 3 code too, checked with `git stash`): the unit run prints `SCRIPT ERROR: Trying to assign invalid previously freed instance` from `acoustics.gd:298` without failing a test; not investigated further this round.
+- Round 4: pre-existing (round 3 code too, checked with `git stash`): the unit run prints `SCRIPT ERROR: Trying to assign invalid previously freed instance` from `acoustics.gd:298` without failing a test. **Fixed in round 5** (validity checked before the typed assignment).
+- Round 5: pre-existing (also without this round's changes, checked with `git stash`): the unit run ends with "1 ObjectDB instance was leaked at exit"; no test fails; not investigated (unrelated to this round).
+- Round 5: a scratch `-s` script run from the project folder on 2026-12-03 loaded the project's autoloads and signed in briefly with the default profile (sign-in cancelled at quit; no settings changed: the microphone fallback it logged is runtime-only). The evidence had already been copied. Scratch scripts now run outside the project folder.
+- Round 5: **BUG-001 cause identified** (laptop's EOS SDK rejects the voice server certificate; most likely missing Windows roots). Open until the laptop passes the voice self-test and two-PC voice works.
 - Round 4: one manual compile-probe run on 2026-12-03 was started without `--profile`, so it signed in briefly with the default profile and wrote to the default log folder; the owner's logs had already been copied to `build/evidence/` before any test run. The compile row in testing_diagnostics.md now includes the profile arguments.
 - Round 3: **evidence lost:** probe runs on the desktop on 2026-12-03 rotated the owner's round 2 desktop playtest logs away before they were read (Godot kept 5 files). The laptop's logs were not available to Claude. Now 20 files are kept and PLAYTEST.md asks not to run other builds before sending logs.
 

@@ -13,8 +13,12 @@ extends VoiceTransport
 ## EOS joins (and rejoins) the lobby's room by itself: EOSG 2.3.1 does not bind JoinRTCRoom, so
 ## after the timeout MFT keeps checking but cannot start a new attempt. Room queries are accepted
 ## only with Success and their result codes are kept for diagnostics (round 4, BUG-001).
+## Round 5: a voice server certificate the EOS SDK rejects (EOSSdkLog.classify) fails the channel
+## at once with its own message, and the timeout message names the most likely cause; the repair
+## offered to the player is EOSCertificates.repair (communication.md "Voice certificate failure").
 
 const CONNECT_TIMEOUT_SEC := 20.0
+const CERTIFICATE_MESSAGE := "Voice can't connect: Windows on this PC is missing the root certificate that Epic's voice service uses, so the secure connection is refused. Use Repair voice certificate, then restart MFT."
 const MAX_QUEUE := 400  # ~0.5 s per participant for eight participants
 
 ## Development/diagnostic echo mode (`-- --voice-echo`): the EOS voice server returns this
@@ -169,18 +173,23 @@ func set_admin_mute(user_id: String, muted: bool) -> void:
 
 
 func _process(delta: float) -> void:
+	if state != State.OFF and state != State.CONNECTED and _lobby_id != "" and _provider().rtc.get("failure", "") == "certificate" \
+			and status_message != CERTIFICATE_MESSAGE:
+		_set_state(State.FAILED, CERTIFICATE_MESSAGE)
+		AppLog.warn("voice", "Voice channel failed: the EOS SDK rejected the voice server certificate (%s)." % _provider().certs.summary())
+	if status_message == CERTIFICATE_MESSAGE and _provider().certs.server == "":
+		_provider().certs.verify_and_log(_provider().sdk_log.voice_host)  # once the SDK has named the server
 	if state == State.CONNECTING:
 		if _room == "":
 			_resolve_room()
 		else:
 			_check_connected()
 		if state == State.CONNECTING and Time.get_ticks_msec() > _connect_deadline:
-			_set_state(State.FAILED, "The voice channel did not connect within %d s%s. Still waiting for Epic's voice service (details in F3 and the log)." % [
-				int(CONNECT_TIMEOUT_SEC), " (EOS gives no voice room name)" if _room == "" else ""])
+			_set_state(State.FAILED, _timeout_message())
 			_provider().log_rtc_room("after the %d s voice timeout" % int(CONNECT_TIMEOUT_SEC))
 			var sdk := _provider().sdk_log
-			AppLog.warn("voice", "Voice room not connected after %d s. Last EOS SDK voice/lobby warning: %s." % [int(CONNECT_TIMEOUT_SEC),
-				sdk.last_voice_problem if sdk and sdk.last_voice_problem != "" else "none logged"])
+			AppLog.warn("voice", "Voice room not connected after %d s. Most important EOS SDK voice/lobby problem: %s." % [int(CONNECT_TIMEOUT_SEC),
+				sdk.voice_problem if sdk and sdk.voice_problem != "" else "none logged"])
 	elif state == State.FAILED and _lobby_id != "":
 		# Keep checking after a timeout: a late room connection recovers voice by itself.
 		_retry_accum += delta
@@ -209,6 +218,50 @@ func _process(delta: float) -> void:
 		p.frames += 1
 		p.last_msec = now
 		frames_received.emit(user_id, item[1], item[2])
+
+
+## Why the channel did not connect, as far as MFT can tell (round 5): the player-facing message.
+func _timeout_message() -> String:
+	var p := _provider()
+	var base := "The voice channel did not connect within %d s" % int(CONNECT_TIMEOUT_SEC)
+	if EOSProvider.network_status_text() != "online":
+		return base + ": this PC is offline for Epic's services (network %s). Check the internet connection." % EOSProvider.network_status_text()
+	match str(p.rtc.get("failure", "")):
+		"certificate":
+			return CERTIFICATE_MESSAGE
+		"connection":
+			return base + ": Epic's voice server could not be reached (a firewall, proxy, security program or network blocking secure connections). Epic keeps retrying."
+	if _room == "":
+		return base + ": EOS gives no voice room for this lobby. Leave and join the lobby again."
+	if int(p.rtc.get("before_join", 0)) == 0 and (p.sdk_log == null or p.sdk_log.voice_host == ""):
+		return base + ": EOS has not started joining the lobby's voice room. Leave and join the lobby again."
+	return base + ". Still waiting for Epic's voice service (details in F3 and the log)."
+
+
+## A repair the player can start for this transport's failure, or "" (VoiceTransport contract).
+func repair_action() -> String:
+	return "Repair voice certificate" if _provider().certs.needs_repair() else ""
+
+
+func repair_explanation() -> String:
+	return ("Windows on this PC does not have the root certificate that Epic's voice service uses. MFT will ask Windows to check "
+		+ "the certificate of an Epic service that uses the same certificate, as Epic recommends. If automatic root certificate "
+		+ "updates are on, Windows then adds the missing root certificate from Microsoft's trusted root program.\n\n"
+		+ "MFT installs nothing itself, changes no setting and sends no personal data. This takes up to %d seconds.") % EOSCertificates.REPAIR_TIMEOUT_SEC
+
+
+func run_repair() -> Dictionary:
+	var result: Dictionary = await _provider().certs.repair()
+	result["restart"] = bool(result.get("ok", false))
+	return result
+
+
+## Before joining: whether this PC can probably reach the voice service ({} when not checked).
+func readiness_check() -> Dictionary:
+	var certs := _provider().certs
+	var s := certs.store if not certs.store.is_empty() else EOSCertificates.read_store()
+	return {ok = EOSCertificates.store_ok(s), label = "Windows root certificates for Epic's voice service (%s)" % EOSCertificates.store_text(s),
+		detail = "none of them is present: voice will probably fail; use Repair voice certificate"}
 
 
 func _check_connected() -> void:
@@ -385,9 +438,10 @@ func diagnostics_lines() -> PackedStringArray:
 		str(count) if count >= 0 else "?", raw.callbacks, raw.own, raw.foreign_room,
 		raw.bad_buffer + raw.unknown, raw.overflow, " · ECHO TEST" if echo else ""])
 	lines.append(_provider().rtc_summary())
+	lines.append(_provider().certs.summary())
 	var sdk := _provider().sdk_log
-	if sdk and sdk.last_voice_problem != "":
-		lines.append("EOS SDK (last voice/lobby warning): %s" % sdk.last_voice_problem)
+	if sdk and sdk.voice_problem != "":
+		lines.append("EOS SDK (most important voice/lobby problem): %s" % sdk.voice_problem)
 	if last_error != "":
 		lines.append("EOS voice error: %s" % last_error)
 	return lines

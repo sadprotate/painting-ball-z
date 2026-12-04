@@ -62,7 +62,11 @@ func _ready() -> void:
 		# Diagnostic (communication.md "Voice self-test"): EOS voice round trip on this PC.
 		var test := VoiceSelfTest.new()
 		test.finished.connect(func(passed: bool, summary: String) -> void:
-			ModalDialog.ask(_dialogs, "Voice self-test: %s" % ("PASS" if passed else "FAIL"), summary, ["OK"]))
+			var repair := "" if passed or Voice.transport == null else Voice.transport.repair_action()
+			var choice: String = await ModalDialog.ask(_dialogs, "Voice self-test: %s" % ("PASS" if passed else "FAIL"), summary,
+				["OK"] if repair == "" else [repair, "OK"])
+			if repair != "" and choice == repair:
+				VoiceRepair.run(_dialogs))
 		add_child(test)
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--smoke-exit="):

@@ -9,6 +9,13 @@ extends Node
 ## query strings and the configured product values never reach the log. Levels per category are
 ## set after SDK initialization (apply_levels); `-- --eos-log=verbose` raises voice, lobby and
 ## P2P categories to Verbose for diagnosis. networking.md "EOS SDK log".
+## Round 5: voice connection failures are classified from these lines (classify): a rejected
+## certificate ("certificate") or a voice server that could not be reached ("connection"). The
+## most important voice problem of the current lobby is kept: a later, less important warning
+## (such as the SDK's "ticks have been delayed") never replaces it.
+
+## Emitted (main thread) when the voice failure of the current lobby becomes more serious.
+signal voice_failure_detected(kind: String, detail: String)
 
 const MAX_QUEUE := 500
 ## Info lines: bursts up to BURST_LINES (a voice room join logs about 40 lines in one second), then
@@ -28,8 +35,13 @@ var lines := 0
 var warnings := 0
 var errors := 0
 var suppressed := 0
-## Last voice (RTC) or lobby warning/error, sanitized, for diagnostics.
-var last_voice_problem := ""
+## Most important voice (RTC, WebSockets) or lobby problem of the current lobby, sanitized.
+var voice_problem := ""
+## Voice failure of the current lobby: "", "connection" or "certificate" (most serious wins).
+var voice_failure := ""
+## Host of Epic's voice signaling server from the SDK's last room join (public name, no query).
+var voice_host := ""
+var _voice_rank := 0
 
 var _mutex := Mutex.new()
 var _queue: Array = []
@@ -112,8 +124,7 @@ func _write(category: String, level: int, message: String) -> void:
 		errors += 1
 	elif level <= EOS.Logging.LogLevel.Warning:
 		warnings += 1
-	if level <= EOS.Logging.LogLevel.Warning and (category.contains("RTC") or category.contains("Rtc") or category.contains("Lobby")):
-		last_voice_problem = "%s: %s" % [category, text.left(160)]
+	_track_voice(category, level, text)
 	if text == _last_text:
 		_repeats += 1
 		return
@@ -135,6 +146,59 @@ func _write(category: String, level: int, message: String) -> void:
 		AppLog.warn("eos-sdk", line)
 	else:
 		AppLog.info("eos-sdk", line)
+
+
+## Forgets the voice problem of the previous lobby (EOSProvider, on leaving or losing a lobby).
+func reset_voice() -> void:
+	voice_problem = ""
+	voice_failure = ""
+	_voice_rank = 0
+
+
+func _track_voice(category: String, level: int, text: String) -> void:
+	var host := voice_server_host(text)
+	if host != "":
+		voice_host = host
+	var kind := classify(category, level, text)
+	var rank: int = {certificate = 4, connection = 3, error = 2, warning = 1}.get(kind, 0)
+	if rank == 0 or rank < _voice_rank:
+		return
+	_voice_rank = rank
+	voice_problem = "%s: %s" % [category, text.left(200)]
+	if kind in ["certificate", "connection"] and kind != voice_failure:
+		voice_failure = kind
+		voice_failure_detected.emit(kind, voice_problem)
+
+
+## What an SDK line says about the voice connection: "certificate" (a TLS certificate was
+## rejected), "connection" (the voice server connection failed), "error"/"warning" (another
+## voice, websocket or lobby problem) or "" (unrelated, informational, or the SDK's own timing
+## warnings, which never explain a failure).
+static func classify(category: String, level: int, text: String) -> String:
+	var voice := category.contains("RTC") or category.contains("Rtc") or category.contains("WebSocket") or category.contains("Lobby")
+	if not voice:
+		return ""
+	var t := text.to_lower()
+	if (t.contains("ssl") or t.contains("tls")) and (t.contains("certificate") or t.contains("verify") or t.contains("issuer")):
+		return "certificate"
+	if t.contains("websocketconnectionerror") or t.contains("failed to initialize a websocket connection") or t.contains("client connect failed"):
+		return "connection"
+	if t.contains("ticktracker") or t.contains("ticks have been delayed"):
+		return ""
+	if level <= EOS.Logging.LogLevel.Error:
+		return "error"
+	if level <= EOS.Logging.LogLevel.Warning:
+		return "warning"
+	return ""
+
+
+## Host of the voice signaling server in an SDK room join line ("MsUrl=[wss://<host>/..."), or "".
+static func voice_server_host(text: String) -> String:
+	var at := text.find("MsUrl=[")
+	if at < 0:
+		return ""
+	var m := RegEx.create_from_string("MsUrl=\\[wss?://([A-Za-z0-9.\\-]+)").search(text, at)
+	return m.get_string(1) if m != null else ""
 
 
 static func _level_name(level: int) -> String:

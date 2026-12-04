@@ -12,6 +12,7 @@ var _start_button: Button
 var _start_hint: Label
 var _connection: Label
 var _voice: Label
+var _voice_repair: Button
 
 
 func _ready() -> void:
@@ -41,6 +42,9 @@ func _ready() -> void:
 	_voice = UIKit.label("", &"DimLabel", true)
 	_voice.visible = Product.voice_enabled()
 	left.add_child(_voice)
+	_voice_repair = UIKit.button("Repair voice", func() -> void: VoiceRepair.run(App.instance.dialog_layer(), self))
+	_voice_repair.visible = false
+	left.add_child(_voice_repair)
 	columns.add_child(left)
 	var right := UIKit.vbox()
 	UIKit.expand(right, true)
@@ -116,6 +120,12 @@ func _refresh() -> void:
 	_ready_button.text = "Unready" if _local_ready() else "Ready"
 	if _voice.visible:
 		_voice.text = "Voice: %s · %s · %s" % [Voice.MODE_LABELS[Voice.effective_mode()], Voice.transmission_status(), Voice.channel_status()]
+		if Voice.transport != null and Voice.transport.state == VoiceTransport.State.FAILED:
+			_voice.text += "
+" + Voice.transport.status_message
+		var repair := Voice.transport.repair_action() if Voice.transport != null and Voice.transport.state != VoiceTransport.State.CONNECTED else ""
+		_voice_repair.visible = repair != ""
+		_voice_repair.text = repair + "…"
 	_start_button.disabled = not Session.can_start()
 	if Session.is_host:
 		_start_hint.text = "Start when everyone, including you, is ready." if not Session.all_ready() else "Everyone is ready."

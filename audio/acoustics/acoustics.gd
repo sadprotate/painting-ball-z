@@ -283,9 +283,11 @@ func _process(delta: float) -> void:
 		_source_cursor = (_source_cursor + 1) % _sources.size()
 		_update_target(_sources[_source_cursor], listener)
 	for s in _sources:
-		var player: AudioStreamPlayer3D = s.player
-		if not is_instance_valid(player):
+		# Check before the typed assignment: assigning a freed object to a typed variable is a
+		# script error (Batch 03 round 5; the unit run hit it with a freed anchor).
+		if not is_instance_valid(s.player):
 			continue
+		var player: AudioStreamPlayer3D = s.player
 		s.gain = lerpf(s.gain, s.target, k)
 		s.cutoff = exp(lerpf(log(s.cutoff), log(s.target_cutoff), k))
 		s.position = (s.position as Vector3).lerp(s.target_position, k)
@@ -295,8 +297,10 @@ func _process(delta: float) -> void:
 
 
 func _update_target(s: Dictionary, listener: Variant) -> void:
+	if not is_instance_valid(s.anchor):
+		return  # the source node was freed before its player: keep the last target
 	var anchor: Node3D = s.anchor
-	if not is_instance_valid(anchor) or not anchor.is_inside_tree():
+	if not anchor.is_inside_tree():
 		return
 	var source := anchor.global_position
 	if listener == null or not config.enabled:

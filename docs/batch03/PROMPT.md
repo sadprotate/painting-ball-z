@@ -1931,3 +1931,140 @@ Do not start Batch 04.
 Do not implement unrelated features.
 Batch 03 remains blocked until the owner confirms successful real desktop-to-laptop voice communication.
 The primary objective is reliable two-way player voice communication and reliable microphone capture, not merely passing simulated audio tests.
+
+---
+
+# Owner brief, 2026-12-03 — Batch 03 Round 5: Confirmed EOS SSL Certificate Failure
+
+Attached: the laptop's round 4 voice self-test log (`godot laptop.log`, preserved outside the repository in `build/evidence/batch03-r4/`; not committed).
+
+MFT — Batch 03 Round 5: Confirmed EOS SSL Certificate Failure
+Continue on MFT-03-PG and follow CLAUDE.md.
+The Round 4 investigation has successfully identified the immediate cause of the EOS voice connection failure.
+I have attached the laptop's latest diagnostic log:
+godot laptop.log
+Preserve this log before running additional tests.
+CONFIRMED HUMAN TEST RESULTS
+Desktop EOS voice self-test: PASS.
+
+* EOS authentication succeeds.
+* Voice room connects.
+* 150/150 synthetic audio frames accepted.
+* Audio returns from Epic's voice server.
+* Audible playback succeeds.
+
+Laptop EOS voice self-test: FAIL.
+
+* EOS authentication succeeds.
+* Private test lobby creation succeeds.
+* EOS initiates the RTC voice room connection.
+* SSL certificate verification fails.
+* WebSocket connection fails.
+* Voice room never connects.
+
+The laptop fails independently of the desktop and without requiring microphone input.
+CONFIRMED ERROR
+The laptop log repeatedly reports:
+SSL error: unable to get local issuer certificate (preverify_ok=0;err=20;depth=2)
+WebSocketConnectionError
+WebSocket control channel error. Error="client connect failed"
+ResultCode=[EOS_NoConnection]
+Details=[Failed to initialize a websocket connection]
+The affected EOS voice endpoint is:
+signaling-service-prod.use1.live.rtcp.on.epicgames.com
+The error occurs repeatedly during Epic's RTC connection attempts.
+The laptop's clock is confirmed to be within five seconds of Epic's server time. Its different displayed time is due to its UTC-08:00 time zone.
+Do not investigate clock synchronization as the primary cause.
+IMPORTANT EXTERNAL FINDING
+Another developer reported the exact same EOS voice certificate error:
+https://forums.unrealengine.com/t/eos-sdk-missing-certificate-for-voice/2710680
+The affected computers were missing:
+Starfield Services Root Certificate Authority - G2
+The developer reported that manually installing this certificate resolved voice connectivity.
+However, upgrading EOS SDK versions alone did not resolve their problem, including testing SDK 1.19.0.3.
+Additional relevant resources:
+https://forums.unrealengine.com/t/rare-certificates-issues-on-eos-1-17-1-3/2858406
+https://dev.epicgames.com/community/learning/knowledge-base/PWwWW/why-are-some-players-reporting-a-certificate-issue-when-connecting-to-epic-online-services
+Investigate these reports and current official EOS documentation.
+Do not assume that the exact missing certificate has already been confirmed on our laptop.
+PRIORITY 01 — Identify the certificate dependency
+Investigate:
+
+* Exact EOS SDK version bundled with MFT.
+* EOSG plugin version and SDK compatibility.
+* EOS RTC certificate validation behavior.
+* Windows trusted root certificate dependencies.
+* AWS and Starfield certificate chains.
+* Whether RTC uses the Windows certificate store or another trust store.
+* Whether an outdated or incomplete certificate bundle is involved.
+* Official EOS-supported solutions for freshly installed Windows computers.
+
+Determine whether the reported Starfield G2 certificate issue explains our failure.
+PRIORITY 02 — Find a secure distribution solution
+MFT must be suitable for distribution to ordinary players.
+The preferred solution should not require every player to manually troubleshoot their Windows certificates.
+Investigate supported approaches, including:
+
+* Compatible EOS SDK updates.
+* Official EOS certificate initialization or provisioning mechanisms.
+* Supported application-local certificate bundles.
+* Official Windows certificate retrieval mechanisms.
+* Appropriate installation prerequisites.
+* Clear certificate failure detection and recovery instructions.
+
+Prioritize supported, secure, maintainable solutions.
+Do not:
+
+* Disable SSL verification.
+* Disable certificate validation.
+* Ignore certificate errors.
+* Install arbitrary or unverified certificates.
+* Silently modify Windows trusted root certificates.
+* Disable Windows Firewall.
+* Require players to disable antivirus protection.
+* Introduce insecure network connections.
+
+Do not automatically change the developer computer's certificate store or Windows security settings without explicit owner approval.
+If certificate installation is genuinely required, document the official source, verification method, security implications and required permissions before proceeding.
+PRIORITY 03 — Certificate diagnostics
+Provide a reliable diagnostic method that can determine whether the required certificate is present or trusted on an affected computer.
+Prefer read-only diagnostics.
+The exported Windows build should distinguish certificate verification failure from:
+
+* General voice connection timeout.
+* Firewall restrictions.
+* Microphone failure.
+* RTC room membership failure.
+* Ordinary networking failure.
+
+Preserve meaningful EOS certificate errors rather than allowing unrelated later warnings to replace the important failure reason.
+Provide clear user-facing error messages.
+PRIORITY 04 — Preserve validated functionality
+Do not unnecessarily rewrite the microphone or voice architecture.
+Preserve the Round 4 microphone lifecycle corrections.
+Preserve all previously validated MFT functionality.
+Investigate the previously documented acoustics script error if it can be corrected independently without introducing unrelated changes.
+TESTING AND DISTRIBUTION
+Perform focused testing of the identified solution.
+Do not claim that the laptop certificate problem is resolved until the laptop passes the real EOS voice self-test.
+If a supported application-side correction is available:
+
+* Implement it.
+* Perform focused tests.
+* Perform one proportionate regression pass.
+* Update relevant documentation.
+* Commit and push to MFT-03-PG.
+* Export the standalone Windows build.
+* Verify dependencies.
+* Automatically publish Round 5.
+* Provide the release link and tested commit.
+
+If no supported application-side correction can be established, stop and report the findings.
+Provide the safest official procedure for diagnosing and correcting the affected laptop, together with a proposed long-term distribution strategy.
+Do not publish another speculative build that provides no meaningful improvement.
+Do not create a pull request.
+Do not merge into main.
+Do not start Batch 04.
+Batch 03 remains blocked until reliable real two-computer voice communication is validated.
+The objective is to resolve the confirmed certificate verification failure securely and establish a dependable distribution solution for future MFT-based games.
+Report confirmed findings separately from assumptions and remaining uncertainties.

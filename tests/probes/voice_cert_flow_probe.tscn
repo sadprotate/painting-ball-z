@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://tests/probes/voice_cert_flow_probe.gd" id="1"]
+
+[node name="VoiceCertFlowProbe" type="Node"]
+script = ExtResource("1")

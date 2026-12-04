@@ -783,3 +783,107 @@ func test_dialog_follows_owner() -> void:
 	await get_tree().process_frame
 	check(layer.get_child_count() == 0 and not answered[0], "dialog: removed unanswered with its owner")
 	layer.queue_free()
+
+
+# --- Round 5: voice certificates -----------------------------------------------------------------
+
+## Public CA certificates (no secrets): "Amazon Root CA 1" as Epic's voice servers send it
+## (cross-signed by Starfield Services Root CA G2), and "Starfield Services Root CA G2" itself.
+const AMAZON_ROOT_CA_1_CROSS := (
+	"MIIEkjCCA3qgAwIBAgITBn+USionzfP6wq4rAfkI7rnExjANBgkqhkiG9w0BAQsFADCBmDELMAkGA1UEBhMCVVMxEDAOBgNV" +
+	"BAgTB0FyaXpvbmExEzARBgNVBAcTClNjb3R0c2RhbGUxJTAjBgNVBAoTHFN0YXJmaWVsZCBUZWNobm9sb2dpZXMsIEluYy4x" +
+	"OzA5BgNVBAMTMlN0YXJmaWVsZCBTZXJ2aWNlcyBSb290IENlcnRpZmljYXRlIEF1dGhvcml0eSAtIEcyMB4XDTE1MDUyNTEy" +
+	"MDAwMFoXDTM3MTIzMTAxMDAwMFowOTELMAkGA1UEBhMCVVMxDzANBgNVBAoTBkFtYXpvbjEZMBcGA1UEAxMQQW1hem9uIFJv" +
+	"b3QgQ0EgMTCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBALJ4gHHKeNXjca9HgFB0fW7Y14h29Jlo91ghYPl0hAEv" +
+	"rAIthtOgQ3pOsqTQNroBvo3bSMgHFzZM9O6II8c+6zf1tRn4SWiw3te5djgdYZ6k/oI2peVKVuRF4fn9tBb6dNqcmzU5L/qw" +
+	"IFAGbHrQgLKm+a/sRxmPUDgH3KKHOVj4utWp+UhnMJbulHheb4mjUcAwhmahRWa6VOujw5H5SNz/0egwLX0tdHA114gk957E" +
+	"WW67c4cX8jJGKLhD+rcdqsq08p8kDi1L93FcXmn/6pUCyziKrlA4b9v7LWIbxcceVOF34GfID5yHI9Y/QCB/IIDEgEw+OyQm" +
+	"jgSubJrIqg0CAwEAAaOCATEwggEtMA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBSEGMyFNOy8" +
+	"DJSULghZnMeyEE4KCDAfBgNVHSMEGDAWgBScXwDfqgHXMCs4iKK4bUqc8hGRgzB4BggrBgEFBQcBAQRsMGowLgYIKwYBBQUH" +
+	"MAGGImh0dHA6Ly9vY3NwLnJvb3RnMi5hbWF6b250cnVzdC5jb20wOAYIKwYBBQUHMAKGLGh0dHA6Ly9jcnQucm9vdGcyLmFt" +
+	"YXpvbnRydXN0LmNvbS9yb290ZzIuY2VyMD0GA1UdHwQ2MDQwMqAwoC6GLGh0dHA6Ly9jcmwucm9vdGcyLmFtYXpvbnRydXN0" +
+	"LmNvbS9yb290ZzIuY3JsMBEGA1UdIAQKMAgwBgYEVR0gADANBgkqhkiG9w0BAQsFAAOCAQEAYjdCXLwQtT6LLOkMm2xF4gcA" +
+	"evnFWAu5CIw+7bMlPLVvUOTNNWqnkzSWMiGpSESrnO09tKpzbeR/FoCJbM8oAxiDR3mjEH4wW6w7sGDgd9QIpuEdfF7Au/ma" +
+	"eyKdpwAJfqxGF4PcnCZXmTA5YpaP7dreqsXMGz7KQ2hsVxa81Q4gLv7/wmpdLqBKbRRYh5TmOTFffHPLkIhqhBGWJ6bt2YFG" +
+	"pn6jcgAKUj6DiAdjd4lpFw85hdKrCEVN0FE6/V1dN2RMfjCyVSRCnTawXZwXgWHxyvkQAiSr6w10kY17RSlQOYiypok1JR4U" +
+	"akcjMS9cmvqtmg5iUaQqqcT5NJ0hGA==")
+const STARFIELD_SERVICES_G2 := (
+	"MIID7zCCAtegAwIBAgIBADANBgkqhkiG9w0BAQsFADCBmDELMAkGA1UEBhMCVVMxEDAOBgNVBAgTB0FyaXpvbmExEzARBgNV" +
+	"BAcTClNjb3R0c2RhbGUxJTAjBgNVBAoTHFN0YXJmaWVsZCBUZWNobm9sb2dpZXMsIEluYy4xOzA5BgNVBAMTMlN0YXJmaWVs" +
+	"ZCBTZXJ2aWNlcyBSb290IENlcnRpZmljYXRlIEF1dGhvcml0eSAtIEcyMB4XDTA5MDkwMTAwMDAwMFoXDTM3MTIzMTIzNTk1" +
+	"OVowgZgxCzAJBgNVBAYTAlVTMRAwDgYDVQQIEwdBcml6b25hMRMwEQYDVQQHEwpTY290dHNkYWxlMSUwIwYDVQQKExxTdGFy" +
+	"ZmllbGQgVGVjaG5vbG9naWVzLCBJbmMuMTswOQYDVQQDEzJTdGFyZmllbGQgU2VydmljZXMgUm9vdCBDZXJ0aWZpY2F0ZSBB" +
+	"dXRob3JpdHkgLSBHMjCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBANUMOsQq+U7i9b4Zl1+OiFOxHz/Lz58gE20p" +
+	"OsgPfTz3a3Y4Y9k2YKibXlwAgLIvWX/2h/klQ4bnaRtSmpDhcePYLQ1Ob/bISdm28xpWriu2dBTrz/sm4xq6HZYuajtYlIlH" +
+	"Vv8loJNwU4PahHQUw2eeBGg6345AWh1KTs9DkTvnVtYAcMtS7nt9rjrnvDH5RfbCYM8TWQIrgMw0R9+53pBlbQLPLJGmpufe" +
+	"hRhJfGZOozptqbXuNC66DQO4M99H67FrjSXZm86B0UVGMpZwh94CDklDhbZsc7tk6mFBrMnUVN+HL8cisibMn1lUaJ/8viov" +
+	"xFUcdUBgF4UCVTmLfwUCAwEAAaNCMEAwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAQYwHQYDVR0OBBYEFJxfAN+q" +
+	"AdcwKziIorhtSpzyEZGDMA0GCSqGSIb3DQEBCwUAA4IBAQBLNqaEd2ndOxmfZyMIbw5hyf2E3F/YNoHN2BtBLZ9g3ccaaNnR" +
+	"bobhiCPPE95Dz+I0swSdHynVv/heyNXBve6SbzJ08pGCL72CQnqtKrcgfU28elUSwhXqvfdqlS5sdJ/PHLTyxQGjhdByPq1z" +
+	"qwubdQxtRbeOlKyWN7Wg0I8VRw7j6IPdj/3vQQF3zCepYoUz8jcI73HPdwbeyBkdiEDPfUYd/x7H4c7/I9vG+o1VTqkC50cR" +
+	"Rj70/b17KSa7qWFiNyi2LSr2EIZkyXCn0q23KXB56jzaYyWf/Wi3MOxw+3WKt21gZ7IeyLnp2KhvAotnDU0mV3HaIPzBSlCN" +
+	"sSi6")
+
+
+static func _pem(b64: String) -> String:
+	return "-----BEGIN CERTIFICATE-----
+%s
+-----END CERTIFICATE-----
+" % b64
+
+
+func test_voice_certificates() -> void:
+	var amazon := EOSCertificates.pem_blocks(_pem(AMAZON_ROOT_CA_1_CROSS))
+	var starfield := EOSCertificates.pem_blocks(_pem(STARFIELD_SERVICES_G2))
+	check(amazon.size() == 1 and starfield.size() == 1, "PEM blocks decode")
+	check(EOSCertificates.spki_sha256(amazon[0]) == EOSCertificates.VOICE_ROOTS["Amazon Root CA 1"],
+		"subject public key hash of Amazon Root CA 1 matches Amazon's published value")
+	check(EOSCertificates.spki_sha256(starfield[0]) == EOSCertificates.VOICE_ROOTS["Starfield Services Root CA G2"],
+		"subject public key hash of Starfield Services Root CA G2 matches Amazon's published value")
+	check(EOSCertificates.spki_sha256(PackedByteArray([0x30, 0x82, 0x10])) == "" and EOSCertificates.spki_sha256(PackedByteArray()) == "",
+		"truncated DER is rejected")
+	var both := EOSCertificates.read_store(_pem(AMAZON_ROOT_CA_1_CROSS) + _pem(STARFIELD_SERVICES_G2))
+	check(both.count == 2 and both.found.values() == [true, true] and EOSCertificates.store_ok(both), "store with both voice roots")
+	var none := EOSCertificates.read_store(_pem(AMAZON_ROOT_CA_1_CROSS).replace("MII", "MIX"))
+	check(not EOSCertificates.store_ok(none), "store without voice roots is not ok (%s)" % EOSCertificates.store_text(none))
+	var one := EOSCertificates.read_store(_pem(STARFIELD_SERVICES_G2))
+	check(EOSCertificates.store_ok(one) and EOSCertificates.store_text(one).contains("Amazon Root CA 1 missing")
+		and EOSCertificates.store_text(one).contains("Starfield Services Root CA G2 present"), "store text names each root (%s)" % EOSCertificates.store_text(one))
+	check(EOSCertificates.store_text({}) == "Windows root store not readable", "unreadable store")
+
+
+func test_voice_failure_classification() -> void:
+	var W := EOS.Logging.LogLevel.Warning
+	var E := EOS.Logging.LogLevel.Error
+	var I := EOS.Logging.LogLevel.Info
+	# Lines from the laptop's round 4 self-test log (godot laptop.log, 2026-12-03).
+	var ssl := ["LogWebSockets", W, "Lws(Error): SSL error: unable to get local issuer certificate (preverify_ok=0;err=20;depth=2)"]
+	var media := ["LogEOSRTC", E, "[MediaService] Connection error. Error: WebSocketConnectionError, Description: WebSocket control channel error. Error=\"client connect failed\""]
+	var ended := ["LogEOSRTC", I, "RTCRoom Conference End. ResultCode=[EOS_NoConnection] Details=[Failed to initialize a websocket connection]"]
+	var tick := ["LogEOSRTC", W, "TickTracker Ticks have been delayed. TimePeriod=[10.013999s] TickIntervalThreshold=[40ms]"]
+	var join := ["LogEOSRTC", I, "RTCRoom JoinRoom. Tag=[LobbyApi] MsUrl=[wss://signaling-service-prod.use1.live.rtcp.on.epicgames.com/ws?<redacted> Features=[Audio]"]
+	check(EOSSdkLog.classify(ssl[0], ssl[1], ssl[2]) == "certificate", "SSL certificate error is a certificate failure")
+	check(EOSSdkLog.classify(media[0], media[1], media[2]) == "connection", "websocket error is a connection failure")
+	check(EOSSdkLog.classify(ended[0], ended[1], ended[2]) == "connection", "conference end without connection is a connection failure")
+	check(EOSSdkLog.classify(tick[0], tick[1], tick[2]) == "", "SDK timing warnings are not voice problems")
+	check(EOSSdkLog.classify("LogEOSAuth", E, "SSL error: certificate") == "", "other categories are not voice problems")
+	check(EOSSdkLog.classify(join[0], join[1], join[2]) == "", "room join info is not a problem")
+	check(EOSSdkLog.voice_server_host(join[2]) == "signaling-service-prod.use1.live.rtcp.on.epicgames.com", "voice server host from the join line")
+	var log := EOSSdkLog.new()
+	var kinds: Array = []
+	log.voice_failure_detected.connect(func(kind: String, _d: String) -> void: kinds.append(kind))
+	for line: Array in [join, ssl, media, ended, tick]:
+		log._track_voice(line[0], line[1], line[2])
+	check(kinds == ["certificate"] and log.voice_failure == "certificate" and log.voice_problem.begins_with("LogWebSockets: Lws(Error): SSL error"),
+		"the certificate error stays the voice problem after later errors and warnings (%s; %s)" % [kinds, log.voice_problem])
+	check(log.voice_host == "signaling-service-prod.use1.live.rtcp.on.epicgames.com", "voice host kept")
+	log.reset_voice()
+	check(log.voice_problem == "" and log.voice_failure == "", "reset for the next lobby")
+	kinds.clear()
+	for line: Array in [media, tick, ssl]:
+		log._track_voice(line[0], line[1], line[2])
+	check(kinds == ["connection", "certificate"] and log.voice_failure == "certificate", "a certificate error found later upgrades the failure (%s)" % [kinds])
+	log.reset_voice()
+	log._track_voice(tick[0], tick[1], tick[2])
+	check(log.voice_problem == "", "a timing warning alone is no voice problem")
+	log.free()

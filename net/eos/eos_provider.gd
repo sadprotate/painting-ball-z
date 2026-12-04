@@ -28,6 +28,8 @@ var _lobby_is_owner := false
 var _links := {}  # remote PUID -> "direct" | "relayed", for the current P2P peer
 ## EOS SDK log bridge (round 4): the SDK's own messages in MFT's log, redacted.
 var sdk_log: EOSSdkLog
+## Windows root certificates for Epic's voice service: checks and the player-started repair (round 5).
+var certs: EOSCertificates
 ## Lobby voice (RTC) room evidence for the current lobby, logged and shown in F3 (round 4,
 ## BUG-001): EOS events arrive here even before the voice transport starts.
 var rtc := {}
@@ -45,6 +47,10 @@ func _ready() -> void:
 	sdk_log = EOSSdkLog.new()
 	sdk_log.name = "EOSSdkLog"
 	add_child(sdk_log)
+	sdk_log.voice_failure_detected.connect(_on_voice_failure)
+	certs = EOSCertificates.new()
+	certs.name = "Certificates"
+	add_child(certs)
 	_reset_rtc()
 
 
@@ -158,6 +164,7 @@ func _authenticate() -> void:
 	local_user_id = str(login.local_user_id)
 	AppLog.info("eos", "Signed in. Product User ID %s." % local_user_id)
 	_log_clock_and_network()
+	certs.check_store("at sign-in")
 	_watch_rtc_joins()
 	_set_status(Status.READY, "Online (EOS)")
 
@@ -547,9 +554,12 @@ func _describe_lobby_error(result: Dictionary) -> String:
 # and the SDK's own RTC log. Room names are logged only as a short fingerprint (#xxxxxxxx), the
 # same on every PC in the same room.
 
-func _reset_rtc() -> void:
+## `forget_sdk`: also forget the SDK's voice problem of the previous lobby (leaving, lobby lost).
+func _reset_rtc(forget_sdk := true) -> void:
 	rtc = {lobby_id = "", before_join = 0, events = 0, connected = false, reason = "", changed_msec = 0,
-		room_tag = "", name_result = "", connected_result = ""}
+		room_tag = "", name_result = "", connected_result = "", failure = ""}
+	if forget_sdk and sdk_log != null:
+		sdk_log.reset_voice()
 
 
 func _update_redaction() -> void:
@@ -602,6 +612,20 @@ func _on_rtc_room_connection(data: Dictionary) -> void:
 		AppLog.warn("eos", line)
 
 
+## The SDK log classified a voice connection failure for the current lobby (round 5): recorded for
+## the voice transport and F3. A rejected certificate also triggers the read-only checks: which
+## voice roots the Windows store holds, and whether those roots verify Epic's voice server.
+func _on_voice_failure(kind: String, detail: String) -> void:
+	rtc.failure = kind
+	if kind == "certificate":
+		certs.failure_seen = true
+		AppLog.warn("eos", "Voice room: Epic's voice server certificate was rejected on this PC (%s). The EOS SDK trusts only the root certificates in the Windows store." % detail.left(160))
+		certs.check_store("after the rejected certificate")
+		certs.verify_and_log(sdk_log.voice_host)
+	else:
+		AppLog.warn("eos", "Voice room: EOS could not connect to Epic's voice server without a certificate error (firewall, proxy or network?); network %s." % network_status_text())
+
+
 ## Logs the lobby's voice room as EOS reports it right now (name and connected queries, each with
 ## its result code). Called after creating or joining a lobby and by the voice transport.
 func log_rtc_room(context: String) -> void:
@@ -609,8 +633,10 @@ func log_rtc_room(context: String) -> void:
 		return
 	if rtc.lobby_id != _lobby_id:
 		var before: int = rtc.before_join
-		_reset_rtc()
+		var failure: String = rtc.failure
+		_reset_rtc(false)
 		rtc.before_join = before
+		rtc.failure = failure
 		rtc.lobby_id = _lobby_id
 	var q := query_rtc_room()
 	AppLog.info("eos", "Lobby voice room %s: name %s (%s), connected %s (%s); EOS join notifications %d, connection events %d; network %s." % [
@@ -647,9 +673,10 @@ func rtc_summary() -> String:
 	if rtc.changed_msec > 0:
 		age = ", %s %.0f s ago%s" % ["connected" if rtc.connected else "disconnected", (Time.get_ticks_msec() - rtc.changed_msec) / 1000.0,
 			"" if rtc.reason == "" else " (%s)" % rtc.reason]
-	return "EOS room %s · name %s · connected query %s · EOS join notifications %d · room events %d%s · network %s%s" % [
+	return "EOS room %s · name %s · connected query %s · EOS join notifications %d · room events %d%s%s · network %s%s" % [
 		rtc.room_tag if rtc.room_tag != "" else "none", rtc.name_result if rtc.name_result != "" else "-",
-		rtc.connected_result if rtc.connected_result != "" else "-", rtc.before_join, rtc.events, age, network_status_text(),
+		rtc.connected_result if rtc.connected_result != "" else "-", rtc.before_join, rtc.events, age,
+		"" if rtc.failure == "" else " · failure: %s" % rtc.failure, network_status_text(),
 		"" if is_nan(clock_offset_sec) else " · clock %s Epic" % clock_text(clock_offset_sec)]
 
 

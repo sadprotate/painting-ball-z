@@ -1,10 +1,53 @@
 # Batch 03 — Human playtest checklist
 
-Build (round 4): `v0.0.3-batch03-playtest4` → `MFT-v0.0.3-Batch03-Windows-r4.zip` (replaces rounds 1–3; same version 0.0.3 and network protocol 3, but **use r4 on both PCs**). It cannot join Batch 01/02 builds.
+Build (round 5): `v0.0.3-batch03-playtest5` → `MFT-v0.0.3-Batch03-Windows-r5.zip` (replaces rounds 1–4; same version 0.0.3 and network protocol 3, but **use r5 on both PCs**). It cannot join Batch 01/02 builds.
 
 **Desktop (D)** and **Laptop (L)**. Part A needs one PC (run it on both if time allows; the laptop for performance). Part B needs both. Part C (three or more players) is **deferred to Batch 06** (owner decision, 2026-12-03). Record each item as PASS / FAIL / NOT RUN in the table at the end; for FAIL, add what you saw.
 
-## Round 4 — voice room and microphone retest (desktop + laptop, about 25 minutes)
+## Round 5 — voice certificate on the laptop, then two-PC voice (about 20 minutes)
+Round 4 result: the desktop's voice self-test passed; the **laptop's failed** because its copy of Epic's software rejected the security certificate of Epic's voice server ("unable to get local issuer certificate"). Epic's voice servers use Amazon certificates, which a Windows PC trusts through one of two root certificates: **Amazon Root CA 1** or **Starfield Services Root Certificate Authority - G2**. Windows adds them by itself only when a Windows program meets them, and the voice part of Epic's software cannot make Windows do that. The laptop most likely has neither. **R1 checks that without changing anything.** This build:
+- names the cause in the lobby, the self-test and F3;
+- checks which root certificates Windows has;
+- offers **Repair voice certificate**, which asks Windows to fetch the missing root through its own update mechanism. This is Epic's documented fix. MFT installs nothing itself.
+
+Do the steps in order and **keep the laptop unchanged until R1 is noted**.
+
+| # | Steps | Expected |
+| --- | --- | --- |
+| R1 | **Laptop, read-only check (nothing changes):** Start menu → type `PowerShell` → open *Windows PowerShell* (not as administrator). Paste this line and press Enter: `Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\AuthRoot, Cert:\CurrentUser\Root \| Where-Object { $_.Subject -match 'CN=Amazon Root CA 1,\|CN=Starfield Services Root Certificate Authority - G2' } \| Format-Table PSParentPath, Subject, Thumbprint -AutoSize`. Then paste `Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\SystemCertificates\AuthRoot' -ErrorAction SilentlyContinue \| Select-Object DisableRootAutoUpdate` and press Enter. Copy both outputs (a screenshot is fine). Run the first command on the desktop too, for comparison. | *Laptop: probably **no rows** (neither root present). Desktop: a `Starfield Services Root Certificate Authority - G2` row in `AuthRoot`. Second command: **no output** means Windows may fetch roots by itself; `1` means a policy has turned that off (R3 c).* |
+| R2 | **Laptop, self-test:** extract the r5 ZIP, run `MFT.exe -- --voice-selftest`, wait about 20 s. | *Expected on the laptop: **FAIL**, with `FAIL Windows root certificates for Epic's voice service (Amazon Root CA 1 missing, Starfield Services Root CA G2 missing …)` and `FAIL voice room connected (Voice can't connect: Windows on this PC is missing the root certificate …)`. The dialog offers **Repair voice certificate**. If the self-test **passes**, the laptop already has a root now: go to R4.* |
+| R3 | **Laptop, repair:** in the FAIL dialog choose **Repair voice certificate**, read the explanation, choose **Repair**, and wait up to 30 s. | *"Windows now has a root certificate that Epic's voice service uses (…). Restart MFT to connect voice." Then choose **Restart MFT**: the self-test runs again and shows **PASS** (beep). Run R1's first command again: a row should appear now.* If the repair says **"Windows did not add the missing root certificate (…)"**, note the text in brackets, then: **(a)** Windows Settings → Update & Security → Windows Update → *Check for updates*; install everything, restart, run R2 again. **(b)** If R1's second command showed `1` (a policy turned off root updates; usually set by a company or by a "privacy/tweak" tool), stop and tell Claude: changing that is a Windows security setting and the owner's decision. **(c)** Last resort, only with the owner's decision (administrator rights, changes which certificates the whole PC trusts): see "Manual root certificate installation" below. |
+| R4 | **Two-PC voice:** run `MFT.exe -- --eos-log=verbose` on **both** PCs. D: Host Game → **Public** → Create. L: Join Game → pick the lobby in the browser. Wait 30 s; press **F3** on both; screenshot. D counts aloud 1–20 while L is silent, then L counts. | *F3 on both: `EOS voice room: connected`, the same `EOS room #xxxxxxxx`, `others in room 1`; `Voice certificates:` shows at least one root **present** on both. Each hears the other.* |
+| R5 | **Then round 4's W5–W8** below (nearby in a match, push-to-talk, microphone after device changes, quick regressions). | *As written there.* |
+
+**Reading a voice failure (lobby text, self-test or F3, round 5):**
+| Shows | Meaning and next step |
+| --- | --- |
+| "Voice can't connect: Windows on this PC is missing the root certificate …" | The certificate problem: R3. |
+| `Voice certificates:` at least one root **present**, but the certificate message stays | Restart MFT (Epic's software may have read Windows' list before the repair). If it stays after a restart: send the logs. |
+| `voice server check untrusted` while a root is present | Something on this PC intercepts secure connections (for example an antivirus "HTTPS/web scanning" feature or a company proxy). Note the security program's name and tell Claude. **Do not turn the protection off.** |
+| "Epic's voice server could not be reached (a firewall, proxy, security program or network …)" | A network or firewall problem, not a certificate: try another network (for example a phone hotspot) and note the result. |
+| "EOS has not started joining the lobby's voice room" / "EOS gives no voice room" | A lobby or room membership problem: leave the lobby and join again; send both logs. |
+| "this PC is offline for Epic's services" | The internet connection. |
+| `Microphone:` line or HUD "Microphone problem / silent" | A microphone problem (separate from the network): see W7. |
+
+**Manual root certificate installation (owner's decision only; not done by MFT or Claude):** use this only if the repair and Windows Update fail.
+- **Official source:** Amazon Trust Services, https://www.amazontrust.com/repository/ (table "Root CAs"). Take the **DER** file of *Starfield Services Root Certificate Authority - G2*, or of *Amazon Root CA 1*. Microsoft's root program trusts both.
+- **Verify before installing:** double-click the file → *Details* → *Thumbprint*. For Starfield Services G2 it must be `925a8f8d2c6d04e0665f596aff22d863e8256f3f` (verified on the desktop's store, whose key matches Amazon's published key hash). After installing, MFT's F3 `Voice certificates:` line confirms the key: it shows "present" only for the genuine root.
+- **Install:** *Install Certificate* → *Local Machine* (administrator) → *Place all certificates in the following store* → *Trusted Root Certification Authorities*.
+- **Implications:** every program on the PC will trust certificates issued under that root. It is a public root that Windows already trusts by default on PCs that have fetched it.
+- **Undo:** run `certlm.msc` → Trusted Root Certification Authorities → Certificates → delete it.
+
+**Evidence to send:**
+- R1 outputs (laptop and desktop);
+- the self-test text before and after the repair;
+- the repair message;
+- F3 screenshots from R4;
+- the newest `godot*.log` from **both** PCs, right after the test (Win+R → `%APPDATA%\Godot\app_userdata\MFT\logs`).
+
+The log has `[eos] Windows root certificates for Epic's voice service …`, `Voice server certificate check …` and `Voice certificate repair …` lines. It never contains credentials, tokens, chat text, device names or audio. MFT's own lines contain lobby codes, so share it privately.
+
+## Round 4 — voice room and microphone retest (desktop + laptop, about 25 minutes) — superseded by round 5 (W5–W8 still apply)
 Round 3 result: the laptop (joining player) was **never connected to the lobby's voice room** by Epic's voice service, so nobody could hear anybody; and both microphones went silent after device changes. **The microphone problem is found and fixed** (STATUS.md "Round 4"). **The voice room cause is not confirmed yet:** round 3 threw away Epic's own log messages, which explain why a voice room does not connect. Round 4 writes them into MFT's log (`[eos-sdk]` lines) together with a clock check, so this test either works or shows the reason. Use **headphones**. Do the steps in order; the rest of Part B stays suspended until W3 works.
 
 Starting MFT with an option: open the extracted folder in Explorer, click the address bar, type `cmd` and press Enter; in the black window type the command (for example `MFT.exe -- --eos-log=verbose`) and press Enter.
@@ -189,7 +232,24 @@ Round 3 (owner, desktop + laptop, 2026-12-03, build `v0.0.3-batch03-playtest3`; 
 | BUG-002 microphone | **FAIL** | **FAIL** | Desktop PRO X Wireless read −96 dB while speaking after device changes; silence warnings during pauses; fixed in round 4 |
 | Others | not reported | not reported | |
 
-Round 4 (build `v0.0.3-batch03-playtest4`):
+Round 4 (owner, 2026-12-03, build `v0.0.3-batch03-playtest4`):
+
+| # | D | L | Notes |
+| --- | --- | --- | --- |
+| W1 self-test | **PASS** | **FAIL** | Desktop: room connected, 150/150 accepted, audio returned and audible. Laptop: sign-in and lobby OK; every voice signaling attempt failed with "SSL error: unable to get local issuer certificate (depth=2)" → `EOS_NoConnection`; clock within 5 s of Epic (UTC−08:00 zone). Cause analysed in round 5 |
+| W2–W8 | not run | not run | Blocked by the laptop's voice failure |
+
+Round 5 (build `v0.0.3-batch03-playtest5`):
+
+| # | D | L | Notes |
+| --- | --- | --- | --- |
+| R1 store check | | | |
+| R2 self-test | | | |
+| R3 repair | — | | |
+| R4 two-PC voice | | | |
+| R5 (W5–W8) | | | |
+
+Round 4 table as prepared (superseded):
 
 | # | D | L | Notes |
 | --- | --- | --- | --- |

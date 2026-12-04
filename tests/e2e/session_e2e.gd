@@ -819,7 +819,8 @@ func _client_admin() -> bool:
 	if Session.join_by_code(code) != "": return false
 	# Late joining is off here, so the lobby check already refuses (Batch 04); exclusion in a
 	# joinable running match is covered by the recovery group (client_late_recover).
-	if not await _step("rejoin refused", func() -> bool: return Session.state == Session.State.FAILED 			and (Session.last_error.contains("cannot rejoin") or Session.last_error.contains("late joining")), 60): return false
+	if not await _step("rejoin refused", func() -> bool: return Session.state == Session.State.FAILED \
+			and (Session.last_error.contains("cannot rejoin") or Session.last_error.contains("late joining")), 60): return false
 	Session.acknowledge_failure()
 	_mark("client_rejoin_refused")
 	var new_code := (await _wait_mark("new_code")).strip_edges()
@@ -1036,7 +1037,8 @@ func _client_recover() -> bool:
 			and Session.state == Session.State.ACTIVE and Session.link_up() and WorldSync.local_player() != null, 40): return false
 	var after := WorldSync.local_player().global_position
 	_log("position before %s after %s, frozen %s" % [before, after, frozen[0]])
-	if not await _step("voice channel connected again", func() -> bool: return Voice.transport != null 			and Voice.transport.state == VoiceTransport.State.CONNECTED, 15): return false
+	if not await _step("voice channel connected again", func() -> bool: return Voice.transport != null \
+			and Voice.transport.state == VoiceTransport.State.CONNECTED, 15): return false
 	if not await _step("position kept, gameplay was frozen", func() -> bool: return before.distance_to(after) < 0.5 and frozen[0], 1): return false
 	await _mark_wait("early_leave", 150)
 	await Session.leave()
@@ -1145,6 +1147,8 @@ func _client_succ_migrate() -> bool:
 	await _mark_wait("transfer_done", 60)
 	await get_tree().create_timer(1.0).timeout
 	_log("simulating new host crash (process kill)")
+	# Every check of this role passed; the kill is the scenario (run_regression.sh reads this line).
+	_log("RESULT client_succ_migrate PASS (ends by a deliberate process kill)")
 	OS.kill(OS.get_process_id())
 	return true
 
@@ -1160,7 +1164,8 @@ func _client_follow_migrate() -> bool:
 	if not await _step("ball still in hand", func() -> bool: return _first_prop().holder == me, 5): return false
 	if not await _step("with the original host after the crash", func() -> bool: return Session.epoch == 2 \
 			and str(Session.host_entry().get("user_id", "")) == original and not Session.recovery.is_active() and Session.link_up(), 120): return false
-	if not await _step("voice channel connected to the new host", func() -> bool: return Voice.transport != null 			and Voice.transport.state == VoiceTransport.State.CONNECTED, 15): return false
+	if not await _step("voice channel connected to the new host", func() -> bool: return Voice.transport != null \
+			and Voice.transport.state == VoiceTransport.State.CONNECTED, 15): return false
 	await _mark_wait("ending", 90)
 	if not await _step("session ended by the host (no migration)", func() -> bool: return Session.state == Session.State.FAILED \
 			and Session.last_error.contains("ended"), 60): return false

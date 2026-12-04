@@ -93,6 +93,7 @@ var _rejoin_hint := false  # client: joining with a rejoin record (a reserved pl
 var _ending := false  # host: End Session in progress (never migrates)
 var _session_dirty := false
 var _lobby_sent: Dictionary = {}
+var _lobby_retry_msec := 0
 var _record_saved_msec := 0
 
 
@@ -1636,9 +1637,14 @@ func _publish_session_state() -> void:
 	if recovery.phase in [RecoveryState.Phase.HOST_TRANSFER, RecoveryState.Phase.HOST_MIGRATION]:
 		return
 	var counts := {players = connected_count(), reserved = reserved_count(), epoch = epoch}
-	if counts != _lobby_sent and state in [State.LOBBY, State.ACTIVE]:
+	if counts != _lobby_sent and state in [State.LOBBY, State.ACTIVE] and Time.get_ticks_msec() >= _lobby_retry_msec:
 		_lobby_sent = counts
-		Online.provider.update_lobby(counts)
+		var result: Dictionary = await Online.provider.update_lobby(counts)
+		if not result.get("ok", false) and is_host:
+			# E.g. a new host whose lobby ownership (EOS "Promoted") has not arrived yet: try again,
+			# so joiners never keep reading the previous authority epoch.
+			_lobby_sent = {}
+			_lobby_retry_msec = Time.get_ticks_msec() + 3000
 	if _session_dirty and link_up() and not multiplayer.get_peers().is_empty():
 		_session_dirty = false
 		StateSync.send_to(multiplayer.get_peers(), StateSync.capture("session", [StateRegistry.Scope.SESSION]))

@@ -7,6 +7,7 @@
 | `core/` | Product configuration (`Product`), logging (`AppLog`), text validation (`TextRules`), instance profiles (`Profile`), local settings (`Settings`) | No |
 | `net/` | Online services contract (`NetworkProvider`), async helper, session/lobby/match logic | No |
 | `net/eos/` | EOS implementation of `NetworkProvider`, credential loading (`EOSConfig`) | **Yes — only place that calls EOSG** |
+| `net/state/`, `net/recovery/` | Batch 04: state registry and snapshot transfer (`StateSync`), recovery state machine, session recovery, host selection, rejoin record (recovery.md) | No |
 | `addons/epic-online-services-godot/` | Third-party EOSG GDExtension (patched, see networking.md) | Yes |
 | `audio/`, `assets/audio/` | Audio manager, bus layout, replaceable sound library | No |
 | `ui/` | Theme, screens, dialogs, overlays (no networking calls except through `Session`/`Online`) | No |
@@ -15,9 +16,9 @@
 | `tests/` | Headless checks and probe scenes | No |
 | `tools/` | Developer scripts (credential import, audio generation); not exported | No |
 
-Autoload order (project.godot `[autoload]`): `EOSGRuntime` (EOSG runtime, ticks the SDK) → `Profile` → `Settings` → `Online` → `Session` → `WorldSync` → `GameNoise` → `Audio`.
+Autoload order (project.godot `[autoload]`): `EOSGRuntime` (EOSG runtime, ticks the SDK) → `Profile` → `Settings` → `Online` → `StateSync` (Batch 04, before `Session`, which registers its state section and listens to it) → `Session` (child node `Recovery` = `SessionRecovery`) → `WorldSync` → `GameNoise` → `Audio` → `Acoustics` → `Voice` → `Admin`.
 
-Identity rules: the authenticated provider ID (EOS Product User ID) is the stable player identity; display names (`Settings`), transient multiplayer peer IDs and host authority are separate fields and never used as identity. Session state is kept in plain dictionaries keyed by stable ID so it can be serialized for late join and host migration (Batch 04).
+Identity rules: the authenticated provider ID (EOS Product User ID) is the stable player identity; display names (`Settings`), transient multiplayer peer IDs and host authority are separate fields and never used as identity. Session state is kept in plain dictionaries keyed by stable ID; Batch 04 serializes it through the state registry for late join, reconnection and host migration (recovery.md). Recovery configuration: `[online]` keys `reservation_sec`, `reconnect_enabled`, `recovery_timeout_sec`, `reconnect_attempt_timeout_sec`, `late_join_sync_timeout_sec`, `migration_rejoin_sec`, `freeze_timeout_sec`, `host_transfer_reply_sec`, `handover_timeout_sec`, `sign_in_attempts`.
 
 ## Gameplay architecture (Batch 02 Task 03)
 

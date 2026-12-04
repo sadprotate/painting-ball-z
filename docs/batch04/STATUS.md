@@ -49,7 +49,7 @@ Branch: `MFT-04-PG` (from `main` @ `62cbb88`). Developer: PG. Target version: 0.
 - [x] 42 — Update Batch 03 human validation records
 - [x] 43 — Testing environment and development test tools
 - [x] 44 — Focused automated recovery tests
-- [ ] 45 — Final integration and regression testing
+- [x] 45 — Final integration and regression testing
 - [ ] 46 — Categorized implementation documentation
 - [ ] 47 — Human playtest checklist
 - [ ] 48 — Windows export and automatic GitHub prerelease
@@ -69,6 +69,7 @@ Branch: `MFT-04-PG` (from `main` @ `62cbb88`). Developer: PG. Target version: 0.
 - **39:** Limited to the application (no router/Wi-Fi/firewall/ISP work, per brief). Sign-in timeouts: automatic retries (`online/sign_in_attempts` 3, waits 2/5 s) and use of a late EOS answer, with timing logs (networking.md). Real EOS: normal sign-in PASS; forced 0.3 s timeout via a temporary `override.cfg` (removed) → late answer used, READY: PASS. Recovery reliability on lossy links: the client loop, snapshot resends and incomplete-transfer detection cover lost packets; ENet packet-throttle note in sessions.md stays. Laptop behaviour: HUMAN TEST REQUIRED.
 - **42:** Batch 03 records updated with the owner's results from the Batch 04 brief (docs/batch03/PLAYTEST.md "Owner results reported in the Batch 04 brief", STATUS.md closure and check table). Outstanding checks moved into the Batch 04 PLAYTEST.md (Task 47); nothing marked passed that the owner did not report.
 - **44:** Coverage map in recovery.md "Tests". Added: voice transport connected again after reconnect and after crash migration (e2e), recovery group lobby now public. **Real EOS** (one identity) `eos_lobby_probe` extended: owner = host, re-host on the epoch-1 socket, recovery attributes read back. Its first run FAILED: EOSG rejects `-` in socket names ("Socket id is not valid"), so every EOS host change would have failed to create the new host socket; ENet could not show this. Fixed (`"S" + code + "E" + epoch`); rerun PASS (public and private). ENet groups and pairs PASS. Two-identity EOS (promotion, P2P on the new epoch, RTC continuity): HUMAN TEST REQUIRED.
+- **45:** Full ENet regression (`run_regression.sh`, now 27 entries): first run 24/27 — `eosg_smoke` and `core_config` segfaulted at exit (caused by Task 39: a sign-in cancelled by the quick shutdown of these `-s` scripts kept a late-answer listener connected while the EOS platform was released; confirmed by running the pre-Task-39 provider: exit 0) → listeners are no longer kept during shutdown; `migration` was reported FAIL only because its successor role ends by a deliberate process kill without a RESULT line → the role logs its PASS before the kill. Reruns after the fixes: smoke, core config, migration group, recovery group, host crash pair PASS; all other entries PASS in the first run. Real EOS (one identity): online, `eos_lobby_probe`, `eos_p2p_probe`, `browser_probe` (its Batch 01 expectation of a disabled late-join checkbox updated), `voice_solo_probe`, `voice_cert_probe`: PASS. Windowed `input_gate_probe`: 0 failures. Also fixed during the pass: a new host retries failed lobby attribute updates (D10); F9 keeps the rejoin record.
 
 ## Decisions
 - D1 (Task 04, no owner guidance): host successor = EOS lobby owner; deterministic fallback by join order because client↔client latency cannot be measured in the star topology (CLAUDE.md §5 asks for best measured latency; documented deviation, recovery.md).
@@ -77,12 +78,30 @@ Branch: `MFT-04-PG` (from `main` @ `62cbb88`). Developer: PG. Target version: 0.
 - D4 (Task 11): a late join freezes only the joiner; a host change freezes everyone (bounded by the phase deadlines).
 - D5 (Task 25): a host's Leave/Exit hands the session to the next eligible player (no prompt); End Session never migrates.
 - D6 (Task 29): after an unexpected host loss the new host continues from its own replica; returning players keep their own frozen positions (tolerance 3 m); rollback documented in recovery.md.
+- D7 (Task 24): host-only row actions (Mute for All, Make Host, Kick) share one **Host** menu per player so the panel fits 1152 px; Make Host asks for confirmation (it pauses everyone briefly) and the chosen player must accept.
+- D8 (Task 43): developer tools only behind `-- --dev-tools` (also in exported builds, for the human playtest); F7 previews the Batch 03 voice chat setup dialogs with a scripted result so the carried visual check is possible on a PC that already has the certificate.
+- D9 (Task 39): sign-in retries only on timeouts (3 attempts), accepting a late success; other EOS errors are shown at once.
+- D10 (Task 31): the new host retries failed lobby attribute updates every 3 s (EOS ownership may arrive after the migrate message).
 
 ## Questions
 
 ## Issues
+- I2 (Task 45, fixed): exit-time segfault of the `-s` EOS test scripts introduced by Task 39's late sign-in listener.
+- I3 (open, not a defect found in testing): EOS promotion timing after a crash, P2P to the new host's socket and voice continuity need two EOS identities: HUMAN TEST REQUIRED (PLAYTEST.md Part B).
 - I1 (Task 44, fixed): EOS epoch socket names with `-` were refused by EOSG; found by the real-EOS probe, not by ENet.
 
 ## Releases
 
 ## Check
+| Area | Automated (this desktop) | Result | Human |
+| --- | --- | --- | --- |
+| Unit (recovery state machine, registry, snapshots, host selection, admission, reservations, rejoin record + Batch 01–03) | `unit_tests` | PASS | — |
+| Late join, reservation, reconnect, kick exclusion, intentional leave, cancel during recovery | ENet recovery group | PASS | Part B (B2–B7, B14) |
+| Voluntary transfer, crash migration, reservation expiry, End Session without migration | ENet migration group | PASS | Part B (B8–B11, B15) |
+| Host leaves / host crashes in the lobby → takeover | ENet `host_leave`, `host_crash` pairs | PASS | Part B (B10, B11) |
+| Batches 01–03 (sessions, gameplay, objects, voice, admin, vote, acoustics, settings, map, course) | ENet regression | PASS | Batch 03 approved; carried checks in Part B |
+| EOS sign-in (incl. forced timeout → late answer), lobbies, epoch-1 socket, recovery attributes, P2P cleanup, browser, voice room, certificate check | real EOS, one identity | PASS | laptop sign-in B18 |
+| Two EOS identities: promotion after a crash, P2P on the new host socket, voice after recovery | — | NOT RUN (needs two identities) | **HUMAN TEST REQUIRED** |
+| Input gating, menus | windowed `input_gate_probe` | PASS | Part A |
+| Player panel layout, F3 | screenshots (3) | checked | A3, A4 |
+| Three or more players | — | NOT RUN | Deferred to Batch 06 (Part C) |

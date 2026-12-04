@@ -1,5 +1,5 @@
 ## Lobby browser and host screen checks through the real UI (real EOS, one identity):
-## late-join option disabled; browser searches on entry; a lobby created afterwards appears
+## late-join option enabled and on (Batch 04); browser searches on entry; a lobby created afterwards appears
 ## without pressing Refresh; refreshes ~online/browser_refresh_sec apart and never overlap.
 ## Run: godot --headless --path . res://tests/probes/browser_probe.tscn -- --profile=dev1
 extends Node
@@ -17,7 +17,7 @@ func _ready() -> void:
 	App.instance.show_host_screen()
 	await get_tree().process_frame
 	var boxes := App.instance.find_children("*", "CheckBox", true, false)
-	_check("late-join checkbox disabled and off", boxes.size() == 1 and boxes[0].disabled and not boxes[0].button_pressed,
+	_check("late-join checkbox enabled and on by default (Batch 04)", boxes.size() == 1 and not boxes[0].disabled and boxes[0].button_pressed,
 		"found %d" % boxes.size())
 	App.instance.show_main_menu()
 

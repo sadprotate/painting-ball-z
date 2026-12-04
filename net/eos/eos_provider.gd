@@ -11,6 +11,8 @@ extends NetworkProvider
 const LATE_CALLBACK_WINDOW_SEC := 60.0
 ## Waits before sign-in attempts 2, 3, ... after a timeout (Task 39).
 const SIGN_IN_RETRY_SEC: Array[float] = [2.0, 5.0]
+
+var _shutting_down := false
 ## Provider-neutral lobby keys -> EOS attribute keys (EOS upper-cases keys in transit).
 const ATTRIBUTE_KEYS := {
 	name = "NAME", host_name = "HOSTNAME", code = "CODE", app_version = "APPVER",
@@ -70,6 +72,7 @@ func start() -> void:
 
 
 func shutdown() -> void:
+	_shutting_down = true  # no late-answer listeners survive into the platform release
 	cancel_pending()
 	_lobby_id = ""
 	_reset_rtc()
@@ -942,7 +945,8 @@ func _eos_call(label: String, callback: Signal, invoke: Callable, timeout_sec: f
 	invoke.call(op.id)
 	var result := await op.wait()
 	_pending.erase(op)
-	if on_late_success.is_valid() and not result.ok and (result.get("timed_out", false) or result.get("cancelled", false)):
+	if on_late_success.is_valid() and not result.ok and not _shutting_down \
+			and (result.get("timed_out", false) or result.get("cancelled", false)):
 		get_tree().create_timer(LATE_CALLBACK_WINDOW_SEC, true, false, true).timeout.connect(
 			func() -> void: if callback.is_connected(handler): callback.disconnect(handler))
 	else:

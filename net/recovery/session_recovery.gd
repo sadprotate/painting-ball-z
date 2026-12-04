@@ -580,8 +580,10 @@ func dev_interrupt() -> void:
 func dev_host_loss() -> void:
 	if Session.is_host and Session.is_in_session():
 		AppLog.info("recovery", "DEV: simulated host loss.")
+		var lobby: Dictionary = Session.lobby.duplicate()
 		Session.drop_link()
-		Session.finish_leave("", Session.DEFAULT_ERROR_TITLE, "", true)
+		await Session.finish_leave("", Session.DEFAULT_ERROR_TITLE, "", true)
+		RejoinRecord.save(lobby)  # as after a real crash: this PC can rejoin as a regular player
 
 
 func diagnostics_text() -> String:

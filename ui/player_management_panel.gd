@@ -196,7 +196,9 @@ func _update() -> void:
 		if widgets.has("host_menu"):
 			var popup := (widgets.host_menu as MenuButton).get_popup()
 			popup.set_item_text(popup.get_item_index(HostAction.GLOBAL_MUTE), "Unmute for All" if entry.get("muted", false) else "Mute for All")
-			var unavailable: bool = Session.is_away(user_id) or Session.recovery.is_active() 					or Session.recovery_node.pending_offer_to() != "" 					or (Session.state == Session.State.ACTIVE and not entry.get("loaded", false))
+			var unavailable: bool = Session.is_away(user_id) or Session.recovery.is_active() \
+					or Session.recovery_node.pending_offer_to() != "" \
+					or (Session.state == Session.State.ACTIVE and not entry.get("loaded", false))
 			popup.set_item_disabled(popup.get_item_index(HostAction.MAKE_HOST), unavailable)
 		if widgets.has("vote"):
 			var problem := Admin.vote_kick_problem(user_id)

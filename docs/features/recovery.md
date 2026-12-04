@@ -221,7 +221,8 @@ everything (`SessionRecovery.abort`, phase TERMINATED/reset).
   new epoch; other players become `away` + `returning`; reservations kept; admin mutes reapplied;
   `host_changed`) → `registry.authority_changed(true)` (props become host-simulated) → world restore
   from the handover snapshot when there is one → release objects of players not expected → lobby
-  update (EPOCH, PLAYERS, RESERVED) → RESTORING until every expected player is synchronized or
+  update (EPOCH, PLAYERS, RESERVED; the host heartbeat retries every 3 s while it fails, e.g. before
+  EOS's "Promoted" reaches the new owner) → RESTORING until every expected player is synchronized or
   released, at most `online/migration_rejoin_sec` → "X is now the host.".
 - **Split-brain (Task 28):** epochs in socket names and every snapshot/freeze/migrate message; a host
   that sees another lobby owner or loses the lobby steps down immediately and recovers as a client;

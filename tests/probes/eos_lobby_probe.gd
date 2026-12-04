@@ -65,7 +65,8 @@ func _lobby_case(public: bool) -> void:
 	var again := await Online.provider.find_lobby_by_code(code)
 	if again.ok and not again.lobby.get("partial", false):
 		var l: Dictionary = again.lobby
-		_check("%s recovery attributes read back" % kind, int(l.get("epoch", -1)) == 1 and int(l.get("players", -1)) == Session.connected_count() 				and int(l.get("reserved", -1)) == Session.reserved_count() and l.get("late_join") == true and str(l.get("status")) == "in_match",
+		_check("%s recovery attributes read back" % kind, int(l.get("epoch", -1)) == 1 and int(l.get("players", -1)) == Session.connected_count() \
+				and int(l.get("reserved", -1)) == Session.reserved_count() and l.get("late_join") == true and str(l.get("status")) == "in_match",
 				"epoch=%s players=%s reserved=%s late_join=%s status=%s" % [l.get("epoch"), l.get("players"), l.get("reserved"), l.get("late_join"), l.get("status")])
 	else:
 		print("PROBE info: %s lobby not returned by search after the update (%s)" % [kind, again.get("error", "partial")])

@@ -1214,8 +1214,16 @@ func _host_group() -> bool:
 		if r % 4 == 0:
 			interrupt = [1 + (r / 4 - 1) % n]
 			expected_away[users[interrupt[0]]] = true
-		_mark("round%d" % r, var_to_str({walk = walk_sec, interrupt = interrupt}))
-		await get_tree().create_timer(walk_sec + 1.0).timeout
+		var walk := walk_sec
+		if _args.has("--e2e-profile") and r == 2:
+			walk = 30.0  # Task 37: long enough for _profile_systems() while the clients walk
+		_mark("round%d" % r, var_to_str({walk = walk, interrupt = interrupt}))
+		var walk_end := Time.get_ticks_msec() + int((walk + 1.0) * 1000.0)
+		if walk > walk_sec:
+			await get_tree().create_timer(1.0).timeout
+			await _profile_systems()
+		while Time.get_ticks_msec() < walk_end:
+			await get_tree().create_timer(0.1).timeout
 		if not await _step("round %d: every player connected and loaded" % r, func() -> bool: return _stable(n + 1), 60): return false
 		expected_away.clear()
 		var door := _entity("Interaction/DoorWallDoor") as Door
@@ -2010,6 +2018,43 @@ func _metric(tag: String) -> Dictionary:
 		resources = int(Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT))}
 	_log("METRIC %s mem=%.1fMB objects=%d nodes=%d orphans=%d resources=%d" % [tag, m.mem, m.objects, m.nodes, m.orphans, m.resources])
 	return m
+
+
+## Task 37 (`--e2e-profile`, measurement only): frame cost per system on the host while the clients
+## walk. Average process and physics time over 1.5 s with everything running, then over 1.5 s with
+## one system's processing disabled (the node and its children); the difference is its cost.
+func _profile_systems() -> void:
+	var me := WorldSync.local_player()
+	var systems := {
+		Acoustics = [Acoustics], Voice = [Voice], WorldSync = [WorldSync], StateSync = [StateSync], Audio = [Audio],
+		remote_players = WorldSync.players.values().filter(func(p: Node) -> bool: return p != me),
+		local_player = [me],
+		world_entities = WorldSync.entities.filter(func(e: Node) -> bool: return is_instance_valid(e)),
+	}
+	for key: String in systems:
+		var nodes: Array = systems[key]
+		var on := await _frame_cost(1.5)
+		var modes: Array = nodes.map(func(node: Node) -> int: return node.process_mode)
+		for node: Node in nodes:
+			node.process_mode = Node.PROCESS_MODE_DISABLED
+		var off := await _frame_cost(1.5)
+		for i in nodes.size():
+			if is_instance_valid(nodes[i]):
+				(nodes[i] as Node).process_mode = modes[i]
+		_log("PROFILE %s (%d nodes): process %.3f ms (%.3f without), physics %.3f ms (%.3f without), %d frames" % [
+			key, nodes.size(), on.x, off.x, on.y, off.y, int(on.z)])
+
+
+## Average TIME_PROCESS and TIME_PHYSICS_PROCESS (ms) over the given time, and the frame count.
+func _frame_cost(seconds: float) -> Vector3:
+	var sum := Vector2.ZERO
+	var frames := 0
+	var until := Time.get_ticks_msec() + int(seconds * 1000.0)
+	while Time.get_ticks_msec() < until:
+		await get_tree().process_frame
+		sum += Vector2(Performance.get_monitor(Performance.TIME_PROCESS), Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)) * 1000.0
+		frames += 1
+	return Vector3(sum.x / maxi(1, frames), sum.y / maxi(1, frames), frames)
 
 
 ## Node and object counts in the same state must not grow with the cycles; no orphan nodes.

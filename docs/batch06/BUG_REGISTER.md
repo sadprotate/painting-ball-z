@@ -68,6 +68,7 @@ Every confirmed defect found in Batch 06, including those corrected at once. Upd
 | B06-U12 | Settings | Low | A hand-edited player name is used unsanitized | Resolved |
 | B06-U13 | Settings UI | Cosmetic | The "First Person" heading disappears after a page rebuild | Resolved |
 | B06-U14 | UI | Low | Leave dialogs say a host's departure ends the session, although it is handed over | Resolved |
+| B06-U15 | Display | Low | A saved monitor that is no longer connected falls back to the last monitor, not the documented first/primary | Resolved |
 | B06-L01 | Dev tools | Low | The F7 voice-setup preview transport is never freed (leaks at exit with `--dev-tools`) | Resolved |
 | B06-L02 | Audio lifecycle | Low | Streams still playing at exit are reported as leaked (sound started after the stop; release not awaited) | Resolved |
 
@@ -220,6 +221,8 @@ Fields per entry: system · severity · status; repro; expected / actual; eviden
 **B06-U13** — Settings UI · Cosmetic · Resolved — the page's section-group meta survived a rebuild, dropping the first heading. Action: cleared in `show_category`. Verification: compile, unit `test_settings_window` PASS.
 
 **B06-U14** — UI · Low · Resolved — leave dialogs told the host that leaving ends the session, although Batch 04 hands it to another player when one is eligible. Action: `Session.host_leave_note()` states what will happen. Verification: compile, ENet `session_ui` PASS.
+
+**B06-U15** — Display · Low · Resolved — `VideoSettings.screen_index()` clamped the saved index to the last connected monitor, while the code header and settings_ui.md promise the first. Only differs with three or more monitors (e.g. monitor 3 unplugged on a 2-monitor setup → monitor 2). Action: an index that is not connected uses `DisplayServer.get_primary_screen()`. Verification: `display_probe` "missing monitor falls back to the primary" PASS (one monitor; the multi-monitor case is HUMAN). Commit: "MFT-06 Task 21 …".
 
 ### Resource lifecycle (Task 24)
 **B06-L01** — Dev tools · Low · Resolved — `ui/dev_tools.gd` created its `PreviewTransport` (a Node) at load and never added or freed it. Repro: ENet `devkeys` pair, `--verbose`: every run reported 4 leaked ObjectDB instances and "Resource still in use: res://net/voice/voice_transport.gd"; `Node.print_orphan_nodes()` showed one unnamed stray `Node`. Root cause: orphan node owned by a script variable. Action: freed on the DevTools node's predelete. Verification: `devkeys` pair clean at exit (2 runs). Only with `--dev-tools`; exported builds unaffected. Commit: "MFT-06 Task 24 …".

@@ -148,7 +148,7 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 - [x] 07 — Focused tests and one regression pass; outstanding technical issues reviewed
 - [x] 08 — Final documentation, roadmap (Batch 03 completed)
 - [x] 09 — Export, package, release round 6 (`v0.0.3-batch03-playtest6`, Releases)
-- [ ] 10 — Pull request and merge into `main`
+- [x] 10 — Pull request https://github.com/sadprotate/MFT/pull/5 (no CI configured), merged into `main` with a merge commit as authorized; `MFT-03-PG` and all earlier branches and tags kept
 
 **Human validation (owner, round 5 build, desktop + laptop over EOS, 2026-12-03):** the built-in certificate repair fixed the laptop (detected automatically, repair offered, consent asked, voice restored; no manual certificate installation, PowerShell/CMD or firewall change). Real two-computer EOS voice works in both directions. Confirmed items: PLAYTEST.md round 5 table. **BUG-001 closed.** The round 6 corrections below are **not** human-tested.
 

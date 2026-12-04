@@ -143,7 +143,7 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 - [x] 01/02 — Round 5 human results recorded (PLAYTEST.md "Results", round 5 table; only explicitly confirmed items marked PASS)
 - [x] 03 — Certificate repair dialogs simplified ("Voice chat setup" / "Voice chat ready", Retry / Details / Continue Without Voice); repair mechanism unchanged
 - [x] 04 — F3 top line: FPS, ping, packet loss (measured from the existing heartbeat probes)
-- [ ] 05 — Radio demonstration verified and documented; human test deferred to Batch 04
+- [x] 05 — Radio demonstration verified and documented; human test deferred to Batch 04
 - [ ] 06 — Outstanding human checks carried into Batch 04; group tests into Batch 06
 - [ ] 07 — Focused tests and one regression pass; outstanding technical issues reviewed
 - [ ] 08 — Final documentation, roadmap
@@ -161,6 +161,11 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 - 04 (round 6): F3 shows the version line, then `FPS: 144 | Ping: 33 ms | Packet loss: 0%` in a larger white font, then the unchanged technical lines (lobby code still masked).
   - Ping: the host's latest measured round trip (client: own; host: highest client). Packet loss: new `net/probe_loss.gd` `ProbeLoss` on the existing unreliable heartbeat ping/pong (no new message, network protocol unchanged): host = round trip per client, client = host → this PC from send-time gaps (host frame hitches are not loss), last 30 probes, "measuring…" until 5 are due; "not in a session" / "no other players" otherwise.
   - Tests: compile 124/0; unit 26/26 (new `test_probe_loss`; F3 masking still PASS); ENet `session_ui` and `session_private` pairs PASS on host and client (`FPS: 145 | Ping: 6–7 ms | Packet loss: 0%`); one F3 screenshot inspected (prominent line, masked code).
+- 05 (round 6): the paired radio demonstration **is implemented** (Batch 03 Tasks 19–22) and unchanged. Two fixed pedestal stations on channel `radio_demo`, profile `radio`:
+  - **South radio** `RadioSouth` (x −14, z 40): far south of the map, at the start of the voice range lane, with the "Radio demonstration" sign beside it (west).
+  - **North radio** `RadioNorth` (x 8, z −20): north side of the arena, about 8 m east of the north door and its lamp switch, on the arena side of the door wall.
+  - Use: aim at one and hold E while talking; the other plays the voice with a radio sound from its own position. No handheld radios, inventory, batteries or channels.
+  - Automated: map probe (new check: both stations where the signs say, paired with each other only, radio profile, sign present) PASS; voice pair routing (intercom route not heard on the radios) PASS in the regression. Remote voice routing is human-validated through the intercoms (round 5); the radios themselves are **not human-tested: carried into Batch 04** (not a merge blocker, owner decision).
 
 ## Progress notes
 - 01: Working directory is the MFT repo. Godot `4.7.2.stable.mono.official.ed1daf0bf` (exit 0). After fetch, `main` = `origin/main` = `2156942` (round 3 acceptance merge, PR #4), working tree clean, no merge/rebase in progress, no open pull requests (PRs #1–#4 merged). `origin/MFT-02-PG` is an ancestor of `main`. No `MFT-03-PG` existed locally or on GitHub; created from `main`. Branches `MFT-00/01/02-PG` and the six playtest tags preserved. EOS credentials file (gitignored) and renderer untouched.

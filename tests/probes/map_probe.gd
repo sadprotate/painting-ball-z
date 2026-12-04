@@ -59,6 +59,16 @@ func _run() -> void:
 			paired += 1
 	_check(devices.size() == 4 and paired == 4 and map.find_children("*", "RecorderStation", true, false).size() == 1,
 			"voice devices paired, recording station present", "%d/%d paired" % [paired, devices.size()])
+	# Round 6: the radio demonstration (owner did not find it in round 5): both stations exist where
+	# the signs say, are paired with each other only, and use the radio profile.
+	var south := map.find_child("RadioSouth", true, false) as VoiceDevice
+	var north := map.find_child("RadioNorth", true, false) as VoiceDevice
+	var intercom := map.find_child("IntercomRoomAIntercom", true, false) as VoiceDevice
+	_check(south != null and north != null and intercom != null and south.receives_from(north.net_id) and north.receives_from(south.net_id)
+			and not south.receives_from(intercom.net_id) and not intercom.receives_from(south.net_id) and south.profile_id == &"radio"
+			and south.global_position.distance_to(Vector3(-14, 0, 40)) < 0.5 and north.global_position.distance_to(Vector3(8, 0, -20)) < 0.5
+			and map.find_child("RadioSign", true, false) != null,
+			"radio demonstration: south (-14, 40) and north (8, -20) paired with each other only, radio profile, sign present", "")
 
 	# Signs: each one found by an interaction ray from 1.5 m in front of its board.
 	var signs := get_tree().get_nodes_in_group(&"interactable").filter(func(n: Node) -> bool: return n is ReadableSign)

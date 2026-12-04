@@ -8,7 +8,7 @@ Branch: `MFT-04-PG` (from `main` @ `62cbb88`). Developer: PG. Target version: 0.
 - [x] 01 — Project preparation and branch creation
 - [x] 02 — Permanent clean interface design requirements
 - [x] 03 — Preserve the master roadmap
-- [ ] 04 — Research the existing multiplayer architecture
+- [x] 04 — Research the existing multiplayer architecture
 - [ ] 05 — Reusable multiplayer recovery state machine
 - [ ] 06 — Configurable late joining
 - [ ] 07 — Active lobby discovery and admission
@@ -59,8 +59,11 @@ Branch: `MFT-04-PG` (from `main` @ `62cbb88`). Developer: PG. Target version: 0.
 - **01:** `main` clean and equal to `origin/main` @ `62cbb88` (Batch 03 merge, PR #5 merged; no open PRs, no merge/rebase in progress). Godot `4.7.2.stable.mono.official.ed1daf0bf`. Branch `MFT-04-PG` created from `main`; previous branches (`MFT-00..03-PG`) and all release tags preserved. EOS configuration and renderer untouched.
 - **02:** CLAUDE.md §5 gains the permanent "Clean interface design" requirement (consistent dimensions/spacing/navigation, minimal information, technical details in F3/logs, concise errors, confirmations only for disruptive admin actions, no game identity).
 - **03:** CLAUDE.md §10 roadmap: Batch 04 marked current; Batch 03 human results clarified by the owner recorded in the Batch 04 entry with the remaining carried checks. Batches 05/06 unchanged.
+- **04:** Research recorded in recovery.md "Research summary": EOS lobby host migration and `promote_member` are bound (migration was disabled in Batch 01); gameplay authority must be rebuilt by MFT (new server/client peers); client↔client latency is not measurable in the star topology. Selected: EOS lobby owner = gameplay host (arbiter), authority epoch in the socket name, recovery state machine, state registry with chunked snapshots, reservations as `away` roster entries, one client recovery path for reconnect and migration.
 
 ## Decisions
+- D1 (Task 04, no owner guidance): host successor = EOS lobby owner; deterministic fallback by join order because client↔client latency cannot be measured in the star topology (CLAUDE.md §5 asks for best measured latency; documented deviation, recovery.md).
+- D2 (Task 04): EOS lobbies are created with host migration enabled (Batch 01 disabled it); End Session still destroys the lobby.
 
 ## Questions
 

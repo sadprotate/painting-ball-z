@@ -1,71 +1,71 @@
-# Batch 05 â€” Complete Settings & Template Customization: status
+# Batch 05 — Complete Settings & Template Customization: status
 
 Branch: `MFT-05-PG` (from `main` @ `727225a`). Developer: PG. Target version: 0.0.5.
 
-**State: in progress.**
+**State: complete — stopped at the batch boundary, awaiting the owner's human playtest.**
 
 ## Tasks
-- [x] 01 â€” Project preparation
-- [x] 02 â€” Master roadmap correction
-- [x] 03 â€” Review the existing settings architecture
-- [x] 04 â€” Permanent settings and UI design principles
-- [x] 05 â€” Unified reusable settings interface
-- [x] 06 â€” Settings persistence architecture
-- [x] 07 â€” Explicit Save Settings button
-- [x] 08 â€” Reset and default behavior
-- [x] 09 â€” Gameplay settings category
-- [x] 10 â€” Optional FPS and ping indicators
-- [x] 11 â€” Gameplay visual comfort settings
-- [x] 12 â€” Crosshair configuration
-- [x] 13 â€” Sprint and crouch input behavior
-- [x] 14 â€” Dedicated Camera settings category
-- [x] 15 â€” First-person field of view
-- [x] 16 â€” Third-person camera customization
-- [x] 17 â€” Video settings category
-- [x] 18 â€” Safe display mode and resolution changes
-- [x] 19 â€” V-Sync and frame rate limits
-- [x] 20 â€” Render scale and brightness
-- [x] 21 â€” Graphics settings category
-- [x] 22 â€” Graphics quality presets
-- [x] 23 â€” Functional graphics adjustments
-- [x] 24 â€” Audio settings category
-- [x] 25 â€” Audio routing and volume behavior
-- [x] 26 â€” Voice settings category
-- [x] 27 â€” Voice settings and administrative restrictions
-- [x] 28 â€” Controls settings category
-- [x] 29 â€” Universal axis inversion
-- [x] 30 â€” Complete input action registry
-- [x] 31 â€” Keyboard and mouse keybinds category
-- [x] 32 â€” Keybind capture and conflict handling
-- [x] 33 â€” Contextual interaction prompt integration
-- [x] 34 â€” Functional controller support
-- [x] 35 â€” Controller settings category
-- [x] 36 â€” Controller analog input behavior
-- [x] 37 â€” Default Xbox controller layout
-- [x] 38 â€” Complete controller rebinding
-- [x] 39 â€” Controller menu navigation
-- [x] 40 â€” Controller detection and hot-plugging
-- [x] 41 â€” Shared UI theme and reusable components
-- [x] 42 â€” Centralized template identity customization
-- [x] 43 â€” Centralized gameplay and session defaults
-- [x] 44 â€” EOS project customization
-- [x] 45 â€” Extensible settings registration
-- [x] 46 â€” Configurable settings and category visibility
-- [x] 47 â€” Settings during multiplayer and recovery
-- [x] 48 â€” Preserve outstanding Batch 06 requirements
-- [x] 49 â€” Focused automated settings and input tests
-- [x] 50 â€” Final integration and regression pass
-- [x] 51 â€” Categorized developer documentation
-- [x] 52 â€” Human playtest checklist
-- [ ] 53 â€” Windows export and automatic GitHub prerelease
-- [ ] 54 â€” Batch completion report
+- [x] 01 — Project preparation
+- [x] 02 — Master roadmap correction
+- [x] 03 — Review the existing settings architecture
+- [x] 04 — Permanent settings and UI design principles
+- [x] 05 — Unified reusable settings interface
+- [x] 06 — Settings persistence architecture
+- [x] 07 — Explicit Save Settings button
+- [x] 08 — Reset and default behavior
+- [x] 09 — Gameplay settings category
+- [x] 10 — Optional FPS and ping indicators
+- [x] 11 — Gameplay visual comfort settings
+- [x] 12 — Crosshair configuration
+- [x] 13 — Sprint and crouch input behavior
+- [x] 14 — Dedicated Camera settings category
+- [x] 15 — First-person field of view
+- [x] 16 — Third-person camera customization
+- [x] 17 — Video settings category
+- [x] 18 — Safe display mode and resolution changes
+- [x] 19 — V-Sync and frame rate limits
+- [x] 20 — Render scale and brightness
+- [x] 21 — Graphics settings category
+- [x] 22 — Graphics quality presets
+- [x] 23 — Functional graphics adjustments
+- [x] 24 — Audio settings category
+- [x] 25 — Audio routing and volume behavior
+- [x] 26 — Voice settings category
+- [x] 27 — Voice settings and administrative restrictions
+- [x] 28 — Controls settings category
+- [x] 29 — Universal axis inversion
+- [x] 30 — Complete input action registry
+- [x] 31 — Keyboard and mouse keybinds category
+- [x] 32 — Keybind capture and conflict handling
+- [x] 33 — Contextual interaction prompt integration
+- [x] 34 — Functional controller support
+- [x] 35 — Controller settings category
+- [x] 36 — Controller analog input behavior
+- [x] 37 — Default Xbox controller layout
+- [x] 38 — Complete controller rebinding
+- [x] 39 — Controller menu navigation
+- [x] 40 — Controller detection and hot-plugging
+- [x] 41 — Shared UI theme and reusable components
+- [x] 42 — Centralized template identity customization
+- [x] 43 — Centralized gameplay and session defaults
+- [x] 44 — EOS project customization
+- [x] 45 — Extensible settings registration
+- [x] 46 — Configurable settings and category visibility
+- [x] 47 — Settings during multiplayer and recovery
+- [x] 48 — Preserve outstanding Batch 06 requirements
+- [x] 49 — Focused automated settings and input tests
+- [x] 50 — Final integration and regression pass
+- [x] 51 — Categorized developer documentation
+- [x] 52 — Human playtest checklist
+- [x] 53 — Windows export and automatic GitHub prerelease
+- [x] 54 — Batch completion report
 
 ## Task notes
 - **01:** working directory `C:\Users\orsin\OneDrive\Desktop\MFT`; Godot `4.7.2.stable.mono.official.ed1daf0bf`. `main` clean and equal to `origin/main` @ `727225a` (Batch 04 merge, PR #6); no open PRs, no merge/rebase/cherry-pick in progress, no stashes. `MFT-05-PG` created from `main`; branches `MFT-00..04-PG` and all release tags preserved. EOS configuration and renderer untouched.
-- **02:** CLAUDE.md Â§10: Batch 05 marked current; Batch 06 renamed "Final Validation & Template Preparation", "release as MFT 1.0.0" replaced by preparation wording, with the rule that the final release, systematic debugging, project-wide refactoring and closure procedures are decided separately by the owner, and that the roadmap stays at seven batches. Earlier batch PROMPT.md files keep the old name (verbatim records).
+- **02:** CLAUDE.md §10: Batch 05 marked current; Batch 06 renamed "Final Validation & Template Preparation", "release as MFT 1.0.0" replaced by preparation wording, with the rule that the final release, systematic debugging, project-wide refactoring and closure procedures are decided separately by the owner, and that the roadmap stays at seven batches. Earlier batch PROMPT.md files keep the old name (verbatim records).
 
-- **03 (review):** Already working and kept: `Settings` autoload (ConfigFile per profile at `Profile.settings_path()`, every `set_value` saved at once, `saved(ok)` signal); audio bus volumes (Master/Music/UI/Effects/Ambience/Voice, linear 0..1) and output device in `Audio`; validated voice settings in `Voice` (mode, gain, threshold, microphone device, push-to-talk binding `[controls] push_to_talk`, calibration, consent, per-player volume/mute); one `SettingsPanel` (Audio, Voice tabs) already opened by main menu, lobby and Escape menu through `App.open_settings()`; one theme (`ui/theme/mft_theme.tres`); `PlayerInput.action_label` feeding HUD prompts and sign placeholders. Present in code but without UI: mouse sensitivity/inversion (`[controls]`), camera overrides (`CameraConfig.option`, `[camera] fov/third_person_distance/head_bobâ€¦`), shadow quality (`[graphics] shadow_quality`). Missing: settings schema with defaults/validation/versioning/reset, debounced saving, explicit Save, Gameplay/Camera/Video/Graphics/Controls/Keybinds/Controller categories, FPS/ping indicators, crosshair toggle, sprint/crouch toggle, third-person height/angle, video settings, graphics presets, mute when unfocused, full rebinding and any controller support (no joypad events; built-in `ui_accept`/`ui_cancel` have no joypad buttons in 4.7.2), identity assets, session defaults. Engine limits found by a capability probe (Godot 4.7.2 Forward+): no built-in motion blur (needs a CompositorEffect); fullscreen modes always use the desktop resolution (no display-mode switching) and the refresh rate cannot be set; anisotropic filtering only affects materials using anisotropic texture filters and the test map has no textures; one audio output device for all game audio (voices included). Available: MSAA, FXAA, SMAA, TAA, 3D render scale (bilinear), SSAO quality, glow, colour adjustments, `Engine.max_fps`, V-Sync modes, `Viewport.texture_mipmap_bias`, `anisotropic_filtering_level`.
-- **04:** CLAUDE.md Â§5 gains the permanent "Settings and input design" requirement (one interface, one setting/location/source of truth, central defaults, no unsupported settings, minimal confirmations, F3/logs for technical details, customizable, prompts follow bindings and the active device; tutorial prohibition unchanged).
+- **03 (review):** Already working and kept: `Settings` autoload (ConfigFile per profile at `Profile.settings_path()`, every `set_value` saved at once, `saved(ok)` signal); audio bus volumes (Master/Music/UI/Effects/Ambience/Voice, linear 0..1) and output device in `Audio`; validated voice settings in `Voice` (mode, gain, threshold, microphone device, push-to-talk binding `[controls] push_to_talk`, calibration, consent, per-player volume/mute); one `SettingsPanel` (Audio, Voice tabs) already opened by main menu, lobby and Escape menu through `App.open_settings()`; one theme (`ui/theme/mft_theme.tres`); `PlayerInput.action_label` feeding HUD prompts and sign placeholders. Present in code but without UI: mouse sensitivity/inversion (`[controls]`), camera overrides (`CameraConfig.option`, `[camera] fov/third_person_distance/head_bob…`), shadow quality (`[graphics] shadow_quality`). Missing: settings schema with defaults/validation/versioning/reset, debounced saving, explicit Save, Gameplay/Camera/Video/Graphics/Controls/Keybinds/Controller categories, FPS/ping indicators, crosshair toggle, sprint/crouch toggle, third-person height/angle, video settings, graphics presets, mute when unfocused, full rebinding and any controller support (no joypad events; built-in `ui_accept`/`ui_cancel` have no joypad buttons in 4.7.2), identity assets, session defaults. Engine limits found by a capability probe (Godot 4.7.2 Forward+): no built-in motion blur (needs a CompositorEffect); fullscreen modes always use the desktop resolution (no display-mode switching) and the refresh rate cannot be set; anisotropic filtering only affects materials using anisotropic texture filters and the test map has no textures; one audio output device for all game audio (voices included). Available: MSAA, FXAA, SMAA, TAA, 3D render scale (bilinear), SSAO quality, glow, colour adjustments, `Engine.max_fps`, V-Sync modes, `Viewport.texture_mipmap_bias`, `anisotropic_filtering_level`.
+- **04:** CLAUDE.md §5 gains the permanent "Settings and input design" requirement (one interface, one setting/location/source of truth, central defaults, no unsupported settings, minimal confirmations, F3/logs for technical details, customizable, prompts follow bindings and the active device; tutorial prohibition unchanged).
 
 - **05–08 (settings window, persistence, Save, reset):** `ui/settings_panel.gd` rewritten as the one window (main menu, lobby, Escape menu through `App.open_settings()`): sidebar with the nine categories, scrolling page of generic rows built from the registry, custom sections (Voice, bindings, controller), footer Reset All Settings (confirmation) · inline feedback · Reset Defaults (category) · Save Settings · Back; LB/RB switch categories, Escape/B/Menu close. `core/settings.gd` rewritten as a registry (definitions, validation, ranges, options, defaults once, pending values, debounced automatic save + explicit `save_now()` with the real result, file version 2 with migration of Batch 01–04 files, obsolete-key cleanup, per-category reset hooks, visibility). Definitions in `core/settings_schema.gd`. Tests: unit `settings_registry`, `settings_migration`, `settings_window` PASS; windowed `input_gate_probe` settings checks PASS; screenshots of Video and Gameplay pages reviewed (a clipped check box label "O" found and fixed: `UIKit.CHECK_MIN_WIDTH`).
 - **09–13 (Gameplay):** Show FPS / Show Ping (top-left HUD lines "FPS: N" / "Ping: N ms", "n/a"/"measuring..." when unmeasured, same measurement as F3, hidden while F3 is open), Screen Shake and Head Bob intensity (0 % = off), Motion Blur hidden behind `PlayerCamera.motion_blur_provider` (no engine effect in Forward+), Show Crosshair (prompt and ray unchanged), Sprint/Crouch Hold/Toggle with resets on blocked input, focus loss, controller loss, mode change and placement (spawn/restart/recovery). Tests: unit `hud_indicators`; player probe PASS; toggles in real play: HUMAN TEST.
@@ -82,6 +82,8 @@ Branch: `MFT-05-PG` (from `main` @ `727225a`). Developer: PG. Target version: 0.
 - **50 (regression):** see Check.
 - **51 (docs):** settings_ui.md (window, architecture, categories, video, graphics, identity/defaults, extension examples), controls.md (registry, bindings, rebinding, controllers, gating), player.md (camera settings, toggles), audio.md (volume settings, focus mute, device fallback), communication.md (Voice page integration), networking.md (configuring another game's EOS project), architecture.md (autoloads, identity keys, local-only settings), testing_diagnostics.md, README index. Player-facing texts no longer name F3 literally (overlay hint follows the binding; voice messages say "diagnostics overlay").
 - **52 (playtest):** `docs/batch05/PLAYTEST.md`: Part A desktop (17 checks), Part B controller (8 checks, NOT RUN if no controller), Part C desktop + laptop (4 short checks), Batch 06 carry-over. Version 0.0.5, protocol 4 (no network message changed).
+- **53 (export, release):** `tools/export_windows.ps1`: export OK, metadata synced to 0.0.5.0 (`export_presets.cfg`, committed as `3771d9d`), Visual C++ runtime bundled, `check_dll_dependencies.py` "every dependency is available on clean Windows". `MFT.pck` holds `.godot` imports, addons, assets, audio, config (only `config/eos_credentials.cfg`, the restricted game-client values), core, game, net, ui, world; no tests, tools, docs or example credentials. Exported exe smoke test (`MFT.exe --headless -- --profile=dev8 --smoke-exit=8`): SDK initialized (MFT 0.0.5), signed in to EOS, exit 0 — PASS. ZIP: 8 files in `MFT-v0.0.5-Batch05-Windows/`, integrity OK, no standalone credential/config/key or recording files, 48.2 MB. Branch pushed; prerelease created on the tested commit, asset upload confirmed (48,219,340 bytes, same as the local ZIP). See Releases.
+- **54 (report):** see Completion report.
 
 ## Decisions
 - Tasks 05–46 were developed together because every category is defined in one shared registry/schema and one settings window; they are committed together (with their tests and docs) instead of one commit per task.
@@ -96,6 +98,7 @@ Branch: `MFT-05-PG` (from `main` @ `727225a`). Developer: PG. Target version: 0.
 ## Issues
 - A compile check was run once without `--profile`, so this PC's default (non-dev) MFT settings file was migrated to version 2 early (same conversion every player gets on first launch of 0.0.5; nothing lost).
 - Unit test runs end with "ObjectDB instances leaked at exit" from UI sounds still playing at teardown (test artefact, also before Batch 05 changes); not a product leak.
+- This STATUS.md had 58 double-encoded characters (dashes, §) from an earlier write; repaired in Task 53 (text unchanged).
 
 ## Check
 Final integration/regression pass (2026-12-04, PG desktop):
@@ -103,3 +106,17 @@ Final integration/regression pass (2026-12-04, PG desktop):
 - Real EOS (one Windows identity, dev1): online_probe (READY), eos_lobby_probe, eos_p2p_probe, browser_probe, voice_solo_probe → all exit 0 (PASS). Two-identity EOS sessions need two PCs: HUMAN TEST (PLAYTEST Part C).
 - Windowed `input_gate_probe` 63 checks PASS; after the version bump and last text edits: unit 42/42, compile 139 files, core_config PASS.
 - NOT RUN here: physical controllers, real display mode changes on monitors, multi-monitor, two-PC EOS checks, visual review of every page (two screenshots reviewed: Video, Gameplay).
+
+## Releases
+| Tag | Commit | ZIP | SHA-256 |
+| --- | --- | --- | --- |
+| [`v0.0.5-batch05-playtest`](https://github.com/sadprotate/MFT/releases/tag/v0.0.5-batch05-playtest) (prerelease, "MFT v0.0.5 — Batch 05 Playtest") | `3771d9d37497f543a7460882d233b96bf01d167f` | `MFT-v0.0.5-Batch05-Windows.zip` (48.2 MB) | `ca426e12d96b9336c0d9f6bf21863a8061b97b13805fc1f91a5c4cb64dc3f815` |
+
+## Completion report (before the human playtest)
+- **Done:** Tasks 01–54 on `MFT-05-PG`: roadmap correction and permanent settings/UI principles; one reusable settings window (nine categories, Save, Reset Defaults, Reset All with confirmation) on a central registry with validation, debounced saving and migration of older settings files; Gameplay (FPS/ping indicators, shake, head bob, crosshair, Hold/Toggle sprint and crouch), Camera, Video (15 s Keep/Revert), Graphics presets, Audio (device fallback, mute when unfocused), Voice (unchanged tools), Controls; action registry, keyboard/mouse rebinding with conflicts and protected keys, prompts per binding and device; controller support (Xbox layout, analog move/look, deadzones, rebinding, menu navigation, hot-plug, one active controller); theme helpers, identity and session-default configuration, EOS project replacement guide, registration/visibility API; docs, playtest checklist, version 0.0.5 (protocol 4), export and prerelease.
+- **Automated:** unit 42/42; ENet regression 27/27 PASS (incl. the mid-match settings change); real EOS with one identity PASS (sign-in, lobby, P2P, browser, voice room); windowed input checks 63 PASS; exported exe EOS sign-in PASS.
+- **Not tested (HUMAN TEST REQUIRED):** physical controllers (simulated input only), real display mode changes and multiple monitors, visual review of every settings page (two screenshots reviewed), two-PC EOS checks with settings changes (PLAYTEST.md Parts A–C). Batch 06 carry-over unchanged and not marked passed.
+- **Known limits:** no refresh-rate setting (desktop mode kept in fullscreen); Motion Blur, Texture Quality, Anisotropic Filtering and Vibration hidden (no effect in MFT); one audio output device for all game audio.
+- **Decisions without owner guidance:** see Decisions (Y = Drop; RB, LT, D-pad Right unassigned; hidden unsupported settings; window size; 5 s controller capture timeout; Tasks 05–46 committed together).
+- **External setup:** none (same EOS product; no credentials changed or rotated; the restricted client values are packed in `MFT.pck`).
+- Stopped at the batch boundary: no pull request, no merge, no `MFT-06-PG`, no Batch 06 work.

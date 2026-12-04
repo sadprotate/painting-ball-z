@@ -1,11 +1,11 @@
 class_name MatchHud
 extends Control
 ## In-match HUD (docs/features/settings_ui.md "Match HUD"): crosshair, interaction prompt,
-## stamina bar, short notices and a fading controls hint. Bland grayscale, theme label styles.
-## It never shows health, damage, ammunition, inventory, score, objectives or nameplates.
+## stamina bar and short notices. Bland grayscale, theme label styles.
+## It never shows health, damage, ammunition, inventory, score, objectives or nameplates, and no
+## automatic control tutorial (permanent template rule, round 3 UI-001: games add their own).
 ## Crosshair and prompt hide while a menu, dialog or text field owns the input.
 
-const HINT_SECONDS := 20.0
 const STAMINA_FADE_DELAY := 1.5
 const NOTICE_SECONDS := 4.0
 
@@ -14,10 +14,10 @@ var _prompt: Label
 var _stamina_root: Control
 var _stamina_fill: ColorRect
 var _notice: Label
-var _hint: Label
+var chat: ChatPanel
+var _voice: Label
 var _full_for := 0.0
 var _notice_left := 0.0
-var _hint_left := HINT_SECONDS
 
 
 func _ready() -> void:
@@ -37,7 +37,7 @@ func _ready() -> void:
 	_stamina_root.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 	_stamina_root.custom_minimum_size = Vector2(220, 6)
 	_stamina_root.size = Vector2(220, 6)
-	_stamina_root.position = Vector2(-110, -110)  # above the two-line controls hint
+	_stamina_root.position = Vector2(-110, -110)
 	_stamina_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_stamina_root)
 	var back := ColorRect.new()
@@ -51,11 +51,21 @@ func _ready() -> void:
 	_stamina_root.add_child(_stamina_fill)
 	_stamina_root.modulate.a = 0.0
 
-	_hint = UIKit.label(_controls_hint(), &"DimLabel")
-	_hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
-	_hint.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_hint.position += Vector2(16, -16)
-	add_child(_hint)
+	if Product.text_chat_enabled():
+		chat = ChatPanel.new()
+		add_child(chat)
+	_voice = UIKit.label("", &"DimLabel")
+	_voice.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	_voice.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_voice.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_voice.position += Vector2(-16, 12)
+	add_child(_voice)
+	var vote := VoteBanner.new()
+	vote.compact = true
+	vote.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	vote.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	vote.position.y = 84
+	add_child(vote)
 	WorldSync.player_recovered.connect(_on_player_recovered)
 
 
@@ -68,12 +78,10 @@ func _process(delta: float) -> void:
 	_crosshair.queue_redraw()
 	_prompt.text = "[%s]  %s" % [PlayerInput.action_label(&"interact"), prompt] if prompt != "" else ""
 	_update_stamina(player, delta)
+	_voice.text = _voice_text()
 	if _notice_left > 0.0:
 		_notice_left -= delta
 		_notice.modulate.a = clampf(_notice_left / 0.6, 0.0, 1.0)
-	if _hint_left > 0.0:
-		_hint_left -= delta
-		_hint.modulate.a = clampf(_hint_left / 2.0, 0.0, 1.0)
 
 
 ## Short message at the top of the screen (e.g. out-of-bounds recovery).
@@ -111,19 +119,6 @@ func _centered_label(variation: StringName, offset: Vector2) -> Label:
 	return label
 
 
-static func _controls_hint() -> String:
-	var parts := PackedStringArray()
-	for item in [["move_forward", "Move"], ["sprint", "Sprint"], ["crouch", "Crouch"], ["jump", "Jump"],
-			["interact", "Interact"], ["throw", "Throw"], ["drop", "Drop"], ["flashlight", "Flashlight"],
-			["toggle_view", "View"], ["pause_menu", "Menu"], ["toggle_diagnostics", "Diagnostics"]]:
-		var label := PlayerInput.action_label(item[0])
-		if item[0] == "move_forward":
-			label = "%s%s%s%s" % [label, PlayerInput.action_label(&"move_left"), PlayerInput.action_label(&"move_back"), PlayerInput.action_label(&"move_right")]
-		parts.append("%s %s" % [label, item[1]])
-	return "  ·  ".join(parts.slice(0, 5)) + "
-" + "  ·  ".join(parts.slice(5))
-
-
 ## Dot; ring when an interactable is targeted. Dark outline keeps it visible on bright walls.
 class _Crosshair extends Control:
 	var active := false
@@ -138,3 +133,14 @@ class _Crosshair extends Control:
 		else:
 			draw_circle(Vector2.ZERO, 3.0, Color(0, 0, 0, 0.5))
 			draw_circle(Vector2.ZERO, 2.0, Color(0.95, 0.95, 0.95, 0.9))
+
+
+## Local voice state (top right): shown only while transmitting or when something blocks voice.
+func _voice_text() -> String:
+	if not Voice.available():
+		return ""
+	if Voice.transmitting:
+		return "Transmitting%s" % (" (device)" if Voice.tx_route != "" else "")
+	var status := Voice.local_status()
+	return status if status in ["Muted by the host", "Microphone problem"] else ""
+

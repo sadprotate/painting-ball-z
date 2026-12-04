@@ -62,6 +62,7 @@ func _rebuild() -> void:
 	add_child(_built)
 	var body := StaticBody3D.new()
 	body.collision_layer = 1 | 8  # world + interactable
+	body.set_meta(&"acoustic_material", &"none")  # sound passes around signs
 	body.collision_mask = 0
 	body.set_meta(&"surface", &"concrete")
 	_built.add_child(body)

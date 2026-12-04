@@ -8,7 +8,12 @@
 ##   --shot-tp                  third-person view           --shot-read         read the sign in view
 ##   --shot-nohud               hide the HUD                --shot-stats        print image luminance
 ##   --shot-escape              open the Escape menu
+##   --shot-players             Player Management with two sample players and a sample vote
 ##   --shot-other=x,y,z,yaw     another (remote-mode) player there with its flashlight on
+##   --shot-chat                send a message, show a sample received one, open chat with typed text
+## Any state (main menu, --shot-host lobby or --shot-match):
+##   --shot-settings=Audio|Voice  open Settings on that tab   --shot-mic-test  start the microphone test
+##   --shot-saved                 save the Music volume again (footer shows "Saved")
 extends Node
 
 
@@ -82,7 +87,35 @@ func _ready() -> void:
 			App.instance.hud().visible = false
 		if opts.has("--shot-escape"):
 			App.instance._open_escape_menu()
+		if opts.has("--shot-players"):
+			for i in 2:
+				var id := "sample-%d" % i
+				Session.roster[id] = {user_id = id, peer_id = 1000 + i, name = ["Sample Player", "Another Player"][i], ready = true,
+					host = false, loaded = true, muted = i == 1, order = 10 + i, spawn = 3 + i}
+				Session.pings[id] = 40 + 25 * i
+			Session.roster_changed.emit()
+			Admin._apply_vote({id = 9, target = "sample-0", target_name = "Sample Player", initiator = "sample-1",
+				initiator_name = "Another Player", required = 2, yes = 1, no = 0, remaining_ms = 24000,
+				eligible = Session.roster.keys(), voted = ["sample-1"]})
+			App.instance.open_player_panel()
+		if opts.has("--shot-chat"):
+			Session.send_chat("Hello from the match chat.")
+			Session.chat_received.emit({kind = "player", user_id = "sample-0", name = "Sample Player", text = "Received from far away."})
+			var chat := App.instance.hud().chat
+			chat.open()
+			chat._field.text = "Typing a reply"
+			chat._field.caret_column = chat._field.text.length()
 		await get_tree().create_timer(1.5).timeout
+	if opts.has("--shot-settings"):
+		App.instance.open_settings()
+		await get_tree().create_timer(0.3).timeout
+		var settings: SettingsPanel = App.instance._settings
+		settings._show_page(str(opts["--shot-settings"]) if opts["--shot-settings"] != "true" else "Voice")
+		if opts.has("--shot-mic-test"):
+			Voice.set_mic_test(true)
+		if opts.has("--shot-saved"):
+			Audio.set_volume("Music", Audio.get_volume("Music"))
+		await get_tree().create_timer(0.8).timeout
 	if diag:
 		var toggle := InputEventAction.new()
 		toggle.action = &"toggle_diagnostics"

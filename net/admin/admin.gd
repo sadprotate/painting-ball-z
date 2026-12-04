@@ -1,0 +1,351 @@
+extends Node
+## Autoload "Admin": session moderation and host match controls (docs/features/administration.md).
+## Host-only actions (kick, global mute, restart, return to lobby, end session) run locally on the
+## host and delegate to Session; there is no client RPC for any of them. Vote kick: any player
+## asks the host (any_peer RPC, sender identity from the transport), the host validates and runs
+## the vote (VoteKick) and broadcasts its state (authority RPC, only peer 1 is accepted).
+## Configuration: project settings administration/* (Product.administration()).
+
+signal vote_changed
+
+## Client-side view of the running vote ({} = none): id, target, target_name, initiator,
+## initiator_name, required, yes, no, eligible (Array), voted (Array), ends_msec (local clock).
+var vote: Dictionary = {}
+
+var _vote: VoteKick  # host
+var _next_vote_id := 1
+var _initiator_last: Dictionary = {}  # host: user_id -> msec of their last vote start
+var _target_last: Dictionary = {}  # host: user_id -> msec the last vote against them ended
+var _my_choice: Dictionary = {}  # vote id -> bool (what the local player voted)
+
+
+func _ready() -> void:
+	Session.roster_changed.connect(_on_roster)
+	Session.state_changed.connect(_on_state)
+	var timer := Timer.new()
+	timer.wait_time = 0.25
+	timer.timeout.connect(_tick)
+	add_child(timer)
+	timer.start()
+
+
+# --- Configuration ------------------------------------------------------------------------------
+
+static func player_management_enabled() -> bool:
+	return bool(Product.administration("player_management_enabled", true))
+
+
+static func vote_kick_enabled() -> bool:
+	return bool(Product.administration("vote_kick_enabled", true))
+
+
+static func vote_threshold() -> float:
+	return clampf(float(Product.administration("vote_kick_threshold", 0.5)), 0.01, 1.0)
+
+
+static func vote_min_players() -> int:
+	return maxi(2, int(Product.administration("vote_kick_min_players", 3)))
+
+
+static func vote_duration_sec() -> float:
+	return clampf(float(Product.administration("vote_kick_duration_sec", 30.0)), 5.0, 300.0)
+
+
+static func vote_cooldown_sec() -> float:
+	return clampf(float(Product.administration("vote_kick_cooldown_sec", 60.0)), 0.0, 3600.0)
+
+
+# --- Queries (UI) -------------------------------------------------------------------------------
+
+func vote_active() -> bool:
+	return not vote.is_empty()
+
+
+func vote_remaining_sec() -> float:
+	return maxf(0.0, float(int(vote.get("ends_msec", 0)) - Time.get_ticks_msec()) / 1000.0)
+
+
+## Whether the local player can still vote, and what they chose ("" = not voted).
+func local_vote_state() -> String:
+	if vote.is_empty():
+		return "none"
+	var me := Session.local_user_id()
+	if (vote.voted as Array).has(me):
+		var choice: Variant = _my_choice.get(int(vote.id))
+		return "voted" if choice == null else ("yes" if choice else "no")
+	if not (vote.eligible as Array).has(me):
+		return "ineligible"
+	return "open"
+
+
+## Reason the local player cannot start a vote against target ("" = allowed as far as this peer
+## knows; the host checks again, including cooldowns).
+func vote_kick_problem(target: String) -> String:
+	if not vote_kick_enabled():
+		return "Vote kick is disabled."
+	if not (Session.state in [Session.State.LOBBY, Session.State.ACTIVE]):
+		return "Votes are available in the lobby and during a match."
+	var entry: Dictionary = Session.roster.get(target, {})
+	if entry.is_empty():
+		return "That player is no longer in the session."
+	if target == Session.local_user_id():
+		return "You cannot start a vote against yourself."
+	if entry.host:
+		return "The host cannot be vote-kicked."
+	if Session.roster.size() < vote_min_players():
+		return "Vote kick needs at least %d connected players." % vote_min_players()
+	if vote_active():
+		return "Another vote is already running."
+	return ""
+
+
+## One F3 overlay line: role, moderation counts and the running vote (names only, never codes).
+func diagnostics_text() -> String:
+	if not (Session.state in [Session.State.LOBBY, Session.State.STARTING, Session.State.LOADING, Session.State.ACTIVE]):
+		return "Admin: -"
+	var muted := 0
+	for entry: Dictionary in Session.roster.values():
+		if entry.get("muted", false):
+			muted += 1
+	var text := "Admin: %s · muted by host: %d" % ["host controls" if Session.is_host else "player", muted]
+	if Session.is_host:
+		text += " · excluded this session: %d" % Session.excluded.size()
+	if vote_active():
+		text += " · vote: %s: %d/%d Yes, %d No, %.0f s left" % [
+			str(vote.target_name), int(vote.yes), int(vote.required), int(vote.no), vote_remaining_sec()]
+	else:
+		text += " · vote: none"
+	return text
+
+
+# --- Actions ------------------------------------------------------------------------------------
+
+func kick(target: String) -> String:
+	return Session.remove_player(target)
+
+
+func set_global_mute(target: String, muted: bool) -> String:
+	return Session.set_admin_muted(target, muted)
+
+
+func restart_match() -> String:
+	return Session.restart_match()
+
+
+func return_to_lobby() -> String:
+	return Session.return_to_lobby()
+
+
+func end_session() -> String:
+	return Session.end_session()
+
+
+## Asks the host to start a vote against target. Returns a local refusal reason or "".
+func start_vote_kick(target: String) -> String:
+	var problem := vote_kick_problem(target)
+	if problem != "":
+		return problem
+	if Session.is_host:
+		_host_start_vote(Session.local_user_id(), target)
+	else:
+		_rpc_vote_start.rpc_id(1, target)
+	return ""
+
+
+func cast_vote(yes: bool) -> void:
+	if local_vote_state() != "open":
+		return
+	var vote_id := int(vote.id)
+	_my_choice[vote_id] = yes
+	if Session.is_host:
+		_host_cast(Session.local_user_id(), vote_id, yes)
+	else:
+		_rpc_vote_cast.rpc_id(1, vote_id, yes)
+
+
+# --- Host: vote ---------------------------------------------------------------------------------
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_vote_start(target: Variant) -> void:
+	if not Session.is_host:
+		return
+	var initiator := Session.user_for_peer(multiplayer.get_remote_sender_id())
+	if initiator != "":
+		_host_start_vote(initiator, str(target))
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_vote_cast(vote_id: Variant, yes: Variant) -> void:
+	if not Session.is_host:
+		return
+	var voter := Session.user_for_peer(multiplayer.get_remote_sender_id())
+	if voter != "":
+		_host_cast(voter, int(vote_id), bool(yes))
+
+
+func _host_vote_problem(initiator: String, target: String) -> String:
+	if not vote_kick_enabled():
+		return "Vote kick is disabled."
+	if not (Session.state in [Session.State.LOBBY, Session.State.ACTIVE]):
+		return "Votes are available in the lobby and during a match."
+	if not Session.roster.has(initiator):
+		return "You are not in this session."
+	var entry: Dictionary = Session.roster.get(target, {})
+	if entry.is_empty():
+		return "That player is no longer in the session."
+	if target == initiator:
+		return "You cannot start a vote against yourself."
+	if entry.host:
+		return "The host cannot be vote-kicked."
+	if Session.roster.size() < vote_min_players():
+		return "Vote kick needs at least %d connected players." % vote_min_players()
+	if _vote != null:
+		return "Another vote is already running."
+	var now := Time.get_ticks_msec()
+	var cooldown := int(vote_cooldown_sec() * 1000.0)
+	if _initiator_last.has(initiator) and now - int(_initiator_last[initiator]) < cooldown:
+		return "You can start another vote in %d s." % ceili((cooldown - (now - int(_initiator_last[initiator]))) / 1000.0)
+	if _target_last.has(target) and now - int(_target_last[target]) < cooldown:
+		return "A vote about this player ended recently. Try again in %d s." % ceili((cooldown - (now - int(_target_last[target]))) / 1000.0)
+	return ""
+
+
+func _host_start_vote(initiator: String, target: String) -> void:
+	var problem := _host_vote_problem(initiator, target)
+	if problem != "":
+		Session.notice(initiator, problem)
+		return
+	var now := Time.get_ticks_msec()
+	_vote = VoteKick.create(_next_vote_id, initiator, target, Session.roster, vote_threshold(), vote_duration_sec(), now)
+	_next_vote_id += 1
+	_initiator_last[initiator] = now
+	if initiator == Session.local_user_id():
+		_my_choice[_vote.id] = true
+	AppLog.info("admin", "Vote %d to remove %s started by %s (%d of %d Yes needed)." % [_vote.id, target, initiator, _vote.required, _vote.eligible.size()])
+	Session.system_message("%s started a vote to remove %s: %d of %d players must vote Yes within %d s." % [
+		_vote.initiator_name, _vote.target_name, _vote.required, _vote.eligible.size(), roundi(vote_duration_sec())])
+	_host_update()
+
+
+func _host_cast(voter: String, vote_id: int, yes: bool) -> void:
+	if _vote == null or vote_id != _vote.id:
+		Session.notice(voter, "That vote is over.")
+		return
+	var problem := _vote.cast(voter, yes)
+	if problem != "":
+		Session.notice(voter, problem)
+		return
+	_host_update()
+
+
+## Broadcasts the vote and resolves it when decided.
+func _host_update() -> void:
+	if _vote == null:
+		return
+	var result := _vote.evaluate(Time.get_ticks_msec())
+	if result == VoteKick.Result.PENDING:
+		_broadcast(_vote.to_packet(Time.get_ticks_msec()))
+		return
+	var ended := _vote
+	_end_vote()
+	if result == VoteKick.Result.PASSED:
+		AppLog.info("admin", "Vote %d passed (%d Yes, %d No)." % [ended.id, ended.yes_count(), ended.no_count()])
+		Session.system_message("Vote passed (%d Yes, %d No): %s will be removed." % [ended.yes_count(), ended.no_count(), ended.target_name])
+		Session.remove_player(ended.target, true)
+	else:
+		AppLog.info("admin", "Vote %d failed (%d Yes, %d No, %d needed)." % [ended.id, ended.yes_count(), ended.no_count(), ended.required])
+		Session.system_message("Vote failed (%d Yes, %d No, %d Yes needed): %s stays." % [ended.yes_count(), ended.no_count(), ended.required, ended.target_name])
+
+
+func _host_cancel(reason: String) -> void:
+	if _vote == null:
+		return
+	AppLog.info("admin", "Vote %d cancelled: %s" % [_vote.id, reason])
+	_end_vote()
+	Session.system_message("Vote cancelled: %s" % reason)
+
+
+func _end_vote() -> void:
+	_target_last[_vote.target] = Time.get_ticks_msec()
+	_vote = null
+	_broadcast({})
+
+
+func _broadcast(packet: Dictionary) -> void:
+	if Session.is_in_session() and not multiplayer.get_peers().is_empty():
+		_rpc_vote_state.rpc(packet)
+	_apply_vote(packet)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_vote_state(packet: Dictionary) -> void:
+	_apply_vote(packet)
+
+
+func _apply_vote(packet: Dictionary) -> void:
+	if packet.is_empty():
+		vote = {}
+	else:
+		var eligible: Array = []
+		for item: Variant in packet.get("eligible", []):
+			eligible.append(str(item))
+		var voted: Array = []
+		for item: Variant in packet.get("voted", []):
+			voted.append(str(item))
+		vote = {
+			id = int(packet.get("id", 0)), target = str(packet.get("target", "")),
+			target_name = TextRules.sanitize_player_name(str(packet.get("target_name", ""))),
+			initiator = str(packet.get("initiator", "")),
+			initiator_name = TextRules.sanitize_player_name(str(packet.get("initiator_name", ""))),
+			required = int(packet.get("required", 1)), yes = int(packet.get("yes", 0)), no = int(packet.get("no", 0)),
+			eligible = eligible.slice(0, 8), voted = voted.slice(0, 8),
+			ends_msec = Time.get_ticks_msec() + clampi(int(packet.get("remaining_ms", 0)), 0, 300000),
+		}
+		if vote.initiator == Session.local_user_id():
+			_my_choice[vote.id] = true  # the initiator's Yes is automatic
+	vote_changed.emit()
+
+
+# --- Lifecycle ----------------------------------------------------------------------------------
+
+func _tick() -> void:
+	if Session.is_host and _vote != null:
+		_host_update_if_due()
+
+
+func _host_update_if_due() -> void:
+	if _vote.evaluate(Time.get_ticks_msec()) != VoteKick.Result.PENDING:
+		_host_update()
+
+
+func _on_roster() -> void:
+	if not Session.is_host or _vote == null:
+		return
+	if not Session.roster.has(_vote.target):
+		_host_cancel("%s left the session." % _vote.target_name)
+		return
+	if not Session.roster.has(_vote.initiator):
+		_host_cancel("%s, who started it, left the session." % _vote.initiator_name)
+		return
+	var changed := false
+	for user_id: String in _vote.eligible.keys():
+		if not Session.roster.has(user_id):
+			_vote.forget(user_id)
+			changed = true
+	if changed:
+		_host_update()
+
+
+func _on_state(state: Session.State) -> void:
+	if not Session.is_in_session():
+		_vote = null
+		vote = {}
+		_initiator_last.clear()
+		_target_last.clear()
+		_my_choice.clear()
+		vote_changed.emit()
+	elif Session.is_host and _vote != null and not (state in [Session.State.LOBBY, Session.State.ACTIVE]):
+		_host_cancel("the match is restarting or loading.")
+	elif not Session.is_host and state in [Session.State.STARTING, Session.State.LOADING]:
+		vote = {}
+		vote_changed.emit()

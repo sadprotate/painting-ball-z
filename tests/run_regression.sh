@@ -23,19 +23,29 @@ pair() { # name, roles
 		RESULTS+=("FAIL  $name ($roles) $out, see $W/$name/")
 	fi
 }
+group() { # name, host role, client roles (comma separated)
+	local name="$1"; local out; out=$(bash tests/e2e/run_group.sh "$G" "$W/$name" "$2" "$3" $PA)
+	local ok=1
+	for role in "$2" ${3//,/ }; do grep -q "RESULT $role PASS" "$W/$name/$role.log" || ok=0; done
+	if [ $ok = 1 ]; then RESULTS+=("PASS  $name ($2 $3)"); else RESULTS+=("FAIL  $name ($2 $3) $out, see $W/$name/"); fi
+}
 run eosg_smoke 0 timeout 60 "$G" --headless --path . -s res://tests/eosg_smoke_test.gd
 run core_config 0 timeout 60 "$G" --headless --path . -s res://tests/core_config_test.gd
 run compile_all 0 timeout 90 "$G" --headless --path . res://tests/probes/compile_probe.tscn -- $PA
 run unit 0 timeout 300 "$G" --headless --path . res://tests/unit/unit_tests.tscn -- --profile=dev7 --provider=none
+run voice_setup 0 timeout 120 "$G" --headless --path . res://tests/probes/voice_setup_dialog_probe.tscn -- --profile=dev7 --provider=none
 run player_course 0 timeout 200 "$G" --headless --fixed-fps 60 --path . res://tests/probes/player_probe.tscn -- --profile=dev7 --provider=none
 run test_map 0 timeout 200 "$G" --headless --fixed-fps 60 --path . res://tests/probes/map_probe.tscn -- --profile=dev7 --provider=none
+run acoustics 0 timeout 200 "$G" --headless --fixed-fps 60 --path . res://tests/probes/acoustics_probe.tscn -- --profile=dev7 --provider=none
 run settings_set 0 timeout 60 "$G" --headless --path . res://tests/probes/settings_probe.tscn -- --profile=dev6 $PA --set
 run settings_check 0 timeout 60 "$G" --headless --path . res://tests/probes/settings_probe.tscn -- --profile=dev6 $PA --check
+[ "$P" = "enet" ] && run voice_solo 0 timeout 150 "$G" --headless --path . res://tests/probes/voice_solo_probe.tscn -- --profile=dev1 --provider=enet
 if [ "$P" = "eos" ]; then
 	run online_ready 0 timeout 90 "$G" --headless --path . res://tests/probes/online_probe.tscn -- --profile=dev1
 	run eos_lobbies 0 timeout 200 "$G" --headless --path . res://tests/probes/eos_lobby_probe.tscn -- --profile=dev1
 	run eos_p2p 0 timeout 200 "$G" --headless --path . res://tests/probes/eos_p2p_probe.tscn -- --profile=dev1
 	run lobby_browser 0 timeout 200 "$G" --headless --path . res://tests/probes/browser_probe.tscn -- --profile=dev1
+	run voice_solo_eos 0 timeout 150 "$G" --headless --path . res://tests/probes/voice_solo_probe.tscn -- --profile=dev1
 	echo "Note: two-identity session pairs below fail on one Windows user with EOS (shared PUID)."
 fi
 pair session_ui client --e2e-with-app
@@ -43,6 +53,9 @@ pair session_private client --e2e-private
 pair badproto client_badproto
 pair gameplay_ui host_play:client_play --e2e-with-app
 pair objects host_objects:client_objects
+pair voice host_voice:client_voice
+pair admin host_admin:client_admin
+group vote host_vote client_vote,client_target
 pair host_leave host_leave:client_hostleft
 pair host_crash host_crash:client_hostleft
 run cancel_join 0 timeout 120 "$G" --headless --path . res://tests/e2e/session_e2e.tscn -- --profile=dev3 --e2e-role=client_cancel $PA

@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="VoiceProfile" format=3]
+
+[ext_resource type="Script" path="res://audio/voice/voice_profile.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"intercom"
+display_name = "Intercom"
+volume_db = 2.0
+highpass_hz = 300.0
+lowpass_hz = 4000.0
+distortion = 0.08
+distortion_mode = 1
+hearing_range = 12.0

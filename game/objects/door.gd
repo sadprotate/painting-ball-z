@@ -40,6 +40,9 @@ const PANEL_RENDER_LAYER := 1 << 19
 ## How much a fully closed door blocks sound for Batch 03 occlusion (0..1).
 @export_range(0.0, 1.0) var obstruction := 1.0
 @export var surface: StringName = &"metal"
+## Sound through the closed door (Batch 03 acoustics); null = AcousticConfig.door_material.
+## Use a material with transmission 0 for a fully sound-blocking door.
+@export var acoustic_material: AcousticMaterial
 
 var net_index := -1
 var is_open := false

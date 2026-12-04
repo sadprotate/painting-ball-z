@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="AcousticConfig" format=3]
+
+[ext_resource type="Script" path="res://audio/acoustics/acoustic_config.gd" id="1"]
+[ext_resource type="Script" path="res://audio/acoustics/acoustic_material.gd" id="2"]
+[ext_resource type="Resource" path="res://audio/acoustics/materials/solid.tres" id="3"]
+[ext_resource type="Resource" path="res://audio/acoustics/materials/wall.tres" id="4"]
+[ext_resource type="Resource" path="res://audio/acoustics/materials/low_wall.tres" id="5"]
+[ext_resource type="Resource" path="res://audio/acoustics/materials/partition.tres" id="6"]
+[ext_resource type="Resource" path="res://audio/acoustics/materials/door.tres" id="7"]
+
+[resource]
+script = ExtResource("1")
+materials = Array[ExtResource("2")]([ExtResource("3"), ExtResource("4"), ExtResource("5"), ExtResource("6"), ExtResource("7")])
+door_material = ExtResource("7")

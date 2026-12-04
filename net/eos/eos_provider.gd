@@ -26,11 +26,32 @@ var _lobby_id := ""
 var _lobby_code := ""
 var _lobby_is_owner := false
 var _links := {}  # remote PUID -> "direct" | "relayed", for the current P2P peer
+## EOS SDK log bridge (round 4): the SDK's own messages in MFT's log, redacted.
+var sdk_log: EOSSdkLog
+## Windows root certificates for Epic's voice service: checks and the player-started repair (round 5).
+var certs: EOSCertificates
+## Lobby voice (RTC) room evidence for the current lobby, logged and shown in F3 (round 4,
+## BUG-001): EOS events arrive here even before the voice transport starts.
+var rtc := {}
+## This PC's clock minus Epic's sign-in time in seconds (from the Connect ID token), or NAN.
+var clock_offset_sec := NAN
+var _redact_base: PackedStringArray = []
+var _before_join_id := -1
 
 
 func _ready() -> void:
 	IEOS.connect_interface_auth_expiration.connect(_on_auth_expiration)
 	IEOS.lobby_interface_lobby_member_status_received_callback.connect(_on_lobby_member_status)
+	IEOS.lobby_interface_rtc_room_connection_changed_callback.connect(_on_rtc_room_connection)
+	IEOS.rtc_interface_room_before_join.connect(_on_rtc_before_join)
+	sdk_log = EOSSdkLog.new()
+	sdk_log.name = "EOSSdkLog"
+	add_child(sdk_log)
+	sdk_log.voice_failure_detected.connect(_on_voice_failure)
+	certs = EOSCertificates.new()
+	certs.name = "Certificates"
+	add_child(certs)
+	_reset_rtc()
 
 
 func get_provider_name() -> String:
@@ -48,6 +69,10 @@ func start() -> void:
 func shutdown() -> void:
 	cancel_pending()
 	_lobby_id = ""
+	_reset_rtc()
+	if _before_join_id > 0 and _platform_created:
+		EOS.RTC.RTCInterface.remove_notify_room_before_join(_before_join_id)
+	_before_join_id = -1
 	if _platform_created:
 		EOS.Platform.PlatformInterface.release()
 		_platform_created = false
@@ -80,7 +105,7 @@ func _start() -> void:
 			_fail_start("EOS SDK initialization failed (%s)." % EOS.result_str(init_result))
 			return
 		_sdk_initialized = true
-		AppLog.info("eos", "SDK initialized (%s %s)." % [Product.game_name(), Product.version()])
+		AppLog.info("eos", "SDK initialized (%s %s); SDK log %s." % [Product.game_name(), Product.version(), EOSSdkLog.apply_levels()])
 	if not _platform_created:
 		var values: Dictionary = config.values
 		var create := EOS.Platform.CreateOptions.new()
@@ -91,6 +116,10 @@ func _start() -> void:
 		create.client_secret = values.client_secret
 		create.cache_directory = Profile.eos_cache_dir()
 		create.flags = EOS.Platform.PlatformFlags.DisableOverlay | EOS.Platform.PlatformFlags.DisableSocialOverlay
+		_redact_base = PackedStringArray([str(values.product_id), str(values.sandbox_id), str(values.deployment_id),
+			str(values.client_id), str(values.client_secret)])
+		EOSSdkLog.lobby_prefix = LobbyCode.lobby_id_for("")
+		_update_redaction()
 		DirAccess.make_dir_recursive_absolute(create.cache_directory)
 		if not EOS.Platform.PlatformInterface.create(create):
 			_fail_start("EOS platform could not be created. Check config/eos_credentials.cfg.")
@@ -134,6 +163,9 @@ func _authenticate() -> void:
 		return
 	local_user_id = str(login.local_user_id)
 	AppLog.info("eos", "Signed in. Product User ID %s." % local_user_id)
+	_log_clock_and_network()
+	certs.check_store("at sign-in")
+	_watch_rtc_joins()
 	_set_status(Status.READY, "Online (EOS)")
 
 
@@ -207,7 +239,10 @@ func create_lobby(options: Dictionary) -> Dictionary:
 				opts.allow_invites = false
 				opts.enable_join_by_id = true
 				opts.disable_host_migration = true
-				opts.enable_rtc_room = false
+				opts.enable_rtc_room = Product.voice_enabled()
+				if opts.enable_rtc_room:
+					opts.local_rtc_options = rtc_options()
+				opts.rejoin_after_kick_requires_invite = true
 				opts.client_data = tag
 				EOS.Lobby.LobbyInterface.create_lobby(opts),
 			-1.0, func(late: Dictionary) -> void: _release_lobby(str(late.get("lobby_id", "")), true))
@@ -220,7 +255,9 @@ func create_lobby(options: Dictionary) -> Dictionary:
 	_lobby_id = str(created.lobby_id)
 	_lobby_code = code
 	_lobby_is_owner = true
+	_update_redaction()
 	AppLog.info("eos", "Lobby %s created (%s, capacity %d)." % [_lobby_id, "public" if is_public else "private", capacity])
+	log_rtc_room("after creating the lobby")
 	var updated := await update_lobby({
 		name = str(options.get("name", "Lobby")),
 		host_name = str(options.get("host_name", "")),
@@ -308,6 +345,8 @@ func join_lobby(lobby: Dictionary) -> Dictionary:
 				opts.local_user_id = local_user_id
 				opts.lobby_details = details
 				opts.presence_enabled = false
+				if Product.voice_enabled():
+					opts.local_rtc_options = rtc_options()
 				opts.client_data = tag
 				EOS.Lobby.LobbyInterface.join_lobby(opts), -1.0, on_late)
 		# Private (JoinViaPresence) lobbies are found by ID search; if EOS refuses a details-based
@@ -323,6 +362,8 @@ func join_lobby(lobby: Dictionary) -> Dictionary:
 				opts.local_user_id = local_user_id
 				opts.lobby_id = lobby_id
 				opts.presence_enabled = false
+				if Product.voice_enabled():
+					opts.local_rtc_options = rtc_options()
 				opts.client_data = tag
 				EOS.Lobby.LobbyInterface.join_lobby_by_id(opts), -1.0, on_late)
 	if not joined.ok:
@@ -332,7 +373,9 @@ func join_lobby(lobby: Dictionary) -> Dictionary:
 	var current := _read_current_lobby()
 	_lobby_code = str(current.get("code", "")) if str(current.get("code", "")) != "" else str(lobby.get("code", ""))
 	current.code = _lobby_code
+	_update_redaction()
 	AppLog.info("eos", "Joined lobby %s (host %s)." % [_lobby_id, current.get("host_id", "?")])
+	log_rtc_room("after joining the lobby")
 	return AsyncOp.success({lobby = current})
 
 
@@ -344,7 +387,23 @@ func leave_lobby() -> void:
 	_lobby_id = ""
 	_lobby_code = ""
 	_lobby_is_owner = false
+	_reset_rtc()
+	_update_redaction()
 	await _release_lobby(lobby_id, was_owner)
+
+
+## Host: kicks a lobby member (lobbies are created with rejoin_after_kick_requires_invite, so
+## the player cannot rejoin this lobby by code or browser). Result is logged only.
+func kick_member(user_id: String) -> void:
+	if _lobby_id == "" or not _lobby_is_owner or user_id == "":
+		return
+	var opts := EOS.Lobby.KickMemberOptions.new()
+	opts.lobby_id = _lobby_id
+	opts.local_user_id = local_user_id
+	opts.target_user_id = user_id
+	IEOS.lobby_interface_kick_member_callback.connect(func(data: Dictionary) -> void:
+		AppLog.info("eos", "Lobby kick: %s." % EOS.result_str(int(data.get("result_code", -1)))), CONNECT_ONE_SHOT)
+	EOS.Lobby.LobbyInterface.kick_member(opts)
 
 
 ## True if user_id is currently a member of our lobby (host-side join validation).
@@ -465,6 +524,7 @@ func _on_lobby_member_status(data: Dictionary) -> void:
 		AppLog.warn("eos", "Lobby %s lost: %s" % [_lobby_id, lost_reason])
 		_lobby_id = ""
 		_lobby_is_owner = false
+		_reset_rtc()
 		lobby_lost.emit(lost_reason)
 
 
@@ -485,10 +545,223 @@ func _describe_lobby_error(result: Dictionary) -> String:
 	return describe_result(int(result.get("result_code", -1)), str(result.get("error", "")))
 
 
+# --- Voice room and connection evidence (round 4, BUG-001) ----------------------------------
+# A lobby's voice (RTC) room is joined by EOS itself as part of the lobby join (enable_rtc_room /
+# local_rtc_options); EOSG 2.3.1 does not bind JoinRTCRoom/LeaveRTCRoom, so MFT can neither start
+# a new attempt nor leave and rejoin the room (networking.md "Lobby voice room"). What MFT can do
+# is record what EOS reports: the before-join notification (EOS is about to join a room), room
+# connection changes with their reason, the room name and connected queries with result codes,
+# and the SDK's own RTC log. Room names are logged only as a short fingerprint (#xxxxxxxx), the
+# same on every PC in the same room.
+
+## `forget_sdk`: also forget the SDK's voice problem of the previous lobby (leaving, lobby lost).
+func _reset_rtc(forget_sdk := true) -> void:
+	rtc = {lobby_id = "", before_join = 0, events = 0, connected = false, reason = "", changed_msec = 0,
+		room_tag = "", name_result = "", connected_result = "", failure = ""}
+	if forget_sdk and sdk_log != null:
+		sdk_log.reset_voice()
+
+
+func _update_redaction() -> void:
+	var terms := _redact_base.duplicate()
+	if _lobby_code != "":
+		terms.append(_lobby_code)
+	EOSSdkLog.redact_terms = terms
+
+
+## Short fingerprint of an RTC room name: equal on every PC in the same room, reveals nothing.
+static func room_tag(room_name: String) -> String:
+	return "#%08x" % (room_name.hash() & 0xffffffff) if room_name != "" else "none"
+
+
+func _watch_rtc_joins() -> void:
+	if _before_join_id > 0:
+		EOS.RTC.RTCInterface.remove_notify_room_before_join(_before_join_id)
+	var opts := EOS.RTC.AddNotifyRoomBeforeJoinOptions.new()
+	opts.local_user_id = local_user_id
+	_before_join_id = EOS.RTC.RTCInterface.add_notify_room_before_join(opts)
+	if _before_join_id <= 0:
+		AppLog.warn("eos", "Voice room join notification refused (id %d)." % _before_join_id)
+
+
+func _on_rtc_before_join(data: Dictionary) -> void:
+	_apply_before_join.call_deferred(room_tag(str(data.get("room_name", ""))))
+
+
+func _apply_before_join(tag: String) -> void:
+	rtc.before_join += 1
+	AppLog.info("eos", "EOS is joining a voice room (%s)." % tag)
+
+
+func _on_rtc_room_connection(data: Dictionary) -> void:
+	var lobby_id := str(data.get("lobby_id", ""))
+	var connected := bool(data.get("is_connected", false))
+	var reason := EOS.result_str(int(data.get("disconnect_reason", 0)))
+	var ours := lobby_id == _lobby_id and _lobby_id != ""
+	if ours or _lobby_id == "":
+		rtc.lobby_id = lobby_id
+		rtc.events += 1
+		rtc.connected = connected
+		rtc.reason = "" if connected else reason
+		rtc.changed_msec = Time.get_ticks_msec()
+	var line := "Lobby voice room %s%s%s." % ["connected" if connected else "disconnected",
+		"" if connected else " (reason %s)" % reason, "" if ours else (" (during a lobby join or leave)" if _lobby_id == "" else " (another lobby)")]
+	if connected or (not ours and int(data.get("disconnect_reason", 0)) == EOS.Result.Success):
+		AppLog.info("eos", line)
+	else:
+		AppLog.warn("eos", line)
+
+
+## The SDK log classified a voice connection failure for the current lobby (round 5): recorded for
+## the voice transport and F3. A rejected certificate also triggers the read-only checks: which
+## voice roots the Windows store holds, and whether those roots verify Epic's voice server.
+func _on_voice_failure(kind: String, detail: String) -> void:
+	rtc.failure = kind
+	if kind == "certificate":
+		certs.failure_seen = true
+		AppLog.warn("eos", "Voice room: Epic's voice server certificate was rejected on this PC (%s). The EOS SDK trusts only the root certificates in the Windows store." % detail.left(160))
+		certs.check_store("after the rejected certificate")
+		certs.verify_and_log(sdk_log.voice_host)
+	else:
+		AppLog.warn("eos", "Voice room: EOS could not connect to Epic's voice server without a certificate error (firewall, proxy or network?); network %s." % network_status_text())
+
+
+## Logs the lobby's voice room as EOS reports it right now (name and connected queries, each with
+## its result code). Called after creating or joining a lobby and by the voice transport.
+func log_rtc_room(context: String) -> void:
+	if _lobby_id == "":
+		return
+	if rtc.lobby_id != _lobby_id:
+		var before: int = rtc.before_join
+		var failure: String = rtc.failure
+		_reset_rtc(false)
+		rtc.before_join = before
+		rtc.failure = failure
+		rtc.lobby_id = _lobby_id
+	var q := query_rtc_room()
+	AppLog.info("eos", "Lobby voice room %s: name %s (%s), connected %s (%s); EOS join notifications %d, connection events %d; network %s." % [
+		context, q.tag, q.name_result, "yes" if q.connected else "no", q.connected_result, rtc.before_join, rtc.events, network_status_text()])
+
+
+## Current room name and connected state with their result codes. A name is accepted only with
+## Success (EOSG leaves the name buffer unset on failure).
+func query_rtc_room() -> Dictionary:
+	var out := {name = "", tag = "none", name_result = "no lobby", connected = false, connected_result = "no lobby"}
+	if _lobby_id == "":
+		return out
+	var n: Dictionary = EOS.Lobby.LobbyInterface.get_rtc_room_name(_options(EOS.Lobby.GetRtcRoomNameOptions.new(),
+		{lobby_id = _lobby_id, local_user_id = local_user_id}))
+	var name_code := int(n.get("result_code", -1))
+	out.name_result = EOS.result_str(name_code)
+	if name_code == EOS.Result.Success:
+		out.name = str(n.get("rtc_room_name", ""))
+		out.tag = room_tag(out.name)
+	var c: Dictionary = EOS.Lobby.LobbyInterface.is_rtc_room_connected(_options(EOS.Lobby.IsRtcRoomConnectedOptions.new(),
+		{lobby_id = _lobby_id, local_user_id = local_user_id}))
+	var connected_code := int(c.get("result_code", -1))
+	out.connected_result = EOS.result_str(connected_code)
+	out.connected = connected_code == EOS.Result.Success and bool(c.get("is_connected", false))
+	rtc.room_tag = out.tag
+	rtc.name_result = out.name_result
+	rtc.connected_result = out.connected_result
+	return out
+
+
+## One line for F3 and the periodic voice log.
+func rtc_summary() -> String:
+	var age := ""
+	if rtc.changed_msec > 0:
+		age = ", %s %.0f s ago%s" % ["connected" if rtc.connected else "disconnected", (Time.get_ticks_msec() - rtc.changed_msec) / 1000.0,
+			"" if rtc.reason == "" else " (%s)" % rtc.reason]
+	return "EOS room %s · name %s · connected query %s · EOS join notifications %d · room events %d%s%s · network %s%s" % [
+		rtc.room_tag if rtc.room_tag != "" else "none", rtc.name_result if rtc.name_result != "" else "-",
+		rtc.connected_result if rtc.connected_result != "" else "-", rtc.before_join, rtc.events, age,
+		"" if rtc.failure == "" else " · failure: %s" % rtc.failure, network_status_text(),
+		"" if is_nan(clock_offset_sec) else " · clock %s Epic" % clock_text(clock_offset_sec)]
+
+
+static func network_status_text() -> String:
+	var key: Variant = EOS.Platform.NetworkStatus.find_key(int(EOS.Platform.PlatformInterface.get_network_status()))
+	return str(key).to_lower() if key != null else "unknown"
+
+
+## Clock check: compares this PC's clock with the issue time of the Connect ID token Epic just
+## issued (the token itself is never logged), and logs the local time zone offset, so logs from
+## PCs with different clocks can be lined up. Then the EOS network status.
+func _log_clock_and_network() -> void:
+	clock_offset_sec = NAN
+	var opts := EOS.Connect.CopyIdTokenOptions.new()
+	opts.local_user_id = local_user_id
+	var copied: Dictionary = EOS.Connect.ConnectInterface.copy_id_token(opts)
+	var issued := -1.0
+	if int(copied.get("result_code", -1)) == EOS.Result.Success:
+		var token: Variant = copied.get("id_token")
+		var jwt := str((token as Dictionary).get("json_web_token", "")) if typeof(token) == TYPE_DICTIONARY else ""
+		issued = jwt_issued_at(jwt)
+	var zone: Dictionary = Time.get_time_zone_from_system()
+	var bias := int(zone.get("bias", 0))
+	var zone_text := "UTC%s%02d:%02d" % ["+" if bias >= 0 else "-", absi(bias) / 60, absi(bias) % 60]
+	if issued > 0.0:
+		clock_offset_sec = Time.get_unix_time_from_system() - issued
+		var line := "Clock check: this PC's clock is %s Epic's sign-in time (local time zone %s)." % [clock_text(clock_offset_sec), zone_text]
+		if absf(clock_offset_sec) > 120.0:
+			AppLog.warn("eos", line + " Set Windows to set the time automatically if voice fails.")
+		else:
+			AppLog.info("eos", line)
+	else:
+		AppLog.info("eos", "Clock check unavailable (ID token %s); local time zone %s." % [
+			EOS.result_str(int(copied.get("result_code", -1))), zone_text])
+	AppLog.info("eos", "EOS network status: %s." % network_status_text())
+
+
+static func clock_text(offset: float) -> String:
+	if absf(offset) < 5.0:
+		return "within 5 s of"
+	var a := absf(offset)
+	var amount := "%d s" % roundi(a) if a < 120.0 else ("%d min" % roundi(a / 60.0) if a < 7200.0 else "%.1f h" % (a / 3600.0))
+	return "%s %s" % [amount, "ahead of" if offset > 0.0 else "behind"]
+
+
+## The `iat` (issued at, Unix seconds) claim of a JSON web token, or -1. Only the payload's
+## issue time is read; nothing from the token is logged.
+static func jwt_issued_at(jwt: String) -> float:
+	var parts := jwt.split(".")
+	if parts.size() < 2:
+		return -1.0
+	var b64 := parts[1].replace("-", "+").replace("_", "/")
+	while b64.length() % 4 != 0:
+		b64 += "="
+	var payload: Variant = JSON.parse_string(Marshalls.base64_to_utf8(b64))
+	if typeof(payload) != TYPE_DICTIONARY or not (payload as Dictionary).has("iat"):
+		return -1.0
+	return float(payload.iat)
+
+
 # --- Transport ------------------------------------------------------------------------------
 # EOS P2P through EOSGMultiplayerPeer (NAT traversal; EOS relays are used automatically when a
 # direct connection fails). Socket name derives from the lobby code so peers of different
 # lobbies never mix. Godot reliable/unreliable transfer modes map to EOS packet reliability.
+
+## Lobby RTC room options: MFT supplies and renders all audio itself (communication.md
+## "Voice architecture"); EOS never opens audio devices.
+static func rtc_options() -> Dictionary:
+	return {flags = EOS.RTC.JoinRoomFlags.EnableEcho if voice_echo_requested() else 0,
+		use_manual_audio_input = true, use_manual_audio_output = true,
+		local_audio_device_input_starts_muted = false}
+
+
+## Diagnostic voice echo test (`MFT.exe -- --voice-echo`, also used by `--voice-selftest`): this
+## instance joins lobby voice rooms in EOS echo mode, so the EOS voice server sends the player's own
+## voice back and MFT plays it. Affects only the instance started with the flag; never on by
+## default (communication.md "Voice self-test").
+static func voice_echo_requested() -> bool:
+	var args := OS.get_cmdline_user_args()
+	return args.has("--voice-echo") or args.has("--voice-selftest")
+
+
+func create_voice_transport() -> VoiceTransport:
+	return EOSVoiceTransport.new()
+
 
 func create_host_peer() -> MultiplayerPeer:
 	var peer := EOSGMultiplayerPeer.new()

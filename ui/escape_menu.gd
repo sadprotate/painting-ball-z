@@ -1,8 +1,8 @@
 class_name EscapeMenu
 extends Control
 ## In-match menu (Escape). The cursor is released while open; the world and the multiplayer
-## session keep running (nothing is paused). Player management and host administration
-## controls arrive in Batches 03 and 05.
+## session keep running (nothing is paused). "Players" opens Player Stats & Management with
+## the host controls (administration.md); the full Escape menu is Batch 05.
 
 signal resumed
 
@@ -19,6 +19,9 @@ func _ready() -> void:
 	box.add_child(UIKit.label("The match keeps running while this menu is open.", &"DimLabel", true))
 	var resume := UIKit.button("Resume", _resume, &"confirm")
 	box.add_child(resume)
+	if Admin.player_management_enabled():
+		box.add_child(UIKit.button("Players%s (%s)" % [" and Host Controls" if Session.is_host else "", PlayerInput.action_label(&"player_management")],
+			func() -> void: App.instance.open_player_panel()))
 	box.add_child(UIKit.button("Settings", func() -> void: App.instance.open_settings()))
 	box.add_child(UIKit.label("Lobby code"))
 	var code_field := LobbyCodeField.new()

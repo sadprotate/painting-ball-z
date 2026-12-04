@@ -36,6 +36,23 @@ func emit_noise(position: Vector3, source_id: String, category: StringName, inte
 	noise_emitted.emit(event)
 
 
+## Event with an explicit radius (voice: the speaking-intensity hearing range) and extra keys
+## (e.g. channel, device). Same host-only rules as emit_noise().
+func emit_event(position: Vector3, source_id: String, category: StringName, intensity: float,
+		radius: float, extra: Dictionary = {}) -> void:
+	if not Session.is_host or Session.state != Session.State.ACTIVE or not position.is_finite():
+		return
+	var event := {
+		position = position, source_id = source_id, category = category, intensity = clampf(intensity, 0.0, 2.0),
+		radius = maxf(radius, 0.0), time_ms = Time.get_ticks_msec(), surface = &"",
+	}
+	event.merge(extra)
+	recent.append(event)
+	if recent.size() > RECENT_MAX:
+		recent.remove_at(0)
+	noise_emitted.emit(event)
+
+
 ## Events whose radius reaches a point (helper for future listeners).
 func audible_at(point: Vector3, since_ms: int = 0) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []

@@ -197,7 +197,9 @@ func test_surface_lookup() -> void:
 	var child := Node3D.new()
 	body.add_child(child)
 	check(SurfaceLibrary.surface_of(child).id == &"metal", "tag found on ancestor")
-	check(SurfaceLibrary.surface_of(Node3D.new()).id == library.fallback.id, "untagged uses fallback")
+	var untagged := Node3D.new()
+	check(SurfaceLibrary.surface_of(untagged).id == library.fallback.id, "untagged uses fallback")
+	untagged.free()  # round 6: was never freed (the "1 ObjectDB instance was leaked at exit" warning)
 	body.set_meta(&"surface", &"unknown")
 	check(SurfaceLibrary.surface_of(body) == library.fallback, "unknown tag uses fallback")
 	check(library.by_index(library.index_of(library.find(&"metal"))).id == &"metal", "wire index round trip")
@@ -341,7 +343,10 @@ func test_sound_library() -> void:
 	check(Audio.has_sound(&"click") or Audio.library.ui_click != null, "Batch 01 interface sounds kept")
 	var emitter := SoundEmitter.new()
 	add_child(emitter)
-	check(emitter.bus == &"Ambience" and emitter.stream is AudioStreamWAV and (emitter.stream as AudioStreamWAV).loop_mode == AudioStreamWAV.LOOP_FORWARD, "emitter loops on Ambience")
+	# Batch 03: registered with Acoustics, the emitter plays through a pooled bus sending to Ambience.
+	var bus_index := AudioServer.get_bus_index(emitter.bus)
+	var on_ambience := emitter.bus == &"Ambience" or (bus_index != -1 and AudioServer.get_bus_send(bus_index) == &"Ambience")
+	check(on_ambience and emitter.stream is AudioStreamWAV and (emitter.stream as AudioStreamWAV).loop_mode == AudioStreamWAV.LOOP_FORWARD, "emitter loops on Ambience")
 	emitter.queue_free()
 
 
@@ -464,3 +469,472 @@ func test_flashlight_glare() -> void:
 	remote.queue_free()
 	local.queue_free()
 	await get_tree().process_frame
+
+
+## Batch 03 Tasks 09/11: voice activation opens on speech after activation_frames, ignores a
+## single click, holds short pauses (hangover), closes after it, and steady background noise
+## above the threshold raises the effective threshold until the gate closes.
+func test_voice_activity() -> void:
+	var cfg := VoiceConfig.new()
+	var vad := VoiceActivity.new()
+	vad.configure(cfg, cfg.default_threshold_db)
+	for i in 50:
+		vad.process(-80.0)
+	check(not vad.active, "vad: silence stays closed")
+	vad.process(-20.0)
+	vad.process(-80.0)
+	check(not vad.active, "vad: a single click does not open")
+	vad.process(-20.0)
+	vad.process(-20.0)
+	check(vad.active, "vad: speech opens after activation_frames")
+	for i in 30:  # 300 ms pause < 450 ms hangover
+		vad.process(-80.0)
+	check(vad.active, "vad: short pause held by the hangover")
+	for i in 20:
+		vad.process(-80.0)
+	check(not vad.active, "vad: closes after the hangover")
+	vad.reset()
+	for i in 3000:  # 30 s of steady noise at -40 dB (above the -46 dB threshold)
+		vad.process(-40.0)
+	check(not vad.active, "vad: steady noise closes the gate (floor %.1f dB)" % vad.noise_floor_db)
+	check(vad.effective_threshold() > -40.0, "vad: effective threshold rose above the noise")
+	vad.process(-15.0)
+	vad.process(-15.0)
+	check(vad.active, "vad: speech over the noise still opens")
+
+
+## Batch 03 Task 11: speaking intensity follows the measured level only, maps whisper/normal/
+## shout to about 5/15/30 m, stays within [min_range, max_range] for any input, and calibration
+## is bounded.
+func test_speaking_intensity() -> void:
+	var cfg := VoiceConfig.new()
+	var si := SpeakingIntensity.new(cfg)
+	check(is_equal_approx(si.level_to_intensity(-60.0), 0.0), "intensity: below whisper = 0")
+	check(is_equal_approx(si.level_to_intensity(cfg.whisper_level_db), 0.0), "intensity: whisper = 0")
+	check(is_equal_approx(si.level_to_intensity(cfg.normal_level_db), 0.5), "intensity: normal = 0.5")
+	check(is_equal_approx(si.level_to_intensity(cfg.shout_level_db), 1.0), "intensity: shout = 1")
+	check(is_equal_approx(si.level_to_intensity(0.0), 1.0), "intensity: above shout = 1")
+	check(is_equal_approx(SpeakingIntensity.range_for(0.0, cfg), 5.0), "range: whisper 5 m")
+	check(is_equal_approx(SpeakingIntensity.range_for(0.5, cfg), 15.0), "range: normal 15 m")
+	check(is_equal_approx(SpeakingIntensity.range_for(1.0, cfg), 30.0), "range: shout 30 m")
+	check(is_equal_approx(SpeakingIntensity.range_for(NAN, cfg), 15.0), "range: NaN -> normal")
+	check(is_equal_approx(SpeakingIntensity.range_for(7.0, cfg), 30.0), "range: out of range clamps")
+	var wild := VoiceConfig.new()
+	wild.whisper_range = 0.2
+	wild.shout_range = 500.0
+	check(SpeakingIntensity.range_for(0.0, wild) >= wild.min_range and SpeakingIntensity.range_for(1.0, wild) <= wild.max_range,
+		"range: bounded by min/max even with extreme config")
+	check(is_equal_approx(SpeakingIntensity.distance_gain(1.0, 15.0, cfg), 1.0), "gain: full volume nearby")
+	check(SpeakingIntensity.distance_gain(15.0, 15.0, cfg) == 0.0, "gain: silent at the range")
+	var previous := 1.0
+	var monotonic := true
+	for d in range(2, 15):
+		var g := SpeakingIntensity.distance_gain(float(d), 15.0, cfg)
+		monotonic = monotonic and g <= previous
+		previous = g
+	check(monotonic, "gain: decreases with distance")
+	var whisper := SpeakingIntensity.range_for(0.0, cfg)
+	var normal := SpeakingIntensity.range_for(0.5, cfg)
+	var shout := SpeakingIntensity.range_for(1.0, cfg)
+	check(SpeakingIntensity.distance_gain(10.0, whisper, cfg) == 0.0 and SpeakingIntensity.distance_gain(10.0, normal, cfg) > 0.0,
+		"dynamic: a whisper is inaudible at 10 m, normal speech audible")
+	check(SpeakingIntensity.distance_gain(25.0, normal, cfg) == 0.0 and SpeakingIntensity.distance_gain(25.0, shout, cfg) > 0.0,
+		"dynamic: normal speech inaudible at 25 m, a shout audible")
+	check(is_equal_approx(SpeakingIntensity.calibration_for(-30.0, cfg), 2.0), "calibration: offset to normal")
+	check(is_equal_approx(SpeakingIntensity.calibration_for(-70.0, cfg), cfg.calibration_limit_db), "calibration: bounded up")
+	check(is_equal_approx(SpeakingIntensity.calibration_for(0.0, cfg), -cfg.calibration_limit_db), "calibration: bounded down")
+	for i in 100:  # 1 s of shouting
+		si.update(cfg.shout_level_db, true, 0.01)
+	check(si.value > 0.9, "smoothing: rises to a shout (%.2f)" % si.value)
+	for i in 300:  # 3 s of silence
+		si.update(-80.0, false, 0.01)
+	check(si.value < 0.1, "smoothing: decays after speech (%.2f)" % si.value)
+
+
+## Batch 03 Tasks 08/09: a synthetic 10 ms chunk is mixed to mono, scaled by gain and converted to
+## int16 with the right level; voice stays off until the microphone notice is accepted; choosing
+## a transmitting mode accepts it; voice metadata fits one EOS packet for eight players.
+func test_voice_capture_and_modes() -> void:
+	var mic: MicCapture = Voice.mic
+	var got := {}
+	var on_chunk := func(frames: PackedInt32Array, _raw: PackedVector2Array, level_db: float) -> void:
+		got.frames = frames
+		got.level = level_db
+	mic.chunk_captured.connect(on_chunk)
+	var saved_gain := mic.gain_db
+	mic.gain_db = 0.0
+	var raw := PackedVector2Array()
+	for i in 480:
+		var s := 0.5 * sin(TAU * 440.0 * i / 48000.0)
+		raw.append(Vector2(s, s))
+	mic._process_chunk(raw)
+	check(got.get("frames", PackedInt32Array()).size() == 480, "capture: one 10 ms chunk = 480 frames")
+	var peak := 0
+	for f: int in got.get("frames", PackedInt32Array()):
+		peak = maxi(peak, absi(f))
+	check(peak > 16000 and peak < 16400, "capture: int16 peak of a 0.5 sine (%d)" % peak)
+	check(absf(float(got.get("level", 0.0)) - (-9.03)) < 0.3, "capture: RMS level %.2f dB" % float(got.get("level", 0.0)))
+	mic.gain_db = 6.0
+	mic._process_chunk(raw)
+	check(absf(float(got.get("level", 0.0)) - (-3.03)) < 0.4, "capture: +6 dB gain applied (%.2f dB)" % float(got.get("level", 0.0)))
+	mic.gain_db = saved_gain
+	mic.chunk_captured.disconnect(on_chunk)
+	var saved_consent: Variant = Settings.get_value("voice", "consent", "")
+	var saved_mode: Variant = Settings.get_value("voice", "mode", Voice.Mode.VOICE_ACTIVATION)
+	Settings.set_value("voice", "consent", "")
+	Settings.set_value("voice", "mode", Voice.Mode.VOICE_ACTIVATION)
+	check(Voice.effective_mode() == Voice.Mode.OFF, "modes: no transmission before the microphone notice")
+	Voice.set_mode(Voice.Mode.PUSH_TO_TALK)
+	check(Voice.consent() == "granted" and Voice.effective_mode() == Voice.Mode.PUSH_TO_TALK, "modes: choosing push-to-talk accepts the notice")
+	Voice.set_consent(false)
+	check(Voice.effective_mode() == Voice.Mode.OFF, "modes: declining keeps the microphone off")
+	check(not mic.is_requested(&"session"), "modes: no session capture outside a session")
+	Settings.set_value("voice", "consent", saved_consent)
+	Settings.set_value("voice", "mode", saved_mode)
+	check(8 * 4 + RPC_HEADROOM < EOS_PACKET_LIMIT, "metadata: eight speakers fit one packet")
+
+
+## Recording station (Task 24): explicit start, refused while the microphone is off, blocks
+## voice transmission while recording, bounded duration, local looped playback through the
+## acoustics, cleared on demand. Synthetic chunks; a real microphone is a HUMAN TEST.
+## Round 4 (BUG-002): device audio is cut into 10 ms chunks at the mix rate; a device at another
+## rate is resampled continuously (no gaps or repeats at chunk edges).
+func test_mic_resample() -> void:
+	var mic := MicCapture.new()
+	var got: Array[PackedVector2Array] = []
+	mic.chunk_captured.connect(func(_f: PackedInt32Array, raw: PackedVector2Array, _l: float) -> void: got.append(raw))
+	mic.sample_rate = 48000
+	mic.chunk_frames = 480
+	var tone := func(rate: int, start: int, count: int) -> PackedVector2Array:
+		var out := PackedVector2Array()
+		for i in count:
+			var v := 0.5 * sin(TAU * 300.0 * float(start + i) / float(rate))
+			out.append(Vector2(v, v))
+		return out
+	mic._feed(tone.call(48000, 0, 1000), 48000)
+	mic._feed(tone.call(48000, 1000, 1000), 48000)
+	check(got.size() == 4 and got[0].size() == 480, "resample: 2000 frames at 48 kHz = 4 chunks of 480 (%d)" % got.size())
+	got.clear()
+	mic._in_buf.clear()
+	var fed := 0
+	for block in 10:  # 1 s at 44.1 kHz in uneven blocks
+		var n := 4410 + (block % 3) * 7 - 7
+		mic._feed(tone.call(44100, fed, n), 44100)
+		fed += n
+	var expected := int(float(fed) * 48000.0 / 44100.0 / 480.0)
+	check(absi(got.size() - expected) <= 1 and got[0].size() == 480, "resample 44.1 -> 48 kHz: %d chunks (expected about %d)" % [got.size(), expected])
+	var worst := 0.0
+	var idx := 0
+	for chunk in got:
+		for f in chunk:
+			var want := 0.5 * sin(TAU * 300.0 * float(idx) / 48000.0)
+			worst = maxf(worst, absf(f.x - want))
+			idx += 1
+	check(worst < 0.01, "resample: continuous 300 Hz tone across chunk edges (max error %.4f)" % worst)
+	mic.free()
+
+
+## EOS SDK log redaction and the clock check helpers (round 4, BUG-001). Sample values only.
+func test_eos_log_redaction() -> void:
+	var jwt := "eyJhbGciOiJSUzI1NiJ9.%s.c2lnbmF0dXJl" % Marshalls.utf8_to_base64('{"iat":1700000000,"sub":"x"}').replace("=", "").replace("+", "-").replace("/", "_")
+	var s := EOSSdkLog.sanitize("LogEOSRTC: token=abc123 Authorization: Bearer zzz9 id %s from 192.168.1.20:5000 and fe80:0:0:0:1:2:3:4 url https://api.example.com/rtc/join?room=R1&key=K2 secret\":\"S3\" code QX7P2M at 19:27:01" % jwt,
+		PackedStringArray(["QX7P2M"]))
+	for leaked in ["abc123", "zzz9", "eyJ", "192.168", "fe80", "room=R1", "K2", "S3", "QX7P2M"]:
+		check(not s.contains(leaked), "SDK log redaction removes %s (%s)" % [leaked, s])
+	check(s.contains("api.example.com/rtc/join") and s.contains("19:27:01") and s.begins_with("LogEOSRTC"), "SDK log redaction keeps hosts, times and text (%s)" % s)
+	check(EOSSdkLog.sanitize("x".repeat(1000)).length() <= EOSSdkLog.MAX_LINE_CHARS + 1, "SDK log lines are truncated")
+	var saved_prefix := EOSSdkLog.lobby_prefix
+	EOSSdkLog.lobby_prefix = LobbyCode.lobby_id_for("")
+	var lobby_line := EOSSdkLog.sanitize("Created lobby has an associated RTC Room. LobbyId=[%s] RoomName=[conf+-1]" % LobbyCode.lobby_id_for("ZH6BAB"))
+	check(not lobby_line.contains("ZH6BAB") and lobby_line.contains("RoomName=[%s]" % EOSProvider.room_tag("conf+-1")),
+		"SDK log masks lobby IDs (they contain the lobby code) and fingerprints room names (%s)" % lobby_line)
+	EOSSdkLog.lobby_prefix = saved_prefix
+	check(EOSProvider.jwt_issued_at(jwt) == 1700000000.0 and EOSProvider.jwt_issued_at("not a token") < 0.0, "clock check reads the token issue time")
+	check(EOSProvider.clock_text(2.0) == "within 5 s of" and EOSProvider.clock_text(-10800.0) == "3.0 h behind" and EOSProvider.clock_text(90.0) == "90 s ahead of",
+		"clock offset wording")
+	check(EOSProvider.room_tag("room-a") == EOSProvider.room_tag("room-a") and EOSProvider.room_tag("room-a") != EOSProvider.room_tag("room-b")
+		and not EOSProvider.room_tag("room-a").contains("room"), "voice room fingerprint is stable and hides the name")
+
+
+func test_voice_recorder() -> void:
+	var mic: MicCapture = Voice.mic
+	mic.set_process(false)  # headless: synthetic chunks only
+	var saved_consent: Variant = Settings.get_value("voice", "consent", "")
+	var saved_mode: Variant = Settings.get_value("voice", "mode", Voice.Mode.VOICE_ACTIVATION)
+	var saved_max := Voice.config.recorder_max_seconds
+	var station := RecorderStation.new()
+	add_child(station)
+	var recorder := station.recorder
+	Settings.set_value("voice", "consent", "granted")
+	Settings.set_value("voice", "mode", Voice.Mode.OFF)
+	check(recorder.start() != "" and not recorder.recording and not mic.is_requested(&"recorder"), "recorder: refused while the microphone is off")
+	Settings.set_value("voice", "mode", Voice.Mode.VOICE_ACTIVATION)
+	Voice.config.recorder_max_seconds = 0.5
+	check(station.start_recording() == "" and recorder.recording, "recorder: explicit start")
+	check(Voice._suppress.has(&"recording") and mic.is_requested(&"recorder"), "recorder: transmission blocked and microphone requested while recording")
+	var raw := PackedVector2Array()
+	raw.resize(mic.chunk_frames)
+	for i in raw.size():
+		var v := 0.2 * sin(TAU * 300.0 * i / float(mic.sample_rate))
+		raw[i] = Vector2(v, v)
+	for i in 30:
+		mic._process_chunk(raw)
+	check(recorder.recording and absf(recorder.seconds() - 0.3) < 0.02, "recorder: records chunks (%.2f s)" % recorder.seconds())
+	for i in 40:
+		mic._process_chunk(raw)
+	check(not recorder.recording and recorder.seconds() < 0.52, "recorder: stops at the maximum duration (%.2f s)" % recorder.seconds())
+	check(not Voice._suppress.has(&"recording") and not mic.is_requested(&"recorder"), "recorder: suppression and microphone released")
+	var wav := recorder.make_stream(true)
+	check(wav.loop_mode == AudioStreamWAV.LOOP_FORWARD and wav.loop_end == wav.data.size() / 2 and wav.mix_rate == mic.sample_rate, "recorder: looping 16-bit stream")
+	var sources := Acoustics.source_count()
+	station.play(true)
+	check(station.is_playing() and station.looping and sources >= 1, "recorder: local looped playback through a registered acoustics source (%d)" % sources)
+	station.max_loop_seconds = 0.05
+	station._process(0.1)
+	check(not station.is_playing(), "recorder: looped playback stops after max_loop_seconds")
+	station.clear()
+	check(not recorder.has_recording() and recorder.seconds() == 0.0 and station.player.stream == null, "recorder: clear frees the recording")
+	Voice.config.recorder_max_seconds = saved_max
+	Settings.set_value("voice", "consent", saved_consent)
+	Settings.set_value("voice", "mode", saved_mode)
+	station.queue_free()
+	await get_tree().process_frame
+	mic.set_process(true)
+
+
+## Vote kick rules (Task 30): required Yes per player count, ties pass, frozen requirement,
+## target cannot vote Yes, duplicate/ineligible votes refused, early failure, deadline.
+func test_vote_kick_rules() -> void:
+	var expected := {3: 2, 4: 2, 5: 3, 6: 3, 7: 4, 8: 4}
+	var ok := true
+	for n: int in expected:
+		ok = ok and VoteKick.required_yes(n, 0.5) == expected[n]
+	check(ok, "vote: required Yes = ceil(n × 0.5) for 3..8 players")
+	var roster := {}
+	for id in ["h", "a", "b", "t"]:
+		roster[id] = {name = id.to_upper()}
+	var vote := VoteKick.create(1, "a", "t", roster, 0.5, 30.0, 1000)
+	check(vote.required == 2 and vote.yes_count() == 1 and vote.evaluate(1000) == VoteKick.Result.PENDING, "vote: initiator's Yes counts, 1 of 2")
+	check(vote.cast("t", true) != "" and vote.cast("a", false) != "" and vote.cast("x", true) != "", "vote: target Yes, duplicate and outsider refused")
+	check(vote.cast("t", false) == "" and vote.cast("h", false) == "" and vote.evaluate(1000) == VoteKick.Result.PENDING, "vote: 1 Yes, 2 No, one open -> pending")
+	check(vote.cast("b", true) == "" and vote.evaluate(1000) == VoteKick.Result.PASSED, "vote: 2 Yes 2 No of 4 -> tie passes")
+	var early := VoteKick.create(2, "a", "t", roster, 0.5, 30.0, 0)
+	early.cast("h", false)
+	early.cast("b", false)
+	check(early.evaluate(0) == VoteKick.Result.FAILED, "vote: fails early when the requirement is out of reach")
+	var timed := VoteKick.create(3, "a", "t", roster, 0.5, 30.0, 0)
+	check(timed.evaluate(29999) == VoteKick.Result.PENDING and timed.evaluate(30000) == VoteKick.Result.FAILED, "vote: fails at the deadline")
+	var frozen := VoteKick.create(4, "a", "t", roster, 0.5, 30.0, 0)
+	frozen.forget("h")
+	frozen.forget("b")
+	check(frozen.required == 2 and frozen.evaluate(0) == VoteKick.Result.FAILED, "vote: leaving players never lower the requirement")
+	var three := VoteKick.create(5, "a", "t", {h = {name = "H"}, a = {name = "A"}, t = {name = "T"}}, 0.5, 30.0, 0)
+	three.cast("h", true)
+	check(three.required == 2 and three.evaluate(0) == VoteKick.Result.PASSED, "vote: 3 players, 2 Yes pass")
+	var packet := three.to_packet(0)
+	check((packet.eligible as Array).size() == 3 and var_to_bytes(packet).size() < 1000, "vote: state packet fits one EOS packet (%d bytes)" % var_to_bytes(packet).size())
+
+
+## Roster wire flag for the host global mute (Task 27).
+func test_roster_muted_flag() -> void:
+	var entry := {user_id = "u1", peer_id = 5, name = "Pat", ready = true, host = false, loaded = false, muted = true, order = 2, spawn = 1}
+	var encoded: Array[Dictionary] = [entry]
+	var decoded := Session.decode_roster_entry(Session.encode_roster(encoded)[0])
+	check(decoded.muted and decoded.ready and not decoded.host and decoded.order == 2, "roster: muted flag survives the wire format")
+	entry.muted = false
+	decoded = Session.decode_roster_entry(Session.encode_roster(encoded)[0])
+	check(not decoded.muted, "roster: unmuted flag")
+
+
+
+## Task 38: communication packets fit one EOS P2P packet (EOSG does not fragment); the development
+## voice transport packs int16 samples and stays under the ENet MTU.
+func test_comm_packet_sizes() -> void:
+	var max_len := int(Product.online("chat_max_length", 200))
+	var wide := String.chr(0x1F600).repeat(max_len * 2)  # 4-byte UTF-8 characters: the widest text
+	var entry := {kind = "player", user_id = "0123456789abcdef0123456789abcdef",
+		name = TextRules.sanitize_player_name(wide), text = TextRules.sanitize_chat(wide, max_len)}
+	var size := var_to_bytes(entry).size()
+	check(size + RPC_HEADROOM <= EOS_PACKET_LIMIT, "chat: widest broadcast %d bytes" % size)
+	check(var_to_bytes(wide.left(max_len)).size() + RPC_HEADROOM <= EOS_PACKET_LIMIT, "chat: widest request")
+	var frames := PackedInt32Array()
+	frames.resize(480)
+	for i in frames.size():
+		frames[i] = (i * 997) % 65536 - 32768
+	var data := PeerVoiceTransport.pack_frames(frames)
+	check(data.size() == 960 and PeerVoiceTransport.unpack_frames(data) == frames, "dev voice: int16 packing round trip")
+	check(var_to_bytes(data).size() + 40 + RPC_HEADROOM < 1392, "dev voice: 10 ms at 48 kHz under the ENet MTU")
+	check(var_to_bytes({holder = "0123456789abcdef0123456789abcdef"}).size() < 128, "voice device state")
+	print("  widest chat broadcast %d bytes, dev voice frame %d bytes (+ RPC header)" % [size, var_to_bytes(data).size()])
+
+
+## Lifecycle (Task 35): a confirmation dialog owned by a panel vanishes unanswered with it.
+func test_dialog_follows_owner() -> void:
+	var layer := Control.new()
+	var owner_panel := Control.new()
+	add_child(layer)
+	add_child(owner_panel)
+	var answered := [false]
+	var ask := func() -> void:
+		await ModalDialog.ask(layer, "Title", "Message", ["Yes", "Cancel"], "Cancel", owner_panel)
+		answered[0] = true
+	ask.call()
+	check(layer.get_child_count() == 1, "dialog: shown")
+	owner_panel.queue_free()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(layer.get_child_count() == 0 and not answered[0], "dialog: removed unanswered with its owner")
+	layer.queue_free()
+
+
+# --- Round 5: voice certificates -----------------------------------------------------------------
+
+## Public CA certificates (no secrets): "Amazon Root CA 1" as Epic's voice servers send it
+## (cross-signed by Starfield Services Root CA G2), and "Starfield Services Root CA G2" itself.
+const AMAZON_ROOT_CA_1_CROSS := (
+	"MIIEkjCCA3qgAwIBAgITBn+USionzfP6wq4rAfkI7rnExjANBgkqhkiG9w0BAQsFADCBmDELMAkGA1UEBhMCVVMxEDAOBgNV" +
+	"BAgTB0FyaXpvbmExEzARBgNVBAcTClNjb3R0c2RhbGUxJTAjBgNVBAoTHFN0YXJmaWVsZCBUZWNobm9sb2dpZXMsIEluYy4x" +
+	"OzA5BgNVBAMTMlN0YXJmaWVsZCBTZXJ2aWNlcyBSb290IENlcnRpZmljYXRlIEF1dGhvcml0eSAtIEcyMB4XDTE1MDUyNTEy" +
+	"MDAwMFoXDTM3MTIzMTAxMDAwMFowOTELMAkGA1UEBhMCVVMxDzANBgNVBAoTBkFtYXpvbjEZMBcGA1UEAxMQQW1hem9uIFJv" +
+	"b3QgQ0EgMTCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBALJ4gHHKeNXjca9HgFB0fW7Y14h29Jlo91ghYPl0hAEv" +
+	"rAIthtOgQ3pOsqTQNroBvo3bSMgHFzZM9O6II8c+6zf1tRn4SWiw3te5djgdYZ6k/oI2peVKVuRF4fn9tBb6dNqcmzU5L/qw" +
+	"IFAGbHrQgLKm+a/sRxmPUDgH3KKHOVj4utWp+UhnMJbulHheb4mjUcAwhmahRWa6VOujw5H5SNz/0egwLX0tdHA114gk957E" +
+	"WW67c4cX8jJGKLhD+rcdqsq08p8kDi1L93FcXmn/6pUCyziKrlA4b9v7LWIbxcceVOF34GfID5yHI9Y/QCB/IIDEgEw+OyQm" +
+	"jgSubJrIqg0CAwEAAaOCATEwggEtMA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgGGMB0GA1UdDgQWBBSEGMyFNOy8" +
+	"DJSULghZnMeyEE4KCDAfBgNVHSMEGDAWgBScXwDfqgHXMCs4iKK4bUqc8hGRgzB4BggrBgEFBQcBAQRsMGowLgYIKwYBBQUH" +
+	"MAGGImh0dHA6Ly9vY3NwLnJvb3RnMi5hbWF6b250cnVzdC5jb20wOAYIKwYBBQUHMAKGLGh0dHA6Ly9jcnQucm9vdGcyLmFt" +
+	"YXpvbnRydXN0LmNvbS9yb290ZzIuY2VyMD0GA1UdHwQ2MDQwMqAwoC6GLGh0dHA6Ly9jcmwucm9vdGcyLmFtYXpvbnRydXN0" +
+	"LmNvbS9yb290ZzIuY3JsMBEGA1UdIAQKMAgwBgYEVR0gADANBgkqhkiG9w0BAQsFAAOCAQEAYjdCXLwQtT6LLOkMm2xF4gcA" +
+	"evnFWAu5CIw+7bMlPLVvUOTNNWqnkzSWMiGpSESrnO09tKpzbeR/FoCJbM8oAxiDR3mjEH4wW6w7sGDgd9QIpuEdfF7Au/ma" +
+	"eyKdpwAJfqxGF4PcnCZXmTA5YpaP7dreqsXMGz7KQ2hsVxa81Q4gLv7/wmpdLqBKbRRYh5TmOTFffHPLkIhqhBGWJ6bt2YFG" +
+	"pn6jcgAKUj6DiAdjd4lpFw85hdKrCEVN0FE6/V1dN2RMfjCyVSRCnTawXZwXgWHxyvkQAiSr6w10kY17RSlQOYiypok1JR4U" +
+	"akcjMS9cmvqtmg5iUaQqqcT5NJ0hGA==")
+const STARFIELD_SERVICES_G2 := (
+	"MIID7zCCAtegAwIBAgIBADANBgkqhkiG9w0BAQsFADCBmDELMAkGA1UEBhMCVVMxEDAOBgNVBAgTB0FyaXpvbmExEzARBgNV" +
+	"BAcTClNjb3R0c2RhbGUxJTAjBgNVBAoTHFN0YXJmaWVsZCBUZWNobm9sb2dpZXMsIEluYy4xOzA5BgNVBAMTMlN0YXJmaWVs" +
+	"ZCBTZXJ2aWNlcyBSb290IENlcnRpZmljYXRlIEF1dGhvcml0eSAtIEcyMB4XDTA5MDkwMTAwMDAwMFoXDTM3MTIzMTIzNTk1" +
+	"OVowgZgxCzAJBgNVBAYTAlVTMRAwDgYDVQQIEwdBcml6b25hMRMwEQYDVQQHEwpTY290dHNkYWxlMSUwIwYDVQQKExxTdGFy" +
+	"ZmllbGQgVGVjaG5vbG9naWVzLCBJbmMuMTswOQYDVQQDEzJTdGFyZmllbGQgU2VydmljZXMgUm9vdCBDZXJ0aWZpY2F0ZSBB" +
+	"dXRob3JpdHkgLSBHMjCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBANUMOsQq+U7i9b4Zl1+OiFOxHz/Lz58gE20p" +
+	"OsgPfTz3a3Y4Y9k2YKibXlwAgLIvWX/2h/klQ4bnaRtSmpDhcePYLQ1Ob/bISdm28xpWriu2dBTrz/sm4xq6HZYuajtYlIlH" +
+	"Vv8loJNwU4PahHQUw2eeBGg6345AWh1KTs9DkTvnVtYAcMtS7nt9rjrnvDH5RfbCYM8TWQIrgMw0R9+53pBlbQLPLJGmpufe" +
+	"hRhJfGZOozptqbXuNC66DQO4M99H67FrjSXZm86B0UVGMpZwh94CDklDhbZsc7tk6mFBrMnUVN+HL8cisibMn1lUaJ/8viov" +
+	"xFUcdUBgF4UCVTmLfwUCAwEAAaNCMEAwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAQYwHQYDVR0OBBYEFJxfAN+q" +
+	"AdcwKziIorhtSpzyEZGDMA0GCSqGSIb3DQEBCwUAA4IBAQBLNqaEd2ndOxmfZyMIbw5hyf2E3F/YNoHN2BtBLZ9g3ccaaNnR" +
+	"bobhiCPPE95Dz+I0swSdHynVv/heyNXBve6SbzJ08pGCL72CQnqtKrcgfU28elUSwhXqvfdqlS5sdJ/PHLTyxQGjhdByPq1z" +
+	"qwubdQxtRbeOlKyWN7Wg0I8VRw7j6IPdj/3vQQF3zCepYoUz8jcI73HPdwbeyBkdiEDPfUYd/x7H4c7/I9vG+o1VTqkC50cR" +
+	"Rj70/b17KSa7qWFiNyi2LSr2EIZkyXCn0q23KXB56jzaYyWf/Wi3MOxw+3WKt21gZ7IeyLnp2KhvAotnDU0mV3HaIPzBSlCN" +
+	"sSi6")
+
+
+static func _pem(b64: String) -> String:
+	return "-----BEGIN CERTIFICATE-----
+%s
+-----END CERTIFICATE-----
+" % b64
+
+
+func test_voice_certificates() -> void:
+	var amazon := EOSCertificates.pem_blocks(_pem(AMAZON_ROOT_CA_1_CROSS))
+	var starfield := EOSCertificates.pem_blocks(_pem(STARFIELD_SERVICES_G2))
+	check(amazon.size() == 1 and starfield.size() == 1, "PEM blocks decode")
+	check(EOSCertificates.spki_sha256(amazon[0]) == EOSCertificates.VOICE_ROOTS["Amazon Root CA 1"],
+		"subject public key hash of Amazon Root CA 1 matches Amazon's published value")
+	check(EOSCertificates.spki_sha256(starfield[0]) == EOSCertificates.VOICE_ROOTS["Starfield Services Root CA G2"],
+		"subject public key hash of Starfield Services Root CA G2 matches Amazon's published value")
+	check(EOSCertificates.spki_sha256(PackedByteArray([0x30, 0x82, 0x10])) == "" and EOSCertificates.spki_sha256(PackedByteArray()) == "",
+		"truncated DER is rejected")
+	var both := EOSCertificates.read_store(_pem(AMAZON_ROOT_CA_1_CROSS) + _pem(STARFIELD_SERVICES_G2))
+	check(both.count == 2 and both.found.values() == [true, true] and EOSCertificates.store_ok(both), "store with both voice roots")
+	var none := EOSCertificates.read_store(_pem(AMAZON_ROOT_CA_1_CROSS).replace("MII", "MIX"))
+	check(not EOSCertificates.store_ok(none), "store without voice roots is not ok (%s)" % EOSCertificates.store_text(none))
+	var one := EOSCertificates.read_store(_pem(STARFIELD_SERVICES_G2))
+	check(EOSCertificates.store_ok(one) and EOSCertificates.store_text(one).contains("Amazon Root CA 1 missing")
+		and EOSCertificates.store_text(one).contains("Starfield Services Root CA G2 present"), "store text names each root (%s)" % EOSCertificates.store_text(one))
+	check(EOSCertificates.store_text({}) == "Windows root store not readable", "unreadable store")
+	# Round 6: the repair result is worded for the player; the technical text moves to `detail`.
+	var ok := EOSVoiceTransport.repair_result({ok = true, message = "Windows now has a root certificate (x).", detail = "exit 0, HTTP 200"})
+	check(ok.ok and ok.restart and ok.message == EOSVoiceTransport.READY_TEXT, "successful repair: ready text, restart")
+	var bad := EOSVoiceTransport.repair_result({ok = false, message = "Windows did not add the missing root certificate (exit 6).", detail = "exit 6"})
+	check(not bad.ok and not bad.restart and bad.message == EOSVoiceTransport.FAILED_TEXT and bad.detail.contains("(exit 6)"),
+		"failed repair: short text, technical detail kept")
+	for text: String in [EOSVoiceTransport.CERTIFICATE_MESSAGE, EOSVoiceTransport.SETUP_TEXT, EOSVoiceTransport.READY_TEXT, EOSVoiceTransport.FAILED_TEXT]:
+		var lower := text.to_lower()
+		check(not (lower.contains("ssl") or lower.contains("tls") or lower.contains("eos") or lower.contains("rtc") or lower.contains("root")
+			or lower.contains("epic") or lower.contains("game-specific")), "player-facing text is non-technical: %s" % text.left(40))
+
+
+func test_probe_loss() -> void:
+	# Host: round trip; a ping counts once it is ANSWER_TIMEOUT_MSEC old.
+	var h := ProbeLoss.new()
+	for i in 10:
+		h.sent(2, i * 1000)
+		if i != 3:
+			h.answered(2, i * 1000)
+	h.answered(2, 99999)  # never sent: ignored
+	check(is_equal_approx(h.peer_loss(2, 12000), 0.1), "host: 1 of 10 probes lost")
+	check(is_equal_approx(h.peer_loss(2, 10000), 0.125), "host: probes still within the answer time are not counted")
+	check(h.peer_loss(2, 6000) == -1.0 and h.peer_loss(5, 12000) == -1.0, "host: fewer than 5 probes due or unknown peer = not measured")
+	for i in range(10, 60):
+		h.sent(2, i * 1000)
+	check(is_equal_approx(h.peer_loss(2, 63000), 1.0) and (h._sent[2] as Array).size() <= 34, "host: window of 30 probes, bounded memory")
+	h.forget(2)
+	check(h.peer_loss(2, 63000) == -1.0, "host: forgotten peer")
+	# Client: one way, from gaps in the host's send times.
+	var c := ProbeLoss.new()
+	for i in 10:
+		if i != 4 and i != 7:
+			c.received(i * 1000 + 500000)
+	c.received(503000)  # a duplicate of t=3000 is ignored
+	check(is_equal_approx(c.host_loss(), 0.2), "client: 2 of 10 pings missing")
+	var hitch := ProbeLoss.new()
+	for t in [0, 1000, 2000, 4500, 4516, 5000, 6000]:  # host frame hitch: late pings sent in a burst
+		hitch.received(t)
+	check(hitch.host_loss() == 0.0, "client: a host hitch is not loss")
+	var late := ProbeLoss.new()
+	for t in [0, 1000, 2000, 3000, 4000]:
+		late.received(t)
+	for t in [7000, 6000, 5000]:  # read out of order after this PC's own hitch
+		late.received(t)
+	check(late.host_loss() == 0.0, "client: pings read late or out of order after a local hitch are not loss")
+	var few := ProbeLoss.new()
+	few.received(0)
+	few.received(1000)
+	check(few.host_loss() == -1.0 and ProbeLoss.new().host_loss() == -1.0, "client: not measured before 5 probes")
+
+
+func test_voice_failure_classification() -> void:
+	var W := EOS.Logging.LogLevel.Warning
+	var E := EOS.Logging.LogLevel.Error
+	var I := EOS.Logging.LogLevel.Info
+	# Lines from the laptop's round 4 self-test log (godot laptop.log, 2026-12-03).
+	var ssl := ["LogWebSockets", W, "Lws(Error): SSL error: unable to get local issuer certificate (preverify_ok=0;err=20;depth=2)"]
+	var media := ["LogEOSRTC", E, "[MediaService] Connection error. Error: WebSocketConnectionError, Description: WebSocket control channel error. Error=\"client connect failed\""]
+	var ended := ["LogEOSRTC", I, "RTCRoom Conference End. ResultCode=[EOS_NoConnection] Details=[Failed to initialize a websocket connection]"]
+	var tick := ["LogEOSRTC", W, "TickTracker Ticks have been delayed. TimePeriod=[10.013999s] TickIntervalThreshold=[40ms]"]
+	var join := ["LogEOSRTC", I, "RTCRoom JoinRoom. Tag=[LobbyApi] MsUrl=[wss://signaling-service-prod.use1.live.rtcp.on.epicgames.com/ws?<redacted> Features=[Audio]"]
+	check(EOSSdkLog.classify(ssl[0], ssl[1], ssl[2]) == "certificate", "SSL certificate error is a certificate failure")
+	check(EOSSdkLog.classify(media[0], media[1], media[2]) == "connection", "websocket error is a connection failure")
+	check(EOSSdkLog.classify(ended[0], ended[1], ended[2]) == "connection", "conference end without connection is a connection failure")
+	check(EOSSdkLog.classify(tick[0], tick[1], tick[2]) == "", "SDK timing warnings are not voice problems")
+	check(EOSSdkLog.classify("LogEOSAuth", E, "SSL error: certificate") == "", "other categories are not voice problems")
+	check(EOSSdkLog.classify(join[0], join[1], join[2]) == "", "room join info is not a problem")
+	check(EOSSdkLog.voice_server_host(join[2]) == "signaling-service-prod.use1.live.rtcp.on.epicgames.com", "voice server host from the join line")
+	var log := EOSSdkLog.new()
+	var kinds: Array = []
+	log.voice_failure_detected.connect(func(kind: String, _d: String) -> void: kinds.append(kind))
+	for line: Array in [join, ssl, media, ended, tick]:
+		log._track_voice(line[0], line[1], line[2])
+	check(kinds == ["certificate"] and log.voice_failure == "certificate" and log.voice_problem.begins_with("LogWebSockets: Lws(Error): SSL error"),
+		"the certificate error stays the voice problem after later errors and warnings (%s; %s)" % [kinds, log.voice_problem])
+	check(log.voice_host == "signaling-service-prod.use1.live.rtcp.on.epicgames.com", "voice host kept")
+	log.reset_voice()
+	check(log.voice_problem == "" and log.voice_failure == "", "reset for the next lobby")
+	kinds.clear()
+	for line: Array in [media, tick, ssl]:
+		log._track_voice(line[0], line[1], line[2])
+	check(kinds == ["connection", "certificate"] and log.voice_failure == "certificate", "a certificate error found later upgrades the failure (%s)" % [kinds])
+	log.reset_voice()
+	log._track_voice(tick[0], tick[1], tick[2])
+	check(log.voice_problem == "", "a timing warning alone is no voice problem")
+	log.free()

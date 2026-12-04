@@ -25,6 +25,8 @@ var _loading_world := false
 var _world_path := ""
 var _escape_menu: EscapeMenu
 var _settings: SettingsPanel
+var _player_panel: PlayerManagementPanel
+var _consent_open := false
 var _exiting := false
 var _modal_panels := 0
 
@@ -56,6 +58,16 @@ func _ready() -> void:
 	_on_session_state(Session.state)
 	if Profile.startup_error != "":
 		ModalDialog.ask(_dialogs, "Profile", Profile.startup_error, ["OK"])
+	if VoiceSelfTest.requested():
+		# Diagnostic (communication.md "Voice self-test"): EOS voice round trip on this PC.
+		var test := VoiceSelfTest.new()
+		test.finished.connect(func(passed: bool, summary: String) -> void:
+			var repair := "" if passed or Voice.transport == null else Voice.transport.repair_action()
+			var choice: String = await ModalDialog.ask(_dialogs, "Voice self-test: %s" % ("PASS" if passed else "FAIL"), summary,
+				["OK"] if repair == "" else [repair, "OK"])
+			if repair != "" and choice == repair:
+				VoiceRepair.run(_dialogs))
+		add_child(test)
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--smoke-exit="):
 			# Test aid: start normally, then leave through the regular exit path after N seconds.
@@ -83,6 +95,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			_close_escape_menu()
 		else:
 			_open_escape_menu()
+	elif event.is_action_pressed("player_management") and gameplay_input_allowed():
+		get_viewport().set_input_as_handled()
+		open_player_panel()
 	elif event is InputEventMouseButton and event.pressed:
 		_update_mouse()
 
@@ -153,6 +168,7 @@ func quit_app() -> void:
 
 
 func _on_session_state(state: Session.State) -> void:
+	_close_player_panel()
 	if state != Session.State.ACTIVE:
 		_close_escape_menu()
 	match state:
@@ -167,8 +183,12 @@ func _on_session_state(state: Session.State) -> void:
 		Session.State.LOBBY:
 			_unload_world()
 			_show(LobbyScreen, "lobby")
+			_ask_voice_consent.call_deferred()
 		Session.State.STARTING, Session.State.LOADING:
+			_close_player_panel()
 			_show_progress("Loading match", "Cancel", "", true)
+			if is_instance_valid(_world) and not _loading_world:
+				_unload_world()  # host restart: drop the old match, load a fresh one
 			_load_world()
 		Session.State.ACTIVE:
 			_show_match_hud()
@@ -185,6 +205,20 @@ func _on_session_state(state: Session.State) -> void:
 	else:
 		Audio.play_music()
 	_update_mouse()
+
+
+## First lobby with voice available: the microphone notice (communication.md "Microphone
+## notice"). Nothing is captured or sent before "Enable microphone"; Escape keeps it off. The
+## choice is saved per profile and can be changed in Settings > Voice.
+func _ask_voice_consent() -> void:
+	if not Voice.available() or Voice.consent() != "" or _consent_open or Session.state != Session.State.LOBBY:
+		return
+	_consent_open = true
+	var choice := await ModalDialog.ask(_dialogs, "Voice chat",
+		"This session has voice chat. With the microphone enabled, %s transmits your voice to the players in your session while you speak (voice activation; push-to-talk is available in Settings > Voice). Voice is never recorded or stored." % Product.game_name(),
+		["Enable microphone", "Keep microphone off"])
+	_consent_open = false
+	Voice.set_consent(choice == "Enable microphone")
 
 
 func _show(script: GDScript, kind: String, configure: Callable = Callable()) -> void:
@@ -221,7 +255,7 @@ func _show_match_hud() -> void:
 func _show_failure() -> void:
 	Audio.play_ui(&"error")
 	var choices: PackedStringArray = ["Retry", "OK"] if Session.has_retry() else ["OK"]
-	var choice := await ModalDialog.ask(_dialogs, "Connection problem", Session.last_error, choices, "OK")
+	var choice := await ModalDialog.ask(_dialogs, Session.last_error_title, Session.last_error, choices, "OK")
 	if Session.state != Session.State.FAILED:
 		return
 	if choice == "Retry":
@@ -237,6 +271,25 @@ func _open_escape_menu() -> void:
 	_update_mouse()
 
 
+## Player Stats & Management (administration.md): Tab in a match, the Escape menu, the lobby.
+func open_player_panel() -> void:
+	if _player_panel or not Session.is_in_session() or not Admin.player_management_enabled():
+		return
+	_close_escape_menu()
+	_player_panel = PlayerManagementPanel.new()
+	_player_panel.closed.connect(func() -> void:
+		_player_panel = null
+		_update_mouse())
+	_overlay.add_child(_player_panel)
+	_update_mouse()
+
+
+func _close_player_panel() -> void:
+	if is_instance_valid(_player_panel):
+		_player_panel.close()
+	_player_panel = null
+
+
 func _close_escape_menu() -> void:
 	if is_instance_valid(_escape_menu):
 		_escape_menu.queue_free()
@@ -247,11 +300,45 @@ func _close_escape_menu() -> void:
 ## True while the match owns keyboard and mouse: ACTIVE, no menu, settings, dialog or overlay
 ## panel open, and no focused text field (Batch 03 chat). PlayerInput reads nothing otherwise.
 func gameplay_input_allowed() -> bool:
-	if Session.state != Session.State.ACTIVE or _escape_menu != null or _settings != null \
+	if Session.state != Session.State.ACTIVE or _escape_menu != null or _settings != null or _player_panel != null \
 			or _dialogs.get_child_count() > 0 or _exiting or _modal_panels > 0:
 		return false
+	return not text_input_focused()
+
+
+## True while a text field (chat) has keyboard focus: push-to-talk and shortcuts stay idle.
+func text_input_focused() -> bool:
 	var focus := get_viewport().gui_get_focus_owner()
-	return not (focus is LineEdit or focus is TextEdit)
+	return focus is LineEdit or focus is TextEdit
+
+
+## Push-to-talk (and other voice keys) listen in the lobby and match unless a text field,
+## dialog, settings or escape menu has the input or the window lost focus.
+func voice_keys_allowed() -> bool:
+	return voice_keys_block_reason() == ""
+
+
+## Test hook (input_gate_probe only): a probe window the OS started behind another application
+## has no focus; the probe checks the focus gate first, then sets this to test the rest.
+var assume_window_focus := false
+
+
+## Why voice keys are ignored right now ("" = they listen); shown in the outgoing voice status.
+func voice_keys_block_reason() -> String:
+	if _settings != null:
+		return "settings open"
+	if _escape_menu != null or _dialogs.get_child_count() > 0 or _exiting:
+		return "menu open"
+	if not get_window().has_focus() and not assume_window_focus:
+		return "game window not focused"
+	if text_input_focused():
+		return "typing in a text field"
+	return ""
+
+
+## Re-evaluates cursor capture after an overlay (chat, panels) opened or closed.
+func refresh_input() -> void:
+	_update_mouse()
 
 
 ## Overlay panels that need the cursor (e.g. a readable sign) register while open.

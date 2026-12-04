@@ -6,8 +6,9 @@
 extends Node3D
 
 const FPS := 60.0
-const EXPECTED_ENTITIES := 13  # ball + 8 doors + 4 switches
-const EXPECTED_SIGNS := 6
+const EXPECTED_ENTITIES := 21  # ball + 12 doors + 4 switches + 4 voice devices (Batch 03)
+const EXPECTED_SIGNS := 12  # 6 (Batch 02) + voice/chat, players, intercoms, radio, recording, range lane (Batch 03)
+const EXPECTED_EMITTERS := 2  # sound-area test emitter, dark-room machine (Batch 03)
 
 var map: MatchWorld
 var player: PlayerCharacter
@@ -49,6 +50,25 @@ func _run() -> void:
 		ids[e.get("net_id")] = true
 	_check(WorldSync.entities.size() == EXPECTED_ENTITIES and ids.size() == EXPECTED_ENTITIES,
 			"networked entities with unique ids", "%d entities, %d ids" % [WorldSync.entities.size(), ids.size()])
+	# Voice devices (Batch 03): each pairs with at least one other device and has a known profile.
+	var devices := WorldSync.entities.filter(func(e: Node) -> bool: return e is VoiceDevice)
+	var paired := 0
+	for d: VoiceDevice in devices:
+		var partners := devices.filter(func(o: VoiceDevice) -> bool: return o != d and o.receives_from(d.net_id))
+		if partners.size() >= 1 and d.voice_profile() != null:
+			paired += 1
+	_check(devices.size() == 4 and paired == 4 and map.find_children("*", "RecorderStation", true, false).size() == 1,
+			"voice devices paired, recording station present", "%d/%d paired" % [paired, devices.size()])
+	# Round 6: the radio demonstration (owner did not find it in round 5): both stations exist where
+	# the signs say, are paired with each other only, and use the radio profile.
+	var south := map.find_child("RadioSouth", true, false) as VoiceDevice
+	var north := map.find_child("RadioNorth", true, false) as VoiceDevice
+	var intercom := map.find_child("IntercomRoomAIntercom", true, false) as VoiceDevice
+	_check(south != null and north != null and intercom != null and south.receives_from(north.net_id) and north.receives_from(south.net_id)
+			and not south.receives_from(intercom.net_id) and not intercom.receives_from(south.net_id) and south.profile_id == &"radio"
+			and south.global_position.distance_to(Vector3(-14, 0, 40)) < 0.5 and north.global_position.distance_to(Vector3(8, 0, -20)) < 0.5
+			and map.find_child("RadioSign", true, false) != null,
+			"radio demonstration: south (-14, 40) and north (8, -20) paired with each other only, radio profile, sign present", "")
 
 	# Signs: each one found by an interaction ray from 1.5 m in front of its board.
 	var signs := get_tree().get_nodes_in_group(&"interactable").filter(func(n: Node) -> bool: return n is ReadableSign)
@@ -64,11 +84,16 @@ func _run() -> void:
 			print("  sign not readable: %s" % s.name)
 	_check(signs.size() == EXPECTED_SIGNS and readable == signs.size(), "readable signs reachable", "%d/%d" % [readable, signs.size()])
 
-	# Sound emitter: looping on the Ambience bus.
+	# Sound emitters: looping, heard on the Ambience bus (Batch 03: through a pooled acoustic bus
+	# (Acoustics) that sends to Ambience).
 	var emitters := map.find_children("*", "SoundEmitter", true, false)
-	var emitter := emitters[0] as SoundEmitter if emitters.size() == 1 else null
-	_check(emitter != null and emitter.playing and emitter.bus == &"Ambience" and emitter.stream != null,
-			"test emitter playing", "%d emitters" % emitters.size())
+	var emitters_ok := 0
+	for emitter: SoundEmitter in emitters:
+		var emitter_bus := AudioServer.get_bus_index(emitter.bus)
+		if emitter.playing and emitter.stream != null and emitter_bus != -1 				and (emitter.bus == &"Ambience" or AudioServer.get_bus_send(emitter_bus) == &"Ambience"):
+			emitters_ok += 1
+	_check(emitters.size() == EXPECTED_EMITTERS and emitters_ok == emitters.size(), "environment emitters playing",
+			"%d/%d" % [emitters_ok, emitters.size()])
 
 	# Jump blocks (z = -6, east): 0.3 m is a step, 0.6 m needs a jump.
 	await _place(Vector3(16.5, 0.05, -6.0), -PI * 0.5)
@@ -202,6 +227,8 @@ func _crosshair_cases() -> void:
 			map.find_child("CeilingLampNorthSwitch", true, false)]
 	objects.append(map.find_children("*", "Door", true, false)[0])
 	objects.append(map.find_children("*", "ReadableSign", true, false)[0])
+	for device_name in ["IntercomRoomAIntercom", "RadioSouth", "RecorderStation"]:
+		objects.append(map.find_child(device_name, true, false))
 	for third in [false, true]:
 		player.set_third_person(third)
 		await _frames(30)

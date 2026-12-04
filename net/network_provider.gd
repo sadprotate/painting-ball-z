@@ -93,6 +93,18 @@ func is_lobby_member(_user_id: String) -> bool:
 	return true
 
 
+## Host only: removes a member from the current lobby (administration.md). Providers without
+## lobby membership rely on the session's own exclusion. Never blocks.
+func kick_member(_user_id: String) -> void:
+	pass
+
+
+## Voice channel of the current lobby (communication.md), or null when the provider has none.
+## Created once by the Voice autoload; started when a lobby is entered.
+func create_voice_transport() -> VoiceTransport:
+	return null
+
+
 # --- Transport -----------------------------------------------------------------------------
 
 ## Peer that accepts client connections for the current lobby (host = peer ID 1).

@@ -11,6 +11,8 @@ var _ready_button: Button
 var _start_button: Button
 var _start_hint: Label
 var _connection: Label
+var _voice: Label
+var _voice_repair: Button
 
 
 func _ready() -> void:
@@ -35,6 +37,14 @@ func _ready() -> void:
 	_roster = ItemList.new()
 	_roster.focus_mode = Control.FOCUS_NONE
 	left.add_child(UIKit.expand(_roster, true))
+	var banner := VoteBanner.new()
+	left.add_child(banner)
+	_voice = UIKit.label("", &"DimLabel", true)
+	_voice.visible = Product.voice_enabled()
+	left.add_child(_voice)
+	_voice_repair = UIKit.button("Enable Voice Chat", func() -> void: VoiceRepair.run(App.instance.dialog_layer(), self))
+	_voice_repair.visible = false
+	left.add_child(_voice_repair)
 	columns.add_child(left)
 	var right := UIKit.vbox()
 	UIKit.expand(right, true)
@@ -49,6 +59,7 @@ func _ready() -> void:
 	_chat_input.text_submitted.connect(func(_t: String) -> void: _send_chat())
 	chat_row.add_child(_chat_input)
 	chat_row.add_child(UIKit.button("Send", _send_chat))
+	chat_row.visible = Product.text_chat_enabled()
 	right.add_child(chat_row)
 	columns.add_child(right)
 	_connection = UIKit.label("", &"DimLabel")
@@ -56,6 +67,8 @@ func _ready() -> void:
 	var row := UIKit.hbox()
 	_start_hint = UIKit.expand(UIKit.label("", &"DimLabel", true))
 	row.add_child(_start_hint)
+	if Admin.player_management_enabled():
+		row.add_child(UIKit.button("Players", func() -> void: App.instance.open_player_panel()))
 	row.add_child(UIKit.button("Settings", func() -> void: App.instance.open_settings()))
 	row.add_child(UIKit.button("Leave Lobby", _leave, &"back"))
 	_ready_button = UIKit.button("Ready", func() -> void: Session.set_ready(not _local_ready()), &"confirm")
@@ -67,6 +80,8 @@ func _ready() -> void:
 	box.add_child(row)
 	Session.roster_changed.connect(_refresh)
 	Session.chat_received.connect(_append_chat)
+	Voice.speaking_changed.connect(func(_u: String, _on: bool) -> void: _refresh())
+	Voice.changed.connect(_refresh)
 	for entry in Session.chat_history:
 		_append_chat(entry, false)
 	_refresh()
@@ -98,11 +113,23 @@ func _refresh() -> void:
 		var ping := ""
 		if Session.pings.has(entry.user_id):
 			ping = " · %d ms" % int(Session.pings[entry.user_id])
-		var line := "%s%s   %s%s%s" % [
-			entry.name, " (host)" if entry.host else "", "READY" if entry.ready else "not ready", ping,
-			"   (you)" if entry.user_id == Session.local_user_id() else ""]
+		var line := "%s %s%s   %s%s%s%s" % [
+			_voice_mark(entry.user_id), entry.name, " (host)" if entry.host else "", "READY" if entry.ready else "not ready", ping,
+			_voice_note(entry.user_id), "   (you)" if entry.user_id == Session.local_user_id() else ""]
 		_roster.add_item(line)
 	_ready_button.text = "Unready" if _local_ready() else "Ready"
+	if _voice.visible:
+		_voice.text = "Voice: %s · %s · %s" % [Voice.MODE_LABELS[Voice.effective_mode()], Voice.transmission_status(), Voice.channel_status()]
+		if Voice.transport != null and Voice.transport.state == VoiceTransport.State.FAILED:
+			_voice.text += "
+" + Voice.transport.status_message
+		var repair := Voice.transport.repair_action() if Voice.transport != null and Voice.transport.state != VoiceTransport.State.CONNECTED else ""
+		_voice_repair.visible = repair != ""
+		_voice_repair.text = repair + "…"
+		# Round 6: the "Voice chat setup" dialog appears by itself once per game run (not during the
+		# voice self-test, whose result dialog offers it).
+		if repair != "" and Voice.transport.state == VoiceTransport.State.FAILED and not VoiceSelfTest.requested():
+			VoiceRepair.offer(App.instance.dialog_layer(), self)
 	_start_button.disabled = not Session.can_start()
 	if Session.is_host:
 		_start_hint.text = "Start when everyone, including you, is ready." if not Session.all_ready() else "Everyone is ready."
@@ -155,3 +182,19 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("pause_menu"):
 		get_viewport().set_input_as_handled()
 		_leave()
+
+
+## Speaking indicator in front of a roster name (">>" while speaking).
+static func _voice_mark(user_id: String) -> String:
+	return ">>" if Product.voice_enabled() and Voice.is_speaking(user_id) else "  "
+
+
+static func _voice_note(user_id: String) -> String:
+	if not Product.voice_enabled():
+		return ""
+	if Voice.is_admin_muted(user_id):
+		return " · muted by host"
+	if user_id != Session.local_user_id() and Voice.player_prefs(user_id).muted:
+		return " · muted by you"
+	return ""
+

@@ -102,3 +102,4 @@ See player.md "Flashlight": `F` toggles a `SpotLight3D` under the head; the flag
 - Batch 02 playtest R01: targeting along the crosshair ray with eye reach/line-of-sight checks (`PlayerInteractor.pick`, `PlayerCharacter.crosshair_transform`).
 - Batch 03 T19–T24: `request_entity_action`; voice devices (hold-E intercoms/radios, host-owned `holder`) and the recording station (communication.md).
 - Batch 02 T28: readable signs and reading panel; T29: entity states included in `WorldSync.capture_snapshot()` (sessions.md "World snapshot").
+- Batch 06 (BUG_REGISTER.md): a door redraws at once when only its swing side changes (W05); a prop restored while the session is frozen stays still and resumes with the restored velocity (W06); an intercom/radio state naming another holder ends the local hold (W07).

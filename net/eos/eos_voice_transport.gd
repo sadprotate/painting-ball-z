@@ -172,10 +172,8 @@ func set_admin_mute(user_id: String, muted: bool) -> void:
 	o.lobby_id = _lobby_id
 	o.target_user_id = user_id
 	o.hard_mute = muted
-	var handler := func(data: Dictionary) -> void:
-		AppLog.info("voice", "EOS hard mute %s: %s." % ["on" if muted else "off", EOS.result_str(int(data.get("result_code", -1)))])
-	IEOS.lobby_interface_hard_mute_member_callback.connect(handler, CONNECT_ONE_SHOT)
-	EOS.Lobby.LobbyInterface.hard_mute_member(o)
+	_provider()._log_call("EOS hard mute %s" % ("on" if muted else "off"), IEOS.lobby_interface_hard_mute_member_callback,
+		o, EOS.Lobby.LobbyInterface.hard_mute_member)
 
 
 func _process(delta: float) -> void:

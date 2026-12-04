@@ -133,6 +133,7 @@ func test_snapshot_buffer() -> void:
 	check(absf((s.pos as Vector3).x - 102.55) < 0.01, "extrapolated x %.3f" % (s.pos as Vector3).x)
 	s = buf.sample(12500)  # far past: extrapolation capped at 200 ms
 	check(absf((s.pos as Vector3).x - 102.6) < 0.01, "extrapolation cap x %.3f" % (s.pos as Vector3).x)
+	check((s.vel as Vector3) == Vector3.ZERO, "B06-W01: no states past the cap: the proxy stands still")
 	buf.push(10100, {pos = Vector3(-1, 0, 0)}, 12600)
 	check(absf((buf.newest().pos as Vector3).x - 102.5) < 0.01, "out-of-order state ignored")
 	buf.clear()
@@ -1197,6 +1198,76 @@ func test_reservations_and_session_state() -> void:
 	check(size < 3 * SnapshotTransfer.CHUNK_PAYLOAD, "session snapshot stays small (%d B)" % size)
 	Session._reset_session()
 	check(Session.roster.is_empty() and Session.epoch == 0 and not Session.recovery.is_active(), "reset")
+
+
+## Batch 06 fixes with pure logic (BUG_REGISTER.md): chat separators, order bytes, reservation
+## ages after a crash migration, the client countdown, a door's swing redraw.
+func test_batch06_fixes() -> void:
+	check(TextRules.sanitize_chat("a b c", 50) == "a b c", "B06-S06: line separators cannot forge chat lines")
+	Session._reset_session()
+	Session.is_host = true
+	Session._next_order = 0
+	Session._add_roster_entry("a", 1, "Ann", true)
+	Session._next_order = 256
+	Session._add_roster_entry("b", 5, "Bob", false)
+	check(int(Session.roster.b.order) & 0xFF != int(Session.roster.a.order) & 0xFF, "B06-V08/W04: order bytes stay unique (%d)" % int(Session.roster.b.order))
+	Session._reserve(Session.roster.b)
+	var data: Dictionary = Session._capture_section({})
+	Session._reserve_until.clear()
+	Session._restore_section(data, {as_host = true, received_msec = Time.get_ticks_msec() - 60000})
+	var left := Session.reservation_left("b")
+	check(left > Session.reservation_sec() - 62.0 and left < Session.reservation_sec() - 58.0,
+		"B06-R02: a crash migration counts the snapshot's age (%.1f s left)" % left)
+	Session.is_host = false
+	Session._restore_section({roster = [], excluded = [], reserve = {b = 10000}}, {received_msec = Time.get_ticks_msec() - 4000})
+	left = Session.reservation_left("b")
+	check(left > 5.5 and left < 6.5, "B06-S09: the client countdown runs (%.1f s)" % left)
+	Session._reset_session()
+	var door := Door.new()
+	add_child(door)
+	door.apply_state({open = true, swing = 1.0})
+	for i in 60:
+		await get_tree().physics_frame
+	var before: Transform3D = door._panel.transform
+	door.apply_state({open = true, swing = -1.0})
+	for i in 3:
+		await get_tree().physics_frame  # an AnimatableBody3D takes its new pose at the physics step
+	check(not door._panel.transform.is_equal_approx(before), "B06-W05: a swing change redraws an open door")
+	door.queue_free()
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	var bound := InputEventMouseButton.new()
+	bound.button_index = MOUSE_BUTTON_LEFT
+	InputMap.action_add_event(&"pause_menu", bound)
+	check(click.is_action_pressed(&"pause_menu") and not UIKit.menu_key(click, &"pause_menu"),
+		"B06-U03: a mouse button bound to Pause Menu still belongs to the clicked control")
+	InputMap.action_erase_event(&"pause_menu", bound)
+	var saved_consent: Variant = Settings.get_value("voice", "consent", "")
+	var saved_mode: Variant = Settings.get_value("voice", "mode", Voice.Mode.VOICE_ACTIVATION)
+	Settings.set_value("voice", "consent", "granted")
+	Settings.set_value("voice", "mode", Voice.Mode.VOICE_ACTIVATION)
+	Session._reset_session()
+	Session._add_roster_entry(Session.local_user_id(), 1, "Me", false)
+	Session.roster[Session.local_user_id()].muted = true
+	var rec := VoiceRecorder.new()
+	check(rec.start() == "The host muted your voice." and not rec.recording, "B06-V01: no recording while muted by the host")
+	Session._reset_session()
+	Settings.set_value("voice", "consent", saved_consent)
+	Settings.set_value("voice", "mode", saved_mode)
+	var frames := PackedInt32Array()
+	frames.resize(480)
+	Voice._preroll = [frames, frames]
+	Voice._on_chunk(frames, PackedVector2Array(), -20.0)  # no session: nothing may be sent
+	check(Voice._preroll.is_empty(), "B06-V04: blocked audio is never kept for the pre-roll")
+	var saved_kb: Variant = Settings.get_value(InputActions.KEYBOARD_SECTION, "move_forward", null)
+	Settings.set_value(InputActions.KEYBOARD_SECTION, "move_forward", ["key:0", "junk"])
+	check(InputActions.keyboard_bindings(&"move_forward") == InputActions.default_keyboard(&"move_forward"),
+		"B06-U10: a damaged saved binding restores the defaults")
+	if saved_kb == null:
+		Settings.erase_value(InputActions.KEYBOARD_SECTION, "move_forward")
+	else:
+		Settings.set_value(InputActions.KEYBOARD_SECTION, "move_forward", saved_kb)
 
 
 ## Task 19: the rejoin record holds only code, name, provider and time, and expires.

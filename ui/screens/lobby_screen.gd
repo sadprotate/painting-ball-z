@@ -172,8 +172,8 @@ func _start() -> void:
 
 func _leave() -> void:
 	var choice := await ModalDialog.ask(App.instance.dialog_layer(), "Leave lobby",
-		"Leave this lobby and return to the main menu?" + ("\nAs the host, this closes the lobby for everyone." if Session.is_host else ""),
-		["Leave", "Stay"])
+		"Leave this lobby and return to the main menu?" + Session.host_leave_note(),
+		["Leave", "Stay"], "", self)  # B06-U08: closes with the lobby screen
 	if choice == "Leave":
 		Session.leave()
 

@@ -200,6 +200,14 @@ static func default_controller(id: StringName) -> String:
 	return ""
 
 
+## A stored keyboard/mouse code that maps to a real key or mouse button.
+static func _valid_keyboard_code(text: String) -> bool:
+	var event := event_from_code(text)
+	if event == null or is_controller_code(text):
+		return false
+	return not (event is InputEventKey) or OS.get_keycode_string((event as InputEventKey).physical_keycode) != ""
+
+
 ## Current keyboard/mouse bindings [primary, secondary] ("" = none).
 static func keyboard_bindings(id: StringName) -> PackedStringArray:
 	var saved: Variant = Settings.get_value(KEYBOARD_SECTION, str(id), null)
@@ -208,8 +216,12 @@ static func keyboard_bindings(id: StringName) -> PackedStringArray:
 	var codes := PackedStringArray()
 	for code: Variant in Array(saved):
 		var text := str(code)
-		codes.append(text if text == "" or (event_from_code(text) != null and not is_controller_code(text)) else "")
+		if text != "" and not _valid_keyboard_code(text):
+			return default_keyboard(id)  # B06-U10: a damaged entry restores the defaults, never "unbound"
+		codes.append(text)
 	var def := find(id)
+	if codes[0] == "" and codes[1] == "" and bool(def.get("required", false)):
+		return default_keyboard(id)
 	if def.has("locked"):
 		codes[0] = str(def.locked)
 	return codes

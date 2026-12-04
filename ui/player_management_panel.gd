@@ -100,7 +100,7 @@ func close() -> void:
 func _input(event: InputEvent) -> void:
 	if App.instance and App.instance.dialog_layer().get_child_count() > 0:
 		return  # a confirmation dialog owns the keys
-	if event.is_action_pressed("player_management") or event.is_action_pressed("pause_menu") or event.is_action_pressed("ui_cancel"):
+	if UIKit.menu_key(event, &"player_management") or UIKit.menu_key(event, &"pause_menu") or event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
 		Audio.play_ui(&"back")
 		close()
@@ -138,7 +138,7 @@ func _rebuild() -> void:
 			slider.step = 5
 			slider.value = roundi(float(prefs.volume) * 100.0)
 			slider.custom_minimum_size.x = VOLUME_WIDTH
-			slider.focus_mode = Control.FOCUS_NONE
+			slider.focus_mode = Control.FOCUS_ALL  # B06-U07: reachable by keyboard and controller
 			var value := UIKit.label("%d%%" % slider.value, &"DimLabel")
 			value.custom_minimum_size.x = 44
 			slider.value_changed.connect(func(v: float) -> void:
@@ -158,7 +158,7 @@ func _rebuild() -> void:
 				var host_menu := MenuButton.new()
 				host_menu.text = "Host"
 				host_menu.flat = false
-				host_menu.focus_mode = Control.FOCUS_NONE
+				host_menu.focus_mode = Control.FOCUS_ALL  # B06-U07
 				var popup := host_menu.get_popup()
 				popup.add_item("Mute for All", HostAction.GLOBAL_MUTE)
 				popup.add_item("Make Host", HostAction.MAKE_HOST)

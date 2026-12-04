@@ -31,6 +31,10 @@ const LOS_MASK := 1 | 4 | 8
 const MAX_PROPS_PER_PACKET := 28
 ## A returning player's own position is accepted when within this distance of the host's view.
 const RETURN_TOLERANCE := 3.0
+## Client state checks (B06): seconds a client's clock may run ahead of the host's in total, and
+## the fastest plausible fall (m/s) for a claimed velocity.
+const CLOCK_ALLOWANCE_SEC := 0.25
+const MAX_FALL_SPEED := 60.0
 ## Format version of capture_snapshot() (bump when its fields change incompatibly).
 const SNAPSHOT_VERSION := 1
 
@@ -126,6 +130,10 @@ func player_config() -> PlayerConfig:
 # --- Sending --------------------------------------------------------------------------------
 
 func _physics_process(delta: float) -> void:
+	if not _deferred.is_empty() and not StateSync.receiving():
+		# B06-R07: held-back entity states are applied once no transfer is arriving any more,
+		# whatever ended it (session or migration snapshot, rejection, timeout).
+		flush_deferred()
 	if world == null or Session.state != Session.State.ACTIVE or not Session.link_up():
 		return  # no world, or the connection to the host is being recovered
 	if Session.is_host:
@@ -220,6 +228,11 @@ func _rpc_state(bytes: PackedByteArray) -> void:
 		return
 	stats.states_received += 1
 	s.order = int(Session.roster.get(user_id, {}).get("order", 0))  # never trust the sender's index
+	# B06-W03: the claimed velocity drives the proxy, footsteps and throws: keep it plausible.
+	var cfg := player_config()
+	var v: Vector3 = s.vel
+	var hv := Vector2(v.x, v.z).limit_length(cfg.sprint_speed * 1.5)
+	s.vel = Vector3(hv.x, clampf(v.y, -MAX_FALL_SPEED, cfg.jump_velocity * 1.5), hv.y)
 	var problem := _validate(rec, s)
 	if problem != "":
 		stats.corrections += 1
@@ -243,9 +256,18 @@ func _validate(rec: Dictionary, s: Dictionary) -> String:
 	var pos: Vector3 = s.pos
 	if not rec.has_seq:
 		# First state after spawning or a teleport must start where the host put the player.
+		rec.rt = Time.get_ticks_msec()
+		rec.credit = 0.0
 		var start: Vector3 = rec.pos
 		return "" if pos.distance_to(start) < 3.0 else "started %.1f m away from the expected position" % pos.distance_to(start)
-	var dt := clampf(float((int(s.t) - int(rec.t)) & 0xFFFFFFFF) / 1000.0, 0.001, 2.0)
+	# B06-W02: the client's clock may not claim more time than passed on the host (plus a small
+	# jitter allowance), or any distance would pass by inflating its timestamps.
+	var now := Time.get_ticks_msec()
+	rec.credit = minf(float(rec.get("credit", 0.0)) + (now - int(rec.get("rt", now))) / 1000.0, 2.0)
+	rec.rt = now
+	var client_dt := clampf(float((int(s.t) - int(rec.t)) & 0xFFFFFFFF) / 1000.0, 0.001, 2.0)
+	var dt := clampf(minf(client_dt, float(rec.credit) + CLOCK_ALLOWANCE_SEC), 0.001, 2.0)
+	rec.credit = float(rec.credit) - dt
 	var previous: Vector3 = rec.pos
 	var horizontal := Vector2(pos.x - previous.x, pos.z - previous.z).length()
 	var sprint_claimed := int(s.flags) & PlayerStateCodec.FLAG_SPRINT != 0
@@ -652,7 +674,7 @@ func prepare_return(user_id: String, pos: Variant, yaw: Variant) -> void:
 	if pos is Vector3 and (pos as Vector3).is_finite() and world and not world.is_out_of_bounds(pos) \
 			and (pos as Vector3).distance_to(player.global_position) <= RETURN_TOLERANCE:
 		rec.pos = pos
-		player.reset_net_state(pos, float(yaw) if yaw is float else player.rotation.y)
+		player.reset_net_state(pos, float(yaw) if yaw is float and is_finite(yaw) else player.rotation.y)  # B06-W08
 
 
 ## This peer became (true) or stopped being (false) the host: validation records from the
@@ -770,7 +792,7 @@ func _restore_entities(data: Variant, ctx: Dictionary) -> void:
 func _rebuild_order_map() -> void:
 	_order_to_user.clear()
 	for entry: Dictionary in Session.roster.values():
-		_order_to_user[int(entry.order)] = entry.user_id
+		_order_to_user[int(entry.order) & 0xFF] = entry.user_id  # the codec carries order & 0xFF (B06-W04)
 
 
 func _name(user_id: String) -> String:

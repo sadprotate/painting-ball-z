@@ -13,23 +13,23 @@ Branch: `MFT-06-PG` (from `main` @ `a154aee`). Developer: PG. Target validation 
 - [x] 05 — Consolidate known limitations and outstanding checks
 ### Phase B — Systematic bug discovery
 - [x] 06 — Technical bug register (`BUG_REGISTER.md`)
-- [ ] 07 — Independent source code audit
+- [x] 07 — Independent source code audit
 - [ ] 08 — Authentication and application lifecycle
-- [ ] 09 — Lobby and admission
-- [ ] 10 — Networking and synchronization
-- [ ] 11 — Reconnection and reservation
-- [ ] 12 — Host migration
+- [x] 09 — Lobby and admission
+- [x] 10 — Networking and synchronization
+- [x] 11 — Reconnection and reservation
+- [x] 12 — Host migration
 - [ ] 13 — Host candidate selection review
 - [ ] 14 — Character controller and camera
-- [ ] 15 — Physics and object ownership
-- [ ] 16 — World interactions and acoustics
-- [ ] 17 — Voice communication
-- [ ] 18 — Remote communication and recording
-- [ ] 19 — Administration and vote kick
-- [ ] 20 — Settings and configuration
+- [x] 15 — Physics and object ownership
+- [x] 16 — World interactions and acoustics
+- [x] 17 — Voice communication
+- [x] 18 — Remote communication and recording
+- [x] 19 — Administration and vote kick
+- [x] 20 — Settings and configuration
 - [ ] 21 — Display and graphics
-- [ ] 22 — Input and controller
-- [ ] 23 — UI usability and consistency
+- [x] 22 — Input and controller
+- [x] 23 — UI usability and consistency
 - [ ] 24 — Resource lifecycle and shutdown
 ### Phase C — Stress and endurance
 - [ ] 25 — Repeated operation testing
@@ -44,7 +44,7 @@ Branch: `MFT-06-PG` (from `main` @ `a154aee`). Developer: PG. Target validation 
 - [ ] 33 — Dependency review
 ### Phase E — Bug correction and stabilization
 - [ ] 34 — Classify findings
-- [ ] 35 — Correct confirmed defects
+- [ ] 35 — Correct confirmed defects (in progress: 54 corrected so far)
 - [ ] 36 — Debugged baseline checkpoint
 ### Phase F — Performance
 - [ ] 37 — Identify measurable inefficiencies
@@ -90,6 +90,8 @@ Branch: `MFT-06-PG` (from `main` @ `a154aee`). Developer: PG. Target validation 
 ## Task notes
 - **01:** working directory `C:\Users\orsin\OneDrive\Desktop\MFT`; Godot `4.7.2.stable.mono.official.ed1daf0bf`. `main` clean and equal to `origin/main` @ `a154aee` (Batch 05 merge, PR #7, `MFT-05-PG` merged); no open PRs, no merge/rebase/cherry-pick/bisect in progress, no stashes. `MFT-06-PG` created from `main`; branches `MFT-00..05-PG` and all 14 release tags preserved. EOS configuration and renderer untouched.
 - **02:** CLAUDE.md §10 keeps the seven batches (00–06); Batch 06 marked current, with the brief's authorization of systematic debugging and controlled refactoring; MFT 1.0.0, merging and closure still need separate owner authorization. No batches added.
+- **07, 09–12, 15–20, 22–23 (investigations):** the Task 07 audit ran as six read-only reviews split by system (sessions/admission; recovery, state sync, administration; EOS; voice and recording; world, physics, interactions; settings, input, UI). Every reported defect was re-read in the code before acceptance; 54 confirmed defects are in BUG_REGISTER.md (none Critical or High; 19 Medium), 12 items stay observations. The reviews' "checked and sound" lists (authority checks, decoders, bounded buffers, vote rules, epoch guards, lobby-code masking on screen, TLS/certificate repair) found no defect. Nothing was reproduced with real players.
+- **35 (part 1):** all 54 corrected in one change set (files overlap across systems). Tests: compile 139 files PASS; unit 43 PASS (new `test_batch06_fixes`); ENet scenarios `session_ui`, `session_private`, `admin`, `vote`, `host_leave`, `host_crash`, `recovery`, `migration`, `devkeys`, `voice`, `objects`, `gameplay_ui` PASS; `settings_set`/`settings_check`, `voice_setup`, `voice_solo` PASS; real EOS single identity `online_ready`, `eos_lobbies`, `lobby_browser`, `eos_p2p` PASS (2026-12-04). Not automated: the timing-dependent interleavings named per entry, controller hardware, EOS promotion timing, three-player cases (PLAYTEST.md).
 
 ## Original technical baseline (Task 03)
 | Item | Value |

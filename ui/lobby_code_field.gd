@@ -19,6 +19,7 @@ func _ready() -> void:
 	_field.custom_minimum_size.x = 110
 	add_child(_field)
 	_toggle = UIKit.button("Show Code", func() -> void: Session.set_code_revealed(not Session.code_revealed))
+	_toggle.set_meta(&"no_default_focus", true)  # B06-U02: never the controller's default focus
 	add_child(_toggle)
 	add_child(UIKit.button("Copy Code", _copy))
 	Session.code_visibility_changed.connect(_refresh)

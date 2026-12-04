@@ -5,13 +5,220 @@ Every confirmed defect found in Batch 06, including those corrected at once. Upd
 - **Severity:** Critical (serious security failure, unrecoverable session corruption, significant data loss, application instability) · High (important accepted functionality unreliable) · Medium (functional defect that materially affects normal use) · Low (minor, limited impact) · Cosmetic.
 - **Status:** Open · Investigating · Resolved · Deferred · Accepted limitation.
 - **Evidence kinds:** code trace (path read end to end), automated reproduction (test name), real EOS run, human report.
+- **Discovery:** Task 07 source audit, split by system into six read-only reviews (sessions, recovery/state/admin, EOS, voice, world/gameplay, settings/input/UI) whose every finding was re-read in the code before it was accepted here (Tasks 08–23). "Code trace" means both the review and the re-check followed the path end to end; nothing below was reproduced with real players.
+- **Verification legend:** `unit` = tests/unit/unit_tests.tscn (43 tests), `compile` = tests/probes/compile_probe.tscn, ENet scenario names = tests/run_regression.sh entries (local ENet, not EOS), `eos:` = real EOS single-identity probes. HUMAN = needs the owner's multi-PC test (PLAYTEST.md).
 
 ## Summary
 | ID | System | Severity | Title | Status |
 | --- | --- | --- | --- | --- |
+| B06-S01 | Sessions | Medium | Return to Lobby strands a late-joining or reconnecting client in recovery | Resolved |
+| B06-S02 | Sessions | Medium | Restart during a late join stalls every player and drops the joiner | Resolved |
+| B06-S03 | Sessions | Medium | Admission decided before the lobby-membership wait goes stale (joiner stranded when the match starts) | Resolved |
+| B06-S04 | Sessions | Medium | A kicked identity gets back in through a handshake that was already pending | Resolved |
+| B06-S05 | Sessions | Low | Client packet-loss measurement survives a reconnect or host change | Resolved |
+| B06-S06 | Chat | Low | Unicode line separators forge fake chat lines | Resolved |
+| B06-S08 | Sessions | Low | The host admits players while leaving or ending the session | Resolved |
+| B06-S09 | Diagnostics | Cosmetic | Client reservation countdown (F3, player panel) frozen | Resolved |
+| B06-R01 | Recovery | Medium | A player who drops during a cancelled handover stays "connected" forever | Resolved |
+| B06-R02 | Recovery | Medium | Reservations extended by the session snapshot's age after a host crash | Resolved |
+| B06-R03 | Recovery | Medium | A host transfer can run while the match is starting or loading | Resolved |
+| B06-R04 | Recovery | Medium | Brief double host when the lobby service promotes a PC that hands ownership on | Resolved |
+| B06-R05 | State sync | Low | A resent snapshot keeps its old sequence number and is refused as stale | Resolved |
+| B06-R06 | Administration | Low | The old host keeps a running vote after a handover; its target gets no cooldown | Resolved |
+| B06-R07 | State sync | Low (latent) | Entity updates held back during a transfer are applied only after late-join/reconnect snapshots | Resolved |
+| B06-R08 | Recovery | Low | Leave pressed by the host during a voluntary transfer is ignored | Resolved |
+| B06-R09 | Recovery | Low | Kicking an expected player does not end the new host's restore wait | Resolved |
+| B06-E01 | EOS | Medium | A retried token refresh leaves the provider "Signing in" for good | Resolved |
+| B06-E02 | EOS | Low | An abandoned lobby search's late answer completes the next search | Resolved |
+| B06-E03 | EOS | Low | A late join answer leaves the lobby a retry has just joined | Resolved |
+| B06-E04 | EOS | Low | A success that arrives after the last sign-in timeout is discarded | Resolved |
+| B06-E05 | EOS | Low | Retry never applies edited credentials, the message says it does | Resolved (message, docs) |
+| B06-E06 | EOS voice | Low | A certificate failure stays flagged after the voice room connected | Resolved |
+| B06-E07 | EOS | Cosmetic | Overlapping kick/hard-mute results logged against the wrong request | Resolved |
+| B06-V01 | Voice | Low | The recording station works while the host has muted the player | Resolved |
+| B06-V02 | Voice/admin | Medium | A globally muted player who becomes host stays muted for the session | Resolved |
+| B06-V03 | Voice | Low | Speaking metadata (route, intensity) never expires for playback | Resolved |
+| B06-V04 | Voice | Low | Pre-roll sends audio that was blocked or already sent | Resolved |
+| B06-V05 | Voice | Low | A 300 ms frame hitch ends a held push-to-talk | Resolved |
+| B06-V06 | Voice | Low | The voice self-test can send the real microphone | Resolved |
+| B06-V07 | Voice (ENet) | Low | The development transport relays an unchecked sample rate | Resolved |
+| B06-V08 | Voice/world | Low | After 256 admissions two players can share a routing byte | Resolved |
+| B06-W01 | Player sync | Medium | Characters of disconnected players walk in place with footsteps | Resolved |
+| B06-W02 | Player sync | Medium | Speed validation trusts the client's clock | Resolved |
+| B06-W03 | Player sync | Medium | Client-claimed velocity is used without a bound (ball launch, footstep spam) | Resolved |
+| B06-W04 | Player sync | Low | Roster order ≥ 256 breaks state routing | Resolved (with V08) |
+| B06-W05 | Interactions | Low | An open door is not redrawn when only its swing side changes | Resolved |
+| B06-W06 | Physics | Low | After a graceful handover the ball moves during the freeze, then gets a stale velocity | Resolved |
+| B06-W07 | Interactions | Low | A losing intercom request leaves a false "transmitting" state | Resolved |
+| B06-W08 | Player sync | Low | The reconnect handshake's yaw accepts NaN/INF | Resolved |
+| B06-U01 | Settings | Medium | Settings a game adds to MFT's sections are erased at every start | Resolved |
+| B06-U02 | Input/UI | Medium | A controller press with nothing focused also activates the control it focuses (reveals the lobby code) | Resolved |
+| B06-U03 | Input/UI | Medium | Menus react to rebindable actions bound to a mouse button or A before their buttons do | Resolved |
+| B06-U04 | Input | Medium | A keyboard binding capture cannot be cancelled with a controller | Resolved |
+| B06-U05 | UI | Low | Controller focus can move from Settings into the Escape menu behind it | Resolved |
+| B06-U07 | UI | Low | Player Management host menu and volume are not reachable by keyboard/controller | Resolved |
+| B06-U08 | UI | Low | Leave dialogs survive a state change and block the next screen | Resolved |
+| B06-U09 | Input | Low | Focus on the read-only lobby-code field pauses push-to-talk | Resolved |
+| B06-U10 | Input | Low | A damaged saved key binding becomes "unbound" instead of the default | Resolved |
+| B06-U11 | Settings | Low | An unreadable settings file is overwritten with defaults | Resolved |
+| B06-U12 | Settings | Low | A hand-edited player name is used unsanitized | Resolved |
+| B06-U13 | Settings UI | Cosmetic | The "First Person" heading disappears after a page rebuild | Resolved |
+| B06-U14 | UI | Low | Leave dialogs say a host's departure ends the session, although it is handed over | Resolved |
 
 ## Confirmed defects
+Fields per entry: system · severity · status; repro; expected / actual; evidence; root cause; action; verification. Commit: the Batch 06 corrections commit "MFT-06 Tasks 07-23, 34-35 …" unless stated.
+
+### Sessions and chat
+**B06-S01** — Sessions · Medium · Resolved
+- Repro: client late-joins (LATE_JOIN/SYNCING); host presses Return to Lobby before the client is synchronized.
+- Expected: the client returns to the lobby. Actual: its recovery phase never ends; it is removed 30–75 s later when the phase deadline fails.
+- Evidence: code trace (`_rpc_return_to_lobby` left the phase; host `_syncing` kept the peer). Root cause: lobby return did not end late-join/sync recovery.
+- Action: `Session.return_to_lobby` clears `_syncing`; `_rpc_return_to_lobby` completes a LATE_JOIN/SYNCING phase. Verification: compile, unit, ENet `admin`, `recovery` PASS; the exact interleaving is not automated.
+
+**B06-S02** — Sessions · Medium · Resolved
+- Repro: host restarts the match while a client is late-joining (LOADING the previous match).
+- Expected: the joiner loads the new match. Actual: `_rpc_load_match` ignored a new match id in LOADING, `_syncing` kept the joiner, everyone waited up to 45 s, then the joiner was dropped.
+- Evidence: code trace. Root cause: no reload path for a match id change during LOADING; stale per-peer sync state.
+- Action: `_launch_match` clears `_syncing`; a client LOADING another match id reloads (`STARTING` → `_begin_loading(id)`, recovery deadline extended); late-join/reconnect snapshots of another match id are refused ("previous match"). Verification: compile, unit, ENet `admin` (restart), `recovery` PASS; interleaving HUMAN/not automated.
+
+**B06-S03** — Sessions · Medium · Resolved
+- Repro: a client's hello arrives in LOBBY; while the host waits for its EOS lobby membership the host starts the match.
+- Expected: the joiner is refused or loads the match. Actual: the earlier LOBBY admission was used; the joiner stayed in the lobby screen while everyone else loaded.
+- Evidence: code trace (`_validate_join` decided before the await). Root cause: stale decision across an await.
+- Action: admission re-runs after the membership wait; a peer admitted during STARTING/LOADING is sent `_rpc_load_match`. Verification: compile, unit `test_admission_rules`, ENet `session_ui`, `recovery` PASS.
+
+**B06-S04** — Sessions · Medium · Resolved
+- Repro: host kicks player P while P's reconnect handshake is pending.
+- Expected: P stays excluded. Actual: the pending handshake completed and P was back in.
+- Evidence: code trace. Root cause: exclusion checked only at hello time. Action: `_on_peer_connected` disconnects excluded identities and connections that arrive when no session runs. Verification: compile, ENet `admin` (kick + exclusion), `vote` PASS.
+
+**B06-S05** — Sessions · Low · Resolved — packet-loss probe history kept across reconnect/host change, so F3 loss mixed two links. Root cause: `drop_link` did not reset `_loss`. Action: new `ProbeLoss` on drop. Verification: compile, unit `test_probe_loss`, ENet `recovery`, `migration` PASS.
+
+**B06-S06** — Chat · Low · Resolved — U+2028/U+2029 survived `sanitize_chat` (not Cc/Cf, not `\s` in Godot's RegEx) and RichTextLabel broke lines there, so a client could forge a "system" line. Action: separators become spaces (`TextRules._separators`). Verification: unit `test_batch06_fixes` PASS.
+
+**B06-S08** — Sessions · Low · Resolved — while the host was leaving or ending the session, a pending hello could still be admitted. Action: admission state "closed" ("The session is closing.") when `_ending` or not in a session. Verification: compile, unit `test_admission_rules`, ENet `host_leave`, `admin` (end session) PASS.
+
+**B06-S09** — Diagnostics · Cosmetic · Resolved — clients showed the reservation time from the last session snapshot without counting down. Action: clients subtract the time since that snapshot arrived (`_replica_msec`). Verification: unit `test_batch06_fixes` PASS.
+
+### Recovery, state synchronization and administration
+**B06-R01** — Recovery · Medium · Resolved
+- Repro: voluntary transfer or leaving host; a client disconnects while the handover runs; the handover is then cancelled.
+- Expected: that player is reserved (or released). Actual: disconnects are ignored during a handover, so the entry stayed connected with a dead peer id until the session ended.
+- Evidence: code trace. Action: after a cancelled handover the host re-checks every roster peer against the live peers (`Session.recheck_peers`). Verification: compile, ENet `migration`, `host_leave` PASS; the cancel-with-drop interleaving is not automated.
+
+**B06-R02** — Recovery · Medium · Resolved
+- Repro: host crashes; the successor rebuilds reservations from the last session snapshot it received (possibly minutes old).
+- Expected: remaining reservation time continues. Actual: each reservation got the snapshot's age added (up to minutes longer).
+- Evidence: code trace. Action: StateSync records when the session snapshot arrived (`last_session_msec`); the restore subtracts its age (`received_msec` in the restore context). Verification: unit `test_batch06_fixes`, ENet `migration` PASS.
+
+**B06-R03** — Recovery · Medium · Resolved — a transfer offer accepted after the host pressed Start ran the handover during STARTING/LOADING and left the new host in LOADING; also a lobby promotion during loading started recovery. Action: `_hand_over` refuses outside LOBBY/ACTIVE; the promotion path requires `Session._recoverable()`. Verification: compile, ENet `migration`, `devkeys` PASS.
+
+**B06-R04** — Recovery · Medium · Resolved — after an unexpected host loss, EOS may promote a PC that then promotes the deterministic successor; it did not wait for that answer and could assume authority while the promotion still succeeded (two hosts until one stepped down). Action: `_repromote_target` awaits `promote_member`; only a failed promotion makes this PC take over. Verification: compile; EOS-only path, HUMAN (three-player crash migration, PLAYTEST.md).
+
+**B06-R05** — State sync · Low · Resolved — a resend reused the old envelope; a client that had meanwhile received a newer snapshot refused it as stale, failing the transfer. Action: the host captures fresh content under a new sequence number for every resend. Verification: compile, unit `test_snapshot_transfer`, ENet `recovery`, `migration` PASS.
+
+**B06-R06** — Administration · Low · Resolved — at a handover the old host kept `_vote` and its vote view; the cancelled vote set no cooldown. Action: when the host enters HOST_TRANSFER the vote is cancelled through `_host_cancel` (cooldown recorded before the state is handed on). A vote running when a host crashes is still lost without cooldown (documented, administration.md). Verification: compile, ENet `vote`, `migration` PASS.
+
+**B06-R07** — State sync · Low (latent) · Resolved — entity states held back during a transfer were flushed only after late-join/reconnect snapshots (today's transfers are sent at once, so not reachable with the test map). Action: WorldSync flushes held states whenever no transfer is in progress. Verification: compile, ENet `recovery`, `objects` PASS.
+
+**B06-R08** — Recovery · Low · Resolved — Leave during a Make Host transfer was ignored; the old host stayed as a regular player. Action: `Session.leave` waits for `SessionRecovery.handover_ended`, then leaves (or hands over again when the transfer was cancelled). Verification: compile, ENet `host_leave`, `migration` PASS.
+
+**B06-R09** — Recovery · Low · Resolved — kicking a player the new host was waiting for did not end RESTORING early. Action: `remove_player` calls `on_player_released`. Verification: compile, ENet `migration` PASS.
+
+### EOS
+**B06-E01** — EOS · Medium · Resolved
+- Repro: long session; the Connect token refresh's first attempt times out (the laptop's known pattern), a retry succeeds.
+- Expected: still online. Actual: status stayed AUTHENTICATING: Host/Join disabled, Retry hidden, no further refreshes until restart.
+- Evidence: code trace. Action: refresh runs `_device_login(quiet = true)` (no status changes). Verification: compile, `eos:` sign-in probes; the refresh itself needs a > 1 h EOS session (HUMAN, optional).
+
+**B06-E02** — EOS · Low · Resolved — EOSG lobby-search callbacks carry no request tag; after a timeout or Cancel the old answer completed the next search (empty browser). Action: the next search first waits up to `STALE_SEARCH_WAIT_SEC` (5 s) for the abandoned answer. Verification: compile, `eos:` lobby browser probe.
+
+**B06-E03** — EOS · Low · Resolved — a join answer arriving after its timeout left "its" lobby even when a retry had just joined that same lobby. Action: the late answer is kept when it names the current lobby. Verification: compile; EOS timing-dependent, not reproducible on demand.
+
+**B06-E04** — EOS · Low · Resolved — after the last sign-in attempt timed out, a late success was logged but the sign-in still failed. Action: the last attempt waits `SIGN_IN_FINAL_GRACE_SEC` (5 s) for a late answer; earlier attempts use a late answer as soon as it arrives. Verification: compile, `eos:` sign-in probe (normal path).
+
+**B06-E05** — EOS · Low · Resolved (message, docs) — the EOS platform is created once per process, so Retry keeps the credentials it started with; networking.md said Retry re-reads them. Recreating the platform at runtime is not supported safely by the SDK flow MFT uses. Action: the configuration error says to restart; networking.md corrected. Verification: compile.
+
+**B06-E06** — EOS voice · Low · Resolved — after a certificate failure, a later successful voice room connection did not clear the flag, so the next ordinary interruption was reported as the certificate problem. Action: a connected room of the current lobby clears `rtc.failure` and the SDK-log voice classification. The broad classification itself is an observation (O-04). Verification: compile, unit `test_voice_failure_classification`.
+
+**B06-E07** — EOS · Cosmetic · Resolved — kick and hard-mute results used untagged one-shot handlers. Action: `_log_call` matches each result to its request (`client_data`). Verification: compile; EOS host actions HUMAN.
+
+### Voice
+**B06-V01** — Voice · Low · Resolved — the recording station recorded while the host had muted the player (local only, never sent), contradicting communication.md and the Batch 04 human result "global mute blocks the recording station". Action: `VoiceRecorder.start` refuses ("The host muted your voice.") and a running recording stops when the mute arrives. Verification: unit `test_voice_recorder`, ENet `voice` PASS.
+
+**B06-V02** — Voice/admin · Medium · Resolved — a globally muted player who became host (transfer or migration) kept the roster mute; the host cannot be unmuted by anyone, so their voice was blocked for the session. Action: `become_host` clears the new host's own mute (roster, `admin_muted`, transport). Verification: compile, ENet `migration` PASS; EOS hard-mute removal on the new owner HUMAN.
+
+**B06-V03** — Voice · Low · Resolved — speaking metadata was used for playback without an age check (e.g. after host loss a talker kept playing through an intercom route). Action: playback ignores metadata older than `speaker_timeout_ms × 3`. Verification: compile, ENet `voice` PASS.
+
+**B06-V04** — Voice · Low · Resolved — the pre-roll buffer kept frames that were blocked (settings test, recording, mute) or already sent, and sent them at the next voice-activation start. Action: sent frames clear the pre-roll; blocked frames are never kept. Verification: unit `test_voice_capture_and_modes`, ENet `voice` PASS.
+
+**B06-V05** — Voice · Low · Resolved — the chunk watchdog released push-to-talk on a ≥ 300 ms frame hitch; transmission stayed off until T was pressed again. Action: the watchdog only stops the current transmission. Verification: compile, ENet `voice` PASS.
+
+**B06-V06** — Voice · Low · Resolved — the EOS voice self-test (synthetic tone) also sent the microphone in voice-activation mode. Action: `selftest` suppression for the run. Verification: compile; the self-test itself is EOS-only (`voice_solo_eos`).
+
+**B06-V07** — Voice (ENet dev transport) · Low · Resolved — `_rpc_frames` relayed any client-supplied sample rate (0 or huge sizes every client's playback buffer). Action: only 8–96 kHz, non-empty, even-sized frames are relayed. Verification: compile, ENet `voice` PASS.
+
+**B06-V08** — Voice/world · Low · Resolved — voice metadata and player-state packets carry `order & 0xFF`; after 256 admissions in one session two current players could share it. Action: new roster entries never get a byte already in use; WorldSync's order map is keyed by the byte (B06-W04). Verification: unit `test_batch06_fixes` PASS.
+
+### World, player synchronization and interactions
+**B06-W01** — Player sync · Medium · Resolved
+- Repro: a client moving (e.g. sprinting) loses its connection.
+- Expected: its reserved character stands still. Actual: extrapolation kept the last velocity: run animation, footstep sounds and host noise events for the whole reservation (3 min).
+- Evidence: code trace; the Task-Manager tests missed it because the killed instance was not moving. Action: past `max_extrapolation_ms` the sampled velocity is zero. Verification: unit `test_snapshot_buffer` PASS.
+
+**B06-W02** — Player sync · Medium · Resolved — the plausibility check took elapsed time from client timestamps (clamped to 2 s), so a modified client could move ~40× faster. Action: a per-player time credit: claimed time may not exceed host-measured time plus `CLOCK_ALLOWANCE_SEC` (0.25 s). Verification: compile, ENet `gameplay_ui`, `objects`, `migration` PASS (no false corrections).
+
+**B06-W03** — Player sync · Medium · Resolved — client-claimed velocity (any finite half-float) drove the host proxy, throws, ball pushes and footsteps. Action: horizontal speed ≤ 1.5 × sprint speed, vertical between −`MAX_FALL_SPEED` and 1.5 × jump velocity, before validation and relay. Verification: compile, ENet `objects`, `gameplay_ui` PASS.
+
+**B06-W04** — Player sync · Low · Resolved — see B06-V08 (order map keyed by the full order while packets carry one byte).
+
+**B06-W05** — Interactions · Low · Resolved — `Door.apply_state` with the same open state but another swing side did not redraw (reconnect after the door was reopened from the other side). Action: a swing change redraws at once. Verification: unit `test_batch06_fixes` PASS.
+
+**B06-W06** — Physics · Low · Resolved — on a new host the world restore unfroze props during RESTORING and the later unfreeze applied a stale buffered velocity. Action: while frozen, a restored prop stays still and keeps the restored velocity for the unfreeze. Verification: compile, ENet `migration`, `objects` PASS.
+
+**B06-W07** — Interactions · Low · Resolved — two players pressing E on one intercom: the loser kept a local hold ("Transmitting (device)") while its voice went out as proximity voice. Action: an entity state naming another holder ends the local hold. Verification: compile, ENet `voice` PASS.
+
+**B06-W08** — Player sync · Low · Resolved — the reconnect hello's yaw accepted NaN/INF. Action: non-finite yaw keeps the current rotation. Verification: compile, ENet `recovery` PASS.
+
+### Settings, input and interface
+**B06-U01** — Settings · Medium · Resolved — `_remove_obsolete` deleted, at every start, keys in MFT's sections that were not registered yet; games register their own settings later (documented extension path), so their saved values were lost. Action: unregistered keys are kept; MFT's own renamed keys are still converted by `_migrate`. Verification: unit settings tests, `settings_set`/`settings_check` PASS.
+
+**B06-U02** — Input/UI · Medium · Resolved — with nothing focused, a controller press gave focus and the same press activated the newly focused control (Show Code revealed the code; Cancel on progress screens). Action: that press is consumed; Show Code is never the default focus (`no_default_focus`). Verification: compile, ENet `session_ui` PASS; controller HUMAN.
+
+**B06-U03** — Input/UI · Medium · Resolved — dialogs, Settings, Player Management, readable and recorder panels closed on rebindable actions read in `_input`; binding Pause Menu to Left Mouse (or A) made every dialog answer Cancel. Action: `UIKit.menu_key` ignores mouse buttons and the accept input for those actions. Verification: unit `test_batch06_fixes` PASS; controller HUMAN.
+
+**B06-U04** — Input · Medium · Resolved — on the Keybinds page every controller event was swallowed while capturing and the timeout applied only to the Controller page: a controller-only player was stuck. Action: a controller button cancels a keyboard capture. Verification: compile, unit `test_rebinding` PASS; controller HUMAN.
+
+**B06-U05** — UI · Low · Resolved — the Escape menu stayed visible under Settings in the same overlay; focus navigation could move into it. Action: hidden while Settings is open. Verification: compile, ENet `gameplay_ui` PASS; controller HUMAN.
+
+**B06-U07** — UI · Low · Resolved — host action menu and per-player volume had `FOCUS_NONE`. Action: focusable. Verification: compile; keyboard/controller HUMAN.
+
+**B06-U08** — UI · Low · Resolved — "Leave lobby?"/"Leave match?" dialogs had no owner and stayed over the next screen (e.g. the match started meanwhile). Action: owned by their screen/menu. Verification: compile, unit `test_dialog_follows_owner` PASS.
+
+**B06-U09** — Input · Low · Resolved — any focused LineEdit paused push-to-talk, including the read-only lobby-code field. Action: only editable fields. Verification: compile; HUMAN.
+
+**B06-U10** — Input · Low · Resolved — invalid saved bindings (e.g. `key:0`, junk) became empty, leaving required actions unbound. Action: a damaged entry or a required action with no binding returns the defaults. Verification: unit `test_batch06_fixes` PASS.
+
+**B06-U11** — Settings · Low · Resolved — a read error other than "not found" (e.g. a locked file) started from defaults and the startup save replaced the file. Action: the unreadable file is copied to `settings.cfg.unreadable` first. Verification: compile (error path not automated).
+
+**B06-U12** — Settings · Low · Resolved — startup validated the sanitized name but kept the raw hand-edited one (used in the roster and EOS display name). Action: the sanitized name is stored. Verification: compile, `settings_check` PASS.
+
+**B06-U13** — Settings UI · Cosmetic · Resolved — the page's section-group meta survived a rebuild, dropping the first heading. Action: cleared in `show_category`. Verification: compile, unit `test_settings_window` PASS.
+
+**B06-U14** — UI · Low · Resolved — leave dialogs told the host that leaving ends the session, although Batch 04 hands it to another player when one is eligible. Action: `Session.host_leave_note()` states what will happen. Verification: compile, ENet `session_ui` PASS.
 
 ## Unconfirmed observations
 | ID | System | Observation | Evidence so far | Next step |
 | --- | --- | --- | --- | --- |
+| O-01 | Privacy/logs | Lobby codes and code-derived EOS lobby IDs appear in MFT's own log lines (documented as intended in settings_ui.md); release notes ask players to send logs. | Code read | Task 31 (sensitive information review) decides. |
+| O-02 | EOS logs | `EOSSdkLog.sanitize` gaps: plain `key: value`, case variants, tokens in URL paths, compressed IPv6, version numbers matched as IPv4; `_sub` fails open. None of these formats seen in real SDK output. | Code read (EOS review) | Task 31. |
+| O-03 | EOS voice | Audio-thread read of `_room`, `_local_user`, `echo` in `_on_before_render` without the mutex. | Code read; small window | Task 24. |
+| O-04 | EOS voice | Any SSL certificate line from RTC/WebSocket/Lobby categories counts as the voice certificate problem (could offer the voice repair for a lobby websocket failure). Kept: it matches the validated repair, and a lobby websocket failure fails the lobby itself. | Code read | Task 32. |
+| O-05 | Voice | The session microphone stays open while the voice channel is FAILED (Windows mic indicator on, nothing sent). | Code read | Task 17 decision. |
+| O-06 | Voice | A player muted while holding an intercom keeps it busy (nothing transmitted). | Code read | Task 18. |
+| O-07 | Docs | communication.md "Reserved players are not speakers" and the tap bus order are inaccurate. | Code read | Task 60. |
+| O-08 | World | No rate limit on interaction requests; release/device actions skip the freeze gate; a client may climb ~15 m/s within the per-packet rise limit; host step-down never calls `authority_changed(false)` (works by ordering). | Code read | Tasks 29–30. |
+| O-09 | UI | Keyboard-only players get no default focus after a dialog closes; `--reservation-sec`, `--provider=enet`, `--voice-echo`, `--smoke-exit` work without `--dev-tools`; Keep Changes re-applies the display (re-centres a moved window). | Code read | Tasks 22, 46. |
+| O-10 | Settings | Reset Defaults (Video) returns the display to windowed defaults without the 15 s confirmation. Kept: the windowed default is the safe state the confirmation protects, and CLAUDE.md forbids unnecessary confirmations. | Code read | None (by design). |
+| O-11 | State | `admin` section has no validator; StateRegistry header says missing dependencies skip a section (code only skips failed ones); a former host's kicks could be lost in a rare split-brain sequence. | Code read | Tasks 29–30, 60. |
+| O-12 | Lifecycle | Baseline: EOSG "Failed to add connection … callback" at release; ObjectDB leak warnings at exit in unit/player_course/some pairs; `-s` scripts start autoloads with the default profile and real EOS sign-in. | Baseline logs (Task 03) | Tasks 08, 24, 46. |

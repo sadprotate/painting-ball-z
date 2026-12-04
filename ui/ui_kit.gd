@@ -14,6 +14,15 @@ const CHECK_MIN_WIDTH := 90
 const FOCUS_MARK := "› "  ## shown before a row's name while its control has keyboard/controller focus
 
 
+## A rebindable action that closes a menu (pause_menu, interact, player_management). Menus read it
+## in _input, before their buttons: a mouse button or the accept input bound to it would cancel
+## every click or A press (B06-U03), so those always belong to the control instead.
+static func menu_key(event: InputEvent, action: StringName) -> bool:
+	if event is InputEventMouseButton or event.is_action_pressed(&"ui_accept"):
+		return false
+	return event.is_action_pressed(action)
+
+
 ## Full-screen container that centers a panel of at least min_size; returns the panel's VBox.
 static func centered_panel(parent: Control, min_size: Vector2, separation: int = 12) -> VBoxContainer:
 	var center := CenterContainer.new()

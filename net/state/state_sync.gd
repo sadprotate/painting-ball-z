@@ -30,6 +30,7 @@ var seq := 0
 var last_received_seq := 0
 ## Last complete session-scope snapshot received from the host (clients keep it for migration).
 var last_session_envelope: Dictionary = {}
+var last_session_msec := 0  # ticks msec when last_session_envelope arrived
 var stats := {sent = 0, chunks_sent = 0, bytes_sent = 0, received = 0, rejected = 0, resent = 0, last_size = 0, last_error = ""}
 
 var _next_transfer := 1
@@ -156,17 +157,30 @@ func _retry(id: int, peers: Array, why: String) -> void:
 			_pending.erase(id)
 		AppLog.warn("state", "Snapshot %d failed after %d attempts: %s." % [id, int(p.attempts), why])
 		return
-	# Same content under a new transfer id: receivers treat the old id as stale.
+	# A new transfer id (receivers treat the old id as stale). The host captures the content again
+	# under a new sequence number: a receiver that got any newer snapshot meanwhile would reject
+	# the old one as stale (B06-R05), and the fresh capture is the current state anyway.
+	var bytes: PackedByteArray = p.bytes
+	if Session.is_host and str(p.reason) != "":
+		var scopes: Array = [StateRegistry.Scope.SESSION] if str(p.reason) == "session" 				else [StateRegistry.Scope.SESSION, StateRegistry.Scope.WORLD]
+		bytes = SnapshotTransfer.encode(capture(str(p.reason), scopes))
 	var new_id := _next_transfer
 	_next_transfer += 1
-	var chunks := SnapshotTransfer.split(p.bytes, new_id)
+	var chunks := SnapshotTransfer.split(bytes, new_id)
+	if chunks.is_empty():
+		for peer: Variant in peers:
+			p.peers.erase(int(peer))
+			snapshot_failed.emit(int(peer), id, "snapshot too large", str(p.reason))
+		if (p.peers as Dictionary).is_empty():
+			_pending.erase(id)
+		return
 	var targets := {}
 	for peer: Variant in peers:
 		targets[int(peer)] = true
 		p.peers.erase(int(peer))
 	if (p.peers as Dictionary).is_empty():
 		_pending.erase(id)
-	_pending[new_id] = {peers = targets, bytes = p.bytes, chunks = chunks, deadline = Time.get_ticks_msec() + ACK_TIMEOUT_MSEC,
+	_pending[new_id] = {peers = targets, bytes = bytes, chunks = chunks, deadline = Time.get_ticks_msec() + ACK_TIMEOUT_MSEC,
 		attempts = int(p.attempts) + 1, reason = p.reason}
 	_enqueue(targets.keys(), chunks)
 	stats.resent += 1
@@ -212,6 +226,7 @@ func _rpc_chunk(chunk: PackedByteArray) -> void:
 				last_received_seq = int(env.seq)
 			if str(env.get("reason", "")) == "session":
 				last_session_envelope = env
+				last_session_msec = Time.get_ticks_msec()
 				_rpc_ack.rpc_id(1, id, true, "")
 			snapshot_received.emit(env, id)
 

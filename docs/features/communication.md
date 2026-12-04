@@ -374,3 +374,9 @@ Human (owner, real EOS, desktop + laptop, Batch 04 closure): two-way voice after
 - Focus (Task 06): while the field has focus `App.gameplay_input_allowed()` is false (controls.md "Input handling"): no movement, jump, sprint, crouch, flashlight, interaction, throw/drop, view toggle or camera; push-to-talk ignores keys while `App.text_input_focused()`. The world keeps running (nothing pauses).
 - Disable: project setting `communication/text_chat_enabled = false` → no HUD chat, the lobby hides its input row, `Session.send_chat` and the host ignore messages (system messages still appear in the lobby log).
 - Test: `input_gate_probe` chat checks (see controls.md), including on-screen checks since round 2 (open input and history inside the window, real key events typed into the visible field, sent message in the visible history, fade-out, history on reopen) → PASS; `screenshot_probe --shot-match --shot-chat` (open chat with typed text, a sent and a sample received message) for a visual check.
+
+## Batch 06 corrections (docs/batch06/BUG_REGISTER.md)
+- Recording station (V01): refused while the host has muted the player; a running recording stops when the mute arrives (as the Batch 04 human result already described).
+- Transmission (V04/V05/V06): sent frames clear the pre-roll and blocked frames are never kept, so a voice-activation start never sends test, recording or muted audio, nor repeats sent audio; the chunk watchdog stops the current transmission only (a frame hitch no longer drops a held push-to-talk); the EOS self-test suppresses microphone sending (`selftest`).
+- Playback (V03): metadata older than `speaker_timeout_ms × META_PLAYBACK_TIMEOUT_FACTOR` (3) is ignored (no stale route or intensity after a host loss).
+- ENet development transport (V07): only 8–96 kHz, non-empty, even-sized frames are relayed. Metadata order bytes are unique per session (V08). An intercom/radio held by someone else ends the local hold (W07).

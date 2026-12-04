@@ -86,6 +86,10 @@ func _input(event: InputEvent) -> void:
 		_use_controller(true)
 		if _is_menu_navigation(event) and App.instance and get_viewport().gui_get_focus_owner() == null:
 			App.instance.focus_default()
+			if get_viewport().gui_get_focus_owner() != null:
+				# B06-U02: this press only gives focus; it must not also activate the focused control
+				# (e.g. Show Code, or Cancel on a progress screen).
+				get_viewport().set_input_as_handled()
 	elif (event is InputEventKey and event.is_pressed()) or (event is InputEventMouseButton and event.is_pressed()) \
 			or (event is InputEventMouseMotion and (event as InputEventMouseMotion).relative.length() >= MOUSE_SWITCH_PX):
 		_use_controller(false)

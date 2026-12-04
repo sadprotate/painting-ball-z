@@ -107,3 +107,7 @@ F3 now also shows `EOS library: loaded / NOT LOADED`.
 
 ## Simulating a missing EOS library
 Copy `build/windows` to a scratch folder, delete `EOSSDK-Win64-Shipping.dll`, run `MFT.exe --headless -- --profile=dev8 --smoke-exit=4`: the log must show Error 126 for libeosg followed by the `[online]` message naming the missing file (Batch 01: PASS). Missing System32 runtime DLLs cannot be simulated on a PC that has them installed; the dependency checker and the module-path check (Process Explorer or `(Get-Process MFT).Modules`) cover that.
+
+## Batch 06
+- Unit: 43 tests (new `test_batch06_fixes`: chat separators, order bytes, reservation ages, client countdown, door swing redraw, menu close keys, damaged bindings, recorder under global mute, pre-roll). `test_snapshot_buffer` also checks that a stale proxy stands still.
+- Performance: `tests/probes/perf_probe.tscn` and `tests/perf_run.ps1` (STATUS.md Task 04 for usage and the baseline).

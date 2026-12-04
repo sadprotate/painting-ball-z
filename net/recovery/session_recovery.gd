@@ -17,6 +17,8 @@ signal transfer_offered(host_name: String, timeout_sec: float)
 signal transfer_offer_closed
 ## Host: the outcome of a voluntary transfer (UI feedback).
 signal transfer_finished(ok: bool, text: String)
+## Host: a handover attempt ended (completed or cancelled); Session.leave waits for it.
+signal handover_ended
 
 const BACKOFF_SEC: Array[float] = [1.0, 2.0, 4.0, 8.0, 15.0]
 ## Connection attempts to one candidate host before the next is tried (no lobby service).
@@ -138,8 +140,9 @@ func _on_lobby_owner_changed(owner: String) -> void:
 		# Split-brain prevention: the arbiter named someone else; this PC stops hosting at once.
 		AppLog.warn("recovery", "Lobby ownership moved to another player; this PC stops hosting.")
 		_step_down_and_rejoin("another player became the host")
-	elif not s.is_host and owner == me and _loop == 0 and _migration_env.is_empty():
+	elif not s.is_host and owner == me and _loop == 0 and _migration_env.is_empty() and s._recoverable():
 		# Promoted while the host link still looks alive: the host is gone (EOS noticed first).
+		# Not while a match is starting or loading (B06-R03): the host loss then ends the session.
 		host_link_lost("this PC was promoted to lobby owner")
 
 
@@ -220,7 +223,7 @@ func _resolve_target(attempt: int) -> Dictionary:
 		if owner == "":
 			return {}
 		if owner == me:
-			var successor := _repromote_target()
+			var successor: String = await _repromote_target()
 			if successor != "":
 				return {}  # promoted the deterministic choice; ask the lobby again
 			return {assume = true, epoch = maxi(s.epoch, lobby_epoch) + 1}
@@ -263,7 +266,12 @@ func _repromote_target() -> String:
 		return ""
 	_repromoted = true
 	AppLog.info("recovery", "Lobby service promoted this PC; handing ownership to the selected successor %s (%s)." % [successor, last_choice])
-	p.promote_member(successor)
+	# B06-R04: wait for the outcome; assuming authority while the promotion is still pending
+	# would make two hosts.
+	var promoted: Dictionary = await p.promote_member(successor)
+	if not promoted.ok:
+		AppLog.warn("recovery", "Ownership could not be handed to %s (%s); this PC takes over." % [successor, promoted.error])
+		return ""
 	return successor
 
 
@@ -304,7 +312,8 @@ func _take_over(new_epoch: int, env: Dictionary, departed: String, departed_leav
 		_fail("The host change could not start.")
 		return
 	stats.migrations += 1
-	var ctx := {reason = "migration", as_host = true, local_user_id = me, epoch = new_epoch}
+	var ctx := {reason = "migration", as_host = true, local_user_id = me, epoch = new_epoch,
+		received_msec = Time.get_ticks_msec() if not env.is_empty() else StateSync.last_session_msec}
 	var session_env: Dictionary = env if not env.is_empty() else StateSync.last_session_envelope
 	if not session_env.is_empty():
 		StateSync.registry.restore(session_env.sections, ctx, [StateRegistry.Scope.SESSION])
@@ -399,6 +408,8 @@ func _hand_over(successor: String, leaving: bool) -> bool:
 	var entry: Dictionary = s.roster.get(successor, {})
 	if successor == "" or entry.is_empty() or s.is_away(successor) or not _handover.is_empty() or not s.is_host:
 		return false
+	if not (s.state in [Session.State.LOBBY, Session.State.ACTIVE]):
+		return false  # B06-R03: never during match start/loading (a late reply to an offer)
 	if not rs.enter(RecoveryState.Phase.HOST_TRANSFER, _cfg("handover_timeout_sec", 12.0) + 10.0, "to " + str(entry.name)):
 		return false
 	var new_epoch := s.epoch + 1
@@ -423,8 +434,10 @@ func _hand_over(successor: String, leaving: bool) -> bool:
 		_handover = {}
 		if s.is_host and s.link_up():
 			_rpc_freeze.rpc(s.epoch, false)
+			s.recheck_peers()
 		if rs.phase == RecoveryState.Phase.HOST_TRANSFER:
 			rs.complete("handover cancelled")
+		handover_ended.emit()
 		return false
 	_rpc_migrate.rpc(s.epoch, successor, new_epoch, leaving)
 	await get_tree().create_timer(0.4, true, false, true).timeout
@@ -438,6 +451,7 @@ func _hand_over(successor: String, leaving: bool) -> bool:
 		rs.enter(RecoveryState.Phase.RECONNECTING, -1.0, "joining the new host")
 		s.drop_link()
 		_run_loop()
+	handover_ended.emit()
 	return true
 
 

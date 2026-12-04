@@ -341,3 +341,11 @@ unsent work is lost. Players see "Recovering session..." and then "X is now the 
   reservation expiry, kick exclusion, End Session, voice after recovery. Not human-tested (Batch 06):
   reconnection after a temporary interruption without restarting (F8/Wi-Fi), reconnection with late
   joining disabled, three or more players.
+
+## Batch 06 corrections (docs/batch06/BUG_REGISTER.md)
+- Handover (R01/R03/R08): `_hand_over` runs only in LOBBY/ACTIVE; after a cancelled handover the host re-checks every roster peer (`Session.recheck_peers`), because disconnects are not handled while it runs; `Session.leave` during a handover waits for `handover_ended`, then leaves. The promotion path (`_on_lobby_owner_changed`) starts recovery only when `Session._recoverable()`.
+- Unexpected loss (R04): a PC that EOS promoted awaits `promote_member` for the deterministic successor; only a failed promotion makes it take over.
+- Reservations after a crash (R02): `StateSync.last_session_msec` records when the last session snapshot arrived; `_take_over` passes it as `received_msec` and the restore subtracts that age.
+- Snapshots (R05/R07): every resend is a fresh capture under a new sequence number; WorldSync applies held-back entity states whenever no transfer is in progress.
+- New host (V02/W06/R09): its own global mute is cleared; props restored while frozen stay frozen with the restored velocity; a kicked expected player ends the restore wait.
+- Verified: unit, ENet `recovery`, `migration`, `host_leave`, `host_crash`, `devkeys` PASS; EOS promotion timing and three-player cases are HUMAN (PLAYTEST.md).

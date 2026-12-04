@@ -159,6 +159,9 @@ func _input(event: InputEvent) -> void:
 			_captured(InputActions.event_code(event))
 		return
 	if not controller:
+		if event is InputEventJoypadButton and event.pressed:
+			_end_capture()  # B06-U04: a controller button cancels a keyboard capture (like a click)
+			Audio.play_ui(&"back")
 		return
 	if event is InputEventJoypadButton and event.pressed:
 		_captured(InputActions.event_code(event))

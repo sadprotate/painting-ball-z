@@ -78,8 +78,8 @@ func _rpc_frames(data: PackedByteArray, sample_rate: int) -> void:
 		return
 	var sender := multiplayer.get_remote_sender_id()
 	var user_id := Session.user_for_peer(sender)
-	if user_id == "" or data.size() > 4096:
-		return
+	if user_id == "" or data.size() > 4096 or data.is_empty() or data.size() % 2 != 0 			or sample_rate < 8000 or sample_rate > 96000:
+		return  # B06-V07: 16-bit mono at a sane rate only (a bad rate sized every client's buffer)
 	_relay(user_id, data, sample_rate, sender)
 	_deliver(user_id, data, sample_rate)
 

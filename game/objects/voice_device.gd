@@ -139,6 +139,10 @@ func get_state() -> Dictionary:
 
 func apply_state(state: Dictionary, _event: StringName = &"") -> void:
 	holder = str(state.get("holder", ""))
+	if _local_holding and holder != "" and holder != Session.local_user_id():
+		# B06-W07: another player won the device: end the local hold (no false "transmitting").
+		_local_holding = false
+		Voice.end_device_hold(self)
 	_update_light()
 
 

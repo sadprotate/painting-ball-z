@@ -362,7 +362,13 @@ func _on_host_changed(_user_id: String) -> void:
 
 ## Clients: a lost or changing host ends the vote view (the host forgets disconnected voters).
 func _on_recovery_phase(phase: RecoveryState.Phase, _previous: RecoveryState.Phase) -> void:
-	if Session.is_host or vote.is_empty():
+	if Session.is_host:
+		# A handover starts: the vote ends here, with its cooldown, before the state is handed on
+		# (otherwise the old host kept it and the target had no cooldown; B06-R06).
+		if _vote != null and phase == RecoveryState.Phase.HOST_TRANSFER:
+			_host_cancel("the host is changing.")
+		return
+	if vote.is_empty():
 		return
 	if phase in [RecoveryState.Phase.INTERRUPTED, RecoveryState.Phase.HOST_TRANSFER, RecoveryState.Phase.HOST_MIGRATION]:
 		vote = {}

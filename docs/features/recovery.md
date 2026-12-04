@@ -277,13 +277,23 @@ unsent work is lost. Players see "Recovering session..." and then "X is now the 
   `test_reservations_and_session_state`, `test_rejoin_record`.
 - ENet e2e (session logic only, **not EOS**): recovery group `host_recover` + `client_recover` +
   `client_late_recover` (late join with state, spawn, reservation + reconnect with kept position and
-  freeze, kick exclusion in a joinable running match, intentional leave); migration group
+  freeze, kick exclusion in a joinable running match, intentional leave, then rejoin → interruption → Leave while reconnecting: main menu at once, stays there 4 s, lobby/world/snapshots/roster/epoch/voice/rejoin record released); migration group
   `host_migrate` + `client_succ_migrate` + `client_follow_migrate` (voluntary transfer, new host
   crash → deterministic successor at epoch 2, ball holder and door kept, reservation expiry, End
   Session without migration); pairs `host_leave`/`host_crash` + `client_hostleft` (the other player
   takes over the lobby). All in `tests/run_regression.sh` (groups run with `--reservation-sec=8`).
 - EOS two-identity behaviour (promotion speed, P2P on new epochs, RTC continuity): HUMAN TEST
   REQUIRED (docs/batch04/PLAYTEST.md).
+
+### Cancellation, failure and cleanup (Tasks 38, 40)
+- Every recovery path has a way out: the overlay's Leave (any phase), the progress screen's Cancel while
+  loading, Exit Game (`App.quit_app` leaves first, bounded by `EXIT_LEAVE_LIMIT_MSEC`), and the phase
+  deadlines / loop timeout that end in "Unable to recover session." with the main menu.
+- `Session.finish_leave` → `SessionRecovery.abort()` (loop id cleared, offers withdrawn, handover and
+  expected-player state dropped), recovery phase reset, `StateSync.reset()` (queues, pending transfers,
+  receiver), provider lobby left (ENet record deleted when the host closes it), peer closed, world freed,
+  voice transport stopped and microphone released, rejoin record cleared when the leave is final.
+  Late results of abandoned coroutines are ignored (loop ids, recovery tokens, session generation).
 
 ### Known limits
 - Successor by join order, not latency (no client↔client measurements in the star topology).

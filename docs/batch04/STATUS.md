@@ -42,9 +42,9 @@ Branch: `MFT-04-PG` (from `main` @ `62cbb88`). Developer: PG. Target version: 0.
 - [x] 35 — EOS RTC recovery limitations
 - [x] 36 — Intercom and radio state recovery
 - [x] 37 — Local preferences and transient state
-- [ ] 38 — Recovery cancellation and failure handling
+- [x] 38 — Recovery cancellation and failure handling
 - [ ] 39 — Limited network reliability investigation
-- [ ] 40 — Resource cleanup and shutdown
+- [x] 40 — Resource cleanup and shutdown
 - [x] 41 — Diagnostics and clean status presentation
 - [ ] 42 — Update Batch 03 human validation records
 - [x] 43 — Testing environment and development test tools
@@ -65,6 +65,7 @@ Branch: `MFT-04-PG` (from `main` @ `62cbb88`). Developer: PG. Target version: 0.
   - Bugs found by e2e and fixed: old host reserved players during its own handover (now ignored while handing over); RESTORING waited for released players (released places now count as back); world sections of the handover snapshot were skipped because their dependency was restored in a separate pass (registry fixed, unit check added); a crashed host was waited for (now only reserved).
   - Changed expectations: `client_hostleft` takes over instead of failing; `host_vote` ends with End Session (Leave now hands over); `client_admin` accepts the late-join refusal for a kicked player when late joining is off (exclusion in a joinable match is covered by the recovery group).
 - **06, 07, 24, 41, 43 (interface):** Host screen "Allow joining a match in progress" (on by default); lobby line states it; browser Players counts reserved places, Status Waiting / In progress / In progress (joinable), auto refresh and Refresh kept; admission messages are short (recovery.md). Player Stats & Management: host-only **Host** menu per row (Mute for All, Make Host, Kick) so rows fit 1152 px (two screenshots: before overflowed, after fits), "Reconnecting" rows, "N reconnecting" count, vote dialog counts connected players. F3: players with reserved times, recovery line, snapshot line, dev tools line (one screenshot). `DevTools` (`--dev-tools`: F8 interruption, F9 host crash) + `--reservation-sec`. Compile 133/133.
+- **38, 40:** Reviewed every exit path (overlay Leave, Cancel while loading, Exit Game, deadlines). New e2e steps in `client_recover`: rejoin the running match, simulated interruption, Leave while reconnecting → main menu at once and still there 4 s later; lobby, world, snapshot queues, roster, epoch, voice transport and rejoin record all released. PASS (ENet). Documented in recovery.md "Cancellation, failure and cleanup".
 
 ## Decisions
 - D1 (Task 04, no owner guidance): host successor = EOS lobby owner; deterministic fallback by join order because client↔client latency cannot be measured in the star topology (CLAUDE.md §5 asks for best measured latency; documented deviation, recovery.md).

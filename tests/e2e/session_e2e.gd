@@ -1017,6 +1017,7 @@ func _host_recover() -> bool:
 	_mark("early_leave")
 	if not await _step("intentional leave releases the place at once", func() -> bool: return not Session.roster.has(early) \
 			and _chat.any(func(t: String) -> bool: return t.ends_with(" left.")), 20): return false
+	await _mark_wait("cancel_done", 120)  # the early client rejoins, drops and cancels its reconnection
 	await Session.leave()
 	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
 
@@ -1038,7 +1039,26 @@ func _client_recover() -> bool:
 	if not await _step("position kept, gameplay was frozen", func() -> bool: return before.distance_to(after) < 0.5 and frozen[0], 1): return false
 	await _mark_wait("early_leave", 150)
 	await Session.leave()
-	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
+	if not await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20): return false
+	# Tasks 38/40: Leave while reconnecting ends at the main menu at once, stays there, cleans up.
+	if Session.join_by_code(await _read_code()) != "": return false
+	if not await _step("joined the running match again", func() -> bool: return Session.state == Session.State.ACTIVE \
+			and not Session.recovery.is_active() and WorldSync.local_player() != null, 60): return false
+	Session.recovery_node.dev_interrupt()
+	if not await _step("reconnecting", func() -> bool: return Session.recovery.is_active(), 5): return false
+	Session.leave()
+	if not await _step("Leave during recovery returns to the main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 10): return false
+	var started := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - started < 4000:
+		await get_tree().process_frame
+		if Session.state != Session.State.MAIN_MENU or Session.recovery.is_active():
+			_log("state changed after cancelling: %s" % Session.State.keys()[Session.state])
+			return false
+	if not await _step("resources released", func() -> bool: return Online.provider.current_lobby_id() == "" and WorldSync.world == null \
+			and StateSync.pending_count() == 0 and not StateSync.receiving() and Session.roster.is_empty() and Session.epoch == 0 \
+			and (Voice.transport == null or Voice.transport.state == VoiceTransport.State.OFF) and RejoinRecord.load_valid().is_empty(), 5): return false
+	_mark("cancel_done")
+	return true
 
 
 func _client_late_recover() -> bool:

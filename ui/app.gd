@@ -410,7 +410,8 @@ static func _first_focusable(node: Node) -> Control:
 	var control := node as Control
 	if control and not control.is_visible_in_tree():
 		return null
-	if control and control.focus_mode == Control.FOCUS_ALL and not (control is BaseButton and (control as BaseButton).disabled) 			and not (control is LineEdit) and not control.has_meta(&"no_default_focus"):
+	if control and control.focus_mode == Control.FOCUS_ALL and not (control is BaseButton and (control as BaseButton).disabled) \
+			and not (control is LineEdit) and not control.has_meta(&"no_default_focus"):
 		return control
 	for child in node.get_children():
 		var found := _first_focusable(child)

@@ -106,7 +106,8 @@ func _host() -> bool:
 	# Streamer safety (playtest C06): the creation message is neutral and never contains the code.
 	var expected := "%s lobby created." % ("Private" if _args.has("--e2e-private") else "Public")
 	if not await _step("neutral creation message without code", func() -> bool:
-			return Session.chat_history.any(func(e: Dictionary) -> bool: return e.text == expected) 				and not Session.chat_history.any(func(e: Dictionary) -> bool: return Session.lobby_code() in str(e.text)), 5): return false
+			return Session.chat_history.any(func(e: Dictionary) -> bool: return e.text == expected) \
+					and not Session.chat_history.any(func(e: Dictionary) -> bool: return Session.lobby_code() in str(e.text)), 5): return false
 	if not await _step("client in roster", func() -> bool: return Session.roster.size() == 2, 90): return false
 	if not await _step("chat from client", func() -> bool: return "hello from client" in _chat, 20): return false
 	Session.send_chat("hello from host")
@@ -360,7 +361,8 @@ func _client_play() -> bool:
 	Settings.save_now()
 	await get_tree().create_timer(1.0).timeout
 	if not await _step("settings changed mid-match without disturbing the session", func() -> bool:
-		return Session.state == Session.State.ACTIVE and not Session.is_host and Session.roster_list().size() == 2 				and WorldSync.players.size() == 2 and not Session.is_frozen() and get_tree().paused == false, 3): return false
+		return Session.state == Session.State.ACTIVE and not Session.is_host and Session.roster_list().size() == 2 \
+				and WorldSync.players.size() == 2 and not Session.is_frozen() and get_tree().paused == false, 3): return false
 	if App.instance and is_instance_valid(App.instance._settings):
 		App.instance._settings._close()
 	for category in ["camera", "graphics", "gameplay", "audio", "video"]:

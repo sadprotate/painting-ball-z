@@ -559,11 +559,11 @@ func _apply_teleport(tp: int, pos: Vector3, yaw: float, stamina_value: float, re
 		player_recovered.emit(me.user_id, reason)
 
 
-# --- World snapshot (Batch 04 entry points) ---------------------------------------------------
+# --- World snapshot (recovery.md) ---------------------------------------------------------------
 # The complete restorable state of a running match, keyed only by stable ids: players by user_id
 # (never peer ids or display names), entities by net_id. Plain values only (no objects), so it
-# survives var_to_bytes/bytes_to_var. Late join, reconnect and host migration (Batch 04) send
-# and apply this; Batch 02 provides capture, encoding and host-side restoration.
+# survives var_to_bytes/bytes_to_var. Late join, reconnection and host migration send and apply
+# it through the "players" and "entities" state sections (StateRegistry, WORLD scope).
 
 ## The world as this peer's authority sees it. On the host: remote players at their last
 ## accepted state with the host's stamina model. {} entries when no world is loaded.

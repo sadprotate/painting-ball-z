@@ -162,7 +162,8 @@ func _retry(id: int, peers: Array, why: String) -> void:
 	# the old one as stale (B06-R05), and the fresh capture is the current state anyway.
 	var bytes: PackedByteArray = p.bytes
 	if Session.is_host and str(p.reason) != "":
-		var scopes: Array = [StateRegistry.Scope.SESSION] if str(p.reason) == "session" 				else [StateRegistry.Scope.SESSION, StateRegistry.Scope.WORLD]
+		var scopes: Array = [StateRegistry.Scope.SESSION] if str(p.reason) == "session" \
+				else [StateRegistry.Scope.SESSION, StateRegistry.Scope.WORLD]
 		bytes = SnapshotTransfer.encode(capture(str(p.reason), scopes))
 	var new_id := _next_transfer
 	_next_transfer += 1

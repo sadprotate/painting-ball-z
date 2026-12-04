@@ -98,7 +98,8 @@ func _run() -> void:
 	var emitters_ok := 0
 	for emitter: SoundEmitter in emitters:
 		var emitter_bus := AudioServer.get_bus_index(emitter.bus)
-		if emitter.playing and emitter.stream != null and emitter_bus != -1 				and (emitter.bus == &"Ambience" or AudioServer.get_bus_send(emitter_bus) == &"Ambience"):
+		if emitter.playing and emitter.stream != null and emitter_bus != -1 \
+				and (emitter.bus == &"Ambience" or AudioServer.get_bus_send(emitter_bus) == &"Ambience"):
 			emitters_ok += 1
 	_check(emitters.size() == EXPECTED_EMITTERS and emitters_ok == emitters.size(), "environment emitters playing",
 			"%d/%d" % [emitters_ok, emitters.size()])

@@ -51,7 +51,7 @@ Branch: `MFT-05-PG` (from `main` @ `727225a`). Developer: PG. Target version: 0.
 - [x] 44 â€” EOS project customization
 - [x] 45 â€” Extensible settings registration
 - [x] 46 â€” Configurable settings and category visibility
-- [ ] 47 â€” Settings during multiplayer and recovery
+- [x] 47 â€” Settings during multiplayer and recovery
 - [ ] 48 â€” Preserve outstanding Batch 06 requirements
 - [x] 49 â€” Focused automated settings and input tests
 - [ ] 50 â€” Final integration and regression pass
@@ -77,6 +77,7 @@ Branch: `MFT-05-PG` (from `main` @ `727225a`). Developer: PG. Target version: 0.
 - **30–33 (actions, keybinds, conflicts, prompts):** `core/input_actions.gd` registry; `ui/settings/bindings_page.gd` (primary/secondary, capture, Escape/Delete, required/locked rules, wheel refused for held actions, Replace/Cancel conflicts); prompts and signs follow bindings and the active device. Unit `rebinding` PASS (simulated input).
 - **34–40 (controllers):** `core/input_devices.gd` autoload; Xbox default layout in `[input]`; analog move/look with deadzones and sensitivity; controller bindings; menu navigation (B back on every screen, `App.focus_default()`); hot-plug and one active controller; PlayStation button names. Unit `controller_defaults`, `rebinding` PASS with simulated events; no physical controller available to Claude: HUMAN TEST (PLAYTEST Part B).
 - **41–46 (theme, identity, defaults, EOS docs, registration, visibility):** theme variations SectionLabel/FeedbackLabel/HudLabel + separator, `UIKit` row helpers and spacing constants; `product/logo`, `product/menu_background(_color)`, `online/default_lobby_public`, `online/default_late_join`, `game/third_person_enabled`, `game/controller_enabled`, `settings_ui/hidden`; developer vs player configuration table (settings_ui.md), EOS project replacement guide (networking.md, no credentials changed or rotated); registration and visibility API with examples.
+- **47 (settings during multiplayer):** settings are local only (never in session/world state or sent), so they survive late join, restart, return to lobby, reconnection, transfer and migration; the settings window never pauses the tree, and the Batch 04 recovery freeze is unchanged. Input stays gated while menus are open (keyboard, mouse and controller; unfocused windows ignore controllers). New e2e step in `client_play`: with the settings window open the client changes FOV, graphics preset, sprint mode, music volume and render scale and saves; the session stays ACTIVE with both players, no freeze, no pause; the movement/correction/recovery checks then pass on the same session. `run_pair.sh host_play:client_play --provider=enet --e2e-with-app` → host PASS, client PASS (ENet, not EOS evidence).
 
 ## Decisions
 - Tasks 05–46 were developed together because every category is defined in one shared registry/schema and one settings window; they are committed together (with their tests and docs) instead of one commit per task.

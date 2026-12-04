@@ -328,6 +328,24 @@ func _client_play() -> bool:
 		if not p.is_local:
 			host_proxy = p
 	var spawn := me.global_position
+	# Batch 05 Task 47: local settings changed with the settings window open never pause, restart
+	# or disturb the session (the movement checks below then run on the same session).
+	if App.instance:
+		App.instance.open_settings()
+		await get_tree().create_timer(0.3).timeout
+	Settings.set_setting("camera/fov", 90)
+	Settings.set_setting("graphics/preset", "low")
+	Settings.set_setting("gameplay/sprint_mode", "toggle")
+	Settings.set_setting("audio/music_volume", 0.2)
+	Settings.set_setting("video/render_scale", 0.75)
+	Settings.save_now()
+	await get_tree().create_timer(1.0).timeout
+	if not await _step("settings changed mid-match without disturbing the session", func() -> bool:
+		return Session.state == Session.State.ACTIVE and not Session.is_host and Session.roster_list().size() == 2 				and WorldSync.players.size() == 2 and not Session.is_frozen() and get_tree().paused == false, 3): return false
+	if App.instance and is_instance_valid(App.instance._settings):
+		App.instance._settings._close()
+	for category in ["camera", "graphics", "gameplay", "audio", "video"]:
+		Settings.reset_category(category)
 	await get_tree().create_timer(1.0).timeout
 	me.input.move = Vector2(0, 1)
 	await get_tree().create_timer(1.5).timeout

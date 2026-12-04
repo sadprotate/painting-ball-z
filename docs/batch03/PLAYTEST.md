@@ -239,15 +239,41 @@ Round 4 (owner, 2026-12-03, build `v0.0.3-batch03-playtest4`):
 | W1 self-test | **PASS** | **FAIL** | Desktop: room connected, 150/150 accepted, audio returned and audible. Laptop: sign-in and lobby OK; every voice signaling attempt failed with "SSL error: unable to get local issuer certificate (depth=2)" → `EOS_NoConnection`; clock within 5 s of Epic (UTC−08:00 zone). Cause analysed in round 5 |
 | W2–W8 | not run | not run | Blocked by the laptop's voice failure |
 
-Round 5 (build `v0.0.3-batch03-playtest5`):
+Round 5 (owner, desktop + laptop, 2026-12-03, build `v0.0.3-batch03-playtest5`; as reported by the owner in the final brief, PROMPT.md "Batch 03 Final Corrections"). Only what the owner explicitly confirmed is marked PASS; everything else is "not reported" or deferred.
 
 | # | D | L | Notes |
 | --- | --- | --- | --- |
-| R1 store check | | | |
-| R2 self-test | | | |
-| R3 repair | — | | |
-| R4 two-PC voice | | | |
-| R5 (W5–W8) | | | |
+| R1 store check | not run | not run | Not needed: no PowerShell or CMD commands were required |
+| R2 detection | — | **PASS** | The laptop detected the certificate problem automatically and the game offered the repair |
+| R3 repair | — | **PASS** | The repair asked for the player's consent and restored voice. No manual certificate installation, no PowerShell/CMD, no manual Windows Firewall configuration |
+| R4 two-PC voice | **PASS** | **PASS** | Both PCs communicated through EOS voice (real microphones) |
+| W5 nearby in a match | **PASS** | **PASS** | Proximity voice both directions; distance attenuation works well; closed doors strongly muffle |
+| W6 push-to-talk | **PASS** | **PASS** | Push-to-talk works; holding T transmits; switching voice activation ↔ push-to-talk works. Key change, menu/Alt+Tab not reported |
+| W7 microphone changes | **PASS** | **PASS** | Switching microphone devices and Default microphone selection work on both PCs (BUG-002 confirmed fixed). Output device change not reported |
+| W8 quick regressions | not reported | not reported | (solo items already passed in round 1) |
+| B1 host/join | **PASS** | **PASS** | D hosted, L joined; L hosted, D joined |
+| B2 lobby voice | **PASS** | **PASS** | Global lobby voice both directions; voice activation on both PCs |
+| B3 chat | **PASS** | **PASS** | Global in-game text chat (lobby chat not reported separately) |
+| B4 proximity ranges | **PASS** | **PASS** | Whispering reduces and shouting increases the hearing distance |
+| B5 direction and movement | not reported | not reported | |
+| B6 push-to-talk | **PASS** | **PASS** | See W6 |
+| B7 local mute and volume | **PASS** | **PASS** | Individual incoming voice volume; local mute and unmute in both directions |
+| B8 host global mute | not run | not run | **Carried into Batch 04** |
+| B9 doors and corners | **PASS** | **PASS** | Closed doors strongly muffle; sound travels around corners |
+| B10 environmental sound | not reported | not reported | (solo A10 passed in round 1) |
+| B11 intercoms | **PASS** | **PASS** | Intercom communication works (remote voice routing validated) |
+| B12 radios | not run | not run | The owner did not find the radios. **Carried into Batch 04** ("Radio demonstration" below) |
+| B13 Player Stats & Management | not reported | not reported | Used for volume, mute and kick; not checked item by item |
+| B14 restart | **PASS** | **PASS** | Host restart works on both PCs; voice keeps working after the restart |
+| B15 return to lobby | **PASS** | **PASS** | Return Everyone to Lobby; global lobby voice resumes; another match starts |
+| B16 kick | **PASS** (kick) | **PASS** (kick) | The immediate host kick works. The rejoin attempt was **inconclusive**: the match was running and late joining does not exist yet. Session exclusion **carried into Batch 04** |
+| B17 new session after a kick | not reported | not reported | |
+| B18 end session | not run | not run | Explicit host End Session **carried into Batch 04** (closing the application works) |
+| B19 performance and quality | **PASS** | **PASS** | About 144 FPS and 60 FPS on the two PCs (which PC had which was not reported); ping 33 ms; voice quality and perceived latency acceptable |
+| Roles reversed | **PASS** | **PASS** | Voice works after swapping host and client |
+| Closing MFT | **PASS** | **PASS** | Application closure works |
+
+The owner approved Batch 03 on these results (2026-12-03) without another comprehensive playtest. The round 6 interface corrections were **not** human-tested.
 
 Round 4 table as prepared (superseded):
 

@@ -2068,3 +2068,249 @@ Do not start Batch 04.
 Batch 03 remains blocked until reliable real two-computer voice communication is validated.
 The objective is to resolve the confirmed certificate verification failure securely and establish a dependable distribution solution for future MFT-based games.
 Report confirmed findings separately from assumptions and remaining uncertainties.
+
+---
+
+# Owner brief, 2026-12-03 — Batch 03 Final Corrections, Human Approval and Merge
+
+MFT — Batch 03 Final Corrections, Human Approval and Merge
+Continue working on MFT-03-PG.
+Read and follow all permanent CLAUDE.md instructions.
+Batch 03 Round 5 has successfully passed the owner's core human multiplayer playtest using two separate computers.
+I approve Batch 03, subject to the final corrections and testing described below.
+01 — Critical VOIP blocker resolved
+The built-in certificate repair successfully resolved the laptop's EOS voice connection problem.
+The owner confirmed:
+
+* The laptop detected the certificate problem automatically.
+* The game displayed an appropriate repair option.
+* The repair requested explicit player consent.
+* The repair successfully restored voice communication.
+* No manual certificate installation was required.
+* No PowerShell or CMD commands were required.
+* No manual Windows Firewall configuration was required.
+* Both computers successfully communicated through EOS voice.
+
+Preserve the validated certificate repair mechanism and secure certificate verification.
+02 — Confirmed human multiplayer playtest results
+Record the following confirmed results:
+
+* Desktop successfully hosted and laptop joined.
+* Laptop successfully hosted and desktop joined.
+* Global lobby voice works in both directions.
+* In-game proximity voice works in both directions.
+* Voice activation works on both computers.
+* Push-to-talk works on both computers.
+* Holding T permits voice transmission.
+* Switching between voice activation and push-to-talk works.
+* Switching microphone devices works.
+* Default microphone selection works on both computers.
+* Voice quality and perceived latency are acceptable.
+* Distance-based voice attenuation works well.
+* Whispering reduces hearing distance.
+* Shouting increases hearing distance.
+* Closed doors strongly muffle voices.
+* Sound travels around corners.
+* Intercom communication works.
+* Global in-game text chat works.
+* Individual incoming voice volume adjustment works.
+* Local mute and unmute work in both directions.
+* Host-controlled match restart works on both computers.
+* Voice remains functional after restarting the match.
+* Return Everyone to Lobby works.
+* Global lobby voice resumes correctly.
+* Starting another match works.
+* Immediate host kick works.
+* Voice works after reversing hosting roles.
+* Application closure works.
+
+Observed performance was approximately 144 FPS and 60 FPS across the two computers, with a reported ping of 33 ms.
+Preserve all previously confirmed solo playtest results.
+Do not mark individual tests that were not explicitly performed as human-passed.
+03 — Final correction: Simplify the certificate repair interface
+The existing certificate repair mechanism works correctly, but the player-facing interface is unnecessarily technical and visually cumbersome.
+Improve the presentation without changing the validated repair mechanism.
+Initial notification
+Title:
+Voice chat setup
+Suggested text:
+Voice chat requires a Windows security certificate that is currently missing. Allow Windows to retrieve the required certificate from Microsoft's trusted certificate service.
+Actions:
+
+* Enable Voice Chat
+* Not Now
+
+Keep the notification concise, readable and consistent with the existing neutral MFT interface.
+Avoid displaying lengthy technical explanations in the normal lobby interface.
+Successful repair
+Title:
+Voice chat ready
+Suggested text:
+The required security certificate is now available. Restart the game to enable voice communication.
+Action:
+
+* Restart Game
+
+Failed repair
+Provide:
+
+* A concise explanation that voice chat setup could not be completed.
+* Retry option.
+* Continue Without Voice option.
+* Optional technical details or troubleshooting information.
+
+Keep detailed SSL, TLS, RTC, certificate chain and EOS diagnostic information in F3 and diagnostic logs.
+Preserve:
+
+* Explicit player consent.
+* The existing Windows trusted certificate retrieval procedure.
+* Full certificate validation.
+* Secure network communication.
+* The ability to play without voice communication.
+
+Do not silently modify the Windows certificate store.
+Do not disable certificate verification.
+Do not modify Windows Firewall settings.
+Do not describe the procedure as approving a game-specific certificate.
+The objective is a cleaner player experience, not another rewrite of the certificate repair system.
+04 — Final correction: FPS and ping visibility
+Improve the top section of the F3 diagnostics overlay.
+Display prominently:
+
+* FPS.
+* Ping in milliseconds.
+* Packet loss, when available.
+
+Place these measurements together at the top, immediately below the game version information.
+Example:
+FPS: 144 | Ping: 33 ms | Packet loss: 0%
+Use actual measured values.
+If a measurement is unavailable, display an appropriate unavailable status.
+Preserve all existing technical diagnostics below this section.
+Preserve streamer-safe lobby code privacy.
+05 — Walkie-talkie demonstration
+The owner successfully tested the intercoms but did not locate or test the paired radio demonstration.
+Verify and document whether the radio demonstration is currently implemented and where its test devices are located.
+Do not expand the radio implementation during this correction pass.
+Do not add actual handheld walkie-talkies, inventory, equipment, batteries or game-specific radio mechanics.
+The remote voice routing architecture has been human-validated through the intercoms.
+Defer the radio demonstration's human testing to Batch 04.
+Record this explicitly in STATUS.md, PLAYTEST.md and the relevant roadmap entry.
+Do not mark the radio demonstration as human-passed.
+This deferred test is not a Batch 03 merge blocker.
+06 — Remaining human validation
+The owner approves proceeding without another comprehensive Batch 03 human playtest.
+Carry the following outstanding human checks into Batch 04:
+
+* Paired radio communication demonstration.
+* Host global mute and unmute.
+* Administrative mute enforcement through remote communication devices.
+* Kicked-player session exclusion.
+* Explicit host End Session action.
+
+The immediate host kick itself was successfully human-tested.
+The attempted rejoin after being kicked was inconclusive because the match was already in progress and late joining is not implemented yet.
+Preserve automated testing of all these systems.
+All human tests requiring three or more players remain deferred to Batch 06, including:
+
+* Vote-kick initiation and resolution.
+* The 50% approval threshold.
+* Tied votes.
+* Multiple simultaneous speakers.
+* Group moderation.
+* Multi-player voice routing.
+* Eight-player performance and stability.
+
+Do not mark deferred human tests as passed.
+07 — Focused testing and regression
+Perform focused tests of the two final corrections:
+
+1. Simplified certificate setup interface.
+2. Prominent FPS, ping and packet loss diagnostics.
+
+Verify that certificate repair functionality remains unchanged and secure.
+Test the player-facing success, failure and cancellation states.
+Do not modify trusted certificates on the developer computer solely to reproduce the missing-certificate condition.
+Perform one proportionate final integration and regression pass.
+Preserve all previously validated functionality from Batches 01, 02 and 03.
+Review previously documented shutdown crashes, object cleanup warnings and other outstanding technical issues.
+Do not silently remove unresolved issues from the documentation.
+If any significant regression or implementation blocker remains, stop and report it before merging.
+08 — Final documentation
+Update:
+
+* docs/batch03/STATUS.md
+* docs/batch03/PLAYTEST.md
+* Relevant categorized feature documentation.
+* CLAUDE.md roadmap.
+
+Record:
+
+* Successful certificate repair on the laptop.
+* Successful real two-computer EOS voice communication.
+* Confirmed human playtest results.
+* Final interface refinements.
+* Remaining technical limitations.
+* Outstanding checks deferred to Batch 04.
+* Group testing deferred to Batch 06.
+
+Keep automated results and human validation results separate.
+Mark Batch 03 completed and human-approved.
+09 — Final Windows release
+Follow the mandatory CLAUDE.md distribution workflow.
+
+* Commit the final corrections to MFT-03-PG.
+* Push the branch to GitHub.
+* Export the updated Windows standalone build.
+* Verify runtime dependencies.
+* Package the complete Windows ZIP.
+* Publish Batch 03 Round 6 automatically.
+* Target the exact tested commit.
+* Mark Round 5 as superseded.
+* Preserve previous release tags and development history.
+* Provide the updated release link.
+
+Keep the repository private.
+Do not commit privileged credentials, personal recordings or unnecessary raw diagnostic logs.
+10 — Final merge authorization
+I explicitly approve Batch 03 and authorize creating the pull request and merging MFT-03-PG into main after the final corrections pass their focused tests and regression testing.
+No additional comprehensive human playtest is required before merging.
+Do not claim that the owner has human-tested the final interface corrections.
+If significant regressions or unresolved implementation blockers are discovered, stop and report them before merging.
+After merging:
+
+* Preserve MFT-03-PG locally and on GitHub.
+* Preserve all previous development branches.
+* Preserve release tags.
+* Verify that all Batch 03 changes are merged.
+* Verify that no Batch 03 pull requests remain open.
+* Switch to main.
+* Pull the latest changes.
+* Verify that local main matches origin/main.
+* Verify that the working directory is clean.
+* Verify that no unfinished merge, rebase or other Git operation remains.
+* Confirm the permanent roadmap marks Batch 03 completed.
+
+Do not force-push.
+Do not discard unrelated changes.
+11 — Final closure report
+Provide a concise report containing:
+
+* Final corrections.
+* Confirmed human playtest results.
+* Actual automated test results.
+* Remaining limitations.
+* Outstanding checks carried into Batch 04.
+* Outstanding group tests carried into Batch 06.
+* Final Windows prerelease link.
+* Tested commit.
+* Pull request link.
+* Merge commit.
+* Current branch.
+* Clean and synchronized main confirmation.
+
+Explicitly identify any decisions made without owner guidance.
+Stop after completing Batch 03 closure.
+Do not create MFT-04-PG.
+Do not start Batch 04 implementation.
+I will start a new Claude session and provide a separate Batch 04 development prompt.

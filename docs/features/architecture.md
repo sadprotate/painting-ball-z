@@ -4,7 +4,7 @@
 
 | Folder | Responsibility | Provider-specific? |
 | --- | --- | --- |
-| `core/` | Product configuration (`Product`), logging (`AppLog`), text validation (`TextRules`), instance profiles (`Profile`), local settings (`Settings`) | No |
+| `core/` | Product configuration (`Product`), logging (`AppLog`), text validation (`TextRules`), instance profiles (`Profile`), settings registry (`Settings`, `SettingsSchema`), video/graphics application (`VideoSettings`, `GraphicsSettings`), input actions and devices (`InputActions`, `InputDevices`) | No |
 | `net/` | Online services contract (`NetworkProvider`), async helper, session/lobby/match logic | No |
 | `net/eos/` | EOS implementation of `NetworkProvider`, credential loading (`EOSConfig`) | **Yes — only place that calls EOSG** |
 | `net/state/`, `net/recovery/` | Batch 04: state registry and snapshot transfer (`StateSync`), recovery state machine, session recovery, host selection, rejoin record (recovery.md) | No |
@@ -16,7 +16,7 @@
 | `tests/` | Headless checks and probe scenes | No |
 | `tools/` | Developer scripts (credential import, audio generation); not exported | No |
 
-Autoload order (project.godot `[autoload]`): `EOSGRuntime` (EOSG runtime, ticks the SDK) → `Profile` → `Settings` → `Online` → `StateSync` (Batch 04, before `Session`, which registers its state section and listens to it) → `Session` (child node `Recovery` = `SessionRecovery`) → `WorldSync` → `GameNoise` → `Audio` → `Acoustics` → `Voice` → `Admin`.
+Autoload order (project.godot `[autoload]`): `EOSGRuntime` (EOSG runtime, ticks the SDK) → `Profile` → `Settings` → `InputDevices` (Batch 05: applies saved bindings, controllers) → `Online` → `StateSync` (Batch 04, before `Session`, which registers its state section and listens to it) → `Session` (child node `Recovery` = `SessionRecovery`) → `WorldSync` → `GameNoise` → `Audio` → `Acoustics` → `Voice` → `Admin`.
 
 Identity rules: the authenticated provider ID (EOS Product User ID) is the stable player identity; display names (`Settings`), transient multiplayer peer IDs and host authority are separate fields and never used as identity. Session state is kept in plain dictionaries keyed by stable ID; Batch 04 serializes it through the state registry for late join, reconnection and host migration (recovery.md). Recovery configuration: `[online]` keys `reservation_sec`, `reconnect_enabled`, `recovery_timeout_sec`, `reconnect_attempt_timeout_sec`, `late_join_sync_timeout_sec`, `migration_rejoin_sec`, `freeze_timeout_sec`, `host_transfer_reply_sec`, `handover_timeout_sec`, `sign_in_attempts`.
 
@@ -47,7 +47,8 @@ Single source: **project.godot**, editable in the editor under Project > Project
 | `product/studio_name` | Developer/studio (export company name, menus) |
 | `product/network_protocol_version` | Integer; peers must match exactly. Bump on incompatible network changes |
 | `product/max_players` | Default/maximum lobby capacity, clamped to 1..8 (`Product.HARD_MAX_PLAYERS`) |
-| `online/*` | Provider (`eos`), credentials path, timeouts, lobby code length, chat limits |
+| `online/*` | Provider (`eos`), credentials path, timeouts, lobby code length, chat limits, Host Game defaults (`default_lobby_public`, `default_late_join`) |
+| `product/logo`, `product/menu_background`, `product/menu_background_color`, `application/config/icon`, `gui/theme/custom` | Batch 05 identity: logo, menu background, icon, theme/fonts/colours (settings_ui.md "Identity and developer defaults") |
 
 Export metadata: `tools/export_windows.ps1` copies `config/name`, `config/version` (as a four-part number) and `product/studio_name` into the Windows preset (`application/product_name`, `file_description`, `company_name`, `file_version`, `product_version`) in `export_presets.cfg` right before exporting, so the exe's file properties always match. An EditorExportPlugin using `_get_export_option_overrides` was tried first and removed: Godot 4.7.2 never calls it during command-line exports (verified with debug prints; the exe had empty product/company fields). When exporting from the editor UI instead, run the script once after changing these values.
 
@@ -63,7 +64,7 @@ Lock: `<profile dir>/instance.lock` holds `pid unix_time`, rewritten every 2 s; 
 
 ## Local settings
 
-`core/settings.gd` (autoload `Settings`): ConfigFile at `Profile.settings_path()`. `[player] name` (generated `PlayerNNNN` on first launch), `[audio] <bus>_volume`. Names are validated by `TextRules` (2–16 chars; letters, digits, space, `_ . - '`).
+`core/settings.gd` (autoload `Settings`): ConfigFile at `Profile.settings_path()`; Batch 05 registry of every player setting (definitions in `core/settings_schema.gd`, validation, automatic and explicit saving, file version and migration, reset, visibility: settings_ui.md "Settings architecture"). Also `[player] name` (generated `PlayerNNNN` on first launch; validated by `TextRules`: 2–16 chars; letters, digits, space, `_ . - '`), `[keybinds]` / `[controller_binds]` (controls.md), `[voice_players]` (communication.md). Settings are local only: never sent to other players, never part of session or world state, so they survive late joining, restarts, return to lobby, reconnection, host transfer and migration unchanged, and changing one never restarts or interrupts the session.
 
 ## Tests
 
@@ -75,7 +76,7 @@ Lock: `<profile dir>/instance.lock` holds `pid unix_time`, rewritten every 2 s; 
 - Batch 01 T04–T05: module layout, `Product`, `Profile`, `Settings`, `TextRules`.
 - Batch 01 T25: export metadata moved from an editor plugin to `tools/export_windows.ps1` (plugin overrides are ignored by CLI exports).
 
-## Windows export (Batch 01 Task 25; Batch 02: version 0.0.2, protocol 2; Batch 03: version 0.0.3, protocol 3)
+## Windows export (Batch 01 Task 25; Batch 02: version 0.0.2, protocol 2; Batch 03: version 0.0.3, protocol 3; Batch 04: 0.0.4, protocol 4; Batch 05: 0.0.5, protocol 4 unchanged)
 Prerequisites: Godot 4.7.2 **mono** export templates installed (Editor > Manage Export Templates; PG has them) and a filled `config/eos_credentials.cfg`.
 
 `powershell -ExecutionPolicy Bypass -File tools\export_windows.ps1 -Godot "<Godot console exe>"`

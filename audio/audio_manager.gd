@@ -1,8 +1,12 @@
+class_name AudioManager
 extends Node
 ## Autoload "Audio": central playback, bus volumes and automatic interface sounds.
 ##
-## Buses (default_bus_layout.tres): Master, Music, UI, Effects, Ambience, Voice. Volumes are
-## linear 0..1, persisted per profile in Settings ([audio] <bus>_volume).
+## Buses (default_bus_layout.tres): Master, Music, UI, Effects, Ambience, Voice; every category bus
+## sends to Master, so Master scales everything (voices included) exactly once. Volumes are linear
+## 0..1, registered settings "audio/<bus>_volume" (VOLUME_SETTINGS; games add buses with
+## define_volume(), docs/features/audio.md "Volumes"). Mute When Unfocused mutes Master while the
+## window has no focus (playback only; the microphone is untouched).
 ## Interface sounds are wired automatically for every BaseButton that enters the tree:
 ##   pressed -> "click" (override per button with meta "ui_sound" = &"confirm"/&"back"/&"none"),
 ##   hover/keyboard focus -> "select". The same sound never plays twice within MIN_REPEAT_MSEC.
@@ -15,6 +19,15 @@ const OUTPUT_DEFAULT := "Default"
 ## Source buses at or above this cutoff bypass their acoustic low-pass.
 const CUTOFF_BYPASS_HZ := 19000.0
 const DEFAULT_VOLUMES := {Master = 0.8, Music = 0.5, UI = 0.8, Effects = 0.8, Ambience = 0.8, Voice = 0.8}
+## Volume sliders in menu order: bus, label, settings category (incoming voice is on the Voice page).
+const VOLUME_SETTINGS: Array[Dictionary] = [
+	{bus = "Master", label = "Master Volume", category = "audio"},
+	{bus = "Music", label = "Music Volume", category = "audio"},
+	{bus = "Effects", label = "Sound Effects Volume", category = "audio"},
+	{bus = "Ambience", label = "Ambient Volume", category = "audio"},
+	{bus = "UI", label = "UI Volume", category = "audio"},
+	{bus = "Voice", label = "Incoming Voice Volume", category = "voice"},
+]
 
 var library: AudioLibrary
 var _music: AudioStreamPlayer
@@ -28,6 +41,7 @@ var _recent_positional: Dictionary = {}  # "id@cell" -> msec (duplicate guard)
 var _free_buses: Array[String] = []
 var _bus_serial := 0
 var _output_preference := OUTPUT_DEFAULT
+var _window_focused := true
 const POOL_SIZE := 24
 const POSITIONAL_REPEAT_MSEC := 40
 ## Spatial profiles for positional sounds (docs/features/audio.md "Positional audio"): bus,
@@ -52,9 +66,9 @@ func _ready() -> void:
 			AudioServer.add_bus()
 			AudioServer.set_bus_name(AudioServer.bus_count - 1, bus)
 		_apply_volume(bus, get_volume(bus))
-	var device := str(Settings.get_value("audio", "output_device", OUTPUT_DEFAULT))
+	var device := str(Settings.get_setting("audio/output_device"))
 	if device != OUTPUT_DEFAULT:
-		set_output_device(device)
+		apply_output_device(device)
 	_music = AudioStreamPlayer.new()
 	_music.bus = "Music"
 	_music.finished.connect(_on_music_finished)
@@ -83,13 +97,28 @@ func stop_all() -> void:
 
 
 func get_volume(bus: String) -> float:
-	return clampf(float(Settings.get_value("audio", bus.to_lower() + "_volume", DEFAULT_VOLUMES.get(bus, 0.8))), 0.0, 1.0)
+	var id := "audio/%s_volume" % bus.to_lower()
+	if Settings.has_setting(id):
+		return float(Settings.get_setting(id))
+	return clampf(float(DEFAULT_VOLUMES.get(bus, 0.8)), 0.0, 1.0)
 
 
 func set_volume(bus: String, linear: float) -> void:
-	linear = clampf(linear, 0.0, 1.0)
-	_apply_volume(bus, linear)
-	Settings.set_value("audio", bus.to_lower() + "_volume", linear)
+	Settings.set_setting("audio/%s_volume" % bus.to_lower(), linear)
+
+
+## Registers the volume setting of a bus (creating the bus, sending to Master, when the layout has
+## none). Games add audio categories with one call, e.g. in an autoload's _ready():
+##   AudioManager.define_volume(Settings, "Dialogue", "Dialogue Volume")
+static func define_volume(settings: Node, bus: String, label: String, category: String = "audio", default: float = -1.0) -> void:
+	if AudioServer.get_bus_index(bus) == -1:
+		AudioServer.add_bus()
+		AudioServer.set_bus_name(AudioServer.bus_count - 1, bus)
+		AudioServer.set_bus_send(AudioServer.bus_count - 1, "Master")
+	settings.define({id = "audio/%s_volume" % bus.to_lower(), category = category, label = label,
+		default = default if default >= 0.0 else float(DEFAULT_VOLUMES.get(bus, 0.8)),
+		min = 0.0, max = 1.0, step = 0.01, display_scale = 100.0, format = "%d%%",
+		apply = func(v: float) -> void: Audio._apply_volume(bus, v)})
 
 
 ## Plays an interface sound: &"click", &"select", &"confirm", &"back", &"notify", &"error".
@@ -209,16 +238,22 @@ func current_music() -> StringName:
 
 
 ## Output device for all game audio, voices included ("Default" follows the system default).
-## Persisted in Settings [audio] output_device; an unknown device falls back to the default.
+## Registered setting "audio/output_device". A saved device that is not connected now is kept in the
+## settings (it is used again when it comes back) and the system default plays meanwhile.
 ## Logged without the device name (names can contain a person's name); F3 shows the names.
 func set_output_device(device: String) -> void:
+	Settings.set_setting("audio/output_device", device)
+
+
+func apply_output_device(device: String) -> void:
 	var devices := AudioServer.get_output_device_list()
 	if not (device in devices):
+		if device != OUTPUT_DEFAULT:
+			AppLog.info("audio", "Saved output device not available; using the system default.")
 		device = OUTPUT_DEFAULT
 	var changed := device != _output_preference
 	_output_preference = device
 	AudioServer.output_device = device
-	Settings.set_value("audio", "output_device", device)
 	if changed:
 		AppLog.info("audio", "Output device: %s." % ("system default" if device == OUTPUT_DEFAULT
 				else "selected device (%d of %d)" % [Array(devices).find(device) + 1, devices.size()]))
@@ -332,7 +367,22 @@ func _apply_volume(bus: String, linear: float) -> void:
 	if index == -1:
 		return
 	AudioServer.set_bus_volume_db(index, linear_to_db(maxf(linear, 0.0001)))
-	AudioServer.set_bus_mute(index, linear <= 0.001)
+	AudioServer.set_bus_mute(index, linear <= 0.001 or (bus == "Master" and focus_muted()))
+
+
+## True while Mute When Unfocused silences the game (window without focus).
+func focus_muted() -> bool:
+	return not _window_focused and Settings.has_setting("audio/mute_unfocused") and bool(Settings.get_setting("audio/mute_unfocused"))
+
+
+func refresh_focus_mute() -> void:
+	_apply_volume("Master", get_volume("Master"))
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_APPLICATION_FOCUS_IN:
+		_window_focused = what == NOTIFICATION_APPLICATION_FOCUS_IN
+		refresh_focus_mute()
 
 
 func _on_music_finished() -> void:

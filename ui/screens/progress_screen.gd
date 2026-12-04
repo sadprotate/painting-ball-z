@@ -53,7 +53,7 @@ func set_detail(text: String) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if cancel_text != "" and event.is_action_pressed("pause_menu"):
+	if cancel_text != "" and (event.is_action_pressed("pause_menu") or event.is_action_pressed("ui_cancel")):
 		get_viewport().set_input_as_handled()
 		Audio.play_ui(&"back")
 		Session.leave()

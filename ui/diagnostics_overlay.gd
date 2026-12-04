@@ -8,6 +8,9 @@ extends PanelContainer
 const MAX_WIDTH := 1100.0
 const METRICS_FONT_SIZE := 24
 
+## True while the overlay is visible (the HUD's FPS/Ping indicators hide meanwhile).
+static var shown := false
+
 var _version: Label
 var _metrics: Label
 var _label: Label
@@ -41,6 +44,7 @@ func _make_label(color: Color) -> Label:
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("toggle_diagnostics"):
 		visible = not visible
+		shown = visible
 		get_viewport().set_input_as_handled()
 
 
@@ -52,7 +56,7 @@ func _process(delta: float) -> void:
 		return
 	_timer = 0.25
 	_label.custom_minimum_size.x = clampf(get_viewport_rect().size.x - 48.0, 200.0, MAX_WIDTH)
-	_version.text = "%s · F3 to hide" % Product.build_info()
+	_version.text = "%s · %s to hide" % [Product.build_info(), PlayerInput.action_label(&"toggle_diagnostics")]
 	_metrics.text = metrics_line()
 	var provider := Online.provider
 	var host := Session.host_entry()
@@ -104,6 +108,20 @@ static func lobby_code_text() -> String:
 ## (a client: its own; the host: the highest of its clients). Packet loss: lost heartbeat probes
 ## over about 30 s (Session.packet_loss; a client: host → this PC; the host: round trip, highest of
 ## its clients). Unmeasured values say why.
+## Measured round trip in ms, -1 when unknown (no session, no other players, still measuring).
+## A client shows its own ping to the host; the host shows the highest ping of its clients.
+static func ping_ms() -> int:
+	if not Session.is_in_session():
+		return -1
+	if not Session.is_host:
+		return int(Session.pings.get(Session.local_user_id(), -1))
+	var ping := -1
+	for entry: Dictionary in Session.roster_list():
+		if entry.user_id != Session.local_user_id() and Session.pings.has(entry.user_id):
+			ping = maxi(ping, int(Session.pings[entry.user_id]))
+	return ping
+
+
 static func metrics_line() -> String:
 	var text := "FPS: %d" % Engine.get_frames_per_second()
 	if not Session.is_in_session():
@@ -111,15 +129,12 @@ static func metrics_line() -> String:
 	var others := Session.roster_list().filter(func(e: Dictionary) -> bool: return e.user_id != Session.local_user_id())
 	if others.is_empty():
 		return text + " | Ping: no other players | Packet loss: no other players"
-	var ping := -1
+	var ping := ping_ms()
 	var loss := -1.0
 	if Session.is_host:
 		for entry: Dictionary in others:
-			if Session.pings.has(entry.user_id):
-				ping = maxi(ping, int(Session.pings[entry.user_id]))
 			loss = maxf(loss, Session.packet_loss(entry.user_id))
 	else:
-		ping = int(Session.pings.get(Session.local_user_id(), -1))
 		loss = Session.packet_loss()
 	text += " | Ping: %s | Packet loss: %s" % ["%d ms" % ping if ping >= 0 else "measuring…", "%d%%" % roundi(loss * 100.0) if loss >= 0.0 else "measuring…"]
 	if Session.is_host and others.size() > 1:

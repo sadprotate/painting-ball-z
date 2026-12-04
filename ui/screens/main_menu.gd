@@ -14,6 +14,14 @@ var _rejoin: Button
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var box := UIKit.centered_panel(self, Vector2(540, 0), 10)
+	var logo := Product.logo()
+	if logo:
+		var rect := TextureRect.new()
+		rect.texture = logo
+		rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		rect.custom_minimum_size.y = 120
+		box.add_child(rect)
 	box.add_child(UIKit.label(Product.game_name(), &"TitleLabel"))
 	box.add_child(UIKit.label("Version %s · network protocol %d" % [Product.version(), Product.protocol_version()], &"DimLabel"))
 	box.add_child(UIKit.spacer(4))

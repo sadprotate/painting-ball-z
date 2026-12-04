@@ -80,10 +80,9 @@ func _ready() -> void:
 	mic.name = "Mic"
 	add_child(mic)
 	mic.gain_db = gain_db()
-	mic.set_input_device(str(Settings.get_value(SECTION, "input_device", MicCapture.DEFAULT_DEVICE)))
+	mic.set_input_device(str(Settings.get_setting("voice/input_device")))
 	mic.chunk_captured.connect(_on_chunk)
 	mic.status_changed.connect(func(_s: MicCapture.Status, _m: String) -> void: changed.emit())
-	_apply_saved_ptt()
 	if Product.voice_enabled() and Online.provider != null:
 		transport = Online.provider.create_voice_transport()
 	if transport != null:
@@ -109,18 +108,18 @@ func available() -> bool:
 
 ## "" (not asked yet), "granted" or "declined". No microphone audio is sent before "granted".
 func consent() -> String:
-	return str(Settings.get_value(SECTION, "consent", ""))
+	return str(Settings.get_setting("voice/consent"))
 
 
 func set_consent(granted: bool) -> void:
-	Settings.set_value(SECTION, "consent", "granted" if granted else "declined")
+	Settings.set_setting("voice/consent", "granted" if granted else "declined")
 	AppLog.info("voice", "Microphone notice: %s." % ("accepted" if granted else "declined"))
 	_update_capture()
 	changed.emit()
 
 
 func mode() -> Mode:
-	return clampi(int(Settings.get_value(SECTION, "mode", Mode.VOICE_ACTIVATION)), 0, 2) as Mode
+	return clampi(int(Settings.get_setting("voice/mode")), 0, 2) as Mode
 
 
 ## Mode actually in force: OFF until the microphone notice was accepted.
@@ -130,36 +129,45 @@ func effective_mode() -> Mode:
 
 ## Choosing a transmitting mode in Settings counts as accepting the microphone notice.
 func set_mode(value: Mode) -> void:
-	Settings.set_value(SECTION, "mode", int(value))
 	if value != Mode.OFF and consent() != "granted":
-		set_consent(true)
+		set_consent(true)  # only an explicit choice accepts the notice, never Reset Defaults
+	Settings.set_setting("voice/mode", int(value))
+	apply_mode_setting()
+
+
+## Runtime effect of the stored mode (Settings apply callback: change, Reset Defaults).
+func apply_mode_setting() -> void:
 	_release_transmission()
 	_update_capture()
 	changed.emit()
 
 
 func gain_db() -> float:
-	return clampf(float(Settings.get_value(SECTION, "gain_db", config.default_gain_db)), config.gain_min_db, config.gain_max_db)
+	return float(Settings.get_setting("voice/gain_db"))
 
 
+## Stored as "voice/gain_db" (range from VoiceConfig); the apply callback sets the microphone gain.
 func set_gain_db(value: float) -> void:
-	value = clampf(value, config.gain_min_db, config.gain_max_db)
-	Settings.set_value(SECTION, "gain_db", value)
-	mic.gain_db = value
+	Settings.set_setting("voice/gain_db", value)
 
 
 func threshold_db() -> float:
-	return clampf(float(Settings.get_value(SECTION, "threshold_db", config.default_threshold_db)), config.threshold_min_db, config.threshold_max_db)
+	return float(Settings.get_setting("voice/threshold_db"))
 
 
 func set_threshold_db(value: float) -> void:
-	value = clampf(value, config.threshold_min_db, config.threshold_max_db)
-	Settings.set_value(SECTION, "threshold_db", value)
-	activity.threshold_db = value
+	Settings.set_setting("voice/threshold_db", value)
 
 
 func set_input_device(device: String) -> void:
-	Settings.set_value(SECTION, "input_device", device)
+	if str(Settings.get_setting("voice/input_device")) == device:
+		apply_input_device(device)
+	else:
+		Settings.set_setting("voice/input_device", device)
+
+
+## Runtime effect of "voice/input_device": reopens running capture on the new device.
+func apply_input_device(device: String) -> void:
 	mic.set_input_device(device)
 	if mic.is_running():  # reopen on the new device
 		var users := [&"session", &"test", &"recorder", &"calibration"].filter(func(u: StringName) -> bool: return mic.is_requested(u))
@@ -170,43 +178,11 @@ func set_input_device(device: String) -> void:
 	changed.emit()
 
 
-## Push-to-talk binding: an InputEventKey (physical) or InputEventMouseButton; saved per profile.
+## Push-to-talk binding (primary keyboard/mouse slot): stored with every other binding by
+## InputActions ([keybinds] push_to_talk); edited in Settings > Keybinds.
 func set_ptt_event(event: InputEvent) -> void:
-	var saved := {}
-	if event is InputEventKey:
-		var key := InputEventKey.new()
-		key.physical_keycode = (event as InputEventKey).physical_keycode if (event as InputEventKey).physical_keycode != 0 else (event as InputEventKey).keycode
-		event = key
-		saved = {kind = "key", code = key.physical_keycode}
-	elif event is InputEventMouseButton:
-		var button := InputEventMouseButton.new()
-		button.button_index = (event as InputEventMouseButton).button_index
-		event = button
-		saved = {kind = "mouse", code = button.button_index}
-	else:
-		return
-	InputMap.action_erase_events(&"push_to_talk")
-	InputMap.action_add_event(&"push_to_talk", event)
-	Settings.set_value("controls", "push_to_talk", saved)
+	InputActions.set_keyboard_binding(&"push_to_talk", 0, InputActions.event_code(event))
 	changed.emit()
-
-
-func _apply_saved_ptt() -> void:
-	var saved: Variant = Settings.get_value("controls", "push_to_talk", {})
-	if typeof(saved) != TYPE_DICTIONARY or saved.is_empty():
-		return
-	var event: InputEvent
-	if saved.get("kind") == "key":
-		var key := InputEventKey.new()
-		key.physical_keycode = int(saved.get("code", KEY_T)) as Key
-		event = key
-	elif saved.get("kind") == "mouse":
-		var button := InputEventMouseButton.new()
-		button.button_index = int(saved.get("code", MOUSE_BUTTON_XBUTTON1)) as MouseButton
-		event = button
-	if event:
-		InputMap.action_erase_events(&"push_to_talk")
-		InputMap.action_add_event(&"push_to_talk", event)
 
 
 ## Local listening preferences per stable identity: {volume (0..2), muted}. Never sent anywhere
@@ -307,14 +283,10 @@ func transmission_status() -> String:
 	return "Not transmitting (speak above the activation threshold)"
 
 
-## Display text of the push-to-talk binding (key in the current layout, or mouse button).
+## Display text of the push-to-talk binding for the active input device (key, mouse or controller).
 func ptt_key_text() -> String:
-	for event in InputMap.action_get_events(&"push_to_talk"):
-		if event is InputEventKey:
-			return OS.get_keycode_string(DisplayServer.keyboard_get_keycode_from_physical((event as InputEventKey).physical_keycode))
-		if event is InputEventMouseButton:
-			return "Mouse button %d" % (event as InputEventMouseButton).button_index
-	return "the push-to-talk key (not set)"
+	var text := PlayerInput.action_label(&"push_to_talk")
+	return "the push-to-talk key (not set)" if text == InputActions.UNBOUND_TEXT else text
 
 
 func channel_status() -> String:

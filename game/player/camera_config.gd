@@ -1,8 +1,10 @@
 class_name CameraConfig
 extends Resource
-## Local camera presentation defaults (res://game/player/default_camera_config.tres). Each value
-## can be overridden per player in Settings ([camera] <key>, [controls] <key>) so Batch 05 can add
-## the menu controls without touching gameplay code. Nothing here affects other players.
+## Local camera presentation defaults (res://game/player/default_camera_config.tres), developer
+## controlled. fov, third_person_distance and third_person_offset.y are the defaults of the player
+## settings camera/fov, camera/third_person_distance and camera/third_person_height
+## (SettingsSchema); the effect switches stay developer options, the player scales them with
+## gameplay/head_bob and gameplay/screen_shake. Nothing here affects other players.
 
 @export_group("View")
 @export_range(40.0, 120.0, 1.0, "suffix:°") var fov := 75.0
@@ -31,9 +33,11 @@ extends Resource
 @export_range(0.0, 0.5, 0.01, "suffix:m") var landing_amount := 0.12
 
 
-## Value of a camera option: Settings [camera] override, else this resource's default.
+## Value of a camera option: the registered player setting camera/<key> when there is one, else
+## this resource's value.
 func option(key: String) -> Variant:
-	return Settings.get_value("camera", key, get(key))
+	var id := "camera/" + key
+	return Settings.get_setting(id) if Settings.has_setting(id) else get(key)
 
 
 static func load_default() -> CameraConfig:

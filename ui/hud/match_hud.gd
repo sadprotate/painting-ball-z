@@ -1,13 +1,15 @@
 class_name MatchHud
 extends Control
 ## In-match HUD (docs/features/settings_ui.md "Match HUD"): crosshair, interaction prompt,
-## stamina bar and short notices. Bland grayscale, theme label styles.
+## stamina bar, short notices and the optional FPS/Ping indicators (Gameplay settings; hidden
+## while the F3 overlay shows the same values). Bland grayscale, theme label styles.
 ## It never shows health, damage, ammunition, inventory, score, objectives or nameplates, and no
 ## automatic control tutorial (permanent template rule, round 3 UI-001: games add their own).
 ## Crosshair and prompt hide while a menu, dialog or text field owns the input.
 
 const STAMINA_FADE_DELAY := 1.5
 const NOTICE_SECONDS := 4.0
+const INDICATOR_REFRESH_SEC := 0.25
 
 var _crosshair: _Crosshair
 var _prompt: Label
@@ -18,6 +20,8 @@ var chat: ChatPanel
 var _voice: Label
 var _full_for := 0.0
 var _notice_left := 0.0
+var _indicators: Label
+var _indicator_timer := 0.0
 
 
 func _ready() -> void:
@@ -26,6 +30,10 @@ func _ready() -> void:
 	_crosshair = _Crosshair.new()
 	_crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	add_child(_crosshair)
+	_indicators = UIKit.label("", &"HudLabel")
+	_indicators.position = Vector2(16, 12)
+	_indicators.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_indicators)
 
 	_prompt = _centered_label(&"", Vector2(0, 26))
 	_notice = _centered_label(&"", Vector2(0, 0))
@@ -72,7 +80,12 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	var player := WorldSync.local_player()
 	var input_active := App.instance != null and App.instance.gameplay_input_allowed()
-	_crosshair.visible = input_active and player != null
+	_crosshair.visible = input_active and player != null and bool(Settings.get_setting("gameplay/show_crosshair"))
+	_indicator_timer -= delta
+	if _indicator_timer <= 0.0:
+		_indicator_timer = INDICATOR_REFRESH_SEC
+		_indicators.text = indicator_text()
+	_indicators.visible = _indicators.text != "" and not DiagnosticsOverlay.shown
 	var prompt := player.interaction_prompt if player and input_active else ""
 	_crosshair.active = prompt != ""
 	_crosshair.queue_redraw()
@@ -82,6 +95,24 @@ func _process(delta: float) -> void:
 	if _notice_left > 0.0:
 		_notice_left -= delta
 		_notice.modulate.a = clampf(_notice_left / 0.6, 0.0, 1.0)
+
+
+## "FPS: 144" / "Ping: 33 ms" lines per the Gameplay settings ("" = nothing enabled). An unmeasured
+## ping is never shown as a number: "Ping: n/a" alone in the session, "Ping: measuring..." before
+## the first measurement.
+static func indicator_text() -> String:
+	var lines := PackedStringArray()
+	if Settings.get_setting("gameplay/show_fps"):
+		lines.append("FPS: %d" % Engine.get_frames_per_second())
+	if Settings.get_setting("gameplay/show_ping"):
+		var ping := DiagnosticsOverlay.ping_ms()
+		if ping >= 0:
+			lines.append("Ping: %d ms" % ping)
+		else:
+			var alone := Session.roster_list().all(func(e: Dictionary) -> bool: return e.user_id == Session.local_user_id())
+			lines.append("Ping: n/a" if alone or not Session.is_in_session() else "Ping: measuring...")
+	return "
+".join(lines)
 
 
 ## Short message at the top of the screen (e.g. out-of-bounds recovery).

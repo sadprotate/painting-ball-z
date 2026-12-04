@@ -5,8 +5,11 @@ extends Node3D
 ## feet are visible); the rig hides only the head and keeps its shadow. Third person: a spring
 ## arm keeps the camera out of walls; its shoulder offset is collision-checked from the head first
 ## (clear_offset), so the arm never starts inside a wall on either side. Effects (head bob, hand sway, breathing, landing dip, step
-## smoothing) are presentation only and individually configurable through CameraConfig/Settings
-## ([camera] head_bob, hand_sway, breathing, landing_effect, fov, third_person_distance).
+## smoothing) are presentation only. Player settings (Batch 05, docs/features/player.md "Camera
+## settings"): camera/fov (vertical degrees, first person; the third-person view uses the same
+## lens), camera/third_person_height / _angle / _distance, gameplay/head_bob (walk bob, breathing
+## and the bob roll) and gameplay/screen_shake (landing dip and add_shake()). Developer defaults:
+## CameraConfig (res://game/player/default_camera_config.tres) and game/third_person_enabled.
 
 var player: PlayerCharacter
 var config: CameraConfig
@@ -23,11 +26,31 @@ var _vertical_smooth := 0.0
 var _breath := 0.0
 var _look_motion := Vector2.ZERO
 var _rig_first_person := true
+var _shake := 0.0
+var _shake_time := 0.0
+
+## Motion blur hook (Batch 05 Task 11): Godot 4.7 Forward+ has no built-in motion blur, so MFT
+## ships none and hides the Motion Blur setting. A game that adds an effect (e.g. a
+## CompositorEffect) sets this to func(camera: Camera3D, enabled: bool); the setting then appears
+## and the callable runs for the local camera at start and whenever the setting changes.
+static var motion_blur_provider := Callable()
+static var _active: PlayerCamera
+
+
+## Developer switch game/third_person_enabled (project.godot): false makes the game first-person
+## only (no Switch Camera action, third-person settings hidden).
+static func third_person_enabled() -> bool:
+	return bool(ProjectSettings.get_setting("game/third_person_enabled", true))
+
+
+static func refresh_motion_blur() -> void:
+	if is_instance_valid(_active) and motion_blur_provider.is_valid():
+		motion_blur_provider.call(_active.camera, bool(Settings.get_setting("gameplay/motion_blur")))
 
 
 func _ready() -> void:
 	config = CameraConfig.load_default()
-	third_person = bool(config.option("start_in_third_person"))
+	third_person = bool(config.option("start_in_third_person")) and third_person_enabled()
 	_tp_blend = 1.0 if third_person else 0.0
 	_arm = SpringArm3D.new()
 	_arm.collision_mask = PlayerCharacter.WORLD_LAYER
@@ -43,10 +66,18 @@ func _ready() -> void:
 	_offset_query.exclude = [player.get_rid()]
 	camera = Camera3D.new()
 	camera.near = float(config.option("near_clip"))
-	camera.fov = float(config.option("fov"))
+	camera.fov = float(Settings.get_setting("camera/fov"))
 	_arm.add_child(camera)
 	camera.current = true
 	player.landed.connect(_on_landed)
+	_active = self
+	refresh_motion_blur()
+
+
+## Camera shake hook for games (explosions, impacts): strength 0..1 adds to the current shake,
+## scaled by the player's Screen Shake Intensity (0 = never). MFT itself only uses the landing dip.
+func add_shake(strength: float) -> void:
+	_shake = clampf(_shake + strength * float(Settings.get_setting("gameplay/screen_shake")), 0.0, 1.0)
 
 
 func view_transform() -> Transform3D:
@@ -73,6 +104,7 @@ func update_camera(delta: float) -> void:
 
 	var bob := Vector3.ZERO
 	var moving := player.gait != PlayerCharacter.Gait.IDLE
+	var bob_scale := float(Settings.get_setting("gameplay/head_bob"))
 	if bool(config.option("head_bob")) and moving:
 		var amount := float(config.option("bob_walk"))
 		if player.gait == PlayerCharacter.Gait.SPRINT:
@@ -86,14 +118,27 @@ func update_camera(delta: float) -> void:
 		bob.y += float(config.option("breathing_amount")) * sin(_breath)
 	_land = lerpf(_land, 0.0, 1.0 - exp(-7.0 * delta))
 	_vertical_smooth = lerpf(_vertical_smooth, 0.0, 1.0 - exp(-14.0 * delta))
-	bob *= 1.0 - tp
+	bob *= (1.0 - tp) * bob_scale
+	var shake := Vector3.ZERO
+	if _shake > 0.0:
+		_shake = maxf(0.0, _shake - delta * 1.5)
+		_shake_time += delta
+		var amount := _shake * _shake * 0.06
+		shake = Vector3(sin(_shake_time * 37.0), sin(_shake_time * 29.0 + 1.3), sin(_shake_time * 23.0 + 2.1)) * amount
+	camera.fov = float(Settings.get_setting("camera/fov"))
 
 	var eye: Vector3 = config.option("eye_offset")
 	var push := 0.15 * maxf(0.0, -sin(pitch)) * (1.0 - tp)
 	position = Vector3(bob.x, player.head.position.y + eye.y + bob.y + _land + _vertical_smooth, eye.z - push)
-	rotation = Vector3(pitch, 0.0, -bob.x * 0.6)
-	_arm.position = clear_offset((config.option("third_person_offset") as Vector3) * tp)
-	_arm.spring_length = float(config.option("third_person_distance")) * tp
+	rotation = Vector3(pitch + shake.x, shake.y, -bob.x * 0.6 + shake.z)
+	var offset := config.option("third_person_offset") as Vector3
+	offset.y = float(Settings.get_setting("camera/third_person_height"))
+	_arm.position = clear_offset(offset * tp)
+	_arm.spring_length = float(Settings.get_setting("camera/third_person_distance")) * tp
+	# Camera Angle: tilts the arm (camera higher, looking down at the character for positive
+	# values); the total view pitch stays within ±89° so the view never flips.
+	var tilt := -deg_to_rad(float(Settings.get_setting("camera/third_person_angle")))
+	_arm.rotation.x = (clampf(pitch + tilt, -deg_to_rad(89.0), deg_to_rad(89.0)) - pitch) * tp
 
 	var sway_target := Vector3.ZERO
 	if bool(config.option("hand_sway")):
@@ -121,4 +166,4 @@ func clear_offset(offset: Vector3) -> Vector3:
 
 func _on_landed(strength: float) -> void:
 	if bool(config.option("landing_effect")):
-		_land = -float(config.option("landing_amount")) * strength
+		_land = -float(config.option("landing_amount")) * strength * float(Settings.get_setting("gameplay/screen_shake"))

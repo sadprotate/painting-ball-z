@@ -10,6 +10,7 @@ extends Control
 signal closed(choice: String)
 
 var _cancel_choice := ""
+var _message: Label
 
 
 static func ask(parent: Node, title: String, message: String, choices: PackedStringArray, cancel_choice: String = "",
@@ -39,7 +40,8 @@ func _build(title: String, message: String, choices: PackedStringArray, cancel_c
 	add_child(dim)
 	var box := UIKit.centered_panel(self, Vector2(480, 0))
 	box.add_child(UIKit.label(title, &"HeaderLabel"))
-	box.add_child(UIKit.label(message, &"", true))
+	_message = UIKit.label(message, &"", true)
+	box.add_child(_message)
 	var row := UIKit.hbox()
 	row.alignment = BoxContainer.ALIGNMENT_END
 	box.add_child(row)
@@ -50,6 +52,11 @@ func _build(title: String, message: String, choices: PackedStringArray, cancel_c
 		if first == null or choice == focus_choice:
 			first = b
 	first.grab_focus.call_deferred()
+
+
+## Updates the message (e.g. a countdown) while the dialog is open.
+func set_message(text: String) -> void:
+	_message.text = text
 
 
 func _input(event: InputEvent) -> void:

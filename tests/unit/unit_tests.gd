@@ -1214,3 +1214,362 @@ func test_rejoin_record() -> void:
 	cfg.save(Profile.data_dir.path_join(RejoinRecord.FILE))
 	check(RejoinRecord.load_valid().is_empty(), "expired with the reservation")
 	RejoinRecord.clear()
+
+
+# --- Batch 05: settings, bindings and controllers -----------------------------------------------
+# Controller input in these tests is simulated (InputEventJoypad* events): it checks the mapping
+# and menu logic, not real hardware (HUMAN TEST REQUIRED with a physical controller).
+
+const BATCH05_CATEGORIES: PackedStringArray = ["gameplay", "camera", "video", "graphics", "audio", "voice", "controls", "keybinds", "controller"]
+
+
+static func _key(physical: Key) -> InputEventKey:
+	var key := InputEventKey.new()
+	key.physical_keycode = physical
+	key.pressed = true
+	return key
+
+
+static func _action(action: StringName) -> InputEventAction:
+	var event := InputEventAction.new()
+	event.action = action
+	event.pressed = true
+	return event
+
+
+static func _child_of_type(node: Node, script: Script) -> Node:
+	for child in node.get_children():
+		if child.get_script() == script:
+			return child
+		var found := _child_of_type(child, script)
+		if found:
+			return found
+	return null
+
+
+## Task 05/06: nine categories in order; validation, ranges, fallbacks, per-category reset,
+## visibility, explicit and automatic saving, Reset All.
+func test_settings_registry() -> void:
+	Settings.reset_all()
+	var ids := PackedStringArray()
+	for c in Settings.categories:
+		ids.append(str(c.id))
+	check(ids == BATCH05_CATEGORIES, "registry: nine categories in order (%s)" % ", ".join(ids))
+	for id in Settings._order:
+		check(str(Settings.definition(id).category) in BATCH05_CATEGORIES, "registry: %s in a known category" % id)
+		check(Settings.get_setting(id) != null, "registry: %s has a value" % id)
+	check(Settings.set_setting("camera/fov", 200) == 95, "registry: FOV clamped to its maximum")
+	check(Settings.set_setting("camera/fov", "abc") == Settings.default_of("camera/fov"), "registry: invalid value -> default")
+	check(Settings.set_setting("gameplay/sprint_mode", "sideways") == "hold", "registry: unknown option -> default")
+	Settings.set_setting("gameplay/show_fps", true)
+	Settings.set_setting("camera/fov", 80)
+	Settings.reset_category("gameplay")
+	check(Settings.get_setting("gameplay/show_fps") == false and Settings.get_setting("camera/fov") == 80, "reset: Reset Defaults changes only its category")
+	Settings.set_hidden("camera/fov", true)
+	check(not Settings.is_visible("camera/fov") and Settings.get_setting("camera/fov") == 80, "visibility: a hidden setting keeps its value")
+	Settings.set_hidden("camera/fov", false)
+	Settings.set_hidden("controller", true)
+	check(Settings.visible_categories().size() == 8 and not Settings.is_visible("controller/left_deadzone"), "visibility: a hidden category leaves the menu")
+	Settings.set_hidden("controller", false)
+	check(not Settings.is_visible("graphics/texture_quality") and not Settings.is_visible("graphics/anisotropic_filtering")
+			and not Settings.is_visible("controller/vibration"), "visibility: extension points hidden in MFT")
+	var results := []
+	var on_saved := func(ok: bool, explicit: bool) -> void: results.append([ok, explicit])
+	Settings.saved.connect(on_saved)
+	check(Settings.save_now() and results == [[true, true]], "save: Save Settings reports success")
+	Settings.set_setting("gameplay/head_bob", 0.5)
+	await get_tree().create_timer(Settings.SAVE_DELAY_SEC + 0.3).timeout
+	check(results.size() == 2 and results[1] == [true, false], "save: automatic save after a change (%s)" % str(results))
+	Settings.saved.disconnect(on_saved)
+	var file := ConfigFile.new()
+	check(file.load(Settings.path) == OK and is_equal_approx(float(file.get_value("gameplay", "head_bob", 0.0)), 0.5)
+			and int(file.get_value("meta", "version", 0)) == Settings.CONFIG_VERSION, "save: value and file version written")
+	Settings.reset_all()
+	check(Settings.get_setting("camera/fov") == Settings.default_of("camera/fov") and is_equal_approx(float(Settings.get_setting("gameplay/head_bob")), 1.0),
+			"reset all: defaults restored")
+
+
+## Task 06: files of Batches 01–04 (version 1) are converted, not lost.
+func test_settings_migration() -> void:
+	var real: ConfigFile = Settings._config
+	var old := ConfigFile.new()
+	var base := PlayerConfig.load_default().mouse_sensitivity
+	old.set_value("controls", "look_sensitivity_x", base * 2.0)
+	old.set_value("controls", "push_to_talk", {kind = "key", code = KEY_V})
+	old.set_value("camera", "landing_effect", false)
+	Settings._config = old
+	Settings._migrate()
+	Settings._config = real
+	Settings._cache.clear()
+	check(is_equal_approx(float(old.get_value("controls", "mouse_sensitivity_x", 0.0)), 2.0)
+			and not old.has_section_key("controls", "look_sensitivity_x"), "migration: mouse sensitivity becomes a multiplier")
+	check(Array(old.get_value("keybinds", "push_to_talk", [])) == ["key:%d" % KEY_V, ""], "migration: push-to-talk key moves to Keybinds")
+	check(is_zero_approx(float(old.get_value("gameplay", "screen_shake", 1.0))), "migration: landing effect off -> screen shake 0%")
+
+
+## Tasks 05/07/08: one window, nine tabs, generic rows edit the registry, Save Settings feedback,
+## Reset Defaults per category, Reset All with confirmation, LB/RB and Escape/B.
+func test_settings_window() -> void:
+	Settings.reset_all()
+	var panel := SettingsPanel.new()
+	var closes := [0]
+	panel.closed.connect(func() -> void: closes[0] += 1)
+	add_child(panel)
+	await get_tree().process_frame
+	check(panel._tabs.size() == 9 and panel.current_category == "gameplay", "window: nine tabs, Gameplay first")
+	var sizes := {}
+	for c in Settings.categories:
+		panel.show_category(c.id)
+		await get_tree().process_frame
+		check(panel._page.get_child_count() > 0, "window: %s page has content" % c.id)
+		sizes[panel._window.size] = true
+	check(sizes.size() == 1, "window: same size on every page (%s)" % str(sizes.keys()))
+	panel.show_category("gameplay")
+	(panel._rows["gameplay/show_fps"].control as CheckBox).button_pressed = true
+	check(Settings.get_setting("gameplay/show_fps") == true, "window: check box edits the setting")
+	panel.show_category("camera")
+	(panel._rows["camera/fov"].control as HSlider).value = 90
+	check(Settings.get_setting("camera/fov") == 90 and (panel._rows["camera/fov"].value_label as Label).text == "90° vertical", "window: slider edits the setting")
+	panel.show_category("graphics")
+	var preset: OptionButton = panel._rows["graphics/preset"].control
+	var pick := func(option: OptionButton, value: Variant) -> void:
+		for i in option.item_count:
+			if option.get_item_metadata(i) == value:
+				option.select(i)
+				option.item_selected.emit(i)
+	pick.call(preset, "low")
+	check(Settings.get_setting("graphics/shadow_quality") == "low", "window: Quality Preset sets its options")
+	pick.call(panel._rows["graphics/shadow_quality"].control, "ultra")
+	check(Settings.get_setting("graphics/preset") == "custom" and preset.get_item_metadata(preset.selected) == "custom", "window: changing an option shows Custom")
+	panel._save()
+	check(panel.feedback_text() == SettingsPanel.SAVED_TEXT, "window: Save Settings confirms success")
+	panel._reset_category()
+	check(Settings.get_setting("graphics/preset") == "medium" and Settings.get_setting("gameplay/show_fps") == true, "window: Reset Defaults resets Graphics only")
+	var dialog_of := func() -> ModalDialog:
+		for child in panel.get_children():
+			if child is ModalDialog and not child.is_queued_for_deletion():
+				return child
+		return null
+	panel._confirm_reset_all()
+	await get_tree().process_frame
+	var dialog: ModalDialog = dialog_of.call()
+	check(dialog != null, "window: Reset All asks first")
+	if dialog:
+		dialog._choose("Cancel")
+	await get_tree().process_frame
+	check(Settings.get_setting("gameplay/show_fps") == true, "window: cancelled Reset All changes nothing")
+	panel._confirm_reset_all()
+	await get_tree().process_frame
+	dialog = dialog_of.call()
+	if dialog:
+		dialog._choose("Reset All")
+	await get_tree().process_frame
+	check(Settings.get_setting("gameplay/show_fps") == false and Settings.get_setting("camera/fov") == Settings.default_of("camera/fov"), "window: Reset All resets every category")
+	panel.show_category("controls")
+	panel._input(_action(&"ui_category_next"))
+	check(panel.current_category == "keybinds", "window: RB opens the next category")
+	panel._input(_action(&"ui_category_prev"))
+	panel._input(_action(&"ui_category_prev"))
+	check(panel.current_category == "voice", "window: LB opens the previous category")
+	panel._input(_action(&"ui_cancel"))
+	check(closes[0] == 1 and panel.is_queued_for_deletion(), "window: Escape/B closes it")
+	await get_tree().process_frame
+
+
+## Tasks 31/32/38: capture, cancel, required/locked rules, conflicts with Replace, wheel refused for
+## held actions, controller capture with drift ignored and timeout. Simulated input only.
+func test_rebinding() -> void:
+	Settings.reset_all()
+	var panel := SettingsPanel.new()
+	add_child(panel)
+	await get_tree().process_frame
+	panel.show_category("keybinds")
+	await get_tree().process_frame
+	var page: BindingsPage = _child_of_type(panel._page, BindingsPage)
+	check(page != null and not page.controller, "bind: Keybinds page shown")
+	if page == null:
+		panel.queue_free()
+		return
+	var press := func(target: BindingsPage, id: StringName, slot: int, event: InputEvent) -> void:
+		target._start_capture(id, slot)
+		await get_tree().process_frame
+		target._input(event)
+	await press.call(page, &"jump", 0, _key(KEY_J))
+	check(InputActions.keyboard_bindings(&"jump")[0] == "key:%d" % KEY_J and InputMap.action_has_event(&"jump", InputActions.event_from_code("key:%d" % KEY_J))
+			and InputActions.prompt_label(&"jump", false) == "J", "bind: new key applied and shown in prompts")
+	await press.call(page, &"jump", 0, _key(KEY_ESCAPE))
+	check(InputActions.keyboard_bindings(&"jump")[0] == "key:%d" % KEY_J and not panel.capturing, "bind: Escape cancels")
+	var forward := InputActions.keyboard_bindings(&"move_forward")
+	await press.call(page, &"move_forward", 0, _key(KEY_DELETE))
+	check(InputActions.keyboard_bindings(&"move_forward") == forward, "bind: a required action keeps its only key")
+	await press.call(page, &"jump", 0, InputActions.event_from_code(forward[0]).duplicate())
+	check(InputActions.keyboard_bindings(&"jump")[0] == "key:%d" % KEY_J and InputActions.keyboard_bindings(&"move_forward") == forward,
+			"bind: taking a required action's only key is refused")
+	check(page._buttons["pause_menu:0"].disabled, "bind: Escape for the menu is locked")
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+	wheel.pressed = true
+	await press.call(page, &"sprint", 1, wheel)
+	check(InputActions.keyboard_bindings(&"sprint")[1] == "", "bind: held actions refuse the mouse wheel")
+	await press.call(page, &"jump", 1, _key(KEY_F))  # Flashlight's key
+	await get_tree().process_frame
+	var dialog: ModalDialog = null
+	for child in page.get_children():
+		if child is ModalDialog:
+			dialog = child
+	check(dialog != null and InputActions.keyboard_bindings(&"jump")[1] == "", "bind: a conflict asks before changing anything")
+	if dialog:
+		dialog._choose("Replace")
+	await get_tree().process_frame
+	check(InputActions.keyboard_bindings(&"jump")[1] == "key:%d" % KEY_F and InputActions.keyboard_bindings(&"flashlight")[0] == ""
+			and InputActions.prompt_label(&"flashlight", false) == InputActions.UNBOUND_TEXT, "bind: Replace moves the key")
+	panel.show_category("controller")
+	await get_tree().process_frame
+	var pad: BindingsPage = _child_of_type(panel._page, BindingsPage)
+	check(pad != null and pad.controller, "bind: Controller page lists controller bindings")
+	if pad:
+		var drift := InputEventJoypadMotion.new()
+		drift.axis = JOY_AXIS_RIGHT_X
+		drift.axis_value = 0.3
+		await press.call(pad, &"throw", 0, drift)
+		check(pad.is_capturing(), "bind: stick drift is not captured")
+		pad._process(BindingsPage.CONTROLLER_TIMEOUT_SEC + 0.1)
+		check(not pad.is_capturing() and InputActions.controller_binding(&"throw") == "joyaxis:%d:+" % JOY_AXIS_TRIGGER_RIGHT, "bind: controller capture times out unchanged")
+		var y := InputEventJoypadButton.new()
+		y.button_index = JOY_BUTTON_Y
+		y.pressed = true
+		await press.call(pad, &"jump", 0, y)
+		await get_tree().process_frame
+		for child in pad.get_children():
+			if child is ModalDialog:
+				child._choose("Replace")
+		await get_tree().process_frame
+		check(InputActions.controller_binding(&"jump") == "joybutton:%d" % JOY_BUTTON_Y and InputActions.controller_binding(&"drop") == "",
+				"bind: controller conflict replaced")
+	Settings.reset_all()
+	check(InputActions.keyboard_bindings(&"jump")[0] == "key:%d" % KEY_SPACE and InputActions.controller_binding(&"jump") == "joybutton:%d" % JOY_BUTTON_A
+			and InputActions.keyboard_bindings(&"flashlight")[0] == "key:%d" % KEY_F, "bind: Reset All restores default bindings")
+	panel.queue_free()
+	await get_tree().process_frame
+
+
+## Tasks 34/37/39: every listed action has a usable controller default (Xbox layout), defaults do
+## not conflict, menu buttons exist, stick deadzones follow the settings, prompts follow the device.
+func test_controller_defaults() -> void:
+	Settings.reset_all()
+	for def in InputActions.listed(true):
+		check(InputActions.default_controller(def.id) != "", "pad: %s has a controller default" % def.id)
+	for def in InputActions.actions:
+		var codes := Array(InputActions.default_keyboard(def.id))
+		codes.append(InputActions.default_controller(def.id))
+		for code: String in codes:
+			if code != "":
+				check(InputActions.conflicts(def.id, code).is_empty(), "pad: default %s of %s conflicts with %s" % [code, def.id, InputActions.conflicts(def.id, code)])
+	check(InputActions.default_controller(&"jump") == "joybutton:%d" % JOY_BUTTON_A and InputActions.default_controller(&"move_forward") == "joyaxis:%d:-" % JOY_AXIS_LEFT_Y
+			and InputActions.default_controller(&"throw") == "joyaxis:%d:+" % JOY_AXIS_TRIGGER_RIGHT and InputActions.default_controller(&"pause_menu") == "joybutton:%d" % JOY_BUTTON_START,
+			"pad: Xbox layout (A jump, left stick move, RT throw, Menu pause)")
+	for action: StringName in InputActions.MENU_BUTTONS:
+		var button := InputEventJoypadButton.new()
+		button.button_index = InputActions.MENU_BUTTONS[action]
+		button.pressed = true
+		check(button.is_action_pressed(action), "pad: %s on its controller button" % action)
+	check(is_equal_approx(InputMap.action_get_deadzone(&"move_forward"), float(Settings.get_setting("controller/left_deadzone")))
+			and is_equal_approx(InputMap.action_get_deadzone(&"look_up"), float(Settings.get_setting("controller/right_deadzone"))), "pad: stick deadzones from the settings")
+	Settings.set_setting("controller/left_deadzone", 0.3)
+	check(is_equal_approx(InputMap.action_get_deadzone(&"move_left"), 0.3), "pad: deadzone change applies at once")
+	Settings.reset_category("controller")
+	check(InputActions.prompt_label(&"interact", false) == "E" and InputActions.prompt_label(&"interact", true) == "X"
+			and InputActions.prompt_label(&"interact", true, "playstation") == "Square", "pad: prompts follow the active device")
+	var stick := PlayerInput.stick_turn(Vector2(1.0, 0.0), Vector2(180.0, 120.0), 1.0)
+	check(is_equal_approx(stick.x, deg_to_rad(180.0)) and is_zero_approx(stick.y), "pad: full stick turns at the configured speed")
+	Settings.set_setting("controls/invert_x", true)
+	check(PlayerInput.look_inversion() == Vector2(-1.0, 1.0), "pad: one inversion for mouse and controller")
+	Settings.reset_category("controls")
+
+
+## Task 18: display changes are pending until Keep; Revert and the timeout restore them.
+func test_display_confirmation() -> void:
+	Settings.reset_category("video")
+	var stored := func(id: String) -> Variant: return Settings._config.get_value("video", id.get_slice("/", 1), null)
+	VideoSettings.request_display_change("video/display_mode", "borderless")
+	check(DisplayConfirm.is_open() and Settings.get_setting("video/display_mode") == "borderless" and stored.call("video/display_mode") != "borderless",
+			"display: change applied as pending, not stored")
+	DisplayConfirm.current().finish(false)
+	check(not DisplayConfirm.is_open() and Settings.get_setting("video/display_mode") == "windowed" and not Settings.has_pending(), "display: Revert restores")
+	VideoSettings.request_display_change("video/resolution", "1280x720")
+	DisplayConfirm.current()._process(VideoSettings.CONFIRM_SECONDS + 0.5)
+	check(not DisplayConfirm.is_open() and Settings.get_setting("video/resolution") == VideoSettings.default_resolution(), "display: no answer reverts")
+	VideoSettings.request_display_change("video/display_mode", "fullscreen")
+	DisplayConfirm.current().finish(true)
+	check(Settings.get_setting("video/display_mode") == "fullscreen" and stored.call("video/display_mode") == "fullscreen", "display: Keep stores")
+	Settings.reset_category("video")
+	check(VideoSettings.parse_resolution("1280x720") == Vector2i(1280, 720) and VideoSettings.parse_resolution("12x7") == Vector2i.ZERO
+			and VideoSettings.parse_resolution("wide") == Vector2i.ZERO, "display: resolution text validated")
+	check(Settings.set_setting("video/resolution", "huge") == VideoSettings.default_resolution(), "display: invalid saved resolution -> default")
+	Settings.set_setting("video/fps_limit", 60)
+	check(Engine.max_fps == 60, "video: FPS limit applied")
+	Settings.reset_category("video")
+	check(Engine.max_fps == 0, "video: Unlimited by default")
+	await get_tree().process_frame
+
+
+## Tasks 21–23: presets set their options, any change selects the matching preset or Custom, and
+## the environment effects (AO, bloom, brightness) follow the settings.
+func test_graphics_presets() -> void:
+	Settings.reset_category("graphics")
+	Settings.set_setting("graphics/preset", "ultra")
+	check(Settings.get_setting("graphics/shadow_quality") == "ultra" and get_viewport().msaa_3d == Viewport.MSAA_4X, "graphics: Ultra applied")
+	Settings.set_setting("graphics/bloom", false)
+	check(Settings.get_setting("graphics/preset") == "custom", "graphics: a changed option selects Custom")
+	Settings.set_setting("graphics/bloom", true)
+	check(Settings.get_setting("graphics/preset") == "ultra", "graphics: options matching a preset select it again")
+	var env := Environment.new()
+	GraphicsSettings.apply_environment(env)
+	check(env.ssao_enabled and env.glow_enabled, "graphics: AO and bloom on the environment")
+	Settings.set_setting("video/brightness", 1.2)
+	GraphicsSettings.apply_environment(env)
+	check(env.adjustment_enabled and is_equal_approx(env.adjustment_brightness, 1.2), "graphics: brightness on the environment")
+	Settings.set_setting("graphics/preset", "low")
+	Settings.set_setting("video/brightness", 1.0)
+	GraphicsSettings.apply_environment(env)
+	check(not env.ssao_enabled and not env.glow_enabled and not env.adjustment_enabled and get_viewport().msaa_3d == Viewport.MSAA_DISABLED,
+			"graphics: Low turns the effects off")
+	Settings.reset_category("graphics")
+	Settings.reset_category("video")
+	check(GraphicsSettings.shadow_quality() == "medium" and get_viewport().positional_shadow_atlas_size == 2048, "graphics: Medium default restored")
+
+
+## Tasks 24/25: volume settings drive the buses, Mute When Unfocused, output device fallback.
+func test_audio_settings() -> void:
+	Settings.reset_category("audio")
+	for entry: Dictionary in AudioManager.VOLUME_SETTINGS:
+		check(AudioServer.get_bus_index(entry.bus) != -1 and Settings.has_setting("audio/%s_volume" % str(entry.bus).to_lower()), "audio: %s volume" % entry.bus)
+	Settings.set_setting("audio/music_volume", 0.25)
+	check(absf(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("Music")) - linear_to_db(0.25)) < 0.01, "audio: Music volume on its bus")
+	var master := AudioServer.get_bus_index("Master")
+	Settings.set_setting("audio/mute_unfocused", true)
+	Audio._window_focused = false
+	Audio.refresh_focus_mute()
+	check(AudioServer.is_bus_mute(master), "audio: muted while unfocused")
+	Audio._window_focused = true
+	Audio.refresh_focus_mute()
+	check(not AudioServer.is_bus_mute(master), "audio: sound returns with focus")
+	Settings.set_setting("audio/output_device", "Unplugged headset")
+	check(AudioServer.output_device == AudioManager.OUTPUT_DEFAULT and Settings.get_setting("audio/output_device") == "Unplugged headset",
+			"audio: missing device falls back to Default, choice kept")
+	Settings.reset_category("audio")
+
+
+## Task 10: FPS/Ping lines are independent, off by default, and never show an unmeasured ping as
+## a number.
+func test_hud_indicators() -> void:
+	Settings.reset_category("gameplay")
+	check(MatchHud.indicator_text() == "", "hud: indicators off by default")
+	Settings.set_setting("gameplay/show_ping", true)
+	check(MatchHud.indicator_text() == "Ping: n/a", "hud: ping unavailable outside a measured session ('%s')" % MatchHud.indicator_text())
+	Settings.set_setting("gameplay/show_fps", true)
+	var lines := MatchHud.indicator_text().split("\n")
+	check(lines.size() == 2 and lines[0].begins_with("FPS: ") and lines[1] == "Ping: n/a", "hud: FPS line then Ping line")
+	Settings.set_setting("gameplay/show_ping", false)
+	check(MatchHud.indicator_text().begins_with("FPS: ") and not MatchHud.indicator_text().contains("Ping"), "hud: FPS alone")
+	Settings.reset_category("gameplay")

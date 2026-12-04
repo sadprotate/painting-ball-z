@@ -193,7 +193,7 @@ func _join_selected_lobby() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("pause_menu"):
+	if event.is_action_pressed("pause_menu") or event.is_action_pressed("ui_cancel"):  # Escape or B
 		get_viewport().set_input_as_handled()
 		Audio.play_ui(&"back")
 		Session.close_browser()

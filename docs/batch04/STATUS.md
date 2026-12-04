@@ -9,39 +9,39 @@ Branch: `MFT-04-PG` (from `main` @ `62cbb88`). Developer: PG. Target version: 0.
 - [x] 02 — Permanent clean interface design requirements
 - [x] 03 — Preserve the master roadmap
 - [x] 04 — Research the existing multiplayer architecture
-- [ ] 05 — Reusable multiplayer recovery state machine
+- [x] 05 — Reusable multiplayer recovery state machine
 - [ ] 06 — Configurable late joining
 - [ ] 07 — Active lobby discovery and admission
-- [ ] 08 — Reusable world state registry
-- [ ] 09 — Authoritative world state snapshots
-- [ ] 10 — Snapshot distribution and consistency
-- [ ] 11 — Late-joining player synchronization
-- [ ] 12 — Late-joining spawn handling
-- [ ] 13 — Synchronization and recovery interface
-- [ ] 14 — Synchronized gameplay freeze
-- [ ] 15 — Unexpected player disconnection detection
-- [ ] 16 — Configurable reconnection reservations
-- [ ] 17 — Stable reconnecting player identity
-- [ ] 18 — Automatic reconnection
-- [ ] 19 — Reconnection after application restart
-- [ ] 20 — Reconnection state restoration
-- [ ] 21 — Session exclusion and reconnection security
-- [ ] 22 — Host candidate eligibility
-- [ ] 23 — Host connection quality assessment
+- [x] 08 — Reusable world state registry
+- [x] 09 — Authoritative world state snapshots
+- [x] 10 — Snapshot distribution and consistency
+- [x] 11 — Late-joining player synchronization
+- [x] 12 — Late-joining spawn handling
+- [x] 13 — Synchronization and recovery interface
+- [x] 14 — Synchronized gameplay freeze
+- [x] 15 — Unexpected player disconnection detection
+- [x] 16 — Configurable reconnection reservations
+- [x] 17 — Stable reconnecting player identity
+- [x] 18 — Automatic reconnection
+- [x] 19 — Reconnection after application restart
+- [x] 20 — Reconnection state restoration
+- [x] 21 — Session exclusion and reconnection security
+- [x] 22 — Host candidate eligibility
+- [x] 23 — Host connection quality assessment
 - [ ] 24 — Voluntary host transfer
-- [ ] 25 — Graceful host departure
-- [ ] 26 — Unexpected host loss detection
-- [ ] 27 — Automatic host migration
-- [ ] 28 — Prevent split-brain authority
-- [ ] 29 — Authoritative gameplay state restoration
-- [ ] 30 — Networked object ownership migration
-- [ ] 31 — Lobby continuity during host migration
-- [ ] 32 — Administrative state migration
-- [ ] 33 — Active vote handling during recovery
-- [ ] 34 — Voice communication during recovery
-- [ ] 35 — EOS RTC recovery limitations
-- [ ] 36 — Intercom and radio state recovery
-- [ ] 37 — Local preferences and transient state
+- [x] 25 — Graceful host departure
+- [x] 26 — Unexpected host loss detection
+- [x] 27 — Automatic host migration
+- [x] 28 — Prevent split-brain authority
+- [x] 29 — Authoritative gameplay state restoration
+- [x] 30 — Networked object ownership migration
+- [x] 31 — Lobby continuity during host migration
+- [x] 32 — Administrative state migration
+- [x] 33 — Active vote handling during recovery
+- [x] 34 — Voice communication during recovery
+- [x] 35 — EOS RTC recovery limitations
+- [x] 36 — Intercom and radio state recovery
+- [x] 37 — Local preferences and transient state
 - [ ] 38 — Recovery cancellation and failure handling
 - [ ] 39 — Limited network reliability investigation
 - [ ] 40 — Resource cleanup and shutdown
@@ -60,10 +60,18 @@ Branch: `MFT-04-PG` (from `main` @ `62cbb88`). Developer: PG. Target version: 0.
 - **02:** CLAUDE.md §5 gains the permanent "Clean interface design" requirement (consistent dimensions/spacing/navigation, minimal information, technical details in F3/logs, concise errors, confirmations only for disruptive admin actions, no game identity).
 - **03:** CLAUDE.md §10 roadmap: Batch 04 marked current; Batch 03 human results clarified by the owner recorded in the Batch 04 entry with the remaining carried checks. Batches 05/06 unchanged.
 - **04:** Research recorded in recovery.md "Research summary": EOS lobby host migration and `promote_member` are bound (migration was disabled in Batch 01); gameplay authority must be rebuilt by MFT (new server/client peers); client↔client latency is not measurable in the star topology. Selected: EOS lobby owner = gameplay host (arbiter), authority epoch in the socket name, recovery state machine, state registry with chunked snapshots, reservations as `away` roster entries, one client recovery path for reconnect and migration.
+- **05, 08–37 (core, one commit):** `RecoveryState` (phases, transition table, deadlines, tokens), `StateRegistry` + `StateSync` + `SnapshotTransfer` (sections session/admin/players/entities; versioned envelopes, SHA-256, ≤ 900-byte chunks, acks, ≤ 3 attempts, stale/epoch checks), `SessionRecovery` (client loop with backoff 1/2/4/8/15 s bounded by `online/recovery_timeout_sec`, takeover, handover, voluntary transfer offer, split-brain step-down), reservations as `away` roster entries (`online/reservation_sec`, dev `--reservation-sec`), `RejoinRecord` + main-menu Rejoin, `RecoveryOverlay`, freeze, admin/vote migration, voice and device handling. Details: recovery.md "Implementation".
+  - Tests: unit 33/33 PASS (new: recovery state machine, registry incl. cross-scope restore, snapshot transfer, host selector, admission, reservations/session state, rejoin record). ENet e2e PASS: recovery group, migration group, `host_leave`/`host_crash` + `client_hostleft` (now takeover), admin pair, objects pair, vote group. ENet proves session logic only; EOS two-identity behaviour is HUMAN TEST REQUIRED.
+  - Bugs found by e2e and fixed: old host reserved players during its own handover (now ignored while handing over); RESTORING waited for released players (released places now count as back); world sections of the handover snapshot were skipped because their dependency was restored in a separate pass (registry fixed, unit check added); a crashed host was waited for (now only reserved).
+  - Changed expectations: `client_hostleft` takes over instead of failing; `host_vote` ends with End Session (Leave now hands over); `client_admin` accepts the late-join refusal for a kicked player when late joining is off (exclusion in a joinable match is covered by the recovery group).
 
 ## Decisions
 - D1 (Task 04, no owner guidance): host successor = EOS lobby owner; deterministic fallback by join order because client↔client latency cannot be measured in the star topology (CLAUDE.md §5 asks for best measured latency; documented deviation, recovery.md).
 - D2 (Task 04): EOS lobbies are created with host migration enabled (Batch 01 disabled it); End Session still destroys the lobby.
+- D3 (Task 16): reservations also apply in the lobby (a dropped player keeps its place there too); a host lost unexpectedly gets an ordinary reservation and the new host does not wait for it.
+- D4 (Task 11): a late join freezes only the joiner; a host change freezes everyone (bounded by the phase deadlines).
+- D5 (Task 25): a host's Leave/Exit hands the session to the next eligible player (no prompt); End Session never migrates.
+- D6 (Task 29): after an unexpected host loss the new host continues from its own replica; returning players keep their own frozen positions (tolerance 3 m); rollback documented in recovery.md.
 
 ## Questions
 

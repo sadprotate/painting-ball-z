@@ -8,11 +8,16 @@ extends Node
 ## RPCs are "authority" RPCs that clients accept only from peer 1.
 ## Identity: roster entries are keyed by stable user_id (provider identity). Peer IDs are
 ## transient transport handles; display names are labels only.
+## Recovery (Batch 04, docs/features/recovery.md): late joining, reserved slots for players who
+## lost their connection, reconnection and host transfer/migration. `recovery` holds the phase,
+## `epoch` the authority generation; the procedures live in the child node "Recovery".
 
 signal state_changed(new_state: State)
 signal roster_changed
 signal chat_received(entry: Dictionary)
 signal code_visibility_changed(revealed: bool)
+## The session authority moved to another player (transfer or migration); user_id = new host.
+signal host_changed(user_id: String)
 
 enum State { MAIN_MENU, DISCOVERY, CREATING, JOINING, LOBBY, STARTING, LOADING, ACTIVE, LEAVING, FAILED }
 
@@ -53,6 +58,19 @@ var last_error_title := DEFAULT_ERROR_TITLE
 ## muted players stay muted if they leave and rejoin.
 var excluded: Dictionary = {}
 var admin_muted: Dictionary = {}
+## Authority epoch (recovery.md "Authority epoch"): +1 on every host change. Part of the transport
+## address and of every snapshot and recovery message, so a stale host is never obeyed.
+var epoch := 0
+## Recovery phase on top of `state` (late join, reconnection, host transfer and migration).
+var recovery := RecoveryState.new()
+## Recovery procedures (child node /root/Session/Recovery).
+var recovery_node: SessionRecovery
+## Client: the host's answer to the last handshake (target "lobby"/"match", match_id, epoch).
+var join_reply: Dictionary = {}
+## Client: the last session state the host distributed (reservations for F3; migration input).
+var session_replica: Dictionary = {}
+## Set by App before leaving because the application exits (the host logs "exited the game").
+var exiting := false
 
 var _generation := 0
 var _retry_action := Callable()
@@ -67,6 +85,15 @@ var _last_host_contact_msec := 0
 var _heartbeat: Timer
 var _load_deadline_msec := 0
 var _state_entered_msec := 0
+var _reserve_until: Dictionary = {}  # host: user_id -> ticks msec when the reserved place is released
+var _leaving_peers: Dictionary = {}  # host: peer_id -> "leave"|"exit" (announced departures)
+var _syncing: Dictionary = {}  # host: peer_id -> user_id waiting for its late-join/reconnect snapshot
+var _join_retry := false  # client: the host's last refusal said "try again shortly"
+var _rejoin_hint := false  # client: joining with a rejoin record (a reserved place is expected)
+var _ending := false  # host: End Session in progress (never migrates)
+var _session_dirty := false
+var _lobby_sent: Dictionary = {}
+var _record_saved_msec := 0
 
 
 func _ready() -> void:
@@ -82,6 +109,14 @@ func _ready() -> void:
 	multiplayer.connection_failed.connect(_on_connection_failed)
 	multiplayer.server_disconnected.connect(_on_server_disconnected)
 	Online.provider.lobby_lost.connect(_on_lobby_lost)
+	recovery_node = SessionRecovery.new()
+	recovery_node.name = "Recovery"
+	add_child(recovery_node)
+	StateSync.registry.register("session", 1, _capture_section, _restore_section,
+		{scope = StateRegistry.Scope.SESSION, validate = _validate_section})
+	StateSync.snapshot_received.connect(_on_snapshot_received)
+	StateSync.snapshot_acked.connect(_on_snapshot_acked)
+	StateSync.snapshot_failed.connect(_on_snapshot_failed)
 	_heartbeat = Timer.new()
 	_heartbeat.wait_time = 1.0
 	_heartbeat.timeout.connect(_on_heartbeat)
@@ -112,6 +147,69 @@ func user_for_peer(peer_id: int) -> String:
 
 func peer_for_user(user_id: String) -> int:
 	return int(roster.get(user_id, {}).get("peer_id", 0))
+
+
+## True while local gameplay is frozen (late join, reconnection, host change): movement,
+## interaction and stamina stop; networking, voice and text continue (recovery.md "Freeze").
+func is_frozen() -> bool:
+	return recovery.freezes_gameplay()
+
+
+## True while a connection to the host is up (on the host: while its listening peer runs).
+func link_up() -> bool:
+	if not _has_peer():
+		return false
+	return is_host or multiplayer.multiplayer_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED
+
+
+## A reserved roster entry: the player lost their connection and may still return.
+func is_away(user_id: String) -> bool:
+	return bool(roster.get(user_id, {}).get("away", false))
+
+
+func connected_count() -> int:
+	var count := 0
+	for entry: Dictionary in roster.values():
+		if not entry.get("away", false):
+			count += 1
+	return count
+
+
+func reserved_count() -> int:
+	return roster.size() - connected_count()
+
+
+## Roster entries of connected players (votes and other "who is here" rules ignore reserved ones).
+func connected_roster() -> Dictionary:
+	var out := {}
+	for user_id: String in roster:
+		if not roster[user_id].get("away", false):
+			out[user_id] = roster[user_id]
+	return out
+
+
+## Seconds until a reserved place is released (host: exact; clients: from the last session
+## state). -1 when the player is not reserved.
+func reservation_left(user_id: String) -> float:
+	if is_host:
+		if not _reserve_until.has(user_id):
+			return -1.0
+		return maxf(0.0, (int(_reserve_until[user_id]) - Time.get_ticks_msec()) / 1000.0)
+	var reserve: Dictionary = session_replica.get("reserve", {})
+	return float(reserve[user_id]) / 1000.0 if reserve.has(user_id) else -1.0
+
+
+## Reservation length: online/reservation_sec (default 180 s), or a developer override with
+## `-- --reservation-sec=N` for testing (testing_diagnostics.md). Never set from a player menu.
+static func reservation_sec() -> float:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--reservation-sec="):
+			return clampf(arg.get_slice("=", 1).to_float(), 5.0, 3600.0)
+	return float(Product.online("reservation_sec", 180.0))
+
+
+static func reconnect_enabled() -> bool:
+	return bool(Product.online("reconnect_enabled", true))
 
 
 ## Measured packet loss of the heartbeat probes (0..1), or -1 when not measured yet (F3,
@@ -155,13 +253,16 @@ func roster_list() -> Array[Dictionary]:
 	return list
 
 
+## Everyone connected is ready (reserved players do not block the start).
 func all_ready() -> bool:
-	if roster.is_empty():
-		return false
+	var any := false
 	for entry: Dictionary in roster.values():
+		if entry.get("away", false):
+			continue
+		any = true
 		if not entry.ready:
 			return false
-	return true
+	return any
 
 
 func can_start() -> bool:
@@ -245,7 +346,8 @@ func host_lobby(options: Dictionary) -> void:
 		return
 	lobby = created.lobby
 	lobby.late_join = bool(opts.get("late_join", false))
-	var peer := Online.provider.create_host_peer()
+	epoch = 0
+	var peer := Online.provider.create_host_peer(epoch)
 	if peer == null:
 		await leave("The peer-to-peer host could not start.")
 		return
@@ -254,6 +356,7 @@ func host_lobby(options: Dictionary) -> void:
 	roster.clear()
 	_next_order = 0
 	_add_roster_entry(local_user_id(), 1, Settings.get_player_name(), true)
+	RejoinRecord.save(lobby)
 	_set_state(State.LOBBY)
 	# Never put the code in chat or notices (streamer safety): it is shown only by LobbyCodeField.
 	_system_chat("%s lobby created." % ("Public" if lobby.get("public", true) else "Private"), false)
@@ -286,6 +389,15 @@ func join_by_code(raw_code: String) -> String:
 	return ""
 
 
+## Main menu "Rejoin": the session this PC was in when the game closed unexpectedly. The host
+## restores the reserved place, or treats the player as a new one when it expired.
+func rejoin_last() -> String:
+	var record := RejoinRecord.load_valid()
+	if record.is_empty():
+		return "There is no recent session to rejoin."
+	return join_by_code(str(record.code))
+
+
 func _join(info: Dictionary, code: String) -> void:
 	var generation := _begin(State.JOINING)
 	var provider := Online.provider
@@ -298,6 +410,7 @@ func _join(info: Dictionary, code: String) -> void:
 			await leave(found.error)
 			return
 		info = found.lobby
+	_rejoin_hint = RejoinRecord.matches(str(info.get("code", code)))
 	var problem := _precheck(info, true)
 	if problem != "":
 		await leave(problem)
@@ -313,12 +426,14 @@ func _join(info: Dictionary, code: String) -> void:
 	if problem != "":
 		await leave(problem)
 		return
-	var peer := provider.create_client_peer(str(lobby.get("host_id", "")))
+	epoch = int(lobby.get("epoch", 0))
+	var peer := provider.create_client_peer(str(lobby.get("host_id", "")), epoch)
 	if peer == null:
 		await leave("The peer-to-peer connection could not start.")
 		return
 	is_host = false
 	_join_reject_reason = ""
+	join_reply = {}
 	_join_op = AsyncOp.new("Connecting to the host", float(Product.online("p2p_connect_timeout_sec", 20.0)), get_tree())
 	multiplayer.multiplayer_peer = peer
 	var connected := await _join_op.wait()
@@ -332,27 +447,179 @@ func _join(info: Dictionary, code: String) -> void:
 					+ "on both computers (it can be hidden behind the game window), then try again."
 		await leave(reason)
 		return
-	_last_host_contact_msec = Time.get_ticks_msec()
 	AppLog.info("session", "Joined lobby %s as peer %d." % [lobby_code(), multiplayer.get_unique_id()])
-	_set_state(State.LOBBY)
+	_after_connected()
 
 
-## Early, friendly checks from advertised lobby metadata (the host enforces them again).
+## Early, friendly checks from advertised lobby metadata (the host enforces them again). A
+## player with a rejoin record for this lobby skips the late-join and capacity checks: their
+## place may be reserved, which only the host knows.
 func _precheck(info: Dictionary, check_capacity: bool) -> String:
 	if info.is_empty() or info.get("partial", false):
 		return ""
 	var problem := compatibility_problem(info)
 	if problem != "":
 		return problem
-	if str(info.get("status", "waiting")) != "waiting":
-		return "This lobby's match is already in progress. Joining a running match is not supported in this version."
-	if check_capacity and int(info.get("members", 0)) >= int(info.get("capacity", 1)):
-		return "The lobby is full."
+	if _rejoin_hint:
+		return ""
+	if str(info.get("status", "waiting")) != "waiting" and not bool(info.get("late_join", false)):
+		return "This match is in progress and does not allow late joining."
+	if check_capacity:
+		var occupied := maxi(int(info.get("members", 0)), int(info.get("players", 0)) + int(info.get("reserved", 0)))
+		if occupied >= int(info.get("capacity", 1)):
+			return "The lobby is full." if int(info.get("reserved", 0)) == 0 \
+					else "The lobby is full (places are reserved for disconnected players)."
 	return ""
+
+
+## Client: the host admitted us; continue where the session is (its lobby or its running match).
+func _after_connected() -> void:
+	_last_host_contact_msec = Time.get_ticks_msec()
+	_close_reason = ""
+	_close_title = ""
+	var target := str(join_reply.get("target", "lobby"))
+	var host_match := int(join_reply.get("match_id", 0))
+	epoch = int(join_reply.get("epoch", epoch))
+	StateSync.reset(true)
+	RejoinRecord.save(lobby)
+	_record_saved_msec = Time.get_ticks_msec()
+	if target != "match":
+		if state in [State.STARTING, State.LOADING, State.ACTIVE]:
+			match_id = 0
+			_system_chat("The match ended while you were away.", false)
+		_set_state(State.LOBBY)
+		if recovery.is_active():
+			recovery.complete("back in the lobby")
+		return
+	var sync_sec := float(Product.online("late_join_sync_timeout_sec", 30.0))
+	if state in [State.ACTIVE, State.LOADING] and host_match == match_id and WorldSync.world != null:
+		recovery.enter(RecoveryState.Phase.SYNCING, sync_sec, "reconnected")
+		_rpc_loaded.rpc_id(1, match_id)
+		return
+	# Late join, rejoin after an application restart, or the match was restarted while away:
+	# load the match world, then ask for the authoritative state (report_loaded).
+	var load_sec := sync_sec + float(Product.online("loading_timeout_sec", 45.0))
+	if recovery.is_active():
+		recovery.enter(RecoveryState.Phase.SYNCING, load_sec, "loading the match")
+	else:
+		recovery.enter(RecoveryState.Phase.LATE_JOIN, load_sec, "loading the match")
+	_begin_loading(host_match)
+
+
+## Client recovery: one connection attempt to host_id at the given authority epoch, announcing a
+## rejoin. Returns {ok, error, retry} (retry false = the host refused for good).
+func reconnect_to(host_id: String, target_epoch: int) -> Dictionary:
+	_close_peer()
+	is_host = false
+	var peer := Online.provider.create_client_peer(host_id, target_epoch)
+	if peer == null:
+		return AsyncOp.failure("The peer-to-peer connection could not start.", {retry = true})
+	var previous_epoch := epoch
+	epoch = target_epoch
+	_join_reject_reason = ""
+	_join_retry = false
+	join_reply = {}
+	var op := AsyncOp.new("Reconnecting to the host", float(Product.online("reconnect_attempt_timeout_sec", 10.0)), get_tree())
+	_join_op = op
+	multiplayer.multiplayer_peer = peer
+	var result := await op.wait()
+	if _join_op == op:
+		_join_op = null
+	if not result.ok:
+		_close_peer()
+		epoch = previous_epoch
+		var refused := _join_reject_reason != "" and not _join_retry
+		return AsyncOp.failure(_join_reject_reason if _join_reject_reason != "" else str(result.error), {retry = not refused})
+	lobby.host_id = host_id
+	AppLog.info("session", "Reconnected to the host as peer %d (epoch %d)." % [multiplayer.get_unique_id(), epoch])
+	_after_connected()
+	return AsyncOp.success()
+
+
+## Client recovery: closes the dead connection without leaving the lobby or the session state.
+func drop_link() -> void:
+	if _join_op:
+		_join_op.cancel()
+		_join_op = null
+	_close_peer()
+	_pending_joins.clear()
+	_syncing.clear()
+	pings.clear()
+	StateSync.reset(true)
+
+
+## Recovery: this peer takes over the session authority at new_epoch (migration). Everyone else
+## becomes "away" until they reconnect; the departed host is removed when it left on purpose.
+## Returns the user IDs expected back, or null when the host peer could not start.
+func become_host(new_epoch: int, departed: String, departed_leaves: bool, departed_returns := true) -> Variant:
+	_close_peer()
+	var peer := Online.provider.create_host_peer(new_epoch)
+	if peer == null:
+		return null
+	is_host = true
+	epoch = new_epoch
+	multiplayer.multiplayer_peer = peer
+	StateSync.reset(true)
+	_pending_joins.clear()
+	_leaving_peers.clear()
+	_syncing.clear()
+	pings.clear()
+	_loss = ProbeLoss.new()
+	lobby.host_id = local_user_id()
+	var me := local_user_id()
+	var now := Time.get_ticks_msec()
+	var expected: Array[String] = []
+	for user_id: String in roster.keys():
+		var entry: Dictionary = roster[user_id]
+		entry.host = user_id == me
+		_next_order = maxi(_next_order, int(entry.order) + 1)
+		if user_id == me:
+			entry.peer_id = 1
+			entry.away = false
+			entry.loaded = state == State.ACTIVE
+			_reserve_until.erase(me)
+		elif user_id == departed and departed_leaves:
+			roster.erase(user_id)
+			_reserve_until.erase(user_id)
+		else:
+			if not entry.get("away", false) and (user_id != departed or departed_returns):
+				expected.append(user_id)
+				_reserve_until[user_id] = now + int(reservation_sec() * 1000.0)
+			elif not _reserve_until.has(user_id):
+				_reserve_until[user_id] = now + int(reservation_sec() * 1000.0)
+			entry.peer_id = 0
+			entry.away = true
+			entry.loaded = false
+			entry.ready = false
+			entry.returning = true
+	for user_id: String in admin_muted:
+		if Voice.transport:
+			Voice.transport.set_admin_mute(user_id, true)
+	_session_dirty = true
+	AppLog.info("session", "This PC is now the host (epoch %d); %d player(s) expected back." % [epoch, expected.size()])
+	host_changed.emit(me)
+	roster_changed.emit()
+	return expected
+
+
+## Recovery: the old host hands over and stays as a regular player (voluntary transfer).
+func step_down() -> void:
+	is_host = false
+	for entry: Dictionary in roster.values():
+		entry.host = false
+	_reserve_until.clear()
+	_leaving_peers.clear()
+	_syncing.clear()
+
+
+func mark_session_dirty() -> void:
+	_session_dirty = true
 
 
 ## Cancels creating/joining/loading, or leaves the session. Always ends in MAIN_MENU, or in
 ## FAILED when a message is given. Cleans up the peer connection and lobby membership.
+## A host leaving on purpose (no message) first hands the session to another connected player
+## when one is eligible (recovery.md "Graceful host departure"); End Session never does.
 func leave(message: String = "", title: String = DEFAULT_ERROR_TITLE, closing_message: String = "The host closed the session.") -> void:
 	if state == State.LEAVING:
 		return
@@ -363,21 +630,47 @@ func leave(message: String = "", title: String = DEFAULT_ERROR_TITLE, closing_me
 		elif state == State.DISCOVERY:
 			_set_state(State.MAIN_MENU)
 		return
+	if recovery_node.handing_over():
+		return  # the handover finishes the leave itself
+	if message == "" and is_host and not _ending and recovery_node.wants_handover():
+		if await recovery_node.hand_over_and_leave():
+			return
+		if state == State.LEAVING:
+			return
+	await finish_leave(message, title, closing_message, false)
+
+
+## Leaves now (no handover). keep_lobby_open: the host leaves the lobby without closing it, so the
+## lobby service keeps it for the new host (only after a completed handover).
+func finish_leave(message: String = "", title: String = DEFAULT_ERROR_TITLE, closing_message: String = "The host closed the session.",
+		keep_lobby_open: bool = false) -> void:
+	if state == State.LEAVING or state == State.MAIN_MENU:
+		return
 	_generation += 1
 	var leave_generation := _generation
-	var had_clients := is_host and multiplayer.get_peers().size() > 0
+	recovery_node.abort()
+	var had_clients := is_host and link_up() and multiplayer.get_peers().size() > 0
+	var announce := not is_host and link_up() and message == ""
 	AppLog.info("session", "Leaving (%s)%s." % [State.keys()[state], ": " + message if message != "" else ""])
+	if recovery.phase != RecoveryState.Phase.NONE:
+		recovery.reset()
 	_set_state(State.LEAVING)
 	if _join_op:
 		_join_op.cancel()
-	if had_clients:
+	if had_clients and not keep_lobby_open:
 		_rpc_session_closed.rpc(closing_message)
 		await get_tree().create_timer(0.3, true, false, true).timeout
+	elif announce:
+		# Intentional leave: the host releases the place at once instead of reserving it.
+		_rpc_leaving.rpc_id(1, "exit" if exiting else "leave")
+		await get_tree().create_timer(0.15, true, false, true).timeout
 	_close_peer()
 	Online.provider.cancel_pending()
-	await Online.provider.leave_lobby()
+	await Online.provider.leave_lobby(keep_lobby_open)
 	if leave_generation != _generation:
 		return  # the watchdog already finished this leave
+	if message == "" or _close_reason != "" or Online.provider.lobby_lost_kind in ["closed", "kicked"]:
+		RejoinRecord.clear()  # left on purpose, removed or closed: nothing to rejoin
 	_reset_session()
 	if message != "":
 		_enter_failed(message, title)
@@ -466,6 +759,20 @@ func _close_peer() -> void:
 
 func _reset_session() -> void:
 	is_host = false
+	epoch = 0
+	match_id = 0
+	recovery.reset()
+	join_reply = {}
+	session_replica = {}
+	_reserve_until.clear()
+	_leaving_peers.clear()
+	_syncing.clear()
+	_ending = false
+	_rejoin_hint = false
+	_session_dirty = false
+	_lobby_sent.clear()
+	Online.provider.lobby_lost_kind = ""
+	StateSync.reset()
 	lobby = {}
 	roster.clear()
 	pings.clear()
@@ -484,11 +791,20 @@ func _reset_session() -> void:
 
 # --- Connection handshake (SceneMultiplayer authentication) ------------------------------------
 
+## The handshake hello. rejoin: this player expects a reserved place (reconnection or a rejoin
+## record); pos/yaw: where the local character stood when the connection was lost (the host
+## accepts it within a tolerance, recovery.md "Player positions"); chat: lines already shown.
 func _hello() -> Dictionary:
-	return {
+	var hello := {
 		game = Product.game_name(), app_version = Product.version(),
 		protocol = Product.protocol_version(), user_id = local_user_id(), name = Settings.get_player_name(),
+		epoch = epoch, rejoin = _rejoin_hint or recovery.is_active(), match_id = match_id, chat = chat_history.size(),
 	}
+	var me := WorldSync.local_player()
+	if me != null and recovery.is_active():
+		hello.pos = me.global_position
+		hello.yaw = me.rotation.y
+	return hello
 
 
 func _on_peer_authenticating(peer_id: int) -> void:
@@ -504,9 +820,11 @@ func _on_auth_data(peer_id: int, data: PackedByteArray) -> void:
 		_validate_join(peer_id, message)
 	elif peer_id == 1:
 		if message.get("ok", false):
+			join_reply = message
 			(multiplayer as SceneMultiplayer).complete_auth(1)
 		else:
 			_join_reject_reason = str(message.get("reason", "The host refused the connection."))
+			_join_retry = bool(message.get("retry", false))
 			AppLog.warn("session", "Host rejected the connection: %s" % _join_reject_reason)
 			if _join_op:
 				_join_op.complete(AsyncOp.failure(_join_reject_reason))
@@ -515,10 +833,11 @@ func _on_auth_data(peer_id: int, data: PackedByteArray) -> void:
 func _validate_join(peer_id: int, hello: Dictionary) -> void:
 	var mp := multiplayer as SceneMultiplayer
 	var user_id := Online.provider.get_peer_user_id(multiplayer.multiplayer_peer, peer_id)
-	var reason := _join_problem(peer_id, hello, user_id)
+	var verdict := admission(hello, user_id, _admission_context(peer_id))
+	var reason: String = verdict.reason
 	if reason == "":
 		user_id = user_id if user_id != "" else str(hello.get("user_id", ""))
-		_pending_joins[peer_id] = {user_id = user_id, name = ""}
+		_pending_joins[peer_id] = {user_id = user_id, name = "", hello = hello}
 		var deadline := Time.get_ticks_msec() + int(MEMBERSHIP_GRACE_SEC * 1000.0)
 		while not Online.provider.is_lobby_member(user_id) and Time.get_ticks_msec() < deadline:
 			await get_tree().create_timer(0.5).timeout
@@ -529,40 +848,80 @@ func _validate_join(peer_id: int, hello: Dictionary) -> void:
 	if reason != "":
 		_pending_joins.erase(peer_id)
 		AppLog.info("session", "Rejected peer %d: %s" % [peer_id, reason])
-		mp.send_auth(peer_id, var_to_bytes({ok = false, reason = reason}))
+		mp.send_auth(peer_id, var_to_bytes({ok = false, reason = reason, retry = bool(verdict.retry)}))
 		await get_tree().create_timer(REJECT_DELIVERY_SEC).timeout
 		if peer_id in mp.get_authenticating_peers():
 			mp.disconnect_peer(peer_id)
 		return
 	var name := TextRules.sanitize_player_name(str(hello.get("name", "")))
 	_pending_joins[peer_id].name = name if TextRules.is_valid_player_name(name) else "Player"
-	mp.send_auth(peer_id, var_to_bytes({ok = true}))
+	var target := "match" if state == State.ACTIVE else "lobby"
+	mp.send_auth(peer_id, var_to_bytes({ok = true, target = target, match_id = match_id, epoch = epoch}))
 	mp.complete_auth(peer_id)
 
 
-func _join_problem(peer_id: int, hello: Dictionary, transport_user_id: String) -> String:
+func _admission_context(peer_id: int) -> Dictionary:
+	var pending: Array = []
+	for other: int in _pending_joins:
+		if other != peer_id:
+			pending.append(_pending_joins[other].user_id)
+	var state_name := "lobby"
+	match state:
+		State.STARTING: state_name = "starting"
+		State.LOADING: state_name = "loading"
+		State.ACTIVE: state_name = "active"
+	return {
+		excluded = excluded, pending = pending, roster = roster, state = state_name,
+		late_join = bool(lobby.get("late_join", false)), capacity = int(lobby.get("capacity", Product.max_players())),
+		peer_id = peer_id, restoring = recovery.phase in [RecoveryState.Phase.HOST_TRANSFER, RecoveryState.Phase.HOST_MIGRATION,
+			RecoveryState.Phase.RESTORING],
+	}
+
+
+## Host admission rules (recovery.md "Admission"); pure, so every rule is unit-tested.
+## ctx: excluded (user_id -> true), pending (user IDs mid-handshake), roster, state ("lobby",
+## "starting", "loading", "active"), late_join, capacity, peer_id, restoring (a host change is
+## in progress). Returns {reason ("" = admitted), retry (try again shortly), rejoin (the player
+## takes back their reserved place, or replaces a connection the host still thinks is alive)}.
+## Reserved places count toward capacity; returning players never need late joining.
+static func admission(hello: Dictionary, transport_user_id: String, ctx: Dictionary) -> Dictionary:
 	if str(hello.get("game", "")) != Product.game_name():
-		return "This lobby belongs to a different game."
+		return _refusal("This lobby belongs to a different game.")
 	if int(hello.get("protocol", -1)) != Product.protocol_version():
-		return "Incompatible version: the host runs %s (network protocol %d); you run %s (protocol %d). Use the same game version." % [
-			Product.version(), Product.protocol_version(), str(hello.get("app_version", "?")), int(hello.get("protocol", -1))]
+		return _refusal("Incompatible version: the host runs %s (network protocol %d); you run %s (protocol %d). Use the same game version." % [
+			Product.version(), Product.protocol_version(), str(hello.get("app_version", "?")), int(hello.get("protocol", -1))])
 	var claimed := str(hello.get("user_id", ""))
 	if claimed == "" or (transport_user_id != "" and transport_user_id != claimed):
-		return "Your identity could not be verified."
-	if excluded.has(claimed):
-		return "You were removed from this session and cannot rejoin it."
-	for pending: Dictionary in _pending_joins.values():
-		if pending.user_id == claimed:
-			return "This player identity is already joining."
-	if roster.has(claimed):
-		return "This player identity is already in the session (another instance using the same profile?)."
-	if state != State.LOBBY:
-		return "The match is already in progress. Joining a running match is not supported in this version."
-	if roster.size() + _pending_joins.size() >= int(lobby.get("capacity", Product.max_players())):
-		return "The lobby is full."
-	if peer_id == 1:
-		return "Invalid peer."
-	return ""
+		return _refusal("Your identity could not be verified.")
+	if (ctx.get("excluded", {}) as Dictionary).has(claimed):
+		return _refusal("You were removed from this session and cannot rejoin it.")
+	if int(ctx.get("peer_id", 0)) == 1:
+		return _refusal("Invalid peer.")
+	if claimed in (ctx.get("pending", []) as Array):
+		return _refusal("This player identity is already joining.", true)
+	var state_name := str(ctx.get("state", "lobby"))
+	if state_name in ["starting", "loading"]:
+		return _refusal("The match is starting. Try again in a moment.", true)
+	var roster_now: Dictionary = ctx.get("roster", {})
+	if roster_now.has(claimed):
+		if bool(roster_now[claimed].get("away", false)) or bool(hello.get("rejoin", false)):
+			return {reason = "", retry = false, rejoin = true}
+		return _refusal("This player identity is already in the session (another instance using the same profile?).")
+	if bool(ctx.get("restoring", false)):
+		return _refusal("The session is changing hosts. Try again in a moment.", true)
+	if state_name == "active" and not bool(ctx.get("late_join", false)):
+		return _refusal("This match is in progress and does not allow late joining.")
+	var reserved := 0
+	for entry: Dictionary in roster_now.values():
+		if entry.get("away", false):
+			reserved += 1
+	if roster_now.size() + (ctx.get("pending", []) as Array).size() >= int(ctx.get("capacity", Product.max_players())):
+		return _refusal("The lobby is full." if reserved == 0 else "The lobby is full (places are reserved for disconnected players).")
+	return {reason = "", retry = false, rejoin = false}
+
+
+static func _refusal(reason: String, retry: bool = false) -> Dictionary:
+	return {reason = reason, retry = retry, rejoin = false}
 
 
 func _on_peer_authentication_failed(peer_id: int) -> void:
@@ -582,13 +941,28 @@ func _on_connection_failed() -> void:
 
 
 func _on_server_disconnected() -> void:
-	if not is_host and is_in_session():
+	if is_host or not is_in_session():
+		return
+	if _recoverable():
+		recovery_node.host_link_lost("the connection to the host closed")
+	else:
 		_connection_lost(_close_reason if _close_reason != "" else "Connection to the host was lost.")
 
 
 func _on_lobby_lost(reason: String) -> void:
-	if is_in_session() or state == State.JOINING:
+	if not (is_in_session() or state == State.JOINING):
+		return
+	if Online.provider.lobby_lost_kind == "disconnected" and _recoverable():
+		recovery_node.lobby_link_lost(reason)
+	else:
 		_connection_lost(_close_reason if _close_reason != "" else reason)
+
+
+## A lost connection is recovered (instead of leaving) in the lobby and in a running match,
+## unless the host already said why the session ended for us.
+func _recoverable() -> bool:
+	return reconnect_enabled() and _close_reason == "" and (state in [State.LOBBY, State.ACTIVE] or recovery.is_active()) \
+			and not recovery.phase in [RecoveryState.Phase.LATE_JOIN, RecoveryState.Phase.FAILED, RecoveryState.Phase.TERMINATED]
 
 
 func _connection_lost(reason: String) -> void:
@@ -607,34 +981,120 @@ func _on_peer_connected(peer_id: int) -> void:
 	if pending.is_empty():
 		(multiplayer as SceneMultiplayer).disconnect_peer(peer_id)
 		return
-	_add_roster_entry(pending.user_id, peer_id, pending.name, false)
-	AppLog.info("session", "Player joined: %s (%s, peer %d)." % [pending.name, pending.user_id, peer_id])
+	var user_id: String = pending.user_id
+	var hello: Dictionary = pending.get("hello", {})
+	var text: String
+	if roster.has(user_id):
+		text = _readmit(roster[user_id], peer_id, hello)
+	else:
+		_add_roster_entry(user_id, peer_id, pending.name, false)
+		if state == State.ACTIVE:
+			roster[user_id].spawn = WorldSync.late_join_spawn(user_id)
+		AppLog.info("session", "Player joined: %s (%s, peer %d)%s." % [pending.name, user_id, peer_id,
+			" during the match" if state == State.ACTIVE else ""])
+		text = "%s joined%s." % [pending.name, " the match" if state == State.ACTIVE else ""]
 	_broadcast_roster()
-	_send_chat_history(peer_id)
-	_system_chat("%s joined." % pending.name)
+	if int(hello.get("chat", 0)) == 0:
+		_send_chat_history(peer_id)
+	_system_chat(text)
+	recovery_node.on_player_connected(user_id)
+
+
+## Host: a player takes back their reserved place (or replaces a connection the host still
+## thought alive). Identity was checked by the handshake; the roster entry, character, global
+## mute and order are kept. Returns the chat line.
+func _readmit(entry: Dictionary, peer_id: int, hello: Dictionary) -> String:
+	var user_id: String = entry.user_id
+	var old_peer := int(entry.peer_id)
+	if old_peer > 1 and old_peer != peer_id and _has_peer() and old_peer in multiplayer.get_peers():
+		AppLog.info("session", "%s connected again; closing the previous connection (peer %d)." % [entry.name, old_peer])
+		entry.peer_id = 0  # the old connection's disconnect is then ignored
+		(multiplayer as SceneMultiplayer).disconnect_peer(old_peer)
+	entry.peer_id = peer_id
+	entry.away = false
+	entry.ready = false
+	entry.loaded = false
+	entry.returning = true
+	_reserve_until.erase(user_id)
+	if admin_muted.has(user_id) and Voice.transport:
+		Voice.transport.set_admin_mute(user_id, true)
+	WorldSync.prepare_return(user_id, hello.get("pos"), hello.get("yaw"))
+	AppLog.info("session", "%s reconnected (peer %d)." % [entry.name, peer_id])
+	return "%s reconnected." % entry.name
 
 
 func _on_peer_disconnected(peer_id: int) -> void:
 	_pending_joins.erase(peer_id)
 	_loss.forget(peer_id)
-	if not is_host:
-		return
+	_syncing.erase(peer_id)
+	if not is_host or recovery_node.handing_over():
+		return  # a handover moves everyone to the new host; their places are its business now
+	var intent := str(_leaving_peers.get(peer_id, ""))
+	_leaving_peers.erase(peer_id)
 	var entry := _entry_by_peer(peer_id)
-	if entry.is_empty():
-		return
-	roster.erase(entry.user_id)
-	pings.erase(entry.user_id)
-	AppLog.info("session", "Player left: %s (peer %d)." % [entry.name, peer_id])
+	if entry.is_empty() or peer_id <= 1:
+		return  # removed (kick, vote, end), replaced by a newer connection, or never admitted
+	if intent != "" or not reconnect_enabled() or not is_in_session():
+		_release_entry(entry, "%s %s." % [entry.name, "exited the game" if intent == "exit" else "left"])
+	else:
+		_reserve(entry)
+
+
+## Host: an unexpected disconnect (network loss, crash or timeout; the host cannot tell them
+## apart). The place is kept for reservation_sec(): the character stays where it was, held
+## objects drop, voice from that player stops; returning within the time restores everything.
+func _reserve(entry: Dictionary) -> void:
+	var user_id: String = entry.user_id
+	entry.away = true
+	entry.peer_id = 0
+	entry.ready = false
+	entry.loaded = false
+	pings.erase(user_id)
+	_reserve_until[user_id] = Time.get_ticks_msec() + int(reservation_sec() * 1000.0)
+	WorldSync.release_objects_of(user_id)
+	AppLog.info("session", "%s lost connection; place reserved for %d s." % [entry.name, int(reservation_sec())])
 	_broadcast_roster()
-	_system_chat("%s left." % entry.name)
+	_system_chat("%s lost connection. Their place is kept for %s." % [entry.name, duration_text(reservation_sec())])
 	if state in [State.STARTING, State.LOADING]:
 		_check_all_loaded()
+
+
+## Host: removes an entry for good (intentional leave, expired reservation).
+func _release_entry(entry: Dictionary, text: String) -> void:
+	var user_id: String = entry.user_id
+	roster.erase(user_id)
+	pings.erase(user_id)
+	_reserve_until.erase(user_id)
+	_chat_times.erase(user_id)
+	WorldSync.release_objects_of(user_id)
+	recovery_node.on_player_released(user_id)
+	AppLog.info("session", "Player removed from the roster: %s (%s)." % [entry.name, text])
+	_broadcast_roster()
+	_system_chat(text)
+	if state in [State.STARTING, State.LOADING]:
+		_check_all_loaded()
+
+
+func _expire_reservations() -> void:
+	var now := Time.get_ticks_msec()
+	for user_id: String in _reserve_until.keys():
+		var entry: Dictionary = roster.get(user_id, {})
+		if entry.is_empty() or not entry.get("away", false):
+			_reserve_until.erase(user_id)
+		elif now >= int(_reserve_until[user_id]):
+			_release_entry(entry, "%s did not return; their place was released." % entry.name)
+
+
+static func duration_text(sec: float) -> String:
+	if sec >= 120.0 and is_equal_approx(fmod(sec, 60.0), 0.0):
+		return "%d minutes" % int(sec / 60.0)
+	return "%d seconds" % int(sec)
 
 
 func _add_roster_entry(user_id: String, peer_id: int, name: String, host: bool) -> void:
 	roster[user_id] = {
 		user_id = user_id, peer_id = peer_id, name = name, ready = false, host = host,
-		loaded = false, muted = admin_muted.has(user_id), order = _next_order, spawn = -1,
+		loaded = false, muted = admin_muted.has(user_id), order = _next_order, spawn = -1, away = false,
 	}
 	_next_order += 1
 	if admin_muted.has(user_id) and Voice.transport:
@@ -653,18 +1113,21 @@ func _sender_entry() -> Dictionary:
 
 
 func _broadcast_roster() -> void:
-	_rpc_roster.rpc(encode_roster(roster_list()))
+	if link_up():
+		_rpc_roster.rpc(encode_roster(roster_list()))
+	_session_dirty = true
 	roster_changed.emit()
 
 
 ## Compact wire format: one array per player [user_id, peer_id, name, flags, order, spawn]
-## (flags: ready 1, host 2, loaded 4, muted 8).
+## (flags: ready 1, host 2, loaded 4, muted 8, away 16 = reserved place).
 ## EOS P2P packets are limited to 1170 bytes and EOSG does not fragment; an eight-player roster
 ## as dictionaries is about 1.9 KB, this format about 0.85 KB (docs/features/sessions.md).
 static func encode_roster(entries: Array[Dictionary]) -> Array:
 	var out := []
 	for e in entries:
-		var flags := (1 if e.ready else 0) | (2 if e.host else 0) | (4 if e.loaded else 0) | (8 if e.get("muted", false) else 0)
+		var flags := (1 if e.ready else 0) | (2 if e.host else 0) | (4 if e.loaded else 0) | (8 if e.get("muted", false) else 0) \
+				| (16 if e.get("away", false) else 0)
 		out.append([e.user_id, e.peer_id, e.name, flags, e.order, e.spawn])
 	return out
 
@@ -676,7 +1139,7 @@ static func decode_roster_entry(item: Variant) -> Dictionary:
 	return {
 		user_id = str(item[0]), peer_id = int(item[1]), name = TextRules.sanitize_player_name(str(item[2])),
 		ready = flags & 1 != 0, host = flags & 2 != 0, loaded = flags & 4 != 0, muted = flags & 8 != 0,
-		order = int(item[4]), spawn = int(item[5]),
+		away = flags & 16 != 0, order = int(item[4]), spawn = int(item[5]),
 	}
 
 
@@ -695,6 +1158,14 @@ func _rpc_session_closed(reason: String) -> void:
 	_close_reason = str(reason)
 
 
+## Client -> host: this player leaves on purpose (Leave button or exiting the game). The host
+## releases the place at once instead of reserving it (recovery.md "Disconnect classification").
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_leaving(kind: Variant) -> void:
+	if is_host:
+		_leaving_peers[multiplayer.get_remote_sender_id()] = "exit" if str(kind) == "exit" else "leave"
+
+
 ## Host -> one client: you are being removed (kick, vote, end of session). The client leaves at
 ## once with the matching message; the host disconnects it shortly after anyway.
 @rpc("authority", "call_remote", "reliable")
@@ -702,6 +1173,7 @@ func _rpc_removed(kind: int) -> void:
 	var text: Array = REMOVAL_TEXT.get(kind, REMOVAL_TEXT[Removal.KICKED])
 	_close_title = str(text[0])
 	_close_reason = str(text[1])
+	RejoinRecord.clear()
 	if is_in_session():
 		_connection_lost.call_deferred(_close_reason)
 
@@ -822,8 +1294,9 @@ func end_session() -> String:
 	if not is_in_session():
 		return "There is no session to end."
 	AppLog.info("session", "Host ends the session.")
+	_ending = true  # End Session never migrates the session to another host
 	for entry: Dictionary in roster.values():
-		if not entry.host:
+		if not entry.host and int(entry.peer_id) > 1 and link_up():
 			_rpc_removed.rpc_id(entry.peer_id, Removal.SESSION_ENDED)
 	leave("", DEFAULT_ERROR_TITLE, REMOVAL_TEXT[Removal.SESSION_ENDED][1])
 	return ""
@@ -844,10 +1317,14 @@ func remove_player(user_id: String, by_vote: bool = false) -> String:
 		return "The host cannot be removed."
 	excluded[user_id] = true
 	var peer_id := int(entry.peer_id)
-	_rpc_removed.rpc_id(peer_id, Removal.VOTED if by_vote else Removal.KICKED)
+	if peer_id > 1 and link_up():
+		_rpc_removed.rpc_id(peer_id, Removal.VOTED if by_vote else Removal.KICKED)
 	roster.erase(user_id)
 	pings.erase(user_id)
 	_chat_times.erase(user_id)
+	_reserve_until.erase(user_id)
+	_syncing.erase(peer_id)
+	WorldSync.release_objects_of(user_id)
 	AppLog.info("admin", "%s removed %s (peer %d)." % ["Vote" if by_vote else "Host", user_id, peer_id])
 	_broadcast_roster()
 	_system_chat("%s was removed %s." % [entry.name, "by a player vote" if by_vote else "by the host"])
@@ -855,7 +1332,7 @@ func remove_player(user_id: String, by_vote: bool = false) -> String:
 		_check_all_loaded()
 	Online.provider.kick_member(user_id)
 	get_tree().create_timer(REJECT_DELIVERY_SEC).timeout.connect(func() -> void:
-		if _has_peer() and peer_id in multiplayer.get_peers():
+		if peer_id > 1 and _has_peer() and peer_id in multiplayer.get_peers():
 			(multiplayer as SceneMultiplayer).disconnect_peer(peer_id))
 	return ""
 
@@ -894,6 +1371,11 @@ func system_message(text: String) -> void:
 		_system_chat(text)
 
 
+## A notice only this player sees (recovery status lines).
+func local_notice(text: String) -> void:
+	_receive_chat({kind = "notice", text = text})
+
+
 ## Host: a private notice to one player.
 func notice(user_id: String, text: String) -> void:
 	if is_host and is_in_session():
@@ -912,16 +1394,69 @@ func report_loaded() -> void:
 		return
 	if is_host:
 		_host_mark_loaded(local_user_id())
-	else:
+	elif link_up():
 		_rpc_loaded.rpc_id(1, match_id)
+		if recovery.phase == RecoveryState.Phase.LATE_JOIN:
+			recovery.enter(RecoveryState.Phase.SYNCING, float(Product.online("late_join_sync_timeout_sec", 30.0)), "waiting for the game state")
 
 
+## Client -> host: my match world is loaded. During a running match (late join, reconnection)
+## the host answers with the authoritative state; the player becomes active once it is applied.
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_loaded(id: Variant) -> void:
-	if is_host and state == State.LOADING and int(id) == match_id:
-		var entry := _sender_entry()
-		if not entry.is_empty():
-			_host_mark_loaded(entry.user_id)
+	if not is_host or int(id) != match_id:
+		return
+	var entry := _sender_entry()
+	if entry.is_empty():
+		return
+	if state == State.LOADING:
+		_host_mark_loaded(entry.user_id)
+	elif state == State.ACTIVE and not entry.loaded:
+		_send_join_state(entry)
+
+
+## Host: the complete state for one late joiner or returning player (recovery.md "Late join").
+func _send_join_state(entry: Dictionary) -> void:
+	var peer := int(entry.peer_id)
+	if _syncing.has(peer) or WorldSync.world == null:
+		return
+	var reason := "reconnect" if entry.get("returning", false) else "late_join"
+	var id := StateSync.send_to([peer], StateSync.capture(reason))
+	if id == 0:
+		_refuse_peer(peer, "The game state could not be sent. Try joining again.")
+		return
+	_syncing[peer] = str(entry.user_id)
+
+
+func _on_snapshot_acked(peer: int, _id: int, ok: bool, _error: String, reason: String) -> void:
+	if not is_host or not ok or not reason in ["late_join", "reconnect"] or not _syncing.has(peer):
+		return  # failures arrive through snapshot_failed after StateSync's own resends
+	var user_id: String = _syncing[peer]
+	_syncing.erase(peer)
+	var entry: Dictionary = roster.get(user_id, {})
+	if entry.is_empty() or int(entry.peer_id) != peer or state != State.ACTIVE:
+		return
+	entry.loaded = true
+	entry.erase("returning")
+	AppLog.info("session", "%s is synchronized (match %d)." % [entry.name, match_id])
+	_broadcast_roster()
+	_rpc_match_active.rpc_id(peer, match_id)
+	recovery_node.on_player_synced(user_id)
+
+
+func _on_snapshot_failed(peer: int, _id: int, error: String, reason: String) -> void:
+	if is_host and reason in ["late_join", "reconnect"] and _syncing.has(peer):
+		_syncing.erase(peer)
+		AppLog.warn("session", "Synchronizing peer %d failed: %s." % [peer, error])
+		_refuse_peer(peer, "The game state could not be synchronized. Try joining again.")
+
+
+func _refuse_peer(peer: int, reason: String) -> void:
+	if peer > 1 and link_up() and peer in multiplayer.get_peers():
+		_rpc_session_closed.rpc_id(peer, reason)
+		get_tree().create_timer(REJECT_DELIVERY_SEC).timeout.connect(func() -> void:
+			if _has_peer() and peer in multiplayer.get_peers():
+				(multiplayer as SceneMultiplayer).disconnect_peer(peer))
 
 
 func _host_mark_loaded(user_id: String) -> void:
@@ -935,7 +1470,7 @@ func _check_all_loaded() -> void:
 	if not is_host or state != State.LOADING:
 		return
 	for entry: Dictionary in roster.values():
-		if not entry.loaded:
+		if not entry.loaded and not entry.get("away", false):
 			return
 	AppLog.info("session", "All players loaded; match %d active." % match_id)
 	_rpc_match_active.rpc(match_id)
@@ -945,8 +1480,12 @@ func _check_all_loaded() -> void:
 
 @rpc("authority", "call_remote", "reliable")
 func _rpc_match_active(id: int) -> void:
-	if state == State.LOADING and id == match_id:
+	if id != match_id:
+		return
+	if state == State.LOADING:
 		_set_state(State.ACTIVE)
+	if recovery.phase == RecoveryState.Phase.SYNCING:
+		recovery.complete("synchronized")
 
 
 func _check_loading_deadline() -> void:
@@ -959,8 +1498,9 @@ func _check_loading_deadline() -> void:
 	if not roster.get(local_user_id(), {}).get("loaded", false):
 		return
 	for entry: Dictionary in roster.values():
-		if not entry.loaded:
+		if not entry.loaded and not entry.get("away", false) and int(entry.peer_id) > 1:
 			AppLog.warn("session", "%s did not finish loading in time; disconnecting." % entry.name)
+			_leaving_peers[int(entry.peer_id)] = "leave"
 			_rpc_session_closed.rpc_id(entry.peer_id, "You did not finish loading in time.")
 			(multiplayer as SceneMultiplayer).disconnect_peer(entry.peer_id)
 	_check_all_loaded()
@@ -973,8 +1513,10 @@ func send_chat(text: String) -> void:
 		return
 	if is_host:
 		_host_chat(local_user_id(), text)
-	else:
+	elif link_up() and not recovery.phase in [RecoveryState.Phase.INTERRUPTED, RecoveryState.Phase.RECONNECTING]:
 		_rpc_chat_request.rpc_id(1, text)
+	else:
+		_receive_chat({kind = "notice", text = "Not connected to the host; the message was not sent."})
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -1023,12 +1565,13 @@ func _notice(user_id: String, text: String) -> void:
 	var entry := {kind = "notice", user_id = "", name = "", text = text}
 	if user_id == local_user_id():
 		_receive_chat(entry)
-	elif roster.has(user_id):
+	elif roster.has(user_id) and int(roster[user_id].peer_id) > 1 and link_up():
 		_rpc_chat.rpc_id(roster[user_id].peer_id, entry)
 
 
 func _broadcast_chat(entry: Dictionary) -> void:
-	_rpc_chat.rpc(entry)
+	if link_up():
+		_rpc_chat.rpc(entry)
 	_receive_chat(entry)
 
 
@@ -1060,19 +1603,121 @@ func _receive_chat(entry: Dictionary) -> void:
 
 func _on_heartbeat() -> void:
 	_check_stuck_state()
+	recovery_node.tick()
 	if not is_in_session():
 		return
 	_check_loading_deadline()
+	if Time.get_ticks_msec() - _record_saved_msec > 15000 and recovery.phase == RecoveryState.Phase.NONE:
+		_record_saved_msec = Time.get_ticks_msec()
+		RejoinRecord.save(lobby)  # keeps the rejoin record fresh (age = time since last connected)
 	if is_host:
+		_expire_reservations()
+		_publish_session_state()
+		if not link_up():
+			return
 		var now := Time.get_ticks_msec()
 		for peer_id in multiplayer.get_peers():
 			_rpc_ping.rpc_id(peer_id, now)
 			_loss.sent(peer_id, now)
 		_rpc_pings.rpc(pings)
-	else:
+	elif link_up() and not recovery.phase in [RecoveryState.Phase.INTERRUPTED, RecoveryState.Phase.RECONNECTING]:
 		var silence := float(Product.online("host_silence_timeout_sec", 12.0))
 		if Time.get_ticks_msec() - _last_host_contact_msec > int(silence * 1000.0):
-			_connection_lost("The host stopped responding.")
+			if _recoverable():
+				recovery_node.host_link_lost("the host stopped responding")
+			else:
+				_connection_lost("The host stopped responding.")
+
+
+## Host: distributes the session state (roster, reservations, exclusions, mutes, admin state) to
+## every client after a change, at most once per heartbeat, so any client can take over as host
+## with it (recovery.md "Unexpected host loss"); keeps the lobby's player counts current.
+func _publish_session_state() -> void:
+	if recovery.phase in [RecoveryState.Phase.HOST_TRANSFER, RecoveryState.Phase.HOST_MIGRATION]:
+		return
+	var counts := {players = connected_count(), reserved = reserved_count(), epoch = epoch}
+	if counts != _lobby_sent and state in [State.LOBBY, State.ACTIVE]:
+		_lobby_sent = counts
+		Online.provider.update_lobby(counts)
+	if _session_dirty and link_up() and not multiplayer.get_peers().is_empty():
+		_session_dirty = false
+		StateSync.send_to(multiplayer.get_peers(), StateSync.capture("session", [StateRegistry.Scope.SESSION]))
+
+
+# --- Session state section (StateRegistry "session", recovery.md) ------------------------------
+
+func _capture_section(_ctx: Dictionary) -> Variant:
+	if not is_host:
+		return null
+	var now := Time.get_ticks_msec()
+	var reserve := {}
+	for user_id: String in _reserve_until:
+		reserve[user_id] = maxi(0, int(_reserve_until[user_id]) - now)
+	return {
+		epoch = epoch, match_id = match_id, in_match = state in [State.STARTING, State.LOADING, State.ACTIVE],
+		late_join = bool(lobby.get("late_join", false)), capacity = int(lobby.get("capacity", Product.max_players())),
+		public = bool(lobby.get("public", true)), name = str(lobby.get("name", "")),
+		roster = encode_roster(roster_list()), reserve = reserve, excluded = excluded.keys(),
+		admin_muted = admin_muted.keys(), next_order = _next_order,
+	}
+
+
+func _validate_section(data: Variant) -> String:
+	if not data is Dictionary:
+		return "not a dictionary"
+	if not data.get("roster") is Array or not data.get("excluded") is Array or not data.get("reserve") is Dictionary:
+		return "incomplete"
+	return ""
+
+
+## Clients take the roster and settings; a new host (migration) takes the host-only data:
+## exclusions, global mutes, reservation times and the late-join setting. The roster itself is
+## never replaced on the host: its own replica is at least as recent (recovery.md).
+func _restore_section(data: Variant, ctx: Dictionary) -> void:
+	var d: Dictionary = data
+	lobby.late_join = bool(d.get("late_join", lobby.get("late_join", false)))
+	lobby.capacity = int(d.get("capacity", lobby.get("capacity", Product.max_players())))
+	if ctx.get("as_host", false):
+		excluded.clear()
+		for user_id: Variant in d.excluded:
+			excluded[str(user_id)] = true
+		admin_muted.clear()
+		for user_id: Variant in d.get("admin_muted", []):
+			admin_muted[str(user_id)] = true
+		var now := Time.get_ticks_msec()
+		_reserve_until.clear()
+		for user_id: Variant in d.reserve:
+			_reserve_until[str(user_id)] = now + int(d.reserve[user_id])
+		_next_order = maxi(_next_order, int(d.get("next_order", 0)))
+		return
+	session_replica = d
+	roster.clear()
+	for item: Variant in d.roster:
+		var entry := decode_roster_entry(item)
+		if not entry.is_empty():
+			roster[entry.user_id] = entry
+	roster_changed.emit()
+
+
+## Clients: snapshots from the host. Session-only snapshots are kept (migration input, F3);
+## late-join and reconnect snapshots are applied and acknowledged; the migration snapshot goes
+## to the recovery procedures.
+func _on_snapshot_received(env: Dictionary, id: int) -> void:
+	if is_host:
+		return
+	var reason := str(env.get("reason", ""))
+	match reason:
+		"session":
+			session_replica = (env.sections.get("session", {}) as Dictionary).get("d", {})
+		"late_join", "reconnect":
+			var result := StateSync.registry.restore(env.sections, {reason = reason, as_host = false,
+				local_user_id = local_user_id(), epoch = epoch})
+			WorldSync.flush_deferred()
+			StateSync.acknowledge(id, result.ok, result.error)
+			AppLog.info("session", "Game state applied (%s): %s%s." % [reason, ", ".join(result.restored),
+				"" if result.ok else "; " + str(result.error)])
+		"migration":
+			recovery_node.on_migration_snapshot(env, id)
 
 
 @rpc("authority", "call_remote", "unreliable")

@@ -22,6 +22,11 @@ var _my_choice: Dictionary = {}  # vote id -> bool (what the local player voted)
 func _ready() -> void:
 	Session.roster_changed.connect(_on_roster)
 	Session.state_changed.connect(_on_state)
+	Session.host_changed.connect(_on_host_changed)
+	Session.recovery.phase_changed.connect(_on_recovery_phase)
+	# Vote cooldowns survive a host change (recovery.md "Administration"); the running vote does not.
+	StateSync.registry.register("admin", 1, _capture_section, _restore_section,
+		{scope = StateRegistry.Scope.SESSION, depends_on = ["session"]})
 	var timer := Timer.new()
 	timer.wait_time = 0.25
 	timer.timeout.connect(_tick)
@@ -92,7 +97,9 @@ func vote_kick_problem(target: String) -> String:
 		return "You cannot start a vote against yourself."
 	if entry.host:
 		return "The host cannot be vote-kicked."
-	if Session.roster.size() < vote_min_players():
+	if entry.get("away", false):
+		return "That player is not connected right now."
+	if Session.connected_count() < vote_min_players():
 		return "Vote kick needs at least %d connected players." % vote_min_players()
 	if vote_active():
 		return "Another vote is already running."
@@ -188,8 +195,10 @@ func _host_vote_problem(initiator: String, target: String) -> String:
 		return "Vote kick is disabled."
 	if not (Session.state in [Session.State.LOBBY, Session.State.ACTIVE]):
 		return "Votes are available in the lobby and during a match."
-	if not Session.roster.has(initiator):
+	if not Session.roster.has(initiator) or Session.is_away(initiator):
 		return "You are not in this session."
+	if Session.recovery.is_active():
+		return "Votes are paused while the session recovers."
 	var entry: Dictionary = Session.roster.get(target, {})
 	if entry.is_empty():
 		return "That player is no longer in the session."
@@ -197,7 +206,9 @@ func _host_vote_problem(initiator: String, target: String) -> String:
 		return "You cannot start a vote against yourself."
 	if entry.host:
 		return "The host cannot be vote-kicked."
-	if Session.roster.size() < vote_min_players():
+	if entry.get("away", false):
+		return "That player is not connected right now."
+	if Session.connected_count() < vote_min_players():
 		return "Vote kick needs at least %d connected players." % vote_min_players()
 	if _vote != null:
 		return "Another vote is already running."
@@ -216,9 +227,10 @@ func _host_start_vote(initiator: String, target: String) -> void:
 		Session.notice(initiator, problem)
 		return
 	var now := Time.get_ticks_msec()
-	_vote = VoteKick.create(_next_vote_id, initiator, target, Session.roster, vote_threshold(), vote_duration_sec(), now)
+	_vote = VoteKick.create(_next_vote_id, initiator, target, Session.connected_roster(), vote_threshold(), vote_duration_sec(), now)
 	_next_vote_id += 1
 	_initiator_last[initiator] = now
+	Session.mark_session_dirty()
 	if initiator == Session.local_user_id():
 		_my_choice[_vote.id] = true
 	AppLog.info("admin", "Vote %d to remove %s started by %s (%d of %d Yes needed)." % [_vote.id, target, initiator, _vote.required, _vote.eligible.size()])
@@ -267,6 +279,7 @@ func _host_cancel(reason: String) -> void:
 
 func _end_vote() -> void:
 	_target_last[_vote.target] = Time.get_ticks_msec()
+	Session.mark_session_dirty()
 	_vote = null
 	_broadcast({})
 
@@ -321,19 +334,65 @@ func _host_update_if_due() -> void:
 func _on_roster() -> void:
 	if not Session.is_host or _vote == null:
 		return
-	if not Session.roster.has(_vote.target):
+	if not Session.roster.has(_vote.target) or Session.is_away(_vote.target):
 		_host_cancel("%s left the session." % _vote.target_name)
 		return
-	if not Session.roster.has(_vote.initiator):
+	if not Session.roster.has(_vote.initiator) or Session.is_away(_vote.initiator):
 		_host_cancel("%s, who started it, left the session." % _vote.initiator_name)
 		return
 	var changed := false
 	for user_id: String in _vote.eligible.keys():
-		if not Session.roster.has(user_id):
+		if not Session.roster.has(user_id) or Session.is_away(user_id):
 			_vote.forget(user_id)
 			changed = true
 	if changed:
 		_host_update()
+
+
+## New host (transfer or migration): the running vote belonged to the previous host and ends
+## here; cooldowns came with the session state, the 50% rule and its settings are unchanged.
+func _on_host_changed(_user_id: String) -> void:
+	var had_vote := _vote != null or not vote.is_empty()
+	_vote = null
+	if had_vote:
+		vote = {}
+		vote_changed.emit()
+		Session.local_notice("The vote was cancelled because the host changed.")
+
+
+## Clients: a lost or changing host ends the vote view (the host forgets disconnected voters).
+func _on_recovery_phase(phase: RecoveryState.Phase, _previous: RecoveryState.Phase) -> void:
+	if Session.is_host or vote.is_empty():
+		return
+	if phase in [RecoveryState.Phase.INTERRUPTED, RecoveryState.Phase.HOST_TRANSFER, RecoveryState.Phase.HOST_MIGRATION]:
+		vote = {}
+		vote_changed.emit()
+		Session.local_notice("The vote was cancelled because the connection to the host changed.")
+
+
+func _capture_section(_ctx: Dictionary) -> Variant:
+	if not Session.is_host:
+		return null
+	var now := Time.get_ticks_msec()
+	var since := func(table: Dictionary) -> Dictionary:
+		var out := {}
+		for user_id: String in table:
+			out[user_id] = now - int(table[user_id])
+		return out
+	return {initiator_ago = since.call(_initiator_last), target_ago = since.call(_target_last), next_vote_id = _next_vote_id}
+
+
+func _restore_section(data: Variant, ctx: Dictionary) -> void:
+	if not ctx.get("as_host", false) or not data is Dictionary:
+		return
+	var now := Time.get_ticks_msec()
+	_initiator_last.clear()
+	_target_last.clear()
+	for user_id: Variant in data.get("initiator_ago", {}):
+		_initiator_last[str(user_id)] = now - int(data.initiator_ago[user_id])
+	for user_id: Variant in data.get("target_ago", {}):
+		_target_last[str(user_id)] = now - int(data.target_ago[user_id])
+	_next_vote_id = maxi(_next_vote_id, int(data.get("next_vote_id", 1)))
 
 
 func _on_state(state: Session.State) -> void:

@@ -347,6 +347,21 @@ Round 6 tests (2026-12-03, desktop): unit `voice_certificates` (+ `repair_result
 - Vote and moderation state are host-local and are not migrated yet (Batch 04 entry points in administration.md); exclusion lasts for the current session only (no permanent bans).
 - The recorder plays only to the local player and does not test network transmission.
 
+## Recovery (Batch 04 Tasks 34–36)
+- The voice transport runs in every session state, recovery included. EOS: the RTC room belongs to the
+  lobby, so members who stay in the lobby keep talking while gameplay authority moves; route and
+  intensity metadata need the host link and pause. A client that lost and rejoined the EOS lobby
+  restarts its transport (`Voice.restart_transport`). ENet dev voice (`PeerVoiceTransport`) needs the
+  host link (`Session.link_up()`) and resumes when it is back. Certificate repair and validation are
+  unchanged.
+- A recovery phase that freezes the game ends device holds (intercoms, radios); device state migrates
+  as an entity; admin mutes are reapplied by the new host and keep applying through devices.
+- Reserved (away) players are not speakers; their voice stops until they return. Local preferences
+  (mute, volume, microphone mode/device) are never part of snapshots and survive recovery.
+- Text chat: a client without a host link gets "Not connected to the host; the message was not sent.";
+  a returning client keeps its chat history (no duplicate history is sent).
+- Limit (EOSG): no `JoinRTCRoom`/`LeaveRTCRoom` bindings, so voice can only follow lobby membership.
+
 ## Text chat (Batch 03 Tasks 05–06)
 - Global only, in the lobby and during matches: every connected player receives every valid message regardless of position. No proximity text, private messages, teams or parties.
 - Server side is the Batch 01 `Session` chat (sessions.md "Chat"): host sanitizes (`TextRules.sanitize_chat`: control/format characters removed, whitespace collapsed), truncates to `online/chat_max_length`, rate-limits (`online/chat_burst_count` per `online/chat_burst_window_sec`, private notice when exceeded) and broadcasts; receivers sanitize again and render plain text (no BBCode). System messages (lobby created, joins, leaves, moderation) never contain the lobby code.

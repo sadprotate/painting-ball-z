@@ -8,6 +8,13 @@
 ## Objects pair (Batch 02): host_objects + client_objects check ball pickup, a refused competing
 ## pickup, throw with snapshot convergence and impact sounds/noise, door reach validation and
 ## sync, light switch, flashlight replication and release of a held ball when its holder leaves.
+## Recovery group (Batch 04): host_recover + client_recover + client_late_recover check late
+## joining with the authoritative state, an unexpected disconnect with reservation and
+## reconnection, a kick that excludes in a joinable running match, and an intentional leave.
+## Migration group (Batch 04): host_migrate + client_succ_migrate + client_follow_migrate check a
+## voluntary host transfer, the new host crashing (deterministic successor, epoch 2), object and
+## door state through both changes, reservation expiry (run with --reservation-sec=8) and End
+## Session without migration. Over --provider=enet these prove session logic only, not EOS.
 ## --e2e-with-app also runs the real UI (ui/app.tscn) so screens and world loading are exercised.
 ## Exit 0 = every step passed; 1 = a step failed (the failing step is printed).
 extends Node
@@ -26,7 +33,8 @@ func _ready() -> void:
 		# Full UI and real world loading (App calls Session.report_loaded itself).
 		add_child(load("res://ui/app.tscn").instantiate())
 	elif str(_args.get("--e2e-role", "")).ends_with("_play") or str(_args.get("--e2e-role", "")).ends_with("_objects") \
-			or str(_args.get("--e2e-role", "")).ends_with("_voice") or str(_args.get("--e2e-role", "")).ends_with("_admin"):
+			or str(_args.get("--e2e-role", "")).ends_with("_voice") or str(_args.get("--e2e-role", "")).ends_with("_admin") \
+			or str(_args.get("--e2e-role", "")).ends_with("_recover") or str(_args.get("--e2e-role", "")).ends_with("_migrate"):
 		Session.state_changed.connect(_load_world_without_app)
 	else:
 		Session.state_changed.connect(func(s: Session.State) -> void:
@@ -54,6 +62,12 @@ func _ready() -> void:
 		"host_vote": ok = await _host_vote()
 		"client_vote": ok = await _client_vote()
 		"client_target": ok = await _client_target()
+		"host_recover": ok = await _host_recover()
+		"client_recover": ok = await _client_recover()
+		"client_late_recover": ok = await _client_late_recover()
+		"host_migrate": ok = await _host_migrate()
+		"client_succ_migrate": ok = await _client_succ_migrate()
+		"client_follow_migrate": ok = await _client_follow_migrate()
 	_log("RESULT %s %s" % [role, "PASS" if ok else "FAIL"])
 	Audio.stop_all()  # release playing streams before exit (no leak report)
 	await get_tree().process_frame
@@ -145,14 +159,20 @@ func _host_early_exit(crash: bool) -> bool:
 	return Session.state == Session.State.MAIN_MENU
 
 
+## Batch 04: when the host leaves (handover) or crashes (no notice), the only other player takes
+## over the lobby as host (with reconnection disabled it would fail to the main menu instead).
 func _client_hostleft() -> bool:
 	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
 	var code := await _read_code()
 	if code == "" or Session.join_by_code(code) != "": return false
 	if not await _step("joined lobby", func() -> bool: return Session.state == Session.State.LOBBY, 60): return false
-	if not await _step("host gone detected", func() -> bool: return Session.state == Session.State.FAILED, 40): return false
-	_log("host loss -> %s (retry offered: %s)" % [Session.last_error, Session.has_retry()])
-	Session.acknowledge_failure()
+	if not await _step("host gone detected", func() -> bool: return Session.recovery.is_active() or Session.is_host, 40): return false
+	if not await _step("took over as host", func() -> bool: return Session.is_host and Session.state == Session.State.LOBBY \
+			and not Session.recovery.is_active() and Session.epoch == 1 and Session.connected_count() == 1, 60): return false
+	# Left on purpose: gone at once. Crashed: its place is reserved like any lost player.
+	_log("former host %s" % ("reserved" if Session.roster.size() == 2 and Session.reserved_count() == 1 else "released"))
+	_log("host change -> epoch %d, %s" % [Session.epoch, Session.recovery_node.last_choice])
+	await Session.leave()
 	return Session.state == Session.State.MAIN_MENU and Online.provider.current_lobby_id() == ""
 
 
@@ -797,7 +817,9 @@ func _client_admin() -> bool:
 	Session.acknowledge_failure()
 	await _wait_mark("kicked")
 	if Session.join_by_code(code) != "": return false
-	if not await _step("rejoin refused", func() -> bool: return Session.state == Session.State.FAILED and Session.last_error.contains("cannot rejoin"), 60): return false
+	# Late joining is off here, so the lobby check already refuses (Batch 04); exclusion in a
+	# joinable running match is covered by the recovery group (client_late_recover).
+	if not await _step("rejoin refused", func() -> bool: return Session.state == Session.State.FAILED 			and (Session.last_error.contains("cannot rejoin") or Session.last_error.contains("late joining")), 60): return false
 	Session.acknowledge_failure()
 	_mark("client_rejoin_refused")
 	var new_code := (await _wait_mark("new_code")).strip_edges()
@@ -847,8 +869,9 @@ func _host_vote() -> bool:
 	if not await _step("target not readmitted", func() -> bool: return Session.roster.size() == 2, 3): return false
 	_mark("host_done")
 	await get_tree().create_timer(1.0).timeout
-	await Session.leave()
-	return true
+	# End Session (Batch 04: Leave would hand the session to the other player instead).
+	if Session.end_session() != "": return false
+	return await _step("session ended", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
 
 
 func _client_vote() -> bool:
@@ -905,6 +928,223 @@ func _client_target() -> bool:
 	if not await _step("rejoin refused", func() -> bool: return Session.state == Session.State.FAILED and Session.last_error.contains("cannot rejoin"), 60): return false
 	Session.acknowledge_failure()
 	_mark("target_rejoin_refused")
+	return true
+
+
+# --- Batch 04: recovery and migration groups ----------------------------------------------------
+
+func _mark_wait(mark_name: String, timeout_sec: float) -> String:
+	var path := _dir().path_join("mark_%s.txt" % mark_name)
+	if not await _step("mark " + mark_name, func() -> bool: return FileAccess.file_exists(path), timeout_sec):
+		return "null"
+	return FileAccess.get_file_as_string(path)
+
+
+func _clear_marks() -> void:
+	for file in DirAccess.get_files_at(_dir()):
+		if file.begins_with("mark_"):
+			DirAccess.remove_absolute(_dir().path_join(file))
+
+
+func _write_code() -> void:
+	var file := FileAccess.open(_dir().path_join("code.txt"), FileAccess.WRITE)
+	file.store_string(Session.lobby_code())
+	file.close()
+
+
+func _toggle_first_door() -> bool:
+	var door := _first_door()
+	var st := door.get_state()
+	st.open = not bool(st.open)
+	door.apply_state(st)
+	WorldSync.broadcast_entity(door)
+	return bool(door.get_state().open)
+
+
+func _first_prop() -> NetProp:
+	for entity in WorldSync.entities:
+		if entity is NetProp:
+			return entity
+	return null
+
+
+func _join_and_ready(id_mark: String) -> bool:
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	var code := await _read_code()
+	_mark(id_mark, Session.local_user_id())
+	if code == "" or Session.join_by_code(code) != "": return false
+	if not await _step("joined lobby", func() -> bool: return Session.state == Session.State.LOBBY, 60): return false
+	Session.set_ready(true)
+	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 60): return false
+	return await _step("character spawned", func() -> bool: return WorldSync.local_player() != null, 10)
+
+
+func _host_recover() -> bool:
+	_clear_marks()
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	Session.host_lobby({name = "E2E recovery", public = false, capacity = 4, late_join = true})
+	if not await _step("lobby created", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+	_write_code()
+	var early := (await _mark_wait("id_client_recover", 90)).strip_edges()
+	if not await _step("early client in roster", func() -> bool: return Session.roster.has(early), 60): return false
+	Session.set_ready(true)
+	if not await _step("all ready", func() -> bool: return Session.all_ready(), 30): return false
+	if Session.start_match() != "": return false
+	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE and WorldSync.players.size() == 2, 30): return false
+	var door_open := _toggle_first_door()  # changed before the late joiner arrives
+	_mark("door", "1" if door_open else "0")
+	_mark("match_started")
+	var late := (await _mark_wait("id_client_late_recover", 90)).strip_edges()
+	if not await _step("late joiner synchronized", func() -> bool: return Session.roster.has(late) and Session.roster[late].loaded \
+			and WorldSync.players.has(late), 60): return false
+	if not await _step("late joiner at a free spawn", func() -> bool:
+			var at: Vector3 = WorldSync.players[late].global_position
+			return at.distance_to(WorldSync.players[early].global_position) > 1.0 and at.distance_to(WorldSync.local_player().global_position) > 1.0, 5): return false
+	var seen := {reserved = false}
+	Session.roster_changed.connect(func() -> void:
+		if Session.is_away(early) and Session.reservation_left(early) > 0.0 and WorldSync.players.has(early):
+			seen.reserved = true)
+	_mark("late_loaded")
+	if not await _step("early client reserved after its connection dropped (character kept)", func() -> bool: return seen.reserved, 40): return false
+	if not await _step("reservation announced", func() -> bool: return _chat.any(func(t: String) -> bool: return t.contains("lost connection")), 5): return false
+	if not await _step("early client back and synchronized", func() -> bool: return Session.roster.has(early) and not Session.is_away(early) \
+			and Session.roster[early].loaded, 40): return false
+	if Session.remove_player(late) != "": return false
+	if not await _step("kicked player removed without reservation", func() -> bool: return not Session.roster.has(late) \
+			and Session.reservation_left(late) < 0.0, 10): return false
+	await _mark_wait("late_rejoin_refused", 90)
+	if not await _step("excluded player not readmitted", func() -> bool: return not Session.roster.has(late) and Session.excluded.has(late), 2): return false
+	_mark("early_leave")
+	if not await _step("intentional leave releases the place at once", func() -> bool: return not Session.roster.has(early) \
+			and _chat.any(func(t: String) -> bool: return t.ends_with(" left.")), 20): return false
+	await Session.leave()
+	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
+
+
+func _client_recover() -> bool:
+	if not await _join_and_ready("id_client_recover"): return false
+	await _mark_wait("late_loaded", 150)
+	var before := WorldSync.local_player().global_position
+	var frozen := [false]
+	Session.recovery.phase_changed.connect(func(_p: RecoveryState.Phase, _q: RecoveryState.Phase) -> void:
+		if Session.is_frozen():
+			frozen[0] = true)
+	Session.recovery_node.dev_interrupt()
+	if not await _step("recovering", func() -> bool: return Session.recovery.is_active(), 5): return false
+	if not await _step("reconnected and synchronized", func() -> bool: return not Session.recovery.is_active() \
+			and Session.state == Session.State.ACTIVE and Session.link_up() and WorldSync.local_player() != null, 40): return false
+	var after := WorldSync.local_player().global_position
+	_log("position before %s after %s, frozen %s" % [before, after, frozen[0]])
+	if not await _step("position kept, gameplay was frozen", func() -> bool: return before.distance_to(after) < 0.5 and frozen[0], 1): return false
+	await _mark_wait("early_leave", 150)
+	await Session.leave()
+	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
+
+
+func _client_late_recover() -> bool:
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	await _mark_wait("match_started", 150)
+	var code := await _read_code()
+	var phases: Array = []
+	Session.recovery.phase_changed.connect(func(p: RecoveryState.Phase, _q: RecoveryState.Phase) -> void: phases.append(RecoveryState.name_of(p)))
+	_mark("id_client_late_recover", Session.local_user_id())
+	if Session.join_by_code(code) != "": return false
+	if not await _step("joined the running match", func() -> bool: return Session.state == Session.State.ACTIVE \
+			and not Session.recovery.is_active() and WorldSync.local_player() != null, 60): return false
+	_log("phases %s" % str(phases))
+	if not ("LATE_JOIN" in phases and "SYNCING" in phases): return false
+	var door_open := (await _mark_wait("door", 5)) == "1"
+	if not await _step("door state from the snapshot", func() -> bool: return bool(_first_door().get_state().open) == door_open, 5): return false
+	if not await _step("every character present", func() -> bool: return WorldSync.players.size() == 3, 5): return false
+	if not await _step("removed by the host", func() -> bool: return Session.state == Session.State.FAILED and Session.last_error.contains("removed"), 90): return false
+	Session.acknowledge_failure()
+	Session.join_by_code(code)
+	if not await _step("rejoin refused", func() -> bool: return Session.state == Session.State.FAILED and Session.last_error.contains("cannot rejoin"), 60): return false
+	Session.acknowledge_failure()
+	_mark("late_rejoin_refused")
+	return true
+
+
+func _host_migrate() -> bool:
+	_clear_marks()
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	Session.host_lobby({name = "E2E migration", public = false, capacity = 4, late_join = false})
+	if not await _step("lobby created", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+	_mark("id_host", Session.local_user_id())
+	_write_code()
+	var succ := (await _mark_wait("id_client_succ_migrate", 90)).strip_edges()
+	var follow := (await _mark_wait("id_client_follow_migrate", 90)).strip_edges()
+	if not await _step("three players", func() -> bool: return Session.roster.has(succ) and Session.roster.has(follow), 60): return false
+	Session.set_ready(true)
+	if not await _step("all ready", func() -> bool: return Session.all_ready(), 30): return false
+	if Session.start_match() != "": return false
+	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE and WorldSync.players.size() == 3, 40): return false
+	var door_open := _toggle_first_door()
+	var ball := _first_prop()
+	ball.host_interact(WorldSync.players[follow])
+	_mark("state_ready", "%s|%s" % ["1" if door_open else "0", ball.net_id])
+	await get_tree().create_timer(1.0).timeout
+	var offer := Session.recovery_node.offer_transfer(succ)
+	if offer != "":
+		_log("offer refused: %s" % offer)
+		return false
+	if not await _step("regular player of the new host", func() -> bool: return not Session.is_host and Session.epoch == 1 \
+			and Session.state == Session.State.ACTIVE and not Session.recovery.is_active() and Session.link_up() \
+			and str(Session.host_entry().get("user_id", "")) == succ, 60): return false
+	var seen := {reserved = false}
+	Session.roster_changed.connect(func() -> void:
+		if Session.is_host and Session.is_away(succ) and Session.reservation_left(succ) > 0.0:
+			seen.reserved = true)
+	_mark("transfer_done")
+	if not await _step("took over after the new host was lost", func() -> bool: return Session.is_host and Session.epoch == 2 \
+			and not Session.recovery.is_active(), 120): return false
+	_log("successor rule: %s" % Session.recovery_node.last_choice)
+	if not await _step("follower back", func() -> bool: return Session.roster.has(follow) and not Session.is_away(follow) \
+			and Session.roster[follow].loaded, 40): return false
+	if not await _step("ball still held by the follower", func() -> bool: return ball.holder == follow, 5): return false
+	if not await _step("door state kept", func() -> bool: return bool(_first_door().get_state().open) == door_open, 5): return false
+	if not await _step("crashed host was reserved", func() -> bool: return seen.reserved, 5): return false
+	if not await _step("reservation expired", func() -> bool: return not Session.roster.has(succ), 40): return false
+	_mark("ending")
+	await get_tree().create_timer(0.5).timeout
+	if Session.end_session() != "": return false
+	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
+
+
+func _client_succ_migrate() -> bool:
+	Session.recovery_node.transfer_offered.connect(func(_n: String, _s: float) -> void: Session.recovery_node.answer_transfer(true))
+	if not await _join_and_ready("id_client_succ_migrate"): return false
+	var state_mark := (await _mark_wait("state_ready", 60)).split("|")
+	var follow := (await _mark_wait("id_client_follow_migrate", 5)).strip_edges()
+	if not await _step("became host", func() -> bool: return Session.is_host and Session.epoch == 1 and not Session.recovery.is_active(), 60): return false
+	if not await _step("everyone back", func() -> bool: return Session.connected_count() == 3 \
+			and Session.roster.values().all(func(e: Dictionary) -> bool: return e.loaded), 40): return false
+	if not await _step("door and ball carried over", func() -> bool: return bool(_first_door().get_state().open) == (state_mark[0] == "1") \
+			and _first_prop().holder == follow, 5): return false
+	await _mark_wait("transfer_done", 60)
+	await get_tree().create_timer(1.0).timeout
+	_log("simulating new host crash (process kill)")
+	OS.kill(OS.get_process_id())
+	return true
+
+
+func _client_follow_migrate() -> bool:
+	if not await _join_and_ready("id_client_follow_migrate"): return false
+	var original := (await _mark_wait("id_host", 5)).strip_edges()
+	var succ := (await _mark_wait("id_client_succ_migrate", 5)).strip_edges()
+	await _mark_wait("state_ready", 60)
+	var me := Session.local_user_id()
+	if not await _step("following the new host", func() -> bool: return Session.epoch == 1 and str(Session.host_entry().get("user_id", "")) == succ \
+			and not Session.recovery.is_active() and Session.link_up(), 60): return false
+	if not await _step("ball still in hand", func() -> bool: return _first_prop().holder == me, 5): return false
+	if not await _step("with the original host after the crash", func() -> bool: return Session.epoch == 2 \
+			and str(Session.host_entry().get("user_id", "")) == original and not Session.recovery.is_active() and Session.link_up(), 120): return false
+	await _mark_wait("ending", 90)
+	if not await _step("session ended by the host (no migration)", func() -> bool: return Session.state == Session.State.FAILED \
+			and Session.last_error.contains("ended"), 60): return false
+	if Session.is_host:
+		return false
+	Session.acknowledge_failure()
 	return true
 
 

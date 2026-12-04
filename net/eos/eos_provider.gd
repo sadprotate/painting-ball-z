@@ -13,6 +13,7 @@ const LATE_CALLBACK_WINDOW_SEC := 60.0
 const ATTRIBUTE_KEYS := {
 	name = "NAME", host_name = "HOSTNAME", code = "CODE", app_version = "APPVER",
 	protocol = "PROTOCOL", status = "STATUS", late_join = "LATEJOIN", public = "PUBLIC",
+	epoch = "EPOCH", players = "PLAYERS", reserved = "RESERVED",
 }
 const SEARCH_MAX_RESULTS := 50
 const CODE_COLLISION_RETRIES := 5
@@ -208,7 +209,9 @@ func _fail_auth(result: Dictionary) -> void:
 # Both use a lobby ID override derived from the lobby code (LobbyCode.lobby_id_for), so a code
 # resolves to the real EOS lobby: search by ID, falling back to JoinLobbyById for private ones.
 # Lobby presence is disabled (it requires Epic Account Services, which MFT does not use).
-# EOS lobby host migration is disabled for Batch 01: the lobby closes when the host leaves.
+# EOS lobby host migration is enabled (Batch 04, recovery.md): when the owner leaves (without
+# destroying the lobby) or is lost, EOS promotes another member; the owner is the gameplay host.
+# Destroying the lobby (End Session, last player) still closes it for everyone.
 
 func current_lobby_id() -> String:
 	return _lobby_id
@@ -238,7 +241,7 @@ func create_lobby(options: Dictionary) -> Dictionary:
 				opts.presence_enabled = false
 				opts.allow_invites = false
 				opts.enable_join_by_id = true
-				opts.disable_host_migration = true
+				opts.disable_host_migration = false
 				opts.enable_rtc_room = Product.voice_enabled()
 				if opts.enable_rtc_room:
 					opts.local_rtc_options = rtc_options()
@@ -379,7 +382,7 @@ func join_lobby(lobby: Dictionary) -> Dictionary:
 	return AsyncOp.success({lobby = current})
 
 
-func leave_lobby() -> void:
+func leave_lobby(keep_open: bool = false) -> void:
 	if _lobby_id == "":
 		return
 	var lobby_id := _lobby_id
@@ -389,7 +392,50 @@ func leave_lobby() -> void:
 	_lobby_is_owner = false
 	_reset_rtc()
 	_update_redaction()
-	await _release_lobby(lobby_id, was_owner)
+	await _release_lobby(lobby_id, was_owner and not keep_open)
+
+
+func has_lobby_service() -> bool:
+	return true
+
+
+## The owner EOS reports in the local copy of the lobby (updated by lobby notifications).
+func lobby_owner_id() -> String:
+	var details := _copy_current_details()
+	if details == null:
+		return ""
+	var owner := str(details.get_lobby_owner()) if details.has_method("get_lobby_owner") else ""
+	if owner == "":
+		owner = str(details.copy_info().get("lobby_details", {}).get("lobby_owner_user_id", ""))
+	return owner
+
+
+func current_lobby() -> Dictionary:
+	if _lobby_id == "":
+		return {}
+	var info := _read_current_lobby()
+	if str(info.get("code", "")) == "":
+		info.code = _lobby_code
+	return info
+
+
+## Owner: hands lobby ownership to another member (graceful host transfer, recovery.md).
+func promote_member(user_id: String) -> Dictionary:
+	if _lobby_id == "" or not _lobby_is_owner or user_id == "":
+		return AsyncOp.failure("Only the lobby owner can transfer ownership.")
+	var lobby_id := _lobby_id
+	var result := await _eos_call("Lobby owner transfer", IEOS.lobby_interface_promote_member_callback,
+		func(tag: int) -> void:
+			var opts := EOS.Lobby.PromoteMemberOptions.new()
+			opts.lobby_id = lobby_id
+			opts.local_user_id = local_user_id
+			opts.target_user_id = user_id
+			opts.client_data = tag
+			EOS.Lobby.LobbyInterface.promote_member(opts))
+	if result.ok and _lobby_id == lobby_id:
+		_lobby_is_owner = false
+	AppLog.info("eos", "Lobby owner transfer to %s: %s." % [user_id, "done" if result.ok else result.error])
+	return result
 
 
 ## Host: kicks a lobby member (lobbies are created with rejoin_after_kick_requires_invite, so
@@ -502,6 +548,9 @@ func _lobby_from_details(details: EOSGLobbyDetails) -> Dictionary:
 		protocol = int(attrs.get(ATTRIBUTE_KEYS.protocol, -1)),
 		late_join = bool(attrs.get(ATTRIBUTE_KEYS.late_join, false)),
 		public = bool(attrs.get(ATTRIBUTE_KEYS.public, false)),
+		epoch = int(attrs.get(ATTRIBUTE_KEYS.epoch, 0)),
+		players = int(attrs.get(ATTRIBUTE_KEYS.players, capacity - int(info.get("available_slots", 0)))),
+		reserved = int(attrs.get(ATTRIBUTE_KEYS.reserved, 0)),
 		_details = details,
 	}
 
@@ -513,13 +562,20 @@ func _on_lobby_member_status(data: Dictionary) -> void:
 	var target := str(data.get("target_user_id", ""))
 	if target != local_user_id:
 		AppLog.info("eos", "Lobby member %s: %s." % [target, EOS.Lobby.LobbyMemberStatus.find_key(status_code)])
+	if status_code == EOS.Lobby.LobbyMemberStatus.Promoted:
+		_lobby_is_owner = target == local_user_id
+		AppLog.info("eos", "Lobby owner is now %s%s." % [target, " (this PC)" if _lobby_is_owner else ""])
+		lobby_owner_changed.emit(target)
 	var lost_reason := ""
 	if status_code == EOS.Lobby.LobbyMemberStatus.Closed:
 		lost_reason = "The lobby was closed."
+		lobby_lost_kind = "closed"
 	elif target == local_user_id and status_code == EOS.Lobby.LobbyMemberStatus.Kicked:
 		lost_reason = "You were removed from the lobby."
+		lobby_lost_kind = "kicked"
 	elif target == local_user_id and status_code == EOS.Lobby.LobbyMemberStatus.Disconnected:
 		lost_reason = "Disconnected from the lobby service."
+		lobby_lost_kind = "disconnected"
 	if lost_reason != "":
 		AppLog.warn("eos", "Lobby %s lost: %s" % [_lobby_id, lost_reason])
 		_lobby_id = ""
@@ -763,25 +819,25 @@ func create_voice_transport() -> VoiceTransport:
 	return EOSVoiceTransport.new()
 
 
-func create_host_peer() -> MultiplayerPeer:
+func create_host_peer(epoch: int = 0) -> MultiplayerPeer:
 	var peer := EOSGMultiplayerPeer.new()
-	var err := peer.create_server(_socket_name())
+	var err := peer.create_server(_socket_name(epoch))
 	if err != OK:
 		AppLog.error("eos", "P2P host peer could not start (error %d)." % err)
 		return null
 	_watch_peer(peer)
-	AppLog.info("eos", "P2P host listening on socket %s." % _socket_name())
+	AppLog.info("eos", "P2P host listening on socket %s." % _socket_name(epoch))
 	return peer
 
 
-func create_client_peer(host_user_id: String) -> MultiplayerPeer:
+func create_client_peer(host_user_id: String, epoch: int = 0) -> MultiplayerPeer:
 	var peer := EOSGMultiplayerPeer.new()
-	var err := peer.create_client(_socket_name(), host_user_id)
+	var err := peer.create_client(_socket_name(epoch), host_user_id)
 	if err != OK:
 		AppLog.error("eos", "P2P client peer could not start (error %d)." % err)
 		return null
 	_watch_peer(peer)
-	AppLog.info("eos", "P2P connecting to host %s on socket %s." % [host_user_id, _socket_name()])
+	AppLog.info("eos", "P2P connecting to host %s on socket %s." % [host_user_id, _socket_name(epoch)])
 	return peer
 
 
@@ -820,8 +876,9 @@ static func _p2p_field(data: Variant, key: String, fallback: Variant = "?") -> V
 	return (data as Dictionary).get(key, fallback) if typeof(data) == TYPE_DICTIONARY else fallback
 
 
-func _socket_name() -> String:
-	return ("S" + _lobby_code).left(32)
+## P2P socket per lobby and authority epoch ("S" + code; "-" + epoch after a host change).
+func _socket_name(epoch: int = 0) -> String:
+	return ("S" + _lobby_code + ("" if epoch == 0 else "-%d" % epoch)).left(32)
 
 
 # --- Helpers --------------------------------------------------------------------------------

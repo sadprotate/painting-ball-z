@@ -204,6 +204,50 @@ static func decode_snapshot(b: PackedByteArray, offset: int) -> Dictionary:
 	}
 
 
+# --- Authority changes and freeze (Batch 04, recovery.md) -----------------------------------
+
+var _frozen_velocity: Variant = null  # host, while the session is frozen: [linear, angular]
+
+
+## This peer became (true) or stopped being (false) the host: switch between the authoritative
+## rigid body and the interpolated kinematic copy, keeping the current pose and motion.
+func on_authority_changed(as_host: bool) -> void:
+	_frozen_velocity = null
+	if as_host:
+		var vel := Vector3.ZERO
+		if _buffer and not _buffer.is_empty():
+			vel = _buffer.sample(Time.get_ticks_msec()).get("vel", Vector3.ZERO)
+			_buffer.clear()
+		if holder == "":
+			freeze = false
+			linear_velocity = vel
+			angular_velocity = Vector3.ZERO
+			_prev_velocity = vel
+			sleeping = false
+			_rest_sends = 3
+	else:
+		freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
+		freeze = true
+		_ensure_buffer()
+		_buffer.clear()
+
+
+## Host: holds the simulation still while the session is frozen (host change, recovery) and
+## resumes with the same motion afterwards.
+func set_sim_frozen(on: bool) -> void:
+	if not Session.is_host or holder != "":
+		return
+	if on and _frozen_velocity == null:
+		_frozen_velocity = [linear_velocity, angular_velocity]
+		freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
+		freeze = true
+	elif not on and _frozen_velocity != null:
+		freeze = false
+		linear_velocity = _frozen_velocity[0]
+		angular_velocity = _frozen_velocity[1]
+		_frozen_velocity = null
+
+
 ## Client: queue a host snapshot.
 func push_snapshot(s: Dictionary) -> void:
 	if Session.is_host or holder != "":

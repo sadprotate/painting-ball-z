@@ -73,6 +73,19 @@ func recovery_spawn(user_id: String) -> Transform3D:
 	return spawn_transform(best if best >= 0 else assigned)
 
 
+## Host: spawn index for a player joining a running match (recovery.md "Late-join spawn"): the
+## first free spawn point starting from the player's join order (free = no player within
+## spawn_clearance), else that index anyway. Maps may override this rule.
+func late_join_spawn_index(user_id: String) -> int:
+	var count := maxi(1, spawn_points.size())
+	var start := posmod(int(Session.roster.get(user_id, {}).get("order", 0)), count)
+	for i in count:
+		var index := (start + i) % count
+		if _spawn_free(spawn_transform(index).origin, user_id):
+			return index
+	return start
+
+
 func is_out_of_bounds(pos: Vector3) -> bool:
 	return not playable_bounds.has_point(pos)
 

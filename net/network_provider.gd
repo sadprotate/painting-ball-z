@@ -11,16 +11,21 @@ extends Node
 ##
 ## Lobby dictionaries (search/find results) use provider-neutral keys:
 ##   id, code, name, host_id, host_name, members, capacity, status, app_version,
-##   protocol, late_join, public, joinable
+##   protocol, late_join, public, joinable, epoch, players (roster incl. reserved), reserved
 
 signal status_changed(status: Status, message: String)
 ## The backend removed us from the current lobby (closed, kicked, connection lost).
 signal lobby_lost(reason: String)
+## The lobby service named a new lobby owner (recovery.md: the owner is the gameplay host).
+signal lobby_owner_changed(owner_id: String)
 
 enum Status { OFFLINE, INITIALIZING, AUTHENTICATING, READY, FAILED }
 
 var status: Status = Status.OFFLINE
 var status_message := "Offline"
+## Why the last lobby_lost happened: "closed", "kicked" or "disconnected" (recovery decides
+## whether to rejoin: only a lost connection is recoverable).
+var lobby_lost_kind := ""
 ## Stable authenticated identity of the local player ("" until READY).
 var local_user_id := ""
 ## Name shown for the base (non-functional) provider, e.g. "EOS (library not loaded)".
@@ -78,9 +83,32 @@ func update_lobby(_attributes: Dictionary) -> Dictionary:
 	return AsyncOp.failure("Lobby updates are not supported by %s." % get_provider_name())
 
 
-## Leaves (or, as owner, closes) the current lobby. Always completes.
-func leave_lobby() -> void:
+## Leaves (or, as owner, closes) the current lobby. keep_open: the owner leaves without closing
+## it, so the lobby service hands ownership to another member (graceful host departure).
+## Always completes.
+func leave_lobby(_keep_open: bool = false) -> void:
 	pass
+
+
+## True when a lobby service arbitrates ownership (EOS). Without one (local ENet), host recovery
+## falls back to the deterministic HostSelector rule over the last shared roster.
+func has_lobby_service() -> bool:
+	return false
+
+
+## Current lobby owner's user ID as the lobby service reports it ("" = unknown / no service).
+func lobby_owner_id() -> String:
+	return ""
+
+
+## Fresh lobby information of the current lobby (neutral keys, see above), {} when unknown.
+func current_lobby() -> Dictionary:
+	return {}
+
+
+## Owner only: makes another member the lobby owner. Returns {ok, error}.
+func promote_member(_user_id: String) -> Dictionary:
+	return AsyncOp.success()
 
 
 func current_lobby_id() -> String:
@@ -107,13 +135,15 @@ func create_voice_transport() -> VoiceTransport:
 
 # --- Transport -----------------------------------------------------------------------------
 
-## Peer that accepts client connections for the current lobby (host = peer ID 1).
-func create_host_peer() -> MultiplayerPeer:
+## Peer that accepts client connections for the current lobby (host = peer ID 1). epoch: the
+## authority epoch (recovery.md); every host change uses a new transport address, so clients of
+## a new host never exchange packets with a stale one.
+func create_host_peer(_epoch: int = 0) -> MultiplayerPeer:
 	return null
 
 
-## Peer connecting to the host identified by its stable user ID.
-func create_client_peer(_host_user_id: String) -> MultiplayerPeer:
+## Peer connecting to the host identified by its stable user ID at the given authority epoch.
+func create_client_peer(_host_user_id: String, _epoch: int = 0) -> MultiplayerPeer:
 	return null
 
 

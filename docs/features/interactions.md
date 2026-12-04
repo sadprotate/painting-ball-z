@@ -76,6 +76,17 @@ See player.md "Flashlight": `F` toggles a `SpotLight3D` under the head; the flag
 - `interact_locally()` opens `ReadablePanel` (`ui/readable_panel.gd`) on the reader's screen only: title + full text in the theme panel, Close button; the interact key, Escape or Close closes it; it registers with `App.push_modal_panel()` (cursor released, gameplay input blocked, the world keeps running) and closes itself when the match ends. No host round trip.
 - Text placeholders `{action}` (e.g. `{interact}`, `{jump}`) are replaced with the current key label (`ReadableSign.expand_placeholders`, `PlayerInput.action_label`), so instructions follow rebinding. Test map: one sign per area (testing_diagnostics.md "Test map").
 
+## Recovery (Batch 04)
+- Entity state is the `entities` state section (`WorldSync._capture_entities/_restore_entities`) in
+  late-join, reconnect and migration snapshots; clients defer reliable entity updates that arrive while
+  a snapshot transfer is incomplete and apply them after it (`flush_deferred`).
+- Prop authority changes with the host: `NetProp.on_authority_changed(as_host)` switches kinematic ↔
+  simulated; `set_sim_frozen(on)` holds props (keeping velocity) during a freeze. Holders are user IDs,
+  so a carried object stays carried through a host change when its holder returns; objects of players
+  who are reserved, leave or do not return are released where they are (no reset).
+- Interactions are refused by the host while the session is frozen or the requester is not loaded.
+- Voice devices: holds end when the holder is away or the session is frozen (`VoiceDevice._host_hold_valid`).
+
 ## Tests
 - Unit: `test_prop_snapshot_codec` (size, exact position, rotation, full packet under the EOS limit, malformed rejected, prompt only when free), `test_door_and_switch_state`, `test_door_never_traps` (close refused with a player in the sweep, closes when clear, reopens when someone steps in), `test_surface_lookup`, `test_graphics_settings`. PASS.
 - `bash tests/e2e/run_pair.sh <godot> <dir> host_objects:client_objects --provider=enet`: client walks to the ball and picks it up (ball in hand, hold pose), host's competing request refused, client throws (4/4 impacts heard on the client, impact noise event on the host), ball at rest at the identical position on both (0.0000 m), host opens the door and switches the lamp (client sees both), far door request refused, near request closes the door on both, client flashlight visible on the host, ball dropped when its holder leaves. Batch 02: PASS.

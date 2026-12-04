@@ -51,6 +51,20 @@ F3 `Admin:` line (`Admin.diagnostics_text()`): host controls or player, number m
 ## Batch 04 entry points
 Host migration and reconnection must carry over: `Session.excluded` and `Session.admin_muted` (host-only, keyed by stable id; re-apply `Voice.transport.set_admin_mute` on the new host), the roster `muted` flags, and cancel any running vote (`Admin` host state `_vote` is not migrated; cooldowns may reset). Device holders are part of `VoiceDevice.get_state()`; the recorder is local and never migrates. Reconnect within the reservation window must still refuse excluded ids (the handshake check already does).
 
+## Recovery and host changes (Batch 04)
+- Authority follows the gameplay host (`Session.is_host`): after a transfer or migration the new host
+  gets every host control and the old host none (it returns as a regular player, or is reserved/released).
+- Migrated with the `session`/`admin` state sections (recovery.md): exclusions, admin mutes (reapplied
+  to the voice transport by `Session.become_host`), vote-kick cooldowns (as ages), next vote id.
+- An active vote is cancelled on every host change (`Session.host_changed`) or recovery phase on a
+  client, with the local notice "The vote was cancelled because the host changed."; votes are refused
+  while recovering ("Votes are paused while the session recovers."); thresholds count connected players
+  only (reserved places do not vote and cannot be targeted). The 50 % rule and host immunity are
+  unchanged and apply to the new host.
+- Kicked players stay excluded through reconnection, application restart and migration; exclusion is
+  checked before readmission even when late joining is enabled (recovery group e2e).
+- "Make Host" (voluntary transfer): see settings_ui.md / recovery.md.
+
 ## Tests
 | Test | Command | Result |
 | --- | --- | --- |

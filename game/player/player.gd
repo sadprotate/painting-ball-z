@@ -152,6 +152,13 @@ func _process(delta: float) -> void:
 func _physics_process(delta: float) -> void:
 	if not is_local:
 		return
+	if Session.is_frozen():
+		# Session freeze (late join, reconnection, host change; recovery.md "Freeze"): no
+		# movement, stamina change or interaction until the authoritative state is back.
+		velocity = Vector3.ZERO
+		sprinting = false
+		input.clear()
+		return
 	input.poll()
 	_update_crouch(delta, input.crouch)
 	_move(delta)
@@ -446,6 +453,21 @@ func reset_net_state(pos: Vector3, yaw: float) -> void:
 	global_position = pos
 	rotation.y = yaw
 	velocity = Vector3.ZERO
+
+
+## Remote proxies: the state from a late-join or reconnect snapshot, so players that send no
+## updates (reserved players) still show where they are, facing, crouch and flashlight.
+func restore_remote(state: Dictionary) -> void:
+	var pos: Variant = state.get("pos")
+	if is_local or not pos is Vector3 or not (pos as Vector3).is_finite():
+		return
+	reset_net_state(pos, float(state.get("yaw", rotation.y)))
+	pitch = float(state.get("pitch", 0.0))
+	if bool(state.get("crouched", false)) != crouched:
+		_set_crouched(bool(state.get("crouched", false)))
+	crouch_amount = 1.0 if crouched else 0.0
+	set_flashlight(bool(state.get("flashlight", false)))
+	stamina.value = clampf(float(state.get("stamina", stamina.value)), 0.0, stamina.max_value)
 
 
 ## Local player: applies a host correction or recovery (position, facing, zero velocity).

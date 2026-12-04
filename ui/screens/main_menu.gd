@@ -8,6 +8,7 @@ var _retry: Button
 var _host: Button
 var _join: Button
 var _settings_button: Button
+var _rejoin: Button
 
 
 func _ready() -> void:
@@ -28,6 +29,12 @@ func _ready() -> void:
 		TextRules.NAME_MIN_LENGTH, TextRules.NAME_MAX_LENGTH], &"DimLabel", true)
 	box.add_child(_name_message)
 	box.add_child(UIKit.spacer(4))
+	# Rejoin after the game closed unexpectedly (recovery.md "Rejoin after restart"): lobby name only.
+	var record := RejoinRecord.load_valid()
+	if not record.is_empty():
+		_rejoin = UIKit.button("Rejoin %s" % record.name, _rejoin_pressed, &"confirm")
+		_rejoin.custom_minimum_size.y = 44
+		box.add_child(_rejoin)
 	_host = UIKit.button("Host Game", func() -> void: App.instance.show_host_screen(), &"confirm")
 	_join = UIKit.button("Join Game", func() -> void: Session.open_browser(), &"confirm")
 	_settings_button = UIKit.button("Settings", func() -> void: App.instance.open_settings())
@@ -53,6 +60,14 @@ func _ready() -> void:
 	(_host if not _host.disabled else _settings_button).grab_focus.call_deferred()
 
 
+func _rejoin_pressed() -> void:
+	var error := Session.rejoin_last()
+	if error != "":
+		_name_message.text = error
+		Audio.play_ui(&"error")
+		_rejoin.visible = false
+
+
 func _save_name() -> void:
 	var error := Settings.set_player_name(_name_edit.text)
 	if error != "":
@@ -68,6 +83,8 @@ func _refresh_status() -> void:
 	var ready := provider.is_ready()
 	_host.disabled = not ready
 	_join.disabled = not ready
+	if _rejoin:
+		_rejoin.disabled = not ready
 	_retry.visible = provider.status == NetworkProvider.Status.FAILED and not Profile.is_locked_elsewhere and Online.can_retry
 	var text := "%s: %s" % [provider.get_provider_name(), provider.status_message]
 	if ready:

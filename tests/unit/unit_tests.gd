@@ -938,3 +938,279 @@ func test_voice_failure_classification() -> void:
 	log._track_voice(tick[0], tick[1], tick[2])
 	check(log.voice_problem == "", "a timing warning alone is no voice problem")
 	log.free()
+
+
+# --- Batch 04: recovery (docs/features/recovery.md) ---------------------------------------------
+
+## Task 05: phases, allowed transitions, deadlines and tokens.
+func test_recovery_state_machine() -> void:
+	var rs := RecoveryState.new()
+	check(rs.phase == RecoveryState.Phase.NONE and not rs.is_active() and not rs.freezes_gameplay(), "starts idle")
+	check(not rs.enter(RecoveryState.Phase.RECONNECTING), "NONE cannot jump to RECONNECTING")
+	var token := rs.token()
+	check(rs.enter(RecoveryState.Phase.INTERRUPTED, 0.05, "test"), "NONE -> INTERRUPTED")
+	check(rs.token() != token and rs.is_active() and rs.freezes_gameplay(), "active, frozen, new token")
+	check(rs.message() == "Reconnecting...", "player message")
+	check(not rs.enter(RecoveryState.Phase.LATE_JOIN), "one operation at a time")
+	check(rs.enter(RecoveryState.Phase.RECONNECTING) and rs.enter(RecoveryState.Phase.SYNCING), "reconnect then sync")
+	check(rs.message() == "Synchronizing game state...", "sync message")
+	rs.complete("done")
+	check(rs.phase == RecoveryState.Phase.NONE and not rs.freezes_gameplay(), "complete returns to NONE")
+	check(rs.enter(RecoveryState.Phase.HOST_TRANSFER, 0.05) and rs.message() == "Transferring host...", "transfer message")
+	check(not rs.expired() and rs.remaining_sec() > 0.0, "deadline pending")
+	var until := Time.get_ticks_msec() + 80
+	while Time.get_ticks_msec() < until:
+		await get_tree().process_frame  # real time: a long first frame would fool a SceneTreeTimer
+	check(rs.expired(), "deadline expires")
+	check(rs.enter(RecoveryState.Phase.HOST_MIGRATION) and rs.enter(RecoveryState.Phase.RESTORING), "transfer -> migration -> restoring")
+	check(rs.message() == "Recovering session...", "restoring message")
+	check(rs.enter(RecoveryState.Phase.FAILED) and rs.message() == "Unable to recover session.", "failure message")
+	check(not rs.enter(RecoveryState.Phase.NONE) and rs.enter(RecoveryState.Phase.TERMINATED), "FAILED only terminates")
+	check(not rs.can_enter(RecoveryState.Phase.INTERRUPTED), "TERMINATED is final")
+	rs.reset()
+	check(rs.phase == RecoveryState.Phase.NONE and rs.history.size() <= 8, "reset; bounded history")
+	for p: int in RecoveryState.Phase.values():
+		check(RecoveryState.TRANSITIONS.has(p) or p == RecoveryState.Phase.COMPLETE, "transition row for %s" % RecoveryState.name_of(p))
+
+
+## Task 08: registration, dependency order, versions, validation, restore skipping, hooks.
+func test_state_registry() -> void:
+	var reg := StateRegistry.new()
+	var restored: Array = []
+	var hooks: Array = []
+	reg.register("world", 1, func(_c: Dictionary) -> Variant: return {n = 1},
+		func(d: Variant, _c: Dictionary) -> void: restored.append("world"), {depends_on = ["base"]})
+	reg.register("base", 2, func(_c: Dictionary) -> Variant: return [1, 2],
+		func(_d: Variant, _c: Dictionary) -> void: restored.append("base"),
+		{scope = StateRegistry.Scope.SESSION, on_authority = func(h: bool) -> void: hooks.append(h)})
+	reg.register("empty", 1, func(_c: Dictionary) -> Variant: return null, func(_d: Variant, _c: Dictionary) -> void: pass)
+	reg.register("checked", 1, func(_c: Dictionary) -> Variant: return {ok = true},
+		func(_d: Variant, _c: Dictionary) -> void: restored.append("checked"),
+		{validate = func(d: Variant) -> String: return "" if d is Dictionary and d.get("ok", false) else "bad"})
+	check(not reg.register("", 1, func(_c: Dictionary) -> Variant: return 1, func(_d: Variant, _c: Dictionary) -> void: pass), "empty key refused")
+	check(reg.order() == ["base", "checked", "empty", "world"], "dependencies first, then alphabetical: %s" % str(reg.order()))
+	var sections := reg.capture({})
+	check(not sections.has("empty") and sections.base.v == 2 and sections.world.d.n == 1, "capture omits null, keeps versions")
+	check(reg.capture({}, [StateRegistry.Scope.SESSION]).keys() == ["base"], "capture by scope")
+	check(reg.problem(sections) == "", "own capture is valid")
+	check(reg.problem({base = {v = 1, d = []}}).contains("version"), "version mismatch rejected")
+	check(reg.problem({checked = {v = 1, d = {ok = false}}}).contains("bad"), "validator runs")
+	check(reg.problem({future = {v = 9, d = 1}}) == "", "unknown sections allowed")
+	check(reg.problem({base = 5}) != "", "malformed section rejected")
+	var result := reg.restore(sections, {})
+	check(result.ok and restored == ["base", "checked", "world"], "restore in order: %s" % str(restored))
+	restored.clear()
+	var broken := sections.duplicate(true)
+	broken.base.v = 1
+	result = reg.restore(broken, {})
+	check(not result.ok and "base" in result.skipped and "world" in result.skipped and restored == ["checked"],
+		"a failed dependency skips its dependents")
+	restored.clear()
+	result = reg.restore(sections, {}, [StateRegistry.Scope.WORLD])
+	check(result.ok and restored == ["checked", "world"], "a world pass after a separate session pass is not blocked: %s" % str(restored))
+	reg.authority_changed(true)
+	check(hooks == [true], "authority hook called")
+	var str_bytes := var_to_bytes(sections)
+	check(bytes_to_var(str_bytes) == sections, "sections survive var_to_bytes")
+
+
+## Tasks 09-10: envelope validation, chunking, reassembly, integrity, stale and incomplete
+## transfers, size limits; every chunk fits one EOS packet.
+func test_snapshot_transfer() -> void:
+	var sections := {session = {v = 1, d = {roster = [], excluded = [], reserve = {}}}, blob = {v = 1, d = PackedByteArray()}}
+	var big := PackedByteArray()
+	big.resize(5000)
+	for i in big.size():
+		big[i] = (i * 37) & 0xFF
+	sections.blob.d = big
+	var env := SnapshotTransfer.make_envelope(sections, {epoch = 2, seq = 5, match_id = 9, reason = "late_join", map = "res://m.tscn"})
+	check(SnapshotTransfer.envelope_problem(env, {epoch = 2, min_seq = 4, map = "res://m.tscn"}) == "", "valid envelope")
+	check(SnapshotTransfer.envelope_problem(env, {epoch = 3}).contains("epoch"), "other epoch rejected")
+	check(SnapshotTransfer.envelope_problem(env, {min_seq = 5}).contains("stale"), "old sequence rejected")
+	var other := env.duplicate()
+	other.protocol = Product.protocol_version() + 1
+	check(SnapshotTransfer.envelope_problem(other).contains("protocol"), "other protocol rejected")
+	other = env.duplicate()
+	other.game = "Other"
+	check(SnapshotTransfer.envelope_problem(other) != "", "other game rejected")
+	check(SnapshotTransfer.envelope_problem("x") != "", "non-dictionary rejected")
+	var bytes := SnapshotTransfer.encode(env)
+	var chunks := SnapshotTransfer.split(bytes, 7)
+	check(chunks.size() == ceili(bytes.size() / float(SnapshotTransfer.CHUNK_PAYLOAD)), "chunk count")
+	for chunk in chunks:
+		check(chunk.size() + RPC_HEADROOM <= EOS_PACKET_LIMIT, "chunk fits an EOS packet (%d B)" % chunk.size())
+	var rx := SnapshotTransfer.Receiver.new()
+	var status := SnapshotTransfer.Status.PROGRESS
+	for i in range(chunks.size() - 1, -1, -1):
+		status = rx.push(chunks[i], 0)
+		if i > 0:
+			check(status == SnapshotTransfer.Status.PROGRESS, "progress until complete")
+	check(status == SnapshotTransfer.Status.COMPLETE, "reassembled out of order")
+	var decoded := SnapshotTransfer.decode(rx.result())
+	check(decoded.seq == 5 and (decoded.sections.blob.d as PackedByteArray) == big, "content intact")
+	check(rx.push(SnapshotTransfer.split(bytes, 6)[0], 0) == SnapshotTransfer.Status.STALE, "older transfer is stale")
+	var corrupt := SnapshotTransfer.split(bytes, 8)
+	corrupt[1][SnapshotTransfer.HEADER_SIZE + 3] ^= 0xFF
+	var rx2 := SnapshotTransfer.Receiver.new()
+	for chunk in corrupt:
+		status = rx2.push(chunk, 0)
+	check(status == SnapshotTransfer.Status.REJECTED and rx2.last_error.contains("integrity"), "corruption detected")
+	var rx3 := SnapshotTransfer.Receiver.new()
+	rx3.push(chunks[0], 1000)
+	check(rx3.in_progress() and not rx3.timed_out(5000, 15000) and rx3.timed_out(17000, 15000), "incomplete transfer times out")
+	var mismatched := SnapshotTransfer.split(SnapshotTransfer.encode(SnapshotTransfer.make_envelope({}, {seq = 1})), 7)
+	check(rx3.push(mismatched[0], 1000) == SnapshotTransfer.Status.REJECTED, "chunk of another size under the same id rejected")
+	check(rx3.push(PackedByteArray([1, 2, 3]), 0) == SnapshotTransfer.Status.REJECTED, "malformed chunk rejected")
+	var huge := PackedByteArray()
+	huge.resize(SnapshotTransfer.MAX_TOTAL + 1)
+	check(SnapshotTransfer.split(huge, 1).is_empty(), "oversized snapshot refused")
+	check(SnapshotTransfer.decode(PackedByteArray([0, 0])).is_empty(), "garbage decodes to {}")
+
+
+## Tasks 22-23: eligibility and deterministic successor choice.
+func test_host_selector() -> void:
+	var roster := {
+		a = {user_id = "a", order = 0, loaded = true},
+		b = {user_id = "b", order = 2, loaded = true},
+		c = {user_id = "c", order = 1, loaded = false},
+		d = {user_id = "d", order = 3, loaded = true, away = true},
+		e = {user_id = "e", order = 2, loaded = true},
+	}
+	var cands := HostSelector.candidates(roster, ["a"], true)
+	var ids: Array = cands.map(func(x: Dictionary) -> String: return x.user_id)
+	ids.sort()
+	check(ids == ["b", "e"], "excludes departing, unloaded and reserved players: %s" % str(ids))
+	check(HostSelector.select(cands) == "b", "same join order: lower user ID wins")
+	check(HostSelector.rank(HostSelector.candidates(roster, ["a"])) == ["c", "b", "e"], "join order fallback in the lobby")
+	var full := {b = {e = 40.0}, e = {b = 40.0}}
+	check(HostSelector.average_latencies(["b", "e"], full) == {b = 40.0, e = 40.0}, "averages")
+	var lat := {b = {c = 80.0, e = 60.0}, c = {b = 80.0, e = 20.0}, e = {b = 60.0, c = 20.0}}
+	var lobby_cands := HostSelector.candidates(roster, ["a"])
+	check(HostSelector.select(lobby_cands, lat) == "e", "lowest average latency wins when every pair is measured")
+	lat.c.erase("e")
+	check(HostSelector.select(lobby_cands, lat) == "c", "a missing measurement falls back to join order (never mixed)")
+	check(HostSelector.explain(lobby_cands, lat).contains("join order"), "explains the fallback")
+	check(HostSelector.select(HostSelector.candidates({}, [])) == "", "no candidate")
+	var shuffled := {}
+	for key in ["e", "d", "c", "b", "a"]:
+		shuffled[key] = roster[key]
+	check(HostSelector.select(HostSelector.candidates(shuffled, ["a"], true)) == "b", "independent of dictionary order")
+
+
+## Tasks 06-07, 17, 21: host admission rules (late join, capacity with reservations, identity,
+## exclusion, rejoin, retryable refusals).
+func test_admission_rules() -> void:
+	var hello := {game = Product.game_name(), protocol = Product.protocol_version(), app_version = Product.version(), user_id = "u2"}
+	var roster := {host = {user_id = "host", away = false}}
+	var ctx := {excluded = {}, pending = [], roster = roster, state = "lobby", late_join = false, capacity = 3, peer_id = 5, restoring = false}
+	var admit := func(h: Dictionary, c: Dictionary, transport := "") -> Dictionary: return Session.admission(h, transport, c)
+	check(admit.call(hello, ctx).reason == "", "lobby join admitted")
+	var h2 := hello.duplicate()
+	h2.game = "Other"
+	check(admit.call(h2, ctx).reason.contains("different game"), "other game refused")
+	h2 = hello.duplicate()
+	h2.protocol = -5
+	check(admit.call(h2, ctx).reason.contains("Incompatible"), "other protocol refused")
+	check(admit.call(hello, ctx, "someone-else").reason.contains("identity"), "transport identity must match the claim")
+	var c2 := ctx.duplicate()
+	c2.excluded = {u2 = true}
+	check(admit.call(hello, c2).reason.contains("removed"), "excluded player refused (also in a lobby)")
+	c2 = ctx.duplicate()
+	c2.state = "active"
+	check(admit.call(hello, c2).reason.contains("does not allow late joining"), "late join disabled")
+	c2.late_join = true
+	check(admit.call(hello, c2).reason == "", "late join enabled")
+	c2.restoring = true
+	var r: Dictionary = admit.call(hello, c2)
+	check(r.reason != "" and r.retry, "new players wait while the host changes")
+	c2 = ctx.duplicate()
+	c2.state = "loading"
+	r = admit.call(hello, c2)
+	check(r.reason.contains("starting") and r.retry, "match start: try again")
+	c2 = ctx.duplicate()
+	c2.pending = ["u2"]
+	r = admit.call(hello, c2)
+	check(r.reason.contains("already joining") and r.retry, "concurrent join of one identity")
+	var full := {host = {user_id = "host"}, u3 = {user_id = "u3", away = true}, u4 = {user_id = "u4"}}
+	c2 = ctx.duplicate()
+	c2.roster = full
+	check(admit.call(hello, c2).reason.contains("reserved"), "reserved places count toward capacity")
+	var back := hello.duplicate()
+	back.user_id = "u3"
+	c2.state = "active"
+	r = admit.call(back, c2)
+	check(r.reason == "" and r.rejoin, "reserved player returns: no late-join or capacity check")
+	back.user_id = "u4"
+	check(admit.call(back, c2).reason.contains("already in the session"), "duplicate live identity refused")
+	back.rejoin = true
+	r = admit.call(back, c2)
+	check(r.reason == "" and r.rejoin, "reconnecting player replaces a connection the host still thinks alive")
+	c2.excluded = {u3 = true}
+	back.user_id = "u3"
+	check(admit.call(back, c2).reason.contains("removed"), "excluded player cannot use a reservation")
+	c2 = ctx.duplicate()
+	c2.peer_id = 1
+	check(admit.call(hello, c2).reason.contains("Invalid"), "peer 1 is the host")
+
+
+## Tasks 15-16, 9: reservations on the host (no network needed), the session section and the
+## away flag on the wire.
+func test_reservations_and_session_state() -> void:
+	Session._reset_session()
+	Session.is_host = true
+	Session.lobby = {code = "ABCDEF", capacity = 4, late_join = true, name = "T", public = true}
+	Session._next_order = 0
+	Session._add_roster_entry("host", 1, "Host", true)
+	Session._add_roster_entry("p2", 5, "Pat", false)
+	Session._add_roster_entry("p3", 6, "Sam", false)
+	Session._reserve(Session.roster.p2)
+	check(Session.is_away("p2") and Session.peer_for_user("p2") == 0, "reserved entry: away, no peer")
+	check(Session.connected_count() == 2 and Session.reserved_count() == 1, "counts")
+	check(Session.reservation_left("p2") > Session.reservation_sec() - 2.0, "reservation running")
+	check(not Session.connected_roster().has("p2"), "votes ignore reserved players")
+	check(Session.all_ready() == false, "nobody ready yet")
+	Session.roster.host.ready = true
+	Session.roster.p3.ready = true
+	check(Session.all_ready(), "reserved players do not block the start")
+	var decoded := Session.decode_roster_entry(Session.encode_roster([Session.roster.p2])[0])
+	check(decoded.away and not decoded.ready, "away flag on the wire")
+	var data: Dictionary = Session._capture_section({})
+	check(Session._validate_section(data) == "" and data.reserve.has("p2") and int(data.reserve.p2) > 170000, "session section")
+	Session.excluded["gone"] = true
+	Session.admin_muted["p3"] = true
+	data = Session._capture_section({})
+	var text := Session._readmit(Session.roster.p2, 9, {})
+	check(not Session.is_away("p2") and Session.peer_for_user("p2") == 9 and Session.reservation_left("p2") < 0, "readmitted")
+	check(text.contains("reconnected"), "reconnect message")
+	Session._reserve(Session.roster.p3)
+	Session._reserve_until.p3 = Time.get_ticks_msec() - 1
+	Session._expire_reservations()
+	check(not Session.roster.has("p3"), "expired reservation releases the place")
+	Session._leaving_peers[9] = "leave"
+	Session.excluded.clear()
+	Session.admin_muted.clear()
+	Session._reserve_until.clear()
+	Session._restore_section(data, {as_host = true})
+	check(Session.excluded.has("gone") and Session.admin_muted.has("p3") and Session.reservation_left("p2") > 100.0,
+		"a new host takes exclusions, mutes and reservation times from the session state")
+	var size := SnapshotTransfer.encode(SnapshotTransfer.make_envelope({session = {v = 1, d = data}}, {})).size()
+	check(size < 3 * SnapshotTransfer.CHUNK_PAYLOAD, "session snapshot stays small (%d B)" % size)
+	Session._reset_session()
+	check(Session.roster.is_empty() and Session.epoch == 0 and not Session.recovery.is_active(), "reset")
+
+
+## Task 19: the rejoin record holds only code, name, provider and time, and expires.
+func test_rejoin_record() -> void:
+	RejoinRecord.clear()
+	check(RejoinRecord.load_valid().is_empty(), "no record")
+	RejoinRecord.save({code = "ABC234", name = "Friday"})
+	var record := RejoinRecord.load_valid()
+	check(record.get("code", "") == "ABC234" and record.get("name", "") == "Friday", "saved")
+	check(RejoinRecord.matches("abc234") and not RejoinRecord.matches("ZZZ999"), "matches by normalized code")
+	var cfg := ConfigFile.new()
+	cfg.load(Profile.data_dir.path_join(RejoinRecord.FILE))
+	check(cfg.get_section_keys("rejoin") == PackedStringArray(["code", "name", "provider", "saved_unix"]), "only minimal fields")
+	cfg.set_value("rejoin", "saved_unix", int(Time.get_unix_time_from_system()) - int(Session.reservation_sec()) - 60)
+	cfg.save(Profile.data_dir.path_join(RejoinRecord.FILE))
+	check(RejoinRecord.load_valid().is_empty(), "expired with the reservation")
+	RejoinRecord.clear()

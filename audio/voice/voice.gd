@@ -95,6 +95,10 @@ func _ready() -> void:
 			changed.emit())
 	Session.state_changed.connect(_on_session_state)
 	Session.roster_changed.connect(_on_roster)
+	Session.recovery.phase_changed.connect(func(_phase: RecoveryState.Phase, _previous: RecoveryState.Phase) -> void:
+		if Session.is_frozen():
+			end_device_hold(null)  # device routes need a live host; talk again after recovery
+		changed.emit())
 
 
 # --- Preferences ------------------------------------------------------------------------------
@@ -322,14 +326,25 @@ func channel_status() -> String:
 # --- Session lifecycle --------------------------------------------------------------------------
 
 func _on_session_state(state: Session.State) -> void:
-	if state == Session.State.LOBBY and transport and transport.state == VoiceTransport.State.OFF:
-		transport.start()
+	if state in SESSION_STATES and transport and transport.state == VoiceTransport.State.OFF:
+		transport.start()  # lobby, or a late join straight into the match
 	if not (state in SESSION_STATES):
 		_end_session()
 	if state != Session.State.ACTIVE:
 		end_device_hold(null)
 	_update_capture()
 	changed.emit()
+
+
+## Recovery: this PC rejoined the lobby (EOS: new voice room membership); restarts the channel.
+## The certificate repair and its checks are untouched (communication.md).
+func restart_transport() -> void:
+	if transport == null:
+		return
+	if transport.state != VoiceTransport.State.OFF:
+		transport.stop()
+	if Session.state in SESSION_STATES:
+		transport.start()
 
 
 func _end_session() -> void:
@@ -449,7 +464,7 @@ func _stop_transmit() -> void:
 	transmitting = false
 	if Session.is_host:
 		_host_end(Session.local_user_id())
-	elif Session.is_in_session():
+	elif Session.is_in_session() and Session.link_up():
 		_rpc_meta_end.rpc_id(1)
 	speaking_changed.emit(Session.local_user_id(), false)
 	changed.emit()
@@ -507,7 +522,7 @@ func _process(delta: float) -> void:
 			stats.meta_sent += 1
 			if Session.is_host:
 				_host_meta(Session.local_user_id(), byte, route)
-			else:
+			elif Session.link_up():
 				_rpc_meta.rpc_id(1, byte, route)
 	if Session.is_host and Session.is_in_session():
 		_relay_accum += delta
@@ -559,7 +574,7 @@ func _host_meta(user_id: String, byte: int, route: int) -> void:
 func _host_end(user_id: String) -> void:
 	remote.erase(user_id)
 	var entry: Dictionary = Session.roster.get(user_id, {})
-	if not entry.is_empty() and Session.is_in_session():
+	if not entry.is_empty() and Session.is_in_session() and Session.link_up():
 		_rpc_meta_ended.rpc(int(entry.order))
 
 
@@ -590,7 +605,7 @@ func _relay_meta() -> void:
 		add.call(user_id, roundi(float(meta.intensity) * 255.0), _route_index(str(meta.route)))
 	if transmitting:
 		add.call(Session.local_user_id(), roundi(local_intensity * 255.0), _route_index(tx_route))
-	if not packet.is_empty():
+	if not packet.is_empty() and Session.link_up():
 		_rpc_metas.rpc(packet)
 
 

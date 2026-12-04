@@ -63,6 +63,17 @@ Values from `PlayerConfig` Stamina group: max 100, sprint cost 15/s, regen 12/s 
 ## Interaction hooks (Tasks 07, 13)
 Local players own a `PlayerInteractor` (interactions.md), updated after movement each physics frame. `start_action(&"reach"|&"throw"|&"drop", point)` plays the one-shot body animation and replicates it through the action counter; `hold_point` (set by a held `NetProp` on every peer) makes the rig wrap both hands around the object. `get_hold_point(object_radius)` pulls the carry point back from walls.
 
+## Recovery (Batch 04)
+- `players` state section (`WorldSync._capture_players/_restore_players`): position, rotation, velocity,
+  crouch, sprint, stamina, flashlight, third-person flag. A client restores its own character
+  (`_restore_local`, including the camera mode) and others via `Player.restore_remote(state)`; the host
+  never overwrites its own.
+- Freeze: `Player._physics_process` stops input and movement while `Session.is_frozen()`; the local
+  player sends no state; the host ignores states from players not loaded. A reserved player's character
+  stays where it was until the player returns or the reservation expires.
+- Returning player: keeps its own frozen position (accepted by the host within `RETURN_TOLERANCE` 3 m).
+- Late joiner spawn: first spawn point not used by a present character (`MatchWorld.late_join_spawn_index`).
+
 ## Tests
 - `bash tests/e2e/run_pair.sh <godot> <dir> host_play:client_play --provider=enet [--e2e-with-app]` — two instances: both characters spawn; the client walks 5.26 m and the host's proxy settles at the client's exact position (error 0.000 m); crouch replicates; host movement reaches the client; an 8 m client teleport is corrected by the host; a client dropped below the bounds is returned to its spawn on both sides with zero velocity; leaving removes the character and releases the world. Batch 02: PASS with and without the UI.
 - Unit: `test_player_state_codec` (size, round trip, 8-player relay under the EOS limit, malformed/non-finite rejected, sequence wrap), `test_snapshot_buffer` (offset mapping with jitter, interpolation, extrapolation cap, out-of-order ignored). PASS.

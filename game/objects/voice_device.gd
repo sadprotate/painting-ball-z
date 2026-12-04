@@ -170,8 +170,8 @@ func _local_hold_valid() -> bool:
 
 func _host_hold_valid() -> bool:
 	var talker: PlayerCharacter = WorldSync.players.get(holder)
-	if talker == null or Session.state != Session.State.ACTIVE:
-		return false
+	if talker == null or Session.state != Session.State.ACTIVE or Session.is_away(holder) or Session.is_frozen():
+		return false  # left, reserved (connection lost) or the session is frozen (host change)
 	return talker.aim_transform().origin.distance_to(interaction_point()) <= talker.config.interact_distance + WorldSync.REACH_TOLERANCE + 0.5
 
 

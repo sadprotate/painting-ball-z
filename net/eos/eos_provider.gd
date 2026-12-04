@@ -32,6 +32,9 @@ var _starting := false
 var _searching := false
 var _stale_search := false  # an abandoned lobby search may still answer (B06-E02)
 var _pending: Array[AsyncOp] = []
+## [signal, handler] pairs still listening for a late answer (_eos_call); disconnected at shutdown:
+## a handler left on an EOSG signal past the provider crashed the engine at exit (B06-E09).
+var _late_listeners: Array[Array] = []
 var _lobby_id := ""
 var _lobby_code := ""
 var _lobby_is_owner := false
@@ -79,6 +82,11 @@ func start() -> void:
 func shutdown() -> void:
 	_shutting_down = true  # no late-answer listeners survive into the platform release
 	cancel_pending()
+	for entry in _late_listeners:
+		var signal_ref: Signal = entry[0]
+		if signal_ref.is_connected(entry[1]):
+			signal_ref.disconnect(entry[1])
+	_late_listeners.clear()
 	_lobby_id = ""
 	_reset_rtc()
 	if _before_join_id > 0 and _platform_created:
@@ -249,6 +257,10 @@ func _fail_start(message: String) -> void:
 
 
 func _fail_auth(result: Dictionary) -> void:
+	if _shutting_down:
+		# Closing during sign-in cancels it: not a sign-in failure (B06-E08).
+		AppLog.info("eos", "Sign-in stopped: the application is closing.")
+		return
 	var message := describe_result(int(result.get("result_code", -1)), str(result.get("error", "")))
 	AppLog.error("eos", "Sign-in failed: %s" % message)
 	_set_status(Status.FAILED, message)
@@ -990,8 +1002,12 @@ func _eos_call(label: String, callback: Signal, invoke: Callable, timeout_sec: f
 	_pending.erase(op)
 	if on_late_success.is_valid() and not result.ok and not _shutting_down \
 			and (result.get("timed_out", false) or result.get("cancelled", false)):
+		var entry := [callback, handler]
+		_late_listeners.append(entry)
 		get_tree().create_timer(LATE_CALLBACK_WINDOW_SEC, true, false, true).timeout.connect(
-			func() -> void: if callback.is_connected(handler): callback.disconnect(handler))
+			func() -> void:
+				_late_listeners.erase(entry)
+				if callback.is_connected(handler): callback.disconnect(handler))
 	else:
 		callback.disconnect(handler)
 	if result.get("timed_out", false):

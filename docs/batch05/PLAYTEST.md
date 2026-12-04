@@ -57,7 +57,66 @@ Note the controller model(s) used. Xbox-compatible controllers are the reference
 ## Automated coverage (reference, not a substitute)
 Unit tests (settings registry, migration, window, display confirmation, presets, audio, HUD indicators, rebinding, controller defaults — simulated controller events), windowed input-gate probe (settings window checks), settings persistence probe, compile probe, player/map probes and the ENet session regression including a mid-match settings change: see STATUS.md "Check".
 
+## Results — owner, 2026-12-04 (desktop, laptop, physical controller, real EOS)
+**Batch 05 approved: Parts A, B and C accepted overall.** No confirmed gameplay bugs; no corrections requested. Human results only; automated and simulated results are in STATUS.md "Check". Only checks the owner confirmed individually are marked PASS. "Not confirmed" means not reported individually (neither failed nor passed); "Not tested" means not tried. Some individual observations were not recorded because the owner's microphone disconnected from the conversation used to report them; this is not an MFT microphone defect.
+
+### Part A — desktop (approved overall)
+| # | Result | Owner's observation |
+| --- | --- | --- |
+| A1 | PASS | Clean, readable settings interface; the left-side navigation with all nine categories approved. |
+| A2 | PASS | Save Settings works; "Settings saved successfully." feedback shown. |
+| A3 | Partly confirmed | Reset Defaults works; reset values persist after a restart. Reset All Settings (confirmation, Cancel, accept): not confirmed. |
+| A4 | Not confirmed | Show FPS / Show Ping. |
+| A5 | Not confirmed | Show Crosshair, Screen Shake, Head Bob. |
+| A6 | PASS | Sprint Toggle and Crouch Toggle work. Toggles ending on menus/Alt-Tab: not confirmed separately. |
+| A7 | Partly confirmed | FOV adjustment works. Third-person height, angle and distance: not confirmed. |
+| A8 | Partly confirmed | Resolution change confirmation and fullscreen change confirmation work. Automatic rollback after the confirmation timeout, Borderless: not confirmed. Multiple monitors: not tested. |
+| A9 | Not confirmed | V-Sync, FPS limit, render scale, brightness. |
+| A10 | Not confirmed | Graphics presets and individual graphics settings. |
+| A11 | Not confirmed | Individual audio settings (volumes, Mute When Unfocused, output device). |
+| A12 | Not confirmed | Voice page (voice itself worked in Part C). |
+| A13 | Not tested | Keyboard and mouse custom rebinding and conflicts. |
+| A14 | Not tested | Prompts after rebinding. |
+| A15 | PASS | Mouse sensitivity, X-axis inversion and Y-axis inversion work. |
+| A16 | PASS | Settings persist after closing and restarting the application. |
+| A17 | Not confirmed | Keyboard-only menu navigation. |
+
+### Part B — physical controller (approved)
+Controller model not recorded; Xbox default layout. Physical controller support is human-validated **for the tested hardware only**; other models (PlayStation included) are not physically validated.
+| # | Result | Owner's observation |
+| --- | --- | --- |
+| B1 | PASS | Controller settings menu navigation works, described as "very fluid". |
+| B2 | PASS (listed inputs) | Left stick movement, right stick camera, L3 sprint, A jump, B crouch, X beach ball pickup, beach ball throwing, Y drop, third-person camera switching, View player management panel, D-pad Up flashlight, D-pad Down F3, text chat access. Menu button, LB push-to-talk, diagonal speed and stick drift: not confirmed. |
+| B3 | Not confirmed | Prompt switching between controller and keyboard/mouse. |
+| B4 | Partly confirmed | The shared Invert X/Y affects controller camera movement; Reset Defaults restores normal controller camera movement. Controller camera sensitivity, deadzones and controller rebinding: not tested. |
+| B5 | PASS | Disconnection and reconnection work; connection notification shown. |
+| B6 | Not tested | Two controllers. |
+| B7 | Not tested | PlayStation or other controller models. |
+| B8 | Not confirmed | Controller ignored while the window is unfocused. |
+
+### Part C — desktop + laptop over EOS (approved)
+| # | Result | Owner's observation |
+| --- | --- | --- |
+| C1 | PASS | Desktop hosted a public session, the laptop joined, both entered gameplay. Settings opened during gameplay; changing the desktop's FOV and mouse sensitivity did not affect the laptop's; saving settings and resetting controls during gameplay work; multiplayer connectivity stayed functional during the local settings changes. |
+| C2 | Not confirmed | Show Ping on both PCs. |
+| C3 | Partly confirmed | Two-way voice works and stays functional after settings changes. Push-to-talk rebinding and host Mute for All with it: not tested. |
+| C4 | Not tested | Settings after host transfer or reconnection. |
+| — | PASS | End Session concluded the multiplayer playtest. |
+
+### Accepted limitations (owner, 2026-12-04)
+- Typing in text chat needs a keyboard; a controller can open chat but there is no on-screen keyboard, and none will be added.
+- Controllers are validated only on the hardware used in this playtest.
+- Unchanged from the build: no refresh-rate setting (Godot keeps the desktop mode in fullscreen); Motion Blur, Texture Quality, Anisotropic Filtering and Vibration hidden (no effect in MFT); one audio output device for all game audio.
+
 ## Carried to Batch 06 (not human-tested; do not mark as passed)
+From Batch 05 (individual checks; Batch 05 itself is approved and not reopened):
+- Display: automatic rollback after the confirmation timeout, Borderless and multiple monitors (A8); V-Sync, FPS limit, render scale, brightness (A9).
+- Individual graphics settings and presets (A10); individual audio settings (A11); Voice page review (A12).
+- Show FPS / Show Ping, including real ping values on two PCs (A4, C2); Show Crosshair, Screen Shake, Head Bob (A5); third-person camera height, angle and distance ranges (A7); Reset All Settings (A3); toggles ending on menus/Alt-Tab (A6); keyboard-only menu navigation (A17).
+- Keyboard and mouse custom rebinding, conflicts and prompts after rebinding (A13, A14).
+- Controller: custom rebinding, camera sensitivity and deadzones (B4); LB push-to-talk, Menu button, diagonal speed and stick drift (B2); prompt switching (B3); two controllers (B6); PlayStation and other models (B7); unfocused window (B8).
+- Push-to-talk rebinding with host Mute for All (C3); settings after host transfer or reconnection (C4).
+
 Preserved unchanged from Batches 03–04 (Task 48), still assigned to Batch 06:
 - Automatic reconnection after a temporary interruption without restarting the application.
 - Reserved-player reconnection when ordinary late joining is disabled.

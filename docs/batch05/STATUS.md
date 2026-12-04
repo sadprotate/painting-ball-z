@@ -2,7 +2,7 @@
 
 Branch: `MFT-05-PG` (from `main` @ `727225a`). Developer: PG. Target version: 0.0.5.
 
-**State: complete — stopped at the batch boundary, awaiting the owner's human playtest.**
+**State: completed and human-approved (2026-12-04: desktop, laptop and physical controller; Parts A, B and C approved). Closure below.**
 
 ## Tasks
 - [x] 01 — Project preparation
@@ -120,3 +120,23 @@ Final integration/regression pass (2026-12-04, PG desktop):
 - **Decisions without owner guidance:** see Decisions (Y = Drop; RB, LT, D-pad Right unassigned; hidden unsupported settings; window size; 5 s controller capture timeout; Tasks 05–46 committed together).
 - **External setup:** none (same EOS product; no credentials changed or rotated; the restricted client values are packed in `MFT.pck`).
 - Stopped at the batch boundary: no pull request, no merge, no `MFT-06-PG`, no Batch 06 work.
+
+## Closure (owner brief "Batch 05 Human Approval and Final Closure", 2026-12-04, PROMPT.md)
+- [x] C01 — Desktop settings validation recorded (PLAYTEST.md "Results", Part A approved overall). Confirmed individually: clean, readable interface; left-side navigation with all nine categories; Save Settings and its feedback; resolution and fullscreen change confirmations; Sprint and Crouch Toggle; mouse sensitivity; X and Y inversion; Reset Defaults; persistence of changed and reset values after a restart; FOV. Unconfirmed items are not marked human-tested. Some observations were lost when the owner's microphone disconnected from the reporting conversation: not an MFT microphone defect.
+- [x] C02 — Physical controller validation recorded (Part B). PASS on the tested hardware (model not recorded): left/right stick, L3 sprint, A jump, B crouch, View player management, D-pad Up flashlight, D-pad Down F3, text chat access, X pickup, throwing, Y drop, third-person switching, settings menu navigation ("very fluid"), shared X/Y inversion on the controller camera, Reset Defaults restoring normal controller camera movement, disconnection/reconnection and the connection notification. Accepted limitation: typing in chat needs a keyboard (no virtual keyboard). No other controller model is claimed.
+- [x] C03 — Two-computer EOS validation recorded (Part C approved): public session hosted by the desktop, laptop joined, two-way voice, both in gameplay, settings during gameplay (FOV and mouse sensitivity local to each PC, Save and Reset controls work), connectivity and voice unaffected by settings changes, End Session concluded the test.
+- [x] C04 — Outstanding individual checks carried to Batch 06 without reopening Batch 05 (PLAYTEST.md "Carried to Batch 06"; CLAUDE.md §10); Batch 03–04 carry-overs and technical uncertainties preserved unchanged.
+- [x] C05 — No implementation change: no new functionality, no refactoring, no rebuild. Release `v0.0.5-batch05-playtest` (commit `3771d9d`) stays the Batch 05 build. Documentation-only closure, so no regression pass was rerun.
+- [x] C06 — Documents: this file, PLAYTEST.md, PROMPT.md (closure brief appended), controls.md, settings_ui.md, testing_diagnostics.md (unit count corrected to 42, human results), communication.md, CLAUDE.md roadmap (Batch 05 completed and human-approved; Batch 06 keeps its name and gains the Batch 05 carry-overs; seven batches).
+- [x] C07 — Pull request and merge: see the final closure report (the merge commit cannot be recorded on the branch before merging).
+
+### Validation summary (kept separate)
+- **Automated (desktop):** unit 42/42; ENet regression 27/27; real EOS with one identity (sign-in, lobby, P2P, browser, voice room); windowed input checks 63; exported exe EOS sign-in. ENet is not EOS evidence.
+- **Simulated:** all controller logic in unit tests (simulated joypad events): defaults, deadzones, rebinding, capture timeout, prompts, PlayStation names.
+- **Human (2026-12-04):** the confirmed items in C01–C03 only.
+
+### Confirmed defects
+None from the human playtest.
+
+### Technical uncertainties (not defects; Batch 06)
+- Unchanged from Batch 04: laptop EOS sign-in timeouts (mitigated by retries, cause unconfirmed), EOS recovery timing with three or more players, successor by join order instead of measured latency, the F8 developer key observation.

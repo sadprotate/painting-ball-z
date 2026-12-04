@@ -46,6 +46,7 @@ Stored in the profile settings file, not as registered settings: `[keybinds] <ac
 - **Vibration:** `InputDevices.vibrate(weak, strong, seconds)` hook respecting `controller/vibration`; nothing in MFT vibrates, so the setting stays hidden until a game sets `vibration_used = true`.
 - **Menus:** focus navigation with D-pad/left stick, A accept, B back everywhere, LB/RB switch settings categories; `App.focus_default()` focuses the top-most menu's first control when navigation arrives with nothing focused.
 - `game/controller_enabled = false` disables controller bindings and hides the Controller category.
+- **Text chat:** a controller opens chat (Text Chat binding) and B closes it, but typing needs a keyboard. No on-screen keyboard (accepted by the owner, Batch 05 closure); a future game may add one.
 
 ## Input handling and gating
 - `PlayerInput` (`game/player/player_input.gd`): held states (`move`, `sprint`, `crouch`) polled each physics frame; one-shot presses (`jump`, `interact`, `throw`, `drop`, `flashlight`, `toggle_view`) recorded and consumed once; mouse motion accumulates until `consume_look()`.
@@ -60,9 +61,11 @@ Stored in the profile settings file, not as registered settings: `[keybinds] <ac
 ## Tests
 - Unit (simulated input, not hardware): `test_rebinding` (key capture applies and updates prompts, Escape cancels, required key kept, taking a required action's only key refused, Escape locked, wheel refused for a held action, conflict asks first and Replace moves the key, controller page: stick drift not captured, 5 s timeout, controller conflict replaced, Reset All restores) and `test_controller_defaults` (every listed action has a controller default, no default conflicts, Xbox layout, menu buttons, stick deadzones from settings and live changes, prompts per device and PlayStation names, stick turn speed, shared inversion) → PASS.
 - `godot --path . res://tests/probes/input_gate_probe.tscn -- --profile=dev7 --provider=enet` (windowed): gating of the escape menu, text fields, signs, chat, push-to-talk, Player Management, settings window checks → 63 checks PASS (Batch 05). When Windows keeps the probe window in the background it verifies that push-to-talk is ignored ("game window not focused") and then sets `App.assume_window_focus` (printed as NOTE).
-- Physical controllers (Xbox and PlayStation), hot-plugging, two controllers, menu navigation by controller: HUMAN TEST REQUIRED (Batch 05 PLAYTEST.md Part B).
+- Human (Batch 05 playtest, 2026-12-04, one physical controller, model not recorded, Xbox layout): left/right stick, L3 sprint, A jump, B crouch, X pickup, throwing, Y drop, R3 third-person switching, View player management, D-pad Up flashlight, D-pad Down F3, text chat access, settings menu navigation ("very fluid"), shared X/Y inversion on the controller camera, Reset Defaults, disconnection/reconnection with the connection notice → PASS on that hardware. Keyboard/mouse: Sprint and Crouch Toggle, mouse sensitivity, X/Y inversion → PASS.
+- Still HUMAN TEST REQUIRED (Batch 06, docs/batch05/PLAYTEST.md "Carried to Batch 06"): keyboard/mouse and controller custom rebinding, conflicts and prompts after rebinding, controller camera sensitivity and deadzones, LB push-to-talk, Menu button, prompt switching between devices, two controllers, PlayStation and other models, unfocused window, toggles ending on menus/Alt-Tab, keyboard-only menu navigation.
 
 ## History
 - Batch 02 T25–26: gameplay actions, gating verified with the real app.
 - Batch 03: push-to-talk action (rebindable in Settings > Voice), Player Management (Tab), chat gating.
 - Batch 05: action registry, primary/secondary keyboard bindings, controller bindings and defaults, conflicts, prompts per device, controllers (analog move/look, deadzones, sensitivity, hot-plug, one active controller), Hold/Toggle sprint and crouch, sensitivity as multipliers with one shared inversion. Push-to-talk moved to Keybinds (old `[controls] push_to_talk` migrated).
+- Batch 05 closure (2026-12-04): human-approved on the desktop with one physical controller (see Tests); chat typing by keyboard only accepted; no code change.

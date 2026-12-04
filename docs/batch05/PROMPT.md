@@ -1424,3 +1424,161 @@ GLOBAL CONSTRAINTS
 
 The objective is a complete, functional, clean and reusable settings and input foundation, allowing future MFT-based games to begin development without rebuilding essential menus, settings, input handling and template customization.
 Keep the implementation practical, maintainable, extensible and consistent with the existing validated MFT architecture.
+
+---
+
+# Owner brief, 2026-12-04 — Batch 05 Human Approval and Final Closure
+
+MFT — Batch 05 Human Approval and Final Closure
+Continue working on MFT-05-PG.
+Follow all permanent CLAUDE.md instructions.
+The owner has completed the essential Batch 05 human playtest using the desktop, laptop and a physical controller.
+All three human testing phases are approved.
+No confirmed gameplay bugs or requested corrections were identified.
+01 — Desktop settings validation
+Record the following confirmed human results:
+
+* Clean and readable settings interface.
+* Owner approves the left-side navigation containing all nine settings categories.
+* Explicit Save Settings button works.
+* Settings saved successfully feedback works.
+* Resolution change confirmation works.
+* Fullscreen change confirmation works.
+* Sprint Toggle behavior works.
+* Crouch Toggle behavior works.
+* Mouse sensitivity adjustment works.
+* X-axis inversion works.
+* Y-axis inversion works.
+* Reset Defaults works.
+* Settings persist after closing and restarting the application.
+* Reset values persist after restarting the application.
+* Field of view adjustment works.
+
+The owner approves Part A overall.
+Some individual observations were interrupted by the owner's microphone disconnecting from the conversation. Do not interpret this as an MFT microphone defect.
+Do not mark individually unconfirmed settings tests as explicitly human-tested.
+02 — Physical controller validation
+Record the following successful physical controller tests:
+
+* Left stick movement.
+* Right stick camera movement.
+* L3 sprint.
+* A jump.
+* B crouch.
+* View/Select player management panel.
+* D-pad Up flashlight.
+* D-pad Down F3 diagnostics.
+* Text chat interface access.
+* X beach ball pickup.
+* Beach ball throwing.
+* Y beach ball drop.
+* Third-person camera switching.
+* Controller settings menu navigation.
+* Universal X/Y axis inversion affects controller camera movement.
+* Reset Defaults restores normal controller camera movement.
+* Controller disconnection and reconnection.
+* Controller connection notification.
+
+The owner described controller menu navigation as very fluid.
+Physical controller support is human-validated for the tested hardware.
+Text chat requires a keyboard to type messages. The owner accepts this limitation.
+Do not implement a virtual keyboard.
+Do not claim physical validation of additional controller models that were not tested.
+03 — Real two-computer EOS multiplayer validation
+Record the following confirmed results:
+
+* Desktop successfully hosts a public session.
+* Laptop successfully joins.
+* Two-way VOIP works.
+* Both players successfully enter gameplay.
+* Settings are accessible during gameplay.
+* Changing desktop FOV does not affect laptop FOV.
+* Changing desktop mouse sensitivity does not affect laptop sensitivity.
+* Saving settings during gameplay works.
+* Resetting controls during gameplay works.
+* Multiplayer connectivity remains functional during local settings changes.
+* VOIP remains functional after settings changes.
+* End Session successfully concludes the multiplayer playtest.
+
+The owner approves Part C.
+04 — Outstanding validation
+Preserve any individual checks that were not explicitly human-tested.
+These may include:
+
+* Automatic display rollback following confirmation timeout.
+* Multiple monitor configurations.
+* Individual graphics settings.
+* Individual audio settings.
+* Third-person camera adjustment ranges.
+* Keyboard and mouse custom rebinding.
+* Controller custom rebinding.
+* Controller sensitivity and deadzone adjustments.
+* Controller push-to-talk.
+* Other individually unconfirmed settings checks.
+
+Review the existing PLAYTEST.md checklist and distinguish confirmed results from overall acceptance.
+Carry remaining individual checks into Batch 06 without unnecessarily reopening Batch 05.
+Preserve all outstanding technical uncertainties and deferred validation from previous batches.
+05 — No implementation corrections required
+The owner is satisfied with the current implementation and visual presentation.
+Do not introduce additional functionality.
+Do not unnecessarily refactor existing systems.
+Do not rebuild or republish an identical Windows artifact.
+Preserve the existing v0.0.5 playtest release targeting commit 3771d9d.
+If only documentation changes are made, no additional comprehensive regression pass is required.
+If an actual significant implementation defect is discovered during closure, report it before merging.
+06 — Documentation
+Update:
+
+* docs/batch05/STATUS.md
+* docs/batch05/PLAYTEST.md
+* Relevant categorized feature documentation.
+* CLAUDE.md master roadmap.
+
+Record the successful desktop, physical controller and two-computer human playtest.
+Record accepted limitations and outstanding individual checks.
+Keep automated, simulated and human validation results separate.
+Mark Batch 05 completed and human-approved.
+Preserve the authoritative seven-batch roadmap.
+Batch 06 must remain named:
+Final Validation & Template Preparation
+Do not add additional roadmap batches.
+07 — Merge authorization
+I explicitly approve Batch 05 and authorize creating the pull request and merging MFT-05-PG into main.
+Complete the established closure workflow:
+
+* Commit final documentation changes.
+* Push MFT-05-PG.
+* Create the Batch 05 pull request.
+* Merge into main.
+* Preserve all previous development branches.
+* Preserve all release tags.
+* Verify that no Batch 05 pull requests remain open.
+* Switch to main.
+* Pull the latest changes.
+* Verify local main matches origin/main.
+* Verify the working directory is clean.
+* Verify no unfinished Git operations remain.
+
+Never force-push.
+Never discard unrelated changes.
+08 — Final closure report
+Provide a concise report containing:
+
+* Confirmed human validation.
+* Automated testing results.
+* Accepted limitations.
+* Outstanding Batch 06 checks.
+* Existing Windows release link.
+* Exact tested commit.
+* Pull request link.
+* Merge commit.
+* Current branch.
+* Clean and synchronized main confirmation.
+
+Stop after completing Batch 05 closure.
+Do not create MFT-06-PG.
+Do not start Batch 06.
+Do not initiate systematic project-wide debugging or refactoring.
+Do not publish MFT 1.0.0.
+The owner will separately determine the final validation, template preparation, debugging, refactoring and eventual release procedures.

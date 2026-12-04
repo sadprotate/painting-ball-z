@@ -11,7 +11,9 @@ config_version=5
 [application]
 
 config/name="MFT"
-config/version="0.0.5"
+config/use_custom_user_dir=true
+config/custom_user_dir_name="Godot/app_userdata/MFT"
+config/version="0.0.6"
 run/main_scene="res://ui/app.tscn"
 config/features=PackedStringArray("4.7", "Forward Plus")
 config/icon="res://icon.svg"
@@ -232,6 +234,8 @@ hidden=PackedStringArray()
 [product]
 
 studio_name="MFT"
+app_id="MFT"
+template_origin=""
 network_protocol_version=4
 max_players=8
 logo=""

@@ -25,7 +25,7 @@ enum Status { PROGRESS, COMPLETE, STALE, REJECTED }
 
 static func make_envelope(sections: Dictionary, meta: Dictionary) -> Dictionary:
 	return {
-		format = FORMAT, game = Product.game_name(), protocol = Product.protocol_version(),
+		format = FORMAT, game = Product.app_id(), protocol = Product.protocol_version(),
 		epoch = int(meta.get("epoch", 0)), seq = int(meta.get("seq", 0)), match_id = int(meta.get("match_id", 0)),
 		map = str(meta.get("map", "")), reason = str(meta.get("reason", "")),
 		created_unix = int(Time.get_unix_time_from_system()), sections = sections,
@@ -39,7 +39,7 @@ static func envelope_problem(env: Variant, expect: Dictionary = {}) -> String:
 	var e := env as Dictionary
 	if int(e.get("format", 0)) != FORMAT:
 		return "snapshot format %s, expected %d" % [e.get("format"), FORMAT]
-	if str(e.get("game", "")) != Product.game_name():
+	if str(e.get("game", "")) != Product.app_id():
 		return "snapshot of another game"
 	if int(e.get("protocol", -1)) != Product.protocol_version():
 		return "snapshot protocol %s, expected %d" % [e.get("protocol"), Product.protocol_version()]

@@ -453,7 +453,7 @@ func _join(info: Dictionary, code: String) -> void:
 		var reason: String = _join_reject_reason if _join_reject_reason != "" else str(connected.error)
 		if connected.get("timed_out", false) and _join_reject_reason == "":
 			reason = "Could not establish a peer-to-peer connection to the host (timed out). The host may have left, " \
-					+ "or a firewall blocks the connection. If Windows asked whether MFT may use the network, allow it " \
+					+ "or a firewall blocks the connection. If Windows asked whether %s may use the network, allow it " % Product.game_name() \
 					+ "on both computers (it can be hidden behind the game window), then try again."
 		await leave(reason)
 		return
@@ -822,7 +822,7 @@ func _reset_session() -> void:
 ## accepts it within a tolerance, recovery.md "Player positions"); chat: lines already shown.
 func _hello() -> Dictionary:
 	var hello := {
-		game = Product.game_name(), app_version = Product.version(),
+		game = Product.app_id(), app_version = Product.version(),
 		protocol = Product.protocol_version(), user_id = local_user_id(), name = Settings.get_player_name(),
 		epoch = epoch, rejoin = _rejoin_hint or recovery.is_active(), match_id = match_id, chat = chat_history.size(),
 	}
@@ -918,7 +918,7 @@ func _admission_context(peer_id: int) -> Dictionary:
 ## takes back their reserved place, or replaces a connection the host still thinks is alive)}.
 ## Reserved places count toward capacity; returning players never need late joining.
 static func admission(hello: Dictionary, transport_user_id: String, ctx: Dictionary) -> Dictionary:
-	if str(hello.get("game", "")) != Product.game_name():
+	if str(hello.get("game", "")) != Product.app_id():
 		return _refusal("This lobby belongs to a different game.")
 	if int(hello.get("protocol", -1)) != Product.protocol_version():
 		return _refusal("Incompatible version: the host runs %s (network protocol %d); you run %s (protocol %d). Use the same game version." % [

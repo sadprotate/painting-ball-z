@@ -267,7 +267,7 @@ func _fail_auth(result: Dictionary) -> void:
 
 
 # --- Lobbies --------------------------------------------------------------------------------
-# Public lobbies: PublicAdvertised, found by bucket (= game name) search.
+# Public lobbies: PublicAdvertised, found by bucket (= Product.app_id()) search.
 # Private lobbies: JoinViaPresence (never returned by searches) with join-by-ID enabled.
 # Both use a lobby ID override derived from the lobby code (LobbyCode.lobby_id_for), so a code
 # resolves to the real EOS lobby: search by ID, falling back to JoinLobbyById for private ones.
@@ -297,7 +297,7 @@ func create_lobby(options: Dictionary) -> Dictionary:
 				var opts := EOS.Lobby.CreateLobbyOptions.new()
 				opts.local_user_id = local_user_id
 				opts.lobby_id = lobby_id
-				opts.bucket_id = Product.game_name()
+				opts.bucket_id = Product.app_id()
 				opts.max_lobby_members = capacity
 				opts.permission_level = EOS.Lobby.LobbyPermissionLevel.PublicAdvertised if is_public \
 						else EOS.Lobby.LobbyPermissionLevel.JoinViaPresence
@@ -368,7 +368,7 @@ func search_lobbies() -> Dictionary:
 	var search := _new_search()
 	if search == null:
 		return AsyncOp.failure("Lobby search could not start.")
-	search.set_parameter(EOS.Lobby.SEARCH_BUCKET_ID, Product.game_name(), EOS.ComparisonOp.Equal)
+	search.set_parameter(EOS.Lobby.SEARCH_BUCKET_ID, Product.app_id(), EOS.ComparisonOp.Equal)
 	var found := await _run_search(search, "Lobby search")
 	if not found.ok:
 		return found

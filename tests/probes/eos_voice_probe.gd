@@ -48,7 +48,7 @@ func _ready() -> void:
 			var opts := EOS.Lobby.CreateLobbyOptions.new()
 			opts.local_user_id = me
 			opts.lobby_id = LobbyCode.lobby_id_for(code)
-			opts.bucket_id = Product.game_name() + "-probe"
+			opts.bucket_id = Product.app_id() + "-probe"
 			opts.max_lobby_members = 2
 			opts.permission_level = EOS.Lobby.LobbyPermissionLevel.JoinViaPresence
 			opts.presence_enabled = false

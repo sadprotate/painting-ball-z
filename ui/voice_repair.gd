@@ -91,7 +91,7 @@ static func restart() -> void:
 	if not user.is_empty():
 		args.append("--")
 		args.append_array(user)
-	AppLog.info("app", "Restarting MFT after the voice chat setup.")
+	AppLog.info("app", "Restarting %s after the voice chat setup." % Product.game_name())
 	OS.set_restart_on_exit(true, args)
 	if App.instance != null:
 		App.instance.quit_app()

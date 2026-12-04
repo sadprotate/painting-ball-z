@@ -5,7 +5,10 @@ extends RefCounted
 ##
 ## Every value lives in project.godot, editable in the editor under Project > Project Settings
 ## (enable "Advanced Settings"):
-##   application/config/name      game name (window title, menus, EOS product name, export)
+##   application/config/name      display name (window title, menus, EOS product name, export)
+##   application/config/custom_user_dir_name  local data folder (settings, EOS identity, logs)
+##   product/app_id               internal application ID (lobby search, joining, snapshots)
+##   product/template_origin      template provenance, e.g. "MFT 1.0.0" (diagnostics only)
 ##   application/config/version   game/application version (menus, diagnostics, export)
 ##   application/config/icon      application icon (window, taskbar, exported executable)
 ##   product/*                    studio name, network protocol version, player limits, logo,
@@ -20,6 +23,15 @@ const HARD_MAX_PLAYERS := 8
 
 static func game_name() -> String:
 	return str(ProjectSettings.get_setting("application/config/name", "MFT"))
+
+
+## Internal application identifier (product/app_id): what makes two builds the same game for
+## lobby search, joining and snapshots (EOS lobby bucket, handshake, provider lobby IDs). Separate
+## from the display name, so renaming the game changes nothing players depend on. A new game
+## sets its own value once; MFT keeps "MFT" (architecture.md "Identity").
+static func app_id() -> String:
+	var value := str(ProjectSettings.get_setting("product/app_id", "")).strip_edges()
+	return value if value != "" else game_name()
 
 
 static func version() -> String:
@@ -110,8 +122,15 @@ static func title() -> String:
 
 
 static func build_info() -> String:
-	return "%s %s · protocol %d · Godot %s" % [
-		game_name(), version(), protocol_version(), Engine.get_version_info().string]
+	var origin := template_origin()
+	return "%s %s · protocol %d · Godot %s%s" % [
+		game_name(), version(), protocol_version(), Engine.get_version_info().string, " · from " + origin if origin != "" else ""]
+
+
+## Template provenance (product/template_origin), e.g. "MFT 1.0.0" in a game created from MFT; empty
+## in MFT itself. Shown only in diagnostics (F3, logs), never in ordinary menus.
+static func template_origin() -> String:
+	return str(ProjectSettings.get_setting("product/template_origin", "")).strip_edges()
 
 
 ## Windows file/product version needs four numeric parts ("0.0.1" -> "0.0.1.0").

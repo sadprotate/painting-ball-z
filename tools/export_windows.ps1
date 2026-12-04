@@ -3,18 +3,28 @@
   Exports the standalone Windows build (preset "Windows Desktop") and checks its contents.
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File tools\export_windows.ps1 -Godot "C:\path\Godot_v4.7.2-stable_mono_win64_console.exe"
+.EXAMPLE
+  # Export and package build\<Game>-v<version>-Batch06-Windows.zip (+ .sha256) for a playtest release:
+  powershell -ExecutionPolicy Bypass -File tools\export_windows.ps1 -Godot "C:\path\Godot_..._console.exe" -Zip -ZipSuffix Batch06
 .NOTES
-  Output: build\windows\ (MFT.exe, MFT.pck, EOS runtime DLLs). Copy the whole folder to another PC.
-  The real config\eos_credentials.cfg is packed into MFT.pck; the export stops if it is missing or
-  still has placeholders (use -AllowMissingCredentials only for offline UI test builds).
-  Values are never printed. Requires the Godot 4.7.2 mono export templates, Python 3, and the
-  Microsoft Visual C++ 2015-2022 x64 runtime installed on this PC (bundled app-locally into the build).
+  Output: build\windows\ (<Game>.exe, <Game>.pck, EOS runtime DLLs), where <Game> is the game name
+  (project.godot application/config/name) without characters Windows forbids in file names. Copy the
+  whole folder to another PC. The real config\eos_credentials.cfg is packed into <Game>.pck; the
+  export stops if it is missing or still has placeholders (use -AllowMissingCredentials only for
+  offline UI test builds). Values are never printed. Requires the Godot 4.7.2 mono export templates,
+  Python 3, and the Microsoft Visual C++ 2015-2022 x64 runtime installed on this PC (bundled
+  app-locally into the build).
+  -Zip packages the build folder as <Game>-v<version>[-<ZipSuffix>]-Windows.zip next to it, inside a
+  top-level folder of the same name, writes its SHA-256 to <zip>.sha256 and checks that the archive
+  holds only the expected files (no standalone credentials, config or key files).
 #>
 param(
   [Parameter(Mandatory = $true)][string]$Godot,
-  [string]$Output = "build\windows\MFT.exe",
+  [string]$Output = "",
   [switch]$AllowMissingCredentials,
-  [string]$VcRuntimeDir = (Join-Path $env:SystemRoot "System32")
+  [string]$VcRuntimeDir = (Join-Path $env:SystemRoot "System32"),
+  [switch]$Zip,
+  [string]$ZipSuffix = ""
 )
 $VcRuntimeDlls = @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")
 $ErrorActionPreference = "Stop"
@@ -46,8 +56,13 @@ function Get-ProjectValue([string]$key) {
   if ($m.Success) { return $m.Groups[1].Value } else { return "" }
 }
 $gameName = Get-ProjectValue "config/name"
+$version = Get-ProjectValue "config/version"
 $studio = Get-ProjectValue "studio_name"
-$parts = @((Get-ProjectValue "config/version").Split(".") | ForEach-Object { [int]($_ -replace "[^0-9]", "0") })
+# Executable and package names follow the game name (Batch 06 Task 47): no file to edit on a rename.
+$exeBase = ($gameName -replace '[\\/:*?"<>|]', '').Trim().TrimEnd('.')
+if ($exeBase -eq "") { $exeBase = "Game" }
+if ($Output -eq "") { $Output = "build\windows\$exeBase.exe" }
+$parts = @($version.Split(".") | ForEach-Object { [int]($_ -replace "[^0-9]", "0") })
 while ($parts.Count -lt 4) { $parts += 0 }
 $numericVersion = ($parts[0..3] -join ".")
 $presetPath = Join-Path $project "export_presets.cfg"
@@ -74,7 +89,7 @@ Write-Host "Exporting to $outFile ..."
 if ($LASTEXITCODE -ne 0) { throw "Godot export failed (exit $LASTEXITCODE)." }
 
 # EOSSDK-Win64-Shipping.dll needs the Microsoft Visual C++ 2015-2022 runtime, which a clean Windows
-# install does not have (Batch 01 laptop playtest). Ship it app-locally next to MFT.exe; Windows
+# install does not have (Batch 01 laptop playtest). Ship it app-locally next to the exe; Windows
 # searches the application folder first. Source: this PC's installed runtime (or -VcRuntimeDir).
 foreach ($dll in $VcRuntimeDlls) {
   $src = Join-Path $VcRuntimeDir $dll
@@ -85,7 +100,8 @@ foreach ($dll in $VcRuntimeDlls) {
 }
 Write-Host "Bundled Visual C++ runtime $((Get-Item (Join-Path $outDir 'vcruntime140.dll')).VersionInfo.FileVersion): $($VcRuntimeDlls -join ', ')"
 
-$required = @("MFT.exe", "MFT.pck", "EOSSDK-Win64-Shipping.dll", "libeosg.windows.template_release.x86_64.dll", "xaudio2_9redist.dll") + $VcRuntimeDlls
+$outBase = [System.IO.Path]::GetFileNameWithoutExtension($outFile)
+$required = @("$outBase.exe", "$outBase.pck", "EOSSDK-Win64-Shipping.dll", "libeosg.windows.template_release.x86_64.dll", "xaudio2_9redist.dll") + $VcRuntimeDlls
 $missing = $required | Where-Object { -not (Test-Path (Join-Path $outDir $_)) }
 if ($missing) { throw "Export incomplete; missing: $($missing -join ', ')" }
 
@@ -94,3 +110,43 @@ if ($missing) { throw "Export incomplete; missing: $($missing -join ', ')" }
 if ($LASTEXITCODE -ne 0) { throw "The build depends on DLLs that a clean Windows installation does not provide (see above)." }
 Get-ChildItem $outDir | Select-Object Name, Length | Format-Table -AutoSize
 Write-Host "Export OK: $outDir"
+
+if ($Zip) {
+  # Only the files this export produced may ship (a stale exe from an earlier name, a log or a
+  # config file would otherwise end up in the archive).
+  $extra = Get-ChildItem $outDir -Force | Where-Object { $required -notcontains $_.Name } | ForEach-Object { $_.Name }
+  if ($extra) { throw "Unexpected files in $outDir (remove them, then export again): $($extra -join ', ')" }
+  $packageName = "$exeBase-v$version" + $(if ($ZipSuffix -ne "") { "-$ZipSuffix" } else { "" }) + "-Windows"
+  $packageRoot = Split-Path -Parent $outDir
+  $zipPath = Join-Path $packageRoot "$packageName.zip"
+  if (Test-Path $zipPath) { throw "$zipPath already exists; use another -ZipSuffix (e.g. Batch06-r2) instead of overwriting a published package." }
+  # Entries are added one by one with "/" separators (Windows PowerShell's ZipFile.CreateFromDirectory
+  # writes "\", which other tools may not read as folders).
+  Add-Type -AssemblyName System.IO.Compression
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $writer = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Create)
+  try {
+    foreach ($file in $required) {
+      [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($writer, (Join-Path $outDir $file), "$packageName/$file", [System.IO.Compression.CompressionLevel]::Optimal)
+    }
+  } finally {
+    $writer.Dispose()
+  }
+  # Verify: readable archive, exactly the expected files under one top-level folder, no standalone
+  # credentials/config/key files (the restricted game-client values are packed inside the .pck).
+  $archive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+  try {
+    $names = @($archive.Entries | ForEach-Object { $_.FullName })
+    foreach ($entry in $archive.Entries) { $stream = $entry.Open(); $stream.CopyTo([System.IO.Stream]::Null); $stream.Close() }
+  } finally {
+    $archive.Dispose()
+  }
+  $expected = @($required | ForEach-Object { "$packageName/$_" })
+  $unexpected = $names | Where-Object { $expected -notcontains $_ }
+  $absent = $expected | Where-Object { $names -notcontains $_ }
+  if ($unexpected -or $absent) { throw "Package content mismatch. Unexpected: $($unexpected -join ', '). Missing: $($absent -join ', ')." }
+  if ($names | Where-Object { $_ -match '(?i)\.(cfg|ini|json|key|pem|env)$|credential|secret' }) { throw "The package contains a configuration or credential file." }
+  $hash = (Get-FileHash -Algorithm SHA256 $zipPath).Hash.ToLower()
+  [System.IO.File]::WriteAllText("$zipPath.sha256", "$hash  $packageName.zip`n", (New-Object System.Text.UTF8Encoding $false))
+  Write-Host "Package OK: $zipPath ($([math]::Round((Get-Item $zipPath).Length / 1MB, 1)) MB, $($names.Count) files, SHA-256 $hash)"
+}

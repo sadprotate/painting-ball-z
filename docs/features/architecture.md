@@ -79,9 +79,12 @@ Single source: **project.godot**, editable in the editor under Project > Project
 
 | Setting | Meaning |
 | --- | --- |
-| `application/config/name` | Game name: window title, menus, EOS product name, lobby bucket, export product name. Also names the user data folder (`%APPDATA%\Godot\app_userdata\<name>`) |
-| `application/config/version` | Application version (menus, diagnostics, lobby metadata, export file/product version) |
+| `application/config/name` | Display name only: window title, main menu, exit dialog, player messages, EOS product name, export product name, exe and package file names. Changing it changes nothing players depend on (Batch 06 Task 48) |
+| `product/app_id` | Internal application ID (`Product.app_id()`): EOS lobby bucket (public browser), join handshake `game` check, snapshot envelopes, provider lobby-ID prefix. Builds with different IDs never see or join each other. MFT: `MFT` |
+| `application/config/use_custom_user_dir` + `custom_user_dir_name` | Local data namespace (`user://` = `%APPDATA%\<custom_user_dir_name>`): settings, EOS device identity cache (PUID), rejoin record, logs. Fixed, so a rename keeps settings and identity. MFT keeps the folder of its earlier builds: `Godot/app_userdata/MFT` |
+| `application/config/version` | Game version, semantic (major.minor.patch): menus, diagnostics, lobby metadata, export file/product version, package name. Independent of the protocol and of the template origin |
 | `product/studio_name` | Developer/studio (export company name, menus) |
+| `product/template_origin` | Template provenance (`Product.template_origin()`), e.g. `MFT 1.0.0` in a game created from MFT; empty in MFT itself. F3 and the startup log line only |
 | `product/network_protocol_version` | Integer; peers must match exactly. Bump on incompatible network changes |
 | `product/max_players` | Default/maximum lobby capacity, clamped to 1..8 (`Product.HARD_MAX_PLAYERS`) |
 | `online/*` | Provider (`eos`), credentials path, timeouts, lobby code length, chat limits, Host Game defaults (`default_lobby_public`, `default_late_join`) |
@@ -89,7 +92,9 @@ Single source: **project.godot**, editable in the editor under Project > Project
 
 Export metadata: `tools/export_windows.ps1` copies `config/name`, `config/version` (as a four-part number) and `product/studio_name` into the Windows preset (`application/product_name`, `file_description`, `company_name`, `file_version`, `product_version`) in `export_presets.cfg` right before exporting, so the exe's file properties always match. An EditorExportPlugin using `_get_export_option_overrides` was tried first and removed: Godot 4.7.2 never calls it during command-line exports (verified with debug prints; the exe had empty product/company fields). When exporting from the editor UI instead, run the script once after changing these values.
 
-**Renaming the game or changing its version:** edit `application/config/name` / `application/config/version` (and `product/studio_name`) in Project Settings. Nothing else. Changing the name changes the user data folder, so saved settings and the EOS device identity start fresh for the renamed game.
+**Renaming the game or changing its version:** edit `application/config/name` / `application/config/version` (and `product/studio_name`) in Project Settings. Nothing else: the window title, menus, messages, export metadata and the exe/ZIP names follow (`tools/export_windows.ps1`). Saved settings, the EOS device identity, lobby search and compatibility stay as they are, because they use `product/app_id` and the fixed data namespace. **A new game** sets its own `product/app_id`, `custom_user_dir_name` (e.g. `MyStudio/MyGame`), version, `product/template_origin` and EOS project (networking.md) once, when it is created.
+
+**Versioning (Batch 06 Task 49):** semantic versions. Major = incompatible template changes, minor = backward-compatible functionality, patch = fixes. `product/network_protocol_version` is separate: bump it whenever network messages, RPCs or lobby attributes change incompatibly (a version change alone does not). Batch 06 validation build: 0.0.6, protocol 4 unchanged (no message, RPC or attribute format changed in Batch 06). MFT 1.0.0 is assigned only by the owner. A game created from MFT keeps its own version (e.g. 0.0.1), protocol and EOS project, records its origin in `product/template_origin`, and never updates automatically when MFT changes.
 
 ## Instance profiles (Task 24 groundwork)
 
@@ -113,16 +118,17 @@ Lock: `<profile dir>/instance.lock` holds `pid unix_time`, rewritten every 2 s; 
 - Batch 01 T04–T05: module layout, `Product`, `Profile`, `Settings`, `TextRules`.
 - Batch 01 T25: export metadata moved from an editor plugin to `tools/export_windows.ps1` (plugin overrides are ignored by CLI exports).
 
-## Windows export (Batch 01 Task 25; Batch 02: version 0.0.2, protocol 2; Batch 03: version 0.0.3, protocol 3; Batch 04: 0.0.4, protocol 4; Batch 05: 0.0.5, protocol 4 unchanged)
+## Windows export (Batch 01 Task 25; Batch 02: version 0.0.2, protocol 2; Batch 03: version 0.0.3, protocol 3; Batch 04: 0.0.4, protocol 4; Batch 05: 0.0.5, protocol 4 unchanged; Batch 06: 0.0.6, protocol 4 unchanged)
 Prerequisites: Godot 4.7.2 **mono** export templates installed (Editor > Manage Export Templates; PG has them) and a filled `config/eos_credentials.cfg`.
 
-`powershell -ExecutionPolicy Bypass -File tools\export_windows.ps1 -Godot "<Godot console exe>"`
+`powershell -ExecutionPolicy Bypass -File tools\export_windows.ps1 -Godot "<Godot console exe>" [-Zip -ZipSuffix Batch06]`
 1. Validates the five credential values (never printed); stops if any is missing. `-AllowMissingCredentials` makes an offline, UI-only test build.
 2. Syncs product metadata into `export_presets.cfg` (preset "Windows Desktop").
-3. Runs `--headless --export-release "Windows Desktop" build/windows/MFT.exe` (`-Output` to change).
-4. Checks the output: `MFT.exe`, `MFT.pck` (contains `config/eos_credentials.cfg` through the preset's include filter), `EOSSDK-Win64-Shipping.dll`, `libeosg.windows.template_release.x86_64.dll`, plus `xaudio2_9redist.dll`. Godot copies GDExtension dependency DLLs automatically.
+3. Runs `--headless --export-release "Windows Desktop" build/windows/<Game>.exe`, `<Game>` = the game name without characters Windows forbids in file names (`-Output` to change).
+4. Checks the output: `<Game>.exe`, `<Game>.pck` (contains `config/eos_credentials.cfg` through the preset's include filter), `EOSSDK-Win64-Shipping.dll`, `libeosg.windows.template_release.x86_64.dll`, `xaudio2_9redist.dll` and the three Visual C++ runtime DLLs. Godot copies GDExtension dependency DLLs automatically.
+5. `-Zip` (Batch 06): refuses unexpected files in the build folder, packages it as `build/<Game>-v<version>[-<ZipSuffix>]-Windows.zip` with a top-level folder of the same name (never overwrites an existing package), re-reads every entry, checks the file list (no standalone credential/config/key file) and writes `<zip>.sha256`.
 
-Output `build/windows/` (gitignored): copy the **whole folder** to another PC and run `MFT.exe`. No Godot, .NET, EOS SDK install, credentials file or Epic account is needed there (Windows 10/11 x64; the renderer falls back from D3D12 to Vulkan/OpenGL when needed). The preset excludes `tests/`, `tools/`, `docs/`, `build/`, `Roadmap.png` and the example credentials. Each PC creates its own device identity on first launch in `%APPDATA%\Godot\app_userdata\MFT\`.
+Output `build/windows/` (gitignored): copy the **whole folder** to another PC and run `<Game>.exe` (`MFT.exe` for MFT). No Godot, .NET, EOS SDK install, credentials file or Epic account is needed there (Windows 10/11 x64; the renderer falls back from D3D12 to Vulkan/OpenGL when needed). The preset excludes `tests/`, `tools/`, `docs/`, `build/`, `Roadmap.png` and the example credentials. Each PC creates its own device identity on first launch in the data namespace (`%APPDATA%\Godot\app_userdata\MFT\` for MFT).
 
 Smoke test of an exported build: `MFT.exe --resolution 640x360 -- --profile=dev7 --smoke-exit=3` starts normally and leaves through the regular exit path after 3 s.
 

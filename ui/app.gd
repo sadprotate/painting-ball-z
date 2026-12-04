@@ -38,6 +38,7 @@ func _enter_tree() -> void:
 
 func _ready() -> void:
 	get_tree().auto_accept_quit = false
+	AppLog.info("app", "Starting %s." % Product.build_info())
 	var title := Product.title()
 	if Profile.is_dev_profile():
 		title += " [%s]" % Profile.display_name()

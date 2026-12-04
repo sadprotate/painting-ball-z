@@ -1104,7 +1104,7 @@ func test_host_selector() -> void:
 ## Tasks 06-07, 17, 21: host admission rules (late join, capacity with reservations, identity,
 ## exclusion, rejoin, retryable refusals).
 func test_admission_rules() -> void:
-	var hello := {game = Product.game_name(), protocol = Product.protocol_version(), app_version = Product.version(), user_id = "u2"}
+	var hello := {game = Product.app_id(), protocol = Product.protocol_version(), app_version = Product.version(), user_id = "u2"}
 	var roster := {host = {user_id = "host", away = false}}
 	var ctx := {excluded = {}, pending = [], roster = roster, state = "lobby", late_join = false, capacity = 3, peer_id = 5, restoring = false}
 	var admit := func(h: Dictionary, c: Dictionary, transport := "") -> Dictionary: return Session.admission(h, transport, c)
@@ -1286,7 +1286,7 @@ func test_batch06_fixes() -> void:
 	check(tag == LobbyCode.log_tag(LobbyCode.lobby_id_for("7K2QP9")) and not tag.contains("7K2QP9") and tag.length() == 7
 		and tag != LobbyCode.log_tag("7K2QP8"), "O-01: lobby code log tag (%s)" % tag)
 	# Task 30: a client's version text reaches the refusal (and the host log) cleaned and short.
-	var forged := Session.admission({game = Product.game_name(), protocol = Product.protocol_version() + 1,
+	var forged := Session.admission({game = Product.app_id(), protocol = Product.protocol_version() + 1,
 		app_version = "9.9\n[host] fake line" + "x".repeat(200)}, "", {})
 	check(not str(forged.reason).contains("\n") and str(forged.reason).length() < 200, "Task 30: remote version text is cleaned (%s)" % forged.reason)
 	# O-11: the admin section is checked before a new host restores it.

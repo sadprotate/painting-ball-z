@@ -31,9 +31,9 @@ static func validate(code: String, length: int) -> String:
 	return ""
 
 
-## Provider lobby ID for a code: alphanumeric game prefix + code (e.g. MFT + 7K2QP9).
+## Provider lobby ID for a code: alphanumeric application-ID prefix + code (e.g. MFT + 7K2QP9).
 static func lobby_id_for(code: String) -> String:
-	var prefix := RegEx.create_from_string("[^A-Z0-9]").sub(Product.game_name().to_upper(), "", true).left(12)
+	var prefix := RegEx.create_from_string("[^A-Z0-9]").sub(Product.app_id().to_upper(), "", true).left(12)
 	return (prefix if prefix != "" else "GAME") + code
 
 

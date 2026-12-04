@@ -7,6 +7,9 @@ var _failures := 0
 
 func _init() -> void:
 	_check("game name", Product.game_name() == "MFT")
+	_check("internal app id separate from the display name (Batch 06 Task 48)", Product.app_id() == "MFT")
+	_check("data namespace fixed, independent of the display name", bool(ProjectSettings.get_setting("application/config/use_custom_user_dir", false))
+		and OS.get_user_data_dir().replace("\\", "/").ends_with("Godot/app_userdata/MFT"))
 	_check("version set", Product.version() != "" and Product.version() != "0.0.0")
 	_check("numeric version 4 parts", Product.numeric_version().split(".").size() == 4)
 	_check("protocol >= 1", Product.protocol_version() >= 1)

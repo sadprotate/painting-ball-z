@@ -66,7 +66,8 @@ Owner status (Batch 01): `Desktop\Creds.txt` has the five keys but empty values,
 A game derived from MFT uses its own EOS product; no networking source changes are needed. Review in Batch 05: every EOS project value is in one place, `config/eos_credentials.cfg`, plus the game identity in project.godot. The MFT configuration was not changed and no credential was rotated.
 | What | Where | Ships with the game? |
 | --- | --- | --- |
-| Game name (EOS product name at SDK init, public lobby bucket), display version | `application/config/name`, `application/config/version` (architecture.md) | Yes (project settings) |
+| Display name (EOS product name at SDK init), version | `application/config/name`, `application/config/version` (architecture.md) | Yes (project settings) |
+| Application ID (public lobby bucket, handshake, lobby-ID prefix) | `product/app_id` (architecture.md "Product configuration"; Batch 06 Task 48) | Yes (project settings) |
 | Network compatibility | `product/network_protocol_version` (bump on incompatible changes; separate from the display version) | Yes |
 | Product ID, Sandbox ID, Deployment ID | `config/eos_credentials.cfg` `[eos] product_id`, `sandbox_id`, `deployment_id` (Developer Portal > Product Settings; the deployment selects the sandbox's environment, e.g. Live) | Yes, packed in `MFT.pck` |
 | Client ID and client secret | same file, `client_id`, `client_secret`: a **game-client** credential whose client policy allows device-ID sign-in (Connect), lobbies, P2P and voice, and has no trusted-server privileges | Yes, packed in `MFT.pck` (extractable by design, therefore restricted) |

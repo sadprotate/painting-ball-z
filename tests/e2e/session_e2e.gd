@@ -982,7 +982,7 @@ func _join_and_ready(id_mark: String) -> bool:
 func _host_recover() -> bool:
 	_clear_marks()
 	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
-	Session.host_lobby({name = "E2E recovery", public = false, capacity = 4, late_join = true})
+	Session.host_lobby({name = "E2E recovery", public = true, capacity = 4, late_join = true})
 	if not await _step("lobby created", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
 	_write_code()
 	var early := (await _mark_wait("id_client_recover", 90)).strip_edges()
@@ -1036,6 +1036,7 @@ func _client_recover() -> bool:
 			and Session.state == Session.State.ACTIVE and Session.link_up() and WorldSync.local_player() != null, 40): return false
 	var after := WorldSync.local_player().global_position
 	_log("position before %s after %s, frozen %s" % [before, after, frozen[0]])
+	if not await _step("voice channel connected again", func() -> bool: return Voice.transport != null 			and Voice.transport.state == VoiceTransport.State.CONNECTED, 15): return false
 	if not await _step("position kept, gameplay was frozen", func() -> bool: return before.distance_to(after) < 0.5 and frozen[0], 1): return false
 	await _mark_wait("early_leave", 150)
 	await Session.leave()
@@ -1159,6 +1160,7 @@ func _client_follow_migrate() -> bool:
 	if not await _step("ball still in hand", func() -> bool: return _first_prop().holder == me, 5): return false
 	if not await _step("with the original host after the crash", func() -> bool: return Session.epoch == 2 \
 			and str(Session.host_entry().get("user_id", "")) == original and not Session.recovery.is_active() and Session.link_up(), 120): return false
+	if not await _step("voice channel connected to the new host", func() -> bool: return Voice.transport != null 			and Voice.transport.state == VoiceTransport.State.CONNECTED, 15): return false
 	await _mark_wait("ending", 90)
 	if not await _step("session ended by the host (no migration)", func() -> bool: return Session.state == Session.State.FAILED \
 			and Session.last_error.contains("ended"), 60): return false

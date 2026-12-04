@@ -48,7 +48,7 @@ Extend the validated star architecture; do not replace it.
    Lobbies are now created with host migration **enabled**. The development ENet provider has no
    lobby service, so there a deterministic rule over the last shared roster is the arbiter.
 2. **Authority epoch:** every host change increments `Session.epoch`. The P2P socket name includes
-   it (`"S" + code` for epoch 0, `"S" + code + "-" + epoch` after), so clients of a new host can never
+   it (`"S" + code` for epoch 0, `"S" + code + "E" + epoch` after; EOSG accepts only alphanumeric socket names), so clients of a new host can never
    exchange packets with a stale old host; the hello carries the expected epoch; snapshots and
    freeze/migration messages carry it and are rejected when it does not match. The EPOCH lobby
    attribute tells joiners which socket to use.
@@ -282,8 +282,28 @@ unsent work is lost. Players see "Recovering session..." and then "X is now the 
   crash → deterministic successor at epoch 2, ball holder and door kept, reservation expiry, End
   Session without migration); pairs `host_leave`/`host_crash` + `client_hostleft` (the other player
   takes over the lobby). All in `tests/run_regression.sh` (groups run with `--reservation-sec=8`).
+- Real EOS, one identity (`tests/probes/eos_lobby_probe.tscn -- --profile=dev1`): lobby owner = host,
+  `Session.become_host(1)` re-hosts on the epoch-1 socket, EPOCH/PLAYERS/RESERVED/STATUS/LATEJOIN
+  updated and read back by code lookup, public and private: PASS. Its first run found that EOSG
+  refuses `-` in socket names (epoch sockets could not be created on EOS; ENet did not show it) → now
+  `"E"` + epoch.
+- Task 44 coverage map: late join on/off, full, reserved accounting, concurrent joins, identity,
+  exclusion, reconnect eligibility (unit `test_admission_rules`; e2e recovery group and admin pair);
+  public active-match admission (recovery group lobby is public; private uses the same admission code,
+  unit-tested, and the migration group's private lobby readmits reconnecting players); snapshot
+  creation/validation/versioning/restore/incomplete (unit `test_state_registry`,
+  `test_snapshot_transfer`); late-join sync, disconnect detection, intentional leave, reservation
+  expiry and character cleanup, kicked exclusion (recovery group, migration group); host eligibility and
+  deterministic selection (unit `test_host_selector`); voluntary transfer, graceful departure, crash
+  migration, obsolete authority (epoch checks: unit snapshot tests; e2e old host steps down and
+  reconnects at the new epoch), no duplicate authority (exactly one host per epoch in the groups),
+  player/physics/admin restoration (migration group: positions, ball holder, door; unit session
+  state), voice lifecycle (transport connected again after reconnect and after migration; released on
+  cancel), cancellation (Leave while reconnecting), failure (state machine deadlines, unit),
+  session termination (End Session without migration).
 - EOS two-identity behaviour (promotion speed, P2P on new epochs, RTC continuity): HUMAN TEST
-  REQUIRED (docs/batch04/PLAYTEST.md).
+  REQUIRED (docs/batch04/PLAYTEST.md). ENet and single-identity EOS results do not establish
+  production EOS host migration.
 
 ### Cancellation, failure and cleanup (Tasks 38, 40)
 - Every recovery path has a way out: the overlay's Leave (any phase), the progress screen's Cancel while

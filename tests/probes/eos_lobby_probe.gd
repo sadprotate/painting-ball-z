@@ -51,6 +51,24 @@ func _lobby_case(public: bool) -> void:
 		_check("public code resolves via search-by-id", resolved, found.get("error", ""))
 	else:
 		print("PROBE info: private code lookup -> %s" % ("found by search-by-id" if resolved else "not returned by search; join-by-id fallback will be used"))
+	# Batch 04 (recovery.md): the lobby owner is this host; a takeover re-hosts on the epoch-1 socket
+	# and publishes EPOCH/PLAYERS/RESERVED, which a code lookup reads back.
+	var me := Online.provider.local_user_id
+	_check("%s lobby owner is the host" % kind, Online.provider.lobby_owner_id() == me, Online.provider.lobby_owner_id())
+	var expected: Variant = Session.become_host(1, "", false)
+	_check("%s re-hosted on the epoch-1 socket" % kind, expected != null and Session.epoch == 1 and Session.connection_status_text() == "Hosting",
+			Session.connection_status_text())
+	# The host's heartbeat republishes the real counts (players/reserved), so set what is true.
+	var updated := await Online.provider.update_lobby({epoch = 1, players = Session.connected_count(), reserved = Session.reserved_count(), status = "in_match", late_join = true})
+	_check("%s recovery attributes updated" % kind, updated.ok, updated.get("error", ""))
+	await get_tree().create_timer(2.0).timeout
+	var again := await Online.provider.find_lobby_by_code(code)
+	if again.ok and not again.lobby.get("partial", false):
+		var l: Dictionary = again.lobby
+		_check("%s recovery attributes read back" % kind, int(l.get("epoch", -1)) == 1 and int(l.get("players", -1)) == Session.connected_count() 				and int(l.get("reserved", -1)) == Session.reserved_count() and l.get("late_join") == true and str(l.get("status")) == "in_match",
+				"epoch=%s players=%s reserved=%s late_join=%s status=%s" % [l.get("epoch"), l.get("players"), l.get("reserved"), l.get("late_join"), l.get("status")])
+	else:
+		print("PROBE info: %s lobby not returned by search after the update (%s)" % [kind, again.get("error", "partial")])
 	await Session.leave()
 	_check("%s lobby left" % kind, Session.state == Session.State.MAIN_MENU and Online.provider.current_lobby_id() == "", "")
 	await get_tree().create_timer(2.0).timeout

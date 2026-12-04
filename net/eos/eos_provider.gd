@@ -909,8 +909,10 @@ static func _p2p_field(data: Variant, key: String, fallback: Variant = "?") -> V
 
 
 ## P2P socket per lobby and authority epoch ("S" + code; "-" + epoch after a host change).
+## "S" + code, then "E" + epoch after a host change. Alphanumeric only: EOSG refuses other
+## characters ("Socket id is not valid", found by eos_lobby_probe in Batch 04 with "-").
 func _socket_name(epoch: int = 0) -> String:
-	return ("S" + _lobby_code + ("" if epoch == 0 else "-%d" % epoch)).left(32)
+	return ("S" + _lobby_code + ("" if epoch == 0 else "E%d" % epoch)).left(32)
 
 
 # --- Helpers --------------------------------------------------------------------------------

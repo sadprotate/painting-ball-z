@@ -48,7 +48,7 @@ Branch: `MFT-04-PG` (from `main` @ `62cbb88`). Developer: PG. Target version: 0.
 - [x] 41 — Diagnostics and clean status presentation
 - [x] 42 — Update Batch 03 human validation records
 - [x] 43 — Testing environment and development test tools
-- [ ] 44 — Focused automated recovery tests
+- [x] 44 — Focused automated recovery tests
 - [ ] 45 — Final integration and regression testing
 - [ ] 46 — Categorized implementation documentation
 - [ ] 47 — Human playtest checklist
@@ -68,6 +68,7 @@ Branch: `MFT-04-PG` (from `main` @ `62cbb88`). Developer: PG. Target version: 0.
 - **38, 40:** Reviewed every exit path (overlay Leave, Cancel while loading, Exit Game, deadlines). New e2e steps in `client_recover`: rejoin the running match, simulated interruption, Leave while reconnecting → main menu at once and still there 4 s later; lobby, world, snapshot queues, roster, epoch, voice transport and rejoin record all released. PASS (ENet). Documented in recovery.md "Cancellation, failure and cleanup".
 - **39:** Limited to the application (no router/Wi-Fi/firewall/ISP work, per brief). Sign-in timeouts: automatic retries (`online/sign_in_attempts` 3, waits 2/5 s) and use of a late EOS answer, with timing logs (networking.md). Real EOS: normal sign-in PASS; forced 0.3 s timeout via a temporary `override.cfg` (removed) → late answer used, READY: PASS. Recovery reliability on lossy links: the client loop, snapshot resends and incomplete-transfer detection cover lost packets; ENet packet-throttle note in sessions.md stays. Laptop behaviour: HUMAN TEST REQUIRED.
 - **42:** Batch 03 records updated with the owner's results from the Batch 04 brief (docs/batch03/PLAYTEST.md "Owner results reported in the Batch 04 brief", STATUS.md closure and check table). Outstanding checks moved into the Batch 04 PLAYTEST.md (Task 47); nothing marked passed that the owner did not report.
+- **44:** Coverage map in recovery.md "Tests". Added: voice transport connected again after reconnect and after crash migration (e2e), recovery group lobby now public. **Real EOS** (one identity) `eos_lobby_probe` extended: owner = host, re-host on the epoch-1 socket, recovery attributes read back. Its first run FAILED: EOSG rejects `-` in socket names ("Socket id is not valid"), so every EOS host change would have failed to create the new host socket; ENet could not show this. Fixed (`"S" + code + "E" + epoch`); rerun PASS (public and private). ENet groups and pairs PASS. Two-identity EOS (promotion, P2P on the new epoch, RTC continuity): HUMAN TEST REQUIRED.
 
 ## Decisions
 - D1 (Task 04, no owner guidance): host successor = EOS lobby owner; deterministic fallback by join order because client↔client latency cannot be measured in the star topology (CLAUDE.md §5 asks for best measured latency; documented deviation, recovery.md).
@@ -80,6 +81,7 @@ Branch: `MFT-04-PG` (from `main` @ `62cbb88`). Developer: PG. Target version: 0.
 ## Questions
 
 ## Issues
+- I1 (Task 44, fixed): EOS epoch socket names with `-` were refused by EOSG; found by the real-EOS probe, not by ENet.
 
 ## Releases
 

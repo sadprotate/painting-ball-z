@@ -9,6 +9,8 @@ extends NetworkProvider
 
 ## Keep listening this long for a late success after a timeout/cancel, to release resources.
 const LATE_CALLBACK_WINDOW_SEC := 60.0
+## Waits before sign-in attempts 2, 3, ... after a timeout (Task 39).
+const SIGN_IN_RETRY_SEC: Array[float] = [2.0, 5.0]
 ## Provider-neutral lobby keys -> EOS attribute keys (EOS upper-cases keys in transit).
 const ATTRIBUTE_KEYS := {
 	name = "NAME", host_name = "HOSTNAME", code = "CODE", app_version = "APPVER",
@@ -170,7 +172,37 @@ func _authenticate() -> void:
 	_set_status(Status.READY, "Online (EOS)")
 
 
+## Batch 04 Task 39 (networking.md "Intermittent sign-in timeouts"): a sign-in that times out is
+## retried automatically (online/sign_in_attempts, default 3; waits SIGN_IN_RETRY_SEC), and an EOS
+## answer that arrives after an attempt's timeout is logged with its delay and, when it is a
+## success, used instead of starting another attempt.
 func _device_login() -> Dictionary:
+	var attempts := clampi(int(Product.online("sign_in_attempts", 3)), 1, 5)
+	var result := {}
+	for attempt in attempts:
+		var started := Time.get_ticks_msec()
+		var late: Array = [null]
+		result = await _device_login_once(func(data: Dictionary) -> void:
+			late[0] = data
+			AppLog.info("eos", "Sign-in answer (%s) arrived %.1f s after the attempt started, after its timeout." % [
+				EOS.result_str(int(data.get("result_code", -1))), (Time.get_ticks_msec() - started) / 1000.0]))
+		if not result.get("timed_out", false) or attempt == attempts - 1:
+			break
+		var wait: float = SIGN_IN_RETRY_SEC[mini(attempt, SIGN_IN_RETRY_SEC.size() - 1)]
+		AppLog.warn("eos", "Sign-in attempt %d of %d timed out after %.1f s; retrying in %.0f s." % [
+			attempt + 1, attempts, (Time.get_ticks_msec() - started) / 1000.0, wait])
+		_set_status(Status.AUTHENTICATING, "Signing in to Epic Online Services (attempt %d of %d)..." % [attempt + 2, attempts])
+		await get_tree().create_timer(wait, true, false, true).timeout
+		if late[0] != null:
+			var r: Dictionary = (late[0] as Dictionary).duplicate()
+			r.ok = true
+			r.error = ""
+			AppLog.info("eos", "Using the late sign-in answer of attempt %d." % (attempt + 1))
+			return r
+	return result
+
+
+func _device_login_once(on_late_success: Callable) -> Dictionary:
 	return await _eos_call("Sign-in", IEOS.connect_interface_login_callback,
 		func(tag: int) -> void:
 			var opts := EOS.Connect.LoginOptions.new()
@@ -181,7 +213,7 @@ func _device_login() -> Dictionary:
 			opts.user_login_info = EOS.Connect.UserLoginInfo.new()
 			opts.user_login_info.display_name = Settings.get_player_name()
 			opts.client_data = tag
-			EOS.Connect.ConnectInterface.login(opts))
+			EOS.Connect.ConnectInterface.login(opts), -1.0, on_late_success)
 
 
 func _on_auth_expiration(_data: Dictionary) -> void:

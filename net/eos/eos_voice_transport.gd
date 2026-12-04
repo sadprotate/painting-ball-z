@@ -241,7 +241,7 @@ func _timeout_message() -> String:
 		return base + ": EOS gives no voice room for this lobby. Leave and join the lobby again."
 	if int(p.rtc.get("before_join", 0)) == 0 and (p.sdk_log == null or p.sdk_log.voice_host == ""):
 		return base + ": EOS has not started joining the lobby's voice room. Leave and join the lobby again."
-	return base + ". Still waiting for Epic's voice service (details in F3 and the log)."
+	return base + ". Still waiting for Epic's voice service (details in the diagnostics overlay and the log)."
 
 
 ## A repair the player can start for this transport's failure, or "" (VoiceTransport contract).
@@ -266,7 +266,7 @@ static func repair_result(r: Dictionary) -> Dictionary:
 	return {ok = ok, restart = ok, message = READY_TEXT if ok else FAILED_TEXT,
 		detail = "%s
 
-F3 (Voice certificates) and the log have the technical details." % str(r.get("message", ""))}
+The diagnostics overlay (Voice certificates) and the log have the technical details." % str(r.get("message", ""))}
 
 
 ## Before joining: whether this PC can probably reach the voice service ({} when not checked).

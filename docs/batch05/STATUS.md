@@ -52,11 +52,11 @@ Branch: `MFT-05-PG` (from `main` @ `727225a`). Developer: PG. Target version: 0.
 - [x] 45 â€” Extensible settings registration
 - [x] 46 â€” Configurable settings and category visibility
 - [x] 47 â€” Settings during multiplayer and recovery
-- [ ] 48 â€” Preserve outstanding Batch 06 requirements
+- [x] 48 â€” Preserve outstanding Batch 06 requirements
 - [x] 49 â€” Focused automated settings and input tests
-- [ ] 50 â€” Final integration and regression pass
-- [ ] 51 â€” Categorized developer documentation
-- [ ] 52 â€” Human playtest checklist
+- [x] 50 â€” Final integration and regression pass
+- [x] 51 â€” Categorized developer documentation
+- [x] 52 â€” Human playtest checklist
 - [ ] 53 â€” Windows export and automatic GitHub prerelease
 - [ ] 54 â€” Batch completion report
 
@@ -78,6 +78,10 @@ Branch: `MFT-05-PG` (from `main` @ `727225a`). Developer: PG. Target version: 0.
 - **34–40 (controllers):** `core/input_devices.gd` autoload; Xbox default layout in `[input]`; analog move/look with deadzones and sensitivity; controller bindings; menu navigation (B back on every screen, `App.focus_default()`); hot-plug and one active controller; PlayStation button names. Unit `controller_defaults`, `rebinding` PASS with simulated events; no physical controller available to Claude: HUMAN TEST (PLAYTEST Part B).
 - **41–46 (theme, identity, defaults, EOS docs, registration, visibility):** theme variations SectionLabel/FeedbackLabel/HudLabel + separator, `UIKit` row helpers and spacing constants; `product/logo`, `product/menu_background(_color)`, `online/default_lobby_public`, `online/default_late_join`, `game/third_person_enabled`, `game/controller_enabled`, `settings_ui/hidden`; developer vs player configuration table (settings_ui.md), EOS project replacement guide (networking.md, no credentials changed or rotated); registration and visibility API with examples.
 - **47 (settings during multiplayer):** settings are local only (never in session/world state or sent), so they survive late join, restart, return to lobby, reconnection, transfer and migration; the settings window never pauses the tree, and the Batch 04 recovery freeze is unchanged. Input stays gated while menus are open (keyboard, mouse and controller; unfocused windows ignore controllers). New e2e step in `client_play`: with the settings window open the client changes FOV, graphics preset, sprint mode, music volume and render scale and saves; the session stays ACTIVE with both players, no freeze, no pause; the movement/correction/recovery checks then pass on the same session. `run_pair.sh host_play:client_play --provider=enet --e2e-with-app` → host PASS, client PASS (ENet, not EOS evidence).
+- **48 (Batch 06 carry-over):** nothing deferred was marked passed; the list (automatic reconnection without restart, reserved reconnection with late join off, recovery and administration with 3+ players, group voice, vote kick and thresholds, latency/reliability-based host selection, laptop sign-in timeouts, packet-loss observations, shutdown warnings, voice setup dialog and F3 visual checks, F8 on the owner's PCs, eight-player performance) is kept in CLAUDE.md §10 and PLAYTEST.md "Carried to Batch 06". No related regression found in Batch 05.
+- **50 (regression):** see Check.
+- **51 (docs):** settings_ui.md (window, architecture, categories, video, graphics, identity/defaults, extension examples), controls.md (registry, bindings, rebinding, controllers, gating), player.md (camera settings, toggles), audio.md (volume settings, focus mute, device fallback), communication.md (Voice page integration), networking.md (configuring another game's EOS project), architecture.md (autoloads, identity keys, local-only settings), testing_diagnostics.md, README index. Player-facing texts no longer name F3 literally (overlay hint follows the binding; voice messages say "diagnostics overlay").
+- **52 (playtest):** `docs/batch05/PLAYTEST.md`: Part A desktop (17 checks), Part B controller (8 checks, NOT RUN if no controller), Part C desktop + laptop (4 short checks), Batch 06 carry-over. Version 0.0.5, protocol 4 (no network message changed).
 
 ## Decisions
 - Tasks 05–46 were developed together because every category is defined in one shared registry/schema and one settings window; they are committed together (with their tests and docs) instead of one commit per task.
@@ -94,3 +98,8 @@ Branch: `MFT-05-PG` (from `main` @ `727225a`). Developer: PG. Target version: 0.
 - Unit test runs end with "ObjectDB instances leaked at exit" from UI sounds still playing at teardown (test artefact, also before Batch 05 changes); not a product leak.
 
 ## Check
+Final integration/regression pass (2026-12-04, PG desktop):
+- `bash tests/run_regression.sh <godot> <dir> enet`: 27/27 PASS — eosg_smoke, core_config, compile_all, unit, voice_setup, player_course, test_map, acoustics, settings_set/check, voice_solo, session_ui, session_private, badproto, gameplay_ui (with the new mid-match settings step), objects, voice, admin, vote (3 instances), host_leave, host_crash, recovery, migration, devkeys, cancel_join, offline_guard, bad_code. ENet session tests are not EOS evidence.
+- Real EOS (one Windows identity, dev1): online_probe (READY), eos_lobby_probe, eos_p2p_probe, browser_probe, voice_solo_probe → all exit 0 (PASS). Two-identity EOS sessions need two PCs: HUMAN TEST (PLAYTEST Part C).
+- Windowed `input_gate_probe` 63 checks PASS; after the version bump and last text edits: unit 42/42, compile 139 files, core_config PASS.
+- NOT RUN here: physical controllers, real display mode changes on monitors, multi-monitor, two-PC EOS checks, visual review of every page (two screenshots reviewed: Video, Gameplay).

@@ -76,7 +76,7 @@ Lock: `<profile dir>/instance.lock` holds `pid unix_time`, rewritten every 2 s; 
 - Batch 01 T04–T05: module layout, `Product`, `Profile`, `Settings`, `TextRules`.
 - Batch 01 T25: export metadata moved from an editor plugin to `tools/export_windows.ps1` (plugin overrides are ignored by CLI exports).
 
-## Windows export (Batch 01 Task 25; Batch 02: version 0.0.2, protocol 2; Batch 03: version 0.0.3, protocol 3)
+## Windows export (Batch 01 Task 25; Batch 02: version 0.0.2, protocol 2; Batch 03: version 0.0.3, protocol 3; Batch 04: 0.0.4, protocol 4; Batch 05: 0.0.5, protocol 4 unchanged)
 Prerequisites: Godot 4.7.2 **mono** export templates installed (Editor > Manage Export Templates; PG has them) and a filled `config/eos_credentials.cfg`.
 
 `powershell -ExecutionPolicy Bypass -File tools\export_windows.ps1 -Godot "<Godot console exe>"`

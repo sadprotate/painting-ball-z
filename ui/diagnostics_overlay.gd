@@ -56,7 +56,7 @@ func _process(delta: float) -> void:
 		return
 	_timer = 0.25
 	_label.custom_minimum_size.x = clampf(get_viewport_rect().size.x - 48.0, 200.0, MAX_WIDTH)
-	_version.text = "%s · F3 to hide" % Product.build_info()
+	_version.text = "%s · %s to hide" % [Product.build_info(), PlayerInput.action_label(&"toggle_diagnostics")]
 	_metrics.text = metrics_line()
 	var provider := Online.provider
 	var host := Session.host_entry()

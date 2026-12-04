@@ -243,7 +243,7 @@ Capture gain range/default; VAD threshold range/default, activation frames, hang
   - SDK timing warnings are ignored.
   - The most important problem of the lobby is kept (`voice_problem`): certificate > connection > error > warning; a later, lesser line never replaces it. It is reset on leaving.
   - `voice_failure_detected` reaches `EOSProvider._on_voice_failure` (`rtc.failure`, F3 "failure: certificate"). The voice server host comes from the SDK's join line.
-- **Immediate, specific failure:** on `certificate` the voice channel fails at once with `EOSVoiceTransport.CERTIFICATE_MESSAGE`, shown in the lobby. The 20 s timeout names the likely cause:
+- **Immediate, specific failure:** on `certificate` the voice channel fails at once with `EOSVoiceTransport.CERTIFICATE_MESSAGE` (round 6: "Voice chat setup needed: a Windows security certificate is missing."), shown in the lobby. The 20 s timeout names the likely cause:
   - offline network;
   - certificate;
   - voice server unreachable (firewall, proxy, security program);
@@ -253,12 +253,15 @@ Capture gain range/default; VAD threshold range/default, activation frames, hang
   
   Microphone problems stay separate (`Microphone:` line). A late room connection still recovers the channel.
 - **Voice server check** (`verify_server`, once per host after a certificate failure). It opens a TCP connection and a TLS handshake that verifies the chain and the name against the current Windows roots, then closes; no data is sent. Results: trusted / untrusted (missing root, or a program intercepting secure connections) / unreachable (firewall, proxy, network) / no address / timeout.
-- **Repair, started by the player only:**
-  - Where: "Repair voice certificate…" in the lobby while voice is not connected, and on a failed voice self-test (`VoiceTransport.repair_action`/`run_repair`, `ui/voice_repair.gd` `VoiceRepair`).
-  - It explains the step and asks for confirmation; Escape cancels and nothing runs.
-  - It then runs `%SystemRoot%\System32\curl.exe` (absolute path, fixed arguments, no `--ssl-no-revoke`) on Epic's documented URL in a thread (≤ 30 s), reads the store again, and reports "Windows now has …, Restart MFT" (button `Restart MFT`, same command line) or "Windows did not add … Run Windows Update".
-  - MFT installs no certificate, never disables, bypasses or ignores certificate verification, changes no Windows setting and sends no player data.
-  - A Windows without `curl.exe` (before Windows 10 1803) gets the Windows Update message.
+- **Repair ("Voice chat setup"), started by the player only.** The mechanism is unchanged since round 5; round 6 reworded the dialogs (owner brief "Batch 03 Final Corrections" 03):
+  - Where: the lobby offers the dialog **by itself once per game run** when voice fails and `repair_action()` is available (`VoiceRepair.offer`; not during `--voice-selftest`), and keeps an **Enable Voice Chat…** button while voice is not connected. A failed voice self-test offers it in its result dialog. Code: `VoiceTransport.repair_action`/`repair_explanation`/`run_repair`, `ui/voice_repair.gd` `VoiceRepair` (one flow at a time).
+  - Consent: **Voice chat setup** — "Voice chat requires a Windows security certificate that is currently missing. Allow Windows to retrieve the required certificate from Microsoft's trusted certificate service." → **Enable Voice Chat** / **Not Now**. Not Now has the focus and is the Escape choice, so Enter while typing in chat cannot consent; nothing runs without Enable Voice Chat.
+  - It then runs `%SystemRoot%\System32\curl.exe` (absolute path, fixed arguments, no `--ssl-no-revoke`) on Epic's documented URL in a thread (≤ 30 s; notice "Windows is retrieving the certificate…") and reads the store again (`EOSCertificates.repair`, unchanged).
+  - Success: **Voice chat ready** — "The required security certificate is now available. Restart the game to enable voice communication." → **Restart Game** (same command line) / **Later** (Escape).
+  - Failure: **Voice chat setup** — "Voice chat setup could not be completed. Check the internet connection or run Windows Update, then try again. You can keep playing without voice chat." → **Retry** / **Details** / **Continue Without Voice** (Escape). Details shows the technical result (`EOSVoiceTransport.repair_result` keeps `EOSCertificates.repair`'s message: exit code, curl output, policy/Windows Update hint) and returns.
+  - Player-facing texts contain no SSL/TLS/RTC/EOS/root wording (unit check); the technical detail stays in F3 (`Voice certificates:`, `failure: certificate`, the SDK's most important problem), the log and Details. The procedure is never described as approving a game-specific certificate.
+  - MFT installs no certificate, never disables, bypasses or ignores certificate verification, changes no Windows or firewall setting and sends no player data. Players can always continue without voice.
+  - A Windows without `curl.exe` (before Windows 10 1803) gets the failure dialog; Details says to run Windows Update.
 - Self-test: `PASS/FAIL Windows root certificates for Epic's voice service (…)` before the room join (not fatal). On FAIL the result dialog offers the repair.
 
 **Rejected:**
@@ -271,7 +274,7 @@ Capture gain range/default; VAD threshold range/default, activation frames, hang
 
 **Distribution strategy (for MFT-based games):**
 1. Ship the detection, checks and the player-started repair (this round).
-2. Document a pre-flight for players and testers: R1/R2 in PLAYTEST.md "Round 5". A store page or installer FAQ can say "if voice reports a missing certificate, use Repair voice certificate or run Windows Update".
+2. Document a pre-flight for players and testers: R1/R2 in PLAYTEST.md "Round 5". A store page or installer FAQ can say "if voice chat asks for setup, choose Enable Voice Chat or run Windows Update".
 3. An installer, if a future game has one, may run the same Windows TLS request with the player's consent. It must never import certificates itself.
 4. Re-check Epic's chain and the SDK release notes when updating the EOS SDK (Batch 06 release check), and update `VOICE_ROOTS` if Epic's voice service changes CA.
 
@@ -280,7 +283,11 @@ Tests (2026-12-03, desktop, which has the root):
 - `voice_cert_probe` 12/12 PASS: store; voice server trusted; laptop condition reproduced by removing the two roots; unreachable; no address; runner and exit codes; missing `curl.exe`.
 - `voice_cert_flow_probe` 14/14 PASS with real EOS (dev1): the laptop's SSL line injected, the channel fails with the message, lobby button and text, F3 lines, server check, real connection recovers, leave forgets, confirmation gate.
 
-The real repair was not run (it can add a root to this PC's store). Laptop: HUMAN TEST REQUIRED.
+The real repair was not run here (it can add a root to this PC's store).
+
+**Human result (round 5 playtest, owner, 2026-12-03): PASS on the laptop.** It detected the problem by itself, offered the repair, asked for consent, and the repair restored voice; no manual certificate installation, PowerShell/CMD or firewall change was needed. Desktop and laptop then talked through EOS voice in both directions.
+
+Round 6 tests (2026-12-03, desktop): unit `voice_certificates` (+ `repair_result` wording, non-technical texts) PASS; `voice_setup_dialog_probe` 15/15 PASS (scripted transport: consent with Not Now focused, Escape = Not Now, one flow at a time, success → Restart Game / Later without restarting, failure → Details and back, Retry, Escape = Continue Without Voice, offered once per run); `voice_cert_flow_probe` 19/19 PASS with real EOS (lobby text and Enable Voice Chat button, dialog offered by itself, Escape runs nothing, not offered twice, plus the round 5 checks); `voice_cert_probe` 12/12 PASS (mechanism unchanged). The round 6 dialogs are **not** human-tested (the laptop now has the root; this desktop's store was not changed to reproduce the condition).
 
 ### Voice self-test
 `MFT.exe -- --voice-selftest` (source: `godot --path . -- --voice-selftest`): `VoiceSelfTest` (`audio/voice/voice_self_test.gd`, added by `App._ready`) waits for sign-in, hosts a private one-player lobby in echo mode, sends 1.5 s of a quiet 330 Hz tone (never the microphone) straight to the transport and checks: frames accepted, the server delivers this player's stream, the tone came back (frames with sound ≥ half of the sent frames), played through a voice speaker, Voice bus peak above −60 dB (windowed only). It logs `[voice-test]` lines with the transport diagnostics, leaves the lobby and shows a PASS/FAIL dialog; the player hears a short tone. It proves sign-in, room connection, sending, the server round trip, receiving and playback on that PC and network; it cannot prove that two players hear each other. `MFT.exe -- --voice-echo` starts the normal game in echo mode: host a lobby and speak to hear your real microphone back through EOS.

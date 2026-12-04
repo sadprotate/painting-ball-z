@@ -850,6 +850,16 @@ func test_voice_certificates() -> void:
 	check(EOSCertificates.store_ok(one) and EOSCertificates.store_text(one).contains("Amazon Root CA 1 missing")
 		and EOSCertificates.store_text(one).contains("Starfield Services Root CA G2 present"), "store text names each root (%s)" % EOSCertificates.store_text(one))
 	check(EOSCertificates.store_text({}) == "Windows root store not readable", "unreadable store")
+	# Round 6: the repair result is worded for the player; the technical text moves to `detail`.
+	var ok := EOSVoiceTransport.repair_result({ok = true, message = "Windows now has a root certificate (x).", detail = "exit 0, HTTP 200"})
+	check(ok.ok and ok.restart and ok.message == EOSVoiceTransport.READY_TEXT, "successful repair: ready text, restart")
+	var bad := EOSVoiceTransport.repair_result({ok = false, message = "Windows did not add the missing root certificate (exit 6).", detail = "exit 6"})
+	check(not bad.ok and not bad.restart and bad.message == EOSVoiceTransport.FAILED_TEXT and bad.detail.contains("(exit 6)"),
+		"failed repair: short text, technical detail kept")
+	for text: String in [EOSVoiceTransport.CERTIFICATE_MESSAGE, EOSVoiceTransport.SETUP_TEXT, EOSVoiceTransport.READY_TEXT, EOSVoiceTransport.FAILED_TEXT]:
+		var lower := text.to_lower()
+		check(not (lower.contains("ssl") or lower.contains("tls") or lower.contains("eos") or lower.contains("rtc") or lower.contains("root")
+			or lower.contains("epic") or lower.contains("game-specific")), "player-facing text is non-technical: %s" % text.left(40))
 
 
 func test_voice_failure_classification() -> void:

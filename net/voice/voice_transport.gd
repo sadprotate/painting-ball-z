@@ -58,21 +58,23 @@ func diagnostics_lines() -> PackedStringArray:
 	return PackedStringArray()
 
 
-## A repair the player can start for the current failure (button label), or "" when none
-## (round 5: EOS offers its voice certificate repair). Shown in the lobby and after the self-test.
+## A repair the player can start for the current failure (its action label, e.g. "Enable Voice
+## Chat"), or "" when none (round 5: EOS offers its voice certificate repair). Shown in the lobby
+## and after the self-test; VoiceRepair runs the dialogs.
 func repair_action() -> String:
 	return ""
 
 
-## What the repair does, for its confirmation dialog.
+## What the repair does, for its consent dialog (short, player-facing).
 func repair_explanation() -> String:
 	return ""
 
 
-## Runs the repair (awaitable). Returns {ok, message, restart}: `restart` asks the player to
-## restart the game for the repair to take effect.
+## Runs the repair (awaitable). Returns {ok, message, restart, detail}: `message` is short and
+## player-facing, `detail` the optional technical explanation, `restart` asks the player to restart
+## the game for the repair to take effect.
 func run_repair() -> Dictionary:
-	return {ok = false, message = "No repair is available.", restart = false}
+	return {ok = false, message = "No repair is available.", restart = false, detail = ""}
 
 
 ## Optional check before joining (voice self-test): {ok, label, detail}, or {} when none.

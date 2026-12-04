@@ -139,6 +139,26 @@ Branch: `MFT-03-PG` (from `main` @ `2156942`). Developer: PG.
 
 - P04/P06/P07 regression (2026-12-03, desktop): `run_regression.sh … enet` 23 checks: 21 PASS on the first run; `settings_set`/`settings_check` FAIL (parse error: the probe still counted the microphone capture bus removed by the round 4 rewrite) → expectation updated (exactly the six layout buses) → PASS. Windowed `input_gate_probe` 59/59 PASS (push-to-talk, menus, chat, Microphone Off, microphone test). `mic_device_probe` 18/18 PASS (no microphone code change since). Real EOS, dev1: `voice_solo_probe` PASS (session path: room connected, 119 frames accepted, hangover, Microphone Off mid-transmission, release on leave), voice self-test PASS ×3. Pipeline stages proved on one PC: capture with sound → gate → transport accepted → Epic voice server → returned with sound → playback → Voice bus output (self-test, echo mode). Not provable with one identity: a second participant in the room and its audio. A second Windows account would give a second identity (needs the owner; PLAYTEST.md "Round 4"). Not rerun (code unchanged this round): acoustics/footsteps/interaction sounds beyond the `acoustics` probe, Player Stats & Management beyond the admin pair, recording station beyond unit tests.
 
+## Round 6 — final corrections, human approval and merge (owner brief 2026-12-03 "Batch 03 Final Corrections, Human Approval and Merge", PROMPT.md)
+- [x] 01/02 — Round 5 human results recorded (PLAYTEST.md "Results", round 5 table; only explicitly confirmed items marked PASS)
+- [x] 03 — Certificate repair dialogs simplified ("Voice chat setup" / "Voice chat ready", Retry / Details / Continue Without Voice); repair mechanism unchanged
+- [ ] 04 — F3 top line: FPS, ping, packet loss
+- [ ] 05 — Radio demonstration verified and documented; human test deferred to Batch 04
+- [ ] 06 — Outstanding human checks carried into Batch 04; group tests into Batch 06
+- [ ] 07 — Focused tests and one regression pass; outstanding technical issues reviewed
+- [ ] 08 — Final documentation, roadmap
+- [ ] 09 — Export, package, release round 6
+- [ ] 10 — Pull request and merge into `main`
+
+**Human validation (owner, round 5 build, desktop + laptop over EOS, 2026-12-03):** the built-in certificate repair fixed the laptop (detected automatically, repair offered, consent asked, voice restored; no manual certificate installation, PowerShell/CMD or firewall change). Real two-computer EOS voice works in both directions. Confirmed items: PLAYTEST.md round 5 table. **BUG-001 closed.** The round 6 corrections below are **not** human-tested.
+
+- 03 (round 6): player-facing texts only; `EOSCertificates.repair` (Windows' `curl.exe` on Epic's documented URL, store re-read) is unchanged.
+  - `EOSVoiceTransport`: short `CERTIFICATE_MESSAGE` ("Voice chat setup needed: a Windows security certificate is missing."), `SETUP_ACTION`/`SETUP_TEXT`/`READY_TEXT`/`FAILED_TEXT` (the owner's wording), `repair_result()` moves the technical message to `detail`.
+  - `ui/voice_repair.gd` `VoiceRepair`: consent (Enable Voice Chat / Not Now; Not Now focused and the Escape choice), working notice, success (Restart Game / Later), failure (Retry / Details / Continue Without Voice); one flow at a time; `offer()` once per run.
+  - Lobby: button "Enable Voice Chat…"; the setup dialog appears by itself once per game run when voice fails this way (not during `--voice-selftest`).
+  - `ModalDialog`: optional `focus_choice`.
+  - Tests: compile 123/0; unit 25/25 (incl. `repair_result` wording and non-technical texts); new `voice_setup_dialog_probe` 15/15 (scripted transport, never the real repair); `voice_cert_flow_probe` 19/19 with real EOS (one screenshot inspected: neutral dialog over the lobby, Not Now focused, code masked); `voice_cert_probe` 12/12. The real repair was not run and this desktop's certificate store was not changed.
+
 ## Progress notes
 - 01: Working directory is the MFT repo. Godot `4.7.2.stable.mono.official.ed1daf0bf` (exit 0). After fetch, `main` = `origin/main` = `2156942` (round 3 acceptance merge, PR #4), working tree clean, no merge/rebase in progress, no open pull requests (PRs #1–#4 merged). `origin/MFT-02-PG` is an ancestor of `main`. No `MFT-03-PG` existed locally or on GitHub; created from `main`. Branches `MFT-00/01/02-PG` and the six playtest tags preserved. EOS credentials file (gitignored) and renderer untouched.
 - 02: CLAUDE.md: roadmap order 00–06 kept (00–02 completed, 03 current); Batch 03 entry rewritten with the confirmed communication/administration decisions; match timer and add-time removed from §5 (lifecycle, host migration, administration), §6 acceptance and the 03/04 roadmap entries; permanent boundaries extended (match timers/countdowns/duration/add-time, scoring, kills, deaths, rankings/scoreboards, team/party systems, voice cloning/impersonation/transformation, permanent microphone recordings). New §5 voice/text rules (global text only, voice activation default, propagation rules, remote playback, temporary local recorder) and administration rules (Player Stats & Management, global mute, kick exclusion, vote-kick formula, host never vote-kicked). The old line "Do not record … player voices" became: never record other players, recordings are local, temporary and explicit. Playtest release workflow (§7) unchanged.

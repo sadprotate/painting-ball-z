@@ -18,7 +18,13 @@ extends VoiceTransport
 ## offered to the player is EOSCertificates.repair (communication.md "Voice certificate failure").
 
 const CONNECT_TIMEOUT_SEC := 20.0
-const CERTIFICATE_MESSAGE := "Voice can't connect: Windows on this PC is missing the root certificate that Epic's voice service uses, so the secure connection is refused. Use Repair voice certificate, then restart MFT."
+## Player-facing texts of the certificate case (round 6: short and non-technical; the technical
+## detail stays in F3, the log and the setup dialog's Details). VoiceRepair shows them.
+const CERTIFICATE_MESSAGE := "Voice chat setup needed: a Windows security certificate is missing."
+const SETUP_ACTION := "Enable Voice Chat"
+const SETUP_TEXT := "Voice chat requires a Windows security certificate that is currently missing. Allow Windows to retrieve the required certificate from Microsoft's trusted certificate service."
+const READY_TEXT := "The required security certificate is now available. Restart the game to enable voice communication."
+const FAILED_TEXT := "Voice chat setup could not be completed. Check the internet connection or run Windows Update, then try again. You can keep playing without voice chat."
 const MAX_QUEUE := 400  # ~0.5 s per participant for eight participants
 
 ## Development/diagnostic echo mode (`-- --voice-echo`): the EOS voice server returns this
@@ -240,20 +246,27 @@ func _timeout_message() -> String:
 
 ## A repair the player can start for this transport's failure, or "" (VoiceTransport contract).
 func repair_action() -> String:
-	return "Repair voice certificate" if _provider().certs.needs_repair() else ""
+	return SETUP_ACTION if _provider().certs.needs_repair() else ""
 
 
 func repair_explanation() -> String:
-	return ("Windows on this PC does not have the root certificate that Epic's voice service uses. MFT will ask Windows to check "
-		+ "the certificate of an Epic service that uses the same certificate, as Epic recommends. If automatic root certificate "
-		+ "updates are on, Windows then adds the missing root certificate from Microsoft's trusted root program.\n\n"
-		+ "MFT installs nothing itself, changes no setting and sends no personal data. This takes up to %d seconds.") % EOSCertificates.REPAIR_TIMEOUT_SEC
+	return SETUP_TEXT
 
 
+## Runs the validated repair unchanged (EOSCertificates.repair: Windows' curl.exe on Epic's
+## documented URL, then a fresh store check) and words the result for the player.
 func run_repair() -> Dictionary:
-	var result: Dictionary = await _provider().certs.repair()
-	result["restart"] = bool(result.get("ok", false))
-	return result
+	return repair_result(await _provider().certs.repair())
+
+
+## Player-facing result of EOSCertificates.repair: {ok, restart, message, detail}. `detail` keeps
+## the technical explanation for the setup dialog's Details (also in F3 and the log).
+static func repair_result(r: Dictionary) -> Dictionary:
+	var ok := bool(r.get("ok", false))
+	return {ok = ok, restart = ok, message = READY_TEXT if ok else FAILED_TEXT,
+		detail = "%s
+
+F3 (Voice certificates) and the log have the technical details." % str(r.get("message", ""))}
 
 
 ## Before joining: whether this PC can probably reach the voice service ({} when not checked).
@@ -261,7 +274,7 @@ func readiness_check() -> Dictionary:
 	var certs := _provider().certs
 	var s := certs.store if not certs.store.is_empty() else EOSCertificates.read_store()
 	return {ok = EOSCertificates.store_ok(s), label = "Windows root certificates for Epic's voice service (%s)" % EOSCertificates.store_text(s),
-		detail = "none of them is present: voice will probably fail; use Repair voice certificate"}
+		detail = "none of them is present: voice will probably fail; use Enable Voice Chat"}
 
 
 func _check_connected() -> void:

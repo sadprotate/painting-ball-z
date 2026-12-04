@@ -42,7 +42,7 @@ func _ready() -> void:
 	_voice = UIKit.label("", &"DimLabel", true)
 	_voice.visible = Product.voice_enabled()
 	left.add_child(_voice)
-	_voice_repair = UIKit.button("Repair voice", func() -> void: VoiceRepair.run(App.instance.dialog_layer(), self))
+	_voice_repair = UIKit.button("Enable Voice Chat", func() -> void: VoiceRepair.run(App.instance.dialog_layer(), self))
 	_voice_repair.visible = false
 	left.add_child(_voice_repair)
 	columns.add_child(left)
@@ -126,6 +126,10 @@ func _refresh() -> void:
 		var repair := Voice.transport.repair_action() if Voice.transport != null and Voice.transport.state != VoiceTransport.State.CONNECTED else ""
 		_voice_repair.visible = repair != ""
 		_voice_repair.text = repair + "…"
+		# Round 6: the "Voice chat setup" dialog appears by itself once per game run (not during the
+		# voice self-test, whose result dialog offers it).
+		if repair != "" and Voice.transport.state == VoiceTransport.State.FAILED and not VoiceSelfTest.requested():
+			VoiceRepair.offer(App.instance.dialog_layer(), self)
 	_start_button.disabled = not Session.can_start()
 	if Session.is_host:
 		_start_hint.text = "Start when everyone, including you, is ready." if not Session.all_ready() else "Everyone is ready."

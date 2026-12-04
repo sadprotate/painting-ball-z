@@ -22,6 +22,9 @@ var spawn_points: Array[Node3D] = []
 func _ready() -> void:
 	if player_config == null:
 		player_config = PlayerConfig.load_default()
+	# Graphics settings that live on the map's Environment (AO, bloom, brightness; settings_ui.md).
+	for node in find_children("*", "WorldEnvironment", true, false):
+		GraphicsSettings.apply_environment((node as WorldEnvironment).environment)
 	var holder := get_node_or_null("SpawnPoints")
 	if holder:
 		for child in holder.get_children():

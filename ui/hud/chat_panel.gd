@@ -74,7 +74,7 @@ func _process(delta: float) -> void:
 
 func _input(event: InputEvent) -> void:
 	# Escape closes the chat before the escape menu sees it.
-	if is_open and event.is_action_pressed("pause_menu"):
+	if is_open and (event.is_action_pressed("pause_menu") or event.is_action_pressed("ui_cancel")):
 		get_viewport().set_input_as_handled()
 		close()
 

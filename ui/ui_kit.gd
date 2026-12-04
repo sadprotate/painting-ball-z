@@ -2,7 +2,16 @@ class_name UIKit
 extends RefCounted
 ## Small helpers for building neutral interface layouts in code. All styling comes from the
 ## project theme (gui/theme/custom = res://ui/theme/mft_theme.tres); nothing here sets colors.
-## Theme type variations: TitleLabel, HeaderLabel, DimLabel.
+## Theme type variations: TitleLabel, HeaderLabel, SectionLabel (settings sections), DimLabel
+## (notes), FeedbackLabel (save confirmations), HudLabel (outlined gameplay text). Spacing and
+## widths below are the shared layout values (docs/features/settings_ui.md "Theme and components").
+
+const SPACING := 12  ## between controls of a row, and around sections
+const PAGE_SPACING := 10  ## between rows of a page
+const ROW_LABEL_WIDTH := 240  ## every settings control starts at the same x
+const CONTROL_MIN_WIDTH := 220
+const CHECK_MIN_WIDTH := 90
+const FOCUS_MARK := "› "  ## shown before a row's name while its control has keyboard/controller focus
 
 
 ## Full-screen container that centers a panel of at least min_size; returns the panel's VBox.
@@ -79,3 +88,68 @@ static func spacer(height: int = 8) -> Control:
 	var c := Control.new()
 	c.custom_minimum_size.y = height
 	return c
+
+
+# --- Settings rows (Batch 05) --------------------------------------------------------------------
+
+## Row with a fixed-width name; add the control(s) after it. The name shows FOCUS_MARK while a
+## control registered with mark_focus() has focus (sliders and check boxes have no frame of their
+## own that a controller user could see).
+static func setting_row(text: String) -> HBoxContainer:
+	var row := hbox(SPACING)
+	var name_label := label(text)
+	name_label.custom_minimum_size.x = ROW_LABEL_WIDTH
+	name_label.clip_text = true
+	row.add_child(name_label)
+	return row
+
+
+static func mark_focus(row: HBoxContainer, control: Control) -> void:
+	var name_label := row.get_child(0) as Label
+	var plain := name_label.text
+	control.focus_entered.connect(func() -> void: name_label.text = FOCUS_MARK + plain)
+	control.focus_exited.connect(func() -> void: name_label.text = plain)
+
+
+## Section heading with a divider (e.g. "First Person" / "Third Person").
+static func section_header(text: String) -> VBoxContainer:
+	var box := vbox(4)
+	box.add_child(spacer(4))
+	box.add_child(label(text, &"SectionLabel"))
+	box.add_child(HSeparator.new())
+	return box
+
+
+static func slider(min_value: float, max_value: float, step: float, value: float) -> HSlider:
+	var s := HSlider.new()
+	s.min_value = min_value
+	s.max_value = max_value
+	s.step = step
+	s.value = value
+	s.custom_minimum_size.x = CONTROL_MIN_WIDTH
+	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	expand(s)
+	return s
+
+
+## Option list that never widens its container (long device names are clipped).
+static func option_button(items: PackedStringArray, selected: int) -> OptionButton:
+	var option := OptionButton.new()
+	option.clip_text = true
+	option.fit_to_longest_item = false
+	option.custom_minimum_size.x = CONTROL_MIN_WIDTH
+	expand(option)
+	for item in items:
+		option.add_item(item)
+	option.select(clampi(selected, -1, items.size() - 1))
+	return option
+
+
+static func check(pressed: bool) -> CheckBox:
+	var box := CheckBox.new()
+	box.button_pressed = pressed
+	box.text = "On" if pressed else "Off"
+	# The engine's minimum width leaves no room for the spacing after the check icon ("O" shown).
+	box.custom_minimum_size.x = CHECK_MIN_WIDTH
+	box.toggled.connect(func(on: bool) -> void: box.text = "On" if on else "Off")
+	return box

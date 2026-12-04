@@ -112,7 +112,7 @@ func _ready() -> void:
 		App.instance.open_settings()
 		await get_tree().create_timer(0.3).timeout
 		var settings: SettingsPanel = App.instance._settings
-		settings._show_page(str(opts["--shot-settings"]) if opts["--shot-settings"] != "true" else "Voice")
+		settings.show_category(str(opts["--shot-settings"]).to_lower() if opts["--shot-settings"] != "true" else "voice")
 		if opts.has("--shot-mic-test"):
 			Voice.set_mic_test(true)
 		if opts.has("--shot-saved"):

@@ -115,6 +115,10 @@ bg_color = Color(0.6, 0.6, 0.6, 1)
 
 [sub_resource type="StyleBoxEmpty" id="empty"]
 
+[sub_resource type="StyleBoxLine" id="separator"]
+color = Color(0.32, 0.32, 0.32, 1)
+thickness = 1
+
 [resource]
 default_font_size = 18
 Button/colors/font_color = Color(0.88, 0.88, 0.88, 1)
@@ -136,6 +140,16 @@ CheckBox/styles/pressed = SubResource("empty")
 DimLabel/base_type = &"Label"
 DimLabel/colors/font_color = Color(0.6, 0.6, 0.6, 1)
 DimLabel/font_sizes/font_size = 15
+FeedbackLabel/base_type = &"Label"
+FeedbackLabel/colors/font_color = Color(0.96, 0.96, 0.96, 1)
+FeedbackLabel/font_sizes/font_size = 16
+HSeparator/constants/separation = 10
+HSeparator/styles/separator = SubResource("separator")
+HudLabel/base_type = &"Label"
+HudLabel/colors/font_color = Color(0.92, 0.92, 0.92, 1)
+HudLabel/colors/font_outline_color = Color(0, 0, 0, 0.85)
+HudLabel/constants/outline_size = 4
+HudLabel/font_sizes/font_size = 16
 HeaderLabel/base_type = &"Label"
 HeaderLabel/font_sizes/font_size = 24
 HSlider/styles/grabber_area = SubResource("slider_fill")
@@ -172,6 +186,9 @@ ProgressBar/styles/fill = SubResource("slider_fill")
 RichTextLabel/colors/default_color = Color(0.88, 0.88, 0.88, 1)
 RichTextLabel/styles/focus = SubResource("focus")
 RichTextLabel/styles/normal = SubResource("field")
+SectionLabel/base_type = &"Label"
+SectionLabel/colors/font_color = Color(0.96, 0.96, 0.96, 1)
+SectionLabel/font_sizes/font_size = 20
 SpinBox/colors/font_color = Color(0.92, 0.92, 0.92, 1)
 TitleLabel/base_type = &"Label"
 TitleLabel/font_sizes/font_size = 44

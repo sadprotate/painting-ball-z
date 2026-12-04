@@ -37,11 +37,15 @@ func _ready() -> void:
 	# driver, without the capture bus created at startup from Batch 03 Task 07 to round 3.
 	var buses_ok := Array(LAYOUT_BUSES).all(func(b: String) -> bool: return AudioServer.get_bus_index(b) != -1) \
 			and AudioServer.bus_count == LAYOUT_BUSES.size()
-	var ptt := InputMap.action_get_events(&"push_to_talk")
+	# Batch 05: push-to-talk is a keybind ([primary, secondary]); the Input Map also holds its
+	# controller binding (LB), so check the stored keyboard binding and that the event is mapped.
+	var ptt := InputActions.keyboard_bindings(&"push_to_talk")
+	var xbutton := InputEventMouseButton.new()
+	xbutton.button_index = MOUSE_BUTTON_XBUTTON1
 	var prefs := Voice.player_prefs(PROBE_PLAYER)
 	var voice_ok := Voice.mode() == Voice.Mode.PUSH_TO_TALK and Voice.consent() == "granted" \
 			and is_equal_approx(Voice.gain_db(), gain) and is_equal_approx(Voice.threshold_db(), threshold) \
-			and ptt.size() == 1 and ptt[0] is InputEventMouseButton and (ptt[0] as InputEventMouseButton).button_index == MOUSE_BUTTON_XBUTTON1 \
+			and ptt[0] == "mouse:%d" % MOUSE_BUTTON_XBUTTON1 and ptt[1] == "" and InputMap.action_has_event(&"push_to_talk", xbutton) \
 			and is_equal_approx(float(prefs.volume), 1.5) and bool(prefs.muted)
 	var ok := audio_ok and buses_ok and voice_ok
 	print("SETTINGS check: music=%.2f (%.2f dB) ui_muted=%s name='%s' buses=%d (%s) voice=%s -> %s" % [

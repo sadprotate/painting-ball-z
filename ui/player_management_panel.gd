@@ -100,7 +100,7 @@ func close() -> void:
 func _input(event: InputEvent) -> void:
 	if App.instance and App.instance.dialog_layer().get_child_count() > 0:
 		return  # a confirmation dialog owns the keys
-	if event.is_action_pressed("player_management") or event.is_action_pressed("pause_menu"):
+	if event.is_action_pressed("player_management") or event.is_action_pressed("pause_menu") or event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
 		Audio.play_ui(&"back")
 		close()

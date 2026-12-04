@@ -1,4 +1,4 @@
-﻿# Batch 05 â€” Complete Settings & Template Customization: status
+# Batch 05 â€” Complete Settings & Template Customization: status
 
 Branch: `MFT-05-PG` (from `main` @ `727225a`). Developer: PG. Target version: 0.0.5.
 
@@ -9,51 +9,51 @@ Branch: `MFT-05-PG` (from `main` @ `727225a`). Developer: PG. Target version: 0.
 - [x] 02 â€” Master roadmap correction
 - [x] 03 â€” Review the existing settings architecture
 - [x] 04 â€” Permanent settings and UI design principles
-- [ ] 05 â€” Unified reusable settings interface
-- [ ] 06 â€” Settings persistence architecture
-- [ ] 07 â€” Explicit Save Settings button
-- [ ] 08 â€” Reset and default behavior
-- [ ] 09 â€” Gameplay settings category
-- [ ] 10 â€” Optional FPS and ping indicators
-- [ ] 11 â€” Gameplay visual comfort settings
-- [ ] 12 â€” Crosshair configuration
-- [ ] 13 â€” Sprint and crouch input behavior
-- [ ] 14 â€” Dedicated Camera settings category
-- [ ] 15 â€” First-person field of view
-- [ ] 16 â€” Third-person camera customization
-- [ ] 17 â€” Video settings category
-- [ ] 18 â€” Safe display mode and resolution changes
-- [ ] 19 â€” V-Sync and frame rate limits
-- [ ] 20 â€” Render scale and brightness
-- [ ] 21 â€” Graphics settings category
-- [ ] 22 â€” Graphics quality presets
-- [ ] 23 â€” Functional graphics adjustments
-- [ ] 24 â€” Audio settings category
-- [ ] 25 â€” Audio routing and volume behavior
-- [ ] 26 â€” Voice settings category
-- [ ] 27 â€” Voice settings and administrative restrictions
-- [ ] 28 â€” Controls settings category
-- [ ] 29 â€” Universal axis inversion
-- [ ] 30 â€” Complete input action registry
-- [ ] 31 â€” Keyboard and mouse keybinds category
-- [ ] 32 â€” Keybind capture and conflict handling
-- [ ] 33 â€” Contextual interaction prompt integration
-- [ ] 34 â€” Functional controller support
-- [ ] 35 â€” Controller settings category
-- [ ] 36 â€” Controller analog input behavior
-- [ ] 37 â€” Default Xbox controller layout
-- [ ] 38 â€” Complete controller rebinding
-- [ ] 39 â€” Controller menu navigation
-- [ ] 40 â€” Controller detection and hot-plugging
-- [ ] 41 â€” Shared UI theme and reusable components
-- [ ] 42 â€” Centralized template identity customization
-- [ ] 43 â€” Centralized gameplay and session defaults
-- [ ] 44 â€” EOS project customization
-- [ ] 45 â€” Extensible settings registration
-- [ ] 46 â€” Configurable settings and category visibility
+- [x] 05 â€” Unified reusable settings interface
+- [x] 06 â€” Settings persistence architecture
+- [x] 07 â€” Explicit Save Settings button
+- [x] 08 â€” Reset and default behavior
+- [x] 09 â€” Gameplay settings category
+- [x] 10 â€” Optional FPS and ping indicators
+- [x] 11 â€” Gameplay visual comfort settings
+- [x] 12 â€” Crosshair configuration
+- [x] 13 â€” Sprint and crouch input behavior
+- [x] 14 â€” Dedicated Camera settings category
+- [x] 15 â€” First-person field of view
+- [x] 16 â€” Third-person camera customization
+- [x] 17 â€” Video settings category
+- [x] 18 â€” Safe display mode and resolution changes
+- [x] 19 â€” V-Sync and frame rate limits
+- [x] 20 â€” Render scale and brightness
+- [x] 21 â€” Graphics settings category
+- [x] 22 â€” Graphics quality presets
+- [x] 23 â€” Functional graphics adjustments
+- [x] 24 â€” Audio settings category
+- [x] 25 â€” Audio routing and volume behavior
+- [x] 26 â€” Voice settings category
+- [x] 27 â€” Voice settings and administrative restrictions
+- [x] 28 â€” Controls settings category
+- [x] 29 â€” Universal axis inversion
+- [x] 30 â€” Complete input action registry
+- [x] 31 â€” Keyboard and mouse keybinds category
+- [x] 32 â€” Keybind capture and conflict handling
+- [x] 33 â€” Contextual interaction prompt integration
+- [x] 34 â€” Functional controller support
+- [x] 35 â€” Controller settings category
+- [x] 36 â€” Controller analog input behavior
+- [x] 37 â€” Default Xbox controller layout
+- [x] 38 â€” Complete controller rebinding
+- [x] 39 â€” Controller menu navigation
+- [x] 40 â€” Controller detection and hot-plugging
+- [x] 41 â€” Shared UI theme and reusable components
+- [x] 42 â€” Centralized template identity customization
+- [x] 43 â€” Centralized gameplay and session defaults
+- [x] 44 â€” EOS project customization
+- [x] 45 â€” Extensible settings registration
+- [x] 46 â€” Configurable settings and category visibility
 - [ ] 47 â€” Settings during multiplayer and recovery
 - [ ] 48 â€” Preserve outstanding Batch 06 requirements
-- [ ] 49 â€” Focused automated settings and input tests
+- [x] 49 â€” Focused automated settings and input tests
 - [ ] 50 â€” Final integration and regression pass
 - [ ] 51 â€” Categorized developer documentation
 - [ ] 52 â€” Human playtest checklist
@@ -67,10 +67,29 @@ Branch: `MFT-05-PG` (from `main` @ `727225a`). Developer: PG. Target version: 0.
 - **03 (review):** Already working and kept: `Settings` autoload (ConfigFile per profile at `Profile.settings_path()`, every `set_value` saved at once, `saved(ok)` signal); audio bus volumes (Master/Music/UI/Effects/Ambience/Voice, linear 0..1) and output device in `Audio`; validated voice settings in `Voice` (mode, gain, threshold, microphone device, push-to-talk binding `[controls] push_to_talk`, calibration, consent, per-player volume/mute); one `SettingsPanel` (Audio, Voice tabs) already opened by main menu, lobby and Escape menu through `App.open_settings()`; one theme (`ui/theme/mft_theme.tres`); `PlayerInput.action_label` feeding HUD prompts and sign placeholders. Present in code but without UI: mouse sensitivity/inversion (`[controls]`), camera overrides (`CameraConfig.option`, `[camera] fov/third_person_distance/head_bobâ€¦`), shadow quality (`[graphics] shadow_quality`). Missing: settings schema with defaults/validation/versioning/reset, debounced saving, explicit Save, Gameplay/Camera/Video/Graphics/Controls/Keybinds/Controller categories, FPS/ping indicators, crosshair toggle, sprint/crouch toggle, third-person height/angle, video settings, graphics presets, mute when unfocused, full rebinding and any controller support (no joypad events; built-in `ui_accept`/`ui_cancel` have no joypad buttons in 4.7.2), identity assets, session defaults. Engine limits found by a capability probe (Godot 4.7.2 Forward+): no built-in motion blur (needs a CompositorEffect); fullscreen modes always use the desktop resolution (no display-mode switching) and the refresh rate cannot be set; anisotropic filtering only affects materials using anisotropic texture filters and the test map has no textures; one audio output device for all game audio (voices included). Available: MSAA, FXAA, SMAA, TAA, 3D render scale (bilinear), SSAO quality, glow, colour adjustments, `Engine.max_fps`, V-Sync modes, `Viewport.texture_mipmap_bias`, `anisotropic_filtering_level`.
 - **04:** CLAUDE.md Â§5 gains the permanent "Settings and input design" requirement (one interface, one setting/location/source of truth, central defaults, no unsupported settings, minimal confirmations, F3/logs for technical details, customizable, prompts follow bindings and the active device; tutorial prohibition unchanged).
 
+- **05–08 (settings window, persistence, Save, reset):** `ui/settings_panel.gd` rewritten as the one window (main menu, lobby, Escape menu through `App.open_settings()`): sidebar with the nine categories, scrolling page of generic rows built from the registry, custom sections (Voice, bindings, controller), footer Reset All Settings (confirmation) · inline feedback · Reset Defaults (category) · Save Settings · Back; LB/RB switch categories, Escape/B/Menu close. `core/settings.gd` rewritten as a registry (definitions, validation, ranges, options, defaults once, pending values, debounced automatic save + explicit `save_now()` with the real result, file version 2 with migration of Batch 01–04 files, obsolete-key cleanup, per-category reset hooks, visibility). Definitions in `core/settings_schema.gd`. Tests: unit `settings_registry`, `settings_migration`, `settings_window` PASS; windowed `input_gate_probe` settings checks PASS; screenshots of Video and Gameplay pages reviewed (a clipped check box label "O" found and fixed: `UIKit.CHECK_MIN_WIDTH`).
+- **09–13 (Gameplay):** Show FPS / Show Ping (top-left HUD lines "FPS: N" / "Ping: N ms", "n/a"/"measuring..." when unmeasured, same measurement as F3, hidden while F3 is open), Screen Shake and Head Bob intensity (0 % = off), Motion Blur hidden behind `PlayerCamera.motion_blur_provider` (no engine effect in Forward+), Show Crosshair (prompt and ray unchanged), Sprint/Crouch Hold/Toggle with resets on blocked input, focus loss, controller loss, mode change and placement (spawn/restart/recovery). Tests: unit `hud_indicators`; player probe PASS; toggles in real play: HUMAN TEST.
+- **14–16 (Camera):** FOV 55–95° vertical; third-person height, angle, distance (collision clearance unchanged); rows hidden without third person. Player and map probes PASS; visual check: HUMAN TEST.
+- **17–20 (Video):** `core/video_settings.gd`: Windowed/Borderless/Fullscreen, monitor, resolution (Windowed only), V-Sync, FPS limit, render scale (bilinear), brightness; 15 s Keep/Revert (`ui/settings/display_confirm.gd`); safe launch fallbacks; command-line display flags override. No refresh-rate setting (Godot does not change the monitor mode). Unit `display_confirmation` PASS; real display changes: HUMAN TEST.
+- **21–23 (Graphics):** presets Low/Medium/High/Ultra/Custom (`GraphicsSettings.PRESETS`), shadows, AA, AO, bloom; texture quality and anisotropic filtering hidden (no textured content). Unit `graphics_presets` PASS.
+- **24–27 (Audio, Voice):** volumes as registered settings, output device with runtime fallback that keeps the saved choice, Mute When Unfocused; Voice page = Batch 03 tools unchanged, push-to-talk key shown (rebound in Keybinds), host global mute unaffected. Unit `audio_settings`, existing voice tests and `voice_setup_dialog_probe` PASS.
+- **28–29 (Controls):** mouse sensitivity H/V as multipliers (old rad/px values migrated), one Invert X/Y for mouse and controller in both views. Unit `controller_defaults` (shared inversion) PASS.
+- **30–33 (actions, keybinds, conflicts, prompts):** `core/input_actions.gd` registry; `ui/settings/bindings_page.gd` (primary/secondary, capture, Escape/Delete, required/locked rules, wheel refused for held actions, Replace/Cancel conflicts); prompts and signs follow bindings and the active device. Unit `rebinding` PASS (simulated input).
+- **34–40 (controllers):** `core/input_devices.gd` autoload; Xbox default layout in `[input]`; analog move/look with deadzones and sensitivity; controller bindings; menu navigation (B back on every screen, `App.focus_default()`); hot-plug and one active controller; PlayStation button names. Unit `controller_defaults`, `rebinding` PASS with simulated events; no physical controller available to Claude: HUMAN TEST (PLAYTEST Part B).
+- **41–46 (theme, identity, defaults, EOS docs, registration, visibility):** theme variations SectionLabel/FeedbackLabel/HudLabel + separator, `UIKit` row helpers and spacing constants; `product/logo`, `product/menu_background(_color)`, `online/default_lobby_public`, `online/default_late_join`, `game/third_person_enabled`, `game/controller_enabled`, `settings_ui/hidden`; developer vs player configuration table (settings_ui.md), EOS project replacement guide (networking.md, no credentials changed or rotated); registration and visibility API with examples.
+
 ## Decisions
+- Tasks 05–46 were developed together because every category is defined in one shared registry/schema and one settings window; they are committed together (with their tests and docs) instead of one commit per task.
+- Controller layout deviation: Y = Drop (MFT has a separate drop action); RB, LT and D-pad Right stay unassigned. Text Chat on D-pad Left as proposed (B closes it).
+- No Refresh Rate setting: Godot keeps the desktop mode in both fullscreen modes, so a refresh-rate choice would not work (documented). Resolution applies to Windowed only, with a note pointing to Render Scale.
+- Motion Blur, Texture Quality, Anisotropic Filtering and Vibration are registered but hidden (no working effect in MFT); each has a documented hook to show it.
+- FPS/Ping indicators exist in the match HUD only (gameplay screen per the brief).
+- Settings window 1000 × 620 (fits 1152 × 648 minus margins); the controller binding capture ends after 5 s without input.
 
 ## Questions
 
 ## Issues
+- A compile check was run once without `--profile`, so this PC's default (non-dev) MFT settings file was migrated to version 2 early (same conversion every player gets on first launch of 0.0.5; nothing lost).
+- Unit test runs end with "ObjectDB instances leaked at exit" from UI sounds still playing at teardown (test artefact, also before Batch 05 changes); not a product leak.
 
 ## Check

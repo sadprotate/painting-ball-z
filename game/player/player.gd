@@ -61,7 +61,7 @@ var interaction_prompt := ""
 var _coyote := 0.0
 var _jump_buffer := 0.0
 var _prev_yaw := 0.0
-var _look_sensitivity := Vector2.ONE
+var _look_sensitivity := Vector2.ONE  # radians per pixel (mouse), from the Controls settings
 var _shape: CapsuleShape3D
 var _stand_query: PhysicsShapeQueryParameters3D
 var _flashlight: SpotLight3D
@@ -111,6 +111,7 @@ func _ready() -> void:
 	_prev_yaw = rotation.y
 	if is_local:
 		refresh_look_settings()
+		Settings.setting_changed.connect(_on_setting_changed)
 		camera_rig = PlayerCamera.new()
 		camera_rig.name = "CameraRig"
 		camera_rig.player = self
@@ -136,8 +137,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	if is_local:
-		_apply_look()
-		if input.consume("toggle_view"):
+		_apply_look(delta)
+		if input.consume("toggle_view") and PlayerCamera.third_person_enabled():
 			set_third_person(not camera_rig.third_person)
 		camera_rig.update_camera(delta)
 	else:
@@ -224,24 +225,35 @@ func start_action(action: StringName, point: Vector3 = Vector3.ZERO) -> void:
 	rig.play_action(action, point)
 
 
+func _on_setting_changed(id: String, _value: Variant) -> void:
+	if id.begins_with("controls/"):
+		refresh_look_settings()
+
+
+## Mouse sensitivity (Controls: multiplier of PlayerConfig.mouse_sensitivity per axis). Inversion
+## is not part of it: PlayerInput.look_inversion() applies to mouse and stick together.
 func refresh_look_settings() -> void:
 	var base := config.mouse_sensitivity
-	_look_sensitivity = Vector2(
-		float(Settings.get_value("controls", "look_sensitivity_x", base)) * (-1.0 if Settings.get_value("controls", "invert_x", false) else 1.0),
-		float(Settings.get_value("controls", "look_sensitivity_y", base)) * (-1.0 if Settings.get_value("controls", "invert_y", false) else 1.0))
+	_look_sensitivity = Vector2(base * float(Settings.get_setting("controls/mouse_sensitivity_x")),
+		base * float(Settings.get_setting("controls/mouse_sensitivity_y")))
 
 
 # --- Local simulation ------------------------------------------------------------------------
 
-func _apply_look() -> void:
+## One camera input transformation for mouse and controller (Batch 05 Task 29): both become a
+## turn in radians (x = right, y = down), then the shared inversion applies exactly once. Movement
+## directions are never inverted.
+func _apply_look(delta: float) -> void:
 	var delta_px := input.consume_look()
+	var turn := delta_px * _look_sensitivity + input.look_stick(delta, config.stick_look_speed)
+	turn *= PlayerInput.look_inversion()
 	if camera_rig:
-		camera_rig.add_look_motion(delta_px)
-	if delta_px == Vector2.ZERO:
+		camera_rig.add_look_motion(turn / maxf(config.mouse_sensitivity, 0.00001))
+	if turn == Vector2.ZERO:
 		return
-	rotation.y = wrapf(rotation.y - delta_px.x * _look_sensitivity.x, -PI, PI)
+	rotation.y = wrapf(rotation.y - turn.x, -PI, PI)
 	var limits := config.pitch_limits()
-	pitch = clampf(pitch - delta_px.y * _look_sensitivity.y, limits.x, limits.y)
+	pitch = clampf(pitch - turn.y, limits.x, limits.y)
 
 
 func _update_crouch(delta: float, want_crouch: bool) -> void:
@@ -289,6 +301,8 @@ func _move(delta: float) -> void:
 	stamina.tick(delta, sprinting and horizontal.length() > config.min_step_speed)
 	if not stamina.can_sprint():
 		sprinting = false  # exhausted: back to walking, movement continues
+		if wants_sprint:
+			input.end_toggle("sprint")
 	var speed := config.crouch_speed if crouched else (config.sprint_speed if sprinting else config.walk_speed)
 	var accel := config.air_acceleration
 	if is_on_floor():
@@ -309,6 +323,7 @@ func _move(delta: float) -> void:
 	if _jump_buffer > 0.0 and _coyote > 0.0 and can_stand():
 		if crouched:
 			_set_crouched(false)
+			input.end_toggle("crouch")
 		velocity.y = config.jump_velocity
 		_jump_buffer = 0.0
 		_coyote = 0.0

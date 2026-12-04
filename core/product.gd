@@ -7,8 +7,11 @@ extends RefCounted
 ## (enable "Advanced Settings"):
 ##   application/config/name      game name (window title, menus, EOS product name, export)
 ##   application/config/version   game/application version (menus, diagnostics, export)
-##   product/*                    studio name, network protocol version, player limits
-##   online/*                     provider, credentials path, timeouts, chat limits
+##   application/config/icon      application icon (window, taskbar, exported executable)
+##   product/*                    studio name, network protocol version, player limits, logo,
+##                                menu background (docs/features/settings_ui.md "Identity")
+##   gui/theme/custom             UI theme: fonts, font sizes, colours, panels, buttons, focus
+##   online/*                     provider, credentials path, timeouts, chat limits, lobby defaults
 ## Do not duplicate these values elsewhere; read them through this class.
 
 ## Engine-level ceiling for one session. product/max_players may be lower, never higher.
@@ -58,6 +61,40 @@ static func text_chat_enabled() -> bool:
 
 static func voice_enabled() -> bool:
 	return bool(communication("voice_enabled", true))
+
+
+## Optional logo above the game name in the main menu ("" = none; MFT ships none).
+static func logo() -> Texture2D:
+	return _texture("product/logo")
+
+
+## Optional picture behind every menu screen ("" = plain menu_background_color; MFT ships none).
+static func menu_background() -> Texture2D:
+	return _texture("product/menu_background")
+
+
+static func menu_background_color() -> Color:
+	var value: Variant = ProjectSettings.get_setting("product/menu_background_color", Color(0.1, 0.1, 0.1))
+	return value if value is Color else Color(0.1, 0.1, 0.1)
+
+
+static func _texture(key: String) -> Texture2D:
+	var path := str(ProjectSettings.get_setting(key, ""))
+	if path == "":
+		return null
+	var texture := load(path) as Texture2D if ResourceLoader.exists(path) else null
+	if texture == null:
+		push_warning("%s: '%s' is not a texture; ignored." % [key, path])
+	return texture
+
+
+## Default lobby visibility and late-join choice on the Host Game screen (online/*).
+static func default_lobby_public() -> bool:
+	return bool(online("default_lobby_public", true))
+
+
+static func default_late_join() -> bool:
+	return bool(online("default_late_join", true))
 
 
 static func title() -> String:

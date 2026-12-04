@@ -38,6 +38,9 @@ extends Resource
 @export_group("Look")
 ## Radians per pixel of mouse motion. Players override it in Settings [controls].
 @export_range(0.0001, 0.02, 0.0001) var mouse_sensitivity := 0.0025
+## Controller camera speed at full right-stick deflection (degrees/s, horizontal and vertical),
+## before the Controller sensitivity multipliers.
+@export var stick_look_speed := Vector2(180.0, 120.0)
 @export_range(-89.0, 0.0, 1.0, "suffix:°") var pitch_min := -85.0
 @export_range(0.0, 89.0, 1.0, "suffix:°") var pitch_max := 85.0
 

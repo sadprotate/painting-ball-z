@@ -19,6 +19,7 @@ func _ready() -> void:
 	_visibility = OptionButton.new()
 	_visibility.add_item("Public: listed in the lobby browser and joinable by code")
 	_visibility.add_item("Private: joinable by code only")
+	_visibility.select(0 if Product.default_lobby_public() else 1)
 	box.add_child(_visibility)
 	var cap_row := UIKit.hbox()
 	cap_row.add_child(UIKit.expand(UIKit.label("Player capacity (1–%d)" % Product.max_players())))
@@ -30,7 +31,7 @@ func _ready() -> void:
 	box.add_child(cap_row)
 	_late_join = CheckBox.new()
 	_late_join.text = "Allow joining a match in progress"
-	_late_join.button_pressed = true
+	_late_join.button_pressed = Product.default_late_join()
 	_late_join.tooltip_text = "Players who lose their connection can always return, even when this is off."
 	box.add_child(_late_join)
 	box.add_child(UIKit.spacer(4))
@@ -54,7 +55,7 @@ func _create() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("pause_menu"):
+	if event.is_action_pressed("pause_menu") or event.is_action_pressed("ui_cancel"):  # Escape or B
 		get_viewport().set_input_as_handled()
 		Audio.play_ui(&"back")
 		App.instance.show_main_menu()

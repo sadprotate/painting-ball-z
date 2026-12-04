@@ -177,40 +177,46 @@ func _ready() -> void:
 	_finish()
 
 
-## Settings window (playtest round 2, correction 03): the same window rectangle on every tab and
-## while binding the push-to-talk key, inside the screen, content scrollable.
+## Settings window (playtest round 2, correction 03; Batch 05): the same window rectangle on every
+## category, while capturing a binding and during the microphone test, inside the screen, footer
+## buttons visible, content scrollable.
 func _settings_window_checks() -> void:
 	App.instance.open_settings()
 	await _wait(0.3)
 	var panel: SettingsPanel = App.instance._settings
 	var rects := {}
-	for page: String in ["Audio", "Voice"]:
-		panel._show_page(page)
+	for c in Settings.visible_categories():
+		panel.show_category(c.id)
+		await _wait(0.1)
+		rects[c.id] = panel._window.get_global_rect()
+	panel.show_category("keybinds")
+	await _wait(0.1)
+	var page := panel._page.find_children("*", "VBoxContainer", true, false).filter(func(n: Node) -> bool: return n is BindingsPage)
+	if not page.is_empty():
+		(page[0] as BindingsPage)._start_capture(&"jump", 0)
 		await _wait(0.15)
-		rects[page] = panel._window.get_global_rect()
-	panel._begin_binding()
-	await _wait(0.15)
-	rects["binding"] = panel._window.get_global_rect()
-	panel._binding = false
-	panel._refresh_voice()
+		rects["capturing"] = panel._window.get_global_rect()
+		(page[0] as BindingsPage)._end_capture()
+	panel.show_category("voice")
 	Voice.set_mic_test(true)
 	await _wait(0.15)
 	rects["test"] = panel._window.get_global_rect()
 	Voice.set_mic_test(false)
-	panel._show_page("Audio")
+	panel.show_category("audio")
 	await _wait(0.15)
-	rects["Audio again"] = panel._window.get_global_rect()
-	var audio: Rect2 = rects.Audio
+	rects["audio again"] = panel._window.get_global_rect()
+	var audio: Rect2 = rects.audio
 	_check(rects.values().all(func(r: Rect2) -> bool: return r.is_equal_approx(audio)) and panel.get_viewport_rect().encloses(audio),
-			"settings window keeps its size on every tab and fits the screen (%s; screen %s)" % [
+			"settings window keeps its size on every category and fits the screen (%s; screen %s)" % [
 				", ".join(rects.keys().map(func(k: String) -> String: return "%s %s" % [k, rects[k]])), panel.get_viewport_rect().size])
-	var close := panel.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.text == "Close")
-	_check(close.size() == 1 and _on_screen(close[0]), "settings Close button visible on screen")
-	panel._show_page("Voice")
+	for text in ["Back", "Save Settings", "Reset Defaults", "Reset All Settings"]:
+		var found := panel.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.text == text)
+		_check(found.size() == 1 and _on_screen(found[0]), "settings footer button '%s' visible on screen" % text)
+	panel.show_category("voice")
 	await _wait(0.15)
 	panel._scroll.scroll_vertical = 100000
 	await _wait(0.15)
-	_check(panel._scroll.scroll_vertical > 0 and _on_screen(panel._calibration_label), "Voice tab scrolls to its last rows (%d px)" % panel._scroll.scroll_vertical)
+	_check(panel._scroll.scroll_vertical > 0 and _on_screen(panel._calibration_label), "Voice page scrolls to its last rows (%d px)" % panel._scroll.scroll_vertical)
 	await _settings_feedback_checks(panel)
 	panel._close()
 	await _wait(0.2)
@@ -313,31 +319,34 @@ func _outgoing_voice_checks() -> void:
 	mic.set_process(true)
 
 
-## Settings save feedback (playtest round 2, correction 04): a change applies, is written to the
-## profile file and the footer says "Saved"; the microphone test and calibration are shown as
-## separate local states and save nothing.
+## Settings save feedback (playtest round 2, correction 04; Batch 05 Task 07): a change applies at
+## once and is written automatically; Save Settings writes now and confirms inline; the microphone
+## test and calibration are separate local states and save nothing.
 func _settings_feedback_checks(panel: SettingsPanel) -> void:
-	panel._show_page("Audio")
+	panel.show_category("audio")
 	await _wait(0.1)
-	_check(panel._save_label.text == SettingsPanel.AUTO_SAVE_TEXT and _on_screen(panel._save_label), "settings footer explains automatic saving")
-	var music := (panel._pages.Audio as Control).find_children("*", "HSlider", true, false)[1] as HSlider  # SHOWN_BUSES order: Master, Music
+	_check(panel.feedback_text() == SettingsPanel.IDLE_TEXT and _on_screen(panel._feedback), "settings footer explains automatic saving")
+	var music := panel._rows["audio/music_volume"].control as HSlider
 	var old_value := music.value
 	music.value = 37.0 if not is_equal_approx(old_value, 37.0) else 38.0
-	await _wait(0.1)
+	await _wait(Settings.SAVE_DELAY_SEC + 0.3)
 	var disk := ConfigFile.new()
 	disk.load(Profile.settings_path())
-	_check(panel._save_label.text.begins_with("Saved") and is_equal_approx(Audio.get_volume("Music"), music.value / 100.0)
+	_check(is_equal_approx(Audio.get_volume("Music"), music.value / 100.0)
 			and is_equal_approx(float(disk.get_value("audio", "music_volume", -1.0)), music.value / 100.0),
-			"a change applies at once, is written to the profile file and the footer says '%s'" % panel._save_label.text)
-	panel._saved_left = 0.01
+			"a change applies at once and is written to the profile file automatically")
+	panel._save()
 	await _wait(0.1)
-	_check(panel._save_label.text == SettingsPanel.AUTO_SAVE_TEXT, "the Saved note returns to the automatic-saving text")
-	panel._show_page("Voice")
+	_check(panel.feedback_text() == SettingsPanel.SAVED_TEXT and _on_screen(panel._feedback), "Save Settings shows '%s'" % panel.feedback_text())
+	panel._feedback_left = 0.01
+	await _wait(0.1)
+	_check(panel.feedback_text() == SettingsPanel.IDLE_TEXT, "the saved note returns to the automatic-saving text")
+	panel.show_category("voice")
 	var mode := Voice.mode()
 	Voice.set_mic_test(true)
 	await _wait(0.1)
 	_check(panel._test_banner.visible and panel._test_banner.text.begins_with("MICROPHONE TEST RUNNING") and _on_screen(panel._test_banner)
-			and panel._saved_left <= 0.0 and Voice.mode() == mode, "microphone test shown as a separate local state (nothing saved)")
+			and Voice.mode() == mode, "microphone test shown as a separate local state (nothing saved)")
 	Voice.set_mic_test(false)
 	await _wait(0.1)
 	_check(not panel._test_banner.visible, "test banner hidden after the test")
@@ -349,7 +358,7 @@ func _settings_feedback_checks(panel: SettingsPanel) -> void:
 		await get_tree().process_frame
 	await _wait(0.1)
 	_check(not Voice.calibrating and not panel._test_banner.visible, "calibration banner hidden when it ends")
-	music.value = old_value
+	Audio.set_volume("Music", old_value / 100.0)
 
 
 ## Push-to-talk ignores keys while the game window lacks OS focus. Windows may start the probe

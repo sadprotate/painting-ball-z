@@ -78,7 +78,7 @@ No new dependencies. EOS SDK voice is part of the already-shipped `EOSSDK-Win64-
 | Audio profiles | `audio/voice/voice_profile.gd` (`VoiceProfile`), `audio/voice/profiles/*.tres` |
 | Acoustics | autoload `Acoustics` (audio.md "Acoustics") |
 | Configuration | `audio/voice/voice_config.gd` (`VoiceConfig`), `audio/voice/default_voice_config.tres`, project setting `communication/voice_config` |
-| Settings UI | `ui/settings_panel.gd` Voice tab (settings_ui.md) |
+| Settings UI | Voice category of the settings window (`SettingsPanel._build_voice`, settings_ui.md); values are registered settings `voice/*` (`SettingsSchema._voice`) |
 | Moderation | administration.md |
 
 Channels: **global** (lobby and any non-match state), **proximity** (direct 3D route in a match) and **explicit routes** (device net_id carried in the metadata; intercoms/radios, "Remote voice routing"). A future team/party channel = another route kind decided in `Voice._update_playback()` plus host validation in `_host_validate_route()`; no membership system exists. Identity is always the stable `user_id` (EOS PUID), never the peer ID. Disable voice with `communication/voice_enabled = false` (no RTC room, no transport, no capture, settings show "disabled"; text chat unaffected).
@@ -112,7 +112,7 @@ Channels: **global** (lobby and any non-match state), **proximity** (direct 3D r
 - First lobby with voice available: App shows the notice (`App._ask_voice_consent`): "Enable microphone" → `Settings [voice] consent = "granted"`; "Keep microphone off"/Escape → `"declined"`. Nothing is captured or sent before "granted". Choosing a transmitting mode in Settings also accepts the notice.
 - Modes (`Settings [voice] mode`): `VOICE_ACTIVATION` (default), `PUSH_TO_TALK`, `OFF`. `Voice.effective_mode()` is OFF until the notice is accepted.
 - Voice activation (`VoiceActivity`): effective threshold = max(player threshold, noise floor + `noise_floor_margin_db`); the floor follows the minimum level (drops at once, rises `noise_floor_rise_db_per_sec`, also while open) so steady fan/hum noise closes the gate within seconds; opens after `activation_frames` frames above it (single clicks ignored), stays open `hangover_ms` after speech (no flicker, no clipped endings); `preroll_ms` of audio before activation is sent when it opens (no clipped starts).
-- Push-to-talk: action `push_to_talk` (default T, physical key; rebindable to a key or mouse button 3–9 in Settings, saved as `Settings [controls] push_to_talk`; Enter/Escape refused). Armed only by a key press while `App.voice_keys_allowed()` (no text field, dialog, settings or escape menu, window focused); any of those releases it (no stuck transmission); leaving the session releases it.
+- Push-to-talk: action `push_to_talk` (default T, physical key; controller LB). Batch 05: rebound in Settings > Keybinds / Controller like every action (`[keybinds] push_to_talk`, controls.md; the Batch 03 `[controls] push_to_talk` value is migrated); Settings > Voice shows the current key. `Voice.set_ptt_event()` remains as an API. Armed only by a key press while `App.voice_keys_allowed()` (no text field, dialog, settings or escape menu, window focused); any of those releases it (no stuck transmission); leaving the session releases it.
 - Watchdog: a transmission stops if no microphone chunk arrived for 300 ms (device lost).
 - Suppression: the settings mic test, calibration and the recorder block all transmission (`Voice.set_suppressed`); host global mute blocks capture and sending.
 - Microphone disabled: no capture, no sending; incoming voice is unaffected.
@@ -142,6 +142,9 @@ Host-only, from validated metadata, at most one per speaker per 250 ms (`Voice.N
 
 ### Configuration (`VoiceConfig`, `audio/voice/default_voice_config.tres`)
 Capture gain range/default; VAD threshold range/default, activation frames, hangover, pre-roll, noise margin/rise; intensity levels, ranges, min/max, attack/release, calibration limit; proximity full-volume distance, rolloff exponent/curve, gain smoothing; metadata rate, speaker timeout, playback latency; profiles natural/intercom/radio; recorder max seconds. Replace the resource or point `communication/voice_config` at another one.
+
+### Settings integration (Batch 05 Tasks 26–27)
+The Voice category of the unified settings window shows the Batch 03 voice tools unchanged in behaviour: privacy note, Transmission (effective mode; choosing a transmitting mode accepts the notice), push-to-talk key (read-only here, changed in Keybinds), Outgoing voice, Microphone device, gain and threshold sliders (ranges from `VoiceConfig`), input meter, test with "Hear myself", calibration, status, Incoming Voice Volume. Values are registered settings (`voice/mode`, `input_device`, `gain_db`, `threshold_db`, `calibration_db`, `consent`), applied through `Voice.apply_mode_setting()` / `apply_input_device()` and the capture objects; Reset Defaults on Voice resets them except the notice answer (`voice/consent`, never reset). Local settings never override a host's global mute (Admin state; `_can_send()` still refuses, status "muted by the host"). Unit test `test_voice_capture_and_modes` unchanged → PASS.
 
 ### Tests (Batch 03)
 | Test | Command | Result |

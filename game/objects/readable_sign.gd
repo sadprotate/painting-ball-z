@@ -25,6 +25,7 @@ func _ready() -> void:
 	_rebuild()
 	if not Engine.is_editor_hint():
 		add_to_group(&"interactable")
+		InputDevices.prompts_changed.connect(_rebuild)  # "Read: <key>" follows bindings and device
 
 
 func interaction_prompt(_player: PlayerCharacter) -> String:

@@ -42,15 +42,25 @@ func _ready() -> void:
 	if Profile.is_dev_profile():
 		title += " [%s]" % Profile.display_name()
 	get_window().title = title
-	GraphicsSettings.apply(get_viewport())
+	VideoSettings.apply_all()
+	GraphicsSettings.apply_all()
 	_world_root = Node3D.new()
 	_world_root.name = "World"
 	add_child(_world_root)
 	var ui_layer := _layer(1)
 	_background = ColorRect.new()
-	_background.color = Color(0.1, 0.1, 0.1)
+	_background.color = Product.menu_background_color()
 	_background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	ui_layer.add_child(_background)
+	var picture := Product.menu_background()
+	if picture:
+		var rect := TextureRect.new()
+		rect.texture = picture
+		rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_background.add_child(rect)
 	_screen_holder = _full_rect_holder(ui_layer)
 	_overlay = _full_rect_holder(_layer(5))
 	_layer(7).add_child(RecoveryOverlay.new())
@@ -95,7 +105,8 @@ func _notification(what: int) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if Session.state != Session.State.ACTIVE:
 		return
-	if event.is_action_pressed("pause_menu"):
+	# Escape / Menu toggles the in-game menu; B (ui_cancel) also closes it.
+	if event.is_action_pressed("pause_menu") or (_escape_menu and event.is_action_pressed("ui_cancel")):
 		get_viewport().set_input_as_handled()
 		if _escape_menu:
 			_close_escape_menu()
@@ -355,11 +366,53 @@ func voice_keys_block_reason() -> String:
 		return "settings open"
 	if _escape_menu != null or _dialogs.get_child_count() > 0 or _exiting:
 		return "menu open"
-	if not get_window().has_focus() and not assume_window_focus:
+	if not window_focused():
 		return "game window not focused"
 	if text_input_focused():
 		return "typing in a text field"
 	return ""
+
+
+## True while the game window has the OS focus (always in headless runs; see assume_window_focus).
+## Controllers are read by Godot even in the background, so an unfocused instance ignores them.
+func window_focused() -> bool:
+	return assume_window_focus or DisplayServer.get_name() == "headless" or get_window().has_focus()
+
+
+## Controller/keyboard navigation with nothing focused (InputDevices): focuses the first control
+## of the top-most menu (dialog, settings, player panel, escape menu, overlay panel, screen). Does
+## nothing while the match owns the input.
+func focus_default() -> void:
+	if gameplay_input_allowed():
+		return
+	var candidates: Array[Node] = []
+	if _dialogs.get_child_count() > 0:
+		candidates.append(_dialogs.get_child(_dialogs.get_child_count() - 1))
+	for node: Node in [_settings, _player_panel, _escape_menu]:
+		if is_instance_valid(node):
+			candidates.append(node)
+	if _overlay.get_child_count() > 0:
+		candidates.append(_overlay.get_child(_overlay.get_child_count() - 1))
+	if is_instance_valid(_screen) and _screen_kind != "match":
+		candidates.append(_screen)
+	for node in candidates:
+		var control := _first_focusable(node)
+		if control:
+			control.grab_focus()
+			return
+
+
+static func _first_focusable(node: Node) -> Control:
+	var control := node as Control
+	if control and not control.is_visible_in_tree():
+		return null
+	if control and control.focus_mode == Control.FOCUS_ALL and not (control is BaseButton and (control as BaseButton).disabled) 			and not (control is LineEdit):
+		return control
+	for child in node.get_children():
+		var found := _first_focusable(child)
+		if found:
+			return found
+	return null
 
 
 ## Re-evaluates cursor capture after an overlay (chat, panels) opened or closed.

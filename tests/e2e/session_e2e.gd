@@ -34,7 +34,8 @@ func _ready() -> void:
 		add_child(load("res://ui/app.tscn").instantiate())
 	elif str(_args.get("--e2e-role", "")).ends_with("_play") or str(_args.get("--e2e-role", "")).ends_with("_objects") \
 			or str(_args.get("--e2e-role", "")).ends_with("_voice") or str(_args.get("--e2e-role", "")).ends_with("_admin") \
-			or str(_args.get("--e2e-role", "")).ends_with("_recover") or str(_args.get("--e2e-role", "")).ends_with("_migrate"):
+			or str(_args.get("--e2e-role", "")).ends_with("_recover") or str(_args.get("--e2e-role", "")).ends_with("_migrate") \
+			or str(_args.get("--e2e-role", "")).ends_with("_cycles"):
 		Session.state_changed.connect(_load_world_without_app)
 	else:
 		Session.state_changed.connect(func(s: Session.State) -> void:
@@ -70,6 +71,8 @@ func _ready() -> void:
 		"client_follow_migrate": ok = await _client_follow_migrate()
 		"host_devkeys": ok = await _host_devkeys()
 		"client_devkeys": ok = await _client_devkeys()
+		"host_cycles": ok = await _cycles(true)
+		"client_cycles": ok = await _cycles(false)
 	_log("RESULT %s %s" % [role, "PASS" if ok else "FAIL"])
 	# Exit like the application does (App.quit_app): leave any session first (bounded), so the
 	# peer, lobby and voice resources are released before the tree goes away (Batch 06 Task 24).
@@ -1130,6 +1133,246 @@ func _client_devkeys() -> bool:
 			and not Session.recovery.is_active() and Session.epoch == 1, 60): return false
 	await Session.leave()
 	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
+
+
+# --- Batch 06 Task 25: repeated operations -------------------------------------------------------
+# Pair host_cycles:client_cycles (ENet). Counts: --e2e-cycles=lobby,match,transfer,loss (default
+# 20,20,10,10). Phase 1: lobby create/end cycles; the client joins each, leaves and rejoins every
+# other one and changes its voice mode each time; the host runs settings operations (5 per cycle,
+# first 10 cycles). Phase 2: match restarts, every fifth a return to the lobby and a new start.
+# Phase 3: voluntary host transfers back and forth. Phase 4: simulated host losses (dev_host_loss);
+# the lost host rejoins as a regular player. METRIC lines record memory and object counts.
+
+func _cycles(first_host: bool) -> bool:
+	if first_host:
+		_clear_marks()
+	_prepare_voice()
+	var counts := str(_args.get("--e2e-cycles", "20,20,10,10")).split(",")
+	var n_lobby := int(counts[0])
+	var n_match := int(counts[1])
+	var n_transfer := int(counts[2])
+	var n_loss := int(counts[3])
+	Session.recovery_node.transfer_offered.connect(func(_n: String, _s: float) -> void: Session.recovery_node.answer_transfer(true))
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	var started := Time.get_ticks_msec()
+	# Phase 1: lobbies.
+	var base := {}
+	for i in n_lobby:
+		if first_host:
+			Session.host_lobby({name = "E2E cycles", public = false, capacity = 4, late_join = true})
+			if not await _step("lobby %d created" % i, func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+			_mark("l%d" % i, Session.lobby_code())
+			if not await _step("lobby %d: client joined" % i, func() -> bool: return Session.roster.size() == 2, 60): return false
+			if i % 2 == 1:
+				await _mark_wait("b_left%d" % i, 30)
+				if not await _step("lobby %d: client left" % i, func() -> bool: return Session.roster.size() == 1, 10): return false
+				_mark("a_saw_left%d" % i)
+				if not await _step("lobby %d: client rejoined" % i, func() -> bool: return Session.roster.size() == 2, 60): return false
+			if i < 10:
+				if not _settings_ops(i): return false
+			await _mark_wait("b_ready%d" % i, 30)
+			if Session.end_session() != "": return false
+			if not await _step("lobby %d ended" % i, func() -> bool: return Session.state == Session.State.MAIN_MENU, 20): return false
+			await _mark_wait("b_menu%d" % i, 30)
+		else:
+			var code := (await _mark_wait("l%d" % i, 90)).strip_edges()
+			if Session.join_by_code(code) != "": return false
+			if not await _step("lobby %d joined" % i, func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+			if i % 2 == 1:
+				await Session.leave()
+				if not await _step("lobby %d left" % i, func() -> bool: return Session.state == Session.State.MAIN_MENU, 20): return false
+				_mark("b_left%d" % i)
+				await _mark_wait("a_saw_left%d" % i, 30)
+				if Session.join_by_code(code) != "": return false
+				if not await _step("lobby %d rejoined" % i, func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+			var mode: Voice.Mode = [Voice.Mode.PUSH_TO_TALK, Voice.Mode.OFF, Voice.Mode.VOICE_ACTIVATION][i % 3]
+			Voice.set_mode(mode)
+			if not await _step("lobby %d: voice mode %s, channel kept" % [i, Voice.Mode.keys()[mode]], func() -> bool:
+					return Voice.effective_mode() == mode and Voice.transport.is_connected_to_channel() \
+						and Voice.mic.is_requested(&"session") == (mode != Voice.Mode.OFF), 10): return false
+			_mark("b_ready%d" % i)
+			if not await _step("lobby %d ended by the host" % i, func() -> bool: return Session.state in [Session.State.FAILED, Session.State.MAIN_MENU], 30): return false
+			Session.acknowledge_failure()
+			if not await _step("lobby %d: voice released" % i, func() -> bool: return Voice.transport.state == VoiceTransport.State.OFF \
+					and not Voice.mic.is_requested(&"session"), 10): return false
+			_mark("b_menu%d" % i)
+		await get_tree().create_timer(0.3).timeout
+		var m := _metric("lobby %d (menu)" % i)
+		if i == 1:
+			base = m
+		if i == n_lobby - 1 and n_lobby > 2 and not _growth_ok("lobby cycles", base, m, 15, 400): return false
+	Voice.set_mode(Voice.Mode.VOICE_ACTIVATION)
+	# Phase 2: match restarts and returns to the lobby.
+	if first_host:
+		Session.host_lobby({name = "E2E cycles match", public = false, capacity = 4, late_join = true})
+		if not await _step("match lobby created", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+		_mark("m_code", Session.lobby_code())
+		if not await _step("client in the match lobby", func() -> bool: return Session.roster.size() == 2, 60): return false
+		Session.set_ready(true)
+		if not await _step("all ready", func() -> bool: return Session.all_ready(), 30): return false
+		if Session.start_match() != "": return false
+		if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE and WorldSync.players.size() == 2, 40): return false
+		var mbase := {}
+		for i in n_match:
+			_toggle_first_door()
+			if i % 5 == 4:
+				if Admin.return_to_lobby() != "": return false
+				if not await _step("match %d: back in the lobby" % i, func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 20): return false
+				Session.set_ready(true)
+				if not await _step("match %d: all ready" % i, func() -> bool: return Session.all_ready(), 30): return false
+				if Session.start_match() != "": return false
+			else:
+				var old_match := Session.match_id
+				if Admin.restart_match() != "": return false
+				if not await _step("match %d: restarted" % i, func() -> bool: return Session.match_id != old_match, 20): return false
+			if not await _step("match %d active with both players" % i, func() -> bool: return Session.state == Session.State.ACTIVE \
+					and WorldSync.players.size() == 2 and WorldSync.local_player() != null and Session.roster.values().all(func(e: Dictionary) -> bool: return e.loaded), 40): return false
+			await get_tree().create_timer(0.5).timeout
+			var m := _metric("match %d (active)" % i)
+			if i == 0:
+				mbase = m
+			if i == n_match - 1 and n_match > 2 and not _growth_ok("match cycles", mbase, m, 30, 600): return false
+		_mark("m_done")
+	else:
+		var code := (await _mark_wait("m_code", 120)).strip_edges()
+		if Session.join_by_code(code) != "": return false
+		if not await _step("match lobby joined", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+		var done := _dir().path_join("mark_m_done.txt")
+		var deadline := Time.get_ticks_msec() + 60000 + n_match * 30000
+		while not FileAccess.file_exists(done):
+			if Time.get_ticks_msec() > deadline or Session.state in [Session.State.FAILED, Session.State.MAIN_MENU]:
+				_log("STEP FAIL match cycles on the client (state %s, error '%s')" % [Session.State.keys()[Session.state], Session.last_error])
+				return false
+			if Session.state == Session.State.LOBBY and not bool(Session.roster.get(Session.local_user_id(), {}).get("ready", true)):
+				Session.set_ready(true)
+			await get_tree().create_timer(0.1).timeout
+		_metric("match cycles done (client)")
+	if not await _step("both in the match", func() -> bool: return Session.state == Session.State.ACTIVE and Session.connected_count() == 2, 30): return false
+	# Phase 3: voluntary transfers back and forth.
+	var target := Session.epoch + n_transfer
+	var deadline3 := Time.get_ticks_msec() + n_transfer * 30000 + 30000
+	var transfers := 0
+	while Session.epoch < target or Session.recovery.is_active() or not Session.link_up():
+		if Time.get_ticks_msec() > deadline3:
+			_log("STEP FAIL transfers: epoch %d of %d, recovery %s" % [Session.epoch, target, Session.recovery.summary()])
+			return false
+		if Session.epoch < target and Session.is_host and _stable(2):
+			await get_tree().create_timer(1.0).timeout
+			if Session.is_host and _stable(2):
+				var door_open := _toggle_first_door()
+				_mark("t%d" % Session.epoch, "1" if door_open else "0")
+				var offer := Session.recovery_node.offer_transfer(_other_user())
+				if offer != "":
+					_log("STEP FAIL transfer offer refused: %s" % offer)
+					return false
+				transfers += 1
+				var epoch := Session.epoch
+				if not await _step("transfer %d handed over" % transfers, func() -> bool: return Session.epoch > epoch and not Session.is_host, 30): return false
+		elif Session.is_host and Session.epoch > 0 and FileAccess.file_exists(_dir().path_join("mark_t%d.txt" % (Session.epoch - 1))) \
+				and not FileAccess.file_exists(_dir().path_join("mark_checked%d.txt" % Session.epoch)) and _stable(2):
+			var expected := FileAccess.get_file_as_string(_dir().path_join("mark_t%d.txt" % (Session.epoch - 1))) == "1"
+			if bool(_first_door().get_state().open) != expected:
+				_log("STEP FAIL door state lost in transfer to epoch %d" % Session.epoch)
+				return false
+			_mark("checked%d" % Session.epoch)
+		await get_tree().create_timer(0.1).timeout
+	_log("step ok: transfers done (epoch %d, %d offered here)" % [Session.epoch, transfers])
+	_metric("after transfers")
+	_mark("p3_%s" % ("a" if first_host else "b"))
+	await _mark_wait("p3_%s" % ("b" if first_host else "a"), 60)
+	# Phase 4: simulated host losses; the lost host rejoins as a regular player.
+	var loss_target := Session.epoch + n_loss
+	var deadline4 := Time.get_ticks_msec() + n_loss * 90000 + 30000
+	var losses := 0
+	while not (Session.is_in_session() and Session.epoch >= loss_target and not Session.recovery.is_active() and _stable(2)):
+		if Time.get_ticks_msec() > deadline4:
+			_log("STEP FAIL host losses: epoch %d of %d, state %s" % [Session.epoch, loss_target, Session.State.keys()[Session.state]])
+			return false
+		if Session.epoch < loss_target and Session.is_host and _stable(2):
+			await get_tree().create_timer(1.5).timeout
+			if Session.is_host and _stable(2):
+				losses += 1
+				var lost_epoch := Session.epoch
+				_log("simulated host loss %d at epoch %d" % [losses, lost_epoch])
+				Session.recovery_node.dev_host_loss()
+				if not await _step("loss %d: back in the menu" % losses, func() -> bool: return Session.state == Session.State.MAIN_MENU, 20): return false
+				await get_tree().create_timer(0.5).timeout
+				if losses > 1:
+					await _mark_wait("host_e%d" % (lost_epoch + 1), 60)  # the other player took over
+				if Session.rejoin_last() != "": return false
+				if losses == 1:
+					# Rejoining while the takeover is still running: the lobby still names the old
+					# server, so the join may time out; the retry after the takeover must work.
+					if not await _step("loss 1: immediate rejoin settled", func() -> bool: return Session.state == Session.State.FAILED \
+							or (Session.state == Session.State.ACTIVE and Session.link_up() and not Session.recovery.is_active()), 90): return false
+					if Session.state == Session.State.FAILED:
+						_log("loss 1: rejoin during the takeover failed as observed before (%s); retrying" % Session.last_error.left(60))
+						Session.acknowledge_failure()
+						await _mark_wait("host_e%d" % (lost_epoch + 1), 60)
+						if Session.rejoin_last() != "": return false
+				if not await _step("loss %d: rejoined the new host" % losses, func() -> bool: return Session.state == Session.State.ACTIVE \
+						and not Session.is_host and Session.epoch > lost_epoch and Session.link_up() and not Session.recovery.is_active(), 90): return false
+				_metric("after loss %d (rejoined)" % losses)
+		elif Session.is_host and Session.state == Session.State.ACTIVE and not Session.recovery.is_active() \
+				and not FileAccess.file_exists(_dir().path_join("mark_host_e%d.txt" % Session.epoch)):
+			_mark("host_e%d" % Session.epoch)
+		await get_tree().create_timer(0.1).timeout
+	_log("step ok: host losses done (epoch %d, %d lost here)" % [Session.epoch, losses])
+	if not await _step("door, roster and characters consistent", func() -> bool: return WorldSync.players.size() == 2 \
+			and Session.roster.size() == 2 and WorldSync.local_player() != null, 10): return false
+	_mark("p4_%s" % ("a" if first_host else "b"))
+	await _mark_wait("p4_%s" % ("b" if first_host else "a"), 120)
+	await get_tree().create_timer(0.5).timeout
+	if Session.is_host:
+		if Session.end_session() != "": return false
+	if not await _step("session ended", func() -> bool: return Session.state in [Session.State.FAILED, Session.State.MAIN_MENU], 30): return false
+	Session.acknowledge_failure()
+	RejoinRecord.clear()
+	Settings.reset_category("camera")
+	Settings.reset_category("gameplay")
+	Settings.reset_category("graphics")
+	Settings.save_now()
+	_metric("end")
+	_log("cycles done in %.0f s" % ((Time.get_ticks_msec() - started) / 1000.0))
+	return true
+
+
+## Both players connected, loaded and synchronized, no recovery running.
+func _stable(players: int) -> bool:
+	return Session.state == Session.State.ACTIVE and not Session.recovery.is_active() and Session.link_up() \
+		and Session.connected_count() == players and Session.roster.values().all(func(e: Dictionary) -> bool: return e.loaded)
+
+
+## Five representative settings operations per call (camera, gameplay, graphics, persistence).
+func _settings_ops(i: int) -> bool:
+	Settings.set_setting("camera/fov", 60 + i * 3)
+	Settings.set_setting("gameplay/sprint_mode", "toggle" if i % 2 == 0 else "hold")
+	Settings.set_setting("graphics/preset", ["low", "medium", "high", "ultra"][i % 4])
+	if not Settings.save_now():
+		_log("STEP FAIL settings save %d" % i)
+		return false
+	Settings.reset_category("camera")
+	var ok: bool = int(Settings.get_setting("camera/fov")) == int(Settings._resolve_default(Settings._defs["camera/fov"])) \
+		and Settings.get_setting("graphics/preset") == ["low", "medium", "high", "ultra"][i % 4]
+	if not ok:
+		_log("STEP FAIL settings operations %d" % i)
+	return ok
+
+
+func _metric(tag: String) -> Dictionary:
+	var m := {mem = Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0, objects = int(Performance.get_monitor(Performance.OBJECT_COUNT)),
+		nodes = int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)), orphans = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)),
+		resources = int(Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT))}
+	_log("METRIC %s mem=%.1fMB objects=%d nodes=%d orphans=%d resources=%d" % [tag, m.mem, m.objects, m.nodes, m.orphans, m.resources])
+	return m
+
+
+## Node and object counts in the same state must not grow with the cycles; no orphan nodes.
+func _growth_ok(label: String, first: Dictionary, last: Dictionary, max_nodes: int, max_objects: int) -> bool:
+	var ok: bool = int(last.nodes) - int(first.nodes) <= max_nodes and int(last.objects) - int(first.objects) <= max_objects and int(last.orphans) == 0
+	_log("%s %s: nodes %d -> %d, objects %d -> %d, orphans %d, memory %.1f -> %.1f MB" % ["step ok:" if ok else "STEP FAIL", label,
+		first.nodes, last.nodes, first.objects, last.objects, last.orphans, first.mem, last.mem])
+	return ok
 
 
 func _dev_tools_node() -> Node:

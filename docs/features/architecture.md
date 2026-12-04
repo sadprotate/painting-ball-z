@@ -12,7 +12,7 @@
 | `audio/`, `assets/audio/` | Audio manager, bus layout, replaceable sound library | No |
 | `ui/` | Theme, screens, dialogs, overlays (no networking calls except through `Session`/`Online`) | No |
 | `game/` | Reusable gameplay systems: player character, rig, camera, stamina, interaction, networked objects, surfaces, gameplay noise (Batch 02) | No |
-| `world/` | Map content only (Batch 02: `world/test_map/`). Removing a map never removes `game/` systems | No |
+| `world/` | Map content only: `world/test_map/` is the removable demonstration map with its demo-only objects (architecture.md "Maps and demonstration content"). Removing a map never removes `game/` systems | No |
 | `tests/` | Headless checks and probe scenes | No |
 | `tools/` | Developer scripts (credential import, audio generation); not exported | No |
 
@@ -40,6 +40,22 @@ Identity rules: the authenticated provider ID (EOS Product User ID) is the stabl
 | Demonstration content | `world/test_map/` (map, areas, materials, demo-only objects) |
 
 Rules (kept by Batch 06 refactoring, Task 39): UI reaches networking only through `Session`, `Online`, `Admin` and `Voice`; `core/`, `net/`, `audio/` and `game/` never build UI, and only ask `App.instance` whether gameplay or voice keys are allowed (always null-checked, so headless tests run without the app); provider-specific calls stay in `net/eos/` (EOSG) and `net/local/`; reusable code never references the test map: maps plug in through `MatchWorld` and `game/match_scene` (Task 44). Host match controls stay in `Session` although they are administration: moving their RPCs would change RPC paths (network protocol) and the validated recovery integration.
+
+## Maps and demonstration content (Batch 06 Tasks 43–44)
+
+**Active map:** project setting `game/match_scene` (Project Settings > Game; `Session.world_scene()`), loaded by `App` at match start. There is no built-in fallback: a missing or broken scene ends the start for everyone within a second with "The match scene could not be loaded." (log names the path and the setting).
+
+**Map integration points** (everything a replacement map needs; nothing else in the template refers to a map):
+- Root node extends `MatchWorld` (`game/match_world.gd`): registers with `WorldSync`, spawns/removes one `PlayerCharacter` per roster entry, answers bounds and recovery-spawn queries. Exports: `player_scene`, `player_config` (null = `game/player_config`), `playable_bounds` (out-of-bounds recovery box), `spawn_clearance`.
+- Spawn points: `Marker3D` children of a node named `SpawnPoints`, in order (eight for eight players; fewer are reused in turn; none = map origin with a warning).
+- Floors and walls: `StaticBody3D` on the world physics layer; optional meta `surface` (`concrete`, `metal`: footsteps, `game/surfaces/`) and `acoustic_material` (audio.md "Configuring a map"). Rooms and openings for sound: `AcousticZone` / `AcousticPortal` nodes (optional; without them only walls block).
+- Networked objects: nodes in group `net_entity` with `get_state()`/`apply_state()` (doors, switches, lights, `NetProp` physics props, voice devices, recorder, or a new class; interactions.md "Entities"). `MatchWorld._ready` registers them (`WorldSync.register_entities`); their state then follows late join, reconnection and host migration automatically (players and entities state sections).
+- Lighting and graphics: a `WorldEnvironment` (its Environment receives the AO/bloom/brightness settings); optional `InteriorZone` (dark interiors) and `OpeningLight`.
+- Session lifecycle: the map is created at LOADING and freed when the match ends, restarts or the player leaves; it must not keep state elsewhere (autoloads hold the session).
+
+**Demonstration content (removable; the original stays in MFT):** `world/test_map/` (map scene, generated areas, materials, and the demo-only beach ball scene and shader in `world/test_map/objects/`), `tools/build_test_map.gd` (generator of that folder), and the tests that load the test map (`tests/probes/map_probe`, `player_probe`, `acoustics_probe`, the e2e gameplay/object/group roles and `unit_tests.gd` prop checks). Demo-only sounds kept in the shared library: `ball_*` (beach ball), `emitter_hum` (test map sound station; also the `SoundEmitter` default id): remove their ids from `tools/build_audio_library.gd` and `audio/audio_library.tres` and delete the WAVs only if no other content uses them. Everything else (`core/`, `net/`, `audio/`, `game/`, `ui/`, `assets/audio/` UI, music, player and door/switch/impact sounds) is reusable template infrastructure.
+
+**Replacing the test map:** create a scene whose root extends `MatchWorld` with the integration points above, point `game/match_scene` at it, then optionally delete the demonstration content listed above (Task 54 checks this in a disposable copy).
 
 ## Gameplay architecture (Batch 02 Task 03)
 

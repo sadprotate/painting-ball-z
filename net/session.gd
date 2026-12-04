@@ -139,9 +139,11 @@ func is_in_session() -> bool:
 	return state in [State.LOBBY, State.STARTING, State.LOADING, State.ACTIVE]
 
 
-## Match scene from project setting game/match_scene (any map whose root extends MatchWorld).
+## Match scene from project setting game/match_scene (any map whose root extends MatchWorld;
+## architecture.md "Maps"). No built-in fallback: reusable code never depends on the test map. A
+## missing or unloadable scene ends the match start with "The match scene could not be loaded."
 static func world_scene() -> String:
-	return str(ProjectSettings.get_setting("game/match_scene", "res://world/test_map/test_map.tscn"))
+	return str(ProjectSettings.get_setting("game/match_scene", ""))
 
 
 ## Stable identity behind a transport peer ID ("" if unknown). Gameplay RPCs use this to decide
@@ -674,7 +676,7 @@ func finish_leave(message: String = "", title: String = DEFAULT_ERROR_TITLE, clo
 	recovery_node.abort()
 	var had_clients := is_host and link_up() and multiplayer.get_peers().size() > 0
 	var announce := not is_host and link_up() and message == ""
-	AppLog.info("session", "Leaving (%s)%s." % [State.keys()[state], ": " + message if message != "" else ""])
+	AppLog.info("session", "Leaving (%s)%s" % [State.keys()[state], (": " + message.trim_suffix(".") if message != "" else "") + "."])
 	if recovery.phase != RecoveryState.Phase.NONE:
 		recovery.reset()
 	_set_state(State.LEAVING)

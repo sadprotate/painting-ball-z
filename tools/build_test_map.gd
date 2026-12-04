@@ -32,7 +32,7 @@ func _initialize() -> void:
 	_add_area(root, "movement", _movement_area())
 	_add_area(root, "sound", _sound_area())
 	_add_area(root, "comms", _comms_area())
-	var ball := (load("res://game/objects/beach_ball.tscn") as PackedScene).instantiate() as Node3D
+	var ball := (load("res://world/test_map/objects/beach_ball.tscn") as PackedScene).instantiate() as Node3D
 	ball.name = "BeachBall"
 	ball.position = Vector3(0, 0.3, 0)
 	root.add_child(ball)

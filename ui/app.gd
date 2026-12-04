@@ -459,7 +459,7 @@ func _poll_world_load() -> void:
 		return
 	_loading_world = false
 	if status != ResourceLoader.THREAD_LOAD_LOADED:
-		AppLog.error("app", "Match scene failed to load (status %d)." % status)
+		AppLog.error("app", "Match scene '%s' (project setting game/match_scene) failed to load (status %d)." % [_world_path, status])
 		Session.leave("The match scene could not be loaded.")
 		return
 	var scene := ResourceLoader.load_threaded_get(_world_path) as PackedScene

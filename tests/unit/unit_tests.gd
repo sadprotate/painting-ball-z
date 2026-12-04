@@ -139,7 +139,7 @@ func test_snapshot_buffer() -> void:
 
 
 func test_prop_snapshot_codec() -> void:
-	var ball := (load("res://game/objects/beach_ball.tscn") as PackedScene).instantiate() as NetProp
+	var ball := (load("res://world/test_map/objects/beach_ball.tscn") as PackedScene).instantiate() as NetProp
 	add_child(ball)
 	ball.net_index = 513
 	ball.global_transform = Transform3D(Basis(Vector3(0.3, 1, 0.2).normalized(), 1.1), Vector3(-7.25, 0.5, 33.125))

@@ -25,8 +25,8 @@ Host-authoritative world objects (architecture.md decision 2): the host validate
 - Out of bounds: the host returns the prop to its map placement (technical recovery, logged). There is no manual reset; props stay where players leave them.
 - Known limitation: after a throw the holder sees the ball pause for about one round trip plus 100 ms before it flies (no client-side prediction of thrown objects).
 
-## Beach ball (`game/objects/beach_ball.tscn`)
-`NetProp` with radius 0.28 m, mass 0.45 kg, bounce 0.62, friction 0.6, linear damp 0.3, angular damp 1.0, continuous collision; grayscale six-gore shader (`beach_ball.gdshader`) so spin is visible. Test map: `BeachBall` at the arena centre. No damage, no score.
+## Beach ball (`world/test_map/objects/beach_ball.tscn`, demonstration content)
+`NetProp` with radius 0.28 m, mass 0.45 kg, bounce 0.62, friction 0.6, linear damp 0.3, angular damp 1.0, continuous collision; grayscale six-gore shader (`world/test_map/objects/beach_ball.gdshader`) so spin is visible. Test map: `BeachBall` at the arena centre. No damage, no score.
 
 ## Doors (`game/objects/door.gd`, `Door`, `@tool`)
 - Built from exports (`width`, `height`, `thickness`, `material`, `surface` = metal); node at the bottom centre of the doorway, panel along local X, hinge at −X. `open_angle` 100°, `open_time` 0.55 s (smoothstep). The panel is an `AnimatableBody3D` (layer world|interactable) moved directly (an AnimatableBody3D does not sync its physics body when a parent node rotates — found in testing).

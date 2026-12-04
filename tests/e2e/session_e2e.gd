@@ -35,7 +35,7 @@ func _ready() -> void:
 	elif str(_args.get("--e2e-role", "")).ends_with("_play") or str(_args.get("--e2e-role", "")).ends_with("_objects") \
 			or str(_args.get("--e2e-role", "")).ends_with("_voice") or str(_args.get("--e2e-role", "")).ends_with("_admin") \
 			or str(_args.get("--e2e-role", "")).ends_with("_recover") or str(_args.get("--e2e-role", "")).ends_with("_migrate") \
-			or str(_args.get("--e2e-role", "")).ends_with("_cycles"):
+			or str(_args.get("--e2e-role", "")).ends_with("_cycles") or str(_args.get("--e2e-role", "")).ends_with("_authz"):
 		Session.state_changed.connect(_load_world_without_app)
 	else:
 		Session.state_changed.connect(func(s: Session.State) -> void:
@@ -73,6 +73,8 @@ func _ready() -> void:
 		"client_devkeys": ok = await _client_devkeys()
 		"host_cycles": ok = await _cycles(true)
 		"client_cycles": ok = await _cycles(false)
+		"host_authz": ok = await _host_authz()
+		"client_authz": ok = await _client_authz()
 	_log("RESULT %s %s" % [role, "PASS" if ok else "FAIL"])
 	# Exit like the application does (App.quit_app): leave any session first (bounded), so the
 	# peer, lobby and voice resources are released before the tree goes away (Batch 06 Task 24).
@@ -1142,6 +1144,89 @@ func _client_devkeys() -> bool:
 # first 10 cycles). Phase 2: match restarts, every fifth a return to the lobby and a new start.
 # Phase 3: voluntary host transfers back and forth. Phase 4: simulated host losses (dev_host_loss);
 # the lost host rejoins as a regular player. METRIC lines record memory and object counts.
+
+## Batch 06 Task 29: a client sends forged host-only messages and hostile requests; the host checks
+## that none of them changed authority, the match, moderation or the world.
+func _host_authz() -> bool:
+	_clear_marks()
+	if not await _host_until_active(): return false
+	var client := _other_user()
+	var ball := _entity("BeachBall") as NetProp
+	var door := _entity("Interaction/DoorWallDoor") as Door
+	var before := {match_id = Session.match_id, epoch = Session.epoch, door = door.is_open, refused = int(WorldSync.stats.refused)}
+	_mark("host_ready", var_to_str([WorldSync.entities.find(ball), WorldSync.entities.find(door), door.panel_body().global_position]))
+	if (await _wait_mark("forged")) == "null": return false
+	await get_tree().create_timer(3.0).timeout
+	var checks := {
+		"still the host, same epoch": Session.is_host and Session.epoch == before.epoch and not Session.is_frozen(),
+		"match not restarted or ended": Session.state == Session.State.ACTIVE and Session.match_id == before.match_id,
+		"roster intact, nobody muted": Session.roster.size() == 2 and Session.roster.has(client)
+				and not Session.roster[client].muted and not Session.roster[Session.local_user_id()].muted,
+		"no vote started": not Admin.vote_active(),
+		"ball not taken": ball.holder == "",
+		"door unchanged": door.is_open == before.door,
+		"hostile requests refused": int(WorldSync.stats.refused) > int(before.refused),
+		"host character not moved": WorldSync.local_player() != null and WorldSync.local_player().global_position.y < 20.0,
+	}
+	var ok := true
+	for label: String in checks:
+		_log("authz %s: %s" % [label, "ok" if checks[label] else "FAILED"])
+		ok = ok and bool(checks[label])
+	_log("authz refused %d requests" % (int(WorldSync.stats.refused) - int(before.refused)))
+	_mark("host_checked", "1" if ok else "0")
+	if not await _step("client left", func() -> bool: return Session.roster.size() == 1, 30): return false
+	await Session.leave()
+	return ok
+
+
+func _client_authz() -> bool:
+	if not await _client_until_active(): return false
+	var ready := await _wait_mark("host_ready")
+	if ready == "null": return false
+	var ids: Array = str_to_var(ready)
+	var ball_index := int(ids[0])
+	var door_index := int(ids[1])
+	var host_user := _other_user()
+	var epoch := Session.epoch
+	var recovery: Node = Session.recovery_node
+	# 1. Host-only (authority) messages: the engine refuses them from a client.
+	Session.rpc_id(1, "_rpc_session_closed", "forged")
+	Session.rpc_id(1, "_rpc_removed", Session.Removal.KICKED)
+	Session.rpc_id(1, "_rpc_load_match", Session.match_id + 1)
+	Session.rpc_id(1, "_rpc_return_to_lobby")
+	Session.rpc_id(1, "_rpc_roster", [])
+	Session.rpc_id(1, "_rpc_chat", {name = "Host", text = "forged"})
+	recovery.rpc_id(1, "_rpc_freeze", epoch, true)
+	recovery.rpc_id(1, "_rpc_migrate", epoch, Session.local_user_id(), epoch + 1, true)
+	recovery.rpc_id(1, "_rpc_transfer_offer", epoch, 5.0)
+	WorldSync.rpc_id(1, "_rpc_teleport", 1, Vector3(0, 100, 0), 0.0, 100.0, "forged")
+	WorldSync.rpc_id(1, "_rpc_props", PackedByteArray([1, 2, 3]))
+	Admin.rpc_id(1, "_rpc_vote_state", {})
+	StateSync.rpc_id(1, "_rpc_chunk", PackedByteArray([0, 0, 0]))
+	# 2. Allowed client requests with wrong, hostile or unauthorized values.
+	Session.rpc_id(1, "_rpc_set_ready", "yes")
+	Session.rpc_id(1, "_rpc_loaded", "bogus")
+	Session.rpc_id(1, "_rpc_pong", "x")
+	Session.rpc_id(1, "_rpc_chat_request", "x".repeat(70000))
+	Admin.rpc_id(1, "_rpc_vote_start", host_user)  # the host can never be vote-kicked
+	Admin.rpc_id(1, "_rpc_vote_cast", "bogus", true)
+	recovery.rpc_id(1, "_rpc_transfer_reply", epoch, true)  # no transfer was offered
+	StateSync.rpc_id(1, "_rpc_ack", "bogus", true, "")
+	WorldSync.rpc_id(1, "_rpc_state", PackedByteArray([255, 255, 255]))
+	WorldSync.rpc_id(1, "_rpc_interact", 9999, Vector3.ZERO)
+	WorldSync.rpc_id(1, "_rpc_interact", ball_index, Vector3(NAN, NAN, NAN))
+	for i in 40:
+		WorldSync.rpc_id(1, "_rpc_interact", door_index, ids[2])  # out of reach, and a flood
+	WorldSync.rpc_id(1, "_rpc_entity_action", door_index, &"forged")
+	WorldSync.rpc_id(1, "_rpc_release", ball_index, true, Vector3.ZERO, Vector3.UP)  # not the holder
+	Voice.rpc_id(1, "_rpc_meta", 255, "forged")
+	_mark("forged")
+	var verdict := await _wait_mark("host_checked")
+	var still := Session.state == Session.State.ACTIVE and Session.roster.size() == 2 and not Session.is_host
+	_log("authz client still in the match: %s" % still)
+	await Session.leave()
+	return verdict == "1" and still
+
 
 func _cycles(first_host: bool) -> bool:
 	if first_host:

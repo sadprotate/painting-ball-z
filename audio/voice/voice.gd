@@ -44,7 +44,10 @@ const STATS_LOG_SEC := 10.0
 var _stats_log_accum := 0.0
 var _last_stats_key := ""
 var stats := {meta_sent = 0, meta_received = 0, meta_rejected = 0, noise_events = 0, frames_unknown_sender = 0,
-	frames_with_sound = 0}
+	frames_with_sound = 0, frames_sent_with_sound = 0}
+## Transmission gate of the last microphone chunk (voice activation above threshold, push-to-talk
+## held or a device hold), whether or not the channel allowed sending. Diagnostics.
+var gate_open := false
 ## A received frame whose int16 peak exceeds this (about -50 dBFS) counts as "with sound": EOS keeps
 ## delivering frames (silence) for room participants who are not talking, so the frame count alone
 ## does not prove that speech arrived (round 3, BUG-001).
@@ -258,8 +261,10 @@ func local_status() -> String:
 		return "Muted by the host"
 	if consent() != "granted" or mode() == Mode.OFF:
 		return "Microphone off"
-	if mic.status in [MicCapture.Status.NO_SIGNAL, MicCapture.Status.SILENT]:
+	if mic.status == MicCapture.Status.NO_SIGNAL:
 		return "Microphone problem"
+	if mic.status == MicCapture.Status.SILENT:
+		return "Microphone silent (muted?)"
 	if not _suppress.is_empty():
 		return "Not transmitting (%s)" % ("microphone test" if _suppress.has(&"test") or _suppress.has(&"calibration") else "recording")
 	if transmitting:
@@ -404,10 +409,11 @@ func _on_chunk(frames: PackedInt32Array, raw: PackedVector2Array, level_db: floa
 	var current := effective_mode()
 	var want := _device_hold != null or (current == Mode.VOICE_ACTIVATION and vad) \
 			or (current == Mode.PUSH_TO_TALK and _ptt_held())
+	gate_open = want
 	if want and _can_send():
 		if not transmitting:
 			_start_transmit(current == Mode.VOICE_ACTIVATION and _device_hold == null)
-		transport.send_frames(frames, mic.sample_rate)
+		_send(frames, mic.last_peak)
 	elif transmitting:
 		_stop_transmit()
 	_preroll.append(frames)
@@ -415,11 +421,25 @@ func _on_chunk(frames: PackedInt32Array, raw: PackedVector2Array, level_db: floa
 		_preroll.remove_at(0)
 
 
+## Sends one frame and counts it when it carries sound (peak < 0: measure it here).
+func _send(frames: PackedInt32Array, peak: int) -> void:
+	var before: int = transport.stats.frames_sent
+	transport.send_frames(frames, mic.sample_rate)
+	if transport.stats.frames_sent == before:
+		return
+	if peak < 0:
+		peak = 0
+		for v in frames:
+			peak = maxi(peak, absi(v))
+	if peak > SOUND_PEAK:
+		stats.frames_sent_with_sound += 1
+
+
 func _start_transmit(with_preroll: bool) -> void:
 	transmitting = true
 	if with_preroll:
 		for f in _preroll:
-			transport.send_frames(f, mic.sample_rate)
+			_send(f, -1)
 	_meta_accum = 1.0
 	speaking_changed.emit(Session.local_user_id(), true)
 	changed.emit()
@@ -888,18 +908,17 @@ func diagnostics_text() -> String:
 		activity = " · intensity %.2f, range %.0f m" % [local_intensity, SpeakingIntensity.range_for(local_intensity, config)]
 		if is_instance_valid(_device_hold):
 			activity += ", via %s" % str(_device_hold.get("display_name"))
-	var device := "default device" if mic.current_input_device() == MicCapture.DEFAULT_DEVICE else "selected device"
-	if mic.failed_device != "":
-		device += " (fallback: the selected device could not be opened)"
-	var mic_text := "%s (%s, input %d Hz, level %.0f dB, %d chunks)" % [MicCapture.Status.keys()[mic.status].to_lower(), device,
-			MicCapture.input_rate(), mic.meter_db, mic.chunks] if mic.status != MicCapture.Status.OFF else "off"
 	var lines := PackedStringArray()
-	lines.append("Voice: %s · mic %s · %s · %s%s" % [channel_status(), mic_text, MODE_LABELS[effective_mode()], transmission_status(), activity])
+	lines.append("Voice: %s · %s · gate %s · %s%s" % [channel_status(), MODE_LABELS[effective_mode()], _gate_text(),
+		transmission_status(), activity])
+	lines.append(mic.diagnostics_line())
+	lines.append("Audio output: selected %s · in use %s" % [MicCapture.short_name(Audio.output_device()), MicCapture.short_name(Audio.active_output_device())])
 	if transport != null:
 		var t: Dictionary = transport.stats
-		lines.append("Voice network (%s): sent %d frames (refused %d, channel down %d) · received %d frames%s · with sound %d · metadata tx/rx %d/%d" % [
-			transport.transport_name(), t.frames_sent, t.send_errors, t.frames_not_connected, t.frames_received,
-			" · echo %d" % t.echo_frames if transport.echo_enabled() else "", stats.frames_with_sound, stats.meta_sent, stats.meta_received])
+		lines.append("Voice network (%s): sent %d frames (with sound %d, refused %d, channel down %d) · received %d frames (with sound %d)%s · metadata tx/rx %d/%d" % [
+			transport.transport_name(), t.frames_sent, stats.frames_sent_with_sound, t.send_errors, t.frames_not_connected,
+			t.frames_received, stats.frames_with_sound, " · echo %d" % t.echo_frames if transport.echo_enabled() else "",
+			stats.meta_sent, stats.meta_received])
 		lines.append_array(transport.diagnostics_lines())
 		for entry: Dictionary in _roster_by_order():
 			var user_id: String = entry.user_id
@@ -923,7 +942,8 @@ func _log_stats() -> void:
 	var t: Dictionary = transport.stats
 	var parts := PackedStringArray()
 	var key := [t.frames_sent, t.send_errors, t.frames_not_connected, t.frames_received, t.echo_frames,
-		mic.status, transport.state, effective_mode(), transport.participant_count(), speakers.size()]
+		mic.status, transport.state, effective_mode(), transport.participant_count(), speakers.size(), mic.chunks_with_sound,
+		mic.recoveries, Audio.active_output_device()]
 	for entry: Dictionary in _roster_by_order():
 		var user_id: String = entry.user_id
 		if user_id == Session.local_user_id() and not transport.echo_enabled():
@@ -939,16 +959,24 @@ func _log_stats() -> void:
 		var summary: String = transport.participant_summary(user_id)
 		key.append(frames_with_sound(user_id))
 		parts.append("%s [%s; %s; played %d, gain %.2f]" % [entry.name, summary if summary != "" else "-", _sound_summary(user_id), pushed, gain])
-	var line := "Voice stats: channel %s, mic %s %d chunks, mode %s, sent %d (refused %d, channel down %d), received %d%s, with sound %d; %s; output %s" % [
+	var line := "Voice stats: channel %s, mic %s %d chunks (with sound %d, opens %d, recoveries %d, %s), mode %s, gate %s, sent %d (with sound %d, refused %d, channel down %d), received %d%s (with sound %d); %s; output %s, device %s" % [
 		VoiceTransport.State.keys()[transport.state].to_lower(), MicCapture.Status.keys()[mic.status].to_lower(), mic.chunks,
-		MODE_LABELS[effective_mode()], t.frames_sent, t.send_errors, t.frames_not_connected, t.frames_received,
-		", echo %d" % t.echo_frames if transport.echo_enabled() else "", stats.frames_with_sound, "; ".join(parts) if not parts.is_empty() else "no other players",
-		_output_text()]
+		mic.chunks_with_sound, mic.opens, mic.recoveries, MicCapture.describe_device(mic.current_input_device()),
+		MODE_LABELS[effective_mode()], _gate_text(), t.frames_sent, stats.frames_sent_with_sound, t.send_errors, t.frames_not_connected,
+		t.frames_received, ", echo %d" % t.echo_frames if transport.echo_enabled() else "", stats.frames_with_sound,
+		"; ".join(parts) if not parts.is_empty() else "no other players", _output_text(),
+		"system default" if Audio.output_device() == "Default" else "selected"]
 	if str(key) != _last_stats_key:
 		_last_stats_key = str(key)
 		AppLog.info("voice", line)
 		for extra in transport.diagnostics_lines():
 			AppLog.info("voice", extra)
+
+
+func _gate_text() -> String:
+	if effective_mode() == Mode.OFF:
+		return "off"
+	return "open" if gate_open else "closed"
 
 
 func _roster_by_order() -> Array:

@@ -27,6 +27,7 @@ var _pool_next := 0
 var _recent_positional: Dictionary = {}  # "id@cell" -> msec (duplicate guard)
 var _free_buses: Array[String] = []
 var _bus_serial := 0
+var _output_preference := OUTPUT_DEFAULT
 const POOL_SIZE := 24
 const POSITIONAL_REPEAT_MSEC := 40
 ## Spatial profiles for positional sounds (docs/features/audio.md "Positional audio"): bus,
@@ -209,14 +210,28 @@ func current_music() -> StringName:
 
 ## Output device for all game audio, voices included ("Default" follows the system default).
 ## Persisted in Settings [audio] output_device; an unknown device falls back to the default.
+## Logged without the device name (names can contain a person's name); F3 shows the names.
 func set_output_device(device: String) -> void:
-	if not (device in AudioServer.get_output_device_list()):
+	var devices := AudioServer.get_output_device_list()
+	if not (device in devices):
 		device = OUTPUT_DEFAULT
+	var changed := device != _output_preference
+	_output_preference = device
 	AudioServer.output_device = device
 	Settings.set_value("audio", "output_device", device)
+	if changed:
+		AppLog.info("audio", "Output device: %s." % ("system default" if device == OUTPUT_DEFAULT
+				else "selected device (%d of %d)" % [Array(devices).find(device) + 1, devices.size()]))
 
 
+## The selected (saved) output device. Godot's AudioServer.output_device reports the device the
+## audio thread has opened, which changes a moment after a selection (round 4).
 func output_device() -> String:
+	return _output_preference
+
+
+## The output device the audio driver reports as open (diagnostics).
+func active_output_device() -> String:
 	return AudioServer.output_device
 
 

@@ -143,7 +143,7 @@ func _build_voice(page: VBoxContainer) -> void:
 	_tx_label = UIKit.label("", &"", true)
 	UIKit.expand(_tx_label)
 	_row(page, "Outgoing voice").add_child(_tx_label)
-	_option_row(page, "Microphone", MicCapture.input_devices(), Voice.mic.current_input_device(), func(device: String) -> void:
+	_option_row(page, "Microphone", MicCapture.input_devices(), Voice.mic.preferred_device(), func(device: String) -> void:
 		Voice.set_input_device(device))
 	_slider_row(page, "Microphone gain", Voice.config.gain_min_db, Voice.config.gain_max_db, 1, Voice.gain_db(), "%+d dB",
 		func(v: float) -> void: Voice.set_gain_db(v))

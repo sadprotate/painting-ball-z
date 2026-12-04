@@ -595,6 +595,43 @@ func test_voice_capture_and_modes() -> void:
 ## Recording station (Task 24): explicit start, refused while the microphone is off, blocks
 ## voice transmission while recording, bounded duration, local looped playback through the
 ## acoustics, cleared on demand. Synthetic chunks; a real microphone is a HUMAN TEST.
+## Round 4 (BUG-002): device audio is cut into 10 ms chunks at the mix rate; a device at another
+## rate is resampled continuously (no gaps or repeats at chunk edges).
+func test_mic_resample() -> void:
+	var mic := MicCapture.new()
+	var got: Array[PackedVector2Array] = []
+	mic.chunk_captured.connect(func(_f: PackedInt32Array, raw: PackedVector2Array, _l: float) -> void: got.append(raw))
+	mic.sample_rate = 48000
+	mic.chunk_frames = 480
+	var tone := func(rate: int, start: int, count: int) -> PackedVector2Array:
+		var out := PackedVector2Array()
+		for i in count:
+			var v := 0.5 * sin(TAU * 300.0 * float(start + i) / float(rate))
+			out.append(Vector2(v, v))
+		return out
+	mic._feed(tone.call(48000, 0, 1000), 48000)
+	mic._feed(tone.call(48000, 1000, 1000), 48000)
+	check(got.size() == 4 and got[0].size() == 480, "resample: 2000 frames at 48 kHz = 4 chunks of 480 (%d)" % got.size())
+	got.clear()
+	mic._in_buf.clear()
+	var fed := 0
+	for block in 10:  # 1 s at 44.1 kHz in uneven blocks
+		var n := 4410 + (block % 3) * 7 - 7
+		mic._feed(tone.call(44100, fed, n), 44100)
+		fed += n
+	var expected := int(float(fed) * 48000.0 / 44100.0 / 480.0)
+	check(absi(got.size() - expected) <= 1 and got[0].size() == 480, "resample 44.1 -> 48 kHz: %d chunks (expected about %d)" % [got.size(), expected])
+	var worst := 0.0
+	var idx := 0
+	for chunk in got:
+		for f in chunk:
+			var want := 0.5 * sin(TAU * 300.0 * float(idx) / 48000.0)
+			worst = maxf(worst, absf(f.x - want))
+			idx += 1
+	check(worst < 0.01, "resample: continuous 300 Hz tone across chunk edges (max error %.4f)" % worst)
+	mic.free()
+
+
 func test_voice_recorder() -> void:
 	var mic: MicCapture = Voice.mic
 	mic.set_process(false)  # headless: synthetic chunks only

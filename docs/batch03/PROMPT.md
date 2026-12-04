@@ -1512,3 +1512,422 @@ Do not create a pull request.
 Do not merge into main.
 Do not start Batch 04.
 Basic real two-computer voice communication must be validated before the remaining Batch 03 multiplayer tests resume.
+
+
+---
+
+# Owner brief, 2026-12-03 — Batch 03 Round 4: Critical VOIP and Microphone Corrections
+
+(The two attached logs arrived as `godot DESKTOP.log` and `godot LAPTOP.log`; preserved outside the repository in `build/evidence/batch03-r3/`, which Git ignores.)
+
+MFT — Batch 03 Round 4: Critical VOIP and Microphone Corrections
+OBJECTIVE
+Resolve the critical network voice communication failure discovered during real desktop and laptop human playtesting of Batch 03 Round 3.
+Also investigate and correct microphone initialization, device switching and capture reliability problems.
+Batch 03 cannot be approved until real player-to-player voice communication works.
+All remaining multiplayer testing is suspended until this functionality is validated.
+Read CLAUDE.md and the relevant Batch 03 documentation before beginning.
+Continue working on the existing MFT-03-PG branch.
+Do not create another development branch.
+Preserve all previously validated functionality.
+ATTACHED HUMAN PLAYTEST LOGS
+I have attached two original log files:
+
+* godot.log — Desktop, host.
+* godot(1).log — Laptop, client.
+
+Both logs are from the same Round 3 multiplayer session.
+The laptop's system clock is incorrect. The difference in timestamps does not mean these are different sessions.
+Matching lobby identifiers, player identities and match events confirm that these logs correspond to the same test.
+IMPORTANT:
+Before launching any new automated tests, preserve both attached logs and any remaining relevant local human playtest logs.
+Do not overwrite the evidence with additional development test runs.
+Do not commit raw logs containing lobby codes or unnecessary player identifiers to the repository.
+Use these logs as the primary evidence for the investigation.
+CONFIRMED HUMAN PLAYTEST OBSERVATIONS
+The following occurred during Round 3 testing:
+
+* Both computers successfully launched the standalone Windows build.
+* Both computers authenticated to EOS.
+* Voice Activation was selected on both computers.
+* Both computers initially used the Default microphone.
+* Both computers successfully captured and reproduced their own microphone audio during local microphone testing.
+* Desktop hosted a public lobby.
+* Laptop successfully discovered and joined the lobby.
+* Windows network access permission was accepted on both computers.
+* Both players readied up and entered the same multiplayer match.
+* Neither player could hear the other through network voice communication.
+* At one point, the desktop displayed that it was transmitting voice to the session, but the laptop received no audible voice.
+* Subsequent changes between Default and explicitly selected microphones and output devices caused additional microphone difficulties.
+* The desktop eventually stopped detecting audible microphone input despite the owner actively speaking.
+* The gameplay HUD displayed "Microphone problem."
+* Both computers were in the same match during the failed communication tests.
+* The laptop was subsequently disconnected before the final desktop F3 screenshot was captured, explaining why that screenshot shows 1/8 players.
+
+The owner has now closed both applications.
+PRIORITY 01 — Critical EOS RTC client connection failure
+The attached logs provide substantially more evidence than the previous Round 2 and Round 3 investigations.
+Desktop host log findings
+
+* EOS authentication succeeds.
+* Public lobby creation succeeds.
+* EOS RTC voice room connects.
+* Voice room notifications register successfully.
+* Host voice participant is registered.
+* Laptop joins the gameplay lobby.
+* P2P connection succeeds.
+* Both players enter the match.
+* Desktop submits a cumulative total of 5,289 outgoing audio frames.
+* Zero refused outgoing frames are reported.
+* Zero incoming audio frames are received.
+* Zero other participants are reported in the voice room.
+* The laptop player is repeatedly reported as not seen in the EOS voice room.
+
+These observations occur while both players are connected to the same gameplay session.
+The cumulative outgoing frame count does not independently establish that every submitted frame contained audible microphone audio or that another player received it.
+Laptop client log findings
+
+* EOS authentication succeeds.
+* Public lobby discovery succeeds.
+* Joining the same gameplay lobby succeeds.
+* P2P connection to the host succeeds.
+* The laptop enters the lobby and starts microphone capture.
+* EOS RTC voice channel begins connecting.
+* The voice channel remains in a connecting state.
+* Receive notifications are not registered.
+* The following error appears:
+
+"The voice channel did not connect within 20 s; still retrying."
+
+* The voice channel subsequently remains in a failed state.
+* Zero outgoing voice frames are submitted.
+* Zero incoming voice frames are received.
+* The host is never seen in the laptop's voice room.
+* Both players enter gameplay successfully despite the voice connection failure.
+* Voice communication never recovers before the laptop exits.
+
+Required investigation
+The failure has now been localized to client RTC connection establishment or voice room membership.
+The underlying cause remains unconfirmed.
+Investigate:
+
+* Host versus joining-client RTC initialization.
+* EOS lobby creation and join configuration.
+* Automatic RTC room joining behavior.
+* Relevant EOS lobby RTC options and SDK API structures.
+* Correct local Product User ID usage.
+* Voice room identity consistency.
+* RTC participant registration.
+* RTC connection status notifications.
+* RTC connection result codes and failure reasons.
+* EOS voice permissions and client policy.
+* EOSG wrapper behavior and limitations.
+* Required SDK initialization order.
+* RTC connection lifecycle.
+* Connection retries.
+* Whether the current retry implementation actually initiates another connection attempt.
+* Whether retries only continue checking an already failed connection.
+* Recovery from failed RTC room membership.
+* EOS voice server connectivity.
+* Differences between host and client initialization.
+* Potential Windows networking restrictions.
+* Potential system clock or clock synchronization issues.
+
+The laptop's system clock is currently incorrect. Investigate whether this could affect RTC authentication, connection establishment or server communication. Do not assume that it is the cause.
+Do not conclude that Windows networking, permissions or hardware is responsible without supporting evidence.
+Inspect the installed EOS SDK and EOSG implementation and consult the relevant official technical documentation where necessary.
+Prioritize fixing the existing architecture rather than replacing it speculatively.
+PRIORITY 02 — Microphone lifecycle and device switching
+The second problem concerns microphone capture reliability.
+Both computers initially passed local microphone testing.
+Both computers subsequently reported microphone silence warnings.
+The desktop microphone eventually stopped delivering audible audio after several changes between Default and explicitly selected microphones and audio output devices.
+Desktop hardware and settings
+The desktop uses a PRO X Wireless Gaming Headset.
+At the time of the final failure:
+
+* Transmission mode: Voice Activation.
+* Selected microphone: Microphone (PRO X Wireless Gaming Headset).
+* Microphone gain: +9 dB.
+* Activation threshold: -32 dB.
+* Microphone input: -96 dB.
+* Microphone sample rate: 48000 Hz.
+* Master volume: 28%.
+* Incoming voice volume: 80%.
+* Outgoing voice: Not Transmitting.
+* Microphone capture callbacks were active.
+
+The owner was actively speaking while these diagnostics were displayed.
+The explicit warning states that the selected microphone delivers only silence.
+Required investigation
+Investigate:
+
+* Microphone device enumeration.
+* Default Windows microphone resolution.
+* Explicit microphone selection.
+* Actual active microphone versus saved microphone preference.
+* Audio device initialization order.
+* Audio input stream lifecycle.
+* Audio output device switching.
+* Whether output device changes restart or invalidate microphone capture.
+* Microphone capture resource ownership.
+* Audio bus and capture effect initialization.
+* Microphone test startup and shutdown.
+* Calibration startup and shutdown.
+* Recording station startup and shutdown.
+* Normal network voice capture.
+* Lobby-to-gameplay transitions.
+* Device-change callbacks.
+* Capture buffers containing only zero or near-zero samples.
+* Microphone restart behavior.
+* Device fallback behavior.
+* Potential conflicts between multiple microphone consumers.
+
+Pay particular attention to the attached logs.
+When microphone preferences change, the subsequent capture-start messages sometimes report the opposite device category from the newly selected preference.
+Determine whether this is:
+
+* Incorrect diagnostic labeling.
+* Stale saved settings.
+* Incorrect initialization order.
+* Actual use of the previous microphone device.
+* Another lifecycle problem.
+
+Do not assume which explanation is correct.
+Verify that the selected microphone is actually applied before restarting capture.
+A successful local microphone test followed by silent gameplay capture is not acceptable.
+Correct confirmed implementation problems.
+PRIORITY 03 — Audio device reliability requirements
+Ensure that microphone and output device selection behave predictably.
+Expected behavior:
+
+* Selecting Default uses the appropriate Windows default device.
+* Selecting a valid named microphone uses that microphone.
+* Selecting a valid named output device routes playback to that device.
+* Changing microphone selection applies immediately and safely.
+* Changing output devices does not unexpectedly break microphone capture.
+* Saved device preferences correspond to the actual active devices.
+* Device changes do not create duplicate capture streams.
+* Device changes do not leave stale capture resources.
+* Local microphone testing does not break subsequent network transmission.
+* Calibration does not break subsequent network transmission.
+* Recorder usage does not break subsequent network transmission.
+* Returning from Settings restores normal voice operation.
+* Starting a match preserves functional microphone capture.
+* Returning to the lobby preserves functional microphone capture.
+* Leaving a session correctly releases session-specific audio resources.
+* Rejoining or hosting a new session correctly initializes voice again.
+
+If an explicitly selected device fails to initialize, provide a meaningful error and appropriate recovery or fallback.
+Distinguish between a genuinely unavailable microphone and a working microphone that is simply receiving no speech.
+Do not repeatedly restart a healthy microphone merely because the player is temporarily silent.
+PRIORITY 04 — Verify the complete network voice pipeline
+Once RTC membership and microphone reliability have been investigated, verify the complete real network audio pipeline.
+The required pipeline is:
+
+1. Physical microphone input.
+2. Microphone capture.
+3. Audio level measurement.
+4. Voice activation or push-to-talk gating.
+5. Outgoing audio submission.
+6. EOS RTC room transmission.
+7. Remote participant reception.
+8. Incoming audio callbacks.
+9. Participant identity mapping.
+10. Audio buffering.
+11. Remote playback routing.
+12. Voice volume and mute processing.
+13. Positional and acoustic processing where appropriate.
+14. Audible output through the selected device.
+
+Verify that:
+
+* Both independent players join the same RTC room.
+* Both players are recognized as voice participants.
+* Actual non-silent audio is submitted.
+* Audio reaches the other player.
+* Incoming audio is assigned to the correct participant.
+* Valid audio is played through the correct output device.
+* Global lobby voice is not incorrectly subjected to proximity or acoustic obstruction.
+* Nearby gameplay voice is audible.
+* Voice activation functions correctly.
+* Push-to-talk functions correctly.
+* Microphone Off prevents outgoing transmission.
+* Local microphone tests remain independent of network transmission.
+* Existing local and administrative mute states are respected.
+
+Do not treat successful EOS echo testing as proof of communication between two independent EOS players.
+Do not treat successful outgoing audio submission as proof of remote reception.
+Do not treat a nonzero received frame count as proof that incoming frames contain audible sound.
+PRIORITY 05 — Improve diagnostic precision
+Round 3 introduced useful F3 diagnostics and periodic voice logging.
+Preserve and improve these diagnostics where necessary.
+Clearly distinguish:
+
+* Selected microphone preference.
+* Actual active microphone.
+* Selected output preference.
+* Actual active output device.
+* Microphone device availability.
+* Microphone capture state.
+* Microphone input level.
+* Captured audio chunks.
+* Captured chunks containing sound.
+* Voice transmission mode.
+* Transmission gating state.
+* Outgoing frames submitted.
+* Outgoing frames containing sound.
+* Outgoing frames rejected.
+* RTC connection state.
+* RTC connection result or failure reason.
+* Number of remote voice participants.
+* Receive callback registration.
+* Incoming audio frames.
+* Incoming frames containing sound.
+* Active remote playback streams.
+* Audible playback routes.
+* Actual output signal level.
+
+Investigate whether more detailed EOS SDK logging can expose the actual RTC connection failure reason.
+Make the diagnostic output useful for comparing host and client logs.
+Ensure these diagnostics work in the standalone Windows build.
+Do not log raw microphone audio, credentials, authentication tokens or unnecessary sensitive information.
+Preserve streamer-safe lobby code privacy.
+PRIORITY 06 — Previously validated functionality
+The following areas have already passed human solo testing and must not regress:
+
+* In-game chat visibility.
+* Settings window dimensions.
+* Automatic settings save feedback.
+* Push-to-talk transmission indicator responding to T.
+* Microphone Off mode.
+* Local microphone testing.
+* Recording station.
+* Recording playback.
+* Loop playback.
+* Recording duration limit.
+* Good recorded audio quality.
+* Distance attenuation.
+* Directional audio.
+* Closed-door muffling.
+* Open-door sound propagation.
+* Corner propagation.
+* Environmental acoustic obstruction.
+* Metal and concrete footsteps.
+* Existing interaction sounds.
+* Player Stats & Management interface.
+* Solo match restart.
+* Solo return to lobby.
+
+The automatic WASD, sprint and other gameplay tutorial hints have also been successfully removed.
+Preserve their removal and the permanent CLAUDE.md requirement.
+Do not introduce unrelated interface changes or features during this correction pass.
+PRIORITY 07 — Testing strategy
+Use the attached human playtest logs to guide focused investigation.
+Where feasible, reproduce and validate actual EOS voice communication using two independently authenticated EOS identities.
+Investigate whether a separate Windows user account or another appropriate development testing method can provide a second EOS identity.
+Do not introduce additional external services, privileged credentials or paid dependencies without owner approval.
+If two independent EOS identities remain unavailable, explicitly document that limitation.
+Test as much of the real voice pipeline as possible.
+Include focused tests for:
+
+* Host RTC room initialization.
+* Client RTC room initialization.
+* RTC connection status handling.
+* Failed RTC connection recovery.
+* Actual retry behavior.
+* Voice participant registration.
+* Outgoing audio submission.
+* Incoming audio callback handling.
+* Remote participant identity mapping.
+* Audio playback.
+* Default microphone selection.
+* Explicit named microphone selection.
+* Output device switching.
+* Microphone capture restart.
+* Local microphone testing followed by normal gameplay.
+* Calibration followed by normal gameplay.
+* Recording station use followed by normal gameplay.
+* Lobby-to-gameplay transitions.
+* Return-to-lobby transitions.
+* Session closure and recreation.
+
+Preserve existing focused and automated tests.
+Perform one proportionate final integration and regression pass after corrections.
+Follow the existing three-attempt rule for unresolved implementation issues.
+Do not falsely report that multiplayer voice has been fixed if only single-player EOS echo or local simulated voice tests have passed.
+If the root cause cannot be fully confirmed, clearly explain what has been established, what remains uncertain and what diagnostic information the next human test must collect.
+Avoid repeatedly publishing speculative fixes without obtaining new evidence.
+DOCUMENTATION
+Update:
+
+* docs/batch03/STATUS.md
+* docs/batch03/PLAYTEST.md
+* Relevant communication documentation.
+* Relevant networking documentation.
+* Relevant audio documentation.
+* Relevant troubleshooting and diagnostics documentation.
+
+Record the confirmed findings from both human playtest logs.
+Record the actual root cause if established.
+Distinguish confirmed causes from hypotheses.
+Preserve previously confirmed human test results.
+All remaining two-computer multiplayer tests are suspended until basic voice communication works.
+All tests requiring three or more real players remain deferred to Batch 06.
+Do not mark unperformed or deferred human tests as passed.
+ROUND 4 WINDOWS RELEASE
+Follow the permanent CLAUDE.md distribution workflow.
+After completing the investigation, corrections and focused testing:
+
+1. Commit all changes to MFT-03-PG.
+2. Push the branch to GitHub.
+3. Export the standalone Windows build.
+4. Verify all runtime dependencies.
+5. Preserve the working EOS configuration.
+6. Package the complete Windows ZIP.
+7. Automatically publish the Batch 03 Round 4 GitHub prerelease.
+8. Target the exact tested commit.
+9. Mark Round 3 as superseded.
+10. Preserve all previous release tags and development history.
+11. Provide the updated downloadable release link.
+
+Keep the repository private.
+Do not commit privileged credentials, personal microphone recordings or unnecessary raw diagnostic logs.
+FINAL REPORT
+Provide a concise report containing:
+
+* Findings from the desktop log.
+* Findings from the laptop log.
+* Confirmed RTC connection failure cause, if established.
+* Confirmed microphone failure cause, if established.
+* Implemented corrections.
+* Actual tests performed.
+* Actual test results.
+* Remaining uncertainties.
+* Known limitations.
+* Decisions made without owner guidance.
+* Updated Windows release link.
+* Exact tested commit.
+* Branch and push status.
+
+Provide a short focused human retest procedure.
+The next human test should initially verify only:
+
+* Both computers connect to the same gameplay lobby.
+* Both computers connect to the same EOS voice room.
+* Both players appear as voice participants.
+* Both players hear each other in the lobby.
+* Both players hear each other when standing nearby in gameplay.
+* Voice activation and push-to-talk work.
+* Microphone capture remains functional after changing audio devices.
+
+If voice still fails, provide precise instructions for obtaining the diagnostic evidence needed to isolate the remaining problem.
+STOP CONDITIONS
+Stop after publishing the corrected playtest build and reporting the results.
+Do not create a pull request.
+Do not merge into main.
+Do not delete the development branch.
+Do not start Batch 04.
+Do not implement unrelated features.
+Batch 03 remains blocked until the owner confirms successful real desktop-to-laptop voice communication.
+The primary objective is reliable two-way player voice communication and reliable microphone capture, not merely passing simulated audio tests.

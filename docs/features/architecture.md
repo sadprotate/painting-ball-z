@@ -20,6 +20,27 @@ Autoload order (project.godot `[autoload]`): `EOSGRuntime` (EOSG runtime, ticks 
 
 Identity rules: the authenticated provider ID (EOS Product User ID) is the stable player identity; display names (`Settings`), transient multiplayer peer IDs and host authority are separate fields and never used as identity. Session state is kept in plain dictionaries keyed by stable ID; Batch 04 serializes it through the state registry for late join, reconnection and host migration (recovery.md). Recovery configuration: `[online]` keys `reservation_sec`, `reconnect_enabled`, `recovery_timeout_sec`, `reconnect_attempt_timeout_sec`, `late_join_sync_timeout_sec`, `migration_rejoin_sec`, `freeze_timeout_sec`, `host_transfer_reply_sec`, `handover_timeout_sec`, `sign_in_attempts`.
 
+## Responsibilities and dependency rules (Batch 06 Task 41)
+
+| Responsibility | Owner (path) |
+| --- | --- |
+| Application lifecycle, screens, input gating queries, world loading | `App` (`ui/app.gd`; `App.instance`) |
+| Session and lobby lifecycle, roster, admission, chat, host match controls | `Session` (`net/session.gd`) |
+| Online provider and transport | `Online` (`net/online.gd`) → `EOSProvider` (`net/eos/`) or the development `LocalENetProvider` (`net/local/`) |
+| Recovery (late join, reconnection, transfer, migration) | `SessionRecovery` (`net/recovery/`), `StateSync`/`StateRegistry` (`net/state/`) |
+| World synchronization, interaction requests, prop ownership | `WorldSync` (`net/world_sync.gd`), `NetProp` (`game/objects/net_prop.gd`) |
+| Character controller, camera, stamina, rig | `game/player/` |
+| Interaction infrastructure, doors, switches, lights, signs, voice devices, recorder | `game/interaction/`, `game/objects/`, `game/lighting/` |
+| Voice communication | `Voice` (`audio/voice/`), transports in `net/eos/eos_voice_transport.gd` and `net/local/peer_voice_transport.gd` |
+| Audio buses, sound library, propagation | `Audio` (`audio/audio_manager.gd`), `Acoustics` (`audio/acoustics/`) |
+| Administration (management panel rules, votes) | `Admin` (`net/admin/`); host match controls live in `Session` |
+| Settings, input actions, devices, video/graphics | `Settings`, `InputActions`, `InputDevices`, `VideoSettings`, `GraphicsSettings` (`core/`) |
+| UI components and theme | `ui/` (`UIKit`, `ModalDialog`, screens, settings pages) |
+| Developer configuration | `project.godot` through `Product` (`core/product.gd`), `config/` for EOS credentials |
+| Demonstration content | `world/test_map/` (map, areas, materials, demo-only objects) |
+
+Rules (kept by Batch 06 refactoring, Task 39): UI reaches networking only through `Session`, `Online`, `Admin` and `Voice`; `core/`, `net/`, `audio/` and `game/` never build UI, and only ask `App.instance` whether gameplay or voice keys are allowed (always null-checked, so headless tests run without the app); provider-specific calls stay in `net/eos/` (EOSG) and `net/local/`; reusable code never references the test map: maps plug in through `MatchWorld` and `game/match_scene` (Task 44). Host match controls stay in `Session` although they are administration: moving their RPCs would change RPC paths (network protocol) and the validated recovery integration.
+
 ## Gameplay architecture (Batch 02 Task 03)
 
 Reviewed Batch 01 and kept unchanged: EOS init/auth/identity (`Online`, `EOSProvider`), lobbies/browser/codes, `Session` lifecycle, chat, handshake/compatibility, diagnostics, cleanup, export/runtime DLL handling. Extended instead of rewritten:

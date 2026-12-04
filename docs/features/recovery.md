@@ -207,6 +207,27 @@ everything (`SessionRecovery.abort`, phase TERMINATED/reset).
   players, taking connection reliability (e.g. heartbeat probe loss) into account where meaningful;
   join order stays the fallback when peer-to-peer measurements are missing. Carried to Batch 06
   (implement or validate with several real players); needs client↔client measurements first.
+- **Batch 06 Task 13 review (2026-12-04): join order kept.** Findings: (1) MFT's EOS transport is a
+  star: clients hold one `EOSGMultiplayerPeer` client connection to the host, so the only round trips
+  measured are host↔client (`Session` ping RPCs), i.e. latency to the departing host, which must not
+  stand in for latency between the remaining players. (2) EOSG exposes no raw P2P send/receive or
+  connection-request API (`EOS.P2P.P2PInterface` has only queue, port, NAT and relay settings); the
+  only route to client↔client packets is a second `EOSGMultiplayerPeer` per player in mesh mode
+  (`create_mesh`, `add_mesh_peer`) on its own socket. (3) That adds up to n(n−1)/2 extra P2P
+  connections (28 for eight players, relayed where NAT requires), shares the EOSG mediator and packet
+  queue with the validated gameplay sockets, and cannot be verified on one PC: two instances on one
+  Windows user share one PUID (networking.md "Limitations"). Not proportionate or low-risk under the
+  Batch 06 feature freeze; migration reliability comes first. `HostSelector.rank` already accepts a
+  complete latency matrix and falls back to join order otherwise, so no code changed.
+- **Future work (connection-quality selection):** (a) each player opens a measurement mesh peer on a
+  dedicated socket (e.g. `<lobby>_q<epoch>`) to every other member, auto-accepting only lobby
+  members; (b) small timestamped ping packets every few seconds, keeping a rolling RTT average and
+  loss ratio per pair; (c) each player reports its row to the host through the existing session RPC;
+  the host stores the matrix in the replicated session envelope, so every peer ranks identically on
+  an unexpected loss; (d) pass it to `HostSelector.rank` (unchanged rule: a complete matrix only,
+  otherwise join order), optionally penalising loss above a threshold for reliability; (e) validate
+  with at least three PCs under distinct Windows users/EOS identities, including relayed pairs, and
+  confirm migration time does not grow.
 - **Voluntary transfer (Task 24):** host → `offer_transfer(user_id)` (Player Stats & Management "Make
   Host") → the player sees "Become host" Accept/Decline (`online/host_transfer_reply_sec`) → on accept
   the host runs `_hand_over(successor, leaving = false)`: freeze RPC (HOST_TRANSFER everywhere),

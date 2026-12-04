@@ -180,7 +180,7 @@ Round 6 check (automated on this desktop vs. human):
 | Voice chat setup dialogs (consent, success, failure, cancel, once per run) | `voice_setup_dialog_probe` 15/15, `voice_cert_flow_probe` 19/19 (real EOS, injected failure) | NOT RUN (owner approved without retest; only visible on a PC missing the certificate) |
 | Repair mechanism unchanged and secure | `voice_cert_probe` 12/12; `EOSCertificates.repair` untouched; real repair NOT RUN here | PASS in round 5 (laptop) |
 | F3 FPS / ping / packet loss line | unit `test_probe_loss`, session pairs (format, range, values logged), screenshot | NOT RUN |
-| Radio demonstration | map probe radio check, voice pair routing | Batch 04 (H1) |
+| Radio demonstration | map probe radio check, voice pair routing | PASS (owner, reported in the Batch 04 brief) |
 | Batch 01–03 regressions | ENet regression 24/24, input gate 59/59 | round 5 two-PC results (PLAYTEST.md) |
 
 ## Progress notes
@@ -318,6 +318,7 @@ Round 3 (critical network voice failure; local = development ENet transport):
 - **Final corrections:** voice chat setup dialogs; F3 FPS/ping/packet-loss line with packet loss measured from heartbeat probes; radio demonstration documented and checked by the map probe; a test-only leak fixed.
 - **Decisions without explicit owner guidance (round 6):** the setup dialog appears by itself once per game run in the lobby (and stays available through the Enable Voice Chat button); Not Now has the keyboard focus so Enter in chat cannot consent; the success dialog also offers Later (an exit path besides Restart Game); the failure dialog's Details shows the technical text and returns; packet loss = lost heartbeat probes (host: round trip, client: host → this PC), no new network message and no protocol change; F3 shows the highest client's ping and loss on the host; the e2e pairs check the F3 format and range, not the loss value.
 - **Carried into Batch 04:** PLAYTEST.md H1–H5. **Deferred to Batch 06:** three or more players.
+- **Batch 04 update (owner, 2026-12-04):** human PASS for H1 radios, H2 global mute/unmute, remote voice routing, individual volume, local mute, host kick, Restart Match, Return Everyone to Lobby. Outstanding and moved to `docs/batch04/PLAYTEST.md`: H3 admin mute through intercoms and radios, H4 kicked-player exclusion in a joinable active match, H5 End Session, visual checks of the voice chat setup dialogs and of F3 (PLAYTEST.md "Owner results reported in the Batch 04 brief").
 - **Open technical issues:** intermittent exit-time leak warnings in test processes; probe loss seen on ENet right after a match start (cause not confirmed); the round 2 one-off client segfault after PASS (not seen since). None blocks the merge.
 
 ## Releases

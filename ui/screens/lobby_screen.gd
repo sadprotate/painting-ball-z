@@ -25,8 +25,8 @@ func _ready() -> void:
 	code.copied.connect(func() -> void: _start_hint.text = "Lobby code copied to the clipboard.")
 	header.add_child(code)
 	box.add_child(header)
-	box.add_child(UIKit.label("%s lobby · late joining: unavailable until Batch 04" % [
-		"Public" if Session.lobby.get("public", true) else "Private"], &"DimLabel"))
+	box.add_child(UIKit.label("%s lobby · %s" % ["Public" if Session.lobby.get("public", true) else "Private",
+		"joining a match in progress allowed" if Session.lobby.get("late_join", false) else "no joining once the match starts"], &"DimLabel"))
 	var columns := UIKit.hbox(14)
 	UIKit.expand(columns, true)
 	box.add_child(columns)

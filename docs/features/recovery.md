@@ -1,0 +1,343 @@
+# Recovery (late joining, reconnection, host transfer and migration)
+
+Batch 04. Lobby lifecycle, roster, chat and the join handshake stay in sessions.md; this document
+covers everything that keeps a session alive when players arrive late, drop out or the host changes.
+
+## Research summary (Task 04, 2026-12-04)
+
+### What exists (Batches 01–03)
+- **Topology:** star. The host is Godot SceneMultiplayer peer 1 on an `EOSGMultiplayerPeer` server
+  socket (`"S" + code`); clients connect to the host's PUID. `server_relay = false`: clients never
+  talk to each other. Host→client RPCs are `authority` (only peer 1 accepted), client→host RPCs
+  `any_peer`, the host maps the sender's peer ID to a stable user ID (`Session.user_for_peer`).
+- **Identity:** EOS Connect Device ID → PUID, persistent per Windows user and product (networking.md).
+  Roster keyed by user ID; peer IDs are transport handles; names are labels.
+- **Lobby:** EOS lobby with ID override from the code, attributes (NAME, HOSTNAME, CODE, APPVER,
+  PROTOCOL, STATUS, LATEJOIN, PUBLIC), `disable_host_migration = true` (Batch 01: lobby closes when
+  the host leaves), `rejoin_after_kick_requires_invite = true`, lobby RTC room for voice.
+- **Authority:** the host owns roster, ready/loaded, chat relay, match transitions, entity state
+  (doors, switches, props, voice devices), player validation (`WorldSync`), moderation (`Session`
+  `excluded`, `admin_muted`; `Admin` votes and cooldowns). Each peer simulates its own character;
+  the host validates and relays. Props are host-simulated rigid bodies, kinematic copies on clients.
+- **World state:** `WorldSync.capture_snapshot()/restore_snapshot()` (Batch 02 entry points) keyed
+  by user ID and net_id; never sent over the network before Batch 04; 1.5 KB for one player, so
+  larger than one EOS packet (1170 bytes, EOSG does not fragment).
+- **Failure handling:** every provider call is an `AsyncOp` with a timeout; `Session.leave()` cleans
+  up; host loss (`server_disconnected`, `lobby_lost`, 12 s host silence) ends the session for the
+  client. No late join (`_join_problem` refuses when state ≠ LOBBY), no reconnect, no migration.
+
+### EOS / EOSG capabilities (EOSG 2.3.1, EOS SDK 1.19.1.2; bindings checked in `eos.gd`)
+| Need | Supported? | Evidence / limit |
+| --- | --- | --- |
+| Automatic lobby ownership transfer | Yes, if the lobby is created with host migration enabled | `CreateLobbyOptions.disable_host_migration`; member status `Promoted` (enum value 4) arrives for the new owner. MFT created lobbies with it disabled. How fast EOS promotes after an **unexpected** owner disconnect (crash, network loss) is not documented in the bindings: **unverified**, human test |
+| Explicit ownership transfer | Yes | `LobbyInterface.promote_member(PromoteMemberOptions)` → `lobby_interface_promote_member_callback` |
+| Lobby persists after host departure | Yes with host migration enabled and the host *leaving* (not destroying) | `destroy_lobby` still closes it for everyone (End Session) |
+| Reconnecting authenticated players | Yes | Same PUID after restart (Device ID); rejoin by lobby ID allowed unless kicked (`rejoin_after_kick_requires_invite`) |
+| Joining active matches | EOS has no match concept | STATUS/LATEJOIN are MFT attributes; MFT's handshake enforces admission |
+| Updating lobby attributes during migration | Owner only | The new owner can update after `Promoted` |
+| Voice room membership across migration | Kept while the member stays in the lobby | The RTC room belongs to the lobby, not to the gameplay host. EOSG does not bind `JoinRTCRoom`/`LeaveRTCRoom`: a member who loses lobby membership gets the room back only by rejoining the lobby (networking.md "Lobby voice room") |
+| Reassigning gameplay authority | Not provided by EOS | `EOSGMultiplayerPeer` roles are fixed per socket: migration means closing the peers and creating a new server on the successor and new clients to it |
+| Peer-to-peer latency between clients | Not measured | Star topology: only host↔client round trips exist. Measuring client↔client would need extra P2P connections (raw EOS P2P on another socket or a mesh peer), which the EOSG mediator design makes risky to add without two-identity testing |
+
+**EOS lobby ownership ≠ gameplay hosting.** A promoted EOS owner is only the coordination record;
+gameplay authority exists only once that player runs the server peer and has restored the state.
+
+### Selected architecture
+Extend the validated star architecture; do not replace it.
+1. **Single authority record:** the gameplay host is always the EOS lobby owner (the arbiter).
+   Lobbies are now created with host migration **enabled**. The development ENet provider has no
+   lobby service, so there a deterministic rule over the last shared roster is the arbiter.
+2. **Authority epoch:** every host change increments `Session.epoch`. The P2P socket name includes
+   it (`"S" + code` for epoch 0, `"S" + code + "E" + epoch` after; EOSG accepts only alphanumeric socket names), so clients of a new host can never
+   exchange packets with a stale old host; the hello carries the expected epoch; snapshots and
+   freeze/migration messages carry it and are rejected when it does not match. The EPOCH lobby
+   attribute tells joiners which socket to use.
+3. **Recovery state machine** (`RecoveryState`): phases on top of `Session.State` (which keeps its
+   coarse meaning so the world, voice and UI stay up during recovery), with an explicit transition
+   table, one deadline per phase and a generation token that makes stale coroutines harmless.
+4. **State registry + snapshots** (`StateSync` autoload): sections registered by the systems that own
+   them (session, admin, players, entities; future games add their own) with version, dependencies,
+   validation and restore hooks. Snapshots are versioned envelopes with a SHA-256 digest, sent in
+   ≤ 1 KB chunks on the reliable channel with sequence numbers, completion/timeout detection and
+   bounded resends. Incremental updates remain the existing reliable entity messages and unreliable
+   player/prop streams.
+5. **Reservations in the roster:** an unexpectedly disconnected player keeps their roster entry with
+   `away = true` (slot counted, character kept stationary, held objects dropped, device holds
+   released) until they reconnect or the reservation (default 180 s, `online/reservation_sec`)
+   expires. Intentional leaves notify the host first and release the slot at once; kicks never
+   reserve.
+6. **Reconnection and migration share one client path:** on losing the host the client freezes,
+   asks the arbiter who the authority is, and either reconnects to the same host (reservation),
+   becomes the host (it is the new owner), or connects to the new owner (epoch + 1).
+7. **Graceful handover** (host leaves or transfers): the host freezes everyone, distributes a full
+   snapshot, names the successor (`HostSelector` or the chosen player), promotes it in EOS, then
+   leaves (lobby kept) or reconnects as a regular player. No rollback.
+8. **Unexpected host loss:** the new host rebuilds authority from its own replica of the world (doors,
+   switches and devices are reliable, so current; players and props are the last received states,
+   about 50–100 ms old) and the last session state the old host distributed (exclusions, mutes,
+   reservations, cooldowns). Reconnecting clients report their own frozen position, accepted within
+   a tolerance, which keeps player rollback near zero. Changes the old host made but never sent are
+   lost: that is the documented rollback.
+
+### Expected behaviour and limits (as researched; see Implementation for the result)
+- Host selection: eligible = connected, synchronized, not excluded; average client↔client latency is
+  unavailable in the star topology, so the documented deterministic fallback (lowest join order,
+  then user ID) is used. This is a deliberate deviation from the "best measured latency" wording
+  (CLAUDE.md §5), recorded in Batch 04 STATUS.md Decisions.
+- Split-brain: a host that loses EOS lobby membership or sees another member promoted steps down at
+  once; a new host serves only after the arbiter names it. A network partition where EOS still
+  considers the old host owner is treated as the client's own interruption (reconnect, not migrate).
+  Consistency is preferred over availability: if no authority can be established within
+  `online/recovery_timeout_sec`, the session ends with "Unable to recover session."
+- Unexpected host loss on EOS depends on how quickly EOS promotes a new owner (unverified).
+- Voice: EOS voice keeps flowing during gameplay recovery because the RTC room belongs to the lobby;
+  speaking intensity/route metadata pauses while there is no host. A client that lost the lobby
+  itself rejoins it, and its voice transport restarts.
+
+### Security considerations
+- Reconnect identity = the transport-authenticated user ID (EOS PUID) matched against the
+  authoritative reservation; names, peer IDs and claims in the hello are never trusted.
+- Exclusions travel with the session state through every migration; EOS kicks additionally block
+  rejoining the lobby.
+- Snapshots carry no secrets, codes, credentials, voice or recordings; receivers validate format,
+  version, epoch, sequence, size limits and the digest before applying anything.
+- The restart-recovery record stores only the lobby code, lobby name and a timestamp in the
+  profile folder (no tokens), and is deleted on intentional leave, removal and end of session.
+
+## Implementation (Batch 04)
+
+### Components
+| Path | Class / autoload | Role |
+| --- | --- | --- |
+| `net/recovery/recovery_state.gd` | `RecoveryState` | Phases, transition table, deadlines, `token()`, history; `MESSAGES` (player text), `FREEZING` |
+| `net/recovery/session_recovery.gd` | `SessionRecovery` (node `/root/Session/Recovery`) | Client recovery loop, takeover, graceful handover, voluntary transfer offer, split-brain step-down, dev interruptions, F3 text |
+| `net/recovery/host_selector.gd` | `HostSelector` | Eligibility (`candidates`), ranking (`rank`/`select`), `explain` |
+| `net/recovery/rejoin_record.gd` | `RejoinRecord` | Restart-recovery record (`save`, `clear`, `load_valid`, `matches`) |
+| `net/state/state_registry.gd` | `StateRegistry` | Section registration, dependency order, versions, validation, `authority_changed` |
+| `net/state/snapshot_transfer.gd` | `SnapshotTransfer` | Envelope, validation (`envelope_problem`), chunk header, `Receiver` |
+| `net/state/state_sync.gd` | autoload `StateSync` | `registry`, `capture`, `send_to`, pacing, acks, resends, receive/validate, `last_session_envelope` |
+| `ui/recovery_overlay.gd` | `RecoveryOverlay` (App layer 7) | Phase message, elapsed seconds, Leave button |
+| `net/session.gd` | autoload `Session` | Admission, reservations, `reconnect_to`, `become_host`, `step_down`, `finish_leave`, session section |
+
+### Recovery state machine (Task 05)
+`Session.recovery` (a `RecoveryState`) runs on top of `Session.State`. Phases: NONE, LATE_JOIN,
+SYNCING, INTERRUPTED, RECONNECTING, HOST_TRANSFER, HOST_MIGRATION, RESTORING, COMPLETE (transient),
+FAILED, TERMINATED; only the transitions in `TRANSITIONS` are accepted (refusals are logged).
+`enter(phase, timeout_sec, detail)` sets a deadline (−1 = none; the loop has its own),
+`SessionRecovery.tick()` (1 Hz, Session heartbeat) acts on expiry: LATE_JOIN/SYNCING fail with a short
+message, HOST_TRANSFER without a handover resumes play, RESTORING finishes, others fail. The client
+loop is bounded by `online/recovery_timeout_sec`. Every operation checks a loop id / token after each
+`await`, so a cancelled or superseded operation stops harmlessly. `Session.finish_leave` aborts
+everything (`SessionRecovery.abort`, phase TERMINATED/reset).
+
+### State registry and snapshots (Tasks 08–10)
+- Sections (scope, owner): `session` (SESSION, Session: match id, state, host, roster incl. away
+  entries, reservations as seconds left, exclusions, admin mutes, late-join setting, next join order),
+  `admin` (SESSION, Admin: vote cooldown ages, next vote id), `players` (WORLD, WorldSync: position,
+  rotation, velocity, crouch/sprint, stamina, flashlight, third-person flag), `entities` (WORLD,
+  WorldSync: every `NetEntity.get_state()` — doors, switches, props incl. holder, voice devices). Chat
+  history is not part of snapshots; a returning client keeps its own (hello `chat` count), a new one
+  gets the host's recent history as before. Not included: audio, recordings, local preferences.
+- Restore runs in dependency order per pass; a dependency outside the pass's scopes (session restored
+  separately before world) does not block. Unknown sections are ignored (newer peers), version
+  mismatches and validator failures skip the section.
+- Envelope: `{format, game, protocol, epoch, seq, match_id, map, reason, created_unix, sections}`,
+  `var_to_bytes` without objects. Receivers reject other formats/games/protocols, another epoch, a
+  sequence not newer than the last, and malformed sections.
+- Transfer: ≤ 900-byte payload + 21-byte header per chunk (fits one EOS packet), SHA-256 prefix,
+  ≤ 256 KB / 300 chunks, one transfer at a time per receiver (newer id replaces, older is stale),
+  15 s incomplete timeout → the client asks again; the host resends on no ack / integrity failure up
+  to 3 attempts (new transfer id), then `snapshot_failed`. ≤ 16 chunks go out at once, larger ones at
+  4 chunks per physics frame; clients defer reliable entity updates while a transfer is incomplete
+  (`WorldSync.flush_deferred`). Typical sizes: session 1.0 KB (2 chunks), full 3.6 KB (5 chunks) with
+  three players.
+- Incremental state stays the existing streams: reliable entity messages, unreliable player/prop
+  updates. The host sends a session-only snapshot when the session state changes (`mark_session_dirty`,
+  checked by the heartbeat) so every client always holds the latest moderation/reservation state for a
+  possible takeover.
+
+### Late joining (Tasks 06, 07, 11, 12)
+- Host option `late_join` at lobby creation (lobby attribute LATEJOIN). Admission (`Session.admission`,
+  static, unit-tested) for a running match: excluded → refused for good; known reserved player →
+  readmitted (reconnect) even when late joining is off; otherwise late join must be on and a
+  connected+reserved count below capacity. Other refusals: version/protocol, full (reserved places
+  count), closed, migration in progress (retry). Client precheck uses lobby attributes (players,
+  reserved, status) for an early short message; the host decides.
+- Joiner flow: LATE_JOIN (load the world) → `_rpc_loaded` → host captures a `late_join` snapshot and
+  sends it; client restores (session, then world), acks; host marks it loaded and sends
+  `_rpc_match_active`; SYNCING → COMPLETE. The joiner's gameplay is frozen until then; existing players
+  continue (no global freeze for a late join).
+- Spawn: `WorldSync.late_join_spawn` → `MatchWorld.late_join_spawn_index` picks the first spawn point
+  not used by a present character (join order), so a late joiner never lands inside another player.
+
+### Disconnects, reservations, reconnection (Tasks 15–21)
+- Classification on the host: a client that announces `_rpc_leaving("leave"/"exit")` before closing is
+  released at once ("X left." / "X exited the game."); kicks and votes remove first; anything else is
+  unexpected → `_reserve`: roster entry `away = true` (wire flag 16), slot counted, character kept and
+  frozen at its last position, held objects released, voice device holds end, voice from that user
+  stops, system chat "X lost connection. Their place is kept for 3 minutes." The host expires it after
+  `reservation_sec()` (`online/reservation_sec`, default 180; dev override `--reservation-sec=N`,
+  clamped 5–3600) → "X did not return; their place was released."
+- Clients detect host loss by `server_disconnected`, the EOS lobby being lost, or host silence
+  (`online/host_silence_timeout_sec`, 12 s); they freeze, show "Reconnecting...", and run the loop: resolve target → connect
+  (`Session.reconnect_to`, `online/reconnect_attempt_timeout_sec` per attempt) → backoff 1, 2, 4, 8,
+  15 s. Bounded by `online/recovery_timeout_sec` (120 s). Leave on the overlay cancels.
+- Identity: the host matches the transport-authenticated user ID (EOS PUID; ENet dev identity) to the
+  reservation; hello names/claims are labels only. A newer connection replaces an older one.
+- Restoration (`_readmit`): same match and world → the client keeps its world, reports its frozen
+  position/yaw in the hello (accepted within `RETURN_TOLERANCE` 3 m, else the host's last position),
+  gets a `reconnect` snapshot. Match restarted → loads the new match; returned to lobby → lobby with
+  "The match ended while you were away."; host changed → handled by the loop (new epoch).
+- After an application restart: `RejoinRecord` (profile `rejoin.cfg`: code, lobby name ≤ 40 chars,
+  provider, time; no tokens/IDs) offers "Rejoin <lobby>" on the main menu while
+  reservation + 20 s has not passed; the hello carries `rejoin = true`, so the precheck does not
+  refuse a running match without late join. Deleted on intentional leave, removal, end of session.
+  Limit: on EOS the identity is the same only on the same Windows user and PC (Device ID).
+- Security: exclusions (`Session.excluded`, by user ID) are checked before any readmission, travel in
+  the session section through every migration, and EOS kicks also block the lobby. Rejoin records are
+  never proof of anything; the host's roster is.
+
+### Host selection, transfer and migration (Tasks 22–33)
+- Eligible (`HostSelector.candidates`): in roster, connected (not away), not excluded, not the
+  departing host, loaded during a match. Ranking: average measured latency to the other candidates
+  only when every pair is measured (never in MFT's star topology); otherwise join order, then user ID
+  (`explain` gives the reason for F3/log). Decision D1.
+- **Owner decision (Batch 04 closure, 2026-12-04):** join order is accepted for the current template.
+  Preferred final behaviour: the eligible player with the lowest average latency to the remaining
+  players, taking connection reliability (e.g. heartbeat probe loss) into account where meaningful;
+  join order stays the fallback when peer-to-peer measurements are missing. Carried to Batch 06
+  (implement or validate with several real players); needs client↔client measurements first.
+- **Voluntary transfer (Task 24):** host → `offer_transfer(user_id)` (Player Stats & Management "Make
+  Host") → the player sees "Become host" Accept/Decline (`online/host_transfer_reply_sec`) → on accept
+  the host runs `_hand_over(successor, leaving = false)`: freeze RPC (HOST_TRANSFER everywhere),
+  `migration` snapshot to the successor, wait for its ack (`online/handover_timeout_sec`), promote in
+  EOS, `_rpc_migrate(epoch, successor, epoch + 1, leaving)`, then step down and reconnect to the new
+  host as a regular player. Any failure cancels and unfreezes ("handover cancelled").
+- **Graceful departure (Task 25):** Leave Match / Leave Lobby / Exit Game by the host with another
+  eligible player → the same handover with `leaving = true`, then `finish_leave(keep_lobby_open)`: the
+  host leaves the EOS lobby without destroying it and is released at once on the new host.
+  **End Session never migrates**: it ends the session for everyone and destroys the lobby.
+- **Unexpected loss (Tasks 26–27):** clients detect as above. EOS: the lobby service promotes a new
+  owner; the owner re-promotes the `HostSelector` choice once if that is someone else; the final owner
+  takes over at `max(epoch, lobby EPOCH) + 1`, others connect to it. ENet dev: one attempt at the old
+  host, then everyone computes the same `HostSelector` successor. The new host rebuilds from its own
+  replica + the last session envelope; the lost host gets a normal reservation (nobody waits for it).
+- **Takeover (`_take_over`):** restore session section → `Session.become_host` (new server peer at the
+  new epoch; other players become `away` + `returning`; reservations kept; admin mutes reapplied;
+  `host_changed`) → `registry.authority_changed(true)` (props become host-simulated) → world restore
+  from the handover snapshot when there is one → release objects of players not expected → lobby
+  update (EPOCH, PLAYERS, RESERVED; the host heartbeat retries every 3 s while it fails, e.g. before
+  EOS's "Promoted" reaches the new owner) → RESTORING until every expected player is synchronized or
+  released, at most `online/migration_rejoin_sec` → "X is now the host.".
+- **Split-brain (Task 28):** epochs in socket names and every snapshot/freeze/migrate message; a host
+  that sees another lobby owner or loses the lobby steps down immediately and recovers as a client;
+  the old host never serves the new epoch; stale-epoch messages are ignored.
+- **Objects (Task 30):** holders are user IDs and survive migration; held objects of departed or
+  not-returning players are released; props switch kinematic ↔ simulated through `on_authority`.
+- **Held objects in future games (owner, closure):** the template's rule — an away player's held
+  object is released (`WorldSync.release_objects_of`, called from `Session` and `SessionRecovery`)
+  and drops where it is — is accepted. A game can define its own rules for physical world objects,
+  inventory items and equipped items during disconnection and reconnection (e.g. keep an equipped
+  item with the reserved player, return a carried object to its stand) by replacing those calls and
+  storing the extra state in its entities' `get_state`/`set_state`. MFT has no inventory or equipment.
+- **Lobby continuity (Task 31):** same EOS lobby, code, name, visibility and settings; the code display
+  stays masked (streamer-safe rules unchanged).
+- **Admin (Tasks 32–33):** `is_host` moves with authority; the old host loses kick/mute/end controls
+  at once. Exclusions, admin mutes and vote cooldowns migrate; an active vote is cancelled on any host
+  change or recovery ("The vote was cancelled because the host changed."); votes are refused while
+  recovering; the 50 % threshold and host vote-kick immunity are unchanged (now for the new host).
+
+### Freeze (Task 14)
+`Session.is_frozen()` = recovery phase in `RecoveryState.FREEZING`. Frozen: local character input and
+movement (`Player._physics_process`), interactions (host refuses), prop simulation
+(`NetProp.set_sim_frozen`), local state sends, voice device holds. Not frozen: the engine, networking,
+voice, text chat, menus. Bounded by the phase deadlines and the loop timeout. A late join freezes
+only the joiner; a host change freezes everyone.
+
+### Voice, devices, preferences (Tasks 34–37)
+- EOS voice: the RTC room belongs to the EOS lobby, so voice keeps working while gameplay authority
+  moves (members stay in the lobby). A client that lost the lobby rejoins it and restarts the voice
+  transport (`Voice.restart_transport`). Route/intensity metadata needs a host link and pauses during
+  recovery. Certificate repair (communication.md) and validation are unchanged.
+- Intercoms/radios: device holds end when the holder is away or the session is frozen; device state is
+  an entity and migrates; admin mutes keep applying through devices after migration.
+- Local preferences (settings, per-player volume, local mute, microphone mode) are never in snapshots
+  and are untouched by recovery.
+
+### Recovery UI (Task 13)
+`RecoveryOverlay` (in LOBBY/ACTIVE while a recovery phase is active): one line from
+`RecoveryState.MESSAGES` ("Joining match...", "Synchronizing game state...", "Reconnecting...",
+"Transferring host...", "Recovering session...", "Unable to recover session."), elapsed seconds (no
+fake percentage) and Leave. The progress screen title follows the same message while loading.
+Failures return to the main menu with a short message. Gameplay input is blocked while frozen.
+
+### Measured timings (ENet dev, one PC, 2026-12-04)
+Reconnect after a dropped link: < 1 s. Late join (3.6 KB snapshot): < 1 s. Voluntary transfer with three
+players: < 1 s. Unexpected host loss (process killed): about 11 s to detect (no heartbeat), one 10 s
+attempt at the old host, then takeover and reconnection in < 1 s (about 22 s total). EOS timings are
+not measured (one PUID per Windows user): HUMAN TEST REQUIRED.
+Human (owner, real EOS, desktop + laptop, 2026-12-04): host process ended in Task Manager → play resumed
+after about 10 s (one measurement). The owner accepts about 20 s for the template; the synchronized
+freeze during recovery stays.
+
+### Rollback (Task 29)
+Graceful handover and voluntary transfer: none (the departing host's snapshot is applied after a
+freeze). Unexpected loss: entity changes are current (reliable); players and props are the last
+received updates (≈ 50–100 ms), each returning player keeps its own frozen position; the old host's
+unsent work is lost. Players see "Recovering session..." and then "X is now the host.".
+
+### Tests
+- Unit (`tests/unit/unit_tests.gd`): `test_recovery_state_machine`, `test_state_registry`,
+  `test_snapshot_transfer`, `test_host_selector`, `test_admission_rules`,
+  `test_reservations_and_session_state`, `test_rejoin_record`.
+- ENet e2e (session logic only, **not EOS**): recovery group `host_recover` + `client_recover` +
+  `client_late_recover` (late join with state, spawn, reservation + reconnect with kept position and
+  freeze, kick exclusion in a joinable running match, intentional leave, then rejoin → interruption → Leave while reconnecting: main menu at once, stays there 4 s, lobby/world/snapshots/roster/epoch/voice/rejoin record released); migration group
+  `host_migrate` + `client_succ_migrate` + `client_follow_migrate` (voluntary transfer, new host
+  crash → deterministic successor at epoch 2, ball holder and door kept, reservation expiry, End
+  Session without migration); pairs `host_leave`/`host_crash` + `client_hostleft` (the other player
+  takes over the lobby). All in `tests/run_regression.sh` (groups run with `--reservation-sec=8`).
+- Real EOS, one identity (`tests/probes/eos_lobby_probe.tscn -- --profile=dev1`): lobby owner = host,
+  `Session.become_host(1)` re-hosts on the epoch-1 socket, EPOCH/PLAYERS/RESERVED/STATUS/LATEJOIN
+  updated and read back by code lookup, public and private: PASS. Its first run found that EOSG
+  refuses `-` in socket names (epoch sockets could not be created on EOS; ENet did not show it) → now
+  `"E"` + epoch.
+- Task 44 coverage map: late join on/off, full, reserved accounting, concurrent joins, identity,
+  exclusion, reconnect eligibility (unit `test_admission_rules`; e2e recovery group and admin pair);
+  public active-match admission (recovery group lobby is public; private uses the same admission code,
+  unit-tested, and the migration group's private lobby readmits reconnecting players); snapshot
+  creation/validation/versioning/restore/incomplete (unit `test_state_registry`,
+  `test_snapshot_transfer`); late-join sync, disconnect detection, intentional leave, reservation
+  expiry and character cleanup, kicked exclusion (recovery group, migration group); host eligibility and
+  deterministic selection (unit `test_host_selector`); voluntary transfer, graceful departure, crash
+  migration, obsolete authority (epoch checks: unit snapshot tests; e2e old host steps down and
+  reconnects at the new epoch), no duplicate authority (exactly one host per epoch in the groups),
+  player/physics/admin restoration (migration group: positions, ball holder, door; unit session
+  state), voice lifecycle (transport connected again after reconnect and after migration; released on
+  cancel), cancellation (Leave while reconnecting), failure (state machine deadlines, unit),
+  session termination (End Session without migration).
+- EOS two-identity behaviour (promotion speed, P2P on new epochs, RTC continuity): HUMAN TEST
+  REQUIRED (docs/batch04/PLAYTEST.md). ENet and single-identity EOS results do not establish
+  production EOS host migration.
+
+### Cancellation, failure and cleanup (Tasks 38, 40)
+- Every recovery path has a way out: the overlay's Leave (any phase), the progress screen's Cancel while
+  loading, Exit Game (`App.quit_app` leaves first, bounded by `EXIT_LEAVE_LIMIT_MSEC`), and the phase
+  deadlines / loop timeout that end in "Unable to recover session." with the main menu.
+- `Session.finish_leave` → `SessionRecovery.abort()` (loop id cleared, offers withdrawn, handover and
+  expected-player state dropped), recovery phase reset, `StateSync.reset()` (queues, pending transfers,
+  receiver), provider lobby left (ENet record deleted when the host closes it), peer closed, world freed,
+  voice transport stopped and microphone released, rejoin record cleared when the leave is final.
+  Late results of abandoned coroutines are ignored (loop ids, recovery tokens, session generation).
+
+### Known limits
+- Successor by join order, not latency (no client↔client measurements in the star topology).
+- Unexpected host loss detection takes up to ~12 s (heartbeat silence or transport timeout).
+- A player whose own connection is down during a host change may miss it; it returns through the
+  lobby owner (EOS) or the deterministic rule (ENet) within the recovery timeout, else fails cleanly.
+- EOS promotion after a crash: about 10 s in the owner's two-PC test (one measurement).
+- Human-tested over real EOS (Batch 04 closure, docs/batch04/PLAYTEST.md "Results"): late join with
+  state, late-join refusal, voluntary transfer, graceful and crash migration, rejoin after restart,
+  reservation expiry, kick exclusion, End Session, voice after recovery. Not human-tested (Batch 06):
+  reconnection after a temporary interruption without restarting (F8/Wi-Fi), reconnection with late
+  joining disabled, three or more players.

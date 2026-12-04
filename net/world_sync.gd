@@ -29,6 +29,8 @@ var entities: Array[Node] = []
 const REACH_TOLERANCE := 1.0  # host view of a remote player lags behind; metres of slack
 const LOS_MASK := 1 | 4 | 8
 const MAX_PROPS_PER_PACKET := 28
+## A returning player's own position is accepted when within this distance of the host's view.
+const RETURN_TOLERANCE := 3.0
 ## Format version of capture_snapshot() (bump when its fields change incompatibly).
 const SNAPSHOT_VERSION := 1
 
@@ -39,6 +41,7 @@ var _local_seq := 0
 var _local_tp := 0
 var _send_accum := 0.0
 var _prop_accum := 0.0
+var _deferred: Array = []  # client: entity states that arrived while a snapshot was incomplete
 
 
 func _ready() -> void:
@@ -47,6 +50,14 @@ func _ready() -> void:
 		_rebuild_order_map()
 		if s == Session.State.ACTIVE and Session.is_host:
 			_broadcast_all_entities())
+	Session.recovery.phase_changed.connect(func(_phase: RecoveryState.Phase, _previous: RecoveryState.Phase) -> void:
+		_apply_freeze())
+	# Recoverable world state (recovery.md "State registry"): players, then entities (holders
+	# reference players). Future games register their own sections the same way.
+	StateSync.registry.register("players", 1, _capture_players, _restore_players,
+		{scope = StateRegistry.Scope.WORLD, depends_on = ["session"], validate = _validate_map, on_authority = _on_authority})
+	StateSync.registry.register("entities", 1, _capture_entities, _restore_entities,
+		{scope = StateRegistry.Scope.WORLD, depends_on = ["players"], validate = _validate_map})
 
 
 # --- World and player registry --------------------------------------------------------------
@@ -68,6 +79,7 @@ func detach_world(map: MatchWorld) -> void:
 	entities.clear()
 	_records.clear()
 	_relay.clear()
+	_deferred.clear()
 
 
 ## Indexes every "net_entity" below the map (called by MatchWorld once its children are ready).
@@ -114,8 +126,8 @@ func player_config() -> PlayerConfig:
 # --- Sending --------------------------------------------------------------------------------
 
 func _physics_process(delta: float) -> void:
-	if world == null or Session.state != Session.State.ACTIVE:
-		return
+	if world == null or Session.state != Session.State.ACTIVE or not Session.link_up():
+		return  # no world, or the connection to the host is being recovered
 	if Session.is_host:
 		_send_props(delta)
 	_send_accum += delta
@@ -124,7 +136,7 @@ func _physics_process(delta: float) -> void:
 		return
 	_send_accum = fmod(_send_accum, interval)
 	var me := local_player()
-	if me:
+	if me and not Session.is_frozen():
 		var record := _local_state(me)
 		if Session.is_host:
 			var rec: Dictionary = _records.get(me.user_id, {})
@@ -199,8 +211,8 @@ func _rpc_state(bytes: PackedByteArray) -> void:
 	var user_id := Session.user_for_peer(multiplayer.get_remote_sender_id())
 	var rec: Dictionary = _records.get(user_id, {})
 	var player: PlayerCharacter = players.get(user_id)
-	if rec.is_empty() or player == null:
-		return
+	if rec.is_empty() or player == null or not Session.roster.get(user_id, {}).get("loaded", false):
+		return  # unknown, or not synchronized yet (late join / reconnect in progress)
 	var s := PlayerStateCodec.decode(bytes)
 	if s.is_empty() or int(s.tp) != int(rec.tp):
 		return  # malformed, or sent before the latest correction
@@ -331,6 +343,9 @@ func _host_interact(user_id: String, entity: Node, point: Vector3) -> void:
 	var player: PlayerCharacter = players.get(user_id)
 	if player == null or not entity.is_in_group(&"interactable"):
 		return
+	if Session.is_frozen() or not Session.roster.get(user_id, {}).get("loaded", false):
+		stats.refused += 1
+		return  # the session is frozen or this player is still synchronizing
 	var problem := check_reach(player, entity, point)
 	if problem == "" and entity.interaction_prompt(player) == "":
 		problem = "not available"  # e.g. already held by someone else (first request won)
@@ -393,8 +408,25 @@ func _broadcast_all_entities() -> void:
 
 @rpc("authority", "call_remote", "reliable")
 func _rpc_entity_state(index: int, state: Dictionary, event: StringName) -> void:
+	if world == null:
+		return
+	if StateSync.receiving():
+		_deferred.append([index, state, event])  # applied after the snapshot, never before it
+		return
+	_apply_entity_state(index, state, event)
+
+
+func _apply_entity_state(index: int, state: Dictionary, event: StringName) -> void:
 	if world != null and index >= 0 and index < entities.size():
 		entities[index].apply_state(state, event)
+
+
+## Client: applies entity states held back while a snapshot was arriving (after applying it).
+func flush_deferred() -> void:
+	var pending := _deferred
+	_deferred = []
+	for item: Array in pending:
+		_apply_entity_state(int(item[0]), item[1], item[2])
 
 
 ## Generic follow-up request on an entity (e.g. &"release" of a held voice device). The host
@@ -594,6 +626,145 @@ static func snapshot_from_bytes(bytes: PackedByteArray) -> Dictionary:
 		return {}
 	var value: Variant = bytes_to_var(bytes)
 	return value if value is Dictionary else {}
+
+
+# --- Recovery (Batch 04, recovery.md) ---------------------------------------------------------
+
+## Host: spawn index for a player joining a running match (the map decides; MatchWorld picks a
+## free spawn point so nobody spawns inside another player).
+func late_join_spawn(user_id: String) -> int:
+	if world:
+		return world.late_join_spawn_index(user_id)
+	return int(Session.roster.get(user_id, {}).get("order", 0)) % Session.SPAWN_COUNT
+
+
+## Host: a player takes back their reserved place. Their own last position (reported in the
+## handshake) is accepted when it is within RETURN_TOLERANCE of the host's view; the first state
+## they send then starts from there.
+func prepare_return(user_id: String, pos: Variant, yaw: Variant) -> void:
+	var rec: Dictionary = _records.get(user_id, {})
+	var player: PlayerCharacter = players.get(user_id)
+	if rec.is_empty() or player == null:
+		return
+	rec.has_seq = false
+	rec.budget = 0.0
+	rec.pos = player.global_position
+	if pos is Vector3 and (pos as Vector3).is_finite() and world and not world.is_out_of_bounds(pos) \
+			and (pos as Vector3).distance_to(player.global_position) <= RETURN_TOLERANCE:
+		rec.pos = pos
+		player.reset_net_state(pos, float(yaw) if yaw is float else player.rotation.y)
+
+
+## This peer became (true) or stopped being (false) the host: validation records from the
+## current characters, props switch simulation mode.
+func _on_authority(as_host: bool) -> void:
+	_records.clear()
+	_relay.clear()
+	if as_host:
+		for user_id: String in players:
+			var player: PlayerCharacter = players[user_id]
+			var rec := _new_record(player)
+			(rec.stamina as Stamina).value = player.stamina.value
+			_records[user_id] = rec
+	for entity in entities:
+		if entity.has_method("on_authority_changed"):
+			entity.on_authority_changed(as_host)
+	_apply_freeze()
+
+
+## Host: props hold still while the session is frozen (recovery.md "Freeze").
+func _apply_freeze() -> void:
+	var frozen := Session.is_host and Session.is_frozen()
+	for entity in entities:
+		if entity is NetProp:
+			(entity as NetProp).set_sim_frozen(frozen)
+
+
+func _validate_map(data: Variant) -> String:
+	if not data is Dictionary:
+		return "not a dictionary"
+	for value: Variant in (data as Dictionary).values():
+		if not value is Dictionary:
+			return "malformed entry"
+	return ""
+
+
+func _capture_players(_ctx: Dictionary) -> Variant:
+	if world == null:
+		return null
+	var out := {}
+	for user_id: String in players:
+		var state := capture_player(user_id)
+		state.tp = int(_records.get(user_id, {}).get("tp", 0))
+		out[user_id] = state
+	return out
+
+
+## Clients: own character to the authoritative state (and the host's teleport sequence), others
+## as remote proxies. A new host (graceful handover) takes the old host's view of everyone else;
+## its own character stays where it is.
+func _restore_players(data: Variant, ctx: Dictionary) -> void:
+	if world == null:
+		return
+	var me_id := Session.local_user_id()
+	for user_id: Variant in data:
+		var state: Variant = data[user_id]
+		var player: PlayerCharacter = players.get(str(user_id))
+		if not state is Dictionary or player == null:
+			continue
+		if ctx.get("as_host", false):
+			if str(user_id) != me_id:
+				restore_player(str(user_id), state)
+		elif str(user_id) == me_id:
+			_restore_local(state)
+		else:
+			player.restore_remote(state)
+
+
+func _restore_local(state: Dictionary) -> void:
+	var me := local_player()
+	var pos: Variant = state.get("pos")
+	if me == null or not pos is Vector3 or not (pos as Vector3).is_finite():
+		return
+	_local_tp = int(state.get("tp", 0))
+	me.teleport(pos, float(state.get("yaw", me.rotation.y)))
+	me.pitch = float(state.get("pitch", 0.0))
+	me.stamina.value = clampf(float(state.get("stamina", me.stamina.value)), 0.0, me.stamina.max_value)
+	if bool(state.get("flashlight", false)) != me.flashlight_on:
+		me.set_flashlight(bool(state.get("flashlight", false)))
+
+
+func _capture_entities(_ctx: Dictionary) -> Variant:
+	if world == null:
+		return null
+	var out := {}
+	for entity in entities:
+		out[str(entity.get("net_id"))] = entity.get_state()
+	return out
+
+
+## Entities by net_id. On a new host an object held by someone no longer in the session is
+## dropped where it is.
+func _restore_entities(data: Variant, ctx: Dictionary) -> void:
+	if world == null:
+		return
+	var by_id := {}
+	for entity in entities:
+		by_id[str(entity.get("net_id"))] = entity
+	var as_host := bool(ctx.get("as_host", false))
+	var skipped := 0
+	for net_id: Variant in data:
+		var entity: Node = by_id.get(str(net_id))
+		var state: Variant = data[net_id]
+		if entity == null or not state is Dictionary:
+			skipped += 1
+			continue
+		var copy := (state as Dictionary).duplicate()
+		if as_host and str(copy.get("holder", "")) != "" and not players.has(str(copy.holder)):
+			copy.holder = ""
+		entity.apply_state(copy)
+	if skipped > 0:
+		AppLog.warn("world", "%d entity state(s) in the snapshot did not match this map." % skipped)
 
 
 func _rebuild_order_map() -> void:

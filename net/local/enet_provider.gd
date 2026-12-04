@@ -4,9 +4,13 @@ extends NetworkProvider
 ## Enabled per instance with `-- --provider=enet`; never selected by project settings.
 ## It is NOT EOS networking: no lobby service, browser or NAT traversal. A lobby code maps to
 ## a UDP port on 127.0.0.1 (or `--enet-address=<ip>`). Diagnostics label it as LOCAL.
+## Instances on the same PC share a small lobby record (user://enet_lobbies/<code>.cfg: status,
+## late join, epoch, player counts) so late-join checks and the epoch after a host change can be
+## tested locally; it is not an arbiter (has_lobby_service() stays false, recovery.md).
 
 const BASE_PORT := 24600
 const PORT_RANGE := 200
+const RECORD_DIR := "user://enet_lobbies/"
 
 var _lobby: Dictionary = {}
 var _address := "127.0.0.1"
@@ -41,6 +45,7 @@ func create_lobby(options: Dictionary) -> Dictionary:
 		status = "waiting", app_version = Product.version(), protocol = Product.protocol_version(),
 		late_join = bool(options.get("late_join", false)), public = bool(options.get("public", true)),
 	}
+	_write_record()
 	return AsyncOp.success({lobby = _lobby.duplicate()})
 
 
@@ -49,6 +54,9 @@ func search_lobbies() -> Dictionary:
 
 
 func find_lobby_by_code(code: String) -> Dictionary:
+	var record := _read_record(code)
+	if not record.is_empty():
+		return AsyncOp.success({lobby = record})
 	return AsyncOp.success({lobby = {id = LobbyCode.lobby_id_for(code), code = code, partial = true}})
 
 
@@ -60,11 +68,20 @@ func join_lobby(lobby: Dictionary) -> Dictionary:
 
 func update_lobby(attributes: Dictionary) -> Dictionary:
 	_lobby.merge(attributes, true)
+	_write_record()
 	return AsyncOp.success()
 
 
-func leave_lobby() -> void:
+func leave_lobby(keep_open: bool = false) -> void:
+	var code := str(_lobby.get("code", ""))
+	if code != "" and not keep_open and str(_lobby.get("host_id", "")) == local_user_id:
+		DirAccess.remove_absolute(RECORD_DIR + code + ".cfg")
 	_lobby = {}
+
+
+func current_lobby() -> Dictionary:
+	var record := _read_record(str(_lobby.get("code", "")))
+	return record if not record.is_empty() else _lobby.duplicate()
 
 
 func current_lobby_id() -> String:
@@ -76,22 +93,51 @@ func create_voice_transport() -> VoiceTransport:
 	return PeerVoiceTransport.new()
 
 
-func create_host_peer() -> MultiplayerPeer:
+func create_host_peer(epoch: int = 0) -> MultiplayerPeer:
 	var peer := ENetMultiplayerPeer.new()
-	if peer.create_server(_port(), Product.max_players()) != OK:
-		AppLog.error("enet", "Could not listen on UDP port %d." % _port())
+	if peer.create_server(_port(epoch), Product.max_players()) != OK:
+		AppLog.error("enet", "Could not listen on UDP port %d." % _port(epoch))
 		return null
-	AppLog.info("enet", "Listening on UDP port %d." % _port())
+	AppLog.info("enet", "Listening on UDP port %d (epoch %d)." % [_port(epoch), epoch])
 	return peer
 
 
-func create_client_peer(_host_user_id: String) -> MultiplayerPeer:
+func create_client_peer(_host_user_id: String, epoch: int = 0) -> MultiplayerPeer:
 	var peer := ENetMultiplayerPeer.new()
-	if peer.create_client(_address, _port()) != OK:
+	if peer.create_client(_address, _port(epoch)) != OK:
 		return null
-	AppLog.info("enet", "Connecting to %s:%d." % [_address, _port()])
+	AppLog.info("enet", "Connecting to %s:%d (epoch %d)." % [_address, _port(epoch), epoch])
 	return peer
 
 
-func _port() -> int:
-	return BASE_PORT + absi(hash(str(_lobby.get("code", "")))) % PORT_RANGE
+## Shared local lobby record (written by whoever hosts; see the class comment).
+func _write_record() -> void:
+	var code := str(_lobby.get("code", ""))
+	if code == "":
+		return
+	_lobby.host_id = local_user_id
+	DirAccess.make_dir_recursive_absolute(RECORD_DIR)
+	var cfg := ConfigFile.new()
+	for key: String in ["name", "host_name", "capacity", "status", "app_version", "protocol", "late_join", "public",
+			"epoch", "players", "reserved"]:
+		if _lobby.has(key):
+			cfg.set_value("lobby", key, _lobby[key])
+	cfg.set_value("lobby", "host_id", local_user_id)
+	cfg.save(RECORD_DIR + code + ".cfg")
+
+
+func _read_record(code: String) -> Dictionary:
+	var cfg := ConfigFile.new()
+	if code == "" or cfg.load(RECORD_DIR + code + ".cfg") != OK:
+		return {}
+	var info := {id = LobbyCode.lobby_id_for(code), code = code}
+	for key in cfg.get_section_keys("lobby"):
+		info[key] = cfg.get_value("lobby", key)
+	info.members = int(info.get("players", 1)) + int(info.get("reserved", 0))
+	return info
+
+
+## Port per lobby code and authority epoch (a new host after migration listens on a new port).
+func _port(epoch: int = 0) -> int:
+	var key := str(_lobby.get("code", "")) + ("" if epoch == 0 else "-%d" % epoch)
+	return BASE_PORT + absi(hash(key)) % PORT_RANGE

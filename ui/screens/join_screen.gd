@@ -66,7 +66,7 @@ func _ready() -> void:
 	for i in 6:
 		_tree.set_column_title(i, ["Lobby", "Host", "Players", "Status", "Version", "Ping"][i])
 		_tree.set_column_expand(i, i < 2)
-		_tree.set_column_custom_minimum_width(i, [220, 160, 90, 110, 200, 60][i])
+		_tree.set_column_custom_minimum_width(i, [220, 160, 90, 170, 200, 60][i])
 	_tree.item_selected.connect(_update_join_button)
 	_tree.item_activated.connect(_join_selected_lobby)
 	box.add_child(UIKit.expand(_tree, true))
@@ -156,12 +156,15 @@ func _fill_tree(selected_id: String) -> void:
 	for i in _lobbies.size():
 		var lobby := _lobbies[i]
 		var item := _tree.create_item(root)
-		var full := int(lobby.members) >= int(lobby.capacity)
+		# Reserved places (players reconnecting) count as taken (recovery.md "Late joining").
+		var taken := maxi(int(lobby.members), int(lobby.get("players", 0)) + int(lobby.get("reserved", 0)))
+		var full := taken >= int(lobby.capacity)
 		var problem := Session.compatibility_problem(lobby)
 		item.set_text(0, str(lobby.name))
 		item.set_text(1, str(lobby.host_name))
-		item.set_text(2, "%d/%d%s" % [lobby.members, lobby.capacity, " full" if full else ""])
-		item.set_text(3, "Waiting" if lobby.status == "waiting" else "In match")
+		item.set_text(2, "%d/%d%s" % [taken, lobby.capacity, " full" if full else ""])
+		item.set_text(3, "Waiting" if lobby.status == "waiting" else
+			("In progress (joinable)" if lobby.get("late_join", false) else "In progress"))
 		item.set_text(4, "Compatible" if problem == "" else "Incompatible (%s)" % lobby.app_version)
 		item.set_text(5, "n/a")
 		item.set_metadata(0, i)

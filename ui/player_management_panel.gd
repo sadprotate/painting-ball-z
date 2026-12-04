@@ -17,8 +17,10 @@ signal closed
 static var row_extensions: Array[Callable] = []
 static var section_extensions: Array[Callable] = []
 
+enum HostAction { GLOBAL_MUTE, MAKE_HOST, KICK }
+
 const NAME_WIDTH := 210
-const PING_WIDTH := 70
+const PING_WIDTH := 100
 const VOICE_WIDTH := 170
 const VOLUME_WIDTH := 120
 
@@ -29,7 +31,7 @@ var _host_box: VBoxContainer
 var _restart: Button
 var _to_lobby: Button
 var _close_button: Button
-var _rows: Dictionary = {}  # user_id -> {ping, voice, mute, global_mute, vote}
+var _rows: Dictionary = {}  # user_id -> {ping, voice, mute, vote, host_menu}
 var _update_left := 0.0
 
 
@@ -152,10 +154,19 @@ func _rebuild() -> void:
 				row.add_child(vote)
 				widgets.vote = vote
 			if Session.is_host and not entry.host:
-				var global_mute := UIKit.button("", _global_mute.bind(user_id))
-				row.add_child(global_mute)
-				widgets.global_mute = global_mute
-				row.add_child(UIKit.button("Kick", _kick.bind(user_id), &"back"))
+				# Host-only actions share one menu so a row stays readable at 1152 px (Batch 04).
+				var host_menu := MenuButton.new()
+				host_menu.text = "Host"
+				host_menu.flat = false
+				host_menu.focus_mode = Control.FOCUS_NONE
+				var popup := host_menu.get_popup()
+				popup.add_item("Mute for All", HostAction.GLOBAL_MUTE)
+				popup.add_item("Make Host", HostAction.MAKE_HOST)
+				popup.add_separator()
+				popup.add_item("Kick", HostAction.KICK)
+				popup.id_pressed.connect(_host_action.bind(user_id))
+				row.add_child(host_menu)
+				widgets.host_menu = host_menu
 		else:
 			var none := UIKit.label("—", &"DimLabel")
 			none.custom_minimum_size.x = VOLUME_WIDTH + 52
@@ -170,7 +181,9 @@ func _rebuild() -> void:
 func _update() -> void:
 	if not is_inside_tree():
 		return
-	_count.text = "%d / %d connected" % [Session.roster.size(), int(Session.lobby.get("capacity", Product.max_players()))]
+	var reserved := Session.reserved_count()
+	_count.text = "%d / %d connected%s" % [Session.connected_count(), int(Session.lobby.get("capacity", Product.max_players())),
+		(" · %d reconnecting" % reserved) if reserved > 0 else ""]
 	for user_id: String in _rows:
 		var entry: Dictionary = Session.roster.get(user_id, {})
 		if entry.is_empty():
@@ -180,8 +193,13 @@ func _update() -> void:
 		(widgets.voice as Label).text = _voice_text(user_id)
 		if widgets.has("mute"):
 			(widgets.mute as Button).text = "Unmute" if Voice.player_prefs(user_id).muted else "Mute"
-		if widgets.has("global_mute"):
-			(widgets.global_mute as Button).text = "Unmute for All" if entry.get("muted", false) else "Mute for All"
+		if widgets.has("host_menu"):
+			var popup := (widgets.host_menu as MenuButton).get_popup()
+			popup.set_item_text(popup.get_item_index(HostAction.GLOBAL_MUTE), "Unmute for All" if entry.get("muted", false) else "Mute for All")
+			var unavailable: bool = Session.is_away(user_id) or Session.recovery.is_active() \
+					or Session.recovery_node.pending_offer_to() != "" \
+					or (Session.state == Session.State.ACTIVE and not entry.get("loaded", false))
+			popup.set_item_disabled(popup.get_item_index(HostAction.MAKE_HOST), unavailable)
 		if widgets.has("vote"):
 			var problem := Admin.vote_kick_problem(user_id)
 			(widgets.vote as Button).disabled = problem != ""
@@ -193,6 +211,8 @@ func _update() -> void:
 
 
 static func _ping_text(entry: Dictionary) -> String:
+	if entry.get("away", false):
+		return "Reconnecting"
 	if entry.host:
 		return "host"
 	if Session.pings.has(entry.user_id):
@@ -205,6 +225,8 @@ static func _voice_text(user_id: String) -> String:
 		return "—"
 	if user_id == Session.local_user_id():
 		return Voice.transmission_status()
+	if Session.is_away(user_id):
+		return "—"
 	if Voice.is_admin_muted(user_id):
 		return "Muted by the host"
 	var speaking := Voice.is_speaking(user_id)
@@ -235,7 +257,7 @@ func _player_name(user_id: String) -> String:
 func _vote_kick(user_id: String) -> void:
 	var player_name := _player_name(user_id)
 	if await _confirm("Vote kick", "Start a vote to remove %s from the session?\nIt passes with %d Yes votes of the %d connected players (ties pass) within %d s." % [
-			player_name, VoteKick.required_yes(Session.roster.size(), Admin.vote_threshold()), Session.roster.size(), roundi(Admin.vote_duration_sec())], "Start Vote"):
+			player_name, VoteKick.required_yes(Session.connected_count(), Admin.vote_threshold()), Session.connected_count(), roundi(Admin.vote_duration_sec())], "Start Vote"):
 		_report(Admin.start_vote_kick(user_id), "Vote started.")
 
 
@@ -248,6 +270,20 @@ func _kick(user_id: String) -> void:
 	var player_name := _player_name(user_id)
 	if await _confirm("Kick player", "Remove %s from the session now?\nThey cannot rejoin this session (they can join others)." % player_name, "Kick"):
 		_report(Admin.kick(user_id), "%s was removed." % player_name)
+
+
+func _host_action(id: int, user_id: String) -> void:
+	match id:
+		HostAction.GLOBAL_MUTE: _global_mute(user_id)
+		HostAction.MAKE_HOST: _make_host(user_id)
+		HostAction.KICK: _kick(user_id)
+
+
+func _make_host(user_id: String) -> void:
+	var player_name := _player_name(user_id)
+	if await _confirm("Make host", "Offer the host role to %s?
+If they accept, the game pauses briefly while the session moves to their PC; you stay as a regular player." % player_name, "Offer"):
+		_report(Session.recovery_node.offer_transfer(user_id), "Waiting for %s to accept." % player_name)
 
 
 func _restart_match() -> void:

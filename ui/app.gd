@@ -11,7 +11,8 @@ const HostScreen := preload("res://ui/screens/host_screen.gd")
 const JoinScreen := preload("res://ui/screens/join_screen.gd")
 const LobbyScreen := preload("res://ui/screens/lobby_screen.gd")
 const ProgressScreen := preload("res://ui/screens/progress_screen.gd")
-const EXIT_LEAVE_LIMIT_MSEC := 3000
+## Exiting waits for leaving the session; a host first hands the session over (recovery.md).
+const EXIT_LEAVE_LIMIT_MSEC := 9000
 
 var _world_root: Node3D
 var _background: ColorRect
@@ -52,8 +53,13 @@ func _ready() -> void:
 	ui_layer.add_child(_background)
 	_screen_holder = _full_rect_holder(ui_layer)
 	_overlay = _full_rect_holder(_layer(5))
+	_layer(7).add_child(RecoveryOverlay.new())
 	_dialogs = _full_rect_holder(_layer(10))
 	_layer(20).add_child(DiagnosticsOverlay.new())
+	if DevTools.requested():
+		add_child(DevTools.new())
+	Session.recovery_node.transfer_offered.connect(_on_transfer_offered)
+	Session.recovery_node.transfer_finished.connect(func(_ok: bool, text: String) -> void: Session.local_notice(text))
 	Session.state_changed.connect(_on_session_state)
 	_on_session_state(Session.state)
 	if Profile.startup_error != "":
@@ -151,6 +157,7 @@ func quit_app() -> void:
 	if _exiting:
 		return
 	_exiting = true
+	Session.exiting = true
 	AppLog.info("app", "Exiting.")
 	if not (Session.state in [Session.State.MAIN_MENU, Session.State.DISCOVERY, Session.State.FAILED]):
 		var done := [false]
@@ -192,6 +199,7 @@ func _on_session_state(state: Session.State) -> void:
 			_load_world()
 		Session.State.ACTIVE:
 			_show_match_hud()
+			_ask_voice_consent.call_deferred()  # players who joined the match in progress
 		Session.State.LEAVING:
 			_show_progress("Leaving", "", "Closing connections.")
 		Session.State.FAILED:
@@ -211,7 +219,8 @@ func _on_session_state(state: Session.State) -> void:
 ## notice"). Nothing is captured or sent before "Enable microphone"; Escape keeps it off. The
 ## choice is saved per profile and can be changed in Settings > Voice.
 func _ask_voice_consent() -> void:
-	if not Voice.available() or Voice.consent() != "" or _consent_open or Session.state != Session.State.LOBBY:
+	if not Voice.available() or Voice.consent() != "" or _consent_open \
+			or not (Session.state in [Session.State.LOBBY, Session.State.ACTIVE]):
 		return
 	_consent_open = true
 	var choice := await ModalDialog.ask(_dialogs, "Voice chat",
@@ -219,6 +228,22 @@ func _ask_voice_consent() -> void:
 		["Enable microphone", "Keep microphone off"])
 	_consent_open = false
 	Voice.set_consent(choice == "Enable microphone")
+
+
+## The host asks this player to become host (Player Stats & Management "Make Host").
+func _on_transfer_offered(host_name: String, _timeout_sec: float) -> void:
+	var dialog := ModalDialog.open(_dialogs, "Become host",
+		"%s asks you to take over as host. You would get the host controls; the session continues." % host_name,
+		["Accept", "Decline"], "Decline", null, "Decline")
+	var close := func() -> void:
+		if is_instance_valid(dialog) and not dialog.is_queued_for_deletion():
+			dialog.queue_free()
+	Session.recovery_node.transfer_offer_closed.connect(close, CONNECT_ONE_SHOT)
+	dialog.closed.connect(func(choice: String) -> void:
+		if Session.recovery_node.transfer_offer_closed.is_connected(close):
+			Session.recovery_node.transfer_offer_closed.disconnect(close)
+		Session.recovery_node.answer_transfer(choice == "Accept"))
+	_update_mouse()
 
 
 func _show(script: GDScript, kind: String, configure: Callable = Callable()) -> void:
@@ -297,11 +322,12 @@ func _close_escape_menu() -> void:
 	_update_mouse()
 
 
-## True while the match owns keyboard and mouse: ACTIVE, no menu, settings, dialog or overlay
-## panel open, and no focused text field (Batch 03 chat). PlayerInput reads nothing otherwise.
+## True while the match owns keyboard and mouse: ACTIVE, not frozen by a recovery, no menu,
+## settings, dialog or overlay panel open, and no focused text field (Batch 03 chat).
+## PlayerInput reads nothing otherwise.
 func gameplay_input_allowed() -> bool:
 	if Session.state != Session.State.ACTIVE or _escape_menu != null or _settings != null or _player_panel != null \
-			or _dialogs.get_child_count() > 0 or _exiting or _modal_panels > 0:
+			or _dialogs.get_child_count() > 0 or _exiting or _modal_panels > 0 or Session.is_frozen():
 		return false
 	return not text_input_focused()
 

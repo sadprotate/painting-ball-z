@@ -31,7 +31,7 @@ func stop() -> void:
 
 
 func send_frames(frames: PackedInt32Array, sample_rate: int) -> void:
-	if state != State.CONNECTED or not Session.is_in_session():
+	if state != State.CONNECTED or not Session.is_in_session() or not Session.link_up():
 		return
 	stats.frames_sent += 1
 	var data := pack_frames(frames)

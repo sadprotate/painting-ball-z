@@ -17,7 +17,7 @@ Batch 03 Tasks 25–34. Host-authoritative; nothing here is a scoreboard (no sco
 
 ## Player Stats & Management (`PlayerManagementPanel`)
 - Open: Tab (`player_management`, physical Tab) in a match when gameplay input is free; Escape menu "Players (Tab)"; lobby "Players" button. Close: Tab, Escape or Close. While open: cursor released, `App.gameplay_input_allowed()` false (no movement, interaction, device holds), world and session keep running; push-to-talk still works (`App.voice_keys_allowed()`). Closed on every session state change.
-- Shows: connected / maximum players; one row per player: name with "(you)"/"(host)", ping (round trip to the host measured by the host, `Session.pings`; "host" for the host, "—" when not measured: never estimated), voice state (local: `Voice.transmission_status()`; others: Speaking / Silent / Muted by you / Muted by the host), your volume (0–200 %) and Mute/Unmute for others, Vote Kick (non-host targets; disabled with the reason as tooltip), host-only Mute/Unmute for All and Kick; the running vote with Vote Yes/No; host controls (Restart Match, Return Everyone to Lobby, End Session). Disruptive actions ask for confirmation (`ModalDialog`).
+- Shows: connected / maximum players (plus "· N reconnecting" for reserved places, Batch 04); one row per player: name with "(you)"/"(host)", ping (round trip to the host measured by the host, `Session.pings`; "host" for the host, "—" when not measured: never estimated; "Reconnecting" for a reserved place), voice state (local: `Voice.transmission_status()`; others: Speaking / Silent / Muted by you / Muted by the host; "—" while reconnecting), your volume (0–200 %) and Mute/Unmute for others, Vote Kick (non-host targets; disabled with the reason as tooltip), host-only **Host** menu per player (Batch 04: Mute/Unmute for All, Make Host — disabled while that player is reconnecting/not synchronized, during recovery or while an offer is pending — and Kick; one menu keeps the row within 1152 px); the running vote with Vote Yes/No; host controls (Restart Match, Return Everyone to Lobby, End Session). Disruptive actions ask for confirmation (`ModalDialog`).
 - Disable: `administration/player_management_enabled = false` (no Tab, no buttons). Extend: `PlayerManagementPanel.row_extensions` (`func(row: HBoxContainer, entry: Dictionary)`) and `section_extensions` (`func(box: VBoxContainer)`).
 
 ## Individual voice volume and local mute (Task 26)
@@ -51,6 +51,24 @@ F3 `Admin:` line (`Admin.diagnostics_text()`): host controls or player, number m
 ## Batch 04 entry points
 Host migration and reconnection must carry over: `Session.excluded` and `Session.admin_muted` (host-only, keyed by stable id; re-apply `Voice.transport.set_admin_mute` on the new host), the roster `muted` flags, and cancel any running vote (`Admin` host state `_vote` is not migrated; cooldowns may reset). Device holders are part of `VoiceDevice.get_state()`; the recorder is local and never migrates. Reconnect within the reservation window must still refuse excluded ids (the handshake check already does).
 
+## Recovery and host changes (Batch 04)
+- Authority follows the gameplay host (`Session.is_host`): after a transfer or migration the new host
+  gets every host control and the old host none (it returns as a regular player, or is reserved/released).
+- Migrated with the `session`/`admin` state sections (recovery.md): exclusions, admin mutes (reapplied
+  to the voice transport by `Session.become_host`), vote-kick cooldowns (as ages), next vote id.
+- An active vote is cancelled on every host change (`Session.host_changed`) or recovery phase on a
+  client, with the local notice "The vote was cancelled because the host changed."; votes are refused
+  while recovering ("Votes are paused while the session recovers."); thresholds count connected players
+  only (reserved places do not vote and cannot be targeted). The 50 % rule and host immunity are
+  unchanged and apply to the new host.
+- Kicked players stay excluded through reconnection, application restart and migration; exclusion is
+  checked before readmission even when late joining is enabled (recovery group e2e).
+- "Make Host" (voluntary transfer): see settings_ui.md / recovery.md.
+- Human (owner, real EOS, two PCs, Batch 04 closure): administrative authority moves to the new host
+  and stays there after the old host reconnects; host global mute blocks intercom, radio and the local
+  recording station; a kicked player cannot rejoin a joinable active match (repeated attempts); End
+  Session returns both PCs to the main menu: PASS.
+
 ## Tests
 | Test | Command | Result |
 | --- | --- | --- |
@@ -59,7 +77,7 @@ Host migration and reconnection must carry over: `Session.excluded` and `Session
 | Admin pair (local ENet) | `bash tests/e2e/run_pair.sh <godot> <dir> host_admin:client_admin --provider=enet` | PASS: client host-actions refused (6), forged vote against the host refused by the host; global mute (client told, capture stopped, nothing heard on the host), unmute (heard again); restart (new match id, door/ball/position/stamina reset on both, mute and voice channel kept); return to lobby (same code, world gone, ready reset) and second match; kick (roster, character, speaker, exclusion, message; client "Removed from session", voice released; rejoin refused); end session; new session admits the player; end session for everyone ("Session ended") |
 | Vote group (three instances, local ENet) | `bash tests/e2e/run_group.sh <godot> <dir> host_vote client_vote,client_target --provider=enet` | PASS: vote against the host refused; vote 1 (2 of 3 needed): initiator auto-Yes, duplicate refused, target Yes refused, target No + host No → failed early; cooldown refused; vote 2 cancelled when the target left (target rejoins, not excluded); vote 3 passed with the host's Yes → target removed by vote, rejoin refused |
 | Layout | `screenshot_probe ... --shot-match --shot-players` | checked once (Batch 03) |
-| Real EOS: lobby kick, hard mute, two PCs | — | HUMAN TEST REQUIRED (PLAYTEST.md Part B) |
+| Real EOS: lobby kick, hard mute, two PCs | — | PASS (owner: Batch 03 approval; Batch 04 B13–B15) |
 | Real multiplayer vote kick and other 3+ player human tests | — | Deferred to Batch 06 (owner decision, Batch 03 round 2); the automated group and unit rules above stay in the regression suite |
 
 ## History

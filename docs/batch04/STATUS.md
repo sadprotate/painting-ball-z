@@ -52,8 +52,8 @@ Branch: `MFT-04-PG` (from `main` @ `62cbb88`). Developer: PG. Target version: 0.
 - [x] 45 — Final integration and regression testing
 - [x] 46 — Categorized implementation documentation
 - [x] 47 — Human playtest checklist
-- [ ] 48 — Windows export and automatic GitHub prerelease
-- [ ] 49 — Batch completion report
+- [x] 48 — Windows export and automatic GitHub prerelease
+- [x] 49 — Batch completion report
 
 ## Task notes
 - **01:** `main` clean and equal to `origin/main` @ `62cbb88` (Batch 03 merge, PR #5 merged; no open PRs, no merge/rebase in progress). Godot `4.7.2.stable.mono.official.ed1daf0bf`. Branch `MFT-04-PG` created from `main`; previous branches (`MFT-00..03-PG`) and all release tags preserved. EOS configuration and renderer untouched.
@@ -73,6 +73,8 @@ Branch: `MFT-04-PG` (from `main` @ `62cbb88`). Developer: PG. Target version: 0.
 - **46:** Feature docs updated with each task: recovery.md (implementation, tests, limits), sessions.md, networking.md, administration.md, interactions.md, player.md, communication.md, settings_ui.md, testing_diagnostics.md (incl. Batch 04 results), architecture.md (autoloads, folders, `[online]` keys).
 - **47:** `docs/batch04/PLAYTEST.md`: Part A (one PC, 6 checks incl. the carried F3 and voice-setup visual checks via F7), Part B (desktop + laptop, 18 checks incl. carried H3–H5, safe simulation with `--dev-tools` F8/F9, Wi-Fi toggle or Task Manager; no Windows setting changes), Part C (deferred to Batch 06, not marked passed).
 - **48 (version):** product version 0.0.4, network protocol 4 (`project.godot`; the export script syncs the exe metadata).
+- **48 (export, release):** `tools/export_windows.ps1`: export OK, metadata 0.0.4.0, Visual C++ runtime bundled, `check_dll_dependencies.py` "every dependency is available on clean Windows". `MFT.pck` holds addons, assets, audio, config (only the game-client credentials), core, game, net, ui, world; no tests/tools/docs/example credentials. Exported exe smoke test (`MFT.exe --headless -- --profile=dev8 --smoke-exit=8`): SDK initialized (MFT 0.0.4), signed in to EOS, exit 0 — PASS. ZIP: 8 files in `MFT-v0.0.4-Batch04-Windows/`, integrity OK, no standalone credential/config/key or recording files, 48.2 MB. Branch pushed; prerelease created and asset upload confirmed (size matches).
+- **49:** Completion report below.
 
 ## Decisions
 - D1 (Task 04, no owner guidance): host successor = EOS lobby owner; deterministic fallback by join order because client↔client latency cannot be measured in the star topology (CLAUDE.md §5 asks for best measured latency; documented deviation, recovery.md).
@@ -94,6 +96,9 @@ Branch: `MFT-04-PG` (from `main` @ `62cbb88`). Developer: PG. Target version: 0.
 - I1 (Task 44, fixed): EOS epoch socket names with `-` were refused by EOSG; found by the real-EOS probe, not by ENet.
 
 ## Releases
+| Tag | Commit | ZIP | SHA-256 |
+| --- | --- | --- | --- |
+| [`v0.0.4-batch04-playtest`](https://github.com/sadprotate/MFT/releases/tag/v0.0.4-batch04-playtest) (prerelease, "MFT v0.0.4 — Batch 04 Playtest") | `95cc7380a6d1a65bbd5e6a885c69c23677071d93` | `MFT-v0.0.4-Batch04-Windows.zip` (48.2 MB) | `39ff568e1c1852952592327372375cfb71829e7f621d200753109d531737fbaf` |
 
 ## Check
 | Area | Automated (this desktop) | Result | Human |
@@ -108,3 +113,12 @@ Branch: `MFT-04-PG` (from `main` @ `62cbb88`). Developer: PG. Target version: 0.
 | Input gating, menus | windowed `input_gate_probe` | PASS | Part A |
 | Player panel layout, F3 | screenshots (3) | checked | A3, A4 |
 | Three or more players | — | NOT RUN | Deferred to Batch 06 (Part C) |
+
+## Completion report
+- **Done:** Tasks 01–49 on `MFT-04-PG`: late joining with authoritative state, 3-minute reservations and reconnection (also after a restart: Rejoin), kick exclusion, voluntary host transfer, graceful handover, automatic crash migration with authority epochs and split-brain step-down, state snapshots (players, ball, doors, lights, moderation, admin), browser/lobby/panel/F3 updates, developer test tools, sign-in timeout retries, Batch 03 records, docs, playtest checklist, version 0.0.4 / protocol 4, export and prerelease.
+- **Automated:** unit 33/33; ENet regression 27/27 PASS (after the two fixes in Task 45); real EOS with one identity PASS (sign-in incl. forced timeout, lobby/epoch socket/attributes, P2P, browser, voice room, certificate check); windowed input checks 0 failures; exported exe EOS sign-in PASS.
+- **Not tested (HUMAN TEST REQUIRED):** everything with two EOS identities — real late join, reconnect, host transfer and crash migration over EOS, P2P to the new host, voice after recovery, the laptop's sign-in behaviour, carried Batch 03 checks (PLAYTEST.md Parts A and B). Three or more players: deferred to Batch 06 (Part C).
+- **Known limits:** successor by join order (EOS lobby owner), not measured latency (D1); host-loss detection up to ~12 s, crash migration ~22 s on ENet; after a crash, the old host's unsent changes are lost (D6).
+- **Decisions without owner guidance:** D1–D10 above.
+- **External setup:** none beyond Batch 03 (same EOS product; the restricted client values are packed in `MFT.pck`).
+- Stopped at the batch boundary: no pull request, no merge, no Batch 05 branch.

@@ -13,10 +13,10 @@ Shared layout values and builders: `ui/ui_kit.gd` (`UIKit`): `SPACING` 12, `PAGE
 
 | Session state | Screen |
 | --- | --- |
-| MAIN_MENU | `screens/main_menu.gd` (host screen `screens/host_screen.gd` is a local sub-screen) |
-| DISCOVERY | `screens/join_screen.gd` (code + public browser) |
-| CREATING / JOINING / STARTING / LOADING / LEAVING | `screens/progress_screen.gd` (Cancel except LEAVING; loading shows per-player load state) |
-| LOBBY | `screens/lobby_screen.gd` |
+| MAIN_MENU | `ui/screens/main_menu.gd` (host screen `ui/screens/host_screen.gd` is a local sub-screen) |
+| DISCOVERY | `ui/screens/join_screen.gd` (code + public browser) |
+| CREATING / JOINING / STARTING / LOADING / LEAVING | `ui/screens/progress_screen.gd` (Cancel except LEAVING; loading shows per-player load state) |
+| LOBBY | `ui/screens/lobby_screen.gd` |
 | ACTIVE | small HUD hint; world visible; `EscapeMenu` on Escape |
 | FAILED | main menu + dialog with the reason, "Retry" when `Session.has_retry()` |
 

@@ -162,7 +162,7 @@ The Voice category of the unified settings window shows the Batch 03 voice tools
 | Real EOS echo round trip (round 3) | `godot --headless --path . res://tests/probes/eos_voice_probe.tscn -- --profile=dev1 --echo` (also `--early`, `--rate=44100`) | PASS (desktop, 2026-12-03): frames sent and returned by the Epic voice server, callbacks on a worker thread |
 | MFT voice path with EOS echo (round 3) | `voice_solo_probe.tscn -- --profile=dev3 --voice-echo` (headless and windowed) | PASS: echo frames played through the speaker taps; windowed Voice bus peak −24.6 dB |
 | Voice self-test (round 3) | `godot --path . -- --profile=dev8 --voice-selftest` | PASS (desktop, windowed): 150/150 accepted, stream delivered (292 frames), 105 frames with sound returned, played, Voice bus peak −17 dB. Laptop: HUMAN TEST REQUIRED |
-| Two EOS identities hearing each other, real microphones, devices, Windows privacy denial | — | FAIL in the round 2 two-PC test (no audible voice either way; BUG-001); round 3 retest: HUMAN TEST REQUIRED (PLAYTEST.md) |
+| Two EOS identities hearing each other, real microphones, devices, Windows privacy denial | — | FAIL in the round 2–4 two-PC tests (BUG-001); after the round 5 certificate repair: PASS, human (owner, desktop + laptop, 2026-12-03; docs/batch03/STATUS.md). Three or more players: Batch 06 human tests |
 
 **Diagnostics (Task 37, extended round 3):** F3 voice lines ("Reading the F3 voice lines" below); while transmitting the `Voice:` line adds intensity, hearing range and device. Never audio content (testing_diagnostics.md).
 
@@ -319,7 +319,7 @@ Round 6 tests (2026-12-03, desktop): unit `voice_certificates` (+ `repair_result
 - **Adding a device:** place a `Node3D` with `game/objects/voice_device.gd` (or call the generator's `_voice_device()`), give paired devices the same `channel`, pick a `profile_id` (or add a `VoiceProfile` to `VoiceConfig.profiles`), set `display_name`, optional `volume`/`range_override`/`pedestal`. It must be a world entity (`net_entity` group; `WorldSync` assigns `net_index`) so holds replicate. A different speaker type (e.g. a speaker without a talk button) implements the routing contract above and joins `net_entity`; Voice finds receivers through `receives_from()`.
 
 ## Audio profiles (Batch 03 Task 20)
-`audio/voice/voice_profile.gd` (`VoiceProfile`) resources in `audio/voice/profiles/`, listed in `VoiceConfig.profiles`: `natural` (unprocessed), `intercom` (+2 dB, 300 Hz–4 kHz band, light atan distortion, 12 m speaker range), `radio` (+1 dB, 500 Hz–3 kHz, lo-fi crunch, 6 m speaker range). Fields: `volume_db`, `highpass_hz`, `lowpass_hz`, `distortion`, `distortion_mode`, `hearing_range`. Each tap's bus gets fresh effect instances (filters first, then distortion) followed by the acoustic low-pass. Only band limiting and mild distortion: no pitch, formant or voice transformation. Replace or edit the .tres files; a profile with all zeros plays the voice unprocessed.
+`audio/voice/voice_profile.gd` (`VoiceProfile`) resources in `audio/voice/profiles/`, listed in `VoiceConfig.profiles`: `natural` (unprocessed), `intercom` (+2 dB, 300 Hz–4 kHz band, light atan distortion, 12 m speaker range), `radio` (+1 dB, 500 Hz–3 kHz, lo-fi crunch, 6 m speaker range). Fields: `volume_db`, `highpass_hz`, `lowpass_hz`, `distortion`, `distortion_mode`, `hearing_range`. Each tap's bus has the acoustic low-pass as effect 0 (`Audio.acquire_bus`), followed by fresh profile effect instances (filters, then distortion). Only band limiting and mild distortion: no pitch, formant or voice transformation. Replace or edit the .tres files; a profile with all zeros plays the voice unprocessed.
 
 ## Recording station (Batch 03 Tasks 23–24)
 - `game/objects/recorder_station.gd` (`RecorderStation`, interactable, local only) + `audio/voice/voice_recorder.gd` (`VoiceRecorder`) + panel `ui/recorder_panel.gd` (`RecorderPanel`: Record, Stop, Play, Clear, Loop checkbox, duration, input meter, status; modal: cursor released, movement blocked; Escape/E or leaving the match closes it).
@@ -342,12 +342,12 @@ Round 6 tests (2026-12-03, desktop): unit `voice_certificates` (+ `repair_result
 | Sounds | — | audio library ids (audio.md "Library and replacement"); emitters via `SoundEmitter.sound_id` |
 
 ## Known limitations (Batch 03)
-- **Network voice between two PCs failed in the round 2–4 playtests (BUG-001).** Round 5: the laptop's EOS SDK rejects Epic's voice server certificate because, most likely, its Windows root store lacks both voice roots ("Voice certificate failure"); detection, checks and a player-started repair are in place. The laptop's store and the repair: HUMAN TEST REQUIRED. Two EOS identities hearing each other, real microphones, devices, Windows microphone privacy denial and three or more players: not verified by automation (HUMAN TEST REQUIRED, docs/batch03/PLAYTEST.md). Local multi-instance tests use the development ENet transport, not EOS; the EOS echo test proves one participant's server round trip only.
+- **Resolved: network voice between two PCs failed in the round 2–4 playtests (BUG-001).** Cause (round 5): the laptop's EOS SDK rejected Epic's voice server certificate because its Windows root store lacked both voice roots ("Voice certificate failure"). The player-started repair fixed it; two-PC EOS voice confirmed by the owner (round 6, 2026-12-03). Two EOS identities hearing each other, real microphones, devices, Windows microphone privacy denial and three or more players: not verified by automation (HUMAN TEST REQUIRED, docs/batch03/PLAYTEST.md). Local multi-instance tests use the development ENet transport, not EOS; the EOS echo test proves one participant's server round trip only.
 - No echo cancellation or noise suppression (manual EOS audio; Godot has none): use headphones; voice activation plus the noise floor handles steady noise only.
 - Speaking intensity depends on the microphone and its distance to the mouth (±10 dB); calibration narrows it. Metadata is not verifiable against EOS audio (bounded by the host).
 - Acoustics is a box-zone/portal approximation: no reflections or reverb, constant diffraction factor, open-top rooms count as roofed, low walls attenuate instead of routing over.
 - Global mute over EOS relies on the hard mute plus legitimate clients; the development transport has no transport-level enforcement.
-- Vote and moderation state are host-local and are not migrated yet (Batch 04 entry points in administration.md); exclusion lasts for the current session only (no permanent bans).
+- Since Batch 04, exclusions, admin mutes and vote cooldowns migrate with the host; a running vote is cancelled by a host change (administration.md "Recovery and host changes"). Exclusion lasts for the current session only (no permanent bans).
 - The recorder plays only to the local player and does not test network transmission.
 
 ## Recovery (Batch 04 Tasks 34–36)
@@ -359,7 +359,9 @@ Round 6 tests (2026-12-03, desktop): unit `voice_certificates` (+ `repair_result
   unchanged.
 - A recovery phase that freezes the game ends device holds (intercoms, radios); device state migrates
   as an entity; admin mutes are reapplied by the new host and keep applying through devices.
-- Reserved (away) players are not speakers; their voice stops until they return. Local preferences
+- `Voice` does not check reservations: audio that arrives is played. With local ENet a reserved (away)
+  player's connection is gone, so nothing arrives; with EOS, voice follows lobby membership, so a
+  reserved player who is still in the EOS lobby stays audible (Batch 06 O-07 correction). Local preferences
   (mute, volume, microphone mode/device) are never part of snapshots and survive recovery.
 - Text chat: a client without a host link gets "Not connected to the host; the message was not sent.";
   a returning client keeps its chat history (no duplicate history is sent).

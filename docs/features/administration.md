@@ -49,7 +49,7 @@ Batch 03 Tasks 25–34. Host-authoritative; nothing here is a scoreboard (no sco
 F3 `Admin:` line (`Admin.diagnostics_text()`): host controls or player, number muted by the host, (host only) excluded identities this session, running vote (target name, Yes/required, No, seconds left) or none; "Admin: -" outside a session. Counts and names only.
 
 ## Batch 04 entry points
-Host migration and reconnection must carry over: `Session.excluded` and `Session.admin_muted` (host-only, keyed by stable id; re-apply `Voice.transport.set_admin_mute` on the new host), the roster `muted` flags, and cancel any running vote (`Admin` host state `_vote` is not migrated; cooldowns may reset). Device holders are part of `VoiceDevice.get_state()`; the recorder is local and never migrates. Reconnect within the reservation window must still refuse excluded ids (the handshake check already does).
+Batch 03 planning note, implemented in Batch 04: see "Recovery and host changes" below (exclusions, admin mutes and vote cooldowns migrate; a running vote is cancelled; device holders migrate as entity state; the recorder stays local; excluded ids stay refused on reconnection).
 
 ## Recovery and host changes (Batch 04)
 - Authority follows the gameplay host (`Session.is_host`): after a transfer or migration the new host

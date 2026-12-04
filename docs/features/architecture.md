@@ -9,12 +9,15 @@
 | `net/eos/` | EOS implementation of `NetworkProvider`, credential loading (`EOSConfig`) | **Yes — only place that calls EOSG** |
 | `net/state/`, `net/recovery/` | Batch 04: state registry and snapshot transfer (`StateSync`), recovery state machine, session recovery, host selection, rejoin record (recovery.md) | No |
 | `addons/epic-online-services-godot/` | Third-party EOSG GDExtension (patched, see networking.md) | Yes |
-| `audio/`, `assets/audio/` | Audio manager, bus layout, replaceable sound library | No |
+| `audio/` | Audio manager (`Audio`), sound library resource, voice (`audio/voice/`), acoustics (`audio/acoustics/`) | No |
+| `assets/audio/` | Shared generated placeholder sounds: `ui/`, `music/`, `player/`, `interactions/` (door, switch, flashlight, impacts), `environment/` (`emitter_hum_loop`, the `SoundEmitter` default). Demo-only: `interactions/ball_*` | No |
 | `ui/` | Theme, screens, dialogs, overlays (no networking calls except through `Session`/`Online`) | No |
 | `game/` | Reusable gameplay systems: player character, rig, camera, stamina, interaction, networked objects, surfaces, gameplay noise (Batch 02) | No |
 | `world/` | Map content only: `world/test_map/` is the removable demonstration map with its demo-only objects (architecture.md "Maps and demonstration content"). Removing a map never removes `game/` systems | No |
-| `tests/` | Headless checks and probe scenes | No |
-| `tools/` | Developer scripts (credential import, audio generation); not exported | No |
+| `tests/` | Automated checks: `unit/`, `probes/`, `e2e/` (ENet pairs and groups), `run_regression.sh`, `perf_run.ps1`, `core_config_test.gd` (testing_diagnostics.md). Not exported | No |
+| `tools/` | Developer scripts, not exported: `export_windows.ps1` (export + package), `check_dll_dependencies.py`, `launch_instances.ps1` (several local instances), `import_eos_credentials.py`, `generate_audio.py` + `build_audio_library.gd` (placeholder sounds), `build_test_map.gd` (demo map generator) | No |
+| `config/` | `eos_credentials.example.cfg` (in Git); the real `eos_credentials.cfg` is gitignored and packed only into exports (networking.md) | — |
+| `docs/` | `features/`: permanent template documentation (start with template_guide.md); `batchNN/`: historical batch records (brief, status, playtests, bug register). CLAUDE.md is the permanent development instruction file | — |
 
 Autoload order (project.godot `[autoload]`): `EOSGRuntime` (EOSG runtime, ticks the SDK) → `Profile` → `Settings` → `InputDevices` (Batch 05: applies saved bindings, controllers) → `Online` → `StateSync` (Batch 04, before `Session`, which registers its state section and listens to it) → `Session` (child node `Recovery` = `SessionRecovery`) → `WorldSync` → `GameNoise` → `Audio` → `Acoustics` → `Voice` → `Admin`.
 
@@ -125,12 +128,12 @@ Lock: `<profile dir>/instance.lock` holds `pid unix_time`, rewritten every 2 s; 
 ## Windows export (Batch 01 Task 25; Batch 02: version 0.0.2, protocol 2; Batch 03: version 0.0.3, protocol 3; Batch 04: 0.0.4, protocol 4; Batch 05: 0.0.5, protocol 4 unchanged; Batch 06: 0.0.6, protocol 4 unchanged)
 Prerequisites: Godot 4.7.2 **mono** export templates installed (Editor > Manage Export Templates; PG has them) and a filled `config/eos_credentials.cfg`.
 
-`powershell -ExecutionPolicy Bypass -File tools\export_windows.ps1 -Godot "<Godot console exe>" [-Zip -ZipSuffix Batch06]`
+`powershell -ExecutionPolicy Bypass -File tools\export_windows.ps1 -Godot "<Godot console exe>" [-Zip -ZipSuffix Batch06 [-Revision N]]`
 1. Validates the five credential values (never printed); stops if any is missing. `-AllowMissingCredentials` makes an offline, UI-only test build.
 2. Syncs product metadata into `export_presets.cfg` (preset "Windows Desktop").
 3. Runs `--headless --export-release "Windows Desktop" build/windows/<Game>.exe`, `<Game>` = the game name without characters Windows forbids in file names (`-Output` to change).
 4. Checks the output: `<Game>.exe`, `<Game>.pck` (contains `config/eos_credentials.cfg` through the preset's include filter), `EOSSDK-Win64-Shipping.dll`, `libeosg.windows.template_release.x86_64.dll`, `xaudio2_9redist.dll` and the three Visual C++ runtime DLLs. Godot copies GDExtension dependency DLLs automatically.
-5. `-Zip` (Batch 06): refuses unexpected files in the build folder, packages it as `build/<Game>-v<version>[-<ZipSuffix>]-Windows.zip` with a top-level folder of the same name (never overwrites an existing package), re-reads every entry, checks the file list (no standalone credential/config/key file) and writes `<zip>.sha256`.
+5. `-Zip` (Batch 06): refuses unexpected files in the build folder, packages it as `build/<Game>-v<version>[-<ZipSuffix>]-Windows[-r<Revision>].zip` with a top-level folder of the same name (never overwrites an existing package; a corrected build uses `-Revision 2`, 3, …, the naming in CLAUDE.md §7), re-reads every entry, checks the file list (no standalone credential/config/key file) and writes `<zip>.sha256`.
 
 Output `build/windows/` (gitignored): copy the **whole folder** to another PC and run `<Game>.exe` (`MFT.exe` for MFT). No Godot, .NET, EOS SDK install, credentials file or Epic account is needed there (Windows 10/11 x64; the renderer falls back from D3D12 to Vulkan/OpenGL when needed). The preset excludes `tests/`, `tools/`, `docs/`, `build/`, `Roadmap.png` and the example credentials. Each PC creates its own device identity on first launch in the data namespace (`%APPDATA%\Godot\app_userdata\MFT\` for MFT).
 

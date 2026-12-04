@@ -4,7 +4,8 @@
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File tools\export_windows.ps1 -Godot "C:\path\Godot_v4.7.2-stable_mono_win64_console.exe"
 .EXAMPLE
-  # Export and package build\<Game>-v<version>-Batch06-Windows.zip (+ .sha256) for a playtest release:
+  # Export and package build\<Game>-v<version>-Batch06-Windows.zip (+ .sha256) for a playtest release
+  # (add -Revision 2 for build\<Game>-v<version>-Batch06-Windows-r2.zip):
   powershell -ExecutionPolicy Bypass -File tools\export_windows.ps1 -Godot "C:\path\Godot_..._console.exe" -Zip -ZipSuffix Batch06
 .NOTES
   Output: build\windows\ (<Game>.exe, <Game>.pck, EOS runtime DLLs), where <Game> is the game name
@@ -14,7 +15,7 @@
   offline UI test builds). Values are never printed. Requires the Godot 4.7.2 mono export templates,
   Python 3, and the Microsoft Visual C++ 2015-2022 x64 runtime installed on this PC (bundled
   app-locally into the build).
-  -Zip packages the build folder as <Game>-v<version>[-<ZipSuffix>]-Windows.zip next to it, inside a
+  -Zip packages the build folder as <Game>-v<version>[-<ZipSuffix>]-Windows[-r<Revision>].zip next to it, inside a
   top-level folder of the same name, writes its SHA-256 to <zip>.sha256 and checks that the archive
   holds only the expected files (no standalone credentials, config or key files).
 #>
@@ -24,7 +25,8 @@ param(
   [switch]$AllowMissingCredentials,
   [string]$VcRuntimeDir = (Join-Path $env:SystemRoot "System32"),
   [switch]$Zip,
-  [string]$ZipSuffix = ""
+  [string]$ZipSuffix = "",
+  [int]$Revision = 0
 )
 $VcRuntimeDlls = @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")
 $ErrorActionPreference = "Stop"
@@ -116,10 +118,10 @@ if ($Zip) {
   # config file would otherwise end up in the archive).
   $extra = Get-ChildItem $outDir -Force | Where-Object { $required -notcontains $_.Name } | ForEach-Object { $_.Name }
   if ($extra) { throw "Unexpected files in $outDir (remove them, then export again): $($extra -join ', ')" }
-  $packageName = "$exeBase-v$version" + $(if ($ZipSuffix -ne "") { "-$ZipSuffix" } else { "" }) + "-Windows"
+  $packageName = "$exeBase-v$version" + $(if ($ZipSuffix -ne "") { "-$ZipSuffix" } else { "" }) + "-Windows" + $(if ($Revision -gt 0) { "-r$Revision" } else { "" })
   $packageRoot = Split-Path -Parent $outDir
   $zipPath = Join-Path $packageRoot "$packageName.zip"
-  if (Test-Path $zipPath) { throw "$zipPath already exists; use another -ZipSuffix (e.g. Batch06-r2) instead of overwriting a published package." }
+  if (Test-Path $zipPath) { throw "$zipPath already exists; use -Revision <N> (or another -ZipSuffix) instead of overwriting a published package." }
   # Entries are added one by one with "/" separators (Windows PowerShell's ZipFile.CreateFromDirectory
   # writes "\", which other tools may not read as folders).
   Add-Type -AssemblyName System.IO.Compression

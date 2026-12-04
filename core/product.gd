@@ -108,6 +108,22 @@ static func _texture(key: String) -> Texture2D:
 	return texture
 
 
+## Lobby code length (online/lobby_code_length): generated codes, the join field, provider lobby IDs.
+static func lobby_code_length() -> int:
+	return int(online("lobby_code_length", 6))
+
+
+## Longest chat message in characters (online/chat_max_length): input fields and host validation.
+static func chat_max_length() -> int:
+	return int(online("chat_max_length", 200))
+
+
+## Controller support (game/controller_enabled): false hides the controller settings and prompts
+## and ignores controller input (controls.md).
+static func controller_enabled() -> bool:
+	return bool(ProjectSettings.get_setting("game/controller_enabled", true))
+
+
 ## Default lobby visibility and late-join choice on the Host Game screen (online/*).
 static func default_lobby_public() -> bool:
 	return bool(online("default_lobby_public", true))

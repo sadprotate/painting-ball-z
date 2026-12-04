@@ -39,7 +39,7 @@ func start() -> void:
 
 
 func create_lobby(options: Dictionary) -> Dictionary:
-	var code := LobbyCode.generate(int(Product.online("lobby_code_length", 6)))
+	var code := LobbyCode.generate(Product.lobby_code_length())
 	_lobby = {
 		id = LobbyCode.lobby_id_for(code), code = code, host_id = local_user_id,
 		name = str(options.get("name", "Lobby")), host_name = str(options.get("host_name", "")),

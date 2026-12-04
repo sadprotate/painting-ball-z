@@ -83,21 +83,26 @@ Ids are `<category>/<key>` unless noted; defaults are in `core/settings_schema.g
 ## Graphics (Batch 05 Tasks 21–23)
 `core/graphics_settings.gd` (`GraphicsSettings`). Renderer unchanged (Forward+, d3d12). `PRESETS` is the only preset table: Low (low shadows, no AA, no AO, no bloom), Medium (default; medium shadows, rest off — the Batch 01–04 look), High (high shadows, MSAA 2×, AO medium, bloom), Ultra (ultra shadows, MSAA 4×, AO high, bloom). Choosing a preset sets its options; changing an option selects the matching preset, else Custom. Presets never touch video, audio, voice, gameplay or input. Shadows: atlas sizes and soft-shadow filter per level (`SHADOWS`); AA: `msaa_3d`, `screen_space_aa`, `use_taa`; AO and bloom: `ssao_enabled` (quality via `RenderingServer.environment_set_ssao_quality`) and `glow_enabled` on the current map's Environment (`MatchWorld._ready` applies them when a map loads; the map keeps its own AO/glow parameters). Hidden extension points: Texture Quality (mipmap bias) and Anisotropic Filtering (applied, not shown). Low-spec: the Low preset plus Render Scale.
 
-## Identity and developer defaults (Batch 05 Tasks 42–43)
-Developer-controlled values live in project.godot (Project Settings, "Advanced Settings"), read through `Product`; player-controlled values are the registered settings above (defaults in the schema/resources).
+## Identity and developer defaults (Batch 05 Tasks 42–43; reviewed in Batch 06 Task 50)
+Developer-controlled values live in project.godot (Project Settings, "Advanced Settings"), read through `Product`; player-controlled values are the registered settings above (defaults in the schema/resources), saved in the profile's `settings.cfg` in the data folder (`InstanceProfile.settings_path()`). The two never mix: no developer value is a player setting and no player setting is read from project.godot. Each value has one location; values read by several systems have one `Product` accessor (`app_id()`, `max_players()`, `lobby_code_length()`, `chat_max_length()`, `controller_enabled()`, `default_lobby_public()`, `default_late_join()`), so no file repeats a key or its fallback.
 | Value | Where |
 | --- | --- |
-| Game name, version (display), studio | `application/config/name`, `application/config/version`, `product/studio_name` (export metadata synced by `tools/export_windows.ps1`) |
+| Game name, version (display), studio | `application/config/name`, `application/config/version`, `product/studio_name` (export metadata and exe/ZIP names follow, `tools/export_windows.ps1`) |
+| Application ID, data folder, template origin | `product/app_id`, `application/config/custom_user_dir_name`, `product/template_origin` (architecture.md "Product configuration") |
 | Network protocol version | `product/network_protocol_version` (independent of the display version) |
 | Application icon | `application/config/icon` (window/taskbar; also used by the Windows export when the preset's `application/icon` is empty) |
 | Logo, menu background | `product/logo` (main menu, above the name; "" = none), `product/menu_background` (texture behind menus; "" = none), `product/menu_background_color` |
 | UI theme, fonts, colours | `gui/theme/custom` (`ui/theme/mft_theme.tres`), `gui/theme/custom_font` |
 | Capacity | `product/max_players` (validated template maximum 8; `Product.HARD_MAX_PLAYERS`) |
 | Lobby visibility / late join defaults | `online/default_lobby_public`, `online/default_late_join` (Host Game screen) |
-| Reconnection reservation | `online/reservation_sec` (180 s; recovery.md) |
+| Reconnection reservation | `online/reservation_sec`, `online/reconnect_enabled` (recovery.md) |
+| Session recovery | `online/recovery_timeout_sec`, `reconnect_attempt_timeout_sec`, `late_join_sync_timeout_sec`, `migration_rejoin_sec`, `freeze_timeout_sec`, `host_transfer_reply_sec`, `handover_timeout_sec`, `host_silence_timeout_sec` (recovery.md) |
+| Active map | `game/match_scene` (architecture.md "Maps and demonstration content") |
+| EOS project | `config/eos_credentials.cfg` (gitignored; path `online/eos_credentials_path`) and `online/provider` (networking.md "Configuring another game's EOS project") |
 | Third person, controllers | `game/third_person_enabled`, `game/controller_enabled` |
 | Player setting defaults | `core/settings_schema.gd`; camera `CameraConfig` (`game/player/default_camera_config.tres`); voice `VoiceConfig`; volumes `AudioManager.DEFAULT_VOLUMES`; graphics `GraphicsSettings.PRESETS`/`DEFAULT_PRESET`; keyboard and controller bindings in `[input]` (Input Map) |
-| Hidden settings | `settings_ui/hidden` |
+| Hidden settings and categories | `settings_ui/hidden` (setting or category ids) |
+| Not used | `dotnet/project/assembly_name` is written by the Godot Mono editor; MFT has no C# code, so it can stay as it is |
 Networking rules (timeouts, recovery, vote-kick thresholds) stay developer-only in `[online]`/`[administration]`, never player settings. EOS project replacement: networking.md "Configuring another game's EOS project".
 
 ## Lobby code privacy (permanent interface rule, Batch 02 playtest C06)

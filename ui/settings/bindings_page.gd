@@ -33,7 +33,7 @@ func _init(panel: SettingsPanel, for_controller: bool) -> void:
 
 
 func _ready() -> void:
-	if controller and not bool(ProjectSettings.get_setting("game/controller_enabled", true)):
+	if controller and not Product.controller_enabled():
 		return
 	_hint = UIKit.label("", &"DimLabel", true)
 	add_child(_hint)

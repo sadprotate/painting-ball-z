@@ -42,7 +42,7 @@ func _ready() -> void:
 
 
 func _controllers_enabled() -> bool:
-	return bool(ProjectSettings.get_setting("game/controller_enabled", true))
+	return Product.controller_enabled()
 
 
 ## Connected controllers: [{id, name, active}] for the Controller settings page.

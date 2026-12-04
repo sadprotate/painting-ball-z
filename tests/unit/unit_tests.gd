@@ -754,7 +754,7 @@ func test_roster_muted_flag() -> void:
 ## Task 38: communication packets fit one EOS P2P packet (EOSG does not fragment); the development
 ## voice transport packs int16 samples and stays under the ENet MTU.
 func test_comm_packet_sizes() -> void:
-	var max_len := int(Product.online("chat_max_length", 200))
+	var max_len := Product.chat_max_length()
 	var wide := String.chr(0x1F600).repeat(max_len * 2)  # 4-byte UTF-8 characters: the widest text
 	var entry := {kind = "player", user_id = "0123456789abcdef0123456789abcdef",
 		name = TextRules.sanitize_player_name(wide), text = TextRules.sanitize_chat(wide, max_len)}

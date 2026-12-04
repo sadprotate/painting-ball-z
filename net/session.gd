@@ -389,7 +389,7 @@ func join_by_code(raw_code: String) -> String:
 		return "Already in a session."
 	if not Online.is_ready():
 		return "Cannot join: %s" % Online.unavailable_reason()
-	var length := int(Product.online("lobby_code_length", 6))
+	var length := Product.lobby_code_length()
 	var code := LobbyCode.normalize(raw_code)
 	var problem := LobbyCode.validate(code, length)
 	if problem != "":
@@ -1608,7 +1608,7 @@ func _rpc_chat_request(text: Variant) -> void:
 func _host_chat(user_id: String, raw: String) -> void:
 	if not Product.text_chat_enabled():
 		return
-	var max_length := int(Product.online("chat_max_length", 200))
+	var max_length := Product.chat_max_length()
 	var text := TextRules.sanitize_chat(raw.left(max_length * 4), max_length)
 	if text == "" or not roster.has(user_id):
 		return
@@ -1682,7 +1682,7 @@ func _receive_chat(entry: Dictionary) -> void:
 		kind = str(entry.get("kind", "system")),
 		user_id = str(entry.get("user_id", "")),
 		name = TextRules.sanitize_player_name(str(entry.get("name", ""))),
-		text = TextRules.sanitize_chat(str(entry.get("text", "")), int(Product.online("chat_max_length", 200)) * 2),
+		text = TextRules.sanitize_chat(str(entry.get("text", "")), Product.chat_max_length() * 2),
 	}
 	chat_history.append(clean)
 	if chat_history.size() > CHAT_HISTORY_LIMIT:

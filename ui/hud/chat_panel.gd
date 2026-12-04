@@ -51,7 +51,7 @@ func _ready() -> void:
 	_log.add_theme_constant_override("outline_size", 4)
 	_log.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
 	box.add_child(UIKit.expand(_log, true))
-	_field = UIKit.line_edit("Message everyone (Enter to send, Escape to cancel)", int(Product.online("chat_max_length", 200)))
+	_field = UIKit.line_edit("Message everyone (Enter to send, Escape to cancel)", Product.chat_max_length())
 	_field.visible = false
 	_field.text_submitted.connect(_submit)
 	_field.focus_exited.connect(func() -> void:

@@ -278,7 +278,7 @@ static func apply_action(id: StringName) -> void:
 	if not InputMap.has_action(id):
 		InputMap.add_action(id)
 	InputMap.action_erase_events(id)
-	var controller_enabled := bool(ProjectSettings.get_setting("game/controller_enabled", true))
+	var controller_enabled := Product.controller_enabled()
 	var codes := Array(keyboard_bindings(id))
 	if controller_enabled:
 		codes.append(controller_binding(id))

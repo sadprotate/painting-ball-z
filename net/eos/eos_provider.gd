@@ -286,7 +286,7 @@ func create_lobby(options: Dictionary) -> Dictionary:
 	await leave_lobby()
 	var is_public := bool(options.get("public", true))
 	var capacity := clampi(int(options.get("capacity", Product.max_players())), 1, Product.max_players())
-	var code_length := int(Product.online("lobby_code_length", 6))
+	var code_length := Product.lobby_code_length()
 	var created := {}
 	var code := ""
 	for attempt in CODE_COLLISION_RETRIES:

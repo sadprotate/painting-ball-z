@@ -10,6 +10,9 @@ extends VoiceTransport
 ## only voice code that calls EOS.
 ## Room notifications are registered once the room is connected and again after every reconnect
 ## (round 3, BUG-001): communication.md "Network voice failure (round 3)".
+## EOS joins (and rejoins) the lobby's room by itself: EOSG 2.3.1 does not bind JoinRTCRoom, so
+## after the timeout MFT keeps checking but cannot start a new attempt. Room queries are accepted
+## only with Success and their result codes are kept for diagnostics (round 4, BUG-001).
 
 const CONNECT_TIMEOUT_SEC := 20.0
 const MAX_QUEUE := 400  # ~0.5 s per participant for eight participants
@@ -38,6 +41,7 @@ var _receiving_off: Dictionary = {}
 var participants: Dictionary = {}
 var last_error := ""
 var _retry_accum := 0.0
+var _last_query := ""
 
 
 func transport_name() -> String:
@@ -65,16 +69,32 @@ func start() -> void:
 		return
 	_connect_deadline = Time.get_ticks_msec() + int(CONNECT_TIMEOUT_SEC * 1000.0)
 	_set_state(State.CONNECTING, "Connecting to the voice channel.")
+	_provider().log_rtc_room("when voice started")
 	_resolve_room()
 
 
-## Reads the lobby's RTC room name; retried while connecting (a member who has just joined may
-## not have it yet).
+func _provider() -> EOSProvider:
+	return Online.provider as EOSProvider
+
+
+## Reads the lobby's RTC room name (only with Success) and whether EOS reports the room connected;
+## retried while connecting (a member who has just joined may not have it yet). A change in the
+## result codes is logged, so the log shows what EOS answered while the room did not connect.
+func _query_room() -> Dictionary:
+	var q := _provider().query_rtc_room()
+	var key := "%s/%s/%s" % [q.name_result, q.connected_result, q.connected]
+	if key != _last_query:
+		_last_query = key
+		AppLog.info("voice", "EOS voice room query: name %s (%s), connected %s (%s)." % [q.tag, q.name_result,
+			"yes" if q.connected else "no", q.connected_result])
+	return q
+
+
 func _resolve_room() -> void:
-	var room: Dictionary = EOS.Lobby.LobbyInterface.get_rtc_room_name(_lobby_opts(EOS.Lobby.GetRtcRoomNameOptions.new()))
-	_room = str(room.get("rtc_room_name", ""))
+	var q := _query_room()
+	_room = q.name
 	if _room == "":
-		last_error = "no voice room name yet (%s)" % EOS.result_str(int(room.get("result_code", -1)))
+		last_error = "no voice room name (%s)" % q.name_result
 		return
 	_send_opts = EOS.RTCAudio.SendAudioOptions.new()
 	_send_opts.local_user_id = _local_user
@@ -97,6 +117,7 @@ func stop() -> void:
 	_room = ""
 	_lobby_id = ""
 	_connect_deadline = 0
+	_last_query = ""
 	super.stop()
 
 
@@ -154,8 +175,12 @@ func _process(delta: float) -> void:
 		else:
 			_check_connected()
 		if state == State.CONNECTING and Time.get_ticks_msec() > _connect_deadline:
-			_set_state(State.FAILED, "The voice channel did not connect within %d s%s; still retrying." % [int(CONNECT_TIMEOUT_SEC),
-				" (the lobby has no voice room)" if _room == "" else ""])
+			_set_state(State.FAILED, "The voice channel did not connect within %d s%s. Still waiting for Epic's voice service (details in F3 and the log)." % [
+				int(CONNECT_TIMEOUT_SEC), " (EOS gives no voice room name)" if _room == "" else ""])
+			_provider().log_rtc_room("after the %d s voice timeout" % int(CONNECT_TIMEOUT_SEC))
+			var sdk := _provider().sdk_log
+			AppLog.warn("voice", "Voice room not connected after %d s. Last EOS SDK voice/lobby warning: %s." % [int(CONNECT_TIMEOUT_SEC),
+				sdk.last_voice_problem if sdk and sdk.last_voice_problem != "" else "none logged"])
 	elif state == State.FAILED and _lobby_id != "":
 		# Keep checking after a timeout: a late room connection recovers voice by itself.
 		_retry_accum += delta
@@ -189,9 +214,11 @@ func _process(delta: float) -> void:
 func _check_connected() -> void:
 	if _room == "":
 		return
-	var c: Dictionary = EOS.Lobby.LobbyInterface.is_rtc_room_connected(_lobby_opts(EOS.Lobby.IsRtcRoomConnectedOptions.new()))
-	if bool(c.get("is_connected", false)):
+	var q := _query_room()
+	if q.connected:
 		_on_connected()
+	elif q.connected_result != "Success":
+		last_error = "connected query %s" % q.connected_result
 
 
 func _on_connected() -> void:
@@ -357,6 +384,10 @@ func diagnostics_lines() -> PackedStringArray:
 		"registered" if _render_id > 0 else ("REFUSED" if stats.registrations > 0 else "not registered"),
 		str(count) if count >= 0 else "?", raw.callbacks, raw.own, raw.foreign_room,
 		raw.bad_buffer + raw.unknown, raw.overflow, " · ECHO TEST" if echo else ""])
+	lines.append(_provider().rtc_summary())
+	var sdk := _provider().sdk_log
+	if sdk and sdk.last_voice_problem != "":
+		lines.append("EOS SDK (last voice/lobby warning): %s" % sdk.last_voice_problem)
 	if last_error != "":
 		lines.append("EOS voice error: %s" % last_error)
 	return lines
@@ -385,8 +416,3 @@ static func _audio_status_text(status: int) -> String:
 static func _short(user_id: String) -> String:
 	return "…" + user_id.right(4)
 
-
-func _lobby_opts(opts: Object) -> Object:
-	opts.set("local_user_id", _local_user)
-	opts.set("lobby_id", _lobby_id)
-	return opts

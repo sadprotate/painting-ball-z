@@ -632,6 +632,28 @@ func test_mic_resample() -> void:
 	mic.free()
 
 
+## EOS SDK log redaction and the clock check helpers (round 4, BUG-001). Sample values only.
+func test_eos_log_redaction() -> void:
+	var jwt := "eyJhbGciOiJSUzI1NiJ9.%s.c2lnbmF0dXJl" % Marshalls.utf8_to_base64('{"iat":1700000000,"sub":"x"}').replace("=", "").replace("+", "-").replace("/", "_")
+	var s := EOSSdkLog.sanitize("LogEOSRTC: token=abc123 Authorization: Bearer zzz9 id %s from 192.168.1.20:5000 and fe80:0:0:0:1:2:3:4 url https://api.example.com/rtc/join?room=R1&key=K2 secret\":\"S3\" code QX7P2M at 19:27:01" % jwt,
+		PackedStringArray(["QX7P2M"]))
+	for leaked in ["abc123", "zzz9", "eyJ", "192.168", "fe80", "room=R1", "K2", "S3", "QX7P2M"]:
+		check(not s.contains(leaked), "SDK log redaction removes %s (%s)" % [leaked, s])
+	check(s.contains("api.example.com/rtc/join") and s.contains("19:27:01") and s.begins_with("LogEOSRTC"), "SDK log redaction keeps hosts, times and text (%s)" % s)
+	check(EOSSdkLog.sanitize("x".repeat(1000)).length() <= EOSSdkLog.MAX_LINE_CHARS + 1, "SDK log lines are truncated")
+	var saved_prefix := EOSSdkLog.lobby_prefix
+	EOSSdkLog.lobby_prefix = LobbyCode.lobby_id_for("")
+	var lobby_line := EOSSdkLog.sanitize("Created lobby has an associated RTC Room. LobbyId=[%s] RoomName=[conf+-1]" % LobbyCode.lobby_id_for("ZH6BAB"))
+	check(not lobby_line.contains("ZH6BAB") and lobby_line.contains("RoomName=[%s]" % EOSProvider.room_tag("conf+-1")),
+		"SDK log masks lobby IDs (they contain the lobby code) and fingerprints room names (%s)" % lobby_line)
+	EOSSdkLog.lobby_prefix = saved_prefix
+	check(EOSProvider.jwt_issued_at(jwt) == 1700000000.0 and EOSProvider.jwt_issued_at("not a token") < 0.0, "clock check reads the token issue time")
+	check(EOSProvider.clock_text(2.0) == "within 5 s of" and EOSProvider.clock_text(-10800.0) == "3.0 h behind" and EOSProvider.clock_text(90.0) == "90 s ahead of",
+		"clock offset wording")
+	check(EOSProvider.room_tag("room-a") == EOSProvider.room_tag("room-a") and EOSProvider.room_tag("room-a") != EOSProvider.room_tag("room-b")
+		and not EOSProvider.room_tag("room-a").contains("room"), "voice room fingerprint is stable and hides the name")
+
+
 func test_voice_recorder() -> void:
 	var mic: MicCapture = Voice.mic
 	mic.set_process(false)  # headless: synthetic chunks only

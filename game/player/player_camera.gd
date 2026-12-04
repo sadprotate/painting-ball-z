@@ -152,16 +152,25 @@ func update_camera(delta: float) -> void:
 ## probe radius) is swept from the head pivot to the offset point, keeping the arm margin.
 ## Playtest C03: with the right shoulder against a wall the 0.4 m offset point lay behind the
 ## wall and the spring arm, starting there, put the camera on the wrong side of it.
+## B06-W09: the sweep starts on the body's axis at this height, not at the pivot: the pivot sits
+## eye_offset ahead of the body and can be closer to a wall than the probe radius, and a sweep that
+## starts in contact reports no hit, so a high Camera Height while looking down put the arm (and
+## the camera) behind the wall. The character's capsule keeps the axis clear.
 func clear_offset(offset: Vector3) -> Vector3:
-	var length := offset.length()
-	if length < 0.001 or not is_inside_tree():
+	if offset.length() < 0.001 or not is_inside_tree():
 		return offset
-	_offset_query.transform = global_transform
-	_offset_query.motion = global_basis * offset
+	var axis := player.global_position
+	var start := Vector3(axis.x, global_position.y, axis.z)
+	var motion := global_transform * offset - start
+	var length := motion.length()
+	if length < 0.001:
+		return offset
+	_offset_query.transform = Transform3D(global_basis, start)
+	_offset_query.motion = motion
 	var fraction: float = get_world_3d().direct_space_state.cast_motion(_offset_query)[0]
 	if fraction >= 1.0:
 		return offset
-	return offset * maxf(0.0, fraction - _arm.margin / length)
+	return global_transform.affine_inverse() * (start + motion * maxf(0.0, fraction - _arm.margin / length))
 
 
 func _on_landed(strength: float) -> void:

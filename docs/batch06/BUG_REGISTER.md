@@ -53,6 +53,8 @@ Every confirmed defect found in Batch 06, including those corrected at once. Upd
 | B06-W06 | Physics | Low | After a graceful handover the ball moves during the freeze, then gets a stale velocity | Resolved |
 | B06-W07 | Interactions | Low | A losing intercom request leaves a false "transmitting" state | Resolved |
 | B06-W08 | Player sync | Low | The reconnect handshake's yaw accepts NaN/INF | Resolved |
+| B06-W09 | Camera | Low | At a high Camera Height the third-person camera passes behind a wall the player faces | Resolved |
+| B06-W10 | Player | Low | Facing a wall or door up close, the flashlight sits behind it (far side lit, near surface dark) | Resolved |
 | B06-U01 | Settings | Medium | Settings a game adds to MFT's sections are erased at every start | Resolved |
 | B06-U02 | Input/UI | Medium | A controller press with nothing focused also activates the control it focuses (reveals the lobby code) | Resolved |
 | B06-U03 | Input/UI | Medium | Menus react to rebindable actions bound to a mouse button or A before their buttons do | Resolved |
@@ -187,6 +189,10 @@ Fields per entry: system · severity · status; repro; expected / actual; eviden
 **B06-W07** — Interactions · Low · Resolved — two players pressing E on one intercom: the loser kept a local hold ("Transmitting (device)") while its voice went out as proximity voice. Action: an entity state naming another holder ends the local hold. Verification: compile, ENet `voice` PASS.
 
 **B06-W08** — Player sync · Low · Resolved — the reconnect hello's yaw accepted NaN/INF. Action: non-finite yaw keeps the current rotation. Verification: compile, ENet `recovery` PASS.
+
+**B06-W09** — Camera · Low · Resolved — repro: `map_probe` with Camera Height 0.8 m, Angle 25°, Distance 5 m (or Height −0.2, Angle −10°, Distance 1.5), right shoulder to a wall, looking down or turned toward it: the camera ended behind the wall (7 of 294 views; e.g. pivot 0.18 m from the wall, camera 0.5 m past it). Root cause: `clear_offset()` swept the probe sphere (radius 0.2 m) from the camera pivot, which sits `eye_offset` 0.12 m ahead of the body and can be 0.18 m from a wall; a sweep that starts in contact reports no hit, so the shoulder point (and the arm) went through. Action: the sweep starts on the body's axis at pivot height (kept clear by the 0.3 m capsule). Verification: `map_probe` new `_camera_extremes` 0 of 294 (old camera: 7 failing views with the arm-path criterion); the original 7 placements × 65 views at default settings still clear; rapid switching, FOV limits, crosshair at both presets PASS. Accepted remainder: outside a building at the maximum presets, the straight head→camera line can graze a roof edge (camera above the roof, character hidden for that view, nothing inside visible). Commit: "MFT-06 Task 14 …".
+
+**B06-W10** — Player · Low · Resolved — repro: `map_probe` `_flashlight_at_wall`: facing the north wall or a closed door at contact distance, the light (fixed 0.62 m ahead of the head) was past the 0.3 m wall in 10 of 12 poses (first and third person, pitch −45/0/45°). Expected: the surface in front lit. Root cause: fixed offset with no collision. Action: `_place_flashlight()` pulls the light back along its offset to 0.08 m before the first surface each frame (one ray per lit flashlight). Verification: 0 of 12; unit (flashlight glare) and ENet `gameplay_ui`, `objects` PASS. Visual confirmation in a dark room: HUMAN. Commit: "MFT-06 Task 14 …".
 
 ### Settings, input and interface
 **B06-U01** — Settings · Medium · Resolved — `_remove_obsolete` deleted, at every start, keys in MFT's sections that were not registered yet; games register their own settings later (documented extension path), so their saved values were lost. Action: unregistered keys are kept; MFT's own renamed keys are still converted by `_migrate`. Verification: unit settings tests, `settings_set`/`settings_check` PASS.

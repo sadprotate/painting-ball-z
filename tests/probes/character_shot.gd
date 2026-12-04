@@ -57,7 +57,5 @@ func _ready() -> void:
 	var path := str(_args.get("--shot", OS.get_user_data_dir().path_join("character.png")))
 	get_viewport().get_texture().get_image().save_png(path)
 	print("SHOT ", path)
-	Audio.stop_all()  # release playing streams before exit (no leak report)
-	await get_tree().process_frame
-	await get_tree().process_frame
+	await Audio.shutdown()  # stop and release playing streams before quit
 	get_tree().quit()

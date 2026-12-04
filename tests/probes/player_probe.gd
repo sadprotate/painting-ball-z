@@ -26,9 +26,7 @@ func _ready() -> void:
 	player.landed.connect(func(s: float) -> void: _landings.append(s))
 	await _run()
 	print("PLAYER_PROBE %d failures %s" % [_failures.size(), str(_failures)])
-	Audio.stop_all()  # release playing streams before exit (no leak report)
-	await get_tree().process_frame
-	await get_tree().process_frame
+	await Audio.shutdown()  # stop and release playing streams before quit
 	get_tree().quit(0 if _failures.is_empty() else 1)
 
 

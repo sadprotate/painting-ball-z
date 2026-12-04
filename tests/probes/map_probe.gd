@@ -27,9 +27,7 @@ func _ready() -> void:
 	print("MAP_PROBE %d failures %s" % [_failures.size(), str(_failures)])
 	player.queue_free()
 	map.queue_free()
-	Audio.stop_all()
-	await get_tree().process_frame
-	await get_tree().process_frame
+	await Audio.shutdown()  # stop and release playing streams before quit
 	get_tree().quit(0 if _failures.is_empty() else 1)
 
 

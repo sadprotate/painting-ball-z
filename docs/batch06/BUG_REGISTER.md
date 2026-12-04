@@ -64,6 +64,8 @@ Every confirmed defect found in Batch 06, including those corrected at once. Upd
 | B06-U12 | Settings | Low | A hand-edited player name is used unsanitized | Resolved |
 | B06-U13 | Settings UI | Cosmetic | The "First Person" heading disappears after a page rebuild | Resolved |
 | B06-U14 | UI | Low | Leave dialogs say a host's departure ends the session, although it is handed over | Resolved |
+| B06-L01 | Dev tools | Low | The F7 voice-setup preview transport is never freed (leaks at exit with `--dev-tools`) | Resolved |
+| B06-L02 | Audio lifecycle | Low | Streams still playing at exit are reported as leaked (sound started after the stop; release not awaited) | Resolved |
 
 ## Confirmed defects
 Fields per entry: system · severity · status; repro; expected / actual; evidence; root cause; action; verification. Commit: the Batch 06 corrections commit "MFT-06 Tasks 07-23, 34-35 …" unless stated.
@@ -207,6 +209,11 @@ Fields per entry: system · severity · status; repro; expected / actual; eviden
 
 **B06-U14** — UI · Low · Resolved — leave dialogs told the host that leaving ends the session, although Batch 04 hands it to another player when one is eligible. Action: `Session.host_leave_note()` states what will happen. Verification: compile, ENet `session_ui` PASS.
 
+### Resource lifecycle (Task 24)
+**B06-L01** — Dev tools · Low · Resolved — `ui/dev_tools.gd` created its `PreviewTransport` (a Node) at load and never added or freed it. Repro: ENet `devkeys` pair, `--verbose`: every run reported 4 leaked ObjectDB instances and "Resource still in use: res://net/voice/voice_transport.gd"; `Node.print_orphan_nodes()` showed one unnamed stray `Node`. Root cause: orphan node owned by a script variable. Action: freed on the DevTools node's predelete. Verification: `devkeys` pair clean at exit (2 runs). Only with `--dev-tools`; exported builds unaffected. Commit: "MFT-06 Task 24 …".
+
+**B06-L02** — Audio lifecycle · Low · Resolved — at exit, Godot reported AudioStreamWAV/Playback instances and "resources still in use" (`ui/select.wav` in `session_ui`, footstep streams in `test_map`), intermittently (about 1 run in 3). Root causes: (1) a focus "select" sound fired by the leave could start after `Audio.stop_all()`; (2) the exit paths quit two frames after stopping, and under `--fixed-fps` (and in a fast real frame) those frames pass before the audio thread releases stopped playbacks. Action: `stop_all()` is final (nothing starts afterwards); new `Audio.shutdown()` stops everything and waits `RELEASE_WAIT_MSEC` of real time; `App.quit_app` and every test exit path await it. Verification: compile; unit; `test_map` 6/6 clean (was 2 of 4 leaking); `session_ui` 4/4, `devkeys`, `host_crash`, `player_course`, `acoustics`, `voice_solo` clean. Not claimed beyond these runs (intermittent by nature). Commit: "MFT-06 Task 24 …".
+
 ## Unconfirmed observations
 | ID | System | Observation | Evidence so far | Next step |
 | --- | --- | --- | --- | --- |
@@ -221,4 +228,4 @@ Fields per entry: system · severity · status; repro; expected / actual; eviden
 | O-09 | UI | Keyboard-only players get no default focus after a dialog closes; `--reservation-sec`, `--provider=enet`, `--voice-echo`, `--smoke-exit` work without `--dev-tools`; Keep Changes re-applies the display (re-centres a moved window). | Code read | Tasks 22, 46. |
 | O-10 | Settings | Reset Defaults (Video) returns the display to windowed defaults without the 15 s confirmation. Kept: the windowed default is the safe state the confirmation protects, and CLAUDE.md forbids unnecessary confirmations. | Code read | None (by design). |
 | O-11 | State | `admin` section has no validator; StateRegistry header says missing dependencies skip a section (code only skips failed ones); a former host's kicks could be lost in a rare split-brain sequence. | Code read | Tasks 29–30, 60. |
-| O-12 | Lifecycle | Baseline: EOSG "Failed to add connection … callback" at release; ObjectDB leak warnings at exit in unit/player_course/some pairs; `-s` scripts start autoloads with the default profile and real EOS sign-in. | Baseline logs (Task 03) | Tasks 08, 24, 46. |
+| O-12 | Lifecycle | Baseline: EOSG "Failed to add connection … callback" at release; ObjectDB leak warnings at exit in unit/player_course/some pairs; `-s` scripts start autoloads with the default profile and real EOS sign-in. | Baseline logs (Task 03). Exit leaks traced and fixed (B06-L01, B06-L02, Task 24). | EOSG message and `-s` scripts: Tasks 08, 46. |

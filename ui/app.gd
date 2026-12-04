@@ -185,9 +185,7 @@ func quit_app() -> void:
 		var started := Time.get_ticks_msec()
 		while not done[0] and Time.get_ticks_msec() - started < EXIT_LEAVE_LIMIT_MSEC:
 			await get_tree().process_frame
-	Audio.stop_all()
-	await get_tree().process_frame
-	await get_tree().process_frame
+	await Audio.shutdown()  # stop and release playing streams before quit
 	get_tree().quit()
 
 

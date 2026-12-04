@@ -421,7 +421,5 @@ func _wait(seconds: float) -> void:
 func _finish() -> void:
 	print("INPUT GATE %d failures %s" % [_failures.size(), str(_failures)])
 	await Session.leave()
-	Audio.stop_all()  # release playing streams before exit (no leak report)
-	await get_tree().process_frame
-	await get_tree().process_frame
+	await Audio.shutdown()  # stop and release playing streams before quit
 	get_tree().quit(0 if _failures.is_empty() else 1)

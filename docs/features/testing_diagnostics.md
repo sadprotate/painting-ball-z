@@ -91,7 +91,7 @@ Final pass (Task 31, commit after Tasks 27–30): `bash tests/run_regression.sh 
 Local ENet: full session (with and without UI), private flag, protocol mismatch, invalid/unknown code, cancel joining, graceful host leave ("The host closed the session."), host process kill ("Connection to the host was lost."), chat burst limiting: PASS (`run_regression.sh` 12/12 after a harness fix). Real EOS (one identity): sign-in, persistent PUID, lobby probe, invalid code, exported build sign-in: PASS. Two-identity EOS sessions: HUMAN TEST REQUIRED.
 
 ## Resolved issues
-- "ObjectDB instances leaked at exit": the menu music stream was still playing at shutdown. `Audio.stop_all()` now runs in `App.quit_app()` and `Audio._exit_tree()`, and music is skipped under `--headless` (the dummy driver never releases a playing stream). Windowed and headless exits of the exported build are clean.
+- "ObjectDB instances leaked at exit" / "resources still in use": audio playbacks still alive at shutdown or an orphan node. Exit paths `await Audio.shutdown()` (stop, then a short real-time wait; B06-L02) and the session harness leaves the session first, like `App.quit_app()`. To trace a stray node, run with `--verbose` and call `Node.print_orphan_nodes()` before quitting (found B06-L01, the dev-tools preview transport). Batch 06: unit, probes and ENet pairs exit clean.
 - The harness killed a host and immediately reused its profile; the lock correctly refused it. `run_pair.sh` now waits 7 s after a killed instance.
 
 ## Getting logs from a player's PC
@@ -111,3 +111,4 @@ Copy `build/windows` to a scratch folder, delete `EOSSDK-Win64-Shipping.dll`, ru
 ## Batch 06
 - Unit: 43 tests (new `test_batch06_fixes`: chat separators, order bytes, reservation ages, client countdown, door swing redraw, menu close keys, damaged bindings, recorder under global mute, pre-roll). `test_snapshot_buffer` also checks that a stale proxy stands still.
 - Performance: `tests/probes/perf_probe.tscn` and `tests/perf_run.ps1` (STATUS.md Task 04 for usage and the baseline).
+- Exit cleanliness (Task 24): unit, `player_course`, `test_map` (6 runs), `acoustics`, `voice_solo` and the ENet `session_ui` (4 runs), `devkeys`, `host_crash` pairs report no leaked instances or resources at exit after B06-L01/L02. Intermittent by nature: rechecked in the final regression (Task 61).

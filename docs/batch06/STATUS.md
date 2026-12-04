@@ -30,7 +30,7 @@ Branch: `MFT-06-PG` (from `main` @ `a154aee`). Developer: PG. Target validation 
 - [ ] 21 — Display and graphics
 - [x] 22 — Input and controller
 - [x] 23 — UI usability and consistency
-- [ ] 24 — Resource lifecycle and shutdown
+- [x] 24 — Resource lifecycle and shutdown
 ### Phase C — Stress and endurance
 - [ ] 25 — Repeated operation testing
 - [ ] 26 — Multi-instance endurance testing
@@ -92,6 +92,7 @@ Branch: `MFT-06-PG` (from `main` @ `a154aee`). Developer: PG. Target validation 
 - **02:** CLAUDE.md §10 keeps the seven batches (00–06); Batch 06 marked current, with the brief's authorization of systematic debugging and controlled refactoring; MFT 1.0.0, merging and closure still need separate owner authorization. No batches added.
 - **07, 09–12, 15–20, 22–23 (investigations):** the Task 07 audit ran as six read-only reviews split by system (sessions/admission; recovery, state sync, administration; EOS; voice and recording; world, physics, interactions; settings, input, UI). Every reported defect was re-read in the code before acceptance; 54 confirmed defects are in BUG_REGISTER.md (none Critical or High; 19 Medium), 12 items stay observations. The reviews' "checked and sound" lists (authority checks, decoders, bounded buffers, vote rules, epoch guards, lobby-code masking on screen, TLS/certificate repair) found no defect. Nothing was reproduced with real players.
 - **35 (part 1):** all 54 corrected in one change set (files overlap across systems). Tests: compile 139 files PASS; unit 43 PASS (new `test_batch06_fixes`); ENet scenarios `session_ui`, `session_private`, `admin`, `vote`, `host_leave`, `host_crash`, `recovery`, `migration`, `devkeys`, `voice`, `objects`, `gameplay_ui` PASS; `settings_set`/`settings_check`, `voice_setup`, `voice_solo` PASS; real EOS single identity `online_ready`, `eos_lobbies`, `lobby_browser`, `eos_p2p` PASS (2026-12-04). Not automated: the timing-dependent interleavings named per entry, controller hardware, EOS promotion timing, three-player cases (PLAYTEST.md).
+- **24:** reviewed scene/player/peer/EOS/lobby/voice/audio/recording/physics/timer/reservation/migration/UI/signal lifecycles through the Task 07 reviews plus exit-time leak tracing (`--verbose`, `Node.print_orphan_nodes()`). Found and fixed two exit leaks: B06-L01 (dev-tools F7 preview transport never freed; `devkeys` leaked every run) and B06-L02 (audio playbacks alive at exit: a focus sound could start after `stop_all()`, and exit paths quit before the audio thread released stopped streams; new `Audio.shutdown()`). Harness vs application: B06-L02 affected `App.quit_app()` as well as the test exits; B06-L01 only `--dev-tools`; the session harness now leaves the session before quitting, as the application does. Tests: compile, unit 43, `player_course`, `test_map` ×6, `acoustics`, `voice_solo`, ENet `session_ui` ×4, `devkeys` ×2, `host_crash`: PASS with clean exits. Remaining O-12 items (EOSG release message, `-s` scripts) → Task 08.
 
 ## Original technical baseline (Task 03)
 | Item | Value |

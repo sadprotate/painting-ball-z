@@ -42,8 +42,10 @@ var _free_buses: Array[String] = []
 var _bus_serial := 0
 var _output_preference := OUTPUT_DEFAULT
 var _window_focused := true
+var _stopped := false  # stop_all() ran (exit): nothing new starts
 const POOL_SIZE := 24
 const POSITIONAL_REPEAT_MSEC := 40
+const RELEASE_WAIT_MSEC := 150  # shutdown(): audio-thread release time
 ## Spatial profiles for positional sounds (docs/features/audio.md "Positional audio"): bus,
 ## attenuation (inverse distance: unit_size = distance of full volume, silent beyond
 ## max_distance) and the distance low-pass cutoff.
@@ -80,9 +82,21 @@ func _exit_tree() -> void:
 	stop_all()
 
 
-## Stops and releases every stream. Called before quitting (a stream still playing during engine
-## shutdown is reported as a leaked resource).
+## Stops every stream, then waits briefly in real time so the audio thread releases them (frames
+## alone can pass in microseconds under --fixed-fps). Exit paths await this right before quit()
+## (Batch 06 Task 24: streams still playing at shutdown are reported as leaked resources).
+func shutdown() -> void:
+	stop_all()
+	var until := Time.get_ticks_msec() + RELEASE_WAIT_MSEC
+	while Time.get_ticks_msec() < until:
+		await get_tree().process_frame
+
+
+## Stops and releases every stream and starts none afterwards. Called before quitting (a stream
+## still playing during engine shutdown is reported as a leaked resource; Batch 06 Task 24: a
+## focus sound fired while leaving could start after the stop).
 func stop_all() -> void:
+	_stopped = true
 	_music_id = &""
 	if _music_tween:
 		_music_tween.kill()
@@ -141,6 +155,8 @@ func has_sound(id: StringName) -> bool:
 ## silently skipped. Callers follow the one-trigger rule (architecture.md decision 5).
 func play_at(id: StringName, position: Vector3, volume_db: float = 0.0, pitch: float = 1.0,
 		profile: StringName = &"effect") -> void:
+	if _stopped:
+		return
 	var stream := library.get_stream(id)
 	if stream == null or not position.is_finite():
 		return
@@ -207,6 +223,8 @@ static func apply_profile(player: AudioStreamPlayer3D, profile: StringName) -> v
 
 
 func play_music(id: StringName = &"menu_music") -> void:
+	if _stopped:
+		return
 	if _music_id == id and _music.playing:
 		return
 	if DisplayServer.get_name() == "headless":
@@ -344,6 +362,8 @@ func set_bus_cutoff(bus_name: String, cutoff_hz: float) -> void:
 
 
 func _play(id: StringName, bus: String) -> void:
+	if _stopped:
+		return
 	var now := Time.get_ticks_msec()
 	if now - int(_last_played.get(id, -100000)) < MIN_REPEAT_MSEC:
 		return

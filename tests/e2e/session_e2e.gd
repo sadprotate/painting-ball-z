@@ -71,9 +71,17 @@ func _ready() -> void:
 		"host_devkeys": ok = await _host_devkeys()
 		"client_devkeys": ok = await _client_devkeys()
 	_log("RESULT %s %s" % [role, "PASS" if ok else "FAIL"])
-	Audio.stop_all()  # release playing streams before exit (no leak report)
-	await get_tree().process_frame
-	await get_tree().process_frame
+	# Exit like the application does (App.quit_app): leave any session first (bounded), so the
+	# peer, lobby and voice resources are released before the tree goes away (Batch 06 Task 24).
+	if Session.is_in_session() or Session.state == Session.State.LEAVING:
+		var left := [false]
+		(func() -> void:
+			await Session.leave()
+			left[0] = true).call()
+		var until := Time.get_ticks_msec() + 3000
+		while not left[0] and Time.get_ticks_msec() < until:
+			await get_tree().process_frame
+	await Audio.shutdown()  # stop and release playing streams before quit
 	get_tree().quit(0 if ok else 1)
 
 

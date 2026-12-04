@@ -40,6 +40,12 @@ func _ready() -> void:
 	AppLog.info("dev", "Development test tools enabled (F7 voice setup preview, F8 interruption, F9 host crash).")
 
 
+func _notification(what: int) -> void:
+	# The preview transport is never in the tree (Batch 06 Task 24: it leaked at exit).
+	if what == NOTIFICATION_PREDELETE and is_instance_valid(_preview):
+		_preview.free()
+
+
 func _unhandled_key_input(event: InputEvent) -> void:
 	var key := event as InputEventKey
 	if key == null or not key.pressed or key.echo:

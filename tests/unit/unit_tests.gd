@@ -23,9 +23,7 @@ func _ready() -> void:
 			await call(name)
 			print("%s %s" % ["PASS" if _failures.size() == before else "FAIL", name])
 	print("UNIT %d tests, %d failures %s" % [_count, _failures.size(), str(_failures)])
-	Audio.stop_all()  # release playing streams before exit (no leak report)
-	await get_tree().process_frame
-	await get_tree().process_frame
+	await Audio.shutdown()  # stop and release playing streams before quit
 	get_tree().quit(0 if _failures.is_empty() else 1)
 
 

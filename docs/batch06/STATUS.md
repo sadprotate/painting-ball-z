@@ -8,11 +8,11 @@ Branch: `MFT-06-PG` (from `main` @ `a154aee`). Developer: PG. Target validation 
 ### Phase A — Baseline and preparation
 - [x] 01 — Project preparation
 - [x] 02 — Preserve the authoritative roadmap
-- [ ] 03 — Original technical baseline
-- [ ] 04 — Performance measurements
-- [ ] 05 — Consolidate known limitations and outstanding checks
+- [x] 03 — Original technical baseline
+- [x] 04 — Performance measurements
+- [x] 05 — Consolidate known limitations and outstanding checks
 ### Phase B — Systematic bug discovery
-- [ ] 06 — Technical bug register (`BUG_REGISTER.md`)
+- [x] 06 — Technical bug register (`BUG_REGISTER.md`)
 - [ ] 07 — Independent source code audit
 - [ ] 08 — Authentication and application lifecycle
 - [ ] 09 — Lobby and admission
@@ -90,6 +90,67 @@ Branch: `MFT-06-PG` (from `main` @ `a154aee`). Developer: PG. Target validation 
 ## Task notes
 - **01:** working directory `C:\Users\orsin\OneDrive\Desktop\MFT`; Godot `4.7.2.stable.mono.official.ed1daf0bf`. `main` clean and equal to `origin/main` @ `a154aee` (Batch 05 merge, PR #7, `MFT-05-PG` merged); no open PRs, no merge/rebase/cherry-pick/bisect in progress, no stashes. `MFT-06-PG` created from `main`; branches `MFT-00..05-PG` and all 14 release tags preserved. EOS configuration and renderer untouched.
 - **02:** CLAUDE.md §10 keeps the seven batches (00–06); Batch 06 marked current, with the brief's authorization of systematic debugging and controlled refactoring; MFT 1.0.0, merging and closure still need separate owner authorization. No batches added.
+
+## Original technical baseline (Task 03)
+| Item | Value |
+| --- | --- |
+| Starting commit | `a154aee` (main, Batch 05 merge); branch created at `f032045` with records only |
+| Application / protocol version | 0.0.5 / `product/network_protocol_version` 4 |
+| Godot | 4.7.2.stable.mono.official.ed1daf0bf (export templates 4.7.2.stable.mono) |
+| Renderer / physics | Forward+ (`rendering_device/driver.windows="d3d12"`; reported driver d3d12) / Jolt Physics |
+| EOS plugin / SDK | EOSG 2.3.1 (MIT) / EOS C SDK 1.19.1.2 (networking.md) |
+| Tooling | Python 3.11.9 (export DLL check), Git 2.55.0, GitHub CLI 2.100.0 |
+| Automated suite | `bash tests/run_regression.sh <godot> <dir> enet`: **27/27 PASS** in 6 min 22 s (compile probe 139 files; unit, player course, test map, acoustics, settings, voice solo, 10 ENet pairs, 3 ENet groups, cancel/offline/bad code). No failures or retries. |
+| Runtime warnings in that run | Expected scenario warnings only (sessions ending, kicks, simulated interruptions). Every pair instance logs "The microphone delivers no audio data (Windows did not open it: Failed)" under `--headless` (dummy audio driver, no capture; not a product issue). Engine exit warnings: "ObjectDB instances leaked at exit" / "resources still in use at exit" in unit (4/2), player course (13/5), voice host (4), session_ui host (2/1), objects client (4); the `badproto` host is killed by the harness and prints engine teardown errors (unreferenced static strings, thread, RID and PagedAllocator leaks). `-s` scripts (`eosg_smoke`, `core_config`) start the autoloads with the **default** profile, begin a real EOS sign-in, and print EOSG "Failed to add connection … callback" errors from `EOS.release` at exit (examined in Tasks 08/24). |
+| Windows export (v0.0.5) | `tools/export_windows.ps1`: 8 files, 132.9 MB folder (MFT.exe 109.4 MB, MFT.pck 1.12 MB, EOSSDK 19.5 MB, libeosg 1.14 MB, xaudio2_9redist, 3 VC++ runtime DLLs); ZIP `MFT-v0.0.5-Batch05-Windows.zip` 48,219,340 bytes |
+| Known limitations / uncertainties | "Baseline: known limitations and outstanding checks" below |
+
+## Performance baseline (Task 04)
+Hardware: Intel Core i5-7600K (4 cores, 3.8 GHz), NVIDIA GeForce GTX 1070 (driver 32.0.15.8266), 64 GB RAM, Windows 10 Home 22H2 (19045); the game window opened on a 60 Hz display (`screen_get_refresh_rate` 60). Editor runtime (not the exported exe), D3D12, window 1152×648 (the probe's `--resolution` is overridden by the saved windowed size), dev profiles with default settings, local ENet provider (offline, reproducible), nothing else running except the regression-free desktop. Tools added for comparisons: `tests/probes/perf_probe.tscn` (frame statistics per phase) and `tests/perf_run.ps1` (process CPU/memory and nvidia-smi GPU sampling once per second). Each phase 10 s.
+
+| Phase | V-Sync on (default): FPS, frame p99/max ms | CPU % of 4 cores | Private MB | GPU % | Uncapped FPS (mean/p99 ms) | Static mem MB | Objects / nodes | Draw calls |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Main menu idle | 60, 16.97/17.28 | 1.2 | 399 | 12 | 2119 (0.47/0.85) | 104.8 | 2260 / 71 | 20 |
+| Lobby (host alone) | 60, 16.90/17.00 | 1.2 | 415 | 18 | 1693 (0.59/1.02) | 105.7 | 2336 / 101 | 42 |
+| Test map, solo, standing at spawn | 60, 16.87/16.95 | 3.1 | 1223 | 18 | 595 (1.68/2.33) | 123.5 | 3449 / 742 | 156 |
+| Test map, solo, walking and turning | 60, 16.95/19.67 | 3.4 | 1223 | 19 | 576 (1.74/2.59) | 124.1 | 3529 / 766 | 153 |
+
+- Physics step: 0.08 ms (menu), 0.45 ms (match standing), 0.79 ms (walking) per physics frame (`TIME_PHYSICS_PROCESS`). No stutter frames (> 2× mean and > 20 ms) in any phase. Orphan nodes 0.
+- Scene loading / match startup: `start_match()` → ACTIVE 0.51–0.55 s solo (map load included); 0.61 s with a client. Provider ready (ENet) 0.02 s; EOS sign-in is network-bound (not part of this baseline).
+- Local multiplayer (two windowed instances on this PC, ENet, host + 1 client): both 60 FPS, p99 ≤ 18.6 ms. Host traffic: lobby 0.93 kbit/s sent / 0.55 received; match standing 11.9 / 8.2; host walking 18.4 / 8.4. Client in match 8.4 sent / 13.8 received. (ENet totals including protocol overhead; EOS relay overhead differs.)
+- Host migration (ENet `migration` group, one PC): voluntary transfer completes within the same second; simulated crash: interruption → first reconnect attempt times out after 10 s → recovered 11 s after the loss. Human EOS (B04): about 10 s; owner accepts about 20 s.
+- Not measured: voice processing overhead (no per-system CPU timing outside the editor profiler; the solo map has no remote voices) — compared through the synthetic voice pair if a voice change is made; exported-exe performance (same engine; Task 63 measures with the same probe); EOS traffic (only measurable with two EOS identities).
+- These numbers describe this PC only and are not guarantees for other hardware (the owner's laptop is weaker).
+
+## Baseline: known limitations and outstanding checks (Task 05)
+Consolidated from docs/batch03–05 PLAYTEST.md/STATUS.md and the feature docs at `a154aee`. Not reopened without a demonstrated reason.
+
+**Confirmed defects open at the start of Batch 06:** none recorded (Batches 03–05 closed with no open confirmed defect).
+
+**Unperformed human tests (HUMAN TEST REQUIRED; never mark passed without the owner's result):**
+| Item | Origin |
+| --- | --- |
+| Automatic reconnection after a temporary interruption without restarting (F8 / Wi-Fi off) | B04 B4 |
+| Reserved-player reconnection with late joining disabled | B04 B5 |
+| Multi-player synchronization, recovery and host migration with 3+ players; consecutive migrations; reconnect during migration; simultaneous late joins | B04 Part C |
+| Group voice: several simultaneous speakers, multi-player voice routing (intercoms/radios with 3+) | B03 Part C |
+| Vote kick: initiation, resolution, 50 % threshold, ties, cooldown, group moderation | B03 Part C (C1–C11) |
+| Connection-quality-based host candidate selection (needs several real players) | CLAUDE.md §10 |
+| Eight-player capacity, performance and stability over EOS | B03/B04 Part C |
+| Voice certificate setup dialogs (F7 preview) visual check; F3 overlay visual check | B04 A4/A5 |
+| Video: automatic display rollback after timeout, Borderless, multiple monitors, V-Sync, FPS limit, render scale, brightness | B05 A8/A9 |
+| Graphics presets and individual graphics settings; individual audio settings; Voice page review | B05 A10–A12 |
+| Show FPS / Show Ping (real two-PC ping), crosshair, screen shake, head bob, third-person height/angle/distance, Reset All Settings, toggles ending on menus/Alt-Tab, keyboard-only navigation | B05 A3–A7, A17, C2 |
+| Keyboard/mouse custom rebinding, conflicts, prompts after rebinding | B05 A13/A14 |
+| Controller: custom rebinding, camera sensitivity, deadzones, LB push-to-talk, Menu button, diagonal speed, stick drift, prompt switching, two controllers, other models, unfocused window | B05 B2–B8 |
+| Push-to-talk rebinding with host Mute for All; settings after host transfer or reconnection | B05 C3/C4 |
+| Not reported in B04 (not failed, not passed): A1, A3, A6, B1, B16 (application closure), B17 (performance glance), B18 (laptop sign-in) | B04 |
+
+**Accepted limitations (owner-accepted or documented, preserved):** successor chosen by deterministic join order / EOS lobby owner (accepted "for now", B04); host migration about 10 s measured, about 20 s accepted; possible small rollback to the latest snapshot after an unexpected host loss; text chat typing needs a keyboard (no on-screen keyboard); controllers validated only on the tested hardware; no refresh-rate setting, Motion Blur/Texture Quality/Anisotropic Filtering/Vibration hidden, one audio output device for all game audio (B05); all instances under one Windows account share one EOS PUID (EOS Device ID credential in Credential Manager); movement validation is a plausibility check, not anti-cheat; peer-hosted trust model (the host is trusted); EOS P2P packet limit 1170 bytes (no fragmentation; MFT chunks snapshots); current held-object restoration behaviour (owner, B06 brief).
+
+**Unconfirmed observations (cause not established):** intermittent laptop EOS sign-in timeouts (mitigated by 3 automatic attempts and use of a late answer, B04 T39; no laptop log yet); ENet packet-loss spikes right after match start in about one run in three (71 %/80 %, probably ENet's packet throttle discarding unreliable packets; never observed over EOS); F8 not activated on the owner's PCs in B04 (no defect reproduced; likely flag placement, host vs client or Fn key).
+
+**Previously resolved (kept for history, not reopened):** music stream leak at exit (B01); harness reusing a killed instance's profile (B01); voice certificate root missing on the laptop (B03 round 5, human-validated repair); microphone silent after device changes (B03 round 4); exit-time segfault of `-s` EOS scripts (B04 T45); "ObjectDB instances leaked at exit" at the end of unit-test runs from UI sounds playing at teardown — classified as a test artefact in B05 (re-examined in Task 24).
 
 ## Decisions
 

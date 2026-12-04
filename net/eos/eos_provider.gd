@@ -595,7 +595,7 @@ func _on_rtc_room_connection(data: Dictionary) -> void:
 		rtc.reason = "" if connected else reason
 		rtc.changed_msec = Time.get_ticks_msec()
 	var line := "Lobby voice room %s%s%s." % ["connected" if connected else "disconnected",
-		"" if connected else " (reason %s)" % reason, "" if ours else (" (no current lobby)" if _lobby_id == "" else " (another lobby)")]
+		"" if connected else " (reason %s)" % reason, "" if ours else (" (during a lobby join or leave)" if _lobby_id == "" else " (another lobby)")]
 	if connected or (not ours and int(data.get("disconnect_reason", 0)) == EOS.Result.Success):
 		AppLog.info("eos", line)
 	else:

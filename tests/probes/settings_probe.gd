@@ -33,9 +33,10 @@ func _ready() -> void:
 	var ui_muted := AudioServer.is_bus_mute(AudioServer.get_bus_index("UI"))
 	var audio_ok := is_equal_approx(Audio.get_volume("Music"), 0.3) and absf(music_db - linear_to_db(0.3)) < 0.01 \
 			and ui_muted and is_equal_approx(Audio.get_volume("Voice"), 0.6) and Settings.get_player_name() == "Probe Näme"
-	# Six layout buses plus, since Batch 03, the muted microphone capture bus created at startup.
+	# Exactly the six layout buses: since round 4 the microphone is read directly from the audio
+	# driver, without the capture bus created at startup from Batch 03 Task 07 to round 3.
 	var buses_ok := Array(LAYOUT_BUSES).all(func(b: String) -> bool: return AudioServer.get_bus_index(b) != -1) \
-			and AudioServer.bus_count == LAYOUT_BUSES.size() + (1 if AudioServer.get_bus_index(MicCapture.BUS) != -1 else 0)
+			and AudioServer.bus_count == LAYOUT_BUSES.size()
 	var ptt := InputMap.action_get_events(&"push_to_talk")
 	var prefs := Voice.player_prefs(PROBE_PLAYER)
 	var voice_ok := Voice.mode() == Voice.Mode.PUSH_TO_TALK and Voice.consent() == "granted" \

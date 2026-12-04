@@ -1,10 +1,41 @@
 # Batch 03 — Human playtest checklist
 
-Build (round 3): `v0.0.3-batch03-playtest3` → `MFT-v0.0.3-Batch03-Windows-r3.zip` (replaces round 2 `v0.0.3-batch03-playtest2` and round 1; same version 0.0.3 and network protocol 3, but **use r3 on both PCs**). It cannot join Batch 01/02 builds.
+Build (round 4): `v0.0.3-batch03-playtest4` → `MFT-v0.0.3-Batch03-Windows-r4.zip` (replaces rounds 1–3; same version 0.0.3 and network protocol 3, but **use r4 on both PCs**). It cannot join Batch 01/02 builds.
 
 **Desktop (D)** and **Laptop (L)**. Part A needs one PC (run it on both if time allows; the laptop for performance). Part B needs both. Part C (three or more players) is **deferred to Batch 06** (owner decision, 2026-12-03). Record each item as PASS / FAIL / NOT RUN in the table at the end; for FAIL, add what you saw.
 
-## Round 3 — network voice retest first (desktop + laptop, about 20 minutes)
+## Round 4 — voice room and microphone retest (desktop + laptop, about 25 minutes)
+Round 3 result: the laptop (joining player) was **never connected to the lobby's voice room** by Epic's voice service, so nobody could hear anybody; and both microphones went silent after device changes. **The microphone problem is found and fixed** (STATUS.md "Round 4"). **The voice room cause is not confirmed yet:** round 3 threw away Epic's own log messages, which explain why a voice room does not connect. Round 4 writes them into MFT's log (`[eos-sdk]` lines) together with a clock check, so this test either works or shows the reason. Use **headphones**. Do the steps in order; the rest of Part B stays suspended until W3 works.
+
+Starting MFT with an option: open the extracted folder in Explorer, click the address bar, type `cmd` and press Enter; in the black window type the command (for example `MFT.exe -- --eos-log=verbose`) and press Enter.
+
+| # | Steps | Expected |
+| --- | --- | --- |
+| W0 | **Clocks, both PCs (do not change anything yet):** compare the Windows clock (bottom right) with a phone. Open Windows Settings → Time & Language → Date & time and note whether "Set time automatically" and "Set time zone automatically" are on and which time zone is shown. | *Write down both PCs' clock, time zone and the two switches. The laptop showed a time 3 h earlier than the desktop in round 3; leaving it as it is for W1–W3 shows whether it matters.* |
+| W1 | **Self-test, each PC:** `MFT.exe -- --voice-selftest`, wait about 20 s. | *A short beep and **Voice self-test: PASS**.* If FAIL on one PC: note the first failed check; continue. |
+| W2 | **Lobby voice room:** start `MFT.exe -- --eos-log=verbose` on **both** PCs. D: Host Game → **Public** → Create (the round 3 path). L: Join Game → pick the lobby in the browser. Both accept the microphone notice (voice activation). Wait 30 s, press **F3** on both and **screenshot F3 on both**. | *F3 on both: `Voice: connected`; `EOS voice room: connected · receive registered · others in room 1`; the line `EOS room #xxxxxxxx · … · EOS join notifications 1 · room events 1, connected … · network online · clock within 5 s of Epic` shows the **same #xxxxxxxx on both PCs**.* |
+| W3 | **Hearing in the lobby:** D counts aloud 1–20 while L is silent, then L counts while D is silent. | *Each hears the other. On the talker's F3 "sent" and its "with sound" rise while talking; on the listener's F3 that player's line shows rx rising and **"with sound" rising while they talk**.* |
+| W4 | **If W2/W3 failed on L (voice room not connected):** (a) screenshot F3 on L. (b) On L: Leave the lobby and join again (Epic tries the voice room again only on a new join); wait 30 s; F3 again. (c) Only if the `clock …` part of F3 on L (or the log's "Clock check" line) says **more than 2 min ahead/behind**: turn on "Set time automatically" and press *Sync now*, restart MFT on L with `-- --eos-log=verbose`, join again, F3 again. (d) *(optional)* Connect L to a phone hotspot, restart MFT, join again. (e) **Collect the logs of both PCs** (below) and stop here. | *Note which of (b)–(d) made voice work, if any.* |
+| W5 | **Nearby in a match:** D starts the match. Stand face to face and talk; walk about 30 m apart; then one goes behind a closed door. | *Clear voice nearby, quieter with distance, muffled behind the closed door, coming from the talker's direction.* |
+| W6 | **Push-to-talk:** both: Escape → Settings → Voice → *Transmission*: Push-to-talk. Talk without T (not heard), hold **T** and talk (heard), release. Then back to Voice activation. | *Heard only while T is held; "Transmitting" top right only then.* |
+| W7 | **Microphone after device changes (each PC, the other player listens):** Settings → Voice → *Microphone*: choose your microphone **by name**, talk; choose **Default**, talk; choose the named one again, talk. Then Settings → Audio → *Output device*: choose another device and back to your headphones; talk again. Pause 10 s without talking, then talk. | *After every change the Microphone input meter moves when you talk and the other player hears you within about 1 s. No "silent" message while you talk or during the 10 s pause. "Microphone silent (muted?)" appears only if the microphone really is muted (e.g. the headset's mute switch).* |
+| W8 | **Quick regressions (one PC):** Microphone Off mode (nothing sent, HUD says so); Microphone test and Calibrate (meter moves, nothing sent); recording station (record, play, loop, 30 s limit); in-match chat (Enter); Tab Player Stats. | *As in round 2/3; nothing changed there.* |
+
+**Reading a voice room failure (W2), on the PC that is not connected (usually L):**
+| F3 or log shows | Meaning |
+| --- | --- |
+| `EOS join notifications 0` and no "EOS is joining a voice room" log line | Epic never tried to put this PC into the voice room: send both logs |
+| "EOS is joining a voice room", then `[eos-sdk] … Warning` / `Error` lines or `Conference End. ResultCode=[…]` | Epic tried and failed: the `[eos-sdk]` lines say why (signaling, media or network) |
+| different `#xxxxxxxx` on the two PCs | the two PCs are in different voice rooms |
+| `clock … ahead/behind Epic` by more than 2 min | this PC's clock is wrong: W4 (c) |
+| `network offline` / `disabled` | EOS thinks this PC is offline |
+| connected on both, `others in room 1`, still silent | use the round 3 table below |
+
+**Evidence if voice still fails:** the newest `godot*.log` of **both** PCs right after the test (they now include `[eos-sdk]` lines: Epic's own messages without tokens, addresses or the lobby code), the F3 screenshots of both PCs, the W0 notes, and which W4 step changed anything.
+
+*Optional, for later rounds:* a second local Windows account on the desktop (Settings → Accounts → Family & other users → Add someone else) would let Claude run a second Epic identity on one PC for a lobby voice test without the laptop; it needs you to create the account and type its password when asked. Not needed for this round.
+
+## Round 3 — network voice retest first (desktop + laptop, about 20 minutes) — superseded by round 4
 In the round 2 two-PC test nobody heard the other player (BUG-001). **The root cause is not identified yet**: every part that one PC can test works on the desktop (STATUS.md "Round 3"). Round 3 adds a one-PC network voice self-test and detailed F3 voice counters so this test shows exactly where the voice stops. **Run V1–V3 before anything else; the rest of Part B stays suspended until two-PC voice works.** Use headphones.
 
 Starting MFT with an option: open the extracted folder in Explorer, click the address bar, type `cmd` and press Enter; in the black window type the command shown (for example `MFT.exe -- --voice-selftest`) and press Enter. Close MFT before the next step.
@@ -48,8 +79,8 @@ Use **headphones** for every voice test (MFT has no echo cancellation; speakers 
 4. Both PCs need internet access; the same network is not required.
 
 ## Diagnostics to collect when something fails
-- Press **F3** on **both** PCs and screenshot the overlay. Voice lines (round 3): `Voice:` (voice channel, microphone status, device, input level, mode, outgoing state), `Voice network` (frames sent, received, with sound), `EOS voice room` (connected, other participants), one line per other player (in the room, frames received and with sound, playback), `Voice output` (volume and measured output), `Voice error:` / `EOS voice error:` / `Voice problem:` (only when something is wrong), `Acoustics:` (your acoustic zone, active sound sources), `Admin:` (host or player, muted players, running vote). The lobby code is always masked there.
-- Log files: Win+R → `%APPDATA%\Godot\app_userdata\MFT\logs` → newest `godot*.log` (copy right after a failure; Godot keeps the 20 newest, so do not run other test builds first). Useful lines: `[voice]` (channel state, microphone start/stop/device/problems, mute changes, room notifications, a `Voice stats:` counter line every 10 s), `[voice-test]` (self-test), `[eos]` (lobby, RTC voice room, kicks), `[session]` (joins, leaves, removals, restart, return to lobby, end), `[online]`. Logs never contain audio, chat text or credentials; they contain IDs and the lobby code, so share them privately.
+- Press **F3** on **both** PCs and screenshot the overlay. Round 4 adds `Microphone:` (selected, in use, data flowing, level, chunks with sound), `Audio output:` and `EOS room #… · EOS join notifications · room events · network · clock` lines. Voice lines (round 3): `Voice:` (voice channel, microphone status, device, input level, mode, outgoing state), `Voice network` (frames sent, received, with sound), `EOS voice room` (connected, other participants), one line per other player (in the room, frames received and with sound, playback), `Voice output` (volume and measured output), `Voice error:` / `EOS voice error:` / `Voice problem:` (only when something is wrong), `Acoustics:` (your acoustic zone, active sound sources), `Admin:` (host or player, muted players, running vote). The lobby code is always masked there.
+- Log files: Win+R → `%APPDATA%\Godot\app_userdata\MFT\logs` → newest `godot*.log` (copy right after a failure; Godot keeps the 20 newest, so do not run other test builds first). Useful lines: `[eos-sdk]` (round 4: Epic's own messages, e.g. `LogEOSRTC` voice room join and its result), `[voice]` (channel state, microphone start/stop/device/problems, mute changes, room notifications, a `Voice stats:` counter line every 10 s), `[voice-test]` (self-test), `[eos]` (lobby, RTC voice room, kicks), `[session]` (joins, leaves, removals, restart, return to lobby, end), `[online]`. Logs never contain audio, chat text or credentials; they contain IDs and the lobby code, so share them privately.
 - Note the time, who was host, where on the map (nearest sign) and the exact message shown.
 
 ## Part A — one PC (solo)
@@ -150,16 +181,27 @@ Round 2 (owner, desktop + laptop, 2026-12-03, build `v0.0.3-batch03-playtest2`):
 | B2 / B6 voice | **FAIL (BUG-001)** | Nobody heard the other player (voice activation tried); both microphones work locally (recording station); laptop microphone only with the Default device (BUG-002); remaining Part B suspended |
 | R1–R4 | not reported | |
 
-Round 3 (build `v0.0.3-batch03-playtest3`):
+Round 3 (owner, desktop + laptop, 2026-12-03, build `v0.0.3-batch03-playtest3`; from the two session logs):
 
 | # | D | L | Notes |
 | --- | --- | --- | --- |
-| V1 self-test | | | |
-| V2 echo (optional) | | | |
-| V3 two-PC voice | | | F3 screenshots of both PCs |
-| UI-001 no key hints | | | |
-| BUG-002 named microphone | | | Settings > Voice: select the laptop microphone by name |
-| R1–R4 | | | |
-| A1, A5, A14 | | | |
-| B1–B19 | | | after V3 passes |
+| V3 two-PC voice | **FAIL** | **FAIL** | Same lobby and match; the laptop never joined the voice room (FAILED after 20 s, never recovered); the desktop was alone in the room, sent 5,289 frames, received 0 |
+| BUG-002 microphone | **FAIL** | **FAIL** | Desktop PRO X Wireless read −96 dB while speaking after device changes; silence warnings during pauses; fixed in round 4 |
+| Others | not reported | not reported | |
+
+Round 4 (build `v0.0.3-batch03-playtest4`):
+
+| # | D | L | Notes |
+| --- | --- | --- | --- |
+| W0 clocks | | | clock, time zone, the two switches |
+| W1 self-test | | | |
+| W2 same voice room | | | F3 screenshots; same `#xxxxxxxx`? |
+| W3 lobby hearing | | | |
+| W4 recovery steps | | | which step helped |
+| W5 nearby in a match | | | |
+| W6 push-to-talk | | | |
+| W7 microphone after device changes | | | |
+| W8 quick regressions | | | |
+| R1–R4, A1, A5, A14 | | | |
+| B1–B19 | | | after W3 passes |
 | C1–C11 | deferred | deferred | Batch 06 |

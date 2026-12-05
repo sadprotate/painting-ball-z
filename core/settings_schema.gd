@@ -186,5 +186,5 @@ static func _controller(s: Node) -> void:
 	s.define({id = "controller/right_deadzone", category = c, group = "Analog Deadzones", label = "Right Stick Deadzone",
 		default = 0.15, min = 0.05, max = 0.5, step = 0.01, display_scale = 100.0, format = "%d%%",
 		apply = func(_v: float) -> void: InputActions.apply_deadzones()})
-	if not ProjectSettings.get_setting("game/controller_enabled", true):
+	if not Product.controller_enabled():
 		s.set_hidden("controller", true)

@@ -31,11 +31,20 @@ const LOS_MASK := 1 | 4 | 8
 const MAX_PROPS_PER_PACKET := 28
 ## A returning player's own position is accepted when within this distance of the host's view.
 const RETURN_TOLERANCE := 3.0
+## Client state checks (B06): seconds a client's clock may run ahead of the host's in total, and
+## the fastest plausible fall (m/s) for a claimed velocity.
+const CLOCK_ALLOWANCE_SEC := 0.25
+const MAX_FALL_SPEED := 60.0
+## Host: interaction, entity-action and release requests per player (token bucket; B06-W11). Each
+## accepted request is broadcast to every player, so a flooding client was amplified.
+const REQUEST_RATE := 10.0  # per second
+const REQUEST_BURST := 10.0
 ## Format version of capture_snapshot() (bump when its fields change incompatibly).
 const SNAPSHOT_VERSION := 1
 
 var _records: Dictionary = {}  # host only: user_id -> validation record
 var _relay: Dictionary = {}  # host only: user_id -> latest accepted record bytes
+var _request_budget: Dictionary = {}  # host only: user_id -> [tokens, last msec]
 var _order_to_user: Dictionary = {}
 var _local_seq := 0
 var _local_tp := 0
@@ -126,6 +135,10 @@ func player_config() -> PlayerConfig:
 # --- Sending --------------------------------------------------------------------------------
 
 func _physics_process(delta: float) -> void:
+	if not _deferred.is_empty() and not StateSync.receiving():
+		# B06-R07: held-back entity states are applied once no transfer is arriving any more,
+		# whatever ended it (session or migration snapshot, rejection, timeout).
+		flush_deferred()
 	if world == null or Session.state != Session.State.ACTIVE or not Session.link_up():
 		return  # no world, or the connection to the host is being recovered
 	if Session.is_host:
@@ -220,6 +233,11 @@ func _rpc_state(bytes: PackedByteArray) -> void:
 		return
 	stats.states_received += 1
 	s.order = int(Session.roster.get(user_id, {}).get("order", 0))  # never trust the sender's index
+	# B06-W03: the claimed velocity drives the proxy, footsteps and throws: keep it plausible.
+	var cfg := player_config()
+	var v: Vector3 = s.vel
+	var hv := Vector2(v.x, v.z).limit_length(cfg.sprint_speed * 1.5)
+	s.vel = Vector3(hv.x, clampf(v.y, -MAX_FALL_SPEED, cfg.jump_velocity * 1.5), hv.y)
 	var problem := _validate(rec, s)
 	if problem != "":
 		stats.corrections += 1
@@ -243,9 +261,18 @@ func _validate(rec: Dictionary, s: Dictionary) -> String:
 	var pos: Vector3 = s.pos
 	if not rec.has_seq:
 		# First state after spawning or a teleport must start where the host put the player.
+		rec.rt = Time.get_ticks_msec()
+		rec.credit = 0.0
 		var start: Vector3 = rec.pos
 		return "" if pos.distance_to(start) < 3.0 else "started %.1f m away from the expected position" % pos.distance_to(start)
-	var dt := clampf(float((int(s.t) - int(rec.t)) & 0xFFFFFFFF) / 1000.0, 0.001, 2.0)
+	# B06-W02: the client's clock may not claim more time than passed on the host (plus a small
+	# jitter allowance), or any distance would pass by inflating its timestamps.
+	var now := Time.get_ticks_msec()
+	rec.credit = minf(float(rec.get("credit", 0.0)) + (now - int(rec.get("rt", now))) / 1000.0, 2.0)
+	rec.rt = now
+	var client_dt := clampf(float((int(s.t) - int(rec.t)) & 0xFFFFFFFF) / 1000.0, 0.001, 2.0)
+	var dt := clampf(minf(client_dt, float(rec.credit) + CLOCK_ALLOWANCE_SEC), 0.001, 2.0)
+	rec.credit = float(rec.credit) - dt
 	var previous: Vector3 = rec.pos
 	var horizontal := Vector2(pos.x - previous.x, pos.z - previous.z).length()
 	var sprint_claimed := int(s.flags) & PlayerStateCodec.FLAG_SPRINT != 0
@@ -343,9 +370,9 @@ func _host_interact(user_id: String, entity: Node, point: Vector3) -> void:
 	var player: PlayerCharacter = players.get(user_id)
 	if player == null or not entity.is_in_group(&"interactable"):
 		return
-	if Session.is_frozen() or not Session.roster.get(user_id, {}).get("loaded", false):
+	if Session.is_frozen() or not Session.roster.get(user_id, {}).get("loaded", false) or not _request_allowed(user_id):
 		stats.refused += 1
-		return  # the session is frozen or this player is still synchronizing
+		return  # the session is frozen, this player is still synchronizing, or requests too fast
 	var problem := check_reach(player, entity, point)
 	if problem == "" and entity.interaction_prompt(player) == "":
 		problem = "not available"  # e.g. already held by someone else (first request won)
@@ -445,15 +472,15 @@ func _rpc_entity_action(index: int, action: StringName) -> void:
 	if not Session.is_host or world == null or index < 0 or index >= entities.size():
 		return
 	var player: PlayerCharacter = players.get(Session.user_for_peer(multiplayer.get_remote_sender_id()))
-	if player != null and entities[index].has_method("host_action"):
+	if player != null and entities[index].has_method("host_action") and _request_allowed(player.user_id):
 		entities[index].host_action(player, action)
 
 
 ## Local holder: asks the host to throw or drop the held prop from where the holder sees it.
 func request_release(prop: NetProp, throw: bool) -> void:
 	var me := local_player()
-	if me == null:
-		return
+	if me == null or Session.is_frozen():
+		return  # B06-W11: not while frozen (a handover snapshot already holds the current state)
 	if Session.is_host:
 		prop.host_release(me, throw, prop.global_position, me.aim_forward())
 	else:
@@ -466,8 +493,23 @@ func _rpc_release(index: int, throw: bool, pos: Vector3, dir: Vector3) -> void:
 		return
 	var user_id := Session.user_for_peer(multiplayer.get_remote_sender_id())
 	var prop := entities[index] as NetProp
+	if Session.is_frozen() or not _request_allowed(user_id):
+		stats.refused += 1
+		return
 	if prop and user_id != "" and prop.holder == user_id:
 		prop.host_release(players.get(user_id), throw, pos, dir)
+
+
+## Host: one more request from this player within REQUEST_RATE/REQUEST_BURST (B06-W11).
+func _request_allowed(user_id: String) -> bool:
+	var now := Time.get_ticks_msec()
+	var bucket: Array = _request_budget.get(user_id, [REQUEST_BURST, now])
+	var tokens := minf(REQUEST_BURST, float(bucket[0]) + (now - int(bucket[1])) / 1000.0 * REQUEST_RATE)
+	if tokens < 1.0:
+		_request_budget[user_id] = [tokens, now]
+		return false
+	_request_budget[user_id] = [tokens - 1.0, now]
+	return true
 
 
 @rpc("authority", "call_remote", "unreliable")
@@ -517,11 +559,11 @@ func _apply_teleport(tp: int, pos: Vector3, yaw: float, stamina_value: float, re
 		player_recovered.emit(me.user_id, reason)
 
 
-# --- World snapshot (Batch 04 entry points) ---------------------------------------------------
+# --- World snapshot (recovery.md) ---------------------------------------------------------------
 # The complete restorable state of a running match, keyed only by stable ids: players by user_id
 # (never peer ids or display names), entities by net_id. Plain values only (no objects), so it
-# survives var_to_bytes/bytes_to_var. Late join, reconnect and host migration (Batch 04) send
-# and apply this; Batch 02 provides capture, encoding and host-side restoration.
+# survives var_to_bytes/bytes_to_var. Late join, reconnection and host migration send and apply
+# it through the "players" and "entities" state sections (StateRegistry, WORLD scope).
 
 ## The world as this peer's authority sees it. On the host: remote players at their last
 ## accepted state with the host's stamina model. {} entries when no world is loaded.
@@ -652,7 +694,7 @@ func prepare_return(user_id: String, pos: Variant, yaw: Variant) -> void:
 	if pos is Vector3 and (pos as Vector3).is_finite() and world and not world.is_out_of_bounds(pos) \
 			and (pos as Vector3).distance_to(player.global_position) <= RETURN_TOLERANCE:
 		rec.pos = pos
-		player.reset_net_state(pos, float(yaw) if yaw is float else player.rotation.y)
+		player.reset_net_state(pos, float(yaw) if yaw is float and is_finite(yaw) else player.rotation.y)  # B06-W08
 
 
 ## This peer became (true) or stopped being (false) the host: validation records from the
@@ -660,6 +702,7 @@ func prepare_return(user_id: String, pos: Variant, yaw: Variant) -> void:
 func _on_authority(as_host: bool) -> void:
 	_records.clear()
 	_relay.clear()
+	_request_budget.clear()
 	if as_host:
 		for user_id: String in players:
 			var player: PlayerCharacter = players[user_id]
@@ -770,7 +813,7 @@ func _restore_entities(data: Variant, ctx: Dictionary) -> void:
 func _rebuild_order_map() -> void:
 	_order_to_user.clear()
 	for entry: Dictionary in Session.roster.values():
-		_order_to_user[int(entry.order)] = entry.user_id
+		_order_to_user[int(entry.order) & 0xFF] = entry.user_id  # the codec carries order & 0xFF (B06-W04)
 
 
 func _name(user_id: String) -> String:

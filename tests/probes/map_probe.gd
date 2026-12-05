@@ -8,6 +8,16 @@ extends Node3D
 const FPS := 60.0
 const EXPECTED_ENTITIES := 21  # ball + 12 doors + 4 switches + 4 voice devices (Batch 03)
 const EXPECTED_SIGNS := 12  # 6 (Batch 02) + voice/chat, players, intercoms, radio, recording, range lane (Batch 03)
+## Third-person camera placements: name, feet position, yaw, crouched.
+var CAMERA_CASES := [
+	["right shoulder to wall", Vector3(-23.0, 0.05, -7.55), PI * 0.5, false],
+	["left shoulder to wall", Vector3(-23.0, 0.05, -7.55), -PI * 0.5, false],
+	["interior corner", Vector3(-16.5, 0.05, -7.5), PI * 0.75, false],
+	["exterior corner", Vector3(-15.5, 0.05, -8.5), -PI * 0.25, false],
+	["back to closed door", Vector3(-29.55, 0.05, 4.0), -PI * 0.5, false],
+	["right shoulder to closed door", Vector3(-29.55, 0.05, 4.0), PI, false],
+	["crouched under low roof", Vector3(24.0, 0.05, 5.9), -PI * 0.5, true],
+]
 const EXPECTED_EMITTERS := 2  # sound-area test emitter, dark-room machine (Batch 03)
 
 var map: MatchWorld
@@ -27,9 +37,7 @@ func _ready() -> void:
 	print("MAP_PROBE %d failures %s" % [_failures.size(), str(_failures)])
 	player.queue_free()
 	map.queue_free()
-	Audio.stop_all()
-	await get_tree().process_frame
-	await get_tree().process_frame
+	await Audio.shutdown()  # stop and release playing streams before quit
 	get_tree().quit(0 if _failures.is_empty() else 1)
 
 
@@ -90,7 +98,8 @@ func _run() -> void:
 	var emitters_ok := 0
 	for emitter: SoundEmitter in emitters:
 		var emitter_bus := AudioServer.get_bus_index(emitter.bus)
-		if emitter.playing and emitter.stream != null and emitter_bus != -1 				and (emitter.bus == &"Ambience" or AudioServer.get_bus_send(emitter_bus) == &"Ambience"):
+		if emitter.playing and emitter.stream != null and emitter_bus != -1 \
+				and (emitter.bus == &"Ambience" or AudioServer.get_bus_send(emitter_bus) == &"Ambience"):
 			emitters_ok += 1
 	_check(emitters.size() == EXPECTED_EMITTERS and emitters_ok == emitters.size(), "environment emitters playing",
 			"%d/%d" % [emitters_ok, emitters.size()])
@@ -170,16 +179,7 @@ func _run() -> void:
 	# and exterior corners, back to a closed door, crouched under a low roof; yaw sweep ±90° around
 	# the base direction in 15° steps at pitches -60..60°.
 	player.set_third_person(true)
-	var cases := [
-		["right shoulder to wall", Vector3(-23.0, 0.05, -7.55), PI * 0.5, false],
-		["left shoulder to wall", Vector3(-23.0, 0.05, -7.55), -PI * 0.5, false],
-		["interior corner", Vector3(-16.5, 0.05, -7.5), PI * 0.75, false],
-		["exterior corner", Vector3(-15.5, 0.05, -8.5), -PI * 0.25, false],
-		["back to closed door", Vector3(-29.55, 0.05, 4.0), -PI * 0.5, false],
-		["right shoulder to closed door", Vector3(-29.55, 0.05, 4.0), PI, false],
-		["crouched under low roof", Vector3(24.0, 0.05, 5.9), -PI * 0.5, true],
-	]
-	for c: Array in cases:
+	for c: Array in CAMERA_CASES:
 		await _place(c[1], c[2])
 		player.input.crouch = c[3]
 		await _frames(30)
@@ -206,6 +206,8 @@ func _run() -> void:
 			"back to first person", "")
 
 	await _crosshair_cases()
+	await _camera_extremes()
+	await _flashlight_at_wall()
 
 	# Out-of-bounds pier: walking off the end leaves the playable bounds.
 	await _place(Vector3(55.0, 0.05, 0.0), -PI * 0.5)
@@ -285,6 +287,108 @@ func _crosshair_cases() -> void:
 	target.queue_free()
 
 
+## Batch 06 Task 14: the camera settings at their supported limits (Settings schema), out-of-range
+## values, and rapid view switching. Restores the camera defaults afterwards.
+func _camera_extremes() -> void:
+	Settings.set_setting("camera/fov", 500)
+	_check(int(Settings.get_setting("camera/fov")) <= 95, "out-of-range FOV is limited", "fov=%s" % Settings.get_setting("camera/fov"))
+	var ball: Node = map.find_child("BeachBall", true, false)
+	var switch: Node = map.find_child("DoorLampSwitch", true, false)
+	for preset: Dictionary in [
+			{name = "far, high, steep", fov = 55, height = 0.8, angle = 25, distance = 5.0},
+			{name = "near, low, upward", fov = 95, height = -0.2, angle = -10, distance = 1.5}]:
+		for id in ["fov", "height", "angle", "distance"]:
+			var key: String = "camera/fov" if id == "fov" else "camera/third_person_" + id
+			Settings.set_setting(key, preset[id])
+		player.set_third_person(true)
+		await _place(Vector3(0.0, 0.05, -6.0), 0.0)
+		await _frames(45)
+		var view := "third person %s" % preset.name
+		_check(is_equal_approx(player.camera_rig.camera.fov, float(preset.fov)), "%s: FOV applied" % view,
+				"%.1f" % player.camera_rig.camera.fov)
+		# The view never flips: total camera pitch within ±89° at the pitch limits.
+		var flips := []
+		for pitch_deg in [-89, -45, 0, 45, 89]:
+			player.pitch = deg_to_rad(pitch_deg)
+			await get_tree().process_frame
+			await get_tree().process_frame
+			var up := player.camera_rig.camera.global_basis.y
+			if up.y <= 0.0 or not player.camera_rig.camera.global_position.is_finite():
+				flips.append(pitch_deg)
+		_check(flips.is_empty(), "%s: view upright at every pitch" % view, str(flips))
+		# The camera never crosses geometry along its arm (pivot -> shoulder point -> camera): no view
+		# through walls, doors or roofs. At these limits the straight line from the head may still
+		# graze a roof edge outside a building (accepted, recovery of B06-W09 in the bug register).
+		var bad := []
+		for c: Array in CAMERA_CASES:
+			await _place(c[1], c[2])
+			player.input.crouch = c[3]
+			await _frames(30)
+			for yaw_step in range(-6, 7, 2):
+				for pitch_deg in [-60, 0, 60]:
+					player.rotation.y = float(c[2]) + deg_to_rad(yaw_step * 15.0)
+					player.pitch = deg_to_rad(pitch_deg)
+					await get_tree().process_frame
+					await get_tree().process_frame
+					if not _camera_path_clear():
+						bad.append("%s %d/%d %s" % [c[0], yaw_step * 15, pitch_deg, _camera_block_detail()])
+		player.input.crouch = false
+		_check(bad.is_empty(), "%s: camera clear in %d placements" % [view, CAMERA_CASES.size()],
+				"%d of %d views blocked %s" % [bad.size(), CAMERA_CASES.size() * 21, str(bad.slice(0, 4))])
+		# Crosshair still selects what it covers.
+		for obj: Node in [ball, switch]:
+			var centre := _visible_box(obj).get_center()
+			var stand := _stand_point(obj, centre, 1.6)
+			if stand == Vector3.INF:
+				continue
+			await _place(stand, 0.0)
+			await _aim_at(centre)
+			var picked := PlayerInteractor.pick(player, player.crosshair_transform())
+			_check(not picked.is_empty() and picked.node == obj, "%s: crosshair selects %s" % [view, obj.name],
+					"picked %s" % picked.get("node", null))
+	# Rapid switching (1-3 frames apart) settles in the last requested view.
+	await _place(Vector3(0.0, 0.05, -6.0), 0.0)
+	var third := false
+	for i in 25:
+		third = not third
+		player.set_third_person(third)
+		for f in 1 + i % 3:
+			await get_tree().process_frame
+	await _frames(60)
+	var arm_len := player.camera_rig.camera.global_position.distance_to(player.camera_rig.global_position)
+	_check(third and arm_len > 1.0 and not player.camera_rig._rig_first_person, "rapid view switching settles (third person)",
+			"arm %.2f m, rig first-person %s" % [arm_len, player.camera_rig._rig_first_person])
+	player.set_third_person(false)
+	await _frames(60)
+	arm_len = player.camera_rig.camera.global_position.distance_to(player.camera_rig.global_position)
+	_check(arm_len < 0.05 and player.camera_rig._rig_first_person, "back to first person after switching", "arm %.2f m" % arm_len)
+	Settings.reset_category("camera")
+
+
+## Batch 06 Task 14: the flashlight stays on the player's side of a wall or closed door they face
+## at arm's length or closer (first and third person, several pitches).
+func _flashlight_at_wall() -> void:
+	player.set_flashlight(true)
+	var bad := []
+	for third in [false, true]:
+		player.set_third_person(third)
+		for c: Array in [["north wall", Vector3(-23.0, 0.05, -7.55), 0.0], ["closed door", Vector3(-29.55, 0.05, 4.0), PI * 0.5]]:
+			await _place(c[1], c[2])
+			await _frames(20)
+			for pitch_deg in [-45, 0, 45]:
+				player.pitch = deg_to_rad(pitch_deg)
+				await _frames(2)
+				var light := player.find_child("Flashlight", true, false) as Node3D
+				var head := player.head.global_position
+				var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(
+						head, light.global_position, PlayerInteractor.RAY_MASK, [player.get_rid()]))
+				if not hit.is_empty():
+					bad.append("%s %s %d°" % ["3P" if third else "1P", c[0], pitch_deg])
+	player.set_third_person(false)
+	player.set_flashlight(false)
+	_check(bad.is_empty(), "flashlight stays in front of a wall it faces", "%d of 12 behind geometry %s" % [bad.size(), str(bad)])
+
+
 ## Merged global AABB of the visible meshes (doors: the panel; signs: the board).
 func _visible_box(obj: Node) -> AABB:
 	var root: Node = obj.panel_body() if obj is Door else obj
@@ -332,9 +436,12 @@ func _aim_at(point: Vector3) -> float:
 		error = rad_to_deg((-view.basis.z).angle_to(point - view.origin))
 		if error < 0.1 and i > 2:
 			break
+		# Correct by the view's own error, so a Camera Angle tilt between body and view converges.
 		var d := (point - view.origin).normalized()
-		player.rotation.y = atan2(-d.x, -d.z)
-		player.pitch = asin(clampf(d.y, -1.0, 1.0))
+		var f := -view.basis.z
+		player.rotation.y += wrapf(atan2(-d.x, -d.z) - atan2(-f.x, -f.z), -PI, PI)
+		player.pitch = clampf(player.pitch + asin(clampf(d.y, -1.0, 1.0)) - asin(clampf(f.y, -1.0, 1.0)),
+				-deg_to_rad(89.0), deg_to_rad(89.0))
 		await get_tree().physics_frame
 		await get_tree().process_frame
 	return error
@@ -356,6 +463,38 @@ func _probe_body(at: Vector3, size: Vector3, layer: int) -> StaticBody3D:
 
 ## True when the camera is on the open side of every wall: nothing solid between the eye pivot
 ## and the camera, and nothing within the near-plane corners (0.09 m) of the camera.
+func _camera_block_detail() -> String:
+	var cam := player.camera_rig.camera.global_position
+	var pivot := player.camera_rig.global_position
+	var hit := get_world_3d().direct_space_state.intersect_ray(
+			PhysicsRayQueryParameters3D.create(pivot, cam, PlayerCharacter.WORLD_LAYER, [player.get_rid()]))
+	return "(cam %s pivot %s arm %.2f hit %s at %s)" % [cam, pivot, player.camera_rig._arm.get_hit_length(),
+			hit.get("collider", null), hit.get("position", null)]
+
+
+## The arm's own path is clear: pivot -> arm origin (shoulder point) -> camera, and the camera is
+## not inside geometry.
+func _camera_path_clear() -> bool:
+	var pivot := player.camera_rig.global_position
+	var shoulder := player.camera_rig._arm.global_position
+	var cam := player.camera_rig.camera.global_position
+	var space := get_world_3d().direct_space_state
+	for segment: Array in [[pivot, shoulder], [shoulder, cam]]:
+		if (segment[0] as Vector3).distance_to(segment[1]) < 0.001:
+			continue
+		if not space.intersect_ray(PhysicsRayQueryParameters3D.create(segment[0], segment[1],
+				PlayerCharacter.WORLD_LAYER, [player.get_rid()])).is_empty():
+			return false
+	var sphere := SphereShape3D.new()
+	sphere.radius = 0.09
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = sphere
+	query.transform = Transform3D(Basis.IDENTITY, cam)
+	query.collision_mask = PlayerCharacter.WORLD_LAYER
+	query.exclude = [player.get_rid()]
+	return space.intersect_shape(query, 1).is_empty()
+
+
 func _camera_clear() -> bool:
 	var cam := player.camera_rig.camera.global_position
 	var pivot := player.camera_rig.global_position

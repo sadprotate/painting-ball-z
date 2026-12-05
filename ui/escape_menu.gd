@@ -40,7 +40,7 @@ func _resume() -> void:
 
 func _leave_match() -> void:
 	var choice := await ModalDialog.ask(App.instance.dialog_layer(), "Leave match",
-		"Leave the match and return to the main menu?" + ("\nAs the host, this ends the session for everyone." if Session.is_host else ""),
-		["Leave", "Stay"])
+		"Leave the match and return to the main menu?" + Session.host_leave_note(),
+		["Leave", "Stay"], "", self)  # B06-U08: closes with the Escape menu
 	if choice == "Leave":
 		Session.leave()

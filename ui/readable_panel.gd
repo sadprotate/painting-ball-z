@@ -52,7 +52,7 @@ func _process(_delta: float) -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if event.is_action_pressed("pause_menu") or event.is_action_pressed("interact") or event.is_action_pressed("ui_cancel"):
+	if UIKit.menu_key(event, &"pause_menu") or UIKit.menu_key(event, &"interact") or event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
 		close()
 

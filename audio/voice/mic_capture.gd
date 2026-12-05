@@ -74,7 +74,6 @@ var _switch_deadline := 0
 var _stall_stage := 0
 var _next_retry_msec := 0
 var _device_poll := 0.0
-var _in_rate := 48000
 var _in_buf := PackedVector2Array()
 var _rs_pos := 0.0
 

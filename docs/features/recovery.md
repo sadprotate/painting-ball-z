@@ -207,6 +207,27 @@ everything (`SessionRecovery.abort`, phase TERMINATED/reset).
   players, taking connection reliability (e.g. heartbeat probe loss) into account where meaningful;
   join order stays the fallback when peer-to-peer measurements are missing. Carried to Batch 06
   (implement or validate with several real players); needs client↔client measurements first.
+- **Batch 06 Task 13 review (2026-12-04): join order kept.** Findings: (1) MFT's EOS transport is a
+  star: clients hold one `EOSGMultiplayerPeer` client connection to the host, so the only round trips
+  measured are host↔client (`Session` ping RPCs), i.e. latency to the departing host, which must not
+  stand in for latency between the remaining players. (2) EOSG exposes no raw P2P send/receive or
+  connection-request API (`EOS.P2P.P2PInterface` has only queue, port, NAT and relay settings); the
+  only route to client↔client packets is a second `EOSGMultiplayerPeer` per player in mesh mode
+  (`create_mesh`, `add_mesh_peer`) on its own socket. (3) That adds up to n(n−1)/2 extra P2P
+  connections (28 for eight players, relayed where NAT requires), shares the EOSG mediator and packet
+  queue with the validated gameplay sockets, and cannot be verified on one PC: two instances on one
+  Windows user share one PUID (networking.md "Limitations"). Not proportionate or low-risk under the
+  Batch 06 feature freeze; migration reliability comes first. `HostSelector.rank` already accepts a
+  complete latency matrix and falls back to join order otherwise, so no code changed.
+- **Future work (connection-quality selection):** (a) each player opens a measurement mesh peer on a
+  dedicated socket (e.g. `<lobby>_q<epoch>`) to every other member, auto-accepting only lobby
+  members; (b) small timestamped ping packets every few seconds, keeping a rolling RTT average and
+  loss ratio per pair; (c) each player reports its row to the host through the existing session RPC;
+  the host stores the matrix in the replicated session envelope, so every peer ranks identically on
+  an unexpected loss; (d) pass it to `HostSelector.rank` (unchanged rule: a complete matrix only,
+  otherwise join order), optionally penalising loss above a threshold for reliability; (e) validate
+  with at least three PCs under distinct Windows users/EOS identities, including relayed pairs, and
+  confirm migration time does not grow.
 - **Voluntary transfer (Task 24):** host → `offer_transfer(user_id)` (Player Stats & Management "Make
   Host") → the player sees "Become host" Accept/Decline (`online/host_transfer_reply_sec`) → on accept
   the host runs `_hand_over(successor, leaving = false)`: freeze RPC (HOST_TRANSFER everywhere),
@@ -220,7 +241,12 @@ everything (`SessionRecovery.abort`, phase TERMINATED/reset).
 - **Unexpected loss (Tasks 26–27):** clients detect as above. EOS: the lobby service promotes a new
   owner; the owner re-promotes the `HostSelector` choice once if that is someone else; the final owner
   takes over at `max(epoch, lobby EPOCH) + 1`, others connect to it. ENet dev: one attempt at the old
-  host, then everyone computes the same `HostSelector` successor. The new host rebuilds from its own
+  host, then everyone computes the same `HostSelector` successor. Before trying the old host, a
+  reconnecting client reads the lobby record (`find_lobby_by_code`): no record (`partial`) means the
+  host ended the session ("The host ended the session.", no takeover; B06-S12); a newer epoch announced
+  by another player is followed instead of a takeover. The record itself refuses an update from a stale
+  host when another player already hosts a newer epoch (`EnetProvider.update_lobby` fails and emits
+  `lobby_owner_changed`), so a stalled former host cannot overwrite the successor (B06-S13). The new host rebuilds from its own
   replica + the last session envelope; the lost host gets a normal reservation (nobody waits for it).
 - **Takeover (`_take_over`):** restore session section → `Session.become_host` (new server peer at the
   new epoch; other players become `away` + `returning`; reservations kept; admin mutes reapplied;
@@ -341,3 +367,12 @@ unsent work is lost. Players see "Recovering session..." and then "X is now the 
   reservation expiry, kick exclusion, End Session, voice after recovery. Not human-tested (Batch 06):
   reconnection after a temporary interruption without restarting (F8/Wi-Fi), reconnection with late
   joining disabled, three or more players.
+- Human (Batch 06 final validation, owner, real EOS, desktop + laptop, 2026-12-05, build 0.0.6): voluntary transfer laptop → desktop, play resumed after about 1–2 s; the desktop (host) ended in Task Manager → recovery screen on the laptop, takeover, play resumed after about 10 s; the desktop restarted MFT, the main menu offered the reserved session and it rejoined within 3 minutes as a regular player while the laptop stayed host; ball, doors, lights and two-way voice preserved: PASS. Still not human-tested (deferred after MFT 1.0.0, docs/batch06/PLAYTEST.md): reconnection without restarting (F8/Wi-Fi), late joining disabled, three or more players, joining during a takeover (O-13).
+
+## Batch 06 corrections (docs/batch06/BUG_REGISTER.md)
+- Handover (R01/R03/R08): `_hand_over` runs only in LOBBY/ACTIVE; after a cancelled handover the host re-checks every roster peer (`Session.recheck_peers`), because disconnects are not handled while it runs; `Session.leave` during a handover waits for `handover_ended`, then leaves. The promotion path (`_on_lobby_owner_changed`) starts recovery only when `Session._recoverable()`.
+- Unexpected loss (R04): a PC that EOS promoted awaits `promote_member` for the deterministic successor; only a failed promotion makes it take over.
+- Reservations after a crash (R02): `StateSync.last_session_msec` records when the last session snapshot arrived; `_take_over` passes it as `received_msec` and the restore subtracts that age.
+- Snapshots (R05/R07): every resend is a fresh capture under a new sequence number; WorldSync applies held-back entity states whenever no transfer is in progress.
+- New host (V02/W06/R09): its own global mute is cleared; props restored while frozen stay frozen with the restored velocity; a kicked expected player ends the restore wait.
+- Verified: unit, ENet `recovery`, `migration`, `host_leave`, `host_crash`, `devkeys` PASS; EOS promotion timing and three-player cases are HUMAN (PLAYTEST.md).

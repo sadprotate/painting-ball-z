@@ -59,14 +59,24 @@ func _ready() -> void:
 	add_child(_save_timer)
 	var err := _config.load(path)
 	if err != OK and err != ERR_FILE_NOT_FOUND:
-		AppLog.warn("settings", "Could not read %s (error %d); using defaults." % [path, err])
+		# B06-U11: keep the unreadable file (bindings, name) before defaults are written over it.
+		var backup := path + ".unreadable"
+		var copied := DirAccess.copy_absolute(path, backup)
+		AppLog.warn("settings", "Could not read %s (error %d); using defaults.%s" % [path, err,
+			" The file was kept as %s." % backup.get_file() if copied == OK else ""])
 	for hidden_id in ProjectSettings.get_setting("settings_ui/hidden", PackedStringArray()):
 		_hidden[str(hidden_id)] = true
 	_migrate()
 	SettingsSchema.register_all(self)
-	_remove_obsolete()
-	if not TextRules.is_valid_player_name(TextRules.sanitize_player_name(str(_config.get_value("player", "name", "")))):
+	# B06-U01: keys that MFT does not register are kept (a game registers its own settings later,
+	# also in MFT's sections); MFT's own renamed keys are converted by _migrate.
+	var stored_name := str(_config.get_value("player", "name", ""))
+	var clean_name := TextRules.sanitize_player_name(stored_name)
+	if not TextRules.is_valid_player_name(clean_name):
 		_config.set_value("player", "name", "Player%04d" % (randi() % 10000))
+		_mark_dirty()
+	elif clean_name != stored_name:
+		_config.set_value("player", "name", clean_name)  # B06-U12: a hand-edited name is sanitized too
 		_mark_dirty()
 	if _dirty:
 		flush()
@@ -258,11 +268,17 @@ func has_pending() -> bool:
 	return not _pending.is_empty()
 
 
+## Stores the pending values. They were applied when they became pending (set_pending), so they
+## are not applied again: Keep Changes never moves or resizes the window a second time (B06-U17).
 func commit_pending() -> void:
 	var values := _pending.duplicate()
 	_pending.clear()
 	for id: String in values:
-		set_setting(id, values[id])
+		_config.set_value(id.get_slice("/", 0), id.get_slice("/", 1), values[id])
+		_cache[id] = values[id]
+		setting_changed.emit(id, values[id])
+	if not values.is_empty():
+		_mark_dirty()
 
 
 func discard_pending() -> void:
@@ -495,18 +511,3 @@ func _migrate() -> void:
 			_config.set_value("gameplay", "screen_shake", 0.0)
 	AppLog.info("settings", "Settings file converted from version %d to %d." % [version, CONFIG_VERSION])
 	_mark_dirty()
-
-
-## Sections owned by registered settings: keys there that are not registered are obsolete.
-func _remove_obsolete() -> void:
-	var owned := {}
-	for id in _order:
-		owned[id.get_slice("/", 0)] = true
-	for section: String in owned:
-		if not _config.has_section(section):
-			continue
-		for key in _config.get_section_keys(section):
-			if not _defs.has(section + "/" + key):
-				AppLog.info("settings", "Removed obsolete setting %s/%s." % [section, key])
-				_config.erase_section_key(section, key)
-				_mark_dirty()

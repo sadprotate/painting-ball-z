@@ -25,8 +25,8 @@ Host-authoritative world objects (architecture.md decision 2): the host validate
 - Out of bounds: the host returns the prop to its map placement (technical recovery, logged). There is no manual reset; props stay where players leave them.
 - Known limitation: after a throw the holder sees the ball pause for about one round trip plus 100 ms before it flies (no client-side prediction of thrown objects).
 
-## Beach ball (`game/objects/beach_ball.tscn`)
-`NetProp` with radius 0.28 m, mass 0.45 kg, bounce 0.62, friction 0.6, linear damp 0.3, angular damp 1.0, continuous collision; grayscale six-gore shader (`beach_ball.gdshader`) so spin is visible. Test map: `BeachBall` at the arena centre. No damage, no score.
+## Beach ball (`world/test_map/objects/beach_ball.tscn`, demonstration content)
+`NetProp` with radius 0.28 m, mass 0.45 kg, bounce 0.62, friction 0.6, linear damp 0.3, angular damp 1.0, continuous collision; grayscale six-gore shader (`world/test_map/objects/beach_ball.gdshader`) so spin is visible. Test map: `BeachBall` at the arena centre. No damage, no score.
 
 ## Doors (`game/objects/door.gd`, `Door`, `@tool`)
 - Built from exports (`width`, `height`, `thickness`, `material`, `surface` = metal); node at the bottom centre of the doorway, panel along local X, hinge at −X. `open_angle` 100°, `open_time` 0.55 s (smoothstep). The panel is an `AnimatableBody3D` (layer world|interactable) moved directly (an AnimatableBody3D does not sync its physics body when a parent node rotates — found in testing).
@@ -84,7 +84,8 @@ See player.md "Flashlight": `F` toggles a `SpotLight3D` under the head; the flag
   simulated; `set_sim_frozen(on)` holds props (keeping velocity) during a freeze. Holders are user IDs,
   so a carried object stays carried through a host change when its holder returns; objects of players
   who are reserved, leave or do not return are released where they are (no reset).
-- Interactions are refused by the host while the session is frozen or the requester is not loaded.
+- Interactions are refused by the host while the session is frozen or the requester is not loaded; releases (drop/throw of a held prop) are refused while frozen too (B06-W11).
+- Request rate (B06-W11, Batch 06 Task 29): per player, interaction, device and release requests share a token bucket (`WorldSync.REQUEST_RATE` per second, bursts of `REQUEST_BURST`; reset on authority change). Requests over the limit are refused and counted (`stats.refused`); normal play stays far below it. Protects the host from a modified client's request flood.
 - Voice devices: holds end when the holder is away or the session is frozen (`VoiceDevice._host_hold_valid`).
 
 ## Tests
@@ -93,6 +94,7 @@ See player.md "Flashlight": `F` toggles a `SpotLight3D` under the head; the flag
 - Visual (screenshot probe `--shot-match` options, see testing_diagnostics.md): third-person hold pose with both hands on the ball; lighting hall with lamp, spotlight and flashlight. One fix from the captures: flashlight moved ahead of the first-person hands (the hand cast a shadow wedge).
 - Signs: `input_gate_probe` (prompt in view, interact opens the panel, cursor released and input blocked, interact closes without reopening, Escape closes without opening the escape menu) PASS; map probe (6 signs reachable, placeholders resolved) PASS; capture of the open start sign: layout OK. Sign readability at a distance on the laptop: HUMAN TEST REQUIRED.
 - HUMAN TEST REQUIRED: throw feel and the post-throw pause on the thrower's screen, door feel, shadow quality on the laptop, two-PC EOS sync of all objects.
+- Human (Batch 06 final validation, owner, real EOS, desktop + laptop, 2026-12-05): beach ball pickup and throw on both PCs with satisfactory physics and bouncing; doors and light switches synchronized, also under repeated switching: PASS. Simultaneous interactions by several real players: deferred after MFT 1.0.0 (docs/batch06/PLAYTEST.md).
 
 ## History
 - Batch 02 T07, T13–T19: interaction system, ownership, beach ball, doors, switches/fixtures, shadow settings, flashlight.
@@ -102,3 +104,4 @@ See player.md "Flashlight": `F` toggles a `SpotLight3D` under the head; the flag
 - Batch 02 playtest R01: targeting along the crosshair ray with eye reach/line-of-sight checks (`PlayerInteractor.pick`, `PlayerCharacter.crosshair_transform`).
 - Batch 03 T19–T24: `request_entity_action`; voice devices (hold-E intercoms/radios, host-owned `holder`) and the recording station (communication.md).
 - Batch 02 T28: readable signs and reading panel; T29: entity states included in `WorldSync.capture_snapshot()` (sessions.md "World snapshot").
+- Batch 06 (BUG_REGISTER.md): a door redraws at once when only its swing side changes (W05); a prop restored while the session is frozen stays still and resumes with the restored velocity (W06); an intercom/radio state naming another holder ends the local hold (W07).

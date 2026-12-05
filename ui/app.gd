@@ -38,6 +38,7 @@ func _enter_tree() -> void:
 
 func _ready() -> void:
 	get_tree().auto_accept_quit = false
+	AppLog.info("app", "Starting %s." % Product.build_info())
 	var title := Product.title()
 	if Profile.is_dev_profile():
 		title += " [%s]" % Profile.display_name()
@@ -148,8 +149,14 @@ func open_settings() -> void:
 	if _settings:
 		return
 	_settings = SettingsPanel.new()
+	# B06-U05: the Escape menu behind Settings is hidden meanwhile, so controller and keyboard
+	# focus cannot move into it (e.g. onto Show Code).
+	if is_instance_valid(_escape_menu):
+		_escape_menu.visible = false
 	_settings.closed.connect(func() -> void:
 		_settings = null
+		if is_instance_valid(_escape_menu):
+			_escape_menu.visible = true
 		_update_mouse())
 	_overlay.add_child(_settings)
 	_update_mouse()
@@ -179,9 +186,7 @@ func quit_app() -> void:
 		var started := Time.get_ticks_msec()
 		while not done[0] and Time.get_ticks_msec() - started < EXIT_LEAVE_LIMIT_MSEC:
 			await get_tree().process_frame
-	Audio.stop_all()
-	await get_tree().process_frame
-	await get_tree().process_frame
+	await Audio.shutdown()  # stop and release playing streams before quit
 	get_tree().quit()
 
 
@@ -346,7 +351,7 @@ func gameplay_input_allowed() -> bool:
 ## True while a text field (chat) has keyboard focus: push-to-talk and shortcuts stay idle.
 func text_input_focused() -> bool:
 	var focus := get_viewport().gui_get_focus_owner()
-	return focus is LineEdit or focus is TextEdit
+	return (focus is LineEdit and (focus as LineEdit).editable) or focus is TextEdit  # B06-U09: not the read-only code field
 
 
 ## Push-to-talk (and other voice keys) listen in the lobby and match unless a text field,
@@ -406,7 +411,8 @@ static func _first_focusable(node: Node) -> Control:
 	var control := node as Control
 	if control and not control.is_visible_in_tree():
 		return null
-	if control and control.focus_mode == Control.FOCUS_ALL and not (control is BaseButton and (control as BaseButton).disabled) 			and not (control is LineEdit):
+	if control and control.focus_mode == Control.FOCUS_ALL and not (control is BaseButton and (control as BaseButton).disabled) \
+			and not (control is LineEdit) and not control.has_meta(&"no_default_focus"):
 		return control
 	for child in node.get_children():
 		var found := _first_focusable(child)
@@ -454,7 +460,7 @@ func _poll_world_load() -> void:
 		return
 	_loading_world = false
 	if status != ResourceLoader.THREAD_LOAD_LOADED:
-		AppLog.error("app", "Match scene failed to load (status %d)." % status)
+		AppLog.error("app", "Match scene '%s' (project setting game/match_scene) failed to load (status %d)." % [_world_path, status])
 		Session.leave("The match scene could not be loaded.")
 		return
 	var scene := ResourceLoader.load_threaded_get(_world_path) as PackedScene

@@ -25,8 +25,11 @@ var can_retry := true
 func _ready() -> void:
 	var provider_name := str(Product.online("provider", "eos"))
 	for arg in OS.get_cmdline_user_args():
-		if arg.begins_with("--provider="):
-			provider_name = arg.get_slice("=", 1)  # development override (enet = local, not EOS)
+		if arg.begins_with("--provider=") or arg.begins_with("--reservation-sec="):
+			if not Product.developer_mode():
+				AppLog.warn("online", "Ignored %s: development options need `-- --dev-tools` in an exported game." % arg.get_slice("=", 0))
+			elif arg.begins_with("--provider="):
+				provider_name = arg.get_slice("=", 1)  # development override (enet = local, not EOS)
 	var failure := ""
 	match provider_name:
 		"eos":

@@ -33,7 +33,7 @@ func _init(panel: SettingsPanel, for_controller: bool) -> void:
 
 
 func _ready() -> void:
-	if controller and not bool(ProjectSettings.get_setting("game/controller_enabled", true)):
+	if controller and not Product.controller_enabled():
 		return
 	_hint = UIKit.label("", &"DimLabel", true)
 	add_child(_hint)
@@ -159,6 +159,9 @@ func _input(event: InputEvent) -> void:
 			_captured(InputActions.event_code(event))
 		return
 	if not controller:
+		if event is InputEventJoypadButton and event.pressed:
+			_end_capture()  # B06-U04: a controller button cancels a keyboard capture (like a click)
+			Audio.play_ui(&"back")
 		return
 	if event is InputEventJoypadButton and event.pressed:
 		_captured(InputActions.event_code(event))

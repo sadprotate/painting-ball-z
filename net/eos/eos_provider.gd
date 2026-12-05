@@ -11,6 +11,10 @@ extends NetworkProvider
 const LATE_CALLBACK_WINDOW_SEC := 60.0
 ## Waits before sign-in attempts 2, 3, ... after a timeout (Task 39).
 const SIGN_IN_RETRY_SEC: Array[float] = [2.0, 5.0]
+## After the last sign-in attempt times out, how long a late EOS answer is still awaited.
+const SIGN_IN_FINAL_GRACE_SEC := 5.0
+## How long a new lobby search waits for the late answer of an abandoned one.
+const STALE_SEARCH_WAIT_SEC := 5.0
 
 var _shutting_down := false
 ## Provider-neutral lobby keys -> EOS attribute keys (EOS upper-cases keys in transit).
@@ -26,7 +30,11 @@ var _sdk_initialized := false
 var _platform_created := false
 var _starting := false
 var _searching := false
+var _stale_search := false  # an abandoned lobby search may still answer (B06-E02)
 var _pending: Array[AsyncOp] = []
+## [signal, handler] pairs still listening for a late answer (_eos_call); disconnected at shutdown:
+## a handler left on an EOSG signal past the provider crashed the engine at exit (B06-E09).
+var _late_listeners: Array[Array] = []
 var _lobby_id := ""
 var _lobby_code := ""
 var _lobby_is_owner := false
@@ -74,6 +82,11 @@ func start() -> void:
 func shutdown() -> void:
 	_shutting_down = true  # no late-answer listeners survive into the platform release
 	cancel_pending()
+	for entry in _late_listeners:
+		var signal_ref: Signal = entry[0]
+		if signal_ref.is_connected(entry[1]):
+			signal_ref.disconnect(entry[1])
+	_late_listeners.clear()
 	_lobby_id = ""
 	_reset_rtc()
 	if _before_join_id > 0 and _platform_created:
@@ -178,8 +191,9 @@ func _authenticate() -> void:
 ## Batch 04 Task 39 (networking.md "Intermittent sign-in timeouts"): a sign-in that times out is
 ## retried automatically (online/sign_in_attempts, default 3; waits SIGN_IN_RETRY_SEC), and an EOS
 ## answer that arrives after an attempt's timeout is logged with its delay and, when it is a
-## success, used instead of starting another attempt.
-func _device_login() -> Dictionary:
+## success, used instead of starting another attempt (after the last attempt: within
+## SIGN_IN_FINAL_GRACE_SEC, Batch 06). quiet: no status changes (token refresh while online).
+func _device_login(quiet := false) -> Dictionary:
 	var attempts := clampi(int(Product.online("sign_in_attempts", 3)), 1, 5)
 	var result := {}
 	for attempt in attempts:
@@ -189,13 +203,21 @@ func _device_login() -> Dictionary:
 			late[0] = data
 			AppLog.info("eos", "Sign-in answer (%s) arrived %.1f s after the attempt started, after its timeout." % [
 				EOS.result_str(int(data.get("result_code", -1))), (Time.get_ticks_msec() - started) / 1000.0]))
-		if not result.get("timed_out", false) or attempt == attempts - 1:
+		if not result.get("timed_out", false):
 			break
-		var wait: float = SIGN_IN_RETRY_SEC[mini(attempt, SIGN_IN_RETRY_SEC.size() - 1)]
-		AppLog.warn("eos", "Sign-in attempt %d of %d timed out after %.1f s; retrying in %.0f s." % [
-			attempt + 1, attempts, (Time.get_ticks_msec() - started) / 1000.0, wait])
-		_set_status(Status.AUTHENTICATING, "Signing in to Epic Online Services (attempt %d of %d)..." % [attempt + 2, attempts])
-		await get_tree().create_timer(wait, true, false, true).timeout
+		var last := attempt == attempts - 1
+		var wait: float = SIGN_IN_FINAL_GRACE_SEC if last else SIGN_IN_RETRY_SEC[mini(attempt, SIGN_IN_RETRY_SEC.size() - 1)]
+		if last:
+			# B06-E04: a success that arrives shortly after the last timeout is still used.
+			AppLog.warn("eos", "Sign-in attempt %d of %d timed out; waiting %.0f s for a late answer." % [attempt + 1, attempts, wait])
+		else:
+			AppLog.warn("eos", "Sign-in attempt %d of %d timed out after %.1f s; retrying in %.0f s." % [
+				attempt + 1, attempts, (Time.get_ticks_msec() - started) / 1000.0, wait])
+			if not quiet:
+				_set_status(Status.AUTHENTICATING, "Signing in to Epic Online Services (attempt %d of %d)..." % [attempt + 2, attempts])
+		var until := Time.get_ticks_msec() + int(wait * 1000.0)
+		while late[0] == null and Time.get_ticks_msec() < until and not _shutting_down:
+			await get_tree().create_timer(0.1, true, false, true).timeout
 		if late[0] != null:
 			var r: Dictionary = (late[0] as Dictionary).duplicate()
 			r.ok = true
@@ -222,7 +244,9 @@ func _device_login_once(on_late_success: Callable) -> Dictionary:
 func _on_auth_expiration(_data: Dictionary) -> void:
 	if status == Status.READY:
 		AppLog.info("eos", "Connect authentication expiring; refreshing.")
-		var login := await _device_login()
+		# quiet: a refresh never changes the provider status (B06-E01: a retried refresh left it
+		# "Signing in..." for good, so menus treated the PC as offline).
+		var login := await _device_login(true)
 		if not login.ok:
 			AppLog.error("eos", "Authentication refresh failed: %s" % login.error)
 
@@ -233,13 +257,17 @@ func _fail_start(message: String) -> void:
 
 
 func _fail_auth(result: Dictionary) -> void:
+	if _shutting_down:
+		# Closing during sign-in cancels it: not a sign-in failure (B06-E08).
+		AppLog.info("eos", "Sign-in stopped: the application is closing.")
+		return
 	var message := describe_result(int(result.get("result_code", -1)), str(result.get("error", "")))
 	AppLog.error("eos", "Sign-in failed: %s" % message)
 	_set_status(Status.FAILED, message)
 
 
 # --- Lobbies --------------------------------------------------------------------------------
-# Public lobbies: PublicAdvertised, found by bucket (= game name) search.
+# Public lobbies: PublicAdvertised, found by bucket (= Product.app_id()) search.
 # Private lobbies: JoinViaPresence (never returned by searches) with join-by-ID enabled.
 # Both use a lobby ID override derived from the lobby code (LobbyCode.lobby_id_for), so a code
 # resolves to the real EOS lobby: search by ID, falling back to JoinLobbyById for private ones.
@@ -258,7 +286,7 @@ func create_lobby(options: Dictionary) -> Dictionary:
 	await leave_lobby()
 	var is_public := bool(options.get("public", true))
 	var capacity := clampi(int(options.get("capacity", Product.max_players())), 1, Product.max_players())
-	var code_length := int(Product.online("lobby_code_length", 6))
+	var code_length := Product.lobby_code_length()
 	var created := {}
 	var code := ""
 	for attempt in CODE_COLLISION_RETRIES:
@@ -269,7 +297,7 @@ func create_lobby(options: Dictionary) -> Dictionary:
 				var opts := EOS.Lobby.CreateLobbyOptions.new()
 				opts.local_user_id = local_user_id
 				opts.lobby_id = lobby_id
-				opts.bucket_id = Product.game_name()
+				opts.bucket_id = Product.app_id()
 				opts.max_lobby_members = capacity
 				opts.permission_level = EOS.Lobby.LobbyPermissionLevel.PublicAdvertised if is_public \
 						else EOS.Lobby.LobbyPermissionLevel.JoinViaPresence
@@ -294,7 +322,7 @@ func create_lobby(options: Dictionary) -> Dictionary:
 	_lobby_code = code
 	_lobby_is_owner = true
 	_update_redaction()
-	AppLog.info("eos", "Lobby %s created (%s, capacity %d)." % [_lobby_id, "public" if is_public else "private", capacity])
+	AppLog.info("eos", "Lobby %s created (%s, capacity %d)." % [LobbyCode.log_tag(_lobby_id), "public" if is_public else "private", capacity])
 	log_rtc_room("after creating the lobby")
 	var updated := await update_lobby({
 		name = str(options.get("name", "Lobby")),
@@ -340,7 +368,7 @@ func search_lobbies() -> Dictionary:
 	var search := _new_search()
 	if search == null:
 		return AsyncOp.failure("Lobby search could not start.")
-	search.set_parameter(EOS.Lobby.SEARCH_BUCKET_ID, Product.game_name(), EOS.ComparisonOp.Equal)
+	search.set_parameter(EOS.Lobby.SEARCH_BUCKET_ID, Product.app_id(), EOS.ComparisonOp.Equal)
 	var found := await _run_search(search, "Lobby search")
 	if not found.ok:
 		return found
@@ -374,7 +402,12 @@ func join_lobby(lobby: Dictionary) -> Dictionary:
 	await leave_lobby()
 	var lobby_id := str(lobby.get("id", ""))
 	var details: EOSGLobbyDetails = lobby.get("_details")
-	var on_late := func(late: Dictionary) -> void: _release_lobby(str(late.get("lobby_id", lobby_id)), false)
+	var on_late := func(late: Dictionary) -> void:
+		var late_id := str(late.get("lobby_id", lobby_id))
+		if late_id == _lobby_id:
+			AppLog.info("eos", "A late join answer names the lobby this PC is in now; kept.")  # B06-E03
+			return
+		_release_lobby(late_id, false)
 	var joined: Dictionary
 	if details != null:
 		joined = await _eos_call("Joining the lobby", IEOS.lobby_interface_join_lobby_callback,
@@ -412,7 +445,7 @@ func join_lobby(lobby: Dictionary) -> Dictionary:
 	_lobby_code = str(current.get("code", "")) if str(current.get("code", "")) != "" else str(lobby.get("code", ""))
 	current.code = _lobby_code
 	_update_redaction()
-	AppLog.info("eos", "Joined lobby %s (host %s)." % [_lobby_id, current.get("host_id", "?")])
+	AppLog.info("eos", "Joined lobby %s (host %s)." % [LobbyCode.log_tag(_lobby_id), current.get("host_id", "?")])
 	log_rtc_room("after joining the lobby")
 	return AsyncOp.success({lobby = current})
 
@@ -482,9 +515,16 @@ func kick_member(user_id: String) -> void:
 	opts.lobby_id = _lobby_id
 	opts.local_user_id = local_user_id
 	opts.target_user_id = user_id
-	IEOS.lobby_interface_kick_member_callback.connect(func(data: Dictionary) -> void:
-		AppLog.info("eos", "Lobby kick: %s." % EOS.result_str(int(data.get("result_code", -1)))), CONNECT_ONE_SHOT)
-	EOS.Lobby.LobbyInterface.kick_member(opts)
+	_log_call("Lobby kick", IEOS.lobby_interface_kick_member_callback, opts, EOS.Lobby.LobbyInterface.kick_member)
+
+
+## Fire-and-forget EOS call whose result is only logged, matched to its own request (B06-E07:
+## untagged one-shot handlers logged overlapping results against the wrong request).
+func _log_call(label: String, callback: Signal, opts: Object, invoke: Callable) -> void:
+	var result: Dictionary = await _eos_call(label, callback, func(tag: int) -> void:
+		opts.set("client_data", tag)
+		invoke.call(opts))
+	AppLog.info("eos", "%s: %s." % [label, "done" if result.ok else result.error])
 
 
 ## True if user_id is currently a member of our lobby (host-side join validation).
@@ -513,7 +553,7 @@ func _release_lobby(lobby_id: String, as_owner: bool) -> void:
 			func(tag: int) -> void:
 				EOS.Lobby.LobbyInterface.leave_lobby(_options(EOS.Lobby.LeaveLobbyOptions.new(),
 					{lobby_id = lobby_id, local_user_id = local_user_id, client_data = tag})))
-	AppLog.info("eos", "%s %s: %s." % [label, lobby_id, "done" if result.ok else result.error])
+	AppLog.info("eos", "%s %s: %s." % [label, LobbyCode.log_tag(lobby_id), "done" if result.ok else result.error])
 
 
 func _new_search() -> EOSGLobbySearch:
@@ -526,13 +566,22 @@ func _new_search() -> EOSGLobbySearch:
 	return created.lobby_search
 
 
-## Runs one search at a time (EOSG search callbacks carry no request tag).
+## Runs one search at a time (EOSG search callbacks carry no request tag). B06-E02: after a search
+## timed out or was cancelled, its late answer would complete the next search (with the old
+## result and an unfinished handle), so the next search first waits briefly for that answer.
 func _run_search(search: EOSGLobbySearch, label: String) -> Dictionary:
 	if _searching:
 		return AsyncOp.failure("A lobby search is already running.")
 	_searching = true
+	var until := Time.get_ticks_msec() + int(STALE_SEARCH_WAIT_SEC * 1000.0)
+	while _stale_search and Time.get_ticks_msec() < until and not _shutting_down:
+		await get_tree().create_timer(0.1, true, false, true).timeout
+	_stale_search = false
 	var found := await _eos_call(label, IEOS.lobby_search_find_callback,
 		func(_tag: int) -> void: search.find(local_user_id), -1.0, Callable(), false)
+	if found.get("timed_out", false) or found.get("cancelled", false):
+		_stale_search = true
+		IEOS.lobby_search_find_callback.connect(func(_data: Dictionary) -> void: _stale_search = false, CONNECT_ONE_SHOT)
 	_searching = false
 	if not found.ok:
 		if found.get("result_code") == EOS.Result.NotFound:
@@ -612,7 +661,7 @@ func _on_lobby_member_status(data: Dictionary) -> void:
 		lost_reason = "Disconnected from the lobby service."
 		lobby_lost_kind = "disconnected"
 	if lost_reason != "":
-		AppLog.warn("eos", "Lobby %s lost: %s" % [_lobby_id, lost_reason])
+		AppLog.warn("eos", "Lobby %s lost: %s" % [LobbyCode.log_tag(_lobby_id), lost_reason])
 		_lobby_id = ""
 		_lobby_is_owner = false
 		_reset_rtc()
@@ -695,6 +744,12 @@ func _on_rtc_room_connection(data: Dictionary) -> void:
 		rtc.connected = connected
 		rtc.reason = "" if connected else reason
 		rtc.changed_msec = Time.get_ticks_msec()
+		if connected and ours and str(rtc.get("failure", "")) != "":
+			# B06-E06: the room connected, so an earlier failure no longer applies (a later normal
+			# interruption must not be reported as the certificate problem).
+			rtc.failure = ""
+			if sdk_log != null:
+				sdk_log.reset_voice()
 	var line := "Lobby voice room %s%s%s." % ["connected" if connected else "disconnected",
 		"" if connected else " (reason %s)" % reason, "" if ours else (" (during a lobby join or leave)" if _lobby_id == "" else " (another lobby)")]
 	if connected or (not ours and int(data.get("disconnect_reason", 0)) == EOS.Result.Success):
@@ -947,8 +1002,12 @@ func _eos_call(label: String, callback: Signal, invoke: Callable, timeout_sec: f
 	_pending.erase(op)
 	if on_late_success.is_valid() and not result.ok and not _shutting_down \
 			and (result.get("timed_out", false) or result.get("cancelled", false)):
+		var entry := [callback, handler]
+		_late_listeners.append(entry)
 		get_tree().create_timer(LATE_CALLBACK_WINDOW_SEC, true, false, true).timeout.connect(
-			func() -> void: if callback.is_connected(handler): callback.disconnect(handler))
+			func() -> void:
+				_late_listeners.erase(entry)
+				if callback.is_connected(handler): callback.disconnect(handler))
 	else:
 		callback.disconnect(handler)
 	if result.get("timed_out", false):
@@ -971,7 +1030,7 @@ static func describe_result(code: int, fallback: String) -> String:
 		EOS.Result.InvalidCredentials, EOS.Result.InvalidAuth, EOS.Result.AccessDenied, \
 		EOS.Result.ClientPolicyMissingAction, EOS.Result.InvalidParameters, EOS.Result.NotConfigured, \
 		EOS.Result.MissingPermissions:
-			return "Epic Online Services rejected this game's client configuration (%s). Check config/eos_credentials.cfg and the client policy in the Developer Portal." % EOS.result_str(code)
+			return "Epic Online Services rejected this game's client configuration (%s). Check config/eos_credentials.cfg and the client policy in the Developer Portal, then restart the game (Retry keeps the values it started with)." % EOS.result_str(code)
 		EOS.Result.TooManyRequests:
 			return "Epic Online Services is limiting requests. Wait a moment and retry."
 	return fallback if fallback != "" else "Epic Online Services error (%s)." % EOS.result_str(code)

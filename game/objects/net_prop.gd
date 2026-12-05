@@ -131,7 +131,10 @@ func apply_state(state: Dictionary, event: StringName = &"") -> void:
 	_set_holder(str(state.get("holder", "")))
 	if holder == "":
 		global_transform = Transform3D(Basis(rot.normalized()), pos)
-		if Session.is_host:
+		if Session.is_host and _frozen_velocity != null:
+			# B06-W06: restored while the session is frozen: stay still, resume with this motion.
+			_frozen_velocity = [state.get("vel", Vector3.ZERO), state.get("ang", Vector3.ZERO)]
+		elif Session.is_host:
 			freeze = false
 			linear_velocity = state.get("vel", Vector3.ZERO)
 			angular_velocity = state.get("ang", Vector3.ZERO)

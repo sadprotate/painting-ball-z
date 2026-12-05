@@ -53,6 +53,7 @@ func _run() -> void:
 	var ready: Dictionary = Voice.transport.readiness_check()
 	if not ready.is_empty():
 		_check(bool(ready.ok), str(ready.label), str(ready.detail))
+	Voice.set_suppressed(&"selftest", true)  # B06-V06: only the synthetic tone is sent, never the microphone
 	Session.host_lobby({name = "Voice self-test", public = false, capacity = 1, late_join = false})
 	await _until(func() -> bool: return Session.state in [Session.State.LOBBY, Session.State.FAILED], 40)
 	if not _check(Session.state == Session.State.LOBBY, "private test lobby created", Session.last_error):
@@ -135,6 +136,7 @@ func _finish(stopped: String) -> void:
 	if stopped != "":
 		_failed = true
 		_log("Stopped: %s." % stopped)
+	Voice.set_suppressed(&"selftest", false)
 	var passed := not _failed
 	_log("Voice self-test result: %s" % ("PASS" if passed else "FAIL"))
 	finished.emit(passed, "\n".join(_lines))

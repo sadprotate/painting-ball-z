@@ -12,7 +12,8 @@ extends Node
 ##   shows one short notice; no device details.
 ## - Window focus loss releases every action (sprint/crouch toggles reset in PlayerInput).
 ## - Menus: a controller navigation input with nothing focused focuses the first control of the
-##   top-most menu (App.focus_default), so menus can always be driven by a controller.
+##   top-most menu (App.focus_default), so menus can always be driven by a controller; an arrow
+##   key does the same for keyboard players.
 
 signal device_changed(using_controller: bool)
 signal controllers_changed
@@ -41,7 +42,7 @@ func _ready() -> void:
 
 
 func _controllers_enabled() -> bool:
-	return bool(ProjectSettings.get_setting("game/controller_enabled", true))
+	return Product.controller_enabled()
 
 
 ## Connected controllers: [{id, name, active}] for the Controller settings page.
@@ -86,9 +87,26 @@ func _input(event: InputEvent) -> void:
 		_use_controller(true)
 		if _is_menu_navigation(event) and App.instance and get_viewport().gui_get_focus_owner() == null:
 			App.instance.focus_default()
+			if get_viewport().gui_get_focus_owner() != null:
+				# B06-U02: this press only gives focus; it must not also activate the focused control
+				# (e.g. Show Code, or Cancel on a progress screen).
+				get_viewport().set_input_as_handled()
 	elif (event is InputEventKey and event.is_pressed()) or (event is InputEventMouseButton and event.is_pressed()) \
 			or (event is InputEventMouseMotion and (event as InputEventMouseMotion).relative.length() >= MOUSE_SWITCH_PX):
 		_use_controller(false)
+		if event is InputEventKey and _is_arrow_navigation(event) and App.instance and get_viewport().gui_get_focus_owner() == null:
+			# B06-U16: keyboard players get the same fallback (arrow keys only: Enter, Escape and Tab
+			# keep their own meaning when nothing is focused).
+			App.instance.focus_default()
+			if get_viewport().gui_get_focus_owner() != null:
+				get_viewport().set_input_as_handled()
+
+
+func _is_arrow_navigation(event: InputEvent) -> bool:
+	for action in [&"ui_up", &"ui_down", &"ui_left", &"ui_right"]:
+		if event.is_action_pressed(action):
+			return true
+	return false
 
 
 func _is_menu_navigation(event: InputEvent) -> bool:

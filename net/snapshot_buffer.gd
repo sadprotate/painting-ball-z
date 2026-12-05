@@ -73,6 +73,8 @@ func _extrapolate(item: Dictionary, target: float) -> Dictionary:
 	var s: Dictionary = item.state.duplicate()
 	if s.has("vel") and dt > 0.0:
 		s.pos = s.pos + (s.vel as Vector3) * dt
+	if s.has("vel") and target - float(item.t) > max_extrapolation_ms:
+		s.vel = Vector3.ZERO  # B06-W01: no more states (player away): stand still, no walking in place
 	return s
 
 

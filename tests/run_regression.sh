@@ -29,8 +29,8 @@ group() { # name, host role, client roles (comma separated), extra args...
 	for role in "$2" ${3//,/ }; do grep -q "RESULT $role PASS" "$W/$name/$role.log" || ok=0; done
 	if [ $ok = 1 ]; then RESULTS+=("PASS  $name ($2 $3)"); else RESULTS+=("FAIL  $name ($2 $3) $out, see $W/$name/"); fi
 }
-run eosg_smoke 0 timeout 60 "$G" --headless --path . -s res://tests/eosg_smoke_test.gd
-run core_config 0 timeout 60 "$G" --headless --path . -s res://tests/core_config_test.gd
+run eosg_smoke 0 timeout 60 "$G" --headless --path . -s res://tests/eosg_smoke_test.gd -- --profile=dev7 --provider=none
+run core_config 0 timeout 60 "$G" --headless --path . -s res://tests/core_config_test.gd -- --profile=dev7 --provider=none
 run compile_all 0 timeout 90 "$G" --headless --path . res://tests/probes/compile_probe.tscn -- $PA
 run unit 0 timeout 300 "$G" --headless --path . res://tests/unit/unit_tests.tscn -- --profile=dev7 --provider=none
 run voice_setup 0 timeout 120 "$G" --headless --path . res://tests/probes/voice_setup_dialog_probe.tscn -- --profile=dev7 --provider=none
@@ -55,13 +55,21 @@ pair gameplay_ui host_play:client_play --e2e-with-app
 pair objects host_objects:client_objects
 pair voice host_voice:client_voice
 pair admin host_admin:client_admin
+pair authz host_authz:client_authz
 group vote host_vote client_vote,client_target
 pair host_leave host_leave:client_hostleft
 pair host_crash host_crash:client_hostleft
 group recovery host_recover client_recover,client_late_recover --reservation-sec=8
 group migration host_migrate client_succ_migrate,client_follow_migrate --reservation-sec=8
 pair devkeys host_devkeys:client_devkeys --e2e-with-app --dev-tools --reservation-sec=8
-run cancel_join 0 timeout 120 "$G" --headless --path . res://tests/e2e/session_e2e.tscn -- --profile=dev3 --e2e-role=client_cancel $PA
+# Batch 06 Tasks 27-28 (ENet only: local stalls, cuts and simulated participants; not EOS evidence).
+if [ "$P" = "enet" ]; then
+	E2E_TIMEOUT=700 pair adverse host_adverse:client_adverse
+	E2E_TIMEOUT=420 group capacity host_group client_group,client_group,client_group --e2e-clients=3 --e2e-soak-sec=60 --e2e-walk-sec=6
+fi
+# ENet only: an ENet join waits for its connect timeout, so it can be cancelled; EOS rejects the
+# unknown code in under a second (Batch 06 Task 08).
+[ "$P" = "enet" ] && run cancel_join 0 timeout 120 "$G" --headless --path . res://tests/e2e/session_e2e.tscn -- --profile=dev3 --e2e-role=client_cancel $PA
 run offline_guard 0 timeout 90 "$G" --headless --path . res://tests/e2e/session_e2e.tscn -- --profile=dev5 --e2e-role=offline_guard --provider=none
 run bad_code 0 timeout 120 "$G" --headless --path . res://tests/e2e/session_e2e.tscn -- --profile=dev4 --e2e-role=client_badcode $PA
 echo "== Regression summary (provider: $P) =="

@@ -4,7 +4,8 @@ extends RefCounted
 ## local player's microphone (post-gain, as others would hear it), only after an explicit start,
 ## up to VoiceConfig.recorder_max_seconds, in memory only: never sent, saved or logged. While it
 ## records, every voice transmission is blocked (Voice "recording" suppression). Requires the
-## microphone notice and a mode other than "Microphone off". clear() frees the audio.
+## microphone notice, a mode other than "Microphone off" and no host global mute (which also stops a
+## running recording). clear() frees the audio.
 
 signal changed
 
@@ -17,6 +18,8 @@ var _rate := 48000
 func start() -> String:
 	if Voice.consent() != "granted" or Voice.mode() == Voice.Mode.OFF:
 		return "The microphone is off. Enable it in Settings > Voice."
+	if Voice.is_admin_muted(Session.local_user_id()):
+		return "The host muted your voice."  # B06-V01: global mute covers the station too
 	if recording:
 		return ""
 	clear()
@@ -75,6 +78,9 @@ func make_stream(loop: bool) -> AudioStreamWAV:
 
 
 func _on_chunk(frames: PackedInt32Array, _raw: PackedVector2Array, level: float) -> void:
+	if Voice.is_admin_muted(Session.local_user_id()):
+		stop()
+		return
 	level_db = level
 	var at := _data.size()
 	_data.resize(at + frames.size() * 2)

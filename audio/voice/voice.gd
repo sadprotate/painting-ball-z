@@ -397,12 +397,18 @@ func _on_chunk(frames: PackedInt32Array, raw: PackedVector2Array, level_db: floa
 	var want := _device_hold != null or (current == Mode.VOICE_ACTIVATION and vad) \
 			or (current == Mode.PUSH_TO_TALK and _ptt_held())
 	gate_open = want
-	if want and _can_send():
+	var can_send := _can_send()
+	if want and can_send:
 		if not transmitting:
 			_start_transmit(current == Mode.VOICE_ACTIVATION and _device_hold == null)
 		_send(frames, mic.last_peak)
-	elif transmitting:
+		_preroll.clear()  # B06-V04: a sent frame is never sent again as pre-roll
+		return
+	if transmitting:
 		_stop_transmit()
+	if not can_send:
+		_preroll.clear()  # B06-V04: blocked audio (test, recording, mute) is never sent later
+		return
 	_preroll.append(frames)
 	while _preroll.size() > maxi(0, config.preroll_ms / 10):
 		_preroll.remove_at(0)
@@ -480,11 +486,14 @@ func device_hold() -> Node:
 ## Stops a transmission whose microphone stopped delivering audio (device lost): no stuck
 ## speaking indicator or open route.
 const CHUNK_WATCHDOG_MS := 300
+## Playback ignores speaking metadata older than speaker_timeout_ms × this (no route flapping on
+## jitter; a lost host's last route and intensity stop applying).
+const META_PLAYBACK_TIMEOUT_FACTOR := 3
 
 
 func _process(delta: float) -> void:
 	if transmitting and Time.get_ticks_msec() - _last_chunk_msec > CHUNK_WATCHDOG_MS:
-		_release_transmission()
+		_stop_transmit()  # B06-V05: not _release_transmission (a frame hitch must not drop a held push-to-talk)
 	if transmitting:
 		_meta_accum += delta
 		if _meta_accum >= 1.0 / config.metadata_rate_hz:
@@ -705,6 +714,8 @@ func _update_playback(delta: float) -> void:
 		var prefs := player_prefs(user_id)
 		var volume: float = 0.0 if prefs.muted or is_admin_muted(user_id) else float(prefs.volume)
 		var meta: Dictionary = remote.get(user_id, {})
+		if not meta.is_empty() and Time.get_ticks_msec() - int(meta.msec) > config.speaker_timeout_ms * META_PLAYBACK_TIMEOUT_FACTOR:
+			meta = {}  # B06-V03: stale route/intensity (no update, e.g. the host was lost) no longer applies
 		var route := str(meta.get("route", ""))
 		if global:
 			speaker.ensure_tap(VoiceTap.Kind.GLOBAL, null).target_gain = volume

@@ -87,10 +87,13 @@ func get_state() -> Dictionary:
 
 func apply_state(state: Dictionary, _event: StringName = &"") -> void:
 	var was_open := is_open
+	var was_swing := swing
 	is_open = bool(state.get("open", is_open))
 	swing = 1.0 if float(state.get("swing", swing)) >= 0.0 else -1.0
 	if is_open != was_open:
 		_changed()
+	elif swing != was_swing:
+		_apply_pose()  # B06-W05: same open state, other side: redraw now (no animation runs)
 
 
 ## 0 closed .. 1 fully open (animated).

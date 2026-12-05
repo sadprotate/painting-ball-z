@@ -266,13 +266,15 @@ func _outgoing_voice_checks() -> void:
 	_feed(loud, 20)
 	# The HUD voice line may still say "Microphone problem" (real device paused or silent on the
 	# test PC); it must never say "Transmitting" here.
-	_check(_frames_sent() == base and not Voice.transmitting and mic.last_level_db > -20.0 and not hud._voice_text().begins_with("Transmitting") 			and Voice.transmission_status().begins_with("Not transmitting (hold"),
+	_check(_frames_sent() == base and not Voice.transmitting and mic.last_level_db > -20.0 and not hud._voice_text().begins_with("Transmitting") \
+			and Voice.transmission_status().begins_with("Not transmitting (hold"),
 			"push-to-talk: loud input reaches the meter (%.0f dB) but sends nothing without the key (%d frames, HUD '%s', '%s')" % [
 				mic.last_level_db, _frames_sent() - base, hud._voice_text(), Voice.transmission_status()])
 	_key(KEY_T, true)
 	await _wait(0.1)
 	_feed(loud, 20)
-	_check(_frames_sent() >= base + 20 and Voice.transmitting and hud._voice_text() == "Transmitting" 			and Voice.transmission_status() == "Transmitting to the session", "push-to-talk: holding the key sends (%d frames)" % (_frames_sent() - base))
+	_check(_frames_sent() >= base + 20 and Voice.transmitting and hud._voice_text() == "Transmitting" \
+			and Voice.transmission_status() == "Transmitting to the session", "push-to-talk: holding the key sends (%d frames)" % (_frames_sent() - base))
 	_key(KEY_T, false)
 	await _wait(0.1)
 	base = _frames_sent()
@@ -314,7 +316,8 @@ func _outgoing_voice_checks() -> void:
 	_check(_frames_sent() == base and not Voice.transmitting, "voice activation: silence stops sending after the hangover")
 	Voice.set_mic_test(true)
 	_feed(loud, 20)
-	_check(_frames_sent() == base and not Voice.transmitting and mic.last_level_db > -20.0 			and Voice.transmission_status().contains("microphone test"), "microphone test: meter works, nothing is sent")
+	_check(_frames_sent() == base and not Voice.transmitting and mic.last_level_db > -20.0 \
+			and Voice.transmission_status().contains("microphone test"), "microphone test: meter works, nothing is sent")
 	Voice.set_mic_test(false)
 	mic.set_process(true)
 
@@ -392,7 +395,8 @@ func _frames_sent() -> int:
 
 func _on_screen(control: Control) -> bool:
 	var rect := control.get_global_rect()
-	return control.is_visible_in_tree() and rect.size.x > 10.0 and rect.size.y > 10.0 			and control.get_viewport_rect().encloses(rect)
+	return control.is_visible_in_tree() and rect.size.x > 10.0 and rect.size.y > 10.0 \
+			and control.get_viewport_rect().encloses(rect)
 
 
 ## Types into the focused control through real key events (what a player does).
@@ -421,7 +425,5 @@ func _wait(seconds: float) -> void:
 func _finish() -> void:
 	print("INPUT GATE %d failures %s" % [_failures.size(), str(_failures)])
 	await Session.leave()
-	Audio.stop_all()  # release playing streams before exit (no leak report)
-	await get_tree().process_frame
-	await get_tree().process_frame
+	await Audio.shutdown()  # stop and release playing streams before quit
 	get_tree().quit(0 if _failures.is_empty() else 1)

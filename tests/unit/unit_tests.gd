@@ -23,9 +23,7 @@ func _ready() -> void:
 			await call(name)
 			print("%s %s" % ["PASS" if _failures.size() == before else "FAIL", name])
 	print("UNIT %d tests, %d failures %s" % [_count, _failures.size(), str(_failures)])
-	Audio.stop_all()  # release playing streams before exit (no leak report)
-	await get_tree().process_frame
-	await get_tree().process_frame
+	await Audio.shutdown()  # stop and release playing streams before quit
 	get_tree().quit(0 if _failures.is_empty() else 1)
 
 
@@ -133,6 +131,7 @@ func test_snapshot_buffer() -> void:
 	check(absf((s.pos as Vector3).x - 102.55) < 0.01, "extrapolated x %.3f" % (s.pos as Vector3).x)
 	s = buf.sample(12500)  # far past: extrapolation capped at 200 ms
 	check(absf((s.pos as Vector3).x - 102.6) < 0.01, "extrapolation cap x %.3f" % (s.pos as Vector3).x)
+	check((s.vel as Vector3) == Vector3.ZERO, "B06-W01: no states past the cap: the proxy stands still")
 	buf.push(10100, {pos = Vector3(-1, 0, 0)}, 12600)
 	check(absf((buf.newest().pos as Vector3).x - 102.5) < 0.01, "out-of-order state ignored")
 	buf.clear()
@@ -140,7 +139,7 @@ func test_snapshot_buffer() -> void:
 
 
 func test_prop_snapshot_codec() -> void:
-	var ball := (load("res://game/objects/beach_ball.tscn") as PackedScene).instantiate() as NetProp
+	var ball := (load("res://world/test_map/objects/beach_ball.tscn") as PackedScene).instantiate() as NetProp
 	add_child(ball)
 	ball.net_index = 513
 	ball.global_transform = Transform3D(Basis(Vector3(0.3, 1, 0.2).normalized(), 1.1), Vector3(-7.25, 0.5, 33.125))
@@ -643,6 +642,11 @@ func test_eos_log_redaction() -> void:
 		check(not s.contains(leaked), "SDK log redaction removes %s (%s)" % [leaked, s])
 	check(s.contains("api.example.com/rtc/join") and s.contains("19:27:01") and s.begins_with("LogEOSRTC"), "SDK log redaction keeps hosts, times and text (%s)" % s)
 	check(EOSSdkLog.sanitize("x".repeat(1000)).length() <= EOSSdkLog.MAX_LINE_CHARS + 1, "SDK log lines are truncated")
+	# B06 O-02: plain "key: value", tokens in URL paths, compressed IPv6.
+	var gaps := EOSSdkLog.sanitize("AccessToken: T0KEN1 PASSWORD = pw77 url wss://media.example.com/ws/aGVsbG8td29ybGQtc2VjcmV0LXRva2Vu/join from ::1 and 2001:db8::7 at 19:27:01")
+	for leaked in ["T0KEN1", "pw77", "aGVsbG8td29ybGQtc2VjcmV0LXRva2Vu", "::1", "2001", "db8"]:
+		check(not gaps.contains(leaked), "SDK log redaction removes %s (%s)" % [leaked, gaps])
+	check(gaps.contains("media.example.com/ws/<redacted>/join") and gaps.contains("19:27:01"), "SDK log keeps hosts and short path segments (%s)" % gaps)
 	var saved_prefix := EOSSdkLog.lobby_prefix
 	EOSSdkLog.lobby_prefix = LobbyCode.lobby_id_for("")
 	var lobby_line := EOSSdkLog.sanitize("Created lobby has an associated RTC Room. LobbyId=[%s] RoomName=[conf+-1]" % LobbyCode.lobby_id_for("ZH6BAB"))
@@ -750,7 +754,7 @@ func test_roster_muted_flag() -> void:
 ## Task 38: communication packets fit one EOS P2P packet (EOSG does not fragment); the development
 ## voice transport packs int16 samples and stays under the ENet MTU.
 func test_comm_packet_sizes() -> void:
-	var max_len := int(Product.online("chat_max_length", 200))
+	var max_len := Product.chat_max_length()
 	var wide := String.chr(0x1F600).repeat(max_len * 2)  # 4-byte UTF-8 characters: the widest text
 	var entry := {kind = "player", user_id = "0123456789abcdef0123456789abcdef",
 		name = TextRules.sanitize_player_name(wide), text = TextRules.sanitize_chat(wide, max_len)}
@@ -1100,7 +1104,7 @@ func test_host_selector() -> void:
 ## Tasks 06-07, 17, 21: host admission rules (late join, capacity with reservations, identity,
 ## exclusion, rejoin, retryable refusals).
 func test_admission_rules() -> void:
-	var hello := {game = Product.game_name(), protocol = Product.protocol_version(), app_version = Product.version(), user_id = "u2"}
+	var hello := {game = Product.app_id(), protocol = Product.protocol_version(), app_version = Product.version(), user_id = "u2"}
 	var roster := {host = {user_id = "host", away = false}}
 	var ctx := {excluded = {}, pending = [], roster = roster, state = "lobby", late_join = false, capacity = 3, peer_id = 5, restoring = false}
 	var admit := func(h: Dictionary, c: Dictionary, transport := "") -> Dictionary: return Session.admission(h, transport, c)
@@ -1197,6 +1201,97 @@ func test_reservations_and_session_state() -> void:
 	check(size < 3 * SnapshotTransfer.CHUNK_PAYLOAD, "session snapshot stays small (%d B)" % size)
 	Session._reset_session()
 	check(Session.roster.is_empty() and Session.epoch == 0 and not Session.recovery.is_active(), "reset")
+
+
+## Batch 06 fixes with pure logic (BUG_REGISTER.md): chat separators, order bytes, reservation
+## ages after a crash migration, the client countdown, a door's swing redraw.
+func test_batch06_fixes() -> void:
+	check(TextRules.sanitize_chat("a b c", 50) == "a b c", "B06-S06: line separators cannot forge chat lines")
+	Session._reset_session()
+	Session.is_host = true
+	Session._next_order = 0
+	Session._add_roster_entry("a", 1, "Ann", true)
+	Session._next_order = 256
+	Session._add_roster_entry("b", 5, "Bob", false)
+	check(int(Session.roster.b.order) & 0xFF != int(Session.roster.a.order) & 0xFF, "B06-V08/W04: order bytes stay unique (%d)" % int(Session.roster.b.order))
+	Session._reserve(Session.roster.b)
+	var data: Dictionary = Session._capture_section({})
+	Session._reserve_until.clear()
+	Session._restore_section(data, {as_host = true, received_msec = Time.get_ticks_msec() - 60000})
+	var left := Session.reservation_left("b")
+	check(left > Session.reservation_sec() - 62.0 and left < Session.reservation_sec() - 58.0,
+		"B06-R02: a crash migration counts the snapshot's age (%.1f s left)" % left)
+	Session.is_host = false
+	Session._restore_section({roster = [], excluded = [], reserve = {b = 10000}}, {received_msec = Time.get_ticks_msec() - 4000})
+	left = Session.reservation_left("b")
+	check(left > 5.5 and left < 6.5, "B06-S09: the client countdown runs (%.1f s)" % left)
+	Session._reset_session()
+	var door := Door.new()
+	add_child(door)
+	door.apply_state({open = true, swing = 1.0})
+	for i in 60:
+		await get_tree().physics_frame
+	var before: Transform3D = door._panel.transform
+	door.apply_state({open = true, swing = -1.0})
+	for i in 3:
+		await get_tree().physics_frame  # an AnimatableBody3D takes its new pose at the physics step
+	check(not door._panel.transform.is_equal_approx(before), "B06-W05: a swing change redraws an open door")
+	door.queue_free()
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	var bound := InputEventMouseButton.new()
+	bound.button_index = MOUSE_BUTTON_LEFT
+	InputMap.action_add_event(&"pause_menu", bound)
+	check(click.is_action_pressed(&"pause_menu") and not UIKit.menu_key(click, &"pause_menu"),
+		"B06-U03: a mouse button bound to Pause Menu still belongs to the clicked control")
+	InputMap.action_erase_event(&"pause_menu", bound)
+	var saved_consent: Variant = Settings.get_value("voice", "consent", "")
+	var saved_mode: Variant = Settings.get_value("voice", "mode", Voice.Mode.VOICE_ACTIVATION)
+	Settings.set_value("voice", "consent", "granted")
+	Settings.set_value("voice", "mode", Voice.Mode.VOICE_ACTIVATION)
+	Session._reset_session()
+	Session._add_roster_entry(Session.local_user_id(), 1, "Me", false)
+	Session.roster[Session.local_user_id()].muted = true
+	var rec := VoiceRecorder.new()
+	check(rec.start() == "The host muted your voice." and not rec.recording, "B06-V01: no recording while muted by the host")
+	Session._reset_session()
+	Settings.set_value("voice", "consent", saved_consent)
+	Settings.set_value("voice", "mode", saved_mode)
+	var frames := PackedInt32Array()
+	frames.resize(480)
+	Voice._preroll = [frames, frames]
+	Voice._on_chunk(frames, PackedVector2Array(), -20.0)  # no session: nothing may be sent
+	check(Voice._preroll.is_empty(), "B06-V04: blocked audio is never kept for the pre-roll")
+	var saved_kb: Variant = Settings.get_value(InputActions.KEYBOARD_SECTION, "move_forward", null)
+	Settings.set_value(InputActions.KEYBOARD_SECTION, "move_forward", ["key:0", "junk"])
+	check(InputActions.keyboard_bindings(&"move_forward") == InputActions.default_keyboard(&"move_forward"),
+		"B06-U10: a damaged saved binding restores the defaults")
+	if saved_kb == null:
+		Settings.erase_value(InputActions.KEYBOARD_SECTION, "move_forward")
+	else:
+		Settings.set_value(InputActions.KEYBOARD_SECTION, "move_forward", saved_kb)
+	# B06-W11: interaction requests per player are limited (burst, then the refill rate).
+	WorldSync._request_budget.erase("rate-test")
+	var allowed := 0
+	for i in 15:
+		if WorldSync._request_allowed("rate-test"):
+			allowed += 1
+	check(allowed == int(WorldSync.REQUEST_BURST), "B06-W11: a burst of requests is limited (%d of 15)" % allowed)
+	await get_tree().create_timer(0.25, true, false, true).timeout
+	check(WorldSync._request_allowed("rate-test") and WorldSync._request_allowed("rate-test"), "B06-W11: requests allowed again after a pause")
+	WorldSync._request_budget.erase("rate-test")
+	# O-01: logs carry a tag, not the lobby code; the code and its lobby ID give the same tag.
+	var tag := LobbyCode.log_tag("7K2QP9")
+	check(tag == LobbyCode.log_tag(LobbyCode.lobby_id_for("7K2QP9")) and not tag.contains("7K2QP9") and tag.length() == 7
+		and tag != LobbyCode.log_tag("7K2QP8"), "O-01: lobby code log tag (%s)" % tag)
+	# Task 30: a client's version text reaches the refusal (and the host log) cleaned and short.
+	var forged := Session.admission({game = Product.app_id(), protocol = Product.protocol_version() + 1,
+		app_version = "9.9\n[host] fake line" + "x".repeat(200)}, "", {})
+	check(not str(forged.reason).contains("\n") and str(forged.reason).length() < 200, "Task 30: remote version text is cleaned (%s)" % forged.reason)
+	# O-11: the admin section is checked before a new host restores it.
+	check(Admin.validate_section({initiator_ago = {}, target_ago = {}, next_vote_id = 3}) == "" and Admin.validate_section([]) != ""
+		and Admin.validate_section({initiator_ago = [1, 2]}) != "", "O-11: admin section validator")
 
 
 ## Task 19: the rejoin record holds only code, name, provider and time, and expires.
@@ -1500,8 +1595,14 @@ func test_display_confirmation() -> void:
 	DisplayConfirm.current()._process(VideoSettings.CONFIRM_SECONDS + 0.5)
 	check(not DisplayConfirm.is_open() and Settings.get_setting("video/resolution") == VideoSettings.default_resolution(), "display: no answer reverts")
 	VideoSettings.request_display_change("video/display_mode", "fullscreen")
+	var def: Dictionary = Settings._defs["video/display_mode"]
+	var real_apply: Variant = def.get("apply", null)
+	var applied := [0]
+	def.apply = func(_value: Variant) -> void: applied[0] += 1
 	DisplayConfirm.current().finish(true)
+	def.apply = real_apply
 	check(Settings.get_setting("video/display_mode") == "fullscreen" and stored.call("video/display_mode") == "fullscreen", "display: Keep stores")
+	check(applied[0] == 0, "B06-U17: Keep stores without applying the display again (applied %d time(s))" % applied[0])
 	Settings.reset_category("video")
 	check(VideoSettings.parse_resolution("1280x720") == Vector2i(1280, 720) and VideoSettings.parse_resolution("12x7") == Vector2i.ZERO
 			and VideoSettings.parse_resolution("wide") == Vector2i.ZERO, "display: resolution text validated")

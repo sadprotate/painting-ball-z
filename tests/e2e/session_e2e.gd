@@ -34,7 +34,8 @@ func _ready() -> void:
 		add_child(load("res://ui/app.tscn").instantiate())
 	elif str(_args.get("--e2e-role", "")).ends_with("_play") or str(_args.get("--e2e-role", "")).ends_with("_objects") \
 			or str(_args.get("--e2e-role", "")).ends_with("_voice") or str(_args.get("--e2e-role", "")).ends_with("_admin") \
-			or str(_args.get("--e2e-role", "")).ends_with("_recover") or str(_args.get("--e2e-role", "")).ends_with("_migrate"):
+			or str(_args.get("--e2e-role", "")).ends_with("_recover") or str(_args.get("--e2e-role", "")).ends_with("_migrate") \
+			or str(_args.get("--e2e-role", "")).ends_with("_cycles") or str(_args.get("--e2e-role", "")).ends_with("_authz") or str(_args.get("--e2e-role", "")).ends_with("_group") or str(_args.get("--e2e-role", "")).ends_with("_adverse"):
 		Session.state_changed.connect(_load_world_without_app)
 	else:
 		Session.state_changed.connect(func(s: Session.State) -> void:
@@ -70,10 +71,27 @@ func _ready() -> void:
 		"client_follow_migrate": ok = await _client_follow_migrate()
 		"host_devkeys": ok = await _host_devkeys()
 		"client_devkeys": ok = await _client_devkeys()
+		"host_cycles": ok = await _cycles(true)
+		"client_cycles": ok = await _cycles(false)
+		"host_authz": ok = await _host_authz()
+		"host_group": ok = await _host_group()
+		"client_group": ok = await _client_group()
+		"client_full": ok = await _client_full()
+		"host_adverse": ok = await _host_adverse()
+		"client_adverse": ok = await _client_adverse()
+		"client_authz": ok = await _client_authz()
 	_log("RESULT %s %s" % [role, "PASS" if ok else "FAIL"])
-	Audio.stop_all()  # release playing streams before exit (no leak report)
-	await get_tree().process_frame
-	await get_tree().process_frame
+	# Exit like the application does (App.quit_app): leave any session first (bounded), so the
+	# peer, lobby and voice resources are released before the tree goes away (Batch 06 Task 24).
+	if Session.is_in_session() or Session.state == Session.State.LEAVING:
+		var left := [false]
+		(func() -> void:
+			await Session.leave()
+			left[0] = true).call()
+		var until := Time.get_ticks_msec() + 3000
+		while not left[0] and Time.get_ticks_msec() < until:
+			await get_tree().process_frame
+	await Audio.shutdown()  # stop and release playing streams before quit
 	get_tree().quit(0 if ok else 1)
 
 
@@ -88,7 +106,8 @@ func _host() -> bool:
 	# Streamer safety (playtest C06): the creation message is neutral and never contains the code.
 	var expected := "%s lobby created." % ("Private" if _args.has("--e2e-private") else "Public")
 	if not await _step("neutral creation message without code", func() -> bool:
-			return Session.chat_history.any(func(e: Dictionary) -> bool: return e.text == expected) 				and not Session.chat_history.any(func(e: Dictionary) -> bool: return Session.lobby_code() in str(e.text)), 5): return false
+			return Session.chat_history.any(func(e: Dictionary) -> bool: return e.text == expected) \
+					and not Session.chat_history.any(func(e: Dictionary) -> bool: return Session.lobby_code() in str(e.text)), 5): return false
 	if not await _step("client in roster", func() -> bool: return Session.roster.size() == 2, 90): return false
 	if not await _step("chat from client", func() -> bool: return "hello from client" in _chat, 20): return false
 	Session.send_chat("hello from host")
@@ -115,6 +134,7 @@ func _host() -> bool:
 
 func _client() -> bool:
 	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	if App.instance and not await _keyboard_focus_fallback(): return false
 	var code := await _read_code()
 	if code == "": return false
 	var error := Session.join_by_code(code)
@@ -341,7 +361,8 @@ func _client_play() -> bool:
 	Settings.save_now()
 	await get_tree().create_timer(1.0).timeout
 	if not await _step("settings changed mid-match without disturbing the session", func() -> bool:
-		return Session.state == Session.State.ACTIVE and not Session.is_host and Session.roster_list().size() == 2 				and WorldSync.players.size() == 2 and not Session.is_frozen() and get_tree().paused == false, 3): return false
+		return Session.state == Session.State.ACTIVE and not Session.is_host and Session.roster_list().size() == 2 \
+				and WorldSync.players.size() == 2 and not Session.is_frozen() and get_tree().paused == false, 3): return false
 	if App.instance and is_instance_valid(App.instance._settings):
 		App.instance._settings._close()
 	for category in ["camera", "graphics", "gameplay", "audio", "video"]:
@@ -1122,6 +1143,955 @@ func _client_devkeys() -> bool:
 			and not Session.recovery.is_active() and Session.epoch == 1, 60): return false
 	await Session.leave()
 	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
+
+
+# --- Batch 06 Task 25: repeated operations -------------------------------------------------------
+# Pair host_cycles:client_cycles (ENet). Counts: --e2e-cycles=lobby,match,transfer,loss (default
+# 20,20,10,10). Phase 1: lobby create/end cycles; the client joins each, leaves and rejoins every
+# other one and changes its voice mode each time; the host runs settings operations (5 per cycle,
+# first 10 cycles). Phase 2: match restarts, every fifth a return to the lobby and a new start.
+# Phase 3: voluntary host transfers back and forth. Phase 4: simulated host losses (dev_host_loss);
+# the lost host rejoins as a regular player. METRIC lines record memory and object counts.
+
+## Batch 06 Tasks 26-27, group scenario host (`--e2e-clients=N`, clients `client_group` on profiles
+## dev2.., `--e2e-soak-sec`, `--e2e-walk-sec`): rounds in which the clients walk at random, then the
+## host changes the door, lamp, ball and a global mute and every client checks it sees the same
+## state; every 3rd round returns to the lobby and starts again, every 4th interrupts a client's
+## connection. Then: a simultaneous pickup by every client, several reserved places at once, a vote
+## kick, a host loss with automatic takeover and the former host's rejoin, End Session by the new
+## host. `--e2e-full`: one more instance (`client_full`) must be refused by the full lobby.
+func _host_group() -> bool:
+	_clear_marks()
+	var n := int(_args.get("--e2e-clients", "3"))
+	var soak_ms := int(float(_args.get("--e2e-soak-sec", "120")) * 1000.0)
+	var walk_sec := float(_args.get("--e2e-walk-sec", "12"))
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	# Late joining on: an excluded player then reaches the host's own exclusion check.
+	Session.host_lobby({name = "E2E group", public = false, capacity = mini(n + 1, 8), late_join = true})
+	if not await _step("lobby created", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+	_write_code()
+	var opened := Time.get_ticks_msec()
+	if not await _step("%d clients joined" % n, func() -> bool: return Session.roster.size() == n + 1, 180): return false
+	_log("%d clients joined within %.1f s of the lobby opening" % [n, (Time.get_ticks_msec() - opened) / 1000.0])
+	if _args.has("--e2e-full"):
+		_mark("lobby_full")
+		if (await _mark_wait("full_refused", 120)) == "null": return false
+		if not await _step("full lobby unchanged", func() -> bool: return Session.roster.size() == n + 1, 3): return false
+	var users := {}
+	for k in range(1, n + 1):
+		users[k] = (await _mark_wait("id_%d" % k, 30)).strip_edges()
+	Session.set_ready(true)
+	if not await _group_start(n + 1): return false
+	var expected_away := {}
+	var away_now := {}
+	var unexpected := [0]
+	var peak := [0]  # most reserved places at once (local reconnections take milliseconds)
+	Session.roster_changed.connect(func() -> void:
+		peak[0] = maxi(peak[0], Session.reserved_count())
+		for u: String in Session.roster:
+			if Session.is_away(u) and not away_now.has(u):
+				away_now[u] = true
+				if not expected_away.has(u):
+					unexpected[0] += 1
+					_log("UNEXPECTED disconnection of %s" % u.left(8))
+			elif not Session.is_away(u):
+				away_now.erase(u))
+	# Soak rounds.
+	var started := Time.get_ticks_msec()
+	var first := {}
+	var last := {}
+	var r := 0
+	var mismatches := 0
+	_net_bytes()
+	var mute := false
+	while Time.get_ticks_msec() - started < soak_ms:
+		r += 1
+		var round_start := Time.get_ticks_msec()
+		if r % 3 == 0:
+			if Admin.return_to_lobby() != "": return false
+			if not await _step("round %d: everyone back in the lobby" % r, func() -> bool:
+					return Session.state == Session.State.LOBBY and Session.connected_count() == n + 1, 40): return false
+			Session.set_ready(true)
+			if not await _group_start(n + 1): return false
+		var interrupt: Array = []
+		if r % 4 == 0:
+			interrupt = [1 + (r / 4 - 1) % n]
+			expected_away[users[interrupt[0]]] = true
+		var walk := walk_sec
+		if _args.has("--e2e-profile") and r == 2:
+			walk = 30.0  # Task 37: long enough for _profile_systems() while the clients walk
+		_mark("round%d" % r, var_to_str({walk = walk, interrupt = interrupt}))
+		var walk_end := Time.get_ticks_msec() + int((walk + 1.0) * 1000.0)
+		if walk > walk_sec:
+			await get_tree().create_timer(1.0).timeout
+			await _profile_systems()
+		while Time.get_ticks_msec() < walk_end:
+			await get_tree().create_timer(0.1).timeout
+		if not await _step("round %d: every player connected and loaded" % r, func() -> bool: return _stable(n + 1), 60): return false
+		expected_away.clear()
+		var door := _entity("Interaction/DoorWallDoor") as Door
+		var lamp := _entity("Interaction/DoorLampSwitch") as LightSwitch
+		var ball := _entity("BeachBall") as NetProp
+		var ds := door.get_state()
+		ds.open = not bool(ds.open)
+		door.apply_state(ds)
+		WorldSync.broadcast_entity(door)
+		var ls := lamp.get_state()
+		ls.on = not bool(ls.on)
+		lamp.apply_state(ls)
+		WorldSync.broadcast_entity(lamp)
+		var me := WorldSync.local_player()
+		me.input.scripted = true
+		WorldSync.teleport_player(me.user_id, Vector3(ball.global_position.x + 1.1, 0.05, ball.global_position.z), 0.0)
+		await get_tree().create_timer(0.4).timeout
+		_aim_at(me, ball.global_position)
+		WorldSync.request_interact(ball, ball.global_position)
+		if await _step("round %d: host holds the ball" % r, func() -> bool: return ball.holder == me.user_id, 5):
+			await get_tree().create_timer(0.5).timeout
+			WorldSync.request_release(ball, false)
+		if not await _step("round %d: ball at rest" % r, func() -> bool: return ball.holder == "" and ball.sleeping, 25): return false
+		mute = not mute
+		if Admin.set_global_mute(users[1], mute) != "": return false
+		await get_tree().create_timer(0.3).timeout
+		_mark("state%d" % r, var_to_str({door = door.is_open, lamp = lamp.is_on, ball = ball.global_position, muted_user = users[1], muted = mute}))
+		for k in range(1, n + 1):
+			if (await _mark_wait("ok%d_%d" % [r, k], 90)) != "1":
+				mismatches += 1
+				_log("round %d: client %d saw a different state" % [r, k])
+		var bytes := _net_bytes()
+		var seconds := (Time.get_ticks_msec() - round_start) / 1000.0
+		last = _metric("round %d (active, %d players)" % [r, n + 1])
+		_log("round %d: %.0f s, sent %.1f kB/s, received %.1f kB/s, fps %.0f, process %.2f ms, physics %.2f ms, states %d/%d, refused %d" % [r, seconds,
+			bytes.x / 1024.0 / seconds, bytes.y / 1024.0 / seconds, Performance.get_monitor(Performance.TIME_FPS),
+			Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0,
+			WorldSync.stats.states_sent, WorldSync.stats.states_received, WorldSync.stats.refused])
+		if r == 1:
+			first = last
+	_log("step ok: soak done: %d rounds in %.0f s, %d state mismatches, %d unexpected disconnections" % [r,
+		(Time.get_ticks_msec() - started) / 1000.0, mismatches, unexpected[0]])
+	if mismatches > 0 or unexpected[0] > 0: return false
+	if r > 1 and not _growth_ok("soak growth", first, last, 10, 600): return false
+	if mute and Admin.set_global_mute(users[1], false) != "": return false
+	_mark("endphase")
+	# Simultaneous pickup: every client next to the ball asks for it at the same moment.
+	var ball2 := _entity("BeachBall") as NetProp
+	var center := ball2.global_position
+	for k in range(1, n + 1):
+		var angle := TAU * k / n
+		var pos := Vector3(center.x + cos(angle) * 1.3, 0.05, center.z + sin(angle) * 1.3)
+		WorldSync.teleport_player(users[k], pos, atan2(pos.x - center.x, pos.z - center.z))
+	var me2 := WorldSync.local_player()
+	WorldSync.teleport_player(me2.user_id, center + Vector3(0, -center.y + 0.05, 6.0), 0.0)
+	await get_tree().create_timer(1.5).timeout
+	var refused_before := int(WorldSync.stats.refused)
+	_mark("grab", var_to_str([center, Time.get_unix_time_from_system() + 1.5]))
+	if not await _step("simultaneous pickup: one holder", func() -> bool: return ball2.holder != "", 10): return false
+	await get_tree().create_timer(3.0).timeout
+	var holder := ball2.holder
+	if not users.values().has(holder): return false
+	for k in range(1, n + 1):
+		if (await _mark_wait("grabbed_%d" % k, 30)).strip_edges() != holder:
+			_log("STEP FAIL client %d sees another holder" % k)
+			return false
+	_log("step ok: simultaneous pickup: client %s holds the ball, %d competing requests refused, every client agrees" % [
+		users.find_key(holder), int(WorldSync.stats.refused) - refused_before])
+	_mark("drop", holder)
+	if not await _step("ball released", func() -> bool: return ball2.holder == "", 10): return false
+	# Several reserved places at once.
+	var multi: Array = []
+	for k in range(1, mini(3, n) + 1):
+		multi.append(k)
+		expected_away[users[k]] = true
+	peak[0] = 0
+	_mark("multi", var_to_str(multi))
+	if not await _step("interrupted players reserved", func() -> bool: return peak[0] >= 1, 30): return false
+	if not await _step("every reserved player back", func() -> bool: return _stable(n + 1), 120): return false
+	_log("%s reserved places: %d at most at once (of %d interrupted), all %d players back" % [
+		"step ok:" if peak[0] >= mini(2, multi.size()) else "STEP FAIL", peak[0], multi.size(), n + 1])
+	if peak[0] < mini(2, multi.size()): return false
+	expected_away.clear()
+	if unexpected[0] > 0: return false
+	if n < 2:
+		_metric("end")
+		return Session.end_session() == ""
+	# Vote kick of the last client, started by client 1.
+	var target: String = users[n]
+	_mark("vote_start", target)
+	if not await _step("vote running", func() -> bool: return Admin.vote_active(), 20): return false
+	var required := int(Admin.vote.required)
+	var voters: Array = range(2, n)
+	voters.append(0)  # the host votes last, only if needed
+	voters = voters.slice(0, required - 1)
+	_log("vote: %d of %d players needed; voters %s" % [required, n + 1, voters])
+	_mark("voters", var_to_str(voters))
+	if voters.has(0):
+		Admin.cast_vote(true)
+	if not await _step("vote passed: target removed and excluded", func() -> bool:
+			return not Session.roster.has(target) and Session.excluded.has(target) and not Admin.vote_active(), 40): return false
+	if (await _mark_wait("target_done", 120)) == "null": return false
+	if not await _step("excluded player not readmitted", func() -> bool: return not Session.roster.has(target) and Session.roster.size() == n, 3): return false
+	# Host loss: the remaining clients take over; the former host rejoins as a regular player.
+	await get_tree().create_timer(1.0).timeout
+	var old_epoch := Session.epoch
+	var door_open := (_entity("Interaction/DoorWallDoor") as Door).is_open
+	_mark("loss", var_to_str([old_epoch, door_open]))
+	await get_tree().create_timer(1.0).timeout
+	Session.recovery_node.dev_host_loss()
+	if not await _step("host loss: back in the menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20): return false
+	var newhost: Array = str_to_var(await _mark_wait("newhost", 120))
+	_log("successor: client %s at epoch %d" % [users.find_key(str(newhost[1])), int(newhost[0])])
+	if Session.rejoin_last() != "": return false
+	if not await _step("rejoin settled", func() -> bool: return Session.state == Session.State.FAILED \
+			or (Session.state == Session.State.ACTIVE and Session.link_up() and not Session.recovery.is_active()), 90): return false
+	if Session.state == Session.State.FAILED:
+		_log("rejoin during the takeover failed (%s); retrying (O-13)" % Session.last_error.left(60))
+		Session.acknowledge_failure()
+		if Session.rejoin_last() != "": return false
+	if not await _step("former host rejoined as a regular player", func() -> bool: return Session.state == Session.State.ACTIVE \
+			and not Session.is_host and Session.epoch > old_epoch and Session.link_up() and not Session.recovery.is_active(), 90): return false
+	var hosts := 0
+	for k in range(1, n):
+		var view: Array = str_to_var(await _mark_wait("after_%d" % k, 60))
+		if int(view[0]) != int(newhost[0]) or str(view[1]) != str(newhost[1]) or bool(view[3]) != door_open:
+			_log("STEP FAIL client %d disagrees after the takeover: %s" % [k, view])
+			return false
+		hosts += 1 if bool(view[2]) else 0
+	if not await _step("one host, same epoch and world everywhere", func() -> bool: return hosts == 1 and str(Session.host_entry().user_id) == str(newhost[1]) \
+			and Session.epoch == int(newhost[0]) and (_entity("Interaction/DoorWallDoor") as Door).is_open == door_open, 10): return false
+	_mark("rejoined")
+	if not await _step("session ended by the new host", func() -> bool: return Session.state in [Session.State.FAILED, Session.State.MAIN_MENU], 90): return false
+	Session.acknowledge_failure()
+	RejoinRecord.clear()
+	_metric("end")
+	return true
+
+
+func _client_group() -> bool:
+	var idx := _profile_index() - 1
+	var saved_mode := int(Settings.get_setting("voice/mode"))
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	var code := await _read_code()
+	if code == "" or Session.join_by_code(code) != "": return false
+	if not await _step("joined lobby", func() -> bool: return Session.state == Session.State.LOBBY, 90): return false
+	_mark("id_%d" % idx, Session.local_user_id())
+	Session.set_ready(true)
+	var r := 0
+	while true:
+		var next := ""
+		var deadline := Time.get_ticks_msec() + 300000
+		while next == "":
+			if FileAccess.file_exists(_dir().path_join("mark_endphase.txt")):
+				next = "end"
+			elif FileAccess.file_exists(_dir().path_join("mark_round%d.txt" % (r + 1))):
+				next = "round"
+			elif Time.get_ticks_msec() > deadline:
+				_log("STEP FAIL waiting for round %d (state %s)" % [r + 1, Session.State.keys()[Session.state]])
+				return false
+			elif Session.state == Session.State.LOBBY and not bool(Session.roster.get(Session.local_user_id(), {}).get("ready", false)):
+				Session.set_ready(true)
+			await get_tree().create_timer(0.1).timeout
+		if next == "end":
+			break
+		r += 1
+		var info: Dictionary = str_to_var(FileAccess.get_file_as_string(_dir().path_join("mark_round%d.txt" % r)))
+		if not await _step("round %d: match running" % r, func() -> bool: return _stable_client(), 60): return false
+		Voice.set_mode(r % 3 as Voice.Mode)
+		if (info.interrupt as Array).has(idx):
+			Session.recovery_node.dev_interrupt()
+			if not await _step("round %d: reconnecting" % r, func() -> bool: return Session.recovery.is_active(), 5): return false
+			if not await _step("round %d: reconnected" % r, func() -> bool: return _stable_client(), 60): return false
+		await _walk_randomly(float(info.walk))
+		var st: Dictionary = str_to_var(await _mark_wait("state%d" % r, 120))
+		var same := await _step("round %d: same state as the host" % r, func() -> bool: return _group_state_matches(st), 15)
+		_mark("ok%d_%d" % [r, idx], "1" if same else "0")
+		if r % 5 == 1:
+			_metric("round %d" % r)
+	Settings.set_setting("voice/mode", saved_mode)
+	Voice.apply_mode_setting()
+	# Simultaneous pickup.
+	var grab: Array = str_to_var(await _mark_wait("grab", 120))
+	var ball := _entity("BeachBall") as NetProp
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	me.input.move = Vector2.ZERO
+	while Time.get_unix_time_from_system() < float(grab[1]):
+		_aim_at(me, ball.global_position)
+		await get_tree().process_frame
+	WorldSync.request_interact(ball, ball.global_position)
+	await get_tree().create_timer(2.5).timeout
+	_mark("grabbed_%d" % idx, ball.holder)
+	await _mark_wait("drop", 60)
+	if ball.holder == Session.local_user_id():
+		WorldSync.request_release(ball, false)
+	# Several reserved places at once.
+	var multi: Array = str_to_var(await _mark_wait("multi", 60))
+	if multi.has(idx):
+		Session.recovery_node.dev_interrupt()
+		if not await _step("reserved place: reconnecting", func() -> bool: return Session.recovery.is_active(), 5): return false
+		if not await _step("reserved place: reconnected", func() -> bool: return _stable_client(), 90): return false
+	var n := int(_args.get("--e2e-clients", "3"))
+	if n < 2:
+		return await _step("session ended", func() -> bool: return Session.state in [Session.State.FAILED, Session.State.MAIN_MENU], 60)
+	# Vote kick.
+	var target := (await _mark_wait("vote_start", 120)).strip_edges()
+	if idx == 1 and Admin.start_vote_kick(target) != "": return false
+	if target == Session.local_user_id():
+		if not await _step("removed by the vote", func() -> bool: return Session.state == Session.State.FAILED \
+				and Session.last_error_title == "Removed from session", 60): return false
+		Session.acknowledge_failure()
+		# Wait for the host's next heartbeat to publish the lower player count; an instant retry into
+		# a lobby that was full is refused by the client-side capacity check first ("The lobby is full").
+		await get_tree().create_timer(3.0).timeout
+		if Session.join_by_code(code) != "": return false
+		if not await _step("rejoin refused", func() -> bool: return Session.state == Session.State.FAILED and Session.last_error.contains("cannot rejoin"), 60): return false
+		Session.acknowledge_failure()
+		RejoinRecord.clear()
+		_mark("target_done")
+		return true
+	var voters: Array = str_to_var(await _mark_wait("voters", 30))
+	if voters.has(idx):
+		if not await _step("vote to cast", func() -> bool: return Admin.vote_active(), 10): return false
+		Admin.cast_vote(true)
+	# Host loss.
+	var loss: Array = str_to_var(await _mark_wait("loss", 120))
+	if not await _step("took over or followed the new host", func() -> bool: return Session.epoch > int(loss[0]) and Session.state == Session.State.ACTIVE \
+			and not Session.recovery.is_active() and Session.link_up(), 120): return false
+	if Session.is_host:
+		_mark("newhost", var_to_str([Session.epoch, Session.local_user_id()]))
+	_mark("after_%d" % idx, var_to_str([Session.epoch, str(Session.host_entry().user_id), Session.is_host, (_entity("Interaction/DoorWallDoor") as Door).is_open]))
+	if Session.is_host:
+		await _mark_wait("rejoined", 180)
+		if not await _step("former host back", func() -> bool: return _stable(n), 30): return false
+		await get_tree().create_timer(1.0).timeout
+		if Session.end_session() != "": return false
+	if not await _step("session ended", func() -> bool: return Session.state in [Session.State.FAILED, Session.State.MAIN_MENU], 90): return false
+	Session.acknowledge_failure()
+	RejoinRecord.clear()
+	_metric("end")
+	return true
+
+
+## One more instance trying to join the full lobby (Task 27 capacity check).
+func _client_full() -> bool:
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	var code := await _read_code()
+	if code == "" or (await _mark_wait("lobby_full", 240)) == "null": return false
+	var error := Session.join_by_code(code)
+	var ok := error.contains("full")
+	if error == "":
+		ok = await _step("refused by the full lobby", func() -> bool: return Session.state == Session.State.FAILED and Session.last_error.contains("full"), 60)
+	_log("full lobby answer: %s" % (error if error != "" else Session.last_error))
+	Session.acknowledge_failure()
+	_mark("full_refused")
+	return ok
+
+
+func _profile_index() -> int:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--profile=dev"):
+			return int(arg.trim_prefix("--profile=dev"))
+	return 0
+
+
+## Client: in the running match, connected, loaded, no recovery.
+func _stable_client() -> bool:
+	return Session.state == Session.State.ACTIVE and not Session.recovery.is_active() and Session.link_up() \
+		and WorldSync.local_player() != null and bool(Session.roster.get(Session.local_user_id(), {}).get("loaded", false))
+
+
+func _group_state_matches(st: Dictionary) -> bool:
+	var door := _entity("Interaction/DoorWallDoor") as Door
+	var lamp := _entity("Interaction/DoorLampSwitch") as LightSwitch
+	var ball := _entity("BeachBall") as NetProp
+	if door == null or lamp == null or ball == null:
+		return false
+	return door.is_open == bool(st.door) and lamp.is_on == bool(st.lamp) and ball.holder == "" \
+		and ball.global_position.distance_to(st.ball) < 0.1 and bool(Session.roster.get(st.muted_user, {}).get("muted", false)) == bool(st.muted)
+
+
+## Scripted random walk around the starting point (turns every 1-2.5 s, heads back beyond 8 m).
+func _walk_randomly(seconds: float) -> void:
+	var until := Time.get_ticks_msec() + int(seconds * 1000.0)
+	var turn_at := 0
+	var home := Vector3.INF
+	while Time.get_ticks_msec() < until:
+		var me := WorldSync.local_player()
+		if me == null or Session.state != Session.State.ACTIVE or Session.is_frozen():
+			await get_tree().create_timer(0.2).timeout
+			continue
+		me.input.scripted = true
+		if home == Vector3.INF:
+			home = me.global_position
+		if Time.get_ticks_msec() >= turn_at:
+			turn_at = Time.get_ticks_msec() + randi_range(1000, 2500)
+			var away := home - me.global_position
+			me.rotation.y = atan2(-away.x, -away.z) if Vector2(away.x, away.z).length() > 8.0 else randf() * TAU
+			me.input.move = Vector2(0, 1)
+			if randf() < 0.25:
+				me.input.press("jump")
+		await get_tree().create_timer(0.1).timeout
+	var stopped := WorldSync.local_player()
+	if stopped != null:
+		stopped.input.move = Vector2.ZERO
+	await get_tree().create_timer(1.0).timeout  # come to rest before the host's changes
+
+
+func _group_start(players: int) -> bool:
+	if not await _step("all ready", func() -> bool: return Session.all_ready() and Session.connected_count() == players, 60): return false
+	if Session.start_match() != "": return false
+	return await _step("match running with %d players" % players, func() -> bool: return _stable(players) and WorldSync.players.size() == players, 60)
+
+
+## ENet bytes sent and received since the last call (the host's whole connection), or -1.
+func _net_bytes() -> Vector2:
+	var peer := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	if peer == null or peer.host == null:
+		return Vector2(-1, -1)
+	return Vector2(peer.host.pop_statistic(ENetConnection.HOST_TOTAL_SENT_DATA), peer.host.pop_statistic(ENetConnection.HOST_TOTAL_RECEIVED_DATA))
+
+
+## Batch 06 Task 28: controlled adverse conditions over the local ENet transport only (no system,
+## firewall or network setting is touched). A main-thread stall in the test role (OS.delay_msec)
+## stands for delayed messages and a silent peer; the host cuts a client during its resynchronization
+## (interrupted synchronization); a recovery that cannot succeed (the host ends the session while
+## the client reconnects); a host that stalls past the silence timeout and wakes after the takeover.
+func _host_adverse() -> bool:
+	_clear_marks()
+	if not await _host_until_active(): return false
+	var client := _other_user()
+	var reserved := [0]
+	var was_away := [false]
+	Session.roster_changed.connect(func() -> void:
+		var now_away := Session.is_away(client)
+		if now_away and not was_away[0]:
+			reserved[0] += 1
+		was_away[0] = now_away)
+	# A. The client stalls 4 s (its messages arrive late).
+	_mark("a_go")
+	if (await _mark_wait("a_done", 60)) == "null": return false
+	if not await _step("A: client stall absorbed", func() -> bool: return _stable(2), 30): return false
+	if not await _adverse_check("a"): return false
+	_log("A: reserved %d time(s) during a 4 s client stall" % reserved[0])
+	# B. The host stalls 4 s.
+	reserved[0] = 0
+	OS.delay_msec(4000)
+	_mark("b_done")
+	if not await _step("B: host stall absorbed", func() -> bool: return _stable(2), 30): return false
+	if not await _adverse_check("b"): return false
+	# C. The client's connection drops; the host cuts it again during its resynchronization.
+	# Local reconnections take milliseconds: watched every frame, not with the 0.1 s step polling.
+	reserved[0] = 0
+	_mark("c_go")
+	var cut := false
+	var cut_deadline := Time.get_ticks_msec() + 40000
+	while not cut and Time.get_ticks_msec() < cut_deadline:
+		await get_tree().process_frame  # every frame: the snapshot is acknowledged within a few
+		var peer := Session.peer_for_user(client)
+		if peer > 0 and Session._syncing.has(peer):
+			multiplayer.multiplayer_peer.disconnect_peer(peer)
+			cut = true
+	if not cut:
+		_log("STEP FAIL C: resynchronization never seen")
+		return false
+	_log("step ok: C: cut the client during its reconnect snapshot (reserved %d time(s) so far)" % reserved[0])
+	if not await _step("C: client back after the interrupted synchronization", func() -> bool: return _stable(2), 120): return false
+	if not await _adverse_check("c"): return false
+	# D. The client stalls 20 s (silent peer).
+	reserved[0] = 0
+	_mark("d_go")
+	if (await _mark_wait("d_done", 90)) == "null": return false
+	if not await _step("D: client back after a 20 s stall", func() -> bool: return _stable(2), 120): return false
+	_log("D: reserved %d time(s) during a 20 s client stall" % reserved[0])
+	if not await _adverse_check("d"): return false
+	# F. Failed recovery: the client reconnects while the host ends the session.
+	# The host ends the session from inside the client's disconnect, so its reconnection cannot succeed.
+	var ended := [false]
+	var end_on_loss := func() -> void:
+		if Session.is_away(client) and not ended[0]:
+			ended[0] = true
+			Session.end_session.call_deferred()
+	Session.roster_changed.connect(end_on_loss)
+	_mark("f_go")
+	var f_ok := await _step("F: session ended while the client reconnected", func() -> bool: return ended[0] and Session.state == Session.State.MAIN_MENU, 30)
+	Session.roster_changed.disconnect(end_on_loss)
+	if not f_ok: return false
+	if (await _mark_wait("f_done", 200)) != "1": return false
+	# E. A new session; the host stalls past the silence timeout and wakes after the takeover.
+	_clear_marks()
+	if not await _host_until_active(): return false
+	var old_epoch := Session.epoch
+	_mark("e_go")
+	await get_tree().create_timer(0.5).timeout
+	_log("E: stalling 25 s")
+	OS.delay_msec(25000)
+	var woke := Time.get_ticks_msec()
+	var newhost := (await _mark_wait("e_newhost", 60)).strip_edges()
+	await get_tree().create_timer(15.0).timeout
+	_log("E: 15 s after waking: state %s, host %s, epoch %d (was %d), recovering %s, connected %d" % [Session.State.keys()[Session.state],
+		Session.is_host, Session.epoch, old_epoch, Session.recovery.is_active(), Session.connected_count()])
+	var found: Dictionary = await Online.provider.find_lobby_by_code(Session.lobby_code()) if Session.lobby_code() != "" else {}
+	var record: Dictionary = found.get("lobby", {})
+	_log("E: lobby record after waking: host %s, epoch %s (new host %s)" % [str(record.get("host_id", "?")).left(8),
+		str(record.get("epoch", "?")), newhost.left(8)])
+	_mark("e_report", var_to_str([Session.is_host, Session.epoch, Session.State.keys()[Session.state]]))
+	if (await _mark_wait("e_done", 120)) == "null": return false
+	var stale_host := Session.is_host and Session.state == Session.State.ACTIVE and Session.epoch <= old_epoch
+	_log("%s E: the woken host %s" % ["STEP FAIL" if stale_host else "step ok:", "still hosts its old epoch" if stale_host else "no longer hosts the old epoch"])
+	if Session.is_in_session():
+		await Session.leave()
+	return not stale_host
+
+
+func _client_adverse() -> bool:
+	if not await _client_until_active(): return false
+	var recoveries := [0]
+	Session.recovery.phase_changed.connect(func(_p: RecoveryState.Phase, q: RecoveryState.Phase) -> void:
+		if q == RecoveryState.Phase.INTERRUPTED:
+			recoveries[0] += 1)
+	await _mark_wait("a_go", 60)
+	OS.delay_msec(4000)
+	_mark("a_done")
+	if not await _adverse_verify("a"): return false
+	await _mark_wait("b_done", 60)
+	if not await _adverse_verify("b"): return false
+	_log("A-B: recovery started %d time(s) after 4 s stalls" % recoveries[0])
+	await _mark_wait("c_go", 60)
+	Session.recovery_node.dev_interrupt()
+	if not await _adverse_verify("c"): return false
+	_log("C: recovery started %d time(s) in total" % recoveries[0])
+	await _mark_wait("d_go", 60)
+	OS.delay_msec(20000)
+	_mark("d_done")
+	if not await _adverse_verify("d"): return false
+	_log("D: recovery started %d time(s) in total" % recoveries[0])
+	var code := Session.lobby_code()
+	await _mark_wait("f_go", 60)
+	Session.recovery_node.dev_interrupt()
+	var settled := await _step("F: recovery after End Session ends cleanly", func() -> bool:
+		return Session.state in [Session.State.FAILED, Session.State.MAIN_MENU] and not Session.recovery.is_active(), 180)
+	var alone := Session.is_host and Session.state == Session.State.ACTIVE
+	_log("F: state %s, error '%s', alone as host %s" % [Session.State.keys()[Session.state], Session.last_error, alone])
+	Session.acknowledge_failure()
+	RejoinRecord.clear()
+	_mark("f_done", "1" if settled and not alone else "0")
+	if not settled: return false
+	# E: the host stalls; this client takes over.
+	if not await _client_until_active_new(code): return false
+	await _mark_wait("e_go", 120)
+	var old_epoch := Session.epoch
+	if not await _step("E: took over after the host went silent", func() -> bool:
+			return Session.is_host and Session.epoch > old_epoch and Session.state == Session.State.ACTIVE and not Session.recovery.is_active(), 90): return false
+	_mark("e_newhost", Session.local_user_id())
+	var report := await _mark_wait("e_report", 90)
+	_log("E: woken host reports %s; here: host %s, epoch %d, connected %d" % [report, Session.is_host, Session.epoch, Session.connected_count()])
+	_mark("e_done")
+	await get_tree().create_timer(2.0).timeout
+	if Session.is_in_session():
+		await Session.leave()
+	return true
+
+
+## Client of phase E: joins the host's new lobby (a new code) and plays until the match runs.
+func _client_until_active_new(old_code: String) -> bool:
+	if not await _step("new lobby code", func() -> bool:
+			return FileAccess.file_exists(_dir().path_join("code.txt")) and FileAccess.get_file_as_string(_dir().path_join("code.txt")).strip_edges() != old_code, 60): return false
+	if Session.join_by_code(FileAccess.get_file_as_string(_dir().path_join("code.txt")).strip_edges()) != "": return false
+	if not await _step("joined the new lobby", func() -> bool: return Session.state == Session.State.LOBBY, 60): return false
+	Session.set_ready(true)
+	return await _step("new match running", func() -> bool: return _stable_client(), 60)
+
+
+## Host: toggles the door and tells the client what it must see.
+func _adverse_check(tag: String) -> bool:
+	var door := _toggle_first_door()
+	_mark("chk_%s" % tag, "1" if door else "0")
+	return (await _mark_wait("ver_%s" % tag, 60)) == "1"
+
+
+func _adverse_verify(tag: String) -> bool:
+	var want := (await _mark_wait("chk_%s" % tag, 180)) == "1"
+	var same := await _step("%s: same door state as the host" % tag.to_upper(), func() -> bool:
+		return _stable_client() and _first_door() != null and _first_door().is_open == want, 15)
+	_mark("ver_%s" % tag, "1" if same else "0")
+	return same
+
+
+## Batch 06 Task 29: a client sends forged host-only messages and hostile requests; the host checks
+## that none of them changed authority, the match, moderation or the world.
+func _host_authz() -> bool:
+	_clear_marks()
+	if not await _host_until_active(): return false
+	var client := _other_user()
+	var ball := _entity("BeachBall") as NetProp
+	var door := _entity("Interaction/DoorWallDoor") as Door
+	var before := {match_id = Session.match_id, epoch = Session.epoch, door = door.is_open, refused = int(WorldSync.stats.refused)}
+	_mark("host_ready", var_to_str([WorldSync.entities.find(ball), WorldSync.entities.find(door), door.panel_body().global_position]))
+	if (await _wait_mark("forged")) == "null": return false
+	await get_tree().create_timer(3.0).timeout
+	var checks := {
+		"still the host, same epoch": Session.is_host and Session.epoch == before.epoch and not Session.is_frozen(),
+		"match not restarted or ended": Session.state == Session.State.ACTIVE and Session.match_id == before.match_id,
+		"roster intact, nobody muted": Session.roster.size() == 2 and Session.roster.has(client)
+				and not Session.roster[client].muted and not Session.roster[Session.local_user_id()].muted,
+		"no vote started": not Admin.vote_active(),
+		"ball not taken": ball.holder == "",
+		"door unchanged": door.is_open == before.door,
+		"hostile requests refused": int(WorldSync.stats.refused) > int(before.refused),
+		"host character not moved": WorldSync.local_player() != null and WorldSync.local_player().global_position.y < 20.0,
+	}
+	var ok := true
+	for label: String in checks:
+		_log("authz %s: %s" % [label, "ok" if checks[label] else "FAILED"])
+		ok = ok and bool(checks[label])
+	_log("authz refused %d requests" % (int(WorldSync.stats.refused) - int(before.refused)))
+	_mark("host_checked", "1" if ok else "0")
+	if not await _step("client left", func() -> bool: return Session.roster.size() == 1, 30): return false
+	await Session.leave()
+	return ok
+
+
+func _client_authz() -> bool:
+	if not await _client_until_active(): return false
+	var ready := await _wait_mark("host_ready")
+	if ready == "null": return false
+	var ids: Array = str_to_var(ready)
+	var ball_index := int(ids[0])
+	var door_index := int(ids[1])
+	var host_user := _other_user()
+	var epoch := Session.epoch
+	var recovery: Node = Session.recovery_node
+	# 1. Host-only (authority) messages: the engine refuses them from a client.
+	Session.rpc_id(1, "_rpc_session_closed", "forged")
+	Session.rpc_id(1, "_rpc_removed", Session.Removal.KICKED)
+	Session.rpc_id(1, "_rpc_load_match", Session.match_id + 1)
+	Session.rpc_id(1, "_rpc_return_to_lobby")
+	Session.rpc_id(1, "_rpc_roster", [])
+	Session.rpc_id(1, "_rpc_chat", {name = "Host", text = "forged"})
+	recovery.rpc_id(1, "_rpc_freeze", epoch, true)
+	recovery.rpc_id(1, "_rpc_migrate", epoch, Session.local_user_id(), epoch + 1, true)
+	recovery.rpc_id(1, "_rpc_transfer_offer", epoch, 5.0)
+	WorldSync.rpc_id(1, "_rpc_teleport", 1, Vector3(0, 100, 0), 0.0, 100.0, "forged")
+	WorldSync.rpc_id(1, "_rpc_props", PackedByteArray([1, 2, 3]))
+	Admin.rpc_id(1, "_rpc_vote_state", {})
+	StateSync.rpc_id(1, "_rpc_chunk", PackedByteArray([0, 0, 0]))
+	# 2. Allowed client requests with wrong, hostile or unauthorized values.
+	Session.rpc_id(1, "_rpc_set_ready", "yes")
+	Session.rpc_id(1, "_rpc_loaded", "bogus")
+	Session.rpc_id(1, "_rpc_pong", "x")
+	Session.rpc_id(1, "_rpc_chat_request", "x".repeat(70000))
+	Admin.rpc_id(1, "_rpc_vote_start", host_user)  # the host can never be vote-kicked
+	Admin.rpc_id(1, "_rpc_vote_cast", "bogus", true)
+	recovery.rpc_id(1, "_rpc_transfer_reply", epoch, true)  # no transfer was offered
+	StateSync.rpc_id(1, "_rpc_ack", "bogus", true, "")
+	WorldSync.rpc_id(1, "_rpc_state", PackedByteArray([255, 255, 255]))
+	WorldSync.rpc_id(1, "_rpc_interact", 9999, Vector3.ZERO)
+	WorldSync.rpc_id(1, "_rpc_interact", ball_index, Vector3(NAN, NAN, NAN))
+	for i in 40:
+		WorldSync.rpc_id(1, "_rpc_interact", door_index, ids[2])  # out of reach, and a flood
+	WorldSync.rpc_id(1, "_rpc_entity_action", door_index, &"forged")
+	WorldSync.rpc_id(1, "_rpc_release", ball_index, true, Vector3.ZERO, Vector3.UP)  # not the holder
+	Voice.rpc_id(1, "_rpc_meta", 255, "forged")
+	_mark("forged")
+	var verdict := await _wait_mark("host_checked")
+	var still := Session.state == Session.State.ACTIVE and Session.roster.size() == 2 and not Session.is_host
+	_log("authz client still in the match: %s" % still)
+	await Session.leave()
+	return verdict == "1" and still
+
+
+func _cycles(first_host: bool) -> bool:
+	if first_host:
+		_clear_marks()
+	_prepare_voice()
+	var counts := str(_args.get("--e2e-cycles", "20,20,10,10")).split(",")
+	var n_lobby := int(counts[0])
+	var n_match := int(counts[1])
+	var n_transfer := int(counts[2])
+	var n_loss := int(counts[3])
+	Session.recovery_node.transfer_offered.connect(func(_n: String, _s: float) -> void: Session.recovery_node.answer_transfer(true))
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	var started := Time.get_ticks_msec()
+	# Phase 1: lobbies.
+	var base := {}
+	for i in n_lobby:
+		if first_host:
+			Session.host_lobby({name = "E2E cycles", public = false, capacity = 4, late_join = true})
+			if not await _step("lobby %d created" % i, func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+			_mark("l%d" % i, Session.lobby_code())
+			if not await _step("lobby %d: client joined" % i, func() -> bool: return Session.roster.size() == 2, 60): return false
+			if i % 2 == 1:
+				await _mark_wait("b_left%d" % i, 30)
+				if not await _step("lobby %d: client left" % i, func() -> bool: return Session.roster.size() == 1, 10): return false
+				_mark("a_saw_left%d" % i)
+				if not await _step("lobby %d: client rejoined" % i, func() -> bool: return Session.roster.size() == 2, 60): return false
+			if i < 10:
+				if not _settings_ops(i): return false
+			await _mark_wait("b_ready%d" % i, 30)
+			if Session.end_session() != "": return false
+			if not await _step("lobby %d ended" % i, func() -> bool: return Session.state == Session.State.MAIN_MENU, 20): return false
+			await _mark_wait("b_menu%d" % i, 30)
+		else:
+			var code := (await _mark_wait("l%d" % i, 90)).strip_edges()
+			if Session.join_by_code(code) != "": return false
+			if not await _step("lobby %d joined" % i, func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+			if i % 2 == 1:
+				await Session.leave()
+				if not await _step("lobby %d left" % i, func() -> bool: return Session.state == Session.State.MAIN_MENU, 20): return false
+				_mark("b_left%d" % i)
+				await _mark_wait("a_saw_left%d" % i, 30)
+				if Session.join_by_code(code) != "": return false
+				if not await _step("lobby %d rejoined" % i, func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+			var mode: Voice.Mode = [Voice.Mode.PUSH_TO_TALK, Voice.Mode.OFF, Voice.Mode.VOICE_ACTIVATION][i % 3]
+			Voice.set_mode(mode)
+			if not await _step("lobby %d: voice mode %s, channel kept" % [i, Voice.Mode.keys()[mode]], func() -> bool:
+					return Voice.effective_mode() == mode and Voice.transport.is_connected_to_channel() \
+						and Voice.mic.is_requested(&"session") == (mode != Voice.Mode.OFF), 10): return false
+			_mark("b_ready%d" % i)
+			if not await _step("lobby %d ended by the host" % i, func() -> bool: return Session.state in [Session.State.FAILED, Session.State.MAIN_MENU], 30): return false
+			Session.acknowledge_failure()
+			if not await _step("lobby %d: voice released" % i, func() -> bool: return Voice.transport.state == VoiceTransport.State.OFF \
+					and not Voice.mic.is_requested(&"session"), 10): return false
+			_mark("b_menu%d" % i)
+		await get_tree().create_timer(0.3).timeout
+		var m := _metric("lobby %d (menu)" % i)
+		if i == 1:
+			base = m
+		if i == n_lobby - 1 and n_lobby > 2 and not _growth_ok("lobby cycles", base, m, 15, 400): return false
+	Voice.set_mode(Voice.Mode.VOICE_ACTIVATION)
+	# Phase 2: match restarts and returns to the lobby.
+	if first_host:
+		Session.host_lobby({name = "E2E cycles match", public = false, capacity = 4, late_join = true})
+		if not await _step("match lobby created", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+		_mark("m_code", Session.lobby_code())
+		if not await _step("client in the match lobby", func() -> bool: return Session.roster.size() == 2, 60): return false
+		Session.set_ready(true)
+		if not await _step("all ready", func() -> bool: return Session.all_ready(), 30): return false
+		if Session.start_match() != "": return false
+		if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE and WorldSync.players.size() == 2, 40): return false
+		var mbase := {}
+		for i in n_match:
+			_toggle_first_door()
+			if i % 5 == 4:
+				if Admin.return_to_lobby() != "": return false
+				if not await _step("match %d: back in the lobby" % i, func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 20): return false
+				Session.set_ready(true)
+				if not await _step("match %d: all ready" % i, func() -> bool: return Session.all_ready(), 30): return false
+				if Session.start_match() != "": return false
+			else:
+				var old_match := Session.match_id
+				if Admin.restart_match() != "": return false
+				if not await _step("match %d: restarted" % i, func() -> bool: return Session.match_id != old_match, 20): return false
+			if not await _step("match %d active with both players" % i, func() -> bool: return Session.state == Session.State.ACTIVE \
+					and WorldSync.players.size() == 2 and WorldSync.local_player() != null and Session.roster.values().all(func(e: Dictionary) -> bool: return e.loaded), 40): return false
+			await get_tree().create_timer(0.5).timeout
+			var m := _metric("match %d (active)" % i)
+			if i == 0:
+				mbase = m
+			if i == n_match - 1 and n_match > 2 and not _growth_ok("match cycles", mbase, m, 30, 600): return false
+		_mark("m_done")
+	else:
+		var code := (await _mark_wait("m_code", 120)).strip_edges()
+		if Session.join_by_code(code) != "": return false
+		if not await _step("match lobby joined", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+		var done := _dir().path_join("mark_m_done.txt")
+		var deadline := Time.get_ticks_msec() + 60000 + n_match * 30000
+		while not FileAccess.file_exists(done):
+			if Time.get_ticks_msec() > deadline or Session.state in [Session.State.FAILED, Session.State.MAIN_MENU]:
+				_log("STEP FAIL match cycles on the client (state %s, error '%s')" % [Session.State.keys()[Session.state], Session.last_error])
+				return false
+			if Session.state == Session.State.LOBBY and not bool(Session.roster.get(Session.local_user_id(), {}).get("ready", true)):
+				Session.set_ready(true)
+			await get_tree().create_timer(0.1).timeout
+		_metric("match cycles done (client)")
+	if not await _step("both in the match", func() -> bool: return Session.state == Session.State.ACTIVE and Session.connected_count() == 2, 30): return false
+	# Phase 3: voluntary transfers back and forth.
+	var target := Session.epoch + n_transfer
+	var deadline3 := Time.get_ticks_msec() + n_transfer * 30000 + 30000
+	var transfers := 0
+	while Session.epoch < target or Session.recovery.is_active() or not Session.link_up():
+		if Time.get_ticks_msec() > deadline3:
+			_log("STEP FAIL transfers: epoch %d of %d, recovery %s" % [Session.epoch, target, Session.recovery.summary()])
+			return false
+		if Session.epoch < target and Session.is_host and _stable(2):
+			await get_tree().create_timer(1.0).timeout
+			if Session.is_host and _stable(2):
+				var door_open := _toggle_first_door()
+				_mark("t%d" % Session.epoch, "1" if door_open else "0")
+				var offer := Session.recovery_node.offer_transfer(_other_user())
+				if offer != "":
+					_log("STEP FAIL transfer offer refused: %s" % offer)
+					return false
+				transfers += 1
+				var epoch := Session.epoch
+				if not await _step("transfer %d handed over" % transfers, func() -> bool: return Session.epoch > epoch and not Session.is_host, 30): return false
+		elif Session.is_host and Session.epoch > 0 and FileAccess.file_exists(_dir().path_join("mark_t%d.txt" % (Session.epoch - 1))) \
+				and not FileAccess.file_exists(_dir().path_join("mark_checked%d.txt" % Session.epoch)) and _stable(2):
+			var expected := FileAccess.get_file_as_string(_dir().path_join("mark_t%d.txt" % (Session.epoch - 1))) == "1"
+			if bool(_first_door().get_state().open) != expected:
+				_log("STEP FAIL door state lost in transfer to epoch %d" % Session.epoch)
+				return false
+			_mark("checked%d" % Session.epoch)
+		await get_tree().create_timer(0.1).timeout
+	_log("step ok: transfers done (epoch %d, %d offered here)" % [Session.epoch, transfers])
+	_metric("after transfers")
+	_mark("p3_%s" % ("a" if first_host else "b"))
+	await _mark_wait("p3_%s" % ("b" if first_host else "a"), 60)
+	# Phase 4: simulated host losses; the lost host rejoins as a regular player.
+	var loss_target := Session.epoch + n_loss
+	var deadline4 := Time.get_ticks_msec() + n_loss * 90000 + 30000
+	var losses := 0
+	while not (Session.is_in_session() and Session.epoch >= loss_target and not Session.recovery.is_active() and _stable(2)):
+		if Time.get_ticks_msec() > deadline4:
+			_log("STEP FAIL host losses: epoch %d of %d, state %s" % [Session.epoch, loss_target, Session.State.keys()[Session.state]])
+			return false
+		if Session.epoch < loss_target and Session.is_host and _stable(2):
+			await get_tree().create_timer(1.5).timeout
+			if Session.is_host and _stable(2):
+				losses += 1
+				var lost_epoch := Session.epoch
+				_log("simulated host loss %d at epoch %d" % [losses, lost_epoch])
+				Session.recovery_node.dev_host_loss()
+				if not await _step("loss %d: back in the menu" % losses, func() -> bool: return Session.state == Session.State.MAIN_MENU, 20): return false
+				await get_tree().create_timer(0.5).timeout
+				if losses > 1:
+					await _mark_wait("host_e%d" % (lost_epoch + 1), 60)  # the other player took over
+				if Session.rejoin_last() != "": return false
+				if losses == 1:
+					# Rejoining while the takeover is still running: the lobby still names the old
+					# server, so the join may time out; the retry after the takeover must work.
+					if not await _step("loss 1: immediate rejoin settled", func() -> bool: return Session.state == Session.State.FAILED \
+							or (Session.state == Session.State.ACTIVE and Session.link_up() and not Session.recovery.is_active()), 90): return false
+					if Session.state == Session.State.FAILED:
+						_log("loss 1: rejoin during the takeover failed as observed before (%s); retrying" % Session.last_error.left(60))
+						Session.acknowledge_failure()
+						await _mark_wait("host_e%d" % (lost_epoch + 1), 60)
+						if Session.rejoin_last() != "": return false
+				if not await _step("loss %d: rejoined the new host" % losses, func() -> bool: return Session.state == Session.State.ACTIVE \
+						and not Session.is_host and Session.epoch > lost_epoch and Session.link_up() and not Session.recovery.is_active(), 90): return false
+				_metric("after loss %d (rejoined)" % losses)
+		elif Session.is_host and Session.state == Session.State.ACTIVE and not Session.recovery.is_active() \
+				and not FileAccess.file_exists(_dir().path_join("mark_host_e%d.txt" % Session.epoch)):
+			_mark("host_e%d" % Session.epoch)
+		await get_tree().create_timer(0.1).timeout
+	_log("step ok: host losses done (epoch %d, %d lost here)" % [Session.epoch, losses])
+	if not await _step("door, roster and characters consistent", func() -> bool: return WorldSync.players.size() == 2 \
+			and Session.roster.size() == 2 and WorldSync.local_player() != null, 10): return false
+	_mark("p4_%s" % ("a" if first_host else "b"))
+	await _mark_wait("p4_%s" % ("b" if first_host else "a"), 120)
+	await get_tree().create_timer(0.5).timeout
+	if Session.is_host:
+		if Session.end_session() != "": return false
+	if not await _step("session ended", func() -> bool: return Session.state in [Session.State.FAILED, Session.State.MAIN_MENU], 30): return false
+	Session.acknowledge_failure()
+	RejoinRecord.clear()
+	Settings.reset_category("camera")
+	Settings.reset_category("gameplay")
+	Settings.reset_category("graphics")
+	Settings.save_now()
+	_metric("end")
+	_log("cycles done in %.0f s" % ((Time.get_ticks_msec() - started) / 1000.0))
+	return true
+
+
+## Both players connected, loaded and synchronized, no recovery running.
+func _stable(players: int) -> bool:
+	return Session.state == Session.State.ACTIVE and not Session.recovery.is_active() and Session.link_up() \
+		and Session.connected_count() == players and Session.roster.values().all(func(e: Dictionary) -> bool: return e.loaded)
+
+
+## Five representative settings operations per call (camera, gameplay, graphics, persistence).
+func _settings_ops(i: int) -> bool:
+	Settings.set_setting("camera/fov", 60 + i * 3)
+	Settings.set_setting("gameplay/sprint_mode", "toggle" if i % 2 == 0 else "hold")
+	Settings.set_setting("graphics/preset", ["low", "medium", "high", "ultra"][i % 4])
+	if not Settings.save_now():
+		_log("STEP FAIL settings save %d" % i)
+		return false
+	Settings.reset_category("camera")
+	var ok: bool = int(Settings.get_setting("camera/fov")) == int(Settings._resolve_default(Settings._defs["camera/fov"])) \
+		and Settings.get_setting("graphics/preset") == ["low", "medium", "high", "ultra"][i % 4]
+	if not ok:
+		_log("STEP FAIL settings operations %d" % i)
+	return ok
+
+
+func _metric(tag: String) -> Dictionary:
+	var m := {mem = Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0, objects = int(Performance.get_monitor(Performance.OBJECT_COUNT)),
+		nodes = int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)), orphans = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)),
+		resources = int(Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT))}
+	_log("METRIC %s mem=%.1fMB objects=%d nodes=%d orphans=%d resources=%d" % [tag, m.mem, m.objects, m.nodes, m.orphans, m.resources])
+	return m
+
+
+## B06-U16: on the main menu with nothing focused, an arrow key focuses the first control and does
+## nothing else (no screen change); Escape with nothing focused is left alone.
+func _keyboard_focus_fallback() -> bool:
+	if not await _step("main menu shown", func() -> bool: return App.instance._screen_kind == "main", 20): return false
+	await get_tree().process_frame
+	var owner := get_viewport().gui_get_focus_owner()
+	if owner:
+		owner.release_focus()
+	var press := func(keycode: Key) -> void:
+		for pressed in [true, false]:
+			var key := InputEventKey.new()
+			key.keycode = keycode
+			key.physical_keycode = keycode
+			key.pressed = pressed
+			Input.parse_input_event(key)
+	press.call(KEY_ESCAPE)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if get_viewport().gui_get_focus_owner() != null:
+		_log("STEP FAIL keyboard focus: Escape took the focus")
+		return false
+	press.call(KEY_DOWN)
+	return await _step("keyboard focus: an arrow key focuses the menu", func() -> bool:
+		return get_viewport().gui_get_focus_owner() is Button and App.instance._screen_kind == "main", 3)
+
+
+## Task 37 (`--e2e-profile`, measurement only): frame cost per system on the host while the clients
+## walk. Average process and physics time over 1.5 s with everything running, then over 1.5 s with
+## one system's processing disabled (the node and its children); the difference is its cost.
+func _profile_systems() -> void:
+	var me := WorldSync.local_player()
+	var systems := {
+		Acoustics = [Acoustics], Voice = [Voice], WorldSync = [WorldSync], StateSync = [StateSync], Audio = [Audio],
+		remote_players = WorldSync.players.values().filter(func(p: Node) -> bool: return p != me),
+		local_player = [me],
+		world_entities = WorldSync.entities.filter(func(e: Node) -> bool: return is_instance_valid(e)),
+	}
+	for key: String in systems:
+		var nodes: Array = systems[key]
+		var on := await _frame_cost(1.5)
+		var modes: Array = nodes.map(func(node: Node) -> int: return node.process_mode)
+		for node: Node in nodes:
+			node.process_mode = Node.PROCESS_MODE_DISABLED
+		var off := await _frame_cost(1.5)
+		for i in nodes.size():
+			if is_instance_valid(nodes[i]):
+				(nodes[i] as Node).process_mode = modes[i]
+		_log("PROFILE %s (%d nodes): process %.3f ms (%.3f without), physics %.3f ms (%.3f without), %d frames" % [
+			key, nodes.size(), on.x, off.x, on.y, off.y, int(on.z)])
+
+
+## Average TIME_PROCESS and TIME_PHYSICS_PROCESS (ms) over the given time, and the frame count.
+func _frame_cost(seconds: float) -> Vector3:
+	var sum := Vector2.ZERO
+	var frames := 0
+	var until := Time.get_ticks_msec() + int(seconds * 1000.0)
+	while Time.get_ticks_msec() < until:
+		await get_tree().process_frame
+		sum += Vector2(Performance.get_monitor(Performance.TIME_PROCESS), Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)) * 1000.0
+		frames += 1
+	return Vector3(sum.x / maxi(1, frames), sum.y / maxi(1, frames), frames)
+
+
+## Node and object counts in the same state must not grow with the cycles; no orphan nodes.
+func _growth_ok(label: String, first: Dictionary, last: Dictionary, max_nodes: int, max_objects: int) -> bool:
+	var ok: bool = int(last.nodes) - int(first.nodes) <= max_nodes and int(last.objects) - int(first.objects) <= max_objects and int(last.orphans) == 0
+	_log("%s %s: nodes %d -> %d, objects %d -> %d, orphans %d, memory %.1f -> %.1f MB" % ["step ok:" if ok else "STEP FAIL", label,
+		first.nodes, last.nodes, first.objects, last.objects, last.orphans, first.mem, last.mem])
+	return ok
 
 
 func _dev_tools_node() -> Node:

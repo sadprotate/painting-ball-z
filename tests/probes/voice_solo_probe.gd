@@ -97,6 +97,5 @@ func _check(condition: bool, label: String) -> void:
 
 func _finish() -> void:
 	print("VOICE SOLO %d failures %s" % [_failures.size(), str(_failures)])
-	Audio.stop_all()
-	await get_tree().process_frame
+	await Audio.shutdown()  # stop and release playing streams before quit
 	get_tree().quit(0 if _failures.is_empty() else 1)

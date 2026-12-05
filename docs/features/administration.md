@@ -49,13 +49,15 @@ Batch 03 Tasks 25–34. Host-authoritative; nothing here is a scoreboard (no sco
 F3 `Admin:` line (`Admin.diagnostics_text()`): host controls or player, number muted by the host, (host only) excluded identities this session, running vote (target name, Yes/required, No, seconds left) or none; "Admin: -" outside a session. Counts and names only.
 
 ## Batch 04 entry points
-Host migration and reconnection must carry over: `Session.excluded` and `Session.admin_muted` (host-only, keyed by stable id; re-apply `Voice.transport.set_admin_mute` on the new host), the roster `muted` flags, and cancel any running vote (`Admin` host state `_vote` is not migrated; cooldowns may reset). Device holders are part of `VoiceDevice.get_state()`; the recorder is local and never migrates. Reconnect within the reservation window must still refuse excluded ids (the handshake check already does).
+Batch 03 planning note, implemented in Batch 04: see "Recovery and host changes" below (exclusions, admin mutes and vote cooldowns migrate; a running vote is cancelled; device holders migrate as entity state; the recorder stays local; excluded ids stay refused on reconnection).
 
 ## Recovery and host changes (Batch 04)
 - Authority follows the gameplay host (`Session.is_host`): after a transfer or migration the new host
   gets every host control and the old host none (it returns as a regular player, or is reserved/released).
 - Migrated with the `session`/`admin` state sections (recovery.md): exclusions, admin mutes (reapplied
-  to the voice transport by `Session.become_host`), vote-kick cooldowns (as ages), next vote id.
+  to the voice transport by `Session.become_host`), vote-kick cooldowns (as ages), next vote id. The
+  `admin` section has a validator (`Admin.validate_section`): a malformed section is rejected before
+  restore instead of resetting the cooldown tables (O-11).
 - An active vote is cancelled on every host change (`Session.host_changed`) or recovery phase on a
   client, with the local notice "The vote was cancelled because the host changed."; votes are refused
   while recovering ("Votes are paused while the session recovers."); thresholds count connected players
@@ -68,6 +70,7 @@ Host migration and reconnection must carry over: `Session.excluded` and `Session
   and stays there after the old host reconnects; host global mute blocks intercom, radio and the local
   recording station; a kicked player cannot rejoin a joinable active match (repeated attempts); End
   Session returns both PCs to the main menu: PASS.
+- Human (Batch 06 final validation, owner, real EOS, desktop + laptop, 2026-12-05): host global mute and its restrictions (not overridable by the muted player, local recorder restricted), unmute, Restart Match with a world reset, Return Everyone to Lobby, a new match from the lobby, End Session, Make Host: PASS.
 
 ## Tests
 | Test | Command | Result |
@@ -78,8 +81,9 @@ Host migration and reconnection must carry over: `Session.excluded` and `Session
 | Vote group (three instances, local ENet) | `bash tests/e2e/run_group.sh <godot> <dir> host_vote client_vote,client_target --provider=enet` | PASS: vote against the host refused; vote 1 (2 of 3 needed): initiator auto-Yes, duplicate refused, target Yes refused, target No + host No → failed early; cooldown refused; vote 2 cancelled when the target left (target rejoins, not excluded); vote 3 passed with the host's Yes → target removed by vote, rejoin refused |
 | Layout | `screenshot_probe ... --shot-match --shot-players` | checked once (Batch 03) |
 | Real EOS: lobby kick, hard mute, two PCs | — | PASS (owner: Batch 03 approval; Batch 04 B13–B15) |
-| Real multiplayer vote kick and other 3+ player human tests | — | Deferred to Batch 06 (owner decision, Batch 03 round 2); the automated group and unit rules above stay in the regression suite |
+| Real multiplayer vote kick and other 3+ player human tests | — | Deferred to Batch 06 (owner decision, Batch 03 round 2), then deferred after MFT 1.0.0 (owner-accepted, docs/batch06/PLAYTEST.md; not passed); the automated group and unit rules above stay in the regression suite |
 
 ## History
 - Batch 03 T37: F3 admin line. T36: `PlayersSign` in the arena explains the panel, vote kick and host controls.
 - Batch 03 T25–T34: player management panel, per-player volume/mute UI, host global mute, kick with session exclusion, vote kick, host controls, restart/return/end. Found by the admin pair: a restarted world could start without characters when the new world was created before the old one was freed (same frame) → `WorldSync.attach_world` now detaches the previous world.
+- Batch 06 (BUG_REGISTER.md): a host entering a handover cancels the running vote through `_host_cancel`, so the target gets its cooldown before the state is handed on (R06; a vote running when the host crashes is still lost without cooldown); a globally muted player who becomes host is unmuted (`become_host`, V02); kicking a player the new host waits for ends the restore wait (R09); host menu and volume focusable (U07).

@@ -12,7 +12,7 @@ extends RefCounted
 ## Safety: display mode, monitor and resolution changes are applied as pending values
 ## (Settings.set_pending) with a 15 s "Keep these display settings?" confirmation (DisplayConfirm);
 ## nothing is saved until Keep, and Revert or the timeout restores the previous configuration. At
-## launch a missing monitor falls back to the first one and a resolution larger than the monitor to
+## launch a missing monitor falls back to the primary one and a resolution larger than the monitor to
 ## the largest that fits. Command-line display options (--windowed, --fullscreen, --resolution,
 ## --position, --screen, -w, -f, -m) take precedence over the saved settings, which is also the
 ## recovery path: start the game with --windowed.
@@ -52,8 +52,13 @@ static func display_locked() -> bool:
 	return false
 
 
+## The saved monitor, or the primary one when it is no longer connected (B06-U15: used to clamp to
+## the last monitor, unlike the documented fallback).
 static func screen_index() -> int:
-	return clampi(int(Settings.get_setting("video/monitor")), 0, maxi(0, DisplayServer.get_screen_count() - 1))
+	var index := int(Settings.get_setting("video/monitor"))
+	if index >= 0 and index < DisplayServer.get_screen_count():
+		return index
+	return clampi(DisplayServer.get_primary_screen(), 0, maxi(0, DisplayServer.get_screen_count() - 1))
 
 
 static func monitor_choices() -> Array:

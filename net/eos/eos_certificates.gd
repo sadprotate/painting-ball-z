@@ -64,7 +64,7 @@ func verify_and_log(host: String) -> void:
 	server = await verify_server(host)
 	_verifying = false
 	var meaning := {
-		trusted = "this PC's Windows roots verify it (restart MFT if voice still fails)",
+		trusted = "this PC's Windows roots verify it (restart %s if voice still fails)" % Product.game_name(),
 		untrusted = "this PC's Windows roots do not verify it (missing root certificate, or a program intercepting secure connections)",
 		unreachable = "no connection to it (firewall, proxy or network)",
 	}
@@ -237,7 +237,7 @@ func repair(executable := "", arguments := PackedStringArray()) -> Dictionary:
 		AppLog.warn("eos", "Voice certificate repair: Windows' curl.exe was not found; nothing was run.")
 		changed.emit()
 		return {ok = false, detail = "curl.exe not found",
-			message = "This version of Windows cannot run the repair (curl.exe is missing). Run Windows Update, then restart MFT."}
+			message = "This version of Windows cannot run the repair (curl.exe is missing). Run Windows Update, then restart %s." % Product.game_name()}
 	var args := arguments if not arguments.is_empty() else PackedStringArray(["--silent", "--show-error", "--output", "NUL",
 		"--max-time", str(REPAIR_TIMEOUT_SEC), "--write-out", "HTTP %{http_code}", REPAIR_URL])
 	repair_state = "running"
@@ -258,7 +258,7 @@ func repair(executable := "", arguments := PackedStringArray()) -> Dictionary:
 		server = ""  # the next check reads the store again
 	changed.emit()
 	if ok:
-		return {ok = true, detail = detail, message = "Windows now has a root certificate that Epic's voice service uses (%s). Restart MFT to connect voice." % _present_roots()}
+		return {ok = true, detail = detail, message = "Windows now has a root certificate that Epic's voice service uses (%s). Restart %s to connect voice." % [_present_roots(), Product.game_name()]}
 	return {ok = false, detail = detail, message = ("Windows did not add the missing root certificate (%s). Automatic root certificate updates may be turned off on this PC, "
 		+ "or Microsoft's update servers could not be reached. Run Windows Update, then try again.") % detail}
 

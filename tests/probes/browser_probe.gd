@@ -54,7 +54,7 @@ func _ready() -> void:
 	# Playtest C05: after a failed join, the browser must search again on its own.
 	Session.open_browser()
 	await get_tree().process_frame
-	var error := Session.join_by_code(LobbyCode.generate(int(Product.online("lobby_code_length", 6))))
+	var error := Session.join_by_code(LobbyCode.generate(Product.lobby_code_length()))
 	await _wait(func() -> bool: return Session.state == Session.State.FAILED, 60)
 	_check("join with an unused code fails", error == "" and Session.state == Session.State.FAILED, error if error != "" else Session.last_error)
 	Session.acknowledge_failure()

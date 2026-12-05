@@ -130,9 +130,7 @@ func _ready() -> void:
 	print("SHOT saved ", shot)
 	if opts.has("--shot-stats"):
 		_print_stats(image)
-	Audio.stop_all()  # release playing streams before exit (no leak report)
-	await get_tree().process_frame
-	await get_tree().process_frame
+	await Audio.shutdown()  # stop and release playing streams before quit
 	get_tree().quit()
 
 

@@ -55,7 +55,7 @@ func _ready() -> void:
 	_chat_log.selection_enabled = true
 	right.add_child(UIKit.expand(_chat_log, true))
 	var chat_row := UIKit.hbox()
-	_chat_input = UIKit.line_edit("Type a message and press Enter", int(Product.online("chat_max_length", 200)))
+	_chat_input = UIKit.line_edit("Type a message and press Enter", Product.chat_max_length())
 	_chat_input.text_submitted.connect(func(_t: String) -> void: _send_chat())
 	chat_row.add_child(_chat_input)
 	chat_row.add_child(UIKit.button("Send", _send_chat))
@@ -172,8 +172,8 @@ func _start() -> void:
 
 func _leave() -> void:
 	var choice := await ModalDialog.ask(App.instance.dialog_layer(), "Leave lobby",
-		"Leave this lobby and return to the main menu?" + ("\nAs the host, this closes the lobby for everyone." if Session.is_host else ""),
-		["Leave", "Stay"])
+		"Leave this lobby and return to the main menu?" + Session.host_leave_note(),
+		["Leave", "Stay"], "", self)  # B06-U08: closes with the lobby screen
 	if choice == "Leave":
 		Session.leave()
 

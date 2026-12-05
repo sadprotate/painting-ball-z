@@ -6,7 +6,9 @@ extends NetworkProvider
 ## a UDP port on 127.0.0.1 (or `--enet-address=<ip>`). Diagnostics label it as LOCAL.
 ## Instances on the same PC share a small lobby record (user://enet_lobbies/<code>.cfg: status,
 ## late join, epoch, player counts) so late-join checks and the epoch after a host change can be
-## tested locally; it is not an arbiter (has_lobby_service() stays false, recovery.md).
+## tested locally. It is not a lobby service (has_lobby_service() stays false, recovery.md), but
+## it refuses a stale host's update: when the record names another host with a newer epoch, the
+## update fails and lobby_owner_changed tells this PC to step down, as EOS ownership would (B06-S13).
 
 const BASE_PORT := 24600
 const PORT_RANGE := 200
@@ -37,11 +39,11 @@ func start() -> void:
 
 
 func create_lobby(options: Dictionary) -> Dictionary:
-	var code := LobbyCode.generate(int(Product.online("lobby_code_length", 6)))
+	var code := LobbyCode.generate(Product.lobby_code_length())
 	_lobby = {
 		id = LobbyCode.lobby_id_for(code), code = code, host_id = local_user_id,
 		name = str(options.get("name", "Lobby")), host_name = str(options.get("host_name", "")),
-		capacity = int(options.get("capacity", Product.max_players())), members = 1,
+		capacity = clampi(int(options.get("capacity", Product.max_players())), 1, Product.max_players()), members = 1,
 		status = "waiting", app_version = Product.version(), protocol = Product.protocol_version(),
 		late_join = bool(options.get("late_join", false)), public = bool(options.get("public", true)),
 	}
@@ -67,6 +69,12 @@ func join_lobby(lobby: Dictionary) -> Dictionary:
 
 
 func update_lobby(attributes: Dictionary) -> Dictionary:
+	var record := _read_record(str(_lobby.get("code", "")))
+	var owner := str(record.get("host_id", ""))
+	if owner != "" and owner != local_user_id and int(record.get("epoch", 0)) > int(attributes.get("epoch", _lobby.get("epoch", 0))):
+		AppLog.warn("online", "Local lobby record: another player hosts epoch %d; not overwriting it." % int(record.epoch))
+		lobby_owner_changed.emit.call_deferred(owner)
+		return AsyncOp.failure("Another player hosts this lobby now.")
 	_lobby.merge(attributes, true)
 	_write_record()
 	return AsyncOp.success()

@@ -148,6 +148,7 @@ func show_category(id: String) -> void:
 	for child in _page.get_children():
 		_page.remove_child(child)
 		child.queue_free()
+	_page.remove_meta(&"group")  # B06-U13: a rebuilt page starts its section headings again
 	_rows.clear()
 	_meter = null
 	_tx_label = null
@@ -526,7 +527,7 @@ func _input(event: InputEvent) -> void:
 	elif event.is_action_pressed("ui_category_prev"):
 		get_viewport().set_input_as_handled()
 		_switch_category(-1)
-	elif event.is_action_pressed("pause_menu") or event.is_action_pressed("ui_cancel"):
+	elif UIKit.menu_key(event, &"pause_menu") or event.is_action_pressed("ui_cancel"):
 		# An open option list closes first (Godot handles its own Escape/B).
 		get_viewport().set_input_as_handled()
 		Audio.play_ui(&"back")

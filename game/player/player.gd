@@ -20,6 +20,10 @@ signal view_changed(first_person: bool)
 enum Gait { IDLE, WALK, SPRINT, CROUCH }
 
 const WORLD_LAYER := 1
+## Flashlight position on the head: ahead of the first-person hands (no self-shadow). Pulled back
+## toward the head when a surface is closer (_place_flashlight, B06-W10).
+const FLASHLIGHT_OFFSET := Vector3(0.06, -0.08, -0.62)
+const FLASHLIGHT_SURFACE_GAP := 0.08
 const PLAYER_LAYER := 2
 
 var config: PlayerConfig
@@ -147,6 +151,7 @@ func _process(delta: float) -> void:
 	_prev_yaw = rotation.y
 	head.position.y = lerpf(config.eye_height, config.crouch_eye_height, crouch_amount)
 	head.rotation.x = pitch
+	_place_flashlight()
 	_update_rig(delta)
 
 
@@ -570,7 +575,7 @@ func set_flashlight(on: bool) -> void:
 	if on and _flashlight == null:
 		_flashlight = SpotLight3D.new()
 		_flashlight.name = "Flashlight"
-		_flashlight.position = Vector3(0.06, -0.08, -0.62)  # ahead of the first-person hands (no self-shadow)
+		_flashlight.position = FLASHLIGHT_OFFSET
 		_flashlight.light_color = config.flashlight_color
 		_flashlight.light_energy = config.flashlight_energy
 		_flashlight.spot_range = config.flashlight_range
@@ -584,6 +589,23 @@ func set_flashlight(on: bool) -> void:
 	if _flashlight:
 		_flashlight.visible = on
 	Audio.play_at(&"flashlight_click", head.global_position, -3.0 if is_local else -6.0, 1.05 if on else 0.95, &"quiet")
+
+
+## B06-W10: facing a wall or closed door at arm's length, the fixed offset put the light behind the
+## surface (lighting the far side, leaving the surface in front dark). The light moves back along
+## its offset to just before the first surface between the head and its usual place.
+func _place_flashlight() -> void:
+	if _flashlight == null or not flashlight_on or not is_inside_tree():
+		return
+	var origin := head.global_position
+	var target := head.to_global(FLASHLIGHT_OFFSET * ((FLASHLIGHT_OFFSET.length() + FLASHLIGHT_SURFACE_GAP) / FLASHLIGHT_OFFSET.length()))
+	var hit := get_world_3d().direct_space_state.intersect_ray(
+			PhysicsRayQueryParameters3D.create(origin, target, PlayerInteractor.RAY_MASK, [get_rid()]))
+	var fraction := 1.0
+	if not hit.is_empty():
+		var reach := maxf(0.0, origin.distance_to(hit.position) - FLASHLIGHT_SURFACE_GAP)
+		fraction = clampf(reach / FLASHLIGHT_OFFSET.length(), 0.05, 1.0)
+	_flashlight.position = FLASHLIGHT_OFFSET * fraction
 
 
 func _update_rig(delta: float) -> void:

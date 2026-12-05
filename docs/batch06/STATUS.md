@@ -1,8 +1,8 @@
 # Batch 06 — Final Validation & Template Preparation: status
 
-Branch: `MFT-06-PG` (from `main` @ `a154aee`). Developer: PG. Target validation version: 0.0.6 (MFT 1.0.0 not assigned; owner authorization required).
+Branch: `MFT-06-PG` (from `main` @ `a154aee`). Developer: PG. Validation version 0.0.6 (prerelease `v0.0.6-batch06-playtest`); official template version 1.0.0 assigned by the owner at closure.
 
-**State: in progress.**
+**State: completed and human-approved (2026-12-05).** Batch 06 approved by the owner after a desktop + laptop EOS playtest; merge into `main` and the official MFT 1.0.0 release authorized ("Closure" below). The original seven-batch roadmap is complete.
 
 ## Tasks
 ### Phase A — Baseline and preparation
@@ -274,7 +274,25 @@ Consolidated from docs/batch03–05 PLAYTEST.md/STATUS.md and the feature docs a
   - observations O-14 and O-15 accepted;
   - the release targets the tested code commit `0da4b99`, and the records follow in a docs-only commit.
 
+## Closure (owner brief "Batch 06 Final Approval, Merge and Official 1.0.0 Release", 2026-12-05, PROMPT.md)
+- [x] C01 — State verified: working directory: PG's MFT project folder, branch `MFT-06-PG` equal to `origin/MFT-06-PG` (`fa882d3`), no merge/rebase/cherry-pick/bisect in progress, no stashes, prerelease `v0.0.6-batch06-playtest` on `0da4b99`; only documents changed after the tested commit. `main` = `origin/main` = `a154aee` (ancestor of the branch). Branches `MFT-00..06-PG` and the 15 tags present.
+- [x] C02 — Final human validation recorded (PLAYTEST.md "Results"): owner, desktop + laptop over real EOS, Batch 06 approved; no new confirmed defect; the Voice Activation observation was a settings misunderstanding (not registered).
+- [x] C03 — Deferred validation consolidated (PLAYTEST.md "Deferred after MFT 1.0.0"): real 3–8 player sessions and the group checks, packet-loss/latency simulation, higher refresh rates, individual settings and controller checks, other controller models, radio/attenuation rechecks; accepted limitations and unconfirmed observations preserved. Not passed; not blocking the owner-approved release.
+- [x] C04 — Bug register finalized ("Final status"): 70 confirmed, 70 resolved, 0 unresolved, 0 Critical, 0 High; history unchanged; no additional confirmed defect in the final playtest.
+- [x] C05 — Documentation closed: this file, PLAYTEST.md, BUG_REGISTER.md, PROMPT.md (closure brief appended), feature docs (architecture, template_guide, README index, testing_diagnostics, recovery, communication, administration, sessions, settings_ui, controls, networking, player, interactions), new root `README.md` (there was none), CLAUDE.md (Batch 06 completed and human-approved, roadmap complete, no Batch 07).
+- [x] C06 — Permanent maintenance principles: CLAUDE.md §11, architecture.md "Template maintenance", template_guide.md "MFT versions and maintenance".
+- [x] C07 — Version 1.0.0: `application/config/version` 1.0.0 (main menu, window title, F3, startup log, EOS product version, export metadata 1.0.0.0 synced into `export_presets.cfg`, package name `MFT-v1.0.0-Windows.zip`); `product/network_protocol_version` stays 4 (no message, RPC or lobby attribute change; the handshake compares app ID and protocol, so 0.0.6 and 1.0.0 builds stay compatible); `product/app_id` MFT, `template_origin` empty and the EOS configuration unchanged. Development history kept (tags `v0.0.x-batchNN-playtest*`).
+- [x] C08 — Feature freeze kept: only `project.godot` (version) and `export_presets.cfg` (metadata synced by the export script) changed outside the documents; no code, scene, asset, renderer, dependency or EOS configuration change.
+- [x] C09 — Version-transition verification on the branch: `eosg_smoke`, `core_config`, compile (139 files), unit (43, 0 failures), `settings_set`/`settings_check`, ENet `session_ui` with the app, `badproto` (protocol mismatch still refused), `gameplay_ui` with the app: 9/9 PASS in 81 s; windowed `input_gate` 63/63 (menus, settings window, gating; D3D12). Export: metadata MFT 1.0.0.0, Visual C++ runtime bundled, every DLL available on clean Windows; exe file properties MFT / MFT / 1.0.0.0; headless smoke: SDK initialized (MFT 1.0.0), "Starting MFT 1.0.0 · protocol 4", signed in to EOS, network online, certificate check at sign-in, exit 0; windowed main menu screenshot: title "MFT 1.0.0", "Version 1.0.0 · network protocol 4", Online (EOS). No stress or endurance rerun (no logic change).
+- [x] C10–C14 — Pull request, merge, official export from the merged `main` commit, tag `v1.0.0`, stable release and repository checks: results in the final report given to the owner and in the GitHub release (the merge commit, tag and artifact checksum cannot be recorded on the branch before merging; nothing is committed directly to `main`). The release notes and the attached `.sha256` hold the artifact size and SHA-256.
+- [x] C15–C16 — Final report given; stopped (no new batch, no 1.0.1, no other repository, no EOS change).
+
+| Release | Commit | ZIP | SHA-256 |
+| --- | --- | --- | --- |
+| [`v1.0.0`](https://github.com/sadprotate/MFT/releases/tag/v1.0.0) (stable, "MFT 1.0.0 — Official Multiplayer Foundation Template") | the merge commit of the Batch 06 pull request on `main` | `MFT-v1.0.0-Windows.zip` | in the release notes and the attached `.sha256` |
+
 ## Decisions
+- **D-C1 (closure):** the release record (merge commit, tag, checksum) is given in the final report and the GitHub release instead of a commit on `main`, which CLAUDE.md forbids; a root `README.md` was created because the brief asks for a project README and none existed.
 - **D-13 (Task 13, routine decision within the brief's own fallback):** keep deterministic join-order host selection. Client↔client latency is not measurable in the current EOS star topology; EOSG offers no raw P2P API, so measurement would need a second mesh peer per player (up to 28 extra connections for eight players) that cannot be validated on one PC. Limitation and future work: recovery.md "Batch 06 Task 13 review". No latency is fabricated and latency to the previous host is not used.
 
 ## Questions

@@ -1,6 +1,6 @@
 # Batch 06 — human validation checklist (validation build 0.0.6)
 
-Targeted list for the owner's own testing: what Batch 06 changed, what automation cannot establish, and the checks carried from Batches 03–05. Nothing here has been human-tested yet; every result starts as NOT RUN. Technical completion (STATUS.md) and human acceptance are separate.
+Targeted list for the owner's own testing: what Batch 06 changed, what automation cannot establish, and the checks carried from Batches 03–05. The owner's final two-PC validation and approval (2026-12-05) are under "Results"; checks the owner did not report stay NOT RUN and are listed under "Deferred after MFT 1.0.0". Technical completion (STATUS.md) and human acceptance are separate.
 
 **Build:** `MFT-v0.0.6-Batch06-Windows.zip` from the GitHub prerelease [`v0.0.6-batch06-playtest`](https://github.com/sadprotate/MFT/releases/tag/v0.0.6-batch06-playtest) (SHA-256 in the release notes and STATUS.md "Releases"). Unzip the whole folder on each PC and run `MFT.exe`. Settings, player name and EOS identity from 0.0.5 are kept (same data folder). If Windows asks whether MFT may use the network, allow it (the prompt can hide behind the game window).
 
@@ -42,9 +42,68 @@ Carried from Batch 03 Part C and Batch 04 Part C; the detailed vote-kick steps a
 | C5 | Up to eight players for 15–30 minutes: walking, objects, voice. Note FPS (F3) on the weakest PC. | Stable session, no growing delay, no disconnects. |
 | C6 | Host selection: compare who becomes host after a crash with the players' pings. | Join-order selection is deterministic; connection-quality selection is not implemented (recovery.md "Batch 06 Task 13 review"); report whether join order gave a poor host in practice. |
 
-## Results
+## Results (owner, desktop + laptop over real EOS; Batch 06 approved 2026-12-05)
+Final essential two-computer validation by the owner with build 0.0.6 (`v0.0.6-batch06-playtest`). **No new confirmed defect.** A row is PASS only for what the owner reported; everything else stays NOT RUN and is deferred (below).
+
 | # | Result | Notes |
 | --- | --- | --- |
-| A1–A6 | NOT RUN | |
-| B1–B9 | NOT RUN | |
-| C1–C6 | NOT RUN | |
+| A1 | PASS (launch) | MFT launched on both PCs; the normal Windows security prompts were accepted. The version text was not reported separately. |
+| A2 | NOT RUN | Deferred (keyboard-only navigation, B06-U16). |
+| A3 | NOT RUN | Deferred (Keep Changes and automatic rollback, B06-U17). |
+| A4 | NOT RUN | F3 was used during the test without a reported problem; the F7 dialogs and an F3 visual review were not reported. |
+| A5 | PASS (part) | Settings opened during gameplay; desktop FOV change, reset of FOV to its default and Save Settings worked. Other settings were not retested individually in Batch 06; the Batch 05 human settings validation stays accepted. |
+| A6 | NOT RUN | The Batch 05 physical-controller validation stays accepted; the rebinding and remaining controller checks are deferred. |
+| B1 | PASS (public) | The desktop hosted a public lobby and the laptop found and joined it; then the laptop hosted and the desktop joined. The browser refreshed by itself in both arrangements. Two-way lobby voice, text chat, ready-up and match start worked. Private-code join was not repeated in Batch 06. |
+| B2 | PASS | Movement fluid and synchronized; sprint, stamina use and regeneration; beach ball pickup and throw on both PCs, satisfactory physics and bouncing; doors and light switches synchronized, also with repeated switching; flashlight and glare. No significant visual synchronization defect. |
+| B3 | PASS (part) | Two-way lobby and gameplay voice, push-to-talk, voice activation, intercom. Host global mute: the muted player could not override it, the local recorder stayed restricted while muted, unmute restored communication. Radios and distance/wall/door attenuation were not explicitly repeated; the muted-while-holding-an-intercom case (B06-V10) was not reported separately. |
+| B4 | NOT RUN | Deferred: automatic reconnection after an interruption without restarting (F8/Wi-Fi). |
+| B5 | NOT RUN | Deferred: reserved reconnection with late joining off. |
+| B6 | NOT RUN | Deferred: End Session during a reconnection (B06-S12). An ordinary End Session passed (session management row). |
+| B7 | PASS | The laptop hosted, the desktop joined, both played. Make Host from the laptop to the desktop, accepted: play resumed after about 1–2 s (owner's observation). The desktop, now host, was ended in Task Manager: the laptop showed the recovery screen, became host and play resumed after about 10 s. The desktop restarted MFT, the main menu offered the reserved session, and it rejoined within the 3 minutes as a regular player while the laptop stayed host; beach ball state preserved, doors, lights and two-way voice working. O-13 (joining during a takeover) was not tested. |
+| B8 | PASS (part) | Ping about 40–60 ms; push-to-talk worked; host mute (B3); desktop FOV changes did not affect the laptop and the laptop's settings stayed its own. Push-to-talk rebinding was not reported. |
+| B9 | PASS (sign-in) | EOS sign-in succeeded on both PCs; attempt counts were not reported. The cause of the earlier laptop timeouts stays unconfirmed (not claimed fixed). |
+| Session management | PASS | Restart Match (world reset), Return Everyone to Lobby, another match from the lobby, End Session (both PCs back to the main menu); both applications exited without reported errors. |
+| Performance (observed) | Accepted by the owner | Desktop about 60 FPS throughout, stable during repeated light switching. Laptop (low-performance hardware) about 60 FPS, occasionally about 50 FPS during repeated light switching. No significant synchronization problem or unacceptable lag. Two players on 60 Hz displays only: no higher-refresh-rate (e.g. 144 Hz) test and no conclusion about eight players. |
+| C1–C6 | NOT RUN | Deferred (three or more players). |
+
+Owner note (not a defect, not registered): microphone transmission heard while using the F3 overlay came from Voice Activation, the selected transmission mode; switching to Push-to-Talk gave the intended behaviour. A settings misunderstanding, confirmed by the owner.
+
+Owner assessment: template successful; no visual bugs worth mentioning, no interface changes wanted; ball physics, doors, lighting, gameplay, synchronization and template cleanliness satisfactory. Batch 06 approved; merge and the official MFT 1.0.0 release authorized.
+
+## Deferred after MFT 1.0.0 (owner-accepted, 2026-12-05)
+These checks do not block the owner-approved template release and are **not passed**. Consolidated from this file, `docs/batch03–05/PLAYTEST.md`, STATUS.md "Baseline: known limitations and outstanding checks (Task 05)" and BUG_REGISTER.md.
+
+**Deferred real-player testing (HUMAN TEST REQUIRED):**
+- Real EOS sessions with three to eight actual players, and real maximum-capacity (eight-player) performance and stability.
+- Several simultaneous human speakers; group intercom and radio communication (Part C2).
+- Group vote kick and group moderation (Part C1; `docs/batch03/PLAYTEST.md` Part C).
+- Group host migration: three or more players, consecutive migrations, reconnecting during a migration, several reserved places, simultaneous late joins (Parts C3–C4).
+- Simultaneous interactions by several actual players.
+- Whether join-order host selection gives a poor host in practice (Part C6).
+
+**Deferred individual checks:**
+- Controlled packet-loss and latency simulation: not run (no supported facility in Godot/ENet; Windows network settings must not be changed). Only in-process stalls were simulated (Task 28).
+- Higher-refresh-rate performance (e.g. 144 Hz): no such monitor was available.
+- Settings not individually human-verified: automatic display rollback after the timeout and Keep Changes (A3), Borderless, multiple monitors, V-Sync, FPS limit, render scale, brightness, graphics presets and options, individual audio settings, Show FPS, crosshair, screen shake, head bob, third-person ranges, Reset All Settings, keyboard-only navigation (A2), keyboard/mouse custom rebinding and conflicts, push-to-talk rebinding with host mute (A5, A6, B8).
+- Controller checks not individually verified: custom rebinding, camera sensitivity, deadzones, LB push-to-talk, prompt switching between devices, two controllers, input while unfocused, additional controller models (only the Batch 05 controller was tested).
+- Radio and distance/wall/door voice attenuation: validated in Batches 03–04, not explicitly repeated in the final playtest.
+- Recovery and session items: automatic reconnection without restarting (B4), reserved reconnection with late joining off (B5), End Session during a reconnection (B6), voice after an F8/Wi-Fi interruption, joining during an active takeover (O-13), private-code join (not repeated in Batch 06).
+- Visual checks of the F7 voice chat setup dialogs and the F3 overlay (A4).
+- Items never reported in Batch 04 (not failed, not passed): A1, A3, A6, B1, B16 application closure, B17 performance glance, B18 laptop sign-in (`docs/batch04/PLAYTEST.md`).
+
+**Accepted limitations (preserved):**
+- Successor chosen by deterministic join order (EOS lobby owner); connection-quality selection is not implemented because client-to-client latency is not measurable in the current EOS setup (Decision D-13; owner decision Batch 04).
+- Joining or rejoining while a host takeover is still running can fail once with "try again"; a retry afterwards works (O-13).
+- EOS recovery behaviour as documented in recovery.md: about 10 s after a host crash (owner's measurements in Batches 04 and 06), about 20 s accepted; a possible small rollback to the latest snapshot after an unexpected host loss.
+- Peer-hosted trust: the host runs and validates the session, so a modified host controls its own session; climb rate is not limited (O-08); an `override.cfg` beside an exported exe changes that player's own copy (O-14).
+- Non-blocking exit messages: the EOSG release message when quitting during sign-in (O-12) and Godot's ReflectionProbe "7 RIDs of type Texture" warning (O-15). The microphone stays open while a failed voice channel retries (O-05).
+- Chat typing needs a keyboard; controllers are validated only on the tested hardware; no refresh-rate setting; Motion Blur, Texture Quality, Anisotropic Filtering and Vibration hidden; one audio output device for all game audio; one Windows account = one EOS identity.
+
+**Unconfirmed observations (cause not established):** intermittent laptop EOS sign-in timeouts (mitigated by automatic retries; not reported in the final playtest; not claimed fixed); ENet packet-loss spikes right after match start (development transport only); F8 not activated on the owner's PCs in Batch 04 (not retested).
+
+**Kinds of validation (kept separate):**
+- *Previously validated by humans:* Batches 01–05 (their PLAYTEST.md "Results").
+- *Final Batch 06 human validation:* "Results" above.
+- *Automated:* ENet regression 30/30, unit 43, compile 139 files, windowed input 63/63 and display probes, real EOS single-identity probes (STATUS.md Tasks 61–62).
+- *Simulated:* ENet cycles, 30-minute endurance, eight simulated players, in-process stalls (Tasks 25–28).
+- *Accepted limitations and unconfirmed observations:* above and BUG_REGISTER.md.

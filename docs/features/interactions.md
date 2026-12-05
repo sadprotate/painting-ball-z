@@ -94,6 +94,7 @@ See player.md "Flashlight": `F` toggles a `SpotLight3D` under the head; the flag
 - Visual (screenshot probe `--shot-match` options, see testing_diagnostics.md): third-person hold pose with both hands on the ball; lighting hall with lamp, spotlight and flashlight. One fix from the captures: flashlight moved ahead of the first-person hands (the hand cast a shadow wedge).
 - Signs: `input_gate_probe` (prompt in view, interact opens the panel, cursor released and input blocked, interact closes without reopening, Escape closes without opening the escape menu) PASS; map probe (6 signs reachable, placeholders resolved) PASS; capture of the open start sign: layout OK. Sign readability at a distance on the laptop: HUMAN TEST REQUIRED.
 - HUMAN TEST REQUIRED: throw feel and the post-throw pause on the thrower's screen, door feel, shadow quality on the laptop, two-PC EOS sync of all objects.
+- Human (Batch 06 final validation, owner, real EOS, desktop + laptop, 2026-12-05): beach ball pickup and throw on both PCs with satisfactory physics and bouncing; doors and light switches synchronized, also under repeated switching: PASS. Simultaneous interactions by several real players: deferred after MFT 1.0.0 (docs/batch06/PLAYTEST.md).
 
 ## History
 - Batch 02 T07, T13–T19: interaction system, ownership, beach ball, doors, switches/fixtures, shadow settings, flashlight.

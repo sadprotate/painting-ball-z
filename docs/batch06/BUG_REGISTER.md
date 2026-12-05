@@ -8,6 +8,22 @@ Every confirmed defect found in Batch 06, including those corrected at once. Upd
 - **Discovery:** Task 07 source audit, split by system into six read-only reviews (sessions, recovery/state/admin, EOS, voice, world/gameplay, settings/input/UI) whose every finding was re-read in the code before it was accepted here (Tasks 08–23). "Code trace" means both the review and the re-check followed the path end to end; nothing below was reproduced with real players.
 - **Verification legend:** `unit` = tests/unit/unit_tests.tscn (43 tests), `compile` = tests/probes/compile_probe.tscn, ENet scenario names = tests/run_regression.sh entries (local ENet, not EOS), `eos:` = real EOS single-identity probes. HUMAN = needs the owner's multi-PC test (PLAYTEST.md).
 
+## Final status (owner approval and MFT 1.0.0, 2026-12-05)
+Recorded results, unchanged: **70 confirmed defects, 70 resolved, 0 unresolved**. By severity: 0 Critical, 0 High, 19 Medium, 45 Low (one latent), 6 Cosmetic. Each defect has a focused test.
+
+The investigation and verification behind them, all recorded in STATUS.md:
+- the six-system audit;
+- the ENet regression (30/30 at Task 62);
+- stress cycles, a 30-minute endurance run and eight simulated players (Tasks 25–27);
+- in-process network stalls (Task 28);
+- the security and integrity review (Tasks 29–33 and 64);
+- controlled refactoring (Tasks 39–46);
+- the isolated template-reuse copy (Tasks 52–56).
+
+Observations O-01–O-15 all have a disposition (below).
+
+The owner's final two-PC human playtest found **no additional confirmed defect** (PLAYTEST.md "Results"; one owner observation was a settings misunderstanding, not a defect). This register does not claim the application is free of defects. Untested group scenarios are listed in PLAYTEST.md "Deferred after MFT 1.0.0".
+
 ## Summary
 | ID | System | Severity | Title | Status |
 | --- | --- | --- | --- | --- |

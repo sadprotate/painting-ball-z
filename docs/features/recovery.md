@@ -367,6 +367,7 @@ unsent work is lost. Players see "Recovering session..." and then "X is now the 
   reservation expiry, kick exclusion, End Session, voice after recovery. Not human-tested (Batch 06):
   reconnection after a temporary interruption without restarting (F8/Wi-Fi), reconnection with late
   joining disabled, three or more players.
+- Human (Batch 06 final validation, owner, real EOS, desktop + laptop, 2026-12-05, build 0.0.6): voluntary transfer laptop → desktop, play resumed after about 1–2 s; the desktop (host) ended in Task Manager → recovery screen on the laptop, takeover, play resumed after about 10 s; the desktop restarted MFT, the main menu offered the reserved session and it rejoined within 3 minutes as a regular player while the laptop stayed host; ball, doors, lights and two-way voice preserved: PASS. Still not human-tested (deferred after MFT 1.0.0, docs/batch06/PLAYTEST.md): reconnection without restarting (F8/Wi-Fi), late joining disabled, three or more players, joining during a takeover (O-13).
 
 ## Batch 06 corrections (docs/batch06/BUG_REGISTER.md)
 - Handover (R01/R03/R08): `_hand_over` runs only in LOBBY/ACTIVE; after a cancelled handover the host re-checks every roster peer (`Session.recheck_peers`), because disconnects are not handled while it runs; `Session.leave` during a handover waits for `handover_ended`, then leaves. The promotion path (`_on_lobby_owner_changed`) starts recovery only when `Session._recoverable()`.

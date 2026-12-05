@@ -1908,3 +1908,588 @@ The final objective is a stable, systematically debugged, security-reviewed, mai
 MFT should become a foundation from which future games can be created without rebuilding networking, communication, character controls, settings, input, multiplayer recovery or session infrastructure.
 Do not make MFT bigger.
 Make what already exists reliable, clean and reusable.
+
+---
+
+# Owner brief, 2026-12-05 — Batch 06 Final Approval, Merge and Official 1.0.0 Release
+
+MFT — Batch 06 Final Approval, Merge and Official 1.0.0 Release
+Developer: PG
+Project: MFT
+Batch: 06 — Final Validation & Template Preparation
+Development branch: MFT-06-PG
+Approved validation version: 0.0.6
+Official template version: 1.0.0
+OWNER APPROVAL
+The owner has completed the essential final human validation using two physical computers connected through EOS.
+The owner considers the original MFT development objective successfully accomplished.
+The owner is satisfied with:
+
+* Existing functionality.
+* Multiplayer connectivity.
+* World synchronization.
+* Character movement.
+* Physics and object interactions.
+* Doors and lighting.
+* Voice communication.
+* Multiplayer recovery.
+* Settings.
+* User interface presentation.
+* Template organization.
+* Overall cleanliness.
+* Reusability.
+
+No new confirmed bugs were identified during the final human playtest.
+No implementation corrections are requested.
+No visual changes are requested.
+No additional features are requested.
+The owner explicitly approves Batch 06 and authorizes its merge into main.
+The owner explicitly authorizes the official MFT 1.0.0 release.
+MFT 1.0.0 will become the first official reusable development foundation for future independent multiplayer games.
+TASK 01 — Verify current project state
+Read CLAUDE.md and the relevant Batch 06 documentation.
+Verify:
+
+* Correct MFT working directory.
+* Current development branch is MFT-06-PG.
+* Current branch status.
+* Local and remote synchronization.
+* Existing v0.0.6 validation release.
+* Exact tested validation commit, reported as 0da4b99.
+* No unfinished Git operations.
+* No unexpected implementation changes after the tested validation build.
+
+Preserve all previous development branches and release tags.
+Do not discard unrelated changes.
+Do not force-push.
+TASK 02 — Record final human validation
+Update the Batch 06 human playtest documentation with the following confirmed results.
+Authentication and lobby connectivity
+
+* MFT successfully launched on desktop and laptop.
+* EOS authentication completed successfully on both computers.
+* Normal Windows security access prompts were accepted.
+* Desktop successfully hosted a public lobby.
+* Laptop successfully discovered and joined the lobby.
+* Laptop subsequently hosted a public lobby.
+* Desktop successfully discovered and joined the lobby.
+* Automatic lobby browser refresh worked in both hosting arrangements.
+* Lobby voice communication worked in both directions.
+* Text chat worked.
+* Ready-up functionality worked.
+* Match startup worked.
+
+Character movement and world synchronization
+
+* Player movement appeared fluid and synchronized.
+* Sprinting worked.
+* Stamina depletion worked.
+* Stamina regeneration worked.
+* Beach ball pickup worked on both computers.
+* Beach ball throwing worked on both computers.
+* Ball physics and bouncing behaved satisfactorily.
+* Door interactions worked and synchronized correctly.
+* Light switches worked and synchronized correctly.
+* Repeated light switching remained functional.
+* Flashlight functionality worked.
+* Flashlight glare worked.
+* No significant visual synchronization defects were observed.
+
+Performance observations
+The owner reported:
+
+* Desktop maintained approximately 60 FPS.
+* Laptop generally maintained approximately 60 FPS.
+* Laptop occasionally dropped to approximately 50 FPS during repeated light switching.
+* Desktop remained stable during repeated light switching.
+* Observed ping was approximately 40–60 milliseconds.
+* No significant perceived synchronization problems or unacceptable lag were reported.
+
+The laptop is comparatively low-performance hardware.
+The owner accepts the observed performance.
+Higher refresh-rate testing was unavailable because the owner's previous monitor was no longer available.
+Do not claim that 144 FPS human testing was performed.
+Do not extrapolate two-player performance into guaranteed eight-player performance.
+Voice communication
+
+* Two-way lobby VOIP worked.
+* Two-way gameplay VOIP worked.
+* Push-to-talk worked.
+* Voice activation worked.
+* Intercom communication worked.
+* Host global mute worked.
+* Administrative restrictions prevented the globally muted player from overriding the mute.
+* Local recorder restrictions worked while globally muted.
+* Global unmute restored communication.
+* Two-way VOIP worked following host migration.
+* Two-way VOIP worked following reconnection.
+
+The owner initially heard unexpected microphone transmission while operating the F3 interface.
+The owner investigated and discovered that Voice Activation was enabled.
+Changing to Push-to-Talk restored the intended behavior.
+The owner confirmed this was a settings misunderstanding, not a game defect.
+Do not register this observation as a confirmed bug.
+Settings
+
+* Settings were accessible during gameplay.
+* Desktop FOV adjustment worked.
+* Changing desktop FOV did not change laptop FOV.
+* Resetting FOV to its default worked.
+* Saving settings worked.
+* Laptop settings remained unaffected by desktop settings changes.
+
+Previously completed Batch 05 human settings and physical controller validation remains accepted.
+Do not claim that every individual setting was retested during Batch 06.
+Session management
+
+* Restart Match worked.
+* World state reset correctly.
+* Return Everyone to Lobby worked.
+* Starting another match from the lobby worked.
+* End Session returned both computers to the main menu.
+
+Voluntary host migration
+The final recovery test used the following arrangement:
+
+* Laptop hosted the public lobby.
+* Desktop joined.
+* Both players entered gameplay.
+* Laptop offered host authority to desktop.
+* Desktop accepted the transfer.
+* Host authority successfully transferred.
+* Gameplay resumed.
+* Voluntary host transfer took approximately one to two seconds according to the owner's observation.
+
+Unexpected host loss
+Following the successful voluntary host transfer:
+
+* Desktop was the active host.
+* Desktop MFT process was terminated through Task Manager.
+* Laptop detected the host loss.
+* Recovery interface appeared.
+* Laptop automatically became the replacement host.
+* Gameplay resumed.
+* Recovery took approximately ten seconds according to the owner's observation.
+
+Reserved player reconnection
+Following unexpected desktop host termination:
+
+* Desktop relaunched MFT.
+* Main menu displayed the available reserved session.
+* Desktop successfully rejoined within the three-minute reservation period.
+* Desktop rejoined as a regular player.
+* Laptop remained host.
+* Beach ball state was preserved.
+* Door synchronization remained functional.
+* Light synchronization remained functional.
+* Two-way VOIP remained functional.
+* Session termination worked.
+* Both applications subsequently exited cleanly without reported errors.
+
+Owner assessment
+The owner considers the template successful.
+The owner reports:
+
+* No visual bugs worth mentioning.
+* No desired interface changes.
+* Satisfactory ball physics.
+* Satisfactory door behavior.
+* Satisfactory lighting behavior.
+* Satisfactory overall gameplay and synchronization.
+* Satisfactory template cleanliness.
+
+Final essential two-computer human validation is approved.
+TASK 03 — Preserve deferred validation
+The owner explicitly accepts proceeding with MFT 1.0.0 while retaining outstanding validation requirements.
+Document the following as deferred or individually unverified, as appropriate:
+
+* Real EOS multiplayer sessions involving three to eight actual players.
+* Real maximum-capacity multiplayer performance.
+* Multiple simultaneous human speakers.
+* Group intercom and radio communication.
+* Group vote kicking.
+* Group host migration.
+* Simultaneous interactions involving several actual players.
+* Controlled packet-loss and latency simulation.
+* Higher refresh-rate performance testing.
+* Remaining individually unverified settings checks.
+* Remaining individually unverified controller checks.
+* Additional physical controller models.
+* Radio and distance-based voice attenuation regression checks not explicitly repeated during the final playtest.
+* Other outstanding technical observations documented in previous batches.
+
+Preserve accepted limitations, including:
+
+* Deterministic join-order host candidate selection.
+* Potential retry when joining during active host migration.
+* Existing documented EOS reconnection behavior.
+* Peer-hosted architecture trust limitations.
+* Any accepted non-blocking resource cleanup warnings.
+
+Review the exact existing documentation before consolidating these items.
+Distinguish:
+
+* Previously validated functionality.
+* Final Batch 06 human validation.
+* Automated testing.
+* Simulated testing.
+* Accepted limitations.
+* Unconfirmed observations.
+* Deferred testing.
+
+Do not falsely mark deferred tests as passed.
+These outstanding checks do not block the owner-approved internal development template release.
+TASK 04 — Finalize the technical bug register
+Review docs/batch06/BUG_REGISTER.md and the associated technical documentation.
+Preserve the complete recorded Batch 06 investigation.
+The previously reported results include:
+
+* 70 confirmed defects discovered.
+* 70 defects corrected.
+* Zero unresolved confirmed defects.
+* Zero critical-severity defects.
+* Zero high-severity defects.
+* Successful automated regression.
+* Successful stress testing.
+* Successful endurance testing.
+* Successful simulated eight-player testing.
+* Completed security and integrity review.
+* Completed controlled refactoring.
+* Successful isolated template reusability validation.
+
+Use the actual recorded results as the authoritative source.
+Do not alter historical results.
+Do not claim that the application is guaranteed bug-free.
+Record that no additional confirmed defects were identified during the owner's final human playtest.
+TASK 05 — Final documentation closure
+Update relevant documentation, including:
+
+* docs/batch06/STATUS.md.
+* docs/batch06/PLAYTEST.md.
+* docs/batch06/BUG_REGISTER.md.
+* Relevant categorized feature documentation.
+* Developer template quick-start documentation.
+* Project README.
+* CLAUDE.md.
+
+Record Batch 06 as completed and human-approved.
+Record the original seven-batch development roadmap as complete.
+The authoritative original roadmap remains:
+
+* Batch 00 — Development Workflow.
+* Batch 01 — Multiplayer Foundation & Lobby System.
+* Batch 02 — First-Person Controller & Interactive World.
+* Batch 03 — Communication & Administration.
+* Batch 04 — Multiplayer Reliability & Recovery.
+* Batch 05 — Complete Settings & Template Customization.
+* Batch 06 — Final Validation & Template Preparation.
+
+Do not add Batch 07 or any additional development batch.
+Future template improvements will be managed independently as maintenance and versioned development.
+Preserve historical batch records.
+TASK 06 — Establish permanent template maintenance principles
+Document the following permanent project principles.
+MFT is an independent reusable development template.
+MFT must remain independent of games created from it.
+Future games will use:
+
+* Separate repositories.
+* Separate game identities.
+* Separate game versions.
+* Separate application identifiers.
+* Separate local data namespaces.
+* Separate EOS project configurations.
+* Separate development roadmaps.
+* Independent release schedules.
+
+Future games may originate from a specific stable MFT version.
+Existing games must not automatically receive MFT updates.
+Reusable bug corrections or improvements may be manually incorporated into derived games when appropriate.
+Game-specific functionality belongs in the corresponding independent game repository.
+Do not introduce O.N.L.Y. or other game-specific functionality into MFT.
+Preserve the original demonstration environment inside MFT.
+Maintain the ability to remove demonstration maps and demonstration-specific assets from derived projects without breaking reusable infrastructure.
+TASK 07 — Establish official version 1.0.0
+The owner approves the official public-facing template version MFT 1.0.
+Use 1.0.0 as the canonical semantic version.
+Update the authoritative version configuration accordingly.
+Synchronize applicable:
+
+* Application version.
+* Main menu version display.
+* Diagnostic version display.
+* Project metadata.
+* Export metadata.
+* Windows artifact naming.
+* Template documentation.
+* Release documentation.
+
+Preserve separate version concepts:
+
+* Template version.
+* Derived game version.
+* Network protocol version.
+* Internal application identifier.
+* EOS project identity.
+
+Do not change the network protocol version solely because the template version changes unless the existing compatibility policy genuinely requires it.
+Use future semantic versioning conventions:
+
+* 1.0.1: compatible bug corrections.
+* 1.1.0: backward-compatible template improvements.
+* 2.0.0: major incompatible template changes.
+
+Do not overwrite existing development version history.
+TASK 08 — Feature freeze during final closure
+No new implementation work is authorized.
+Do not:
+
+* Add features.
+* Redesign menus.
+* Introduce artistic changes.
+* Reorganize the project again.
+* Refactor validated systems.
+* Modify the renderer.
+* Upgrade dependencies unnecessarily.
+* Rewrite networking.
+* Rewrite voice communication.
+* Optimize already accepted systems.
+* Change the working EOS configuration.
+
+Restrict changes to:
+
+* Final documentation.
+* Release version configuration.
+* Required release metadata.
+* Necessary release packaging adjustments.
+
+If an unexpected significant implementation defect is discovered, report it before proceeding with the official release.
+Do not silently introduce unrelated corrections during final closure.
+TASK 09 — Final version verification
+Because the official release will differ in version metadata from the previously tested v0.0.6 build, verify that the version transition does not introduce a regression.
+Perform proportionate verification covering:
+
+* Version configuration.
+* Application startup.
+* EOS authentication where feasible.
+* Main menu.
+* Settings interface.
+* Correct version presentation.
+* Existing multiplayer compatibility behavior.
+* Existing renderer.
+* Windows export.
+* Required runtime dependencies.
+* Relevant automated smoke tests.
+
+Confirm that executable behavior remains consistent with the human-approved validation build apart from authorized release-related changes.
+Do not repeat unnecessary exhaustive stress and endurance testing when only documentation and release metadata have changed.
+If application logic changes become necessary, perform appropriate regression testing and report the reason.
+TASK 10 — Batch 06 merge authorization
+The owner explicitly authorizes creating the Batch 06 pull request and merging MFT-06-PG into main.
+Follow the established Git closure workflow.
+
+* Commit final documentation and authorized release version changes.
+* Push MFT-06-PG.
+* Verify the branch is synchronized.
+* Create the Batch 06 pull request.
+* Confirm appropriate checks are passing.
+* Merge into main.
+* Preserve MFT-06-PG.
+* Preserve all previous development branches.
+* Preserve all previous release tags.
+* Switch to main.
+* Pull the latest changes.
+* Verify local main matches origin/main.
+* Verify no unfinished Git operations remain.
+* Verify no Batch 06 pull requests remain open.
+
+Never force-push.
+Never discard unrelated changes.
+Never directly commit implementation changes to main.
+TASK 11 — Official Windows release export
+From the final merged main commit, export the official MFT 1.0.0 Windows build.
+Ensure the artifact is built from the exact commit that will receive the official release tag.
+Verify:
+
+* Correct version.
+* Correct executable name.
+* Successful export.
+* Successful application launch.
+* Correct application identity.
+* Working EOS configuration.
+* Existing validated certificate repair mechanism.
+* Secure certificate verification.
+* Required Windows runtime dependencies.
+* No unintended development environment dependencies.
+* No privileged credentials in standalone distributed files.
+* No local recordings.
+* No temporary validation project files.
+* No unnecessary development artifacts.
+
+Preserve the existing renderer.
+Package the complete Windows distribution.
+Recommended artifact name:
+MFT-v1.0.0-Windows.zip
+Record the artifact size and SHA-256 checksum.
+Do not reuse the previous v0.0.6 ZIP under a misleading new version name.
+TASK 12 — Publish the official MFT 1.0.0 GitHub release
+Create the official stable Git tag:
+v1.0.0
+The tag must reference the exact verified final main commit used to export the official artifact.
+Publish the official GitHub release.
+Release title:
+MFT 1.0.0 — Official Multiplayer Foundation Template
+This is a stable release, not a prerelease.
+Keep the repository private.
+Attach the verified Windows ZIP.
+Include release notes summarizing:
+
+* Reusable multiplayer infrastructure.
+* EOS authentication and lobby system.
+* Public and private multiplayer sessions.
+* First-person and third-person player controller.
+* Physics and interactive world demonstrations.
+* Proximity voice communication.
+* Intercom and radio demonstrations.
+* Text chat.
+* Administrative controls.
+* Late joining.
+* Reconnection and reserved player slots.
+* Host migration.
+* Complete settings interface.
+* Keyboard and mouse configuration.
+* Controller support.
+* Centralized template customization.
+* Removable demonstration environment.
+* Developer documentation.
+* Batch 06 technical validation.
+* Accepted limitations.
+* Deferred real group validation.
+
+Clearly describe the release as an owner-approved reusable development foundation.
+Do not claim that real eight-player human EOS testing has been completed.
+Preserve all previous prereleases and development tags.
+Verify the release link and downloadable artifact.
+TASK 13 — Verify the stable template source
+Verify that future game developers can retrieve the exact MFT 1.0.0 source using the official Git tag.
+Confirm that the stable template includes:
+
+* All required reusable infrastructure.
+* The demonstration environment.
+* Centralized configuration.
+* Developer quick-start documentation.
+* Asset and map organization documentation.
+* EOS customization instructions.
+* Settings extension instructions.
+* Input action extension instructions.
+* Useful automated testing infrastructure.
+* Windows export instructions.
+
+The official Git tag serves as the immutable versioned foundation for future independent projects.
+Do not create a derived game repository during this task.
+Do not create O.N.L.Y.
+Do not modify another repository.
+TASK 14 — Final repository integrity verification
+After publishing the official release, verify:
+
+* Current branch is main.
+* Local main matches origin/main.
+* Working directory is clean.
+* No unfinished Git operations remain.
+* Batch 06 pull request is merged.
+* Official v1.0.0 tag exists locally and remotely.
+* Official release references the correct commit.
+* Official Windows artifact is attached.
+* Previous development branches remain intact.
+* Previous release tags remain intact.
+* Original development roadmap is marked complete.
+
+Do not delete historical development records.
+TASK 15 — Final project completion report
+Provide a concise final report containing:
+Project completion
+
+* All seven original development batches completed.
+* Technical validation completed.
+* Essential final human validation completed.
+* Owner approval recorded.
+* Official template version established.
+
+Validation
+
+* Final automated results.
+* Final human validation results.
+* Batch 06 bug discovery and correction totals.
+* Accepted limitations.
+* Deferred group testing.
+* Remaining technical uncertainties.
+
+GitHub
+
+* Batch 06 pull request link.
+* Merge commit.
+* Official release commit.
+* Official v1.0.0 tag.
+* Official release link.
+* Current branch.
+* Clean and synchronized main confirmation.
+
+Windows distribution
+
+* Artifact filename.
+* Artifact size.
+* SHA-256 checksum.
+* Export verification results.
+* Download link.
+
+Future development
+
+* Location of developer quick-start instructions.
+* Location of centralized template configuration.
+* Location of map replacement instructions.
+* Location of EOS customization instructions.
+* Instructions for retrieving the exact MFT 1.0.0 source.
+
+Explicitly identify any unexpected decisions, deviations, unresolved problems or release blockers.
+TASK 16 — Stop
+After completing the merge, release, verification and final report:
+STOP.
+Do not initiate another development batch.
+Do not begin MFT 1.0.1.
+Do not introduce new template functionality.
+Do not start another debugging or refactoring cycle.
+Do not create the O.N.L.Y. repository.
+Do not create or modify Epic Online Services projects.
+Do not begin development of another game.
+The original MFT development project is complete.
+MFT will remain independently maintained for future corrections and improvements.
+The owner will provide separate instructions for creating future games from the official MFT 1.0.0 template.
+FINAL GLOBAL CONSTRAINTS
+
+* Follow CLAUDE.md.
+* Owner approval and merge authorization are explicitly granted.
+* Official MFT 1.0.0 release authorization is explicitly granted.
+* Preserve the original seven-batch roadmap.
+* Preserve all previously accepted functionality.
+* Preserve all development branches and release tags.
+* Preserve secure certificate verification.
+* Preserve the working EOS configuration.
+* Preserve the demonstration environment.
+* Preserve useful testing infrastructure.
+* Preserve independent game versioning.
+* Keep the repository private.
+* No new features.
+* No unnecessary implementation changes.
+* No additional refactoring.
+* No unnecessary optimization.
+* No speculative corrections.
+* No false validation claims.
+* Document remaining deferred tests.
+* Export the official release from the exact tagged commit.
+* Never force-push.
+* Never discard unrelated changes.
+* Finish with clean and synchronized main.
+* Do not start another project.
+
+MFT 1.0.0 represents the successful completion of the original development objective.
+Deliver the official stable reusable multiplayer development foundation, preserve its history and conclude the original project.

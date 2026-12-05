@@ -1,9 +1,9 @@
 # Starting a game from MFT (developer guide)
 
-The practical path from the MFT template to a new game. Read it first, then only the category docs it points to. Validated in Batch 06 Tasks 52–56 on a disposable copy (architecture.md "Template reuse validation").
+The practical path from the MFT template to a new game. Read it first, then only the category docs it points to. Applies to **MFT 1.0.0** (Git tag `v1.0.0`), the first official stable template. Validated in Batch 06 Tasks 52–56 on a disposable copy (architecture.md "Template reuse validation").
 
 ## Quick start
-1. **Copy the accepted template** into its own project and repository: `git clone` (or `git archive`) the accepted MFT release. A clone has no `config/eos_credentials.cfg` (gitignored). After a plain folder copy, delete that file and the `.godot/` cache. A game never updates automatically when MFT changes.
+1. **Start from a stable MFT release** in the game's own new repository: `git clone --branch v1.0.0 <MFT repository URL> <GameFolder>` (the exact 1.0.0 source; then `git remote set-url origin <game repository>` or start a fresh history), or `git archive --format=zip --output <file>.zip v1.0.0` for the files only. Neither contains `config/eos_credentials.cfg` (gitignored) or the `.godot/` cache; after a plain folder copy, delete both. A game never updates automatically when MFT changes ("MFT versions and maintenance").
 2. **Name the game:** Project Settings (Advanced) → `application/config/name`, `product/studio_name`. The window title, menus, messages, F3, export metadata and the exe/ZIP names follow. No script edits.
 3. **Version it:** `application/config/version` (semantic, e.g. `0.0.1`). Keep `product/network_protocol_version` and bump it whenever messages, RPCs or lobby attributes change incompatibly (architecture.md "Versioning").
 4. **Give it its own identity and data folder:** `product/app_id` (e.g. `MYGAME`: lobby search, joining, snapshots), `application/config/custom_user_dir_name` (e.g. `MyStudio/MyGame`: settings, EOS device identity, logs), `product/template_origin` (e.g. `MFT 1.0.0`, diagnostics only).
@@ -79,3 +79,9 @@ func _validate(data: Variant) -> String:
 	return "" if data is Dictionary and data.get("done") is Array else "bad objectives section"
 ```
 Bump the section version when its format changes; peers ignore sections they do not know and skip sections with another version.
+
+## MFT versions and maintenance
+- MFT versions: 1.0.0 is the first official stable template (tag `v1.0.0`); 1.0.1 = compatible bug corrections, 1.1.0 = backward-compatible template improvements, 2.0.0 = incompatible template changes. Older tags (`v0.0.x-batchNN-playtest*`) are development builds, not starting points.
+- A game is independent from the moment it is created: own repository, identity, version, `product/app_id`, data folder, EOS project, roadmap and releases. Record the starting point in `product/template_origin` (e.g. `MFT 1.0.0`).
+- MFT changes never reach a game automatically. When a later MFT release fixes or improves something the game also uses, port that change by hand (its release notes and commits name the files) and test it in the game.
+- Game-specific features stay in the game's repository; MFT keeps only reusable infrastructure and its removable demonstration map. Full principles: architecture.md "Template maintenance".

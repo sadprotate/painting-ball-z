@@ -4,8 +4,8 @@ Read only the categories relevant to the current task (CLAUDE.md §3).
 
 | File | Purpose |
 | --- | --- |
-| [template_guide.md](template_guide.md) | Start here for a new game: quick start from MFT, what to keep, how to extend each system (links to the category docs) |
-| [architecture.md](architecture.md) | Module layout and asset locations, responsibilities, maps and demonstration content, product configuration (identity, app ID, data folder, versioning), instance profiles, Windows export |
+| [template_guide.md](template_guide.md) | Start here for a new game: getting MFT 1.0.0 (tag `v1.0.0`), quick start, what to keep, how to extend each system, MFT versions and maintenance |
+| [architecture.md](architecture.md) | Module layout and asset locations, responsibilities, maps and demonstration content, product configuration (identity, app ID, data folder, versioning), template maintenance principles, instance profiles, Windows export |
 | [player.md](player.md) | Player character scene, movement, stamina, rig/animation replacement, first-person body, cameras, flashlight, player state sync and validation, spawns, out-of-bounds recovery |
 | [interactions.md](interactions.md) | Interaction system, networked entities, prop ownership and beach ball, doors, light switches/fixtures, interior darkness zones, surfaces, shadows, readable signs |
 | [controls.md](controls.md) | Action registry, default keyboard/controller bindings, rebinding and conflicts, prompts, controllers (analog, deadzones, hot-plug), Hold/Toggle, input gating, sensitivity and inversion |

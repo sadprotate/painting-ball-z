@@ -3382,3 +3382,87 @@ func test_markers_host() -> void:
 	Markers._reset_state()
 	check(Markers.shots.is_empty() and Markers.local_fired == 0, "markers: reset")
 	Session._reset_session()
+
+
+## PBZ-031 (EQ-02, EQ-03): every marker tier with both feeds and every capacity: the effective
+## rate is the slower component, the feed ceiling applies independently of capacity, and holding
+## fire empties exactly the hopper at that rate.
+func test_hopper_combinations() -> void:
+	var b := Balance.active()
+	var all_ok := true
+	var detail := ""
+	for tier in b.marker_rates.size():
+		for electric in [0, 1]:
+			for capacity_tier in b.hopper_capacities.size():
+				var l := Loadout.from_levels({BalanceIds.Upgrade.MARKER_TIER: tier, BalanceIds.Upgrade.ELECTRIC_FEED: electric,
+					BalanceIds.Upgrade.HOPPER_CAPACITY: capacity_tier})
+				var feed := b.electric_feed_rate if electric == 1 else b.gravity_feed_rate
+				var rate := minf(b.marker_rates[tier], feed)
+				var ok := is_equal_approx(l.fire_rate(), rate) and l.feed_limited() == (feed < b.marker_rates[tier]) \
+					and l.hopper_capacity() == b.hopper_capacities[capacity_tier]
+				# Hold fire until the hopper is empty (30 frames/s: several shots per frame at 20/s).
+				var trigger := MarkerTrigger.new()
+				var ammo := MarkerAmmo.full(l)
+				var stamps: Array[float] = []
+				var t := 0.0
+				while ammo.can_fire() and t < 300000.0:
+					for stamp in trigger.update(t, true, l.shot_interval() * 1000.0):
+						if not ammo.spend():
+							break
+						stamps.append(stamp)
+					t += 1000.0 / 30.0
+				var span := stamps[-1] - stamps[0]
+				ok = ok and stamps.size() == l.hopper_capacity() and is_equal_approx(span, (stamps.size() - 1) * l.shot_interval() * 1000.0)
+				if not ok and detail == "":
+					detail = "tier %d electric %d capacity %d: rate %.2f, %d shots" % [tier, electric, capacity_tier, l.fire_rate(), stamps.size()]
+				all_ok = all_ok and ok
+	check(all_ok, "hopper: %d combinations, rate = min(marker, feed), capacity emptied exactly %s" % [
+		b.marker_rates.size() * 2 * b.hopper_capacities.size(), detail])
+
+
+## PBZ-031: the hopper model (fill, spend, empty, wire format) and the owner's prediction:
+## authoritative state at the acknowledged event plus a replay of the later ones; refills are not
+## corrections; stale versions ignored; malformed data refused.
+func test_marker_ammo() -> void:
+	var l := Loadout.from_levels({BalanceIds.Upgrade.HOPPER_CAPACITY: 1})
+	var ammo := MarkerAmmo.full(l)
+	check(ammo.paint == 100 and ammo.capacity == 100 and ammo.can_fire(), "ammo: a full 100 hopper")
+	for i in 100:
+		ammo.spend()
+	check(ammo.paint == 0 and not ammo.can_fire() and not ammo.spend() and ammo.paint == 0, "ammo: empty hopper cannot fire, never negative")
+	ammo.fill(Loadout.starting())
+	check(ammo.paint == 50 and ammo.capacity == 50, "ammo: fill follows the build")
+	check(MarkerAmmo.from_wire(ammo.to_wire()).equals(ammo) and MarkerAmmo.from_wire(PackedInt32Array([51, 50])) == null
+		and MarkerAmmo.from_wire(PackedInt32Array([-1, 50])) == null and MarkerAmmo.from_wire([1, 2]) == null
+		and MarkerAmmo.from_wire(PackedInt32Array([1])) == null, "ammo: wire round trip, malformed data refused")
+	Session._reset_session()
+	Markers._reset_ammo()
+	Markers.local_ammo = MarkerAmmo.full(Loadout.starting())
+	# Five shots predicted (seq 1..5); the host processed three of them.
+	for seq in range(1, 6):
+		Markers.local_ammo.spend()
+		Markers._pending.append([seq, Markers.EVENT_SHOT])
+	Markers.apply_ammo(1, 3, PackedInt32Array([47, 50]))
+	check(Markers.local_ammo.paint == 45 and Markers._pending.size() == 2 and Markers.local_corrections == 0,
+		"ammo: acknowledged state + replay of unprocessed shots = prediction (no correction)")
+	Markers.apply_ammo(2, 4, PackedInt32Array([47, 50]))  # the host refused shot 4
+	check(Markers.local_ammo.paint == 46 and Markers._pending.size() == 1 and Markers.local_corrections == 1,
+		"ammo: a refused shot is given back")
+	Markers.apply_ammo(2, 5, PackedInt32Array([10, 50]))
+	check(Markers.local_ammo.paint == 46, "ammo: an older or repeated version is ignored")
+	Markers.apply_ammo(3, 5, PackedInt32Array([100, 100]), true)
+	check(Markers.local_ammo.paint == 100 and Markers._pending.is_empty() and Markers.local_corrections == 1, "ammo: a refill is not a correction")
+	Markers.apply_ammo(4, 5, PackedInt32Array([200, 100]))
+	check(Markers.local_ammo.paint == 100 and Markers._applied_version == 3, "ammo: malformed host data ignored")
+	Markers._applied_epoch = Session.epoch + 7  # a new authority epoch starts its versions again
+	Markers.apply_ammo(1, 0, PackedInt32Array([30, 50]), true)
+	check(Markers.local_ammo.paint == 30, "ammo: a new host's first version is applied")
+	check(Markers.validate_ammo({"p1": PackedInt32Array([3, 50])}) == "" and Markers.validate_ammo({"p1": PackedInt32Array([60, 50])}) != ""
+		and Markers.validate_ammo({1: PackedInt32Array([3, 50])}) != "" and Markers.validate_ammo(null) == "", "ammo: section validation")
+	Session.is_host = true
+	Markers._restore_ammo({"p1": PackedInt32Array([12, 100])}, {as_host = true})
+	check(Markers.ammo_of("p1").paint == 12 and Markers.ammo_of("p2").paint == 50, "ammo: the new host restores hoppers; unknown players start full")
+	Markers._restore_ammo({"p1": PackedInt32Array([40, 100])}, {})
+	check(Markers.ammo_of("p1").paint == 12, "ammo: clients ignore snapshot copies")
+	Markers._reset_ammo()
+	Session._reset_session()

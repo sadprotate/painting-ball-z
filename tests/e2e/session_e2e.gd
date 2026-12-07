@@ -2639,6 +2639,8 @@ func _host_migrate() -> bool:
 	var event := GameState.host_next_event()
 	# PBZ-029: builds travel through the transfer and the migration.
 	Builds.set_levels(follow, {BalanceIds.Upgrade.MARKER_TIER: 3})
+	# PBZ-031: so does ammunition (17 paintballs left, as if 33 shots were fired).
+	_set_paint(follow, 17)
 	_mark("ids", "%s|%d" % [GameState.ids.signature(false), event])
 	_mark("state_ready", "%s|%s" % ["1" if door_open else "0", ball.net_id])
 	await get_tree().create_timer(1.0).timeout
@@ -2665,6 +2667,7 @@ func _host_migrate() -> bool:
 	if not await _step("match options kept through the migration", func() -> bool:
 			return MatchSetup.options.shared_income and MatchSetup.options.teams() and Groups.config.teams_enabled and MatchSetup.locked(), 5): return false
 	if not await _step("builds kept through the migration (changed by the lost host)", func() -> bool: return _migrated_build_ok(follow), 5): return false
+	if not await _step("ammunition kept through the migration", func() -> bool: return Markers.ammo_of(follow).paint == 23, 5): return false
 	if not await _step("ball still held by the follower", func() -> bool: return ball.holder == follow, 5): return false
 	if not await _step("door state kept", func() -> bool: return bool(_first_door().get_state().open) == door_open, 5): return false
 	if not await _step("crashed host was reserved", func() -> bool: return seen.reserved, 5): return false
@@ -2692,9 +2695,11 @@ func _client_succ_migrate() -> bool:
 			return MatchSetup.options.shared_income and MatchSetup.options.teams() and Groups.config.teams_enabled, 5): return false
 	if not await _step("builds carried over by the transfer", func() -> bool: return Builds.level_of(follow, BalanceIds.Upgrade.MARKER_TIER) == 3 \
 			and WorldSync.players[follow].loadout.marker_tier == 3, 5): return false
+	if not await _step("ammunition carried over by the transfer", func() -> bool: return Markers.ammo_of(follow).paint == 17, 5): return false
 	await _mark_wait("follow_ids_ok", 30)  # the follower checks the transferred identifiers first
 	GameState.host_begin_round()
 	Builds.set_levels(follow, {BalanceIds.Upgrade.MARKER_TIER: 4, BalanceIds.Upgrade.GAS_CAPACITY: 1})
+	_set_paint(follow, 23)
 	_mark("ids2", GameState.ids.signature(false))
 	await _mark_wait("transfer_done", 60)
 	await get_tree().create_timer(2.5).timeout  # the session envelope (1 s heartbeat) carries the new round
@@ -2716,6 +2721,7 @@ func _client_follow_migrate() -> bool:
 	var ids := (await _mark_wait("ids", 5)).split("|")
 	if not await _step("identifiers replicated by the new host", func() -> bool: return GameState.ids.signature(false) == ids[0], 5): return false
 	if not await _step("own build after the host transfer", func() -> bool: return WorldSync.players[me].loadout.marker_tier == 3, 5): return false
+	if not await _step("own ammunition after the host transfer", func() -> bool: return Markers.local_ammo != null and Markers.local_ammo.paint == 17, 5): return false
 	_mark("follow_ids_ok")
 	if not await _step("ball still in hand", func() -> bool: return _first_prop().holder == me, 5): return false
 	if not await _step("nameplates after the host transfer", _nameplates_ok, 5): return false
@@ -2725,6 +2731,7 @@ func _client_follow_migrate() -> bool:
 	if not await _step("identifiers after the migration", func() -> bool: return GameState.ids.signature(false) == ids2, 10): return false
 	if not await _step("match options after the migration", func() -> bool: return MatchSetup.options.shared_income and MatchSetup.options.teams(), 5): return false
 	if not await _step("own build after the migration", func() -> bool: return _migrated_build_ok(me), 10): return false
+	if not await _step("own ammunition after the migration", func() -> bool: return Markers.local_ammo != null and Markers.local_ammo.paint == 23, 10): return false
 	if not await _step("nameplates after migration (crashed host's hidden while reserved)", func() -> bool: return _nameplates_ok() \
 			and (not WorldSync.players.has(succ) or not Session.is_away(succ) or not WorldSync.players[succ].nameplate.should_show()), 10): return false
 	if Product.voice_enabled() and not await _step("voice channel connected to the new host", func() -> bool: return Voice.transport != null \
@@ -2736,6 +2743,13 @@ func _client_follow_migrate() -> bool:
 		return false
 	Session.acknowledge_failure()
 	return true
+
+
+## PBZ-031 (test fixture): the host sets a player's paintballs as if shots had been fired.
+func _set_paint(user_id: String, paint: int) -> void:
+	Markers.ammo_of(user_id).paint = paint
+	Session.mark_session_dirty()
+	Markers._send_ammo(user_id, true)
 
 
 ## PBZ-029: the build the successor gave the follower before it crashed (marker tier 4, gas tier 1).
@@ -3012,13 +3026,19 @@ func _client_until_active() -> bool:
 
 # --- PBZ-030: firing cadence (EQ-02) --------------------------------------------------------------
 
-## [name, build levels, seconds of fire, tapping instead of holding]; both players fire in each.
+## [name, build levels, seconds of fire, tapping instead of holding, exact shots (0 = as the
+## window allows: the hopper outlasts it)]; both players fire in each, from a full hopper.
 func _fire_phases() -> Array:
+	var fast := {BalanceIds.Upgrade.MARKER_TIER: 6, BalanceIds.Upgrade.ELECTRIC_FEED: 1}
 	return [
-		["start", {}, 3.0, false],
-		["gravity", {BalanceIds.Upgrade.MARKER_TIER: 6}, 2.0, false],
-		["electric", {BalanceIds.Upgrade.MARKER_TIER: 6, BalanceIds.Upgrade.ELECTRIC_FEED: 1}, 2.0, false],
-		["tap", {}, 2.6, true],
+		["start", {}, 3.0, false, 0],
+		["gravity", {BalanceIds.Upgrade.MARKER_TIER: 6}, 2.0, false, 0],
+		["electric", fast, 2.0, false, 0],
+		["tap", {}, 2.6, true, 0],
+		# PBZ-031 (EQ-03): holding longer than the hopper lasts fires exactly its capacity.
+		["hopper50", fast, 3.0, false, 50],
+		["hopper100", fast.merged({BalanceIds.Upgrade.HOPPER_CAPACITY: 1}), 5.6, false, 100],
+		["hopper200", fast.merged({BalanceIds.Upgrade.HOPPER_CAPACITY: 2}), 10.6, false, 200],
 	]
 
 
@@ -3046,7 +3066,7 @@ func _fire_for(me: PlayerCharacter, seconds: float, tap: bool) -> String:
 ## Host: the accepted stamps of one player in one phase match what the player fired: every shot
 ## accepted, consecutive stamps exactly one interval apart (holding) or at least one (tapping), and
 ## no more shots than holding allows in the window.
-func _fire_ok(label: String, stamps: Array, report: String, interval: float, tap: bool) -> bool:
+func _fire_ok(label: String, stamps: Array, report: String, interval: float, tap: bool, exact: int = 0) -> bool:
 	var parts := report.split("|")
 	var fired := int(parts[0])
 	var window := float(parts[1]) if parts.size() > 1 else 0.0
@@ -3056,6 +3076,8 @@ func _fire_ok(label: String, stamps: Array, report: String, interval: float, tap
 		spacing_ok = spacing_ok and (gap >= interval - 1.0 if tap else absf(gap - interval) <= 1.0)
 	var most := floori(window / interval) + 1
 	var count_ok := stamps.size() <= most + 1 and (tap or stamps.size() >= most - 1)
+	if exact > 0:
+		count_ok = stamps.size() == exact
 	_log("%s: fired %d, accepted %d, window %d ms, interval %.1f ms, holding allows %d, spacing %s" % [label, fired, stamps.size(),
 		roundi(window), interval, most, "ok" if spacing_ok else "WRONG %s" % str(stamps)])
 	return fired > 0 and stamps.size() == fired and spacing_ok and count_ok
@@ -3081,21 +3103,30 @@ func _host_fire() -> bool:
 		(refused[user] as Array).append(reason))
 	for phase: Array in _fire_phases():
 		var name := str(phase[0])
+		var exact := int(phase[4])
 		Builds.set_levels(client, phase[1])
 		Builds.set_levels(mine, phase[1])
+		Markers.host_refill(client)
+		Markers.host_refill(mine)
 		stamps.clear()
 		refused.clear()
 		_mark("fire_" + name)
 		var own := await _fire_for(me, float(phase[2]), bool(phase[3]))
-		var report := (await _mark_wait("fired_" + name, 30)).strip_edges()
+		var report := (await _mark_wait("fired_" + name, 40)).strip_edges()
 		var interval := Builds.loadout(client).shot_interval() * 1000.0
 		await get_tree().create_timer(1.0).timeout  # the client's last shots arrive
-		if not await _step("%s: no shot refused" % name, func() -> bool: return refused.is_empty(), 1): return false
-		if not _fire_ok("%s client" % name, stamps.get(client, []), report, interval, bool(phase[3])): return false
-		if not _fire_ok("%s host" % name, stamps.get(mine, []), own, interval, bool(phase[3])): return false
+		# PBZ-031: after emptying the hopper the client forges one more shot: refused, nothing spent.
+		var expected_refusals := [ShotClock.Refusal.EMPTY] if exact == 50 else []
+		if not await _step("%s: refusals %s" % [name, str(expected_refusals)], func() -> bool: return refused.get(client, []) == expected_refusals \
+				and not refused.has(mine), 3): return false
+		if not _fire_ok("%s client" % name, stamps.get(client, []), report, interval, bool(phase[3]), exact): return false
+		if not _fire_ok("%s host" % name, stamps.get(mine, []), own, interval, bool(phase[3]), exact): return false
+		if exact > 0 and not await _step("%s: both hoppers empty on the host" % name, func() -> bool:
+				return Markers.ammo_of(client).paint == 0 and Markers.ammo_of(mine).paint == 0 and Markers.local_ammo.paint == 0, 2): return false
 	# Forged requests (a modified client): faster than the marker, ahead of the clock, repeated,
 	# too old, implausible origin, no direction. One shot of the burst and the final valid shot pass.
 	Builds.set_levels(client, {BalanceIds.Upgrade.MARKER_TIER: 6, BalanceIds.Upgrade.ELECTRIC_FEED: 1})
+	Markers.host_refill(client)
 	stamps.clear()
 	refused.clear()
 	_mark("fire_cheat")
@@ -3123,11 +3154,24 @@ func _client_fire() -> bool:
 		var name := str(phase[0])
 		await _mark_wait("fire_" + name, 60)
 		var rate := Loadout.from_levels(phase[1]).fire_rate()
-		if not await _step("%s: build replicated (%.0f shots/s)" % [name, rate], func() -> bool: return is_equal_approx(me.loadout.fire_rate(), rate), 10): return false
-		_mark("fired_" + name, await _fire_for(me, float(phase[2]), bool(phase[3])))
+		var capacity := Loadout.from_levels(phase[1]).hopper_capacity()
+		if not await _step("%s: build replicated (%.0f shots/s), hopper refilled" % [name, rate], func() -> bool:
+				return is_equal_approx(me.loadout.fire_rate(), rate) and Markers.local_ammo != null and Markers.local_ammo.paint == capacity \
+				and Markers.local_ammo.capacity == capacity, 10): return false
+		var report := await _fire_for(me, float(phase[2]), bool(phase[3]))
+		if int(phase[4]) > 0:
+			if not await _step("%s: predicted hopper empty, no correction" % name, func() -> bool:
+					return Markers.local_ammo.paint == 0 and Markers.local_corrections == 0, 2): return false
+		if int(phase[4]) == 50:
+			Markers._seq += 1
+			Markers._rpc_fire.rpc_id(1, Markers._seq, roundi(Session.host_msec()), me.aim_transform().origin, me.aim_forward())
+			if not await _step("empty hopper: forged shot refused", func() -> bool:
+					return refusals == [ShotClock.Refusal.EMPTY] and Markers.local_ammo.paint == 0, 5): return false
+			refusals.clear()
+		_mark("fired_" + name, report)
 	await _mark_wait("fire_cheat", 60)
 	if not await _step("cheat build replicated", func() -> bool: return is_equal_approx(me.loadout.fire_rate(), 20.0), 10): return false
-	if not await _step("legitimate fire never refused", func() -> bool: return refusals.is_empty(), 1): return false
+	if not await _step("legitimate fire never refused", func() -> bool: return refusals.is_empty() and Markers.local_corrections == 0, 1): return false
 	await get_tree().create_timer(0.3).timeout
 	var now := roundi(Session.host_msec())
 	var eye := me.aim_transform().origin

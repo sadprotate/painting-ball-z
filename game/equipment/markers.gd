@@ -10,9 +10,20 @@ extends GameSystem
 ## PBZ-178; hopper and gas accounting, PBZ-031/PBZ-032). Refusals go back to the shooter
 ## (local_refused) and are logged at most once per second. The host never trusts the shooter's
 ## identity (transport sender, GameSystem.request_user) and floods are dropped by a rate budget.
-## Recovery: section "markers" = accepted shots per player (statistics); the cadence itself is not
-## carried over: after a host change the new host starts every player's ShotClock afresh (the
-## owners keep their sequence numbers, and no accepted shot is ever sent twice, so nothing repeats).
+##
+## PBZ-031: ammunition (MarkerAmmo: the hopper) is accounted by the host and predicted by the
+## owner. The owner applies its own shots at once and keeps them in a log until the host has
+## processed them; the host sends the owner its authoritative ammunition with the sequence number
+## of the last event it processed (`_rpc_ammo`: at once after a refusal or a refill, otherwise at
+## most every ACK_INTERVAL_MSEC while the owner fires); the owner adopts it and replays the
+## events the host has not processed yet. Prediction and host agree exactly while shots are
+## accepted; any difference is corrected by the next acknowledgement. Refills: a full hopper at the
+## first shot of a match, after a respawn (void elimination) and when the build changes.
+## Recovery: section "markers" = accepted shots per player (statistics; replicated on host
+## changes); section "marker_ammo" = every player's ammunition (new host only; each owner then
+## gets an acknowledgement). The cadence itself is not carried over: after a host change the new
+## host starts every player's ShotClock afresh (the owners keep their sequence numbers, and no
+## accepted shot is ever sent twice, so nothing repeats).
 
 ## Host: an accepted shot: {seq, time (host ms), origin, direction (unit), loadout (Loadout)}.
 signal shot_fired(user_id: String, shot: Dictionary)
@@ -24,6 +35,13 @@ signal local_shot(seq: int)
 signal local_refused(seq: int, reason: int)
 
 const SECTION_VERSION := 1
+const AMMO_SECTION_VERSION := 1
+## Host: longest wait before an owner hears that its events were processed (prunes its log).
+const ACK_INTERVAL_MSEC := 500
+## Owner: unacknowledged events kept for replay (20 shots/s for 12 s).
+const MAX_PENDING_EVENTS := 256
+## Owner event kinds in the pending log (PBZ-033 adds reloads).
+const EVENT_SHOT := 0
 ## Fire requests per second per player before the flood budget drops them (well above the fastest
 ## configured marker), and the burst a retransmission stall may deliver at once.
 const FLOOD_PER_SECOND := 60.0
@@ -40,10 +58,41 @@ var local_fired := 0
 var local_refusals := 0
 var last_refusal := -1
 
+## Owner: predicted ammunition of the local player (null before its first use in a match).
+var local_ammo: MarkerAmmo
+## Owner: acknowledgements applied (corrections that changed the prediction are counted apart).
+var local_acks := 0
+var local_corrections := 0
+
 var _clocks: Dictionary = {}  # host: user_id -> ShotClock
 var _clock_peers: Dictionary = {}  # host: user_id -> peer id the clock belongs to
-var _seq := 0  # owner: sequence number of this peer's last shot
+var _ammo: Dictionary = {}  # host: user_id -> MarkerAmmo (authoritative)
+var _processed: Dictionary = {}  # host: user_id -> sequence number of the last event processed
+var _ack_due: Dictionary = {}  # host: user_id -> ticks msec when an acknowledgement is due
+var _ack_version: Dictionary = {}  # host: user_id -> last acknowledgement version sent
+var _seq := 0  # owner: sequence number of this peer's last event
+var _pending: Array = []  # owner: [seq, kind] events not yet acknowledged, oldest first
+var _applied_version := 0  # owner: last acknowledgement applied (this authority epoch)
+var _applied_epoch := -1
 var _log_msec := -100000
+
+
+func _ready() -> void:
+	super()
+	StateSync.registry.register("marker_ammo", AMMO_SECTION_VERSION, _capture_ammo, _restore_ammo,
+		{scope = StateRegistry.Scope.SESSION, depends_on = ["session", "builds"], validate = validate_ammo})
+	Builds.changed.connect(_on_build_changed)
+	WorldSync.player_eliminated.connect(_on_eliminated)
+	Session.state_changed.connect(_on_state)
+
+
+func _process(_delta: float) -> void:
+	if not Session.is_host or _ack_due.is_empty():
+		return
+	var now := Time.get_ticks_msec()
+	for user: String in _ack_due.keys():
+		if now >= int(_ack_due[user]):
+			_send_ammo(user)
 
 
 func _section_key() -> String:
@@ -88,19 +137,48 @@ func _reset_state() -> void:
 	local_fired = 0
 	local_refusals = 0
 	last_refusal = -1
+	_reset_ammo()
 
 
 func _on_authority(_as_host: bool) -> void:
 	_clocks.clear()
 	_clock_peers.clear()
+	_processed.clear()
+
+
+## Every hopper starts full again (new match world, session end).
+func _reset_ammo() -> void:
+	_ammo.clear()
+	_processed.clear()
+	_ack_due.clear()
+	_ack_version.clear()
+	local_ammo = null
+	_pending.clear()
+	_applied_version = 0
+	_applied_epoch = -1
+	local_acks = 0
+	local_corrections = 0
+
+
+func _on_state(state: Session.State) -> void:
+	if state == Session.State.STARTING or state == Session.State.LOADING:
+		_reset_ammo()
 
 
 # --- Owner -------------------------------------------------------------------------------------
 
-## Owner: one shot of the local player, fired at host time stamp_msec (MarkerTrigger).
-func fire_local(player: PlayerCharacter, stamp_msec: float) -> void:
+## Owner: one shot of the local player, fired at host time stamp_msec (MarkerTrigger). False (and
+## nothing sent) when the predicted hopper is empty.
+func fire_local(player: PlayerCharacter, stamp_msec: float) -> bool:
+	if local_ammo == null:
+		local_ammo = MarkerAmmo.full(player.loadout)
+	if not local_ammo.spend():
+		return false
 	_seq += 1
 	local_fired += 1
+	_pending.append([_seq, EVENT_SHOT])
+	if _pending.size() > MAX_PENDING_EVENTS:
+		_pending.pop_front()
 	var aim := player.aim_transform()
 	var origin := aim.origin
 	var direction := (-aim.basis.z).normalized()
@@ -111,8 +189,9 @@ func fire_local(player: PlayerCharacter, stamp_msec: float) -> void:
 		var reason := host_fire(player.user_id, Session.local_peer_id(), seq, stamp, origin, direction)
 		if reason != ShotClock.Refusal.OK:
 			_local_refusal(seq, reason)
-		return
+		return true
 	WorldSync.send_gameplay(func() -> void: _rpc_fire.rpc_id(1, seq, stamp, origin, direction), true)
+	return true
 
 
 ## Owner: firing is possible (a host clock to stamp with).
@@ -133,6 +212,38 @@ func _local_refusal(seq: int, reason: int) -> void:
 	local_refused.emit(seq, reason)
 
 
+## Owner: the host's ammunition after processing this peer's events up to `ack_seq`; `refill` =
+## the host changed it on its own (respawn, build change, new host), so a difference is expected.
+@rpc("authority", "call_remote", "reliable")
+func _rpc_ammo(version: Variant, ack_seq: Variant, data: Variant, refill: Variant) -> void:
+	if Session.is_host or not Wire.is_int_in(version, 1, 1 << 40) or not Wire.is_int_in(ack_seq, 0, 1 << 40) or not refill is bool:
+		return
+	apply_ammo(int(version), int(ack_seq), data, bool(refill))
+
+
+## Owner: adopts the host's ammunition at `ack_seq` and replays the later events of this peer
+## (prediction). Older versions of the same authority epoch are ignored.
+func apply_ammo(version: int, ack_seq: int, data: Variant, refill: bool = false) -> void:
+	var authoritative := MarkerAmmo.from_wire(data)
+	if authoritative == null:
+		AppLog.warn("combat", "Ignored malformed ammunition from the host.")
+		return
+	if _applied_epoch == Session.epoch and version <= _applied_version:
+		return
+	_applied_epoch = Session.epoch
+	_applied_version = version
+	while not _pending.is_empty() and int(_pending[0][0]) <= ack_seq:
+		_pending.pop_front()
+	var predicted := authoritative.copy()
+	for event: Array in _pending:
+		if int(event[1]) == EVENT_SHOT:
+			predicted.spend()
+	local_acks += 1
+	if local_ammo != null and not refill and not local_ammo.equals(predicted):
+		local_corrections += 1
+	local_ammo = predicted
+
+
 # --- Host --------------------------------------------------------------------------------------
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -147,7 +258,8 @@ func _rpc_fire(seq: Variant, stamp: Variant, origin: Variant, direction: Variant
 	var peer := multiplayer.get_remote_sender_id()
 	var reason := host_fire(user, peer, int(seq), int(stamp), origin, direction)
 	if reason != ShotClock.Refusal.OK and Session.link_up():
-		_rpc_refused.rpc_id(peer, int(seq), reason)
+		var refused_seq := int(seq)
+		WorldSync.send_gameplay(func() -> void: _rpc_refused.rpc_id(peer, refused_seq, reason), true)
 
 
 ## Host: judges one shot of `user` (sent by `peer`); emits shot_fired when accepted.
@@ -164,11 +276,20 @@ func host_fire(user: String, peer: int, seq: int, stamp: int, origin: Vector3, d
 			float(Product.online("shot_max_lead_ms", 150.0)))
 	if reason == ShotClock.Refusal.OK:
 		reason = _check_aim(player, origin, direction, maxf(0.0, now - float(stamp)) * 0.001)
+	var ammo := ammo_of(user)
+	if reason == ShotClock.Refusal.OK and not ammo.can_fire():
+		reason = ShotClock.Refusal.EMPTY
+	if seq > int(_processed.get(user, 0)):
+		_processed[user] = seq
 	if reason != ShotClock.Refusal.OK:
 		clock.refuse(seq)
 		shot_refused.emit(user, seq, reason)
 		_log_refusal(user, ShotClock.refusal_text(reason))
+		_send_ammo(user)  # the owner predicted this shot: correct it now
 		return reason
+	ammo.spend()
+	if not _ack_due.has(user):
+		_ack_due[user] = Time.get_ticks_msec() + ACK_INTERVAL_MSEC
 	clock.accept(seq, float(stamp))
 	shots[user] = int(shots.get(user, 0)) + 1
 	shot_fired.emit(user, {seq = seq, time = stamp, origin = origin, direction = direction.normalized(), loadout = loadout})
@@ -193,11 +314,89 @@ func _clock_for(user: String, peer: int) -> ShotClock:
 	if not _clocks.has(user) or int(_clock_peers.get(user, 0)) != peer:
 		_clocks[user] = ShotClock.new()
 		_clock_peers[user] = peer
+		_processed.erase(user)
 	return _clocks[user]
 
 
 func clock_of(user: String) -> ShotClock:
 	return _clocks.get(user)
+
+
+## Host: the player's authoritative ammunition (a full hopper the first time in a match).
+func ammo_of(user: String) -> MarkerAmmo:
+	if not _ammo.has(user):
+		_ammo[user] = MarkerAmmo.full(Builds.loadout(user))
+	return _ammo[user]
+
+
+## Host: full hopper for the player's current build (respawn, build change), told to the owner.
+func host_refill(user: String) -> void:
+	if not Session.is_host or user == "":
+		return
+	ammo_of(user).fill(Builds.loadout(user))
+	Session.mark_session_dirty()
+	_send_ammo(user, true)
+
+
+## Host: tells the owner its authoritative ammunition and the last event processed (`refill`: the
+## host changed it on its own).
+func _send_ammo(user: String, refill: bool = false) -> void:
+	_ack_due.erase(user)
+	if not Session.is_host or not _ammo.has(user):
+		return
+	var version := int(_ack_version.get(user, 0)) + 1
+	_ack_version[user] = version
+	var ack := int(_processed.get(user, 0))
+	var data := (_ammo[user] as MarkerAmmo).to_wire()
+	if user == Session.local_user_id():
+		apply_ammo(version, ack, data, refill)
+		return
+	var peer := int((Session.roster.get(user, {}) as Dictionary).get("peer_id", 0))
+	if peer > 1 and Session.link_up() and multiplayer.get_peers().has(peer):
+		WorldSync.send_gameplay(func() -> void: _rpc_ammo.rpc_id(peer, version, ack, data, refill), true)
+
+
+func _on_build_changed(user: String) -> void:
+	if Session.is_host and _ammo.has(user) and (_ammo[user] as MarkerAmmo).capacity != Builds.loadout(user).hopper_capacity():
+		host_refill(user)
+
+
+func _on_eliminated(user: String, _cause: StringName) -> void:
+	if Session.is_host:
+		host_refill(user)  # respawning restores the hopper (GAME.md §7.2)
+
+
+# --- Ammunition section (new host only) ------------------------------------------------------------
+
+func _capture_ammo(_ctx: Dictionary) -> Variant:
+	if not Session.is_host:
+		return null
+	var out := {}
+	for user: String in _ammo:
+		out[user] = (_ammo[user] as MarkerAmmo).to_wire()
+	return out
+
+
+func _restore_ammo(data: Variant, ctx: Dictionary) -> void:
+	if not ctx.get("as_host", false) or validate_ammo(data) != "":
+		return
+	_ammo.clear()
+	_processed.clear()
+	for user: Variant in data:
+		_ammo[str(user)] = MarkerAmmo.from_wire((data as Dictionary)[user])
+	for user: String in _ammo:
+		_send_ammo(user, true)
+
+
+static func validate_ammo(data: Variant) -> String:
+	if data == null:
+		return ""
+	if not data is Dictionary or (data as Dictionary).size() > Product.HARD_MAX_PLAYERS * 4:
+		return "marker_ammo: not a dictionary"
+	for user: Variant in data:
+		if not Wire.is_user_id(user) or MarkerAmmo.from_wire((data as Dictionary)[user]) == null:
+			return "marker_ammo: invalid entry"
+	return ""
 
 
 func _log_refusal(user: String, text: String) -> void:
@@ -208,12 +407,13 @@ func _log_refusal(user: String, text: String) -> void:
 	AppLog.warn("combat", "Refused a shot from %s: %s." % [str((Session.roster.get(user, {}) as Dictionary).get("name", user)), text])
 
 
-## F3: this peer's firing and the host clock (the host also shows its accepted shots).
+## F3: this peer's firing, ammunition and the host clock (the host also shows its accepted shots).
 func describe() -> String:
 	var clock := "host" if Session.is_host else ("%+.0f ms" % Session.host_clock.offset() if Session.host_clock.is_ready() else "waiting")
 	var accepted := 0
 	for user: String in shots:
 		accepted += int(shots[user])
-	return "%d fired, %d refused%s · clock %s%s" % [local_fired, local_refusals,
-		(" (last: %s)" % ShotClock.refusal_text(last_refusal)) if last_refusal >= 0 else "", clock,
+	return "%s · %d fired, %d refused%s · %d pending, %d corrections · clock %s%s" % [
+		local_ammo.describe() if local_ammo != null else "hopper full", local_fired, local_refusals,
+		(" (last: %s)" % ShotClock.refusal_text(last_refusal)) if last_refusal >= 0 else "", _pending.size(), local_corrections, clock,
 		(" · accepted from everyone %d" % accepted) if Session.is_host else ""]

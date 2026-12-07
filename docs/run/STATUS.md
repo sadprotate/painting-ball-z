@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`29/177 completed | 16.4% | 0 in progress | 0 blocked | 148 pending | human validation pending: 19 tasks`
+`30/177 completed | 16.9% | 0 in progress | 0 blocked | 147 pending | human validation pending: 19 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 29 | |
+| Completed | 30 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 148 | Includes deferred tasks |
+| Pending (remaining) | 147 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
 | Human validation pending | 19 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 16.4% | |
+| Overall completion | 16.9% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M01 |
-| Current task | PBZ-031 |
-| Last completed task | PBZ-030 |
-| Next eligible task | PBZ-031 |
+| Current task | PBZ-032 |
+| Last completed task | PBZ-031 |
+| Next eligible task | PBZ-032 |
 | Latest checkpoint commit | `571fb82` (M01 checkpoint, Milestones "M01") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -50,7 +50,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | --- | --- | ---: | ---: | ---: |
 | M01 | Foundation and run bootstrap | 12 | 12 | 100.0% |
 | M02 | Movement and player representation | 15 | 15 | 100.0% |
-| M03 | Weapons and combat primitives | 23 | 2 | 8.7% |
+| M03 | Weapons and combat primitives | 23 | 3 | 13.0% |
 | M04 | Session lifecycle and economy | 23 | 0 | 0.0% |
 | M05 | Procedural generation foundation | 20 | 0 | 0.0% |
 | M06 | Hazards, portals and objectives | 19 | 0 | 0.0% |
@@ -59,7 +59,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **29** | **16.4%** |
+| **Total** | | **177** | **30** | **16.9%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -100,8 +100,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-027 | M02 | PBZ-026 | CMB-09, UI-06 | completed | CMB-09/UI-06: StickmanProportions (head r 0.32 largest, thin limbs, gloves, boots) shared by StickmanHitboxes (14 analytic capsules from replicated transform/crouch/pitch; swept sphere test, head/body classification, no tunnelling) and the graybox stickman rig. Unit test_stickman_hitboxes (79/0); player_probe visible vs hit volumes <= 0.008 m standing/aimed/crouched; arena 36/0; ENet app pair PASS; capture reviewed | `0070a83` | Headshot balance with the 0.64 m head and hit fairness under real latency (human playtest); final character model PBZ-133 |
 | PBZ-028 | M02 | PBZ-027 | UI-06 | completed | UI-06: Red Team/Blue Team with team colour override on characters and nameplates, FFA own colours, nameplate default all/hidden behind geometry/25 m plus player setting gameplay/nameplates (live). Unit test_pbz_identity_config + test_nameplates (80/0); full ENet regression 30/30 (groups role adapted to exercise own colours); capture of red/blue stickmen reviewed. M02 checkpoint recorded | `531c3be` | Team colour and nameplate readability in real arenas and under auras; nameplate setting use (human playtest) |
 | PBZ-029 | M03 | PBZ-028 | EQ-01 | completed | EQ-01: Loadout derived from per-player upgrade levels (starting marker 1/s, gravity hopper 50, CO2 50, stock barrel; effective rate = min(marker, feed); tiers clamped); Builds autoload: host-authoritative, sanitized, per-player replication, recovery section builds. Unit test_loadout + test_builds (82/0); ENet impaired 4-player soak with replicated builds PASS; migration group with builds through transfer and host crash PASS; ENet play pair PASS | `bd2590d` | None |
-| PBZ-030 | M03 | PBZ-029 | EQ-02 | completed | EQ-02: fire action (LMB/RT, held) through the input registry; MarkerTrigger automatic fire at the loadout's effective rate stamped in host time (HostClock from heartbeat pings); Markers host validation (ShotClock: order, clock window, spacing >= interval; aim/origin plausibility; flood budget), refusals reported; section markers. Unit 87/0 (5 new tests); ENet fire pair PASS plain and impaired (80+-30 ms, 5 % loss): exact spacing at 1/5/20 shots/s, tapping not faster, 9 forged requests refused; app pair PASS | (this commit) | Trigger feel with mouse and controller; real-EOS latency (human playtest) |
-| PBZ-031 | M03 | PBZ-030 | EQ-02, EQ-03 | pending | — | — | — |
+| PBZ-030 | M03 | PBZ-029 | EQ-02 | completed | EQ-02: fire action (LMB/RT, held) through the input registry; MarkerTrigger automatic fire at the loadout's effective rate stamped in host time (HostClock from heartbeat pings); Markers host validation (ShotClock: order, clock window, spacing >= interval; aim/origin plausibility; flood budget), refusals reported; section markers. Unit 87/0 (5 new tests); ENet fire pair PASS plain and impaired (80+-30 ms, 5 % loss): exact spacing at 1/5/20 shots/s, tapping not faster, 9 forged requests refused; app pair PASS | `013f675` | Trigger feel with mouse and controller; real-EOS latency (human playtest) |
+| PBZ-031 | M03 | PBZ-030 | EQ-02, EQ-03 | completed | EQ-02/EQ-03: hopper capacity 50/100/200 independent of the feed ceiling; MarkerAmmo on host (authoritative, EMPTY refusal) and owner (prediction with pending log, acknowledgements and replay); refills at match start, respawn, capacity change; section marker_ammo. Unit 89/0 (42 combinations, ammo model/replay); ENet fire pair exactly 50/100/200 shots, no correction, empty forged shot refused, PASS plain and impaired; migration group ammo through transfer and crash PASS | (this commit) | None |
 | PBZ-032 | M03 | PBZ-031 | EQ-06 | pending | — | — | — |
 | PBZ-033 | M03 | PBZ-032 | EQ-03, EQ-05 | pending | — | — | — |
 | PBZ-034 | M03 | PBZ-033 | EQ-04, EQ-05 | pending | — | — | — |
@@ -301,6 +301,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-028 | UI-06 | unit `test_pbz_identity_config` (Red Team/Blue Team colours, override, eight sheet colours, nameplate defaults all/25 m/occlusion, player setting applied at once and at next load), `test_nameplates` (player-coloured text, team colour, neutral white, dark lightened); unit 80/0, compile 183/0; full ENet regression 29/30 first run: `groups` FAIL (inherited own-colour test vs the new team-colour override) → role sets the override off on its host; rerun PASS (30/30); recovery/migration/capacity PASS with the override on; review capture red/blue stickmen | PASS (readability on real arenas and under auras: human playtest) |
 | PBZ-029 | EQ-01 | unit `test_loadout` (starting loadout 1/s, gravity 50, CO2 50, 1 s reload, 24 m/s; feed bottleneck; full upgrades; min(marker, feed); invalid levels clamp; round trip), `test_builds` (sanitize caps/uncapped/unknown/zero, encoding, section validation, host-only changes, signals, reset, clients ignore snapshot copies, new host restores); unit 82/0, compile 185/0; ENet 4-player impaired soak (80±30 ms, 5 % loss) with builds set through `Builds` on the host and derived identically on every client: PASS twice (0 corrections); migration group: build set by the original host kept through transfer, build changed by the successor kept through its crash and the migration back, follower's own loadout follows: PASS; ENet `host_play:client_play` PASS | PASS (no human-only check; shop presentation of the bottleneck comes with PBZ-063+) |
 | PBZ-030 | EQ-02 | unit `test_fire_input`, `test_host_clock`, `test_marker_trigger` (exact spacing/counts at 1–20 shots/s and 15–144 fps; first tap-test run failed on a 1e-13 float comparison in the test → tolerance), `test_shot_clock` (jitter + 600 ms stall accepted; 100 back-dated requests within the rate bound), `test_markers_host`; unit 87/0, compile 189/0; ENet `host_fire:client_fire` PASS (host and client: 1/s 3 shots, gravity 5/s 10, electric 20/s 40–41, tap 3, all accepted, stamps exactly one interval apart; 9 forged requests refused and reported, 2 valid accepted) and PASS with `--net-impair=80,30,0.05`; settings probes, ENet `host_play:client_play --e2e-with-app` PASS; regression gains `firing` and `firing_impaired` | PASS (trigger feel with mouse and controller, real-EOS latency: human playtest) |
+| PBZ-031 | EQ-02, EQ-03 | unit `test_hopper_combinations` (42 marker x feed x capacity combinations: min rate, feed-limited flag, exact capacity at exact spacing; first run FAIL: test window too short for 100 shots at 1/s -> widened), `test_marker_ammo` (model, wire, acknowledgement + replay, refusal given back, stale versions, refills, new epoch, section); unit 89/0, compile 190/0; ENet fire pair with hopper phases: 50/100/200 shots exactly for host and client, no correction, forged shot from an empty hopper refused EMPTY (first run FAIL: refills counted as corrections -> refill flag on acknowledgements); PASS plain and impaired 80+-30 ms/5 %; migration group: hopper 17 through transfer, 23 through successor crash, follower prediction follows: PASS | PASS |
 
 ## Technical decisions
 
@@ -337,6 +338,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-028 | Two default teams named and coloured Red/Blue after the character sheet, team colour override on (character, nameplate, later paint); FFA own colours; nameplate text in the player's colour lightened 35 %; player setting `gameplay/nameplates` with the project default; nameplate nodes created whenever the game has nameplates so the setting applies live; auras must never recolour the stickman (constraint for PBZ-058/PBZ-132) |
 | PBZ-029 | Builds are stored as upgrade levels (one source for movement, equipment, shop, recovery); `Loadout` is derived, never replicated; per-player build messages instead of `GameSystem` whole-state replication (eight complete builds could exceed one 1170-byte EOS packet); host-only snapshot restore with resend, like `Groups`; builds of players who leave the roster are dropped (no late join) |
 | PBZ-030 | Shots stamped in host time from a client estimate of the host clock (heartbeat pings + host-measured round trip; no new messages) and judged on stamp spacing, not arrival times (jitter/stalls never refuse legitimate fire; no burst beats the rate); owner fires immediately, host refuses (no correction until ammunition exists); fire = left mouse / right trigger, Combat group, held input waits for release on resume; shot tolerances in `[online]`; cadence not recovered across host changes (fresh ShotClocks, documented) |
+| PBZ-031 | One `MarkerAmmo` model on host and owner; owner predicts with a pending-event log, host acknowledges (at once after refusals/refills, else every 500 ms while firing) and the owner replays unprocessed events; refill-type acknowledgements are not corrections; hoppers refill at match start, respawn (void elimination) and capacity changes; new section `marker_ammo` (new host only) and the envelope is not marked per shot (at most one hopper given back after an unexpected host loss, documented) |
 
 ## Outstanding questions
 

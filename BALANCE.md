@@ -54,6 +54,7 @@ The initial numbers below are a coherent prototype, not measured facts. Preserve
 | Downhill acceleration factor | 1.0 × gravity projected onto slope | Momentum from terrain |
 | Slide activation minimum slope | 8 degrees | Avoid accidental acceleration on nearly flat surfaces |
 | Ordinary bunny-hop retention | 0.95 × prior horizontal speed at eligible landing | Reward timing, not unbounded energy creation |
+| Bunny-hop window | 0.12 s after landing | A jump within it is an eligible hop; later, ordinary braking applies (implementation value added by PBZ-021, provisional) |
 | Ice friction factor | 0.18 × normal braking | Reduced traction |
 | Water movement factor | 0.65 × ordinary movement | Distinct traversal feel |
 

@@ -116,6 +116,7 @@ func _run() -> void:
 	await _air_checks()
 	await _slide_checks()
 	await _momentum_checks()
+	await _bunny_hop_checks()
 
 	# Crouch: speed, height, blocked standing under the low ceiling, stand after leaving.
 	await _place(Vector3(40, 0.05, 0))
@@ -524,6 +525,91 @@ func _momentum_checks() -> void:
 	_check(player.horizontal_speed() < 0.5, "release after the chain brakes normally", "%.2f m/s" % player.horizontal_speed())
 	player.reset_dodges()
 	await _frames(30)
+
+
+## PBZ-021 (MOV-09): timely hops keep 95 % of the landing speed, never gain, settle at the gait
+## with forward input; a late jump brakes first. Runs go diagonally across the open floor.
+func _bunny_hop_checks() -> void:
+	var takeoffs := await _hop_run(false, 5)
+	var ratios_ok := takeoffs.size() >= 5
+	var ratios: Array[String] = []
+	for i in range(1, takeoffs.size()):
+		var ratio := takeoffs[i] / takeoffs[i - 1]
+		ratios.append("%.3f" % ratio)
+		ratios_ok = ratios_ok and absf(ratio - player.stats.bunny_hop_retention) < 0.01
+	_check(ratios_ok and takeoffs[0] > 12.0, "timely hops keep 95 % per hop", "takeoffs %s, ratios %s" % [_speeds(takeoffs), str(ratios)])
+	# Twelve hops holding forward: the same decay (input cannot hold or add speed), finite.
+	takeoffs = await _hop_run(true, 12)
+	var decaying := takeoffs.size() >= 12
+	for i in range(1, takeoffs.size()):
+		decaying = decaying and is_finite(takeoffs[i]) and absf(takeoffs[i] / takeoffs[i - 1] - player.stats.bunny_hop_retention) < 0.01
+	_check(decaying, "twelve hops holding forward decay 5 % per hop", _speeds(takeoffs))
+	# From the walking gait (no dodge), hopping forward stays at the gait: hops never create speed.
+	takeoffs = await _hop_run(true, 8, false)
+	var at_gait := takeoffs.size() >= 8
+	for v in takeoffs:
+		at_gait = at_gait and absf(v - player.stats.move_speed) < 0.3
+	_check(at_gait, "hopping from the gait stays at the gait", _speeds(takeoffs))
+	# Late jump: land fast, stay on the ground past the window, then jump: braking took the speed.
+	await _hop_run(false, 0)
+	var landed := 0.0
+	for i in 90:
+		await get_tree().physics_frame
+		if player.grounded:
+			landed = player.horizontal_speed()
+			break
+	await _frames(int(FPS * 0.45))
+	player.input.press("jump")
+	await _frames(2)
+	_check(landed > player.stats.move_speed + 2.0 and player.horizontal_speed() < 1.0, "late jump after the window has braked",
+		"%.2f landed, %.2f at the late jump" % [landed, player.horizontal_speed()])
+	for i in 90:
+		await get_tree().physics_frame
+		if player.grounded and i > 5:
+			break
+	player.reset_dodges()
+	await _frames(30)
+
+
+## PBZ-021: from the south-west corner facing north-east, walk, dodge (optional) and jump, then press jump while
+## falling (buffered, so it fires on the landing frame) and return the speeds at `hops` + 1 takeoffs
+## (the first is the dodge jump). With hops = 0 it returns after the dodge jump, in the air.
+func _hop_run(forward_input: bool, hops: int, dodge := true) -> Array[float]:
+	player.refresh_movement_stats()
+	player.reset_dodges()
+	await _place(Vector3(-35, 0.05, 25))
+	player.rotation.y = -PI / 4.0  # forward (+X, -Z): 190 m of open floor
+	await _frames(20)
+	player.input.move = Vector2(0, 1)
+	await _frames(30)
+	player.input.move = Vector2(0, 1) if forward_input else Vector2.ZERO
+	if dodge:
+		player.input.press("dodge")
+		await _frames(2)
+	player.input.press("jump")
+	var takeoffs: Array[float] = []
+	var jumps := player.jump_count
+	for i in int(FPS * 15.0):
+		if hops > 0 and not player.grounded and player.velocity.y < 0.0:
+			player.input.press("jump")
+		await get_tree().physics_frame
+		if player.jump_count != jumps:
+			jumps = player.jump_count
+			takeoffs.append(player.horizontal_speed())
+		if takeoffs.size() > hops:
+			break
+	player.input.move = Vector2.ZERO
+	if hops > 0:
+		for i in 90:
+			await get_tree().physics_frame
+			if player.grounded:
+				break
+		await _frames(20)
+	return takeoffs
+
+
+func _speeds(values: Array[float]) -> String:
+	return str(values.map(func(v: float) -> String: return "%.2f" % v))
 
 
 ## PBZ-014: walks (input already set) until `done` or `timeout_sec`, so course checks depend on

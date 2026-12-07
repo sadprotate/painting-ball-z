@@ -50,6 +50,9 @@ extends Resource
 @export_range(0.0, 45.0, 0.5, "suffix:°") var slide_min_slope_degrees := 8.0
 ## Share of horizontal speed kept at an eligible bunny-hop landing (outside the crouch rule).
 @export_range(0.0, 1.0, 0.01) var bunny_hop_retention := 0.95
+## Seconds after a landing during which a new jump is an eligible bunny hop (PBZ-021): ground
+## braking waits and speed is capped at retention × landing speed.
+@export_range(0.0, 1.0, 0.01, "suffix:s") var bunny_hop_window_seconds := 0.12
 @export_range(0.0, 1.0, 0.01) var ice_friction_factor := 0.18
 @export_range(0.0, 1.0, 0.01) var water_movement_factor := 0.65
 

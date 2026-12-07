@@ -1576,6 +1576,15 @@ func test_slide_acceleration() -> void:
 	check(is_equal_approx(up.slope_acceleration(n30).length(), 9.0 * 1.4 * 0.5), "slide: purchased factor and arena gravity scale it")
 
 
+## PBZ-021 (MOV-09): bunny-hop values from the balance configuration; the host's braking floor waits
+## for the hop window plus grace after a landing.
+func test_bunny_hop() -> void:
+	var m := MovementStats.resolve(Balance.active())
+	check(is_equal_approx(m.bunny_hop_retention, 0.95) and is_equal_approx(m.bunny_hop_window, 0.12), "bhop: BALANCE.md retention and window")
+	check(not WorldSync.braking_applies(0.0, m) and not WorldSync.braking_applies(m.bunny_hop_window + 0.05, m)
+		and WorldSync.braking_applies(m.bunny_hop_window + WorldSync.GROUND_GRACE_SEC + 0.01, m), "bhop: host braking floor waits for the hop window")
+
+
 ## PBZ-017 (MOV-05): jump charges per purchased Extra Jump level, sequential tiers, at most three.
 func test_jump_charges() -> void:
 	var b := Balance.active()

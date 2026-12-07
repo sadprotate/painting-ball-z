@@ -80,6 +80,13 @@ var _ground_jump_ready := true
 ## steers without braking (steer()), slope gravity accelerates downhill and decelerates uphill.
 ## Releasing crouch ends it: ordinary braking resumes. In the air air control keeps momentum.
 var sliding := false
+## PBZ-021 (GAME.md §6.1, BALANCE.md §3, MOV-09): after landing faster than the gait (outside the
+## crouch rule), for stats.bunny_hop_window seconds braking waits and the horizontal speed is capped
+## at stats.bunny_hop_retention × the landing speed; a jump in that window keeps it (an eligible
+## hop), otherwise ordinary braking resumes. Each hop keeps 95 %: timing is rewarded, energy never
+## grows (air control cannot raise speed above the gait).
+var bunny_hop_left := 0.0
+var _bunny_hop_speed := 0.0
 ## Global position the last reach action aimed at (local only).
 var action_point := Vector3.ZERO
 
@@ -359,6 +366,8 @@ func _move(delta: float) -> void:
 		or downhill != Vector3.ZERO and horizontal.dot(downhill) >= -0.01)
 	if sliding:
 		horizontal = steer(horizontal, wish, speed, stats.ground_acceleration, delta) + downhill * delta
+	elif is_on_floor() and bunny_hop_left > 0.0:
+		horizontal = steer(horizontal, wish, speed, stats.ground_acceleration, delta).limit_length(maxf(_bunny_hop_speed, speed))
 	elif is_on_floor() and _dodge_burst <= 0.0:
 		var accel := stats.ground_acceleration if moving_input else stats.ground_braking
 		horizontal = horizontal.move_toward(wish * speed, accel * delta)
@@ -368,6 +377,7 @@ func _move(delta: float) -> void:
 		var steer_accel := stats.air_acceleration if not is_on_floor() else stats.ground_acceleration
 		horizontal = steer(horizontal, wish, speed, steer_accel, delta)
 	_dodge_burst = maxf(0.0, _dodge_burst - delta)
+	bunny_hop_left = maxf(0.0, bunny_hop_left - delta) if is_on_floor() else 0.0
 	velocity.x = horizontal.x
 	velocity.z = horizontal.z
 
@@ -421,6 +431,11 @@ func _move(delta: float) -> void:
 	if was_on_floor and not jumped_now and not stepped_up and not is_on_floor() and velocity.y <= 0.0:
 		_try_step_down()
 	grounded = is_on_floor()
+	if grounded and not was_on_floor:
+		var landing_speed := horizontal_speed()
+		if landing_speed > stats.move_speed and not (crouched and input.crouch):
+			bunny_hop_left = stats.bunny_hop_window
+			_bunny_hop_speed = landing_speed * stats.bunny_hop_retention
 	if grounded and not was_on_floor and fall_speed > 1.5:
 		var strength := clampf((fall_speed - 1.5) / 10.0, 0.05, 1.0)
 		register_landing(strength)

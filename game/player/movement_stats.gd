@@ -26,6 +26,9 @@ var dodge_burst_seconds := 0.2
 ## at least slide_min_slope_degrees (purchased Slide Acceleration raises slope_factor).
 var slope_factor := 1.0
 var slide_min_slope_degrees := 8.0
+## Bunny hop (PBZ-021): share of the landing speed kept by a jump within the window after landing.
+var bunny_hop_retention := 0.95
+var bunny_hop_window := 0.12
 var gravity_multiplier := 1.0
 ## Purchased levels used (BalanceIds.Upgrade code -> level); absent = 0.
 var levels: Dictionary = {}
@@ -56,6 +59,8 @@ static func resolve(balance: BalanceConfig, upgrade_levels: Dictionary = {}, gra
 	s.dodge_min_interval = balance.dodge_min_interval
 	s.slope_factor = balance.slope_factor_at(s.level(BalanceIds.Upgrade.SLIDE_ACCELERATION))
 	s.slide_min_slope_degrees = balance.slide_min_slope_degrees
+	s.bunny_hop_retention = balance.bunny_hop_retention
+	s.bunny_hop_window = balance.bunny_hop_window_seconds
 	s.dodge_burst_seconds = balance.dodge_burst_seconds
 	return s
 

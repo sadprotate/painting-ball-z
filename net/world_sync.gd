@@ -44,6 +44,8 @@ const DODGE_POOL_TOLERANCE := 0.1
 const SPEED_TOLERANCE := 0.5
 const MIN_BRAKING_SHARE := 0.5
 const DODGE_GRACE_SEC := 0.35
+## PBZ-021: seconds of ground contact beyond the bunny-hop window before the braking floor applies.
+const GROUND_GRACE_SEC := 0.1
 ## Host: interaction, entity-action and release requests per player (token bucket; B06-W11). Each
 ## accepted request is broadcast to every player, so a flooding client was amplified.
 const REQUEST_RATE := 10.0  # per second
@@ -298,7 +300,10 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats) -> String:
 	else:
 		rec.grace = maxf(0.0, float(rec.get("grace", 0.0)) - dt)
 	var flags := int(s.flags)
-	var on_ground := flags & PlayerStateCodec.FLAG_GROUNDED != 0 and int(rec.get("flags", 0)) & PlayerStateCodec.FLAG_GROUNDED != 0
+	# PBZ-021: the braking floor waits for the bunny-hop window (plus GROUND_GRACE_SEC) after a
+	# landing, so a timely hop keeps its speed on the host too.
+	rec.ground_time = float(rec.get("ground_time", 0.0)) + dt if flags & PlayerStateCodec.FLAG_GROUNDED != 0 else 0.0
+	var on_ground := braking_applies(float(rec.ground_time), move)
 	var crouching := flags & PlayerStateCodec.FLAG_CROUCH != 0
 	# PBZ-019: a crouched character on a slope may gain the slope's acceleration (host ray).
 	var slope_gain := move.slope_acceleration(_floor_normal_at(pos)).length() * dt * 1.2 if crouching else 0.0
@@ -350,6 +355,12 @@ func _account_dodges(rec: Dictionary, count: int, dt: float, move: MovementStats
 	return paid
 
 
+## PBZ-021: whether a character on the ground for ground_time seconds must be braking (above its
+## gait, standing): only after the bunny-hop window and GROUND_GRACE_SEC.
+static func braking_applies(ground_time: float, move: MovementStats) -> bool:
+	return ground_time > move.bunny_hop_window + GROUND_GRACE_SEC
+
+
 ## PBZ-018: highest horizontal speed a state may claim (m/s). The previous accepted speed (or the
 ## gait, if slower: acceleration reaches it within a few frames) plus the impulse of each dodge the
 ## host paid in this interval, plus SPEED_TOLERANCE. In the air and while crouched momentum is
@@ -366,7 +377,7 @@ static func horizontal_speed_limit(previous: float, on_ground: bool, crouched: b
 
 func _new_record(player: PlayerCharacter) -> Dictionary:
 	return {tp = 0, seq = 0, has_seq = false, t = 0, pos = player.global_position, budget = 0.0,
-		dodge_pool = -1.0, dodge_seen = -1, hspeed = 0.0, flags = 0, grace = 0.0}
+		dodge_pool = -1.0, dodge_seen = -1, hspeed = 0.0, flags = 0, grace = 0.0, ground_time = 0.0}
 
 
 ## Host: moves a player (validation correction or recovery). The owner applies it and

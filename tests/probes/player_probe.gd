@@ -112,6 +112,7 @@ func _run() -> void:
 		and dodges[1].is_equal_approx(Vector3(forward.x, 0, forward.z).normalized()), "dodge request", str(dodges))
 	await _frames(30)
 	await _dodge_checks()
+	await _jump_checks()
 
 	# Crouch: speed, height, blocked standing under the low ceiling, stand after leaving.
 	await _place(Vector3(40, 0.05, 0))
@@ -281,6 +282,79 @@ func _dodge_checks() -> void:
 	player.reset_dodges()
 	player.refresh_movement_stats()
 	await _frames(int(FPS * 0.5))
+
+
+## PBZ-017 (MOV-05): ground jump plus purchased air jumps, a fourth refused, landing restores,
+## walking off a ledge loses the ground jump, wall contact is not a landing.
+func _jump_checks() -> void:
+	player.refresh_movement_stats({BalanceIds.Upgrade.JUMP_CHARGES: 2})
+	await _place(Vector3(-20, 0.05, -60))
+	await _frames(20)
+	_check(player.jump_charges_left() == 3, "triple jump available on the ground", "%d" % player.jump_charges_left())
+	var jumps := player.jump_count
+	var y0 := player.global_position.y
+	var peak := y0
+	for press in 4:
+		player.input.press("jump")
+		for i in 14:
+			await get_tree().physics_frame
+			peak = maxf(peak, player.global_position.y)
+	_check(player.jump_count == (jumps + 3) % 256 and player.jump_charges_left() == 0, "three jumps, a fourth refused", "count +%d" % (player.jump_count - jumps))
+	_check(peak - y0 > player.stats.jump_height() * 1.5, "air jumps gain height", "peak %.2f m" % (peak - y0))
+	var landed := false
+	for i in int(FPS * 4.0):
+		await get_tree().physics_frame
+		if player.grounded:
+			landed = true
+			break
+	await _frames(2)
+	_check(landed and player.jump_charges_left() == 3, "landing restores the jumps", "%d" % player.jump_charges_left())
+	# Walking off the 1 m landing (stairs lane, x = 10): the ground jump is lost after coyote time.
+	await _place(Vector3(10, 1.05, -6.0))
+	player.rotation.y = 0.0
+	await _frames(20)
+	player.input.move = Vector2(0, 1)
+	await _walk_until(func() -> bool: return not player.grounded, 2.0)
+	player.input.move = Vector2.ZERO
+	await _frames(int(FPS * 0.2))
+	_check(not player.grounded and player.jump_charges_left() == 2, "walking off a ledge loses the ground jump", "%d" % player.jump_charges_left())
+	jumps = player.jump_count
+	player.input.press("jump")
+	await _frames(3)
+	_check(player.jump_count == (jumps + 1) % 256 and player.velocity.y > 0.0, "air jump after walking off", "vy %.2f" % player.velocity.y)
+	await _frames(int(FPS * 2.0))
+	# Single jump: walking off and pressing jump in the air does nothing.
+	player.refresh_movement_stats()
+	await _place(Vector3(10, 1.05, -6.0))
+	await _frames(20)
+	player.input.move = Vector2(0, 1)
+	await _walk_until(func() -> bool: return not player.grounded, 2.0)
+	player.input.move = Vector2.ZERO
+	await _frames(int(FPS * 0.2))
+	jumps = player.jump_count
+	player.input.press("jump")
+	await _frames(3)
+	_check(player.jump_count == jumps, "single-jump build cannot jump after walking off", "count +%d" % (player.jump_count - jumps))
+	await _frames(int(FPS * 1.0))
+	# Wall contact in the air is not a landing (wall face at z = -5, x = 50).
+	player.refresh_movement_stats({BalanceIds.Upgrade.JUMP_CHARGES: 1})
+	await _place(Vector3(50, 0.05, -4.2))
+	player.rotation.y = 0.0
+	await _frames(20)
+	player.input.move = Vector2(0, 1)
+	await _frames(10)
+	player.input.press("jump")
+	var touching := false
+	var refilled := false
+	for i in 24:
+		await get_tree().physics_frame
+		if i > 3 and not player.grounded:
+			touching = touching or player.is_on_wall()
+			refilled = refilled or player.jump_charges_left() > 1
+	player.input.move = Vector2.ZERO
+	_check(touching and not refilled, "wall contact does not restore jumps", "wall %s, refilled %s" % [touching, refilled])
+	player.refresh_movement_stats()
+	await _frames(int(FPS * 1.0))
 
 
 ## PBZ-014: walks (input already set) until `done` or `timeout_sec`, so course checks depend on

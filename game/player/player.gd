@@ -65,6 +65,12 @@ var action_name := &""
 var dodge_charges := 1
 var dodge_recharge := 0.0
 var dodge_count := 0
+## Jumps (PBZ-017, movement.md): the ground jump (from the floor or within coyote time) plus
+## air_jumps_left (stats.jump_charges − 1), all restored while standing on valid ground (a floor,
+## never a wall or ceiling). Leaving the ground without jumping loses the ground jump when coyote
+## time ends, so a single-jump build never jumps in the air.
+var air_jumps_left := 0
+var _ground_jump_ready := true
 ## Global position the last reach action aimed at (local only).
 var action_point := Vector3.ZERO
 
@@ -348,8 +354,12 @@ func _move(delta: float) -> void:
 
 	if is_on_floor():
 		_coyote = config.coyote_time
+		_ground_jump_ready = true
+		air_jumps_left = stats.jump_charges - 1
 	else:
 		_coyote -= delta
+		if _coyote <= 0.0:
+			_ground_jump_ready = false
 	_update_dodge_recovery(delta)
 	if input.consume("dodge"):
 		var dodge_dir := dodge_world_direction(global_basis, input.dodge_direction())
@@ -360,14 +370,22 @@ func _move(delta: float) -> void:
 	else:
 		_jump_buffer -= delta
 	var jumped_now := false
-	if _jump_buffer > 0.0 and _coyote > 0.0 and can_stand():
+	if _jump_buffer > 0.0 and _coyote > 0.0 and _ground_jump_ready and can_stand():
 		if crouched:
 			_set_crouched(false)
 			input.end_toggle("crouch")
 		velocity.y = stats.jump_speed
+		_ground_jump_ready = false
+		jumped_now = true
+	elif _jump_buffer > 0.0 and _coyote <= 0.0 and air_jumps_left > 0:
+		# PBZ-017: an air jump launches with the purchased jump speed (never slows a faster rise)
+		# and keeps the crouch, so crouch-momentum chains survive it.
+		velocity.y = maxf(velocity.y, stats.jump_speed)
+		air_jumps_left -= 1
+		jumped_now = true
+	if jumped_now:
 		_jump_buffer = 0.0
 		_coyote = 0.0
-		jumped_now = true
 		jump_count = (jump_count + 1) % 256
 		rig.play_action(&"jump")
 		jumped.emit()
@@ -432,6 +450,12 @@ func _update_dodge_recovery(delta: float) -> void:
 		dodge_charges += 1
 	if dodge_charges >= cap:
 		dodge_recharge = 0.0
+
+
+## Jumps available before touching ground again (HUD, tests): the ground jump if still usable
+## plus the remaining air jumps.
+func jump_charges_left() -> int:
+	return (1 if _ground_jump_ready else 0) + air_jumps_left
 
 
 ## Progress toward the next dodge charge for the HUD: 1.0 when every charge is available.

@@ -1539,6 +1539,20 @@ func test_dodge_charges() -> void:
 	pc.free()
 
 
+## PBZ-017 (MOV-05): jump charges per purchased Extra Jump level, sequential tiers, at most three.
+func test_jump_charges() -> void:
+	var b := Balance.active()
+	var counts: Array[int] = []
+	for level in [0, 1, 2, 9, -1]:
+		counts.append(MovementStats.resolve(b, {BalanceIds.Upgrade.JUMP_CHARGES: level}).jump_charges)
+	check(counts == [1, 2, 3, 3, 1], "jump: single, double, triple, never more, hostile level ignored %s" % str(counts))
+	var high := MovementStats.resolve(b, {BalanceIds.Upgrade.JUMP_HEIGHT: 4, BalanceIds.Upgrade.JUMP_CHARGES: 2})
+	check(high.jump_charges == 3 and high.jump_speed > MovementStats.resolve(b).jump_speed, "jump: air jumps use the purchased jump speed")
+	var pc := PlayerCharacter.new()
+	check(pc.jump_charges_left() == 1 and pc.air_jumps_left == 0, "jump: a fresh character has the ground jump only")
+	pc.free()
+
+
 ## PBZ-177: host lobby match configuration on the wire (hostile values refused, FFA normalization).
 func test_match_options_wire() -> void:
 	var o := MatchOptions.new()

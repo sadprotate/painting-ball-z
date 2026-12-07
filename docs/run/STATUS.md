@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`15/177 completed | 8.5% | 0 in progress | 0 blocked | 162 pending | human validation pending: 6 tasks`
+`16/177 completed | 9.0% | 0 in progress | 0 blocked | 161 pending | human validation pending: 7 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 15 | |
+| Completed | 16 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 162 | Includes deferred tasks |
+| Pending (remaining) | 161 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 6 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 7 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 8.5% | |
+| Overall completion | 9.0% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M01 |
-| Current task | PBZ-017 |
-| Last completed task | PBZ-016 |
-| Next eligible task | PBZ-017 |
+| Current task | PBZ-018 |
+| Last completed task | PBZ-017 |
+| Next eligible task | PBZ-018 |
 | Latest checkpoint commit | `571fb82` (M01 checkpoint, Milestones "M01") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -49,7 +49,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | Milestone | Scope | Tasks | Completed | Progress |
 | --- | --- | ---: | ---: | ---: |
 | M01 | Foundation and run bootstrap | 12 | 12 | 100.0% |
-| M02 | Movement and player representation | 15 | 3 | 20.0% |
+| M02 | Movement and player representation | 15 | 4 | 26.7% |
 | M03 | Weapons and combat primitives | 23 | 0 | 0.0% |
 | M04 | Session lifecycle and economy | 23 | 0 | 0.0% |
 | M05 | Procedural generation foundation | 20 | 0 | 0.0% |
@@ -59,7 +59,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **15** | **8.5%** |
+| **Total** | | **177** | **16** | **9.0%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -84,8 +84,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-176 | M01 | PBZ-013 | MOV-07, MOV-09, EQ-07 | completed | Graybox arena (world/graybox, builder tools/build_graybox_arena.gd) as game/match_scene: slopes 10-40°, 20° slide to 6 m deck, heights 0.5-4 m, gaps 2-6 m, bhop lane, 8 fixed spawn slots with refill zones; arena_probe 31/31; ENet play pairs (app and headless) and automation group on the arena; test-map roles via dev-only override; export contains the arena, smoke PASS | `7dfb4f5` | Arena feel and readability (human playtest) |
 | PBZ-014 | M02 | PBZ-176 | MOV-01 | completed | MOV-01 values from BalanceConfig via MovementStats (levels, gravity multiplier, hostile inputs ignored); player probe 0 failures (walk/diagonal 8.00 m/s, half stick 4.00, full speed 0.150 s, jump 1.85 m, crouch 5.00, course); unit 64/0, compile 170/0; ENet play pairs with and without app PASS (host speed-hack correction at 8 m/s) | `738783a` | Movement feel at 8 m/s (human playtest) |
 | PBZ-015 | M02 | PBZ-014 | MOV-02, MOV-14 | completed | MOV-02/MOV-14: dodge action Shift (either) + LB, registered (Movement, rebindable, no conflicts); PlayerInput one activation per press, blocked while gameplay input is blocked; direction = normalized move (8 keyboard directions, stick angle) or forward when idle; PlayerCharacter emits dodge_requested(world dir, view-yaw horizontal); unit test_dodge_input PASS, unit 66/0, player probe dodge request PASS, compile 170/0 | `e7b9f5b` | Controller dodge on LB and Shift dodge feel (human playtest) |
-| PBZ-016 | M02 | PBZ-015 | MOV-03, MOV-04 | completed | MOV-03/MOV-04: dodge impulse (cancel opposing, +9 m/s, 0.2 s burst), 1-3 charges from purchases, sequential recovery per cooldown, 0.12 s minimum interval, landing never refills; host mirrors charges and grants per-dodge credit, unpaid dodges corrected; dodge counter in state byte 31; capture/restore of charges. Unit 67/0 (test_dodge_charges, codec), player probe 0 failures (11 dodge checks), ENet play pairs with/without app (legit dodge accepted, forced dodges corrected), recovery and migration groups | (this commit) | Dodge distance/feel and recovery-bar match (HUD in M08; human playtest) |
-| PBZ-017 | M02 | PBZ-016 | MOV-05 | pending | — | — | — |
+| PBZ-016 | M02 | PBZ-015 | MOV-03, MOV-04 | completed | MOV-03/MOV-04: dodge impulse (cancel opposing, +9 m/s, 0.2 s burst), 1-3 charges from purchases, sequential recovery per cooldown, 0.12 s minimum interval, landing never refills; host mirrors charges and grants per-dodge credit, unpaid dodges corrected; dodge counter in state byte 31; capture/restore of charges. Unit 67/0 (test_dodge_charges, codec), player probe 0 failures (11 dodge checks), ENet play pairs with/without app (legit dodge accepted, forced dodges corrected), recovery and migration groups | `dfc9558` | Dodge distance/feel and recovery-bar match (HUD in M08; human playtest) |
+| PBZ-017 | M02 | PBZ-016 | MOV-05 | completed | MOV-05: jump_charges 1-3 from Extra Jump levels; ground jump (floor/coyote) + air jumps restored only on valid floor; walking off loses the ground jump; air jump uses purchased jump speed and keeps crouch. Unit test_jump_charges, full unit 68/0; player probe 0 failures (3 jumps + 4th refused, landing restores, ledge, single-jump, wall contact); ENet play pair PASS | (this commit) | Multi-jump feel (human playtest) |
 | PBZ-018 | M02 | PBZ-017 | MOV-06 | pending | — | — | — |
 | PBZ-019 | M02 | PBZ-018 | MOV-07 | pending | — | — | — |
 | PBZ-020 | M02 | PBZ-019 | MOV-08 | pending | — | — | — |
@@ -285,6 +285,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-014 | MOV-01 (values, diagonal, analog, look) | `player_probe` (walk and diagonal 8.00 m/s, half stick 4.00 m/s, full speed after 0.150 s vs 0.145 s expected, footsteps ≈ 6.7 in 2 s, jump 1.85 m vs 1.78 m within discrete-step tolerance, single jump, crouch 5.00 m/s, low ceiling, stairs, 30° walkable, 60° not, wall; course walks distance-based), unit `test_movement_stats` (64/0), compile 170/0; ENet `host_play:client_play` with and without the app (host speed-hack correction with the new limits) | PASS (ENet, not EOS). First probe runs: course walks overshot at 8 m/s → distance-based walks; slope check measured while braking → settles 20 frames. Found before the pair: the host check's local `stats` shadowed the sync counters (`stats.corrections`) → renamed `move` |
 | PBZ-015 | MOV-02, MOV-14 (input part) | unit `test_dodge_input` (Shift and LB defaults, Movement group, no conflicting bindings, no sprint action; eight keyboard directions of length 1, stick angle at partial deflection, forward below 0.1 deflection; one activation per press; press ignored while gameplay input is blocked; world direction under view yaw), `player_probe` "dodge request" (right with input, forward when idle), unit 66/0, compile 170/0 | PASS (headless). Active-device switching and rebinding stay covered by the inherited controls tests; human check of LB/Shift feel pending |
 | PBZ-016 | MOV-03, MOV-04, MOV-06 (dodge part) | unit `test_dodge_charges` + `test_player_state_codec` (67/0); `player_probe`: impulse 9.00 m/s from standstill, exhausted charge refused, distance 2.65 m, recovery 2.03 s, straight = diagonal 9.92 m/s, minimum interval, three charges and fourth refused, sequential recovery 2.00 s apart, air dodge, landing does not refill; ENet `host_play:client_play` with and without the app (dodge replicated without correction; three dodges forced past one charge corrected, then the inherited speed hack); recovery and migration groups (snapshot carries charges) | PASS (ENet, not EOS). Recovery-bar HUD comes with M08 |
+| PBZ-017 | MOV-05 | unit `test_jump_charges` (68/0 full); `player_probe`: triple jump on the ground, three jumps and a fourth refused (peak 4.67 m), landing restores 3, walking off the 1 m landing leaves 2 (one air jump, vy 7.40 after 3 frames), single-jump build cannot jump after walking off, wall contact in the air never restores; ENet `host_play:client_play` | PASS (headless/ENet) |
 
 ## Technical decisions
 
@@ -307,6 +308,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-014 | Movement numbers leave `PlayerConfig` for `BalanceConfig`, resolved per character by `MovementStats` (levels, arena gravity multiplier) and used by both the owner's simulation and the host check; a movement-speed upgrade scales crouch speed, acceleration and braking by the same factor (constant responsiveness); footstep lengths 2.4/1.4 m for the faster gait | CLAUDE.md §4.2 (central configuration), BALANCE.md §3/§5 |
 | PBZ-015 | Controller dodge on LB (L3 would fight left-stick steering; LB/RB still page menu categories, which never run during gameplay input); Shift on either side; the dodge direction is horizontal in the view-yaw frame (looking up or down never tilts it); one activation per press, no hold repeat | GAME.md §6/§6.1, BALANCE.md §3 (idle forward, one per press) |
 | PBZ-016 | Dodge = cancel velocity opposing the direction, then add the impulse (always moves the way it points, keeps momentum otherwise); 0.2 s burst without ordinary braking (`dodge_burst_seconds`, new provisional BALANCE.md row) since 65 m/s² braking would erase 9 m/s in 0.14 s; refused presses dropped; host mirrors the charges (fractional pool) and grants per-dodge distance credit instead of trusting a client charge count; state byte 31 (reserved since PBZ-010) carries the dodge counter, so protocol 6 stays | GAME.md §6.1, BALANCE.md §3, CLAUDE.md §4.2 (host validation), §7 version policy |
+| PBZ-017 | Ground jump + (charges − 1) air jumps, restored only by `is_on_floor()`; leaving the ground without jumping spends the ground jump when coyote time ends; air jumps set vertical speed to the purchased jump speed unless rising faster and keep the crouch | GAME.md §6.1, BALANCE.md §3/§5 |
 
 ## Outstanding questions
 

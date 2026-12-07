@@ -13,6 +13,8 @@ var ground_braking := 65.0
 var air_acceleration := 18.0
 var gravity := 18.0
 var jump_speed := 8.0
+## Jumps before touching ground again (PBZ-017): 1 + purchased Extra Jump levels, at most 3.
+var jump_charges := 1
 ## Dodge (PBZ-016): horizontal burst speed, purchased maximum charges, seconds per recovered charge
 ## (sequential), minimum seconds between dodges, seconds during which braking leaves the burst.
 var dodge_impulse := 9.0
@@ -43,6 +45,7 @@ static func resolve(balance: BalanceConfig, upgrade_levels: Dictionary = {}, gra
 	s.air_acceleration = balance.air_acceleration_at(s.level(BalanceIds.Upgrade.AIR_CONTROL))
 	s.gravity = balance.gravity * s.gravity_multiplier
 	s.jump_speed = balance.jump_speed_at(s.level(BalanceIds.Upgrade.JUMP_HEIGHT))
+	s.jump_charges = balance.jump_charges_at(s.level(BalanceIds.Upgrade.JUMP_CHARGES))
 	s.dodge_impulse = balance.dodge_impulse_at(s.level(BalanceIds.Upgrade.DODGE_DISTANCE))
 	s.dodge_charges = balance.dodge_charges_at(s.level(BalanceIds.Upgrade.DODGE_CHARGES))
 	s.dodge_cooldown = balance.dodge_cooldown_at(s.level(BalanceIds.Upgrade.DODGE_COOLDOWN))
@@ -74,6 +77,6 @@ func jump_height() -> float:
 
 
 func describe() -> String:
-	return "speed %.2f m/s (crouch %.2f), accel %.0f/%.0f, air %.1f, gravity %.1f (×%.2f), jump %.2f m/s, dodge %.1f m/s ×%d every %.2f s" % [
+	return "speed %.2f m/s (crouch %.2f), accel %.0f/%.0f, air %.1f, gravity %.1f (×%.2f), jump %.2f m/s ×%d, dodge %.1f m/s ×%d every %.2f s" % [
 		move_speed, crouch_speed, ground_acceleration, ground_braking, air_acceleration, gravity, gravity_multiplier, jump_speed,
-		dodge_impulse, dodge_charges, dodge_cooldown]
+		jump_charges, dodge_impulse, dodge_charges, dodge_cooldown]

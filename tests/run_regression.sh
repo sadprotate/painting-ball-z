@@ -66,6 +66,9 @@ pair devkeys host_devkeys:client_devkeys --e2e-with-app --dev-tools --reservatio
 if [ "$P" = "enet" ]; then
 	E2E_TIMEOUT=700 pair adverse host_adverse:client_adverse
 	E2E_TIMEOUT=420 group capacity host_group client_group,client_group,client_group --e2e-clients=3 --e2e-soak-sec=60 --e2e-walk-sec=6
+	# PBZ-026 (NET-10, NET-12): movement soak under 80 +/- 30 ms lag and 5 % loss; the eight-player
+	# variant is in docs/features/testing_diagnostics.md.
+	E2E_TIMEOUT=420 group movement host_move client_move,client_move,client_move --e2e-clients=3 --e2e-soak-sec=30 --net-impair=80,30,0.05
 fi
 # ENet only: an ENet join waits for its connect timeout, so it can be cancelled; EOS rejects the
 # unknown code in under a second (Batch 06 Task 08).

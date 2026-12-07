@@ -935,6 +935,14 @@ func _embedding_checks() -> void:
 	await _frames(30)
 	_check(WorldSync.embedded_in_world(space, Vector3(50, 0.0, -5.25), cfg.standing_height, r)
 		and WorldSync.embedded_in_world(space, Vector3(-15, 0.0, -70), cfg.standing_height, r), "inside a wall is embedded (even a 10 cm one)", "")
+	# PBZ-026: the host's ground footprint: the floor and a body resting on a ledge edge count; 1 m
+	# above the floor and right beside a wall in the air do not.
+	var reach := WorldSync.GROUND_REACH
+	_check(WorldSync.ground_within(space, Vector3(0, 0.0, 0), reach, r) and not WorldSync.ground_within(space, Vector3(0, 1.0, 0), reach, r)
+		and WorldSync.ground_within(space, Vector3(-30, 3.05, -90 + 3.0 + r * 0.6), reach, r)
+		and not WorldSync.ground_within(space, Vector3(50, 2.0, -5.0 + r + 0.001), reach, r)
+		and not WorldSync.ground_within(space, Vector3(-15 - 0.05 - r, 1.0, -70), reach, r),
+		"host ground footprint: floor and ledge edge yes; mid-air, beside walls no", "")
 
 
 func _gravity_checks() -> void:

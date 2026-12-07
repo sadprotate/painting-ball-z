@@ -40,11 +40,11 @@ func _ready() -> void:
 		if arg.begins_with("--e2e-"):
 			_args[arg.get_slice("=", 0)] = arg.get_slice("=", 1) if arg.contains("=") else "true"
 	Session.chat_received.connect(func(e: Dictionary) -> void: _chat.append(str(e.text)))
-	# PBZ-176: the graybox arena is the match scene. The map-agnostic gameplay and automation roles
-	# use it; every other role keeps the inherited test map, whose doors, props and voice devices
+	# PBZ-176: the graybox arena is the match scene. The map-agnostic gameplay, automation and
+	# movement soak roles use it; every other role keeps the inherited test map, whose doors, props and voice devices
 	# it exercises (development-only override, the same on every instance of a run).
 	var role_name := str(_args.get("--e2e-role", ""))
-	if not (role_name.ends_with("_play") or role_name.ends_with("_auto")):
+	if not (role_name.ends_with("_play") or role_name.ends_with("_auto") or role_name.ends_with("_move")):
 		Session.match_scene_override = TEST_MAP
 	if _args.has("--e2e-with-app"):
 		# Full UI and real world loading (App calls Session.report_loaded itself).
@@ -53,7 +53,8 @@ func _ready() -> void:
 			or str(_args.get("--e2e-role", "")).ends_with("_voice") or str(_args.get("--e2e-role", "")).ends_with("_admin") \
 			or str(_args.get("--e2e-role", "")).ends_with("_recover") or str(_args.get("--e2e-role", "")).ends_with("_migrate") \
 			or str(_args.get("--e2e-role", "")).ends_with("_cycles") or str(_args.get("--e2e-role", "")).ends_with("_authz") or str(_args.get("--e2e-role", "")).ends_with("_group") or str(_args.get("--e2e-role", "")).ends_with("_adverse") \
-			or str(_args.get("--e2e-role", "")).ends_with("_groups") or str(_args.get("--e2e-role", "")).ends_with("_auto"):
+			or str(_args.get("--e2e-role", "")).ends_with("_groups") or str(_args.get("--e2e-role", "")).ends_with("_auto") \
+			or role_name.ends_with("_move"):
 		Session.state_changed.connect(_load_world_without_app)
 	else:
 		Session.state_changed.connect(func(s: Session.State) -> void:
@@ -102,6 +103,8 @@ func _ready() -> void:
 		"client_party_groups": ok = await _client_party_groups()
 		"client_solo_groups": ok = await _client_solo_groups()
 		"host_auto": ok = await _host_auto()
+		"host_move": ok = await _host_move()
+		"client_move": ok = await _client_move()
 		"client_auto": ok = await _client_auto()
 	_log("RESULT %s %s" % [role, "PASS" if ok else "FAIL"])
 	# Exit like the application does (App.quit_app): leave any session first (bounded), so the
@@ -374,6 +377,9 @@ func _host_play() -> bool:
 	# 5. Impossible client movement is corrected by the host.
 	await _wait_mark("client_cheated")
 	if not await _step("host corrected speed hack", func() -> bool: return WorldSync.stats.corrections >= 2, 5): return false
+	# PBZ-026: air jumps beyond the purchased charges (forced on the client) are not paid: corrected.
+	await _wait_mark("client_fly_cheated")
+	if not await _step("host corrected air jumps beyond charges", func() -> bool: return WorldSync.stats.corrections >= 3, 5): return false
 	# PBZ-023: the host places the client on its head and walks; the client rides along in its own
 	# simulation and the host's carrier allowance accepts the carried states (no correction).
 	await _wait_mark("client_ride_ready")
@@ -549,6 +555,18 @@ func _client_play() -> bool:
 	me.global_position += Vector3(8, 0, 0)
 	_mark("client_cheated")
 	if not await _step("speed hack corrected", func() -> bool: return me.global_position.distance_to(before) < 0.5, 5): return false
+	await get_tree().create_timer(0.5).timeout
+	# PBZ-026: six air jumps forced past the single jump charge (a fly hack) are corrected.
+	var fly_tp := WorldSync._local_tp
+	me.input.press("jump")
+	await get_tree().create_timer(0.2).timeout
+	for i in 6:
+		me.air_jumps_left = 5
+		me.input.press("jump")
+		await get_tree().create_timer(0.2).timeout
+	_mark("client_fly_cheated")
+	if not await _step("forced air jumps corrected", func() -> bool: return WorldSync._local_tp != fly_tp, 5): return false
+	await _step("landed after the correction", func() -> bool: return me.grounded, 5)
 	await get_tree().create_timer(0.5).timeout
 	# PBZ-023: ride on the host's head while it walks (the host places this character there).
 	var ride_tp := WorldSync._local_tp
@@ -1825,6 +1843,167 @@ func _net_bytes() -> Vector2:
 	if peer == null or peer.host == null:
 		return Vector2(-1, -1)
 	return Vector2(peer.host.pop_statistic(ENetConnection.HOST_TOTAL_SENT_DATA), peer.host.pop_statistic(ENetConnection.HOST_TOTAL_RECEIVED_DATA))
+
+
+## PBZ-026 (NET-10, NET-12): movement soak. N clients (`--e2e-clients=N`, up to seven: eight
+## players) run every Painting Ball Z movement mechanic at random for `--e2e-soak-sec` (walk, jump
+## and air jumps, dodges, crouch slides, bunny hops) with purchased levels set identically on every
+## peer (Move Speed 3, Extra Jump 2, Dodge Charges 2), while the host knocks random clients back
+## twice a second. Optional `--net-impair=` on the command line impairs every peer. Pass: no
+## correction and no technical recovery, every impulse acknowledged, and after everyone comes to
+## rest each peer's view of every other player within 0.15 m of that player's own position.
+const MOVE_LEVELS := {BalanceIds.Upgrade.MOVE_SPEED: 3, BalanceIds.Upgrade.JUMP_CHARGES: 2, BalanceIds.Upgrade.DODGE_CHARGES: 2}
+
+
+func _host_move() -> bool:
+	_clear_marks()
+	var n := int(_args.get("--e2e-clients", "7"))
+	var soak := float(_args.get("--e2e-soak-sec", "60"))
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	Session.host_lobby({name = "E2E move", public = false, capacity = mini(n + 1, 8)})
+	if not await _step("lobby created", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+	_write_code()
+	if not await _step("%d clients joined" % n, func() -> bool: return Session.roster.size() == n + 1, 180): return false
+	var users: Array[String] = []
+	for k in range(1, n + 1):
+		users.append((await _mark_wait("id_%d" % k, 30)).strip_edges())
+	Session.set_ready(true)
+	if not await _group_start(n + 1): return false
+	for p: PlayerCharacter in WorldSync.players.values():
+		p.refresh_movement_stats(MOVE_LEVELS)
+	var corrections: int = WorldSync.stats.corrections
+	var recoveries: int = WorldSync.stats.recoveries
+	var voids: int = WorldSync.stats.void_eliminations
+	_metric("move start")
+	_mark("move_go", str(soak))
+	var until := Time.get_ticks_msec() + int(soak * 1000.0)
+	var knocks := 0
+	while Time.get_ticks_msec() < until:
+		await get_tree().create_timer(0.5).timeout
+		var target := users[randi() % users.size()]
+		var dir := Vector3.FORWARD.rotated(Vector3.UP, randf() * TAU) + Vector3.UP * randf_range(-0.2, 0.8)
+		if WorldSync.apply_impulse(target, Balance.active().impact_velocity(dir, 0, 0)) != Vector3.ZERO:
+			knocks += 1
+	_mark("move_stop")
+	# Barrier: every client finishes its current action and stands still, then all report together.
+	for k in range(1, n + 1):
+		if (await _mark_wait("rested_%d" % k, 60)) == "null": return false
+	await get_tree().create_timer(2.5).timeout
+	_mark("move_settle")
+	var finals := {}
+	for k in range(1, n + 1):
+		finals[k] = str_to_var(await _mark_wait("moved_%d" % k, 60))
+	await get_tree().create_timer(0.5).timeout
+	var pending := 0
+	for u in users:
+		pending += (WorldSync._records.get(u, {}).get("impulses", []) as Array).size()
+	var me := WorldSync.local_player()
+	var worst := 0.0
+	var worst_pair := ""
+	var compared := 0
+	for k in range(1, n + 1):
+		var report: Dictionary = finals[k]
+		var own: Vector3 = report.me
+		var err := (WorldSync.players[users[k - 1]] as PlayerCharacter).global_position.distance_to(own)
+		compared += 1
+		if err > worst:
+			worst = err
+			worst_pair = "host's view of client %d at %s" % [k, str(own)]
+		for other: String in report.others:
+			var truth: Vector3 = me.global_position if other == Session.local_user_id() else (finals[users.find(other) + 1].me as Vector3)
+			err = (report.others[other] as Vector3).distance_to(truth)
+			compared += 1
+			if err > worst:
+				worst = err
+				worst_pair = "client %d's view of %s at %s" % [k, other.left(8), str(truth)]
+	_metric("move end")
+	_log("move soak: %d players, %.0f s, %d knockbacks, corrections %d, recoveries %d, void falls %d, pending impulses %d, worst view error %.3f m over %d views (%s)" % [n + 1, soak,
+		knocks, WorldSync.stats.corrections - corrections, WorldSync.stats.recoveries - recoveries, WorldSync.stats.void_eliminations - voids, pending, worst, compared, worst_pair])
+	if impairment_note() != "":
+		_log("impairment: %s" % impairment_note())
+	var ok := await _step("movement soak consistent", func() -> bool:
+		return WorldSync.stats.corrections == corrections and WorldSync.stats.recoveries == recoveries and pending == 0 and worst < 0.15 and compared == n * (n + 1) and knocks > 0, 2)
+	_mark("move_done")
+	return ok
+
+
+## Waits (physics frames) until `done` or `timeout_sec`, without logging.
+func _step_quiet(done: Callable, timeout_sec: float) -> void:
+	var until := Time.get_ticks_msec() + int(timeout_sec * 1000.0)
+	while not done.call() and Time.get_ticks_msec() < until:
+		await get_tree().physics_frame
+
+
+func impairment_note() -> String:
+	var imp := WorldSync.impairment
+	return "" if imp == null else "%s, %d sent, %d dropped" % [imp.describe(), imp.sent, imp.dropped]
+
+
+func _client_move() -> bool:
+	var idx := _profile_index() - 1
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	var code := await _read_code()
+	if code == "" or Session.join_by_code(code) != "": return false
+	if not await _step("joined lobby", func() -> bool: return Session.state == Session.State.LOBBY, 90): return false
+	_mark("id_%d" % idx, Session.local_user_id())
+	Session.set_ready(true)
+	if not await _step("match running", func() -> bool: return _stable_client(), 90): return false
+	await _mark_wait("move_go", 120)
+	for p: PlayerCharacter in WorldSync.players.values():
+		p.refresh_movement_stats(MOVE_LEVELS)
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var home := me.global_position
+	var actions := {}
+	var stop_file := _dir().path_join("mark_move_stop.txt")
+	while not FileAccess.file_exists(stop_file):
+		if Session.state != Session.State.ACTIVE:
+			return false
+		var away := home - me.global_position
+		if Vector2(away.x, away.z).length() > 10.0:
+			me.rotation.y = atan2(-away.x, -away.z)
+		elif randf() < 0.4:
+			me.rotation.y = randf() * TAU
+		var action: String = ["walk", "jump", "double", "dodge", "slide", "hop", "stop"][randi() % 7]
+		actions[action] = int(actions.get(action, 0)) + 1
+		match action:
+			"walk":
+				me.input.move = Vector2(randf_range(-1, 1), 1).normalized()
+			"jump":
+				me.input.press("jump")
+			"double":
+				me.input.press("jump")
+				await get_tree().create_timer(0.25).timeout
+				me.input.press("jump")
+			"dodge":
+				me.input.move = Vector2(randf_range(-1, 1), randf_range(-1, 1))
+				me.input.press("dodge")
+			"slide":
+				me.input.move = Vector2(0, 1)
+				me.input.crouch = true
+				await get_tree().create_timer(0.6).timeout
+				me.input.crouch = false
+			"hop":  # bunny hops: jump again on each landing
+				me.input.move = Vector2(0, 1)
+				for i in 4:
+					me.input.press("jump")
+					await _step_quiet(func() -> bool: return not me.grounded, 0.5)
+					await _step_quiet(func() -> bool: return me.grounded, 1.5)
+			"stop":
+				me.input.move = Vector2.ZERO
+		await get_tree().create_timer(randf_range(0.3, 1.0)).timeout
+	me.input.move = Vector2.ZERO
+	me.input.crouch = false
+	_mark("rested_%d" % idx)
+	if (await _mark_wait("move_settle", 120)) == "null": return false
+	var others := {}
+	for u: String in WorldSync.players:
+		if u != Session.local_user_id():
+			others[u] = (WorldSync.players[u] as PlayerCharacter).global_position
+	_log("actions %s, corrections seen (teleports) %d" % [str(actions), WorldSync._local_tp])
+	_mark("moved_%d" % idx, var_to_str({me = me.global_position, others = others}))
+	await _mark_wait("move_done", 120)
+	return true
 
 
 ## Batch 06 Task 28: controlled adverse conditions over the local ENet transport only (no system,

@@ -8,11 +8,13 @@ extends RefCounted
 ##   30 u8 flags   31 u8 dodge count (PBZ-016; the inherited stamina byte until PBZ-010)
 ##   32 u8 jump count   33 u8 land count   34 u8 land strength (0..255)   35 u8 action seq
 ##   36 u8 action id   37 u8 impulse acknowledgement (PBZ-024: last host impulse sequence applied)
-## Flags: 1 grounded, 2 reserved (was sprint), 4 crouch, 8 flashlight (test fixtures only).
+## Flags: 1 grounded, 2 sliding (PBZ-026; the inherited sprint bit until PBZ-010), 4 crouch,
+## 8 flashlight (test fixtures only).
 ## Byte 37 (PBZ-024) acknowledges host impulses; PBZ-026 completes the Painting Ball Z movement state.
 
 const SIZE := 38
 const FLAG_GROUNDED := 1
+const FLAG_SLIDE := 2
 const FLAG_CROUCH := 4
 const FLAG_FLASHLIGHT := 8
 const ACTIONS: Array[StringName] = [&"", &"reach", &"throw", &"drop"]

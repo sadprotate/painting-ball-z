@@ -891,6 +891,7 @@ func _remote_update(delta: float) -> void:
 	if crouch_flag != crouched:
 		_set_crouched(crouch_flag)
 	grounded = flags & PlayerStateCodec.FLAG_GROUNDED != 0
+	sliding = flags & PlayerStateCodec.FLAG_SLIDE != 0  # PBZ-026: replicated for presentation
 	set_flashlight(flags & PlayerStateCodec.FLAG_FLASHLIGHT != 0)
 	if _net_jump == -1:
 		_net_jump = int(s.jump)

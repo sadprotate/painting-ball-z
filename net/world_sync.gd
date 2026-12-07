@@ -69,6 +69,16 @@ const STUCK_RECOVERY_SEC := 1.5
 const INVALID_RECOVERY_SEC := 1.0
 const EMBED_MARGIN := 0.1
 const EMBED_LIFT := 0.2
+## PBZ-026 jump accounting: a claimed standing state counts when world or prop ground lies within
+## GROUND_REACH under the claimed feet (footprint FOOTPRINT × radius, so a ledge edge counts and a
+## wall beside the body does not); a new landing counts within GROUND_REACH + the jump rise of the
+## interval below either position. The ground jump lapses JUMP_COYOTE_SLACK after the owner's coyote
+## time; RISE_SLACK is the per-state vertical tolerance (the step height only while standing).
+const GROUND_REACH := 0.6
+const FOOTPRINT := 0.75
+const GROUND_MASK := 1 | 4
+const JUMP_COYOTE_SLACK := 0.1
+const RISE_SLACK := 0.15
 ## Host: interaction, entity-action and release requests per player (token bucket; B06-W11). Each
 ## accepted request is broadcast to every player, so a flooding client was amplified.
 const REQUEST_RATE := 10.0  # per second
@@ -77,6 +87,9 @@ const REQUEST_BURST := 10.0
 const SNAPSHOT_VERSION := 1
 
 var _records: Dictionary = {}  # host only: user_id -> validation record
+## PBZ-026 (NET-12): development-only impairment of this peer's outgoing gameplay messages
+## (`--net-impair=<lag>,<jitter>,<loss>`, developer mode only); null in normal play.
+var impairment: NetImpairment = NetImpairment.from_command_line()
 var _relay: Dictionary = {}  # host only: user_id -> latest accepted record bytes
 var _request_budget: Dictionary = {}  # host only: user_id -> [tokens, last msec]
 var _order_to_user: Dictionary = {}
@@ -88,6 +101,8 @@ var _deferred: Array = []  # client: entity states that arrived while a snapshot
 
 
 func _ready() -> void:
+	if impairment:
+		AppLog.warn("sync", "Development network impairment of gameplay messages: %s." % impairment.describe())
 	Session.roster_changed.connect(_rebuild_order_map)
 	Session.state_changed.connect(func(s: Session.State) -> void:
 		_rebuild_order_map()
@@ -123,6 +138,21 @@ func detach_world(map: MatchWorld) -> void:
 	_records.clear()
 	_relay.clear()
 	_deferred.clear()
+	if impairment:
+		impairment.clear()
+
+
+## PBZ-026: sends one gameplay message now, or through the development impairment (NET-12). A
+## delayed message belongs to the connection it was sent on: it is dropped if the multiplayer peer
+## has changed (host change, reconnection) or is no longer connected by the time it is due.
+func _send(message: Callable, reliable: bool) -> void:
+	if impairment == null:
+		message.call()
+		return
+	var peer := multiplayer.multiplayer_peer
+	impairment.send(func() -> void:
+		if multiplayer.multiplayer_peer == peer and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
+			message.call(), reliable, Time.get_ticks_msec())
 
 
 ## Indexes every "net_entity" below the map (called by MatchWorld once its children are ready).
@@ -175,6 +205,8 @@ func _physics_process(delta: float) -> void:
 		flush_deferred()
 	if world == null or Session.state != Session.State.ACTIVE or not Session.link_up():
 		return  # no world, or the connection to the host is being recovered
+	if impairment:
+		impairment.flush(Time.get_ticks_msec())
 	if Session.is_host:
 		_send_props(delta)
 	_send_accum += delta
@@ -192,14 +224,15 @@ func _physics_process(delta: float) -> void:
 			if _check_position(me.user_id, me.global_position, me.body_height()):
 				_relay[me.user_id] = PlayerStateCodec.encode(record)
 		else:
-			_rpc_state.rpc_id(1, PlayerStateCodec.encode(record))
+			var state_bytes := PlayerStateCodec.encode(record)
+			_send(func() -> void: _rpc_state.rpc_id(1, state_bytes), false)
 			stats.states_sent += 1
 	if Session.is_host and not _relay.is_empty():
 		if not multiplayer.get_peers().is_empty():
 			var packet := PackedByteArray()
 			for bytes: PackedByteArray in _relay.values():
 				packet.append_array(bytes)
-			_rpc_states.rpc(packet)
+			_send(func() -> void: _rpc_states.rpc(packet), false)
 			stats.relays_sent += 1
 		_relay.clear()
 
@@ -235,6 +268,7 @@ func _local_state(me: PlayerCharacter) -> Dictionary:
 	var flags := 0
 	if me.grounded: flags |= PlayerStateCodec.FLAG_GROUNDED
 	if me.crouched: flags |= PlayerStateCodec.FLAG_CROUCH
+	if me.sliding: flags |= PlayerStateCodec.FLAG_SLIDE  # PBZ-026: proxies show the slide
 	if me.flashlight_on: flags |= PlayerStateCodec.FLAG_FLASHLIGHT
 	return {
 		order = int(Session.roster.get(me.user_id, {}).get("order", 0)), seq = _local_seq, tp = _local_tp,
@@ -359,6 +393,11 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats, user_id: Str
 		rec.rt = Time.get_ticks_msec()
 		rec.credit = 0.0
 		rec.dodge_seen = int(s.get("dodge", 0))
+		# PBZ-026: the jump mirror starts full at the spawn or teleport target.
+		rec.jump_seen = int(s.get("jump", 0))
+		rec.land_seen = int(s.get("land", 0))
+		rec.jumps_left = move.jump_charges
+		rec.air_time = 0.0
 		# PBZ-024: an impulse sent after the teleport may already be acknowledged here.
 		var first_kick := credit_impulses(rec, int(s.get("impulse", 0)), Time.get_ticks_msec())
 		if first_kick.x > 0.0:
@@ -414,17 +453,27 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats, user_id: Str
 	var slope_gain := move.slope_acceleration(floor_info.normal).length() * dt * 1.2 if crouching else 0.0
 	var limit := horizontal_speed_limit(float(rec.get("hspeed", 0.0)), on_ground, crouching,
 		paid, float(rec.grace) > 0.0, dt, move, brake_scale) + slope_gain + wind_gain + kick.x
-	# PBZ-022 rise envelope: the fastest upward speed possible since the previous state, falling
-	# with gravity (less any upward airflow) and never below the jump speed.
-	var vcap_before := maxf(move.jump_speed, float(rec.get("vcap", 0.0))) + kick.y
-	var vcap := maxf(move.jump_speed, vcap_before - (move.gravity - lift) * dt)
 	var vel: Vector3 = s.vel
 	var claimed := Vector2(vel.x, vel.z)
 	var rise := pos.y - previous.y
-	var rise_allowance := maxf(vcap_before, vcap) * dt + cfg.step_height + 0.15
 	# PBZ-023: a rider on another character's head moves with it (its claimed velocity is its own,
 	# relative motion): the carrier's speed is added to the distance and rise allowances.
 	var carrier := _carrier_of(user_id, previous, pos)
+	# PBZ-026: jumps are paid from the host's mirror of the charges, refilled only by a ground
+	# contact the host can verify; only a paid jump lifts the rise envelope to the jump speed.
+	var contact := _ground_contact(rec, s, space, previous, pos, env_now.water or env_before.water, not carrier.is_empty(), dt, move)
+	var standing := contact == Contact.STANDING
+	var jumps := account_jumps(rec, int(s.get("jump", 0)), contact != Contact.NONE, dt, move, cfg.coyote_time)
+	# PBZ-022/026 rise envelope: the fastest upward speed possible since the previous state, falling
+	# with gravity (less any upward airflow); raised by a paid jump, an impulse, a pad or (on the
+	# ground) climbing at up to 45° at the horizontal speed.
+	var vcap_before := maxf(0.0, float(rec.get("vcap", 0.0))) + kick.y
+	var vcap := maxf(0.0, vcap_before - (move.gravity - lift) * dt)
+	if jumps > 0:
+		vcap = maxf(vcap, move.jump_speed)
+	if standing:
+		vcap = maxf(vcap, maxf(float(rec.get("hspeed", 0.0)), claimed.length()))
+	var rise_allowance := maxf(vcap_before, vcap) * dt + RISE_SLACK + (cfg.step_height if standing else 0.0)
 	if not carrier.is_empty():
 		rise_allowance += float(carrier.vcap) * dt
 		limit += float(carrier.hspeed)  # a jump off a carrier keeps its horizontal motion
@@ -434,7 +483,7 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats, user_id: Str
 		if launch != Vector3.ZERO:
 			limit = maxf(limit, Vector2(launch.x, launch.z).length() + SPEED_TOLERANCE)
 			vcap = maxf(vcap, launch.y + SPEED_TOLERANCE)
-			rise_allowance = vcap * dt + cfg.step_height + 0.15
+			rise_allowance = vcap * dt + cfg.step_height + RISE_SLACK
 	rec.vcap = vcap
 	if claimed.length() > limit:
 		claimed = claimed.limit_length(limit)
@@ -561,7 +610,8 @@ func apply_impulse(user_id: String, delta_v: Vector3) -> Vector3:
 		rec.impulse_seq = int(rec.impulse_seq) % 255 + 1  # 1..255; 0 means none since the teleport
 		entry = {seq = rec.impulse_seq, credit = credit, msec = Time.get_ticks_msec()}
 		pending.append(entry)
-	_rpc_impulse.rpc_id(peer, int(entry.seq), dv)
+	var seq := int(entry.seq)
+	_send(func() -> void: _rpc_impulse.rpc_id(peer, seq, dv), true)
 	return dv
 
 
@@ -572,6 +622,68 @@ func _rpc_impulse(seq: int, delta_v: Vector3) -> void:
 		return
 	me.apply_impulse(delta_v)  # limits it again (defence in depth)
 	me.impulse_ack = seq & 0xFF
+
+
+enum Contact { NONE, TOUCHED, STANDING }
+
+
+## PBZ-026: the ground contact the host can verify between two states. STANDING: the state claims
+## grounded and world or prop ground lies under the claimed feet (or a carrier's head): jumps
+## refill, ground climbing and step-ups are allowed. TOUCHED: in water, or a new landing on the
+## counter (a bunny hop can touch the ground between two states) near ground below either
+## position: jumps refill only. A claim away from any ground verifies nothing.
+func _ground_contact(rec: Dictionary, s: Dictionary, space: PhysicsDirectSpaceState3D, a: Vector3, b: Vector3,
+		in_water: bool, on_carrier: bool, dt: float, move: MovementStats) -> Contact:
+	var landed := int(s.get("land", 0)) != int(rec.get("land_seen", -1))
+	rec.land_seen = int(s.get("land", 0))
+	var radius := player_config().radius
+	if int(s.flags) & PlayerStateCodec.FLAG_GROUNDED != 0 and (on_carrier or ground_within(space, b, GROUND_REACH, radius)):
+		return Contact.STANDING
+	if in_water:
+		return Contact.TOUCHED
+	var reach := GROUND_REACH + move.jump_speed * dt
+	if landed and (on_carrier or ground_within(space, a, reach, radius) or ground_within(space, b, reach, radius)):
+		return Contact.TOUCHED
+	return Contact.NONE
+
+
+## PBZ-026: world or prop ground within `depth` below `feet`, over a round footprint of
+## FOOTPRINT × radius (a body resting on a ledge edge counts, a wall beside it does not).
+static func ground_within(space: PhysicsDirectSpaceState3D, feet: Vector3, depth: float, radius: float) -> bool:
+	if space == null or not feet.is_finite() or depth <= 0.0:
+		return false
+	var foot := CylinderShape3D.new()
+	foot.radius = maxf(0.02, radius * FOOTPRINT)
+	foot.height = depth + 0.05
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = foot
+	query.transform = Transform3D(Basis(), feet + Vector3.DOWN * ((depth + 0.05) * 0.5 - 0.05))
+	query.collision_mask = GROUND_MASK
+	return not space.intersect_shape(query, 1).is_empty()
+
+
+## PBZ-026 (GAME.md §6.1, MOV-05): the host mirrors the owner's jump charges. A verified contact
+## refills them; in the air the ground jump lapses after the coyote time (+ JUMP_COYOTE_SLACK), as in
+## the owner simulation; each new jump on the counter (at most three per state) spends one charge.
+## Returns how many the host paid (an unpaid jump raises nothing, so its rise counts as excess).
+static func account_jumps(rec: Dictionary, count: int, contact: bool, dt: float, move: MovementStats, coyote: float) -> int:
+	var cap := move.jump_charges
+	if contact:
+		rec.jumps_left = cap
+		rec.air_time = 0.0
+	else:
+		rec.air_time = float(rec.get("air_time", 0.0)) + dt
+		if float(rec.air_time) > coyote + JUMP_COYOTE_SLACK and int(rec.get("jumps_left", cap)) >= cap:
+			rec.jumps_left = cap - 1
+	var seen := int(rec.get("jump_seen", -1))
+	var new_jumps := (count - seen) & 0xFF if seen >= 0 else 0
+	var paid := 0
+	for i in mini(new_jumps, 3):
+		if int(rec.get("jumps_left", cap)) > 0:
+			rec.jumps_left = int(rec.get("jumps_left", cap)) - 1
+			paid += 1
+	rec.jump_seen = count
+	return paid
 
 
 ## PBZ-016: the host mirrors the owner's dodge charges (same balance values: sequential recovery
@@ -617,7 +729,7 @@ static func horizontal_speed_limit(previous: float, on_ground: bool, crouched: b
 func _new_record(player: PlayerCharacter) -> Dictionary:
 	return {tp = 0, seq = 0, has_seq = false, t = 0, pos = player.global_position, budget = 0.0,
 		dodge_pool = -1.0, dodge_seen = -1, hspeed = 0.0, flags = 0, grace = 0.0, ground_time = 0.0, vcap = 0.0,
-		impulses = [], impulse_seq = 0, impulse_seen = 0}
+		impulses = [], impulse_seq = 0, impulse_seen = 0, jump_seen = -1, land_seen = -1, jumps_left = 1, air_time = 0.0}
 
 
 ## Host: moves a player (validation correction or recovery). The owner applies it and
@@ -643,7 +755,8 @@ func teleport_player(user_id: String, pos: Vector3, yaw: float, reason: String =
 		player.reset_net_state(pos, yaw)
 		var peer := Session.peer_for_user(user_id)
 		if peer > 0:
-			_rpc_teleport.rpc_id(peer, rec.tp, pos, yaw, reason)
+			var tp := int(rec.tp)
+			_send(func() -> void: _rpc_teleport.rpc_id(peer, tp, pos, yaw, reason), true)
 
 
 ## Host: technical recovery (PBZ-025: invalid position, stuck in world geometry, only malformed
@@ -1062,6 +1175,8 @@ func prepare_return(user_id: String, pos: Variant, yaw: Variant) -> void:
 ## This peer became (true) or stopped being (false) the host: validation records from the
 ## current characters, props switch simulation mode.
 func _on_authority(as_host: bool) -> void:
+	if impairment:
+		impairment.clear()  # messages of the old authority epoch are never delivered late
 	_records.clear()
 	_relay.clear()
 	_request_budget.clear()

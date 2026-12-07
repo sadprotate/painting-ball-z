@@ -92,7 +92,7 @@ func test_roster_fits_eos_packet() -> void:
 
 func test_player_state_codec() -> void:
 	var s := {order = 5, seq = 65535, tp = 3, t = 123456789, pos = Vector3(12.5, -3.25, 40.125),
-		vel = Vector3(5.5, -9.0, 0.25), yaw = 5.0, pitch = -1.2, flags = 13,
+		vel = Vector3(5.5, -9.0, 0.25), yaw = 5.0, pitch = -1.2, flags = 15,
 		jump = 7, dodge = 4, land = 255, land_strength = 0.8, action_seq = 9, action = &"throw", impulse = 201}
 	var bytes := PlayerStateCodec.encode(s)
 	check(bytes.size() == PlayerStateCodec.SIZE, "codec size %d" % bytes.size())
@@ -101,7 +101,7 @@ func test_player_state_codec() -> void:
 	check((d.pos as Vector3).is_equal_approx(s.pos), "codec position exact")
 	check((d.vel as Vector3).distance_to(s.vel) < 0.01, "codec velocity")
 	check(absf(angle_difference(d.yaw, s.yaw)) < 0.001 and absf(d.pitch - s.pitch) < 0.001, "codec angles")
-	check(d.flags == 13 and d.dodge == 4 and d.jump == 7 and d.land == 255, "codec flags/counters (byte 31 dodge count, PBZ-016)")
+	check(d.flags == 15 and d.flags & PlayerStateCodec.FLAG_SLIDE != 0 and d.dodge == 4 and d.jump == 7 and d.land == 255, "codec flags/counters (byte 31 dodge count, PBZ-016)")
 	check(d.action == &"throw" and d.action_seq == 9, "codec action")
 	check(d.impulse == 201, "codec impulse acknowledgement (byte 37, PBZ-024)")
 	var relay := PackedByteArray()
@@ -1717,6 +1717,71 @@ func test_bunny_hop() -> void:
 	check(is_equal_approx(m.bunny_hop_retention, 0.95) and is_equal_approx(m.bunny_hop_window, 0.12), "bhop: BALANCE.md retention and window")
 	check(not WorldSync.braking_applies(0.0, m) and not WorldSync.braking_applies(m.bunny_hop_window + 0.05, m)
 		and WorldSync.braking_applies(m.bunny_hop_window + WorldSync.GROUND_GRACE_SEC + 0.01, m), "bhop: host braking floor waits for the hop window")
+
+
+## PBZ-026 (MOV-05, NET-11): the host pays jumps from its own mirror of the charges: a verified
+## contact refills them, the ground jump lapses after coyote time in the air, unpaid jumps (forced
+## counters) raise nothing; counter wrap and the first state are handled.
+func test_jump_accounting() -> void:
+	var b := Balance.active()
+	var single := MovementStats.resolve(b)
+	var triple := MovementStats.resolve(b, {BalanceIds.Upgrade.JUMP_CHARGES: 2})
+	var coyote := 0.12
+	var rec := {jump_seen = -1, jumps_left = 1, air_time = 0.0}
+	check(WorldSync.account_jumps(rec, 7, true, 0.05, single, coyote) == 0 and rec.jump_seen == 7, "jumps: nothing paid before the counter is known")
+	check(WorldSync.account_jumps(rec, 8, false, 0.05, single, coyote) == 1, "jumps: the ground jump is paid")
+	check(WorldSync.account_jumps(rec, 9, false, 0.05, single, coyote) == 0, "jumps: a single-jump build has no air jump")
+	check(WorldSync.account_jumps(rec, 12, false, 0.05, single, coyote) == 0, "jumps: forced air jumps are not paid")
+	check(WorldSync.account_jumps(rec, 13, true, 0.05, single, coyote) == 1, "jumps: a verified contact refills (bunny hop)")
+	rec = {jump_seen = 254, jumps_left = 3, air_time = 0.0}
+	check(WorldSync.account_jumps(rec, 1, false, 0.05, triple, coyote) == 3 and int(rec.jumps_left) == 0, "jumps: triple build, counter wrap, at most three per state")
+	rec = {jump_seen = 5, jumps_left = 3, air_time = 0.0}
+	for i in 6:
+		WorldSync.account_jumps(rec, 5, false, 0.05, triple, coyote)
+	check(int(rec.jumps_left) == 2 and WorldSync.account_jumps(rec, 8, false, 0.05, triple, coyote) == 2,
+		"jumps: walking off a ledge lapses the ground jump after coyote time, air jumps remain")
+	check(WorldSync.account_jumps(rec, 9, true, 0.05, triple, coyote) == 1 and int(rec.jumps_left) == 2, "jumps: refill to the purchased charges")
+	check(not WorldSync.ground_within(null, Vector3.ZERO, 0.6, 0.3), "ground: no space, no ground")
+
+
+## PBZ-026 (NET-12): the development impairment delays, reorders and drops unreliable messages,
+## delays reliable ones in order without loss, stays bounded, and is off unless requested.
+func test_net_impairment() -> void:
+	var n := NetImpairment.parse("80,30,0.05")
+	check(n != null and n.lag_ms == 80 and n.jitter_ms == 30 and is_equal_approx(n.loss, 0.05), "impair: parsed")
+	check(NetImpairment.parse("x,1,0") == null and NetImpairment.parse("0,0,0") == null and NetImpairment.parse("1,2") == null, "impair: malformed or empty refused")
+	var big := NetImpairment.parse("9000,9000,3")
+	check(big.lag_ms == NetImpairment.MAX_LAG_MS and big.jitter_ms == big.lag_ms and is_equal_approx(big.loss, 0.9), "impair: clamped")
+	check(NetImpairment.from_command_line() == null, "impair: off without the argument")
+	var r := NetImpairment.parse("100,60,0.0")
+	var order: Array[int] = []
+	for i in 30:
+		r.send(func() -> void: order.append(i), true, 1000 + i)
+	r.flush(1039)
+	check(order.is_empty(), "impair: nothing before the lag minus jitter")
+	r.flush(2000)
+	var in_order := order.size() == 30
+	for i in order.size():
+		in_order = in_order and order[i] == i
+	check(in_order and r.pending() == 0, "impair: reliable messages arrive in order, none lost")
+	var u := NetImpairment.parse("100,60,0.0")
+	var seen: Array[int] = []
+	for i in 200:
+		u.send(func() -> void: seen.append(i), false, 1000)
+	u.flush(2000)
+	var reordered := false
+	for i in range(1, seen.size()):
+		reordered = reordered or seen[i] < seen[i - 1]
+	check(seen.size() == 200 and reordered, "impair: unreliable delivered, jitter reorders them")
+	var lossy := NetImpairment.parse("10,0,0.5")
+	var got := [0]
+	for i in 1000:
+		lossy.send(func() -> void: got[0] += 1, false, 0)
+		lossy.send(func() -> void: got[0] += 1000, true, 0)
+	lossy.flush(100)
+	check(got[0] / 1000 == 1000 and got[0] % 1000 > 400 and got[0] % 1000 < 600 and lossy.dropped == 1000 - got[0] % 1000, "impair: loss only on unreliable (%d of 1000 kept)" % (got[0] % 1000))
+	lossy.clear()
+	check(lossy.pending() == 0, "impair: cleared")
 
 
 ## PBZ-017 (MOV-05): jump charges per purchased Extra Jump level, sequential tiers, at most three.

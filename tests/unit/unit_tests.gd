@@ -3457,9 +3457,9 @@ func test_marker_ammo() -> void:
 			n += 1
 		check(n == [50, 100, 200][gas_tier], "ammo: a %d-shot tank fires %d shots" % [[50, 100, 200][gas_tier], n])
 	ammo.fill(Loadout.starting())
-	check(ammo.to_wire() == PackedInt64Array([50, 50, 50, 50, -1]), "ammo: fill follows the build (hopper and tank)")
-	check(MarkerAmmo.from_wire(ammo.to_wire()).equals(ammo) and MarkerAmmo.from_wire(PackedInt64Array([51, 50, 1, 50, -1])) == null
-		and MarkerAmmo.from_wire(PackedInt64Array([1, 50, 51, 50, -1])) == null and MarkerAmmo.from_wire(PackedInt64Array([-1, 50, 1, 50, -1])) == null
+	check(ammo.to_wire() == PackedInt64Array([50, 50, 50, 50, -1, MarkerAmmo.NO_FILL]), "ammo: fill follows the build (hopper and tank)")
+	check(MarkerAmmo.from_wire(ammo.to_wire()).equals(ammo) and MarkerAmmo.from_wire(PackedInt64Array([51, 50, 1, 50, -1, MarkerAmmo.NO_FILL])) == null
+		and MarkerAmmo.from_wire(PackedInt64Array([1, 50, 51, 50, -1, MarkerAmmo.NO_FILL])) == null and MarkerAmmo.from_wire(PackedInt64Array([-1, 50, 1, 50, -1, MarkerAmmo.NO_FILL])) == null
 		and MarkerAmmo.from_wire([1, 2, 1, 2]) == null and MarkerAmmo.from_wire(PackedInt64Array([1, 2])) == null,
 		"ammo: wire round trip, malformed data refused")
 	Session._reset_session()
@@ -3469,28 +3469,28 @@ func test_marker_ammo() -> void:
 	for seq in range(1, 6):
 		Markers.local_ammo.spend()
 		Markers._log_event(seq, Markers.EVENT_SHOT, 0, 0)
-	Markers.apply_ammo(1, 3, PackedInt64Array([47, 50, 47, 50, -1]))
-	check(Markers.local_ammo.to_wire() == PackedInt64Array([45, 50, 45, 50, -1]) and Markers._pending.size() == 2 and Markers.local_corrections == 0,
+	Markers.apply_ammo(1, 3, PackedInt64Array([47, 50, 47, 50, -1, MarkerAmmo.NO_FILL]))
+	check(Markers.local_ammo.to_wire() == PackedInt64Array([45, 50, 45, 50, -1, MarkerAmmo.NO_FILL]) and Markers._pending.size() == 2 and Markers.local_corrections == 0,
 		"ammo: acknowledged state + replay of unprocessed shots = prediction (no correction)")
-	Markers.apply_ammo(2, 4, PackedInt64Array([47, 50, 47, 50, -1]))  # the host refused shot 4
+	Markers.apply_ammo(2, 4, PackedInt64Array([47, 50, 47, 50, -1, MarkerAmmo.NO_FILL]))  # the host refused shot 4
 	check(Markers.local_ammo.paint == 46 and Markers.local_ammo.gas == 46 and Markers._pending.size() == 1 and Markers.local_corrections == 1,
 		"ammo: a refused shot is given back (paintball and gas)")
-	Markers.apply_ammo(2, 5, PackedInt64Array([10, 50, 10, 50, -1]))
+	Markers.apply_ammo(2, 5, PackedInt64Array([10, 50, 10, 50, -1, MarkerAmmo.NO_FILL]))
 	check(Markers.local_ammo.paint == 46, "ammo: an older or repeated version is ignored")
-	Markers.apply_ammo(3, 5, PackedInt64Array([100, 100, 50, 50, -1]), true)
+	Markers.apply_ammo(3, 5, PackedInt64Array([100, 100, 50, 50, -1, MarkerAmmo.NO_FILL]), true)
 	check(Markers.local_ammo.paint == 100 and Markers._pending.is_empty() and Markers.local_corrections == 1, "ammo: a refill is not a correction")
-	Markers.apply_ammo(4, 5, PackedInt64Array([200, 100, 1, 50, -1]))
+	Markers.apply_ammo(4, 5, PackedInt64Array([200, 100, 1, 50, -1, MarkerAmmo.NO_FILL]))
 	check(Markers.local_ammo.paint == 100 and Markers._applied_version == 3, "ammo: malformed host data ignored")
 	Markers._applied_epoch = Session.epoch + 7  # a new authority epoch starts its versions again
-	Markers.apply_ammo(1, 0, PackedInt64Array([30, 50, 20, 50, -1]), true)
+	Markers.apply_ammo(1, 0, PackedInt64Array([30, 50, 20, 50, -1, MarkerAmmo.NO_FILL]), true)
 	check(Markers.local_ammo.paint == 30 and Markers.local_ammo.gas == 20, "ammo: a new host's first version is applied")
-	check(Markers.validate_ammo({"p1": PackedInt64Array([3, 50, 3, 50, -1])}) == "" and Markers.validate_ammo({"p1": PackedInt64Array([60, 50, 3, 50, -1])}) != ""
-		and Markers.validate_ammo({1: PackedInt64Array([3, 50, 3, 50, -1])}) != "" and Markers.validate_ammo(null) == "", "ammo: section validation")
+	check(Markers.validate_ammo({"p1": PackedInt64Array([3, 50, 3, 50, -1, -1])}) == "" and Markers.validate_ammo({"p1": PackedInt64Array([60, 50, 3, 50, -1, -1])}) != ""
+		and Markers.validate_ammo({1: PackedInt64Array([3, 50, 3, 50, -1, -1])}) != "" and Markers.validate_ammo(null) == "", "ammo: section validation")
 	Session.is_host = true
-	Markers._restore_ammo({"p1": PackedInt64Array([12, 100, 7, 50, -1])}, {as_host = true})
+	Markers._restore_ammo({"p1": PackedInt64Array([12, 100, 7, 50, -1, -1])}, {as_host = true})
 	check(Markers.ammo_of("p1").paint == 12 and Markers.ammo_of("p1").gas == 7 and Markers.ammo_of("p2").paint == 50,
 		"ammo: the new host restores hoppers and tanks; unknown players start full")
-	Markers._restore_ammo({"p1": PackedInt64Array([40, 100, 40, 50, -1])}, {})
+	Markers._restore_ammo({"p1": PackedInt64Array([40, 100, 40, 50, -1, -1])}, {})
 	check(Markers.ammo_of("p1").paint == 12, "ammo: clients ignore snapshot copies")
 	Markers._reset_ammo()
 	Session._reset_session()
@@ -3546,14 +3546,14 @@ func test_marker_reload() -> void:
 	var w := MarkerAmmo.full(Loadout.starting())
 	w.spend()
 	w.start_reload(5000, 1000)
-	check(w.to_wire() == PackedInt64Array([49, 50, 49, 50, 6000]) and MarkerAmmo.from_wire(w.to_wire()).equals(w), "reload: the wire form carries the end time")
-	check(w.to_section(5400.0) == PackedInt64Array([49, 50, 49, 50, 600]) and MarkerAmmo.from_section(w.to_section(5400.0), 90000.0).reload_end == 90600
+	check(w.to_wire() == PackedInt64Array([49, 50, 49, 50, 6000, MarkerAmmo.NO_FILL]) and MarkerAmmo.from_wire(w.to_wire()).equals(w), "reload: the wire form carries the end time")
+	check(w.to_section(5400.0) == PackedInt64Array([49, 50, 49, 50, 600, -1]) and MarkerAmmo.from_section(w.to_section(5400.0), 90000.0).reload_end == 90600
 		and MarkerAmmo.from_section(MarkerAmmo.full(Loadout.starting()).to_section(1.0), 5.0).reload_end == MarkerAmmo.NO_RELOAD,
 		"reload: the recovery form carries the time left to the new host's clock")
-	check(MarkerAmmo.from_wire(PackedInt64Array([1, 50, 1, 50, -2])) == null and MarkerAmmo.from_wire(PackedInt32Array([1, 50, 1, 50, -1])) == null,
+	check(MarkerAmmo.from_wire(PackedInt64Array([1, 50, 1, 50, -2, MarkerAmmo.NO_FILL])) == null and MarkerAmmo.from_wire(PackedInt32Array([1, 50, 1, 50, -1])) == null,
 		"reload: malformed wire data refused")
-	check(Markers.validate_ammo({"p1": PackedInt64Array([1, 50, 1, 50, 600])}) == ""
-		and Markers.validate_ammo({"p1": PackedInt64Array([1, 50, 1, 50, 600000])}) != "", "reload: section validation bounds the time left")
+	check(Markers.validate_ammo({"p1": PackedInt64Array([1, 50, 1, 50, 600, -1])}) == ""
+		and Markers.validate_ammo({"p1": PackedInt64Array([1, 50, 1, 50, 600000, -1])}) != "", "reload: section validation bounds the time left")
 	# Owner and host apply the same events: 10 shots, a reload at 1000 ms (ends 2000), 5 shots
 	# during it, 3 after it. The host acknowledges after 12 events, then after all of them.
 	Session._reset_session()
@@ -3581,7 +3581,7 @@ func test_marker_reload() -> void:
 	for k in 12:
 		play.call(host, events_log[k])
 	Markers.apply_ammo(1, 12, host.to_wire())
-	var final_wire := PackedInt64Array([47, 50, 32, 50, -1])
+	var final_wire := PackedInt64Array([47, 50, 32, 50, -1, MarkerAmmo.NO_FILL])
 	check(Markers.local_ammo.to_wire() == final_wire and Markers._pending.size() == 7 and Markers.local_corrections == 0,
 		"reload: acknowledged mid-reload + replay = prediction")
 	for k in range(12, events_log.size()):
@@ -3596,3 +3596,133 @@ func test_marker_reload() -> void:
 		and defaults.any(func(e: InputEvent) -> bool: return e is InputEventJoypadButton and (e as InputEventJoypadButton).button_index == JOY_BUTTON_Y)
 		and "reload" in PlayerInput.EDGE_ACTIONS and InputActions.actions.any(func(a: Dictionary) -> bool: return a.id == &"reload" and a.group == "Combat"),
 		"reload: R and controller Y by default, one reload per press, listed under Combat")
+
+## PBZ-034 (EQ-04, EQ-05): a refill is a cut in host time: an event stamped before it changes
+## nothing on the new hopper (no spend, no reload) and is left out of the owner's replay.
+func test_refill_cut() -> void:
+	var loadout := Loadout.starting()
+	var ammo := MarkerAmmo.full(loadout)
+	for i in 10:
+		ammo.spend()
+	ammo.fill(loadout, 5000)
+	check(Markers.apply_event(ammo, Markers.EVENT_SHOT, 4990) == ShotClock.Refusal.BEFORE_REFILL and ammo.paint == 50 and ammo.gas == 50,
+		"refill cut: a shot stamped before the refill spends nothing")
+	ammo.spend()
+	check(Markers.apply_event(ammo, Markers.EVENT_RELOAD, 4999, 1000) == ShotClock.Refusal.BEFORE_REFILL and not ammo.reloading(),
+		"refill cut: a reload stamped before the refill starts nothing")
+	check(Markers.apply_event(ammo, Markers.EVENT_SHOT, 5000) == ShotClock.Refusal.OK and ammo.paint == 48, "refill cut: from the refill on, events count")
+	check(MarkerAmmo.from_section(ammo.to_section(6000.0), 100.0).filled_at == -900 and ammo.to_section(6000.0)[5] == 1000
+		and MarkerAmmo.from_section(MarkerAmmo.full(loadout).to_section(6000.0), 100.0).filled_at == MarkerAmmo.NO_FILL,
+		"refill cut: the recovery form carries the time since the refill")
+	Session._reset_session()
+	Markers._reset_ammo()
+	Markers.local_ammo = MarkerAmmo.full(loadout)
+	for seq in range(1, 4):  # three shots in flight when the host refills at 5000
+		Markers.apply_event(Markers.local_ammo, Markers.EVENT_SHOT, 4900 + seq)
+		Markers._log_event(seq, Markers.EVENT_SHOT, 4900 + seq, 0)
+	var host := MarkerAmmo.full(loadout)
+	host.fill(loadout, 5000)
+	Markers.apply_ammo(1, 0, host.to_wire(), true)
+	check(Markers.local_ammo.equals(host) and Markers._pending.size() == 3, "refill cut: the owner's replay leaves the stale shots out")
+	for seq in range(1, 4):
+		Markers.apply_event(host, Markers.EVENT_SHOT, 4900 + seq)
+	Markers.apply_ammo(2, 3, host.to_wire())
+	check(Markers.local_ammo.paint == 50 and Markers._pending.is_empty() and Markers.local_corrections == 0, "refill cut: the host refuses them, no correction")
+	Markers._reset_ammo()
+	Session._reset_session()
+
+
+## PBZ-034 (EQ-04, EQ-05): atomic accounting under any interleaving. 200 seeded sessions of 300
+## steps: the owner fires and reloads by its prediction (Markers.predict), the host processes the sent
+## events in order at random moments and acknowledges, and refills (respawn) while events are in
+## flight. After every acknowledgement the owner's state equals the host's plus a replay of the
+## unprocessed events (no correction); at the end both are identical. Host invariants: paint and
+## gas within 0..capacity, gas only rises at a refill, paint only rises at a reload completion or
+## a refill, at most one completion per event, events stamped before a refill change nothing.
+func test_ammo_interleavings() -> void:
+	var loadout := Loadout.from_levels({BalanceIds.Upgrade.MARKER_TIER: 6, BalanceIds.Upgrade.ELECTRIC_FEED: 1,
+		BalanceIds.Upgrade.GAS_CAPACITY: 1})
+	var duration := Markers.reload_msec(loadout)
+	var rng := RandomNumberGenerator.new()
+	var bad := ""
+	var totals := {shots = 0, reloads = 0, completions = 0, stale = 0, refills = 0, empty = 0, acks = 0}
+	for run in 200:
+		rng.seed = 7000 + run
+		Session._reset_session()
+		Markers._reset_ammo()
+		Markers.local_ammo = MarkerAmmo.full(loadout)
+		var host := MarkerAmmo.full(loadout)
+		var queue: Array = []  # sent, not processed yet: [seq, kind, stamp, duration]
+		var seq := 0
+		var version := 0
+		var processed := [0]
+		var process := func(e: Array) -> String:
+			var before := host.copy()
+			var done_before := host.reloads_done
+			var reason := Markers.apply_event(host, int(e[1]), int(e[2]), int(e[3]))
+			processed[0] = int(e[0])
+			if reason == ShotClock.Refusal.BEFORE_REFILL:
+				totals.stale += 1
+				return "" if host.equals(before) else "a stale event changed the hopper"
+			totals.completions += host.reloads_done - done_before
+			if host.paint < 0 or host.paint > host.capacity or host.gas < 0 or host.gas > host.gas_capacity:
+				return "out of range %s" % str(host.to_wire())
+			if host.gas > before.gas:
+				return "gas rose without a refill"
+			if host.paint > before.paint and host.reloads_done != done_before + 1:
+				return "paint rose without a reload completion"
+			if host.reloads_done > done_before + 1:
+				return "two completions at one event"
+			return ""
+		var t := 1000
+		for step in 300:
+			t += rng.randi_range(1, 60)
+			var r := rng.randf()
+			if r < 0.55:
+				var next := Markers.predict(Markers.local_ammo, Markers.EVENT_SHOT, t)
+				if next != null:
+					Markers.local_ammo = next
+					seq += 1
+					totals.shots += 1
+					Markers._log_event(seq, Markers.EVENT_SHOT, t, 0)
+					queue.append([seq, Markers.EVENT_SHOT, t, 0])
+				else:
+					totals.empty += 1
+			elif r < 0.65:
+				var next := Markers.predict(Markers.local_ammo, Markers.EVENT_RELOAD, t, duration)
+				if next != null:
+					Markers.local_ammo = next
+					seq += 1
+					totals.reloads += 1
+					Markers._log_event(seq, Markers.EVENT_RELOAD, t, duration)
+					queue.append([seq, Markers.EVENT_RELOAD, t, duration])
+			elif r < 0.97:
+				for i in rng.randi_range(0, queue.size()):
+					bad = str(process.call(queue.pop_front()))
+					if bad != "":
+						break
+				version += 1
+				totals.acks += 1
+				Markers.apply_ammo(version, processed[0], host.to_wire())
+			else:
+				host.fill(loadout, t)  # respawn now: the events in flight were stamped earlier
+				totals.refills += 1
+				version += 1
+				Markers.apply_ammo(version, processed[0], host.to_wire(), true)
+			if bad == "" and Markers.local_corrections != 0:
+				bad = "prediction corrected at step %d" % step
+			if bad != "":
+				break
+		while bad == "" and not queue.is_empty():
+			bad = str(process.call(queue.pop_front()))
+		version += 1
+		Markers.apply_ammo(version, processed[0], host.to_wire())
+		if bad == "" and (not Markers.local_ammo.equals(host) or Markers.local_corrections != 0 or not Markers._pending.is_empty()):
+			bad = "owner %s, host %s, %d corrections" % [str(Markers.local_ammo.to_wire()), str(host.to_wire()), Markers.local_corrections]
+		if bad != "":
+			bad = "run %d: %s" % [run, bad]
+			break
+	Markers._reset_ammo()
+	Session._reset_session()
+	check(bad == "" and totals.stale > 0 and totals.completions > 0 and totals.empty > 0 and totals.refills > 0,
+		"ammo interleavings: owner = host, invariants hold %s %s" % [bad, str(totals)])

@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`32/177 completed | 18.1% | 0 in progress | 0 blocked | 145 pending | human validation pending: 20 tasks`
+`33/177 completed | 18.6% | 0 in progress | 0 blocked | 144 pending | human validation pending: 20 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 32 | |
+| Completed | 33 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 145 | Includes deferred tasks |
+| Pending (remaining) | 144 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
 | Human validation pending | 20 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 18.1% | |
+| Overall completion | 18.6% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M01 |
-| Current task | PBZ-034 |
-| Last completed task | PBZ-033 |
-| Next eligible task | PBZ-034 |
+| Current task | PBZ-035 |
+| Last completed task | PBZ-034 |
+| Next eligible task | PBZ-035 |
 | Latest checkpoint commit | `571fb82` (M01 checkpoint, Milestones "M01") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -50,7 +50,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | --- | --- | ---: | ---: | ---: |
 | M01 | Foundation and run bootstrap | 12 | 12 | 100.0% |
 | M02 | Movement and player representation | 15 | 15 | 100.0% |
-| M03 | Weapons and combat primitives | 23 | 5 | 21.7% |
+| M03 | Weapons and combat primitives | 23 | 6 | 26.1% |
 | M04 | Session lifecycle and economy | 23 | 0 | 0.0% |
 | M05 | Procedural generation foundation | 20 | 0 | 0.0% |
 | M06 | Hazards, portals and objectives | 19 | 0 | 0.0% |
@@ -59,7 +59,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **32** | **18.1%** |
+| **Total** | | **177** | **33** | **18.6%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -103,8 +103,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-030 | M03 | PBZ-029 | EQ-02 | completed | EQ-02: fire action (LMB/RT, held) through the input registry; MarkerTrigger automatic fire at the loadout's effective rate stamped in host time (HostClock from heartbeat pings); Markers host validation (ShotClock: order, clock window, spacing >= interval; aim/origin plausibility; flood budget), refusals reported; section markers. Unit 87/0 (5 new tests); ENet fire pair PASS plain and impaired (80+-30 ms, 5 % loss): exact spacing at 1/5/20 shots/s, tapping not faster, 9 forged requests refused; app pair PASS | `013f675` | Trigger feel with mouse and controller; real-EOS latency (human playtest) |
 | PBZ-031 | M03 | PBZ-030 | EQ-02, EQ-03 | completed | EQ-02/EQ-03: hopper capacity 50/100/200 independent of the feed ceiling; MarkerAmmo on host (authoritative, EMPTY refusal) and owner (prediction with pending log, acknowledgements and replay); refills at match start, respawn, capacity change; section marker_ammo. Unit 89/0 (42 combinations, ammo model/replay); ENet fire pair exactly 50/100/200 shots, no correction, empty forged shot refused, PASS plain and impaired; migration group ammo through transfer and crash PASS | `0f6dc30` | None |
 | PBZ-032 | M03 | PBZ-031 | EQ-06 | completed | EQ-06: gas tank 50/100/200 by build in MarkerAmmo; one paintball and one gas per shot, no shot without either (EMPTY/NO_GAS), host-authoritative with owner prediction; capacity changes and respawn fill both. Unit 89/0; ENet fire pair gas50/gas100 exact counts and leftovers, forged NO_GAS refused, plain and impaired PASS; migration PASS | `022565c` | None |
-| PBZ-033 | M03 | PBZ-032 | EQ-03, EQ-05 | completed | EQ-03/EQ-05: reload (R / controller Y, Combat) with unlimited reserve; durations 1/1.5/2 s by hopper, shortened by Reload Speed; one reload at a time (repeat presses and full hopper ignored), firing continues during it, gas untouched, refill cancels; completion applied lazily at event stamps on owner and host; host checks reload requests (sequence, clock window, back-dating bounded by RTT + margin); recovery carries time left. Unit 90/0; ENet fire pair reload phase PASS plain and impaired; migration PASS | (this commit) | Reload feel and pod animation (human playtest, presentation in art tasks) |
-| PBZ-034 | M03 | PBZ-033 | EQ-04, EQ-05 | pending | — | — | — |
+| PBZ-033 | M03 | PBZ-032 | EQ-03, EQ-05 | completed | EQ-03/EQ-05: reload (R / controller Y, Combat) with unlimited reserve; durations 1/1.5/2 s by hopper, shortened by Reload Speed; one reload at a time (repeat presses and full hopper ignored), firing continues during it, gas untouched, refill cancels; completion applied lazily at event stamps on owner and host; host checks reload requests (sequence, clock window, back-dating bounded by RTT + margin); recovery carries time left. Unit 90/0; ENet fire pair reload phase PASS plain and impaired; migration PASS | `a655308` | Reload feel and pod animation (human playtest, presentation in art tasks) |
+| PBZ-034 | M03 | PBZ-033 | EQ-04, EQ-05 | completed | EQ-04/EQ-05: one accounting function (Markers.apply_event) for host authority, owner prediction (on a copy, kept only for sent events) and replay; refill is a cut in host time (in-flight earlier events refused BEFORE_REFILL, left out of replay); firing, reloading and movement combine freely. Unit 92/0 incl. 200-session interleaving fuzz and refill cut; ENet fire pair (move/dodge/jump during reload, refill race) PASS plain and impaired; migration PASS | (this commit) | None |
 | PBZ-035 | M03 | PBZ-034 | EQ-07 | pending | — | — | — |
 | PBZ-036 | M03 | PBZ-035 | EQ-08 | pending | — | — | — |
 | PBZ-037 | M03 | PBZ-036 | EQ-09 | pending | — | — | — |
@@ -304,6 +304,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-031 | EQ-02, EQ-03 | unit `test_hopper_combinations` (42 marker x feed x capacity combinations: min rate, feed-limited flag, exact capacity at exact spacing; first run FAIL: test window too short for 100 shots at 1/s -> widened), `test_marker_ammo` (model, wire, acknowledgement + replay, refusal given back, stale versions, refills, new epoch, section); unit 89/0, compile 190/0; ENet fire pair with hopper phases: 50/100/200 shots exactly for host and client, no correction, forged shot from an empty hopper refused EMPTY (first run FAIL: refills counted as corrections -> refill flag on acknowledgements); PASS plain and impaired 80+-30 ms/5 %; migration group: hopper 17 through transfer, 23 through successor crash, follower prediction follows: PASS | PASS |
 | PBZ-032 | EQ-06 | unit `test_marker_ammo` (gas per shot, no paintball without gas or the reverse, 50/100/200 tanks, wire format, restore), `test_hopper_combinations` (first run after the change FAIL: default 50 tank limited the 100/200 hoppers -> tanks as large in that test); unit 89/0, compile 190/0; ENet fire pair `gas50`/`gas100` (200 hopper): exactly 50/100 shots, [150,200,0,50] and [100,200,0,100] left on host and client, no correction, forged shot refused NO_GAS; PASS plain and impaired; migration group PASS | PASS |
 | PBZ-033 | EQ-03, EQ-05 | unit `test_marker_reload` (durations 1/1.5/2 s and upgrade, repeat press, full hopper, fire during reload, completion once, gas untouched, empty never negative, unlimited reserve, refill cancels, wire/section, owner = host replay, bindings), `test_shot_clock` events, `test_markers_host` reload; unit 90/0, compile 190/0; ENet fire pair reload phase (first run: e2e parse error in a test lambda, fixed): 50 shots then one reload per 4 presses, refill 1013-1014 ms after the press, nothing fired while empty, 10 shots during the second reload, host = owner [45,50,124,200,-1], no refusal/correction; PASS plain and impaired; migration group PASS | PASS |
+| PBZ-034 | EQ-04, EQ-05 | unit `test_ammo_interleavings` (200 seeded sessions x 300 steps; first run FAIL: run 3 step 280 prediction corrected, the owner applied a reload completion for an unsent event -> predict on a copy; then PASS), `test_refill_cut`; unit 92/0, compile 190/0; ENet fire pair: fire during the second reload while walking 5.1-5.3 m, dodging and jumping; refill race 40 shots, all accepted or BEFORE_REFILL, no correction, host = client; PASS plain and impaired (one in-flight shot refused BEFORE_REFILL); migration group PASS; e2e cleanup: a stray duplicated comment line from PBZ-033 removed | PASS |
 
 ## Technical decisions
 
@@ -343,6 +344,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-031 | One `MarkerAmmo` model on host and owner; owner predicts with a pending-event log, host acknowledges (at once after refusals/refills, else every 500 ms while firing) and the owner replays unprocessed events; refill-type acknowledgements are not corrections; hoppers refill at match start, respawn (void elimination) and capacity changes; new section `marker_ammo` (new host only) and the envelope is not marked per shot (at most one hopper given back after an unexpected host loss, documented) |
 | PBZ-032 | Gas lives in the same `MarkerAmmo` as the hopper (one acknowledgement/recovery entry, both always consistent); EMPTY reported before NO_GAS; any capacity change of hopper or tank fills both |
 | PBZ-033 | Reload completion applied lazily at event stamps on owner and host (no completion message); reload R / controller Y (X stays Interact); a back-dated reload start is bounded by the sender's round trip + `reload_age_margin_ms` (250), not the 1 s shot window; a refill cancels a running reload |
+| PBZ-034 | One accounting function (`Markers.apply_event`) for host, owner prediction and replay; the owner predicts on a copy and keeps it only for sent events; a refill is a cut in host time: earlier-stamped events refused BEFORE_REFILL and left out of the replay |
 
 ## Outstanding questions
 

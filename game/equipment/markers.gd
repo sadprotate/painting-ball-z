@@ -28,6 +28,12 @@ extends GameSystem
 ## while reloading or with a full hopper changes nothing and sends nothing. The host does not let a
 ## reload start earlier than the sender's round trip (plus `reload_age_margin_ms`) before it
 ## arrives, so back-dated stamps cannot shorten it.
+## PBZ-034 (EQ-04, EQ-05): every event is accounted by one function, apply_event, on the host
+## (authority), on the owner (prediction) and in the replay after an acknowledgement, one event at a
+## time in sequence order, so concurrent firing and reloading always give the same result on both
+## sides. A refill (respawn, build change) is a cut in host time: events stamped before it are
+## refused BEFORE_REFILL and left out of the owner's replay, so nothing in flight at a respawn
+## spends from the new hopper or starts a reload there.
 ## Recovery: section "markers" = accepted shots per player (statistics; replicated on host
 ## changes); section "marker_ammo" = every player's ammunition with the time left of a running
 ## reload (new host only; each owner then gets an acknowledgement). The cadence itself is not carried over: after a host change the new
@@ -56,6 +62,8 @@ const MAX_PENDING_EVENTS := 256
 ## Owner event kinds in the pending log.
 const EVENT_SHOT := 0
 const EVENT_RELOAD := 1
+## apply_event: the reload starts at the event's own stamp (the host may start it later).
+const AT_STAMP := -(1 << 62)
 ## Fire requests per second per player before the flood budget drops them (well above the fastest
 ## configured marker), and the burst a retransmission stall may deliver at once.
 const FLOOD_PER_SECOND := 60.0
@@ -190,9 +198,10 @@ func fire_local(player: PlayerCharacter, stamp_msec: float) -> bool:
 	if local_ammo == null:
 		local_ammo = MarkerAmmo.full(player.loadout)
 	var stamp := roundi(stamp_msec)
-	local_ammo.advance(stamp)  # PBZ-033: a reload completed before this shot refills first
-	if not local_ammo.spend():
+	var next := predict(local_ammo, EVENT_SHOT, stamp)
+	if next == null:
 		return false
+	local_ammo = next
 	_seq += 1
 	local_fired += 1
 	_log_event(_seq, EVENT_SHOT, stamp, 0)
@@ -226,9 +235,10 @@ func reload_local(player: PlayerCharacter) -> bool:
 		local_ammo = MarkerAmmo.full(player.loadout)
 	var stamp := roundi(Session.host_msec())
 	var duration := reload_msec(player.loadout)
-	local_ammo.advance(stamp)
-	if not local_ammo.start_reload(stamp, duration):
+	var next := predict(local_ammo, EVENT_RELOAD, stamp, duration)
+	if next == null:
 		return false
+	local_ammo = next
 	_seq += 1
 	_log_event(_seq, EVENT_RELOAD, stamp, duration)
 	var seq := _seq
@@ -238,6 +248,42 @@ func reload_local(player: PlayerCharacter) -> bool:
 		return true
 	WorldSync.send_gameplay(func() -> void: _rpc_reload.rpc_id(1, seq, stamp), true)
 	return true
+
+
+## PBZ-034: one event applied to an ammunition state, identically on the host (authority) and the
+## owner (prediction, replay). An event stamped before the last refill changes nothing
+## (BEFORE_REFILL). Otherwise a reload that has completed by the event's stamp refills first; then a
+## shot spends one paintball and one gas (EMPTY or NO_GAS, nothing spent, when it cannot) or a reload
+## starts at `start` (OK also when ignored: one already runs or the hopper is full).
+static func apply_event(ammo: MarkerAmmo, kind: int, stamp: int, duration_msec: int = 0, start: int = AT_STAMP) -> ShotClock.Refusal:
+	if ammo.before_fill(stamp):
+		return ShotClock.Refusal.BEFORE_REFILL
+	var at := stamp if start == AT_STAMP else start
+	ammo.advance(at)
+	if kind == EVENT_RELOAD:
+		ammo.start_reload(at, duration_msec)
+		return ShotClock.Refusal.OK
+	if not ammo.can_fire():
+		return ShotClock.Refusal.EMPTY if ammo.lack() == MarkerAmmo.Lack.PAINT else ShotClock.Refusal.NO_GAS
+	ammo.spend()
+	return ShotClock.Refusal.OK
+
+
+## Owner: `ammo` after one more event of this player, or null when that event would be refused
+## or ignored, so it is not sent. The prediction then stays unchanged (fuzzing found that applying
+## a reload completion for an event never sent made the owner run ahead of the host's state).
+static func predict(ammo: MarkerAmmo, kind: int, stamp: int, duration_msec: int = 0) -> MarkerAmmo:
+	var next := ammo.copy()
+	if kind == EVENT_RELOAD:
+		return next if _starts_reload(next, stamp, duration_msec) else null
+	return next if apply_event(next, EVENT_SHOT, stamp) == ShotClock.Refusal.OK else null
+
+
+## A reload event that starts a new reload (not one ignored as pointless or stale).
+static func _starts_reload(ammo: MarkerAmmo, stamp: int, duration_msec: int, start: int = AT_STAMP) -> bool:
+	var before := ammo.reload_end
+	return apply_event(ammo, EVENT_RELOAD, stamp, duration_msec, start) == ShotClock.Refusal.OK and ammo.reloading() \
+		and ammo.reload_end != before
 
 
 ## Reload duration of a loadout in whole milliseconds (the same on the owner and the host).
@@ -299,11 +345,7 @@ func apply_ammo(version: int, ack_seq: int, data: Variant, refill: bool = false)
 		_pending.pop_front()
 	var predicted := authoritative.copy()
 	for event: Array in _pending:
-		predicted.advance(float(event[2]))
-		if int(event[1]) == EVENT_SHOT:
-			predicted.spend()
-		else:
-			predicted.start_reload(int(event[2]), int(event[3]))
+		apply_event(predicted, int(event[1]), int(event[2]), int(event[3]))
 	local_acks += 1
 	if local_ammo != null and not refill and not local_ammo.equals(predicted):
 		local_corrections += 1
@@ -340,12 +382,11 @@ func host_fire(user: String, peer: int, seq: int, stamp: int, origin: Vector3, d
 	if player != null and Session.state == Session.State.ACTIVE and not Session.is_frozen() and not Session.is_away(user):
 		reason = clock.check(seq, float(stamp), now, loadout.shot_interval() * 1000.0, float(Product.online("shot_max_age_ms", 1000.0)),
 			float(Product.online("shot_max_lead_ms", 150.0)))
+	if reason == ShotClock.Refusal.OK:
+		reason = _check_aim(player, origin, direction, maxf(0.0, now - float(stamp)) * 0.001)
 	var ammo := ammo_of(user)
 	if reason == ShotClock.Refusal.OK:
-		ammo.advance(stamp)  # PBZ-033: a reload completed before this shot (stamp inside the clock window)
-		reason = _check_aim(player, origin, direction, maxf(0.0, now - float(stamp)) * 0.001)
-	if reason == ShotClock.Refusal.OK and not ammo.can_fire():
-		reason = ShotClock.Refusal.EMPTY if ammo.lack() == MarkerAmmo.Lack.PAINT else ShotClock.Refusal.NO_GAS
+		reason = apply_event(ammo, EVENT_SHOT, stamp)  # PBZ-034: the one accounting step (spends when OK)
 	if seq > int(_processed.get(user, 0)):
 		_processed[user] = seq
 	if reason != ShotClock.Refusal.OK:
@@ -354,7 +395,6 @@ func host_fire(user: String, peer: int, seq: int, stamp: int, origin: Vector3, d
 		_log_refusal(user, ShotClock.refusal_text(reason))
 		_send_ammo(user)  # the owner predicted this shot: correct it now
 		return reason
-	ammo.spend()
 	if not _ack_due.has(user):
 		_ack_due[user] = Time.get_ticks_msec() + ACK_INTERVAL_MSEC
 	clock.accept(seq, float(stamp))
@@ -394,11 +434,11 @@ func host_reload(user: String, peer: int, seq: int, stamp: int) -> bool:
 		_processed[user] = seq
 	var ammo := ammo_of(user)
 	var started := false
+	if reason == ShotClock.Refusal.OK and ammo.before_fill(stamp):
+		reason = ShotClock.Refusal.BEFORE_REFILL
 	if reason == ShotClock.Refusal.OK:
 		var earliest := roundi(now - float(Session.pings.get(user, 0)) - float(Product.online("reload_age_margin_ms", 250.0)))
-		var start := maxi(stamp, earliest)
-		ammo.advance(start)
-		started = ammo.start_reload(start, reload_msec(Builds.loadout(user)))
+		started = _starts_reload(ammo, stamp, reload_msec(Builds.loadout(user)), maxi(stamp, earliest))
 	else:
 		_log_refusal(user, ShotClock.refusal_text(reason), "a reload")
 	if not started or _start_differs(ammo, stamp, user):
@@ -453,7 +493,7 @@ func ammo_of(user: String) -> MarkerAmmo:
 func host_refill(user: String) -> void:
 	if not Session.is_host or user == "":
 		return
-	ammo_of(user).fill(Builds.loadout(user))
+	ammo_of(user).fill(Builds.loadout(user), roundi(Session.host_msec()))  # PBZ-034: a cut in host time
 	Session.mark_session_dirty()
 	_send_ammo(user, true)
 
@@ -523,7 +563,7 @@ static func validate_ammo(data: Variant) -> String:
 		return "marker_ammo: not a dictionary"
 	for user: Variant in data:
 		var ammo := MarkerAmmo.from_wire((data as Dictionary)[user])
-		if not Wire.is_user_id(user) or ammo == null or ammo.reload_end > MarkerAmmo.MAX_RELOAD_MSEC:
+		if not Wire.is_user_id(user) or ammo == null or ammo.reload_end > MarkerAmmo.MAX_RELOAD_MSEC or ammo.filled_at > 1 << 40:
 			return "marker_ammo: invalid entry"
 	return ""
 

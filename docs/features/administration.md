@@ -81,7 +81,7 @@ Batch 03 planning note, implemented in Batch 04: see "Recovery and host changes"
 | Vote group (three instances, local ENet) | `bash tests/e2e/run_group.sh <godot> <dir> host_vote client_vote,client_target --provider=enet` | PASS: vote against the host refused; vote 1 (2 of 3 needed): initiator auto-Yes, duplicate refused, target Yes refused, target No + host No → failed early; cooldown refused; vote 2 cancelled when the target left (target rejoins, not excluded); vote 3 passed with the host's Yes → target removed by vote, rejoin refused |
 | Layout | `screenshot_probe ... --shot-match --shot-players` | checked once (Batch 03) |
 | Real EOS: lobby kick, hard mute, two PCs | — | PASS (owner: Batch 03 approval; Batch 04 B13–B15) |
-| Real multiplayer vote kick and other 3+ player human tests | — | Deferred to Batch 06 (owner decision, Batch 03 round 2), then deferred after MFT 1.0.0 (owner-accepted, docs/batch06/PLAYTEST.md; not passed); the automated group and unit rules above stay in the regression suite |
+| Real multiplayer vote kick and other 3+ player human tests | — | Deferred to Batch 06 (owner decision, Batch 03 round 2), then deferred after MFT 1.0.0 (owner-accepted, docs/archive/mft-1.1.0/batch06/PLAYTEST.md; not passed); the automated group and unit rules above stay in the regression suite |
 
 ## History
 - Batch 03 T37: F3 admin line. T36: `PlayersSign` in the arena explains the panel, vote kick and host controls.

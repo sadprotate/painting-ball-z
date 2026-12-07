@@ -171,7 +171,7 @@ Limitations (verified Batch 01): the EOS SDK stores the Device ID credential in 
 - **Graceful failure:** `Online` checks `Online.is_eos_library_loaded()` (IEOS singleton + EOSG classes) before loading `net/eos/eos_provider.gd` dynamically, so no script references EOS classes when the library is absent. Otherwise it creates an inert `NetworkProvider` labelled `EOS (unavailable)` in FAILED state whose message lists the missing files next to the exe and suggests the Visual C++ Redistributable; `Online.can_retry` is false (Retry hidden). `Online.unavailable_reason()` feeds Session's guard. Expected remaining log noise in that state: EOSG's `runtime.gd` autoload fails to parse (`IEOS` undefined); harmless.
 - Licensing note: the Visual C++ runtime files are Microsoft redistributables. Before a public release (Batch 06), re-check the redistribution terms and source them from an official Microsoft redistributable/Visual Studio install.
 
-## Batch 06 corrections (docs/batch06/BUG_REGISTER.md)
+## Batch 06 corrections (docs/archive/mft-1.1.0/batch06/BUG_REGISTER.md)
 - Lobby search (B06-E02): EOSG search callbacks carry no request tag. After a search timed out or was cancelled, `_run_search` marks `_stale_search` and the next search first waits up to `STALE_SEARCH_WAIT_SEC` (5 s) for the abandoned answer, so it cannot complete the new search.
 - Late join answers (B06-E03): an answer after its timeout releases its lobby only when that is not the lobby this PC is in now (a retry may have joined it meanwhile).
 - Voice failure flag (B06-E06): a connected voice room of the current lobby clears `rtc.failure` and the SDK-log classification.

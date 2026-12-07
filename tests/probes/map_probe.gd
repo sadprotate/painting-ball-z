@@ -94,30 +94,44 @@ func _run() -> void:
 	_check(emitters.size() == EXPECTED_EMITTERS and emitters_ok == emitters.size(), "environment emitters playing",
 			"%d/%d" % [emitters_ok, emitters.size()])
 
-	# Jump blocks (z = -6, east): 0.3 m is a step, 0.6 m needs a jump.
+	# Jump blocks (z = -6, east; x 18..20, 21..23, ...): 0.3 m is a step, 0.6 m needs a jump.
+	# PBZ-014: walks are bounded by position, not time (8 m/s gait, momentum-keeping air control).
 	await _place(Vector3(16.5, 0.05, -6.0), -PI * 0.5)
 	player.input.move = Vector2(0, 1)
-	await _frames(int(FPS * 0.75))
+	await _walk_until(func() -> bool: return player.global_position.x > 19.0, 2.0)
 	_check(absf(player.global_position.y - 0.3) < 0.05 and player.grounded, "step up onto 0.3 m block", "y=%.2f x=%.2f" % [player.global_position.y, player.global_position.x])
 	await _frames(int(FPS * 1.5))
 	_check(player.global_position.x < 20.75 and player.global_position.y < 0.35, "0.6 m block stops walking", "x=%.2f y=%.2f" % [player.global_position.x, player.global_position.y])
+	# Jump holding forward until over the block, then pull back (air control keeps momentum).
 	player.input.press("jump")
 	var stood := false
-	for i in int(FPS * 0.8):
+	for i in int(FPS * 1.2):
 		await get_tree().physics_frame
+		if player.global_position.x > 21.5 and player.input.move.y > 0.0:
+			player.input.move = Vector2(0, -1)
+		elif player.input.move.y < 0.0 and player.velocity.x < 0.3:
+			player.input.move = Vector2.ZERO
 		stood = stood or (player.grounded and absf(player.global_position.y - 0.6) < 0.05)
+	player.input.move = Vector2.ZERO
 	_check(stood, "jump onto 0.6 m block", "y=%.2f x=%.2f" % [player.global_position.y, player.global_position.x])
 
 	# Stairs up to the 2 m platform, then down the walkable slope.
 	await _place(Vector3(17.0, 0.05, -10.5), -PI * 0.5)
 	player.input.move = Vector2(0, 1)
-	await _frames(int(FPS * 1.8))
+	await _walk_until(func() -> bool: return player.global_position.x > 21.6, 3.0)
+	player.input.move = Vector2.ZERO
+	await _frames(int(FPS * 0.3))
 	_check(player.global_position.x > 21.2 and absf(player.global_position.y - 2.0) < 0.05, "stairs to the platform", "x=%.2f y=%.2f" % [player.global_position.x, player.global_position.y])
-	await _frames(int(FPS * 2.5))
+	player.input.move = Vector2(0, 1)
+	await _walk_until(func() -> bool: return player.global_position.x > 30.0, 3.0)
+	player.input.move = Vector2.ZERO
+	await _frames(int(FPS * 0.3))
 	_check(player.global_position.x > 29.6 and player.global_position.y < 0.05 and player.grounded, "down the 25° slope", "x=%.2f y=%.2f" % [player.global_position.x, player.global_position.y])
 	await _place(Vector3(31.0, 0.05, -10.5), PI * 0.5)
 	player.input.move = Vector2(0, 1)
-	await _frames(int(FPS * 2.5))
+	await _walk_until(func() -> bool: return player.global_position.x < 24.8, 3.0)
+	player.input.move = Vector2.ZERO
+	await _frames(int(FPS * 0.3))
 	_check(player.global_position.x < 25.2 and absf(player.global_position.y - 2.0) < 0.05, "up the 25° slope", "x=%.2f y=%.2f" % [player.global_position.x, player.global_position.y])
 	# Keep walking west across the platform and down the stairs (0.25 m risers): ground contact all
 	# the way, no landing events (PBZ-010: no sprint pass).
@@ -142,6 +156,8 @@ func _run() -> void:
 	for i in int(FPS * 1.5):
 		await get_tree().physics_frame
 		was_airborne = was_airborne or not player.grounded
+		if was_airborne:  # off the edge: pull back so the fall lands below the platform
+			player.input.move = Vector2(0, -1) if player.horizontal_speed() > 0.5 and not player.grounded else Vector2.ZERO
 	_check(was_airborne and player.land_count == (before + 1) % 256 and player.global_position.y < 0.05,
 			"2 m drop falls and lands", "landings %d, y=%.2f" % [player.land_count - before, player.global_position.y])
 
@@ -370,6 +386,14 @@ func _probe_body(at: Vector3, size: Vector3, layer: int) -> StaticBody3D:
 	add_child(body)
 	body.global_position = at
 	return body
+
+
+## Walks (input already set) until `done` or `timeout_sec`.
+func _walk_until(done: Callable, timeout_sec: float) -> void:
+	for i in int(FPS * timeout_sec):
+		if done.call():
+			return
+		await get_tree().physics_frame
 
 
 func _place(at: Vector3, yaw: float) -> void:

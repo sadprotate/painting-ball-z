@@ -417,11 +417,32 @@ func _host_play() -> bool:
 	if not await _step("client knocked back without correction", func() -> bool:
 		return WorldSync.stats.corrections == knock_corrections and WorldSync.stats.impulses - impulses_before == 11 			and (knock_rec.get("impulses", [1]) as Array).is_empty() and knock_peak - knock_from.y > 1.0 			and Vector2(proxy.global_position.x - knock_from.x, proxy.global_position.z - knock_from.z).length() > 1.5, 3): return false
 	_mark("host_knocked")
-	# 6. Out-of-bounds recovery returns the client to its spawn for everyone.
+	# 6. PBZ-025: technical recovery is not a death. The host sees the client's body inside world
+	# geometry (a block only the host has, where the client stood earlier) for STUCK_RECOVERY_SEC
+	# and returns it to a spawn point.
+	await _wait_mark("client_stuck_ready")
+	var recoveries_before: int = WorldSync.stats.recoveries
+	var voids_before: int = WorldSync.stats.void_eliminations
+	var block := StaticBody3D.new()
+	var block_shape := CollisionShape3D.new()
+	var block_box := BoxShape3D.new()
+	block_box.size = Vector3(2, 3, 2)
+	block_shape.shape = block_box
+	block.add_child(block_shape)
+	WorldSync.world.add_child(block)
+	block.global_position = stopped + Vector3.UP * 1.5
+	_log("stuck test at %s, host %.1f m away" % [str(stopped), me.global_position.distance_to(stopped)])
+	WorldSync.teleport_player(proxy.user_id, stopped, proxy.rotation.y)
+	if not await _step("embedded client recovered to its spawn (technical)", func() -> bool:
+		return WorldSync.stats.recoveries == recoveries_before + 1 and WorldSync.stats.void_eliminations == voids_before 			and proxy.global_position.distance_to(spawn) < 0.3 and bool(WorldSync._records.get(proxy.user_id, {}).get("has_seq", false)), 6): return false
+	block.queue_free()
+	_mark("host_unstuck")
+	# 7. PBZ-025: falling out of the arena is a gameplay elimination (void), not a recovery.
 	await _wait_mark("client_fell")
-	if not await _step("host recovered client", func() -> bool: return WorldSync.stats.recoveries >= 1, 5): return false
+	if not await _step("host eliminated client in the void", func() -> bool:
+		return WorldSync.stats.void_eliminations == voids_before + 1 and WorldSync.stats.recoveries == recoveries_before + 1, 5): return false
 	if not await _step("client proxy back at spawn", func() -> bool: return proxy.global_position.distance_to(spawn) < 0.3, 5): return false
-	# 7. The client's character disappears when it leaves.
+	# 8. The client's character disappears when it leaves.
 	var proxy_ref: WeakRef = weakref(proxy)
 	if not await _step("client character removed", func() -> bool: return WorldSync.players.size() == 1 and proxy_ref.get_ref() == null, 30): return false
 	_log("sync stats %s" % str(WorldSync.stats))
@@ -548,9 +569,24 @@ func _client_play() -> bool:
 	await _wait_mark("host_knocked")
 	if not await _step("knocked back without correction", func() -> bool:
 		return knocks[0] == 11 and me.impulse_ack == 11 and WorldSync._local_tp == knocked_tp, 3): return false
+	# PBZ-025: the host finds this character inside geometry (a block only the host has) and
+	# recovers it (technical, reason given); then a fall into the void is an elimination instead.
+	var recovered: Array[String] = []
+	var eliminated: Array[StringName] = []
+	WorldSync.player_recovered.connect(func(uid: String, reason: String) -> void:
+		if uid == me.user_id:
+			recovered.append(reason))
+	WorldSync.player_eliminated.connect(func(uid: String, cause: StringName) -> void:
+		if uid == me.user_id:
+			eliminated.append(cause))
+	_mark("client_stuck_ready")
+	if not await _step("recovered from being stuck (technical, not a death)", func() -> bool:
+		return recovered.size() == 1 and recovered[0] == "stuck in geometry" and eliminated.is_empty() and me.global_position.distance_to(spawn) < 0.3, 10): return false
+	await _wait_mark("host_unstuck")
 	me.global_position = Vector3(me.global_position.x, -20.0, me.global_position.z)
 	_mark("client_fell")
-	if not await _step("recovered to spawn", func() -> bool: return me.global_position.distance_to(spawn) < 0.3 and me.velocity.length() < 0.5, 5): return false
+	if not await _step("fell into the void: eliminated, back at spawn", func() -> bool:
+		return eliminated.size() == 1 and eliminated[0] == &"void" and recovered.size() == 1 and me.global_position.distance_to(spawn) < 0.3 and me.velocity.length() < 0.5, 5): return false
 	await get_tree().create_timer(1.0).timeout
 	await Session.leave()
 	if not await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20): return false

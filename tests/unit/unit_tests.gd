@@ -1626,6 +1626,29 @@ func test_impulse_credit() -> void:
 	check(is_equal_approx(limit, gait + WorldSync.SPEED_TOLERANCE + 5.0), "credit: knockback raises the envelope by its horizontal size")
 
 
+## PBZ-025 (MOV-13): positions below or beside the arena are the void (gameplay elimination), above
+## it open sky, nonfinite or beyond the technical limit invalid (technical recovery); the host's
+## stuck and malformed-state timers run on its own clock and reset on a usable state.
+func test_void_vs_recovery() -> void:
+	var map := MatchWorld.new()
+	map.playable_bounds = AABB(Vector3(-50, -15, -50), Vector3(100, 75, 100))
+	check(map.classify(Vector3(0, 1, 0)) == MatchWorld.Zone.INSIDE and map.classify(Vector3(49, -14, -49)) == MatchWorld.Zone.INSIDE, "void: inside the arena")
+	check(map.classify(Vector3(0, -15.5, 0)) == MatchWorld.Zone.VOID and map.classify(Vector3(-400, -900, 0)) == MatchWorld.Zone.VOID, "void: below the arena")
+	check(map.classify(Vector3(50.5, 5, 0)) == MatchWorld.Zone.VOID and map.classify(Vector3(0, 30, -51)) == MatchWorld.Zone.VOID, "void: beside the arena (ring-out)")
+	check(map.classify(Vector3(0, 61, 0)) == MatchWorld.Zone.INSIDE and map.classify(Vector3(0, 9000, 0)) == MatchWorld.Zone.INSIDE, "void: open sky above")
+	check(map.classify(Vector3(NAN, 0, 0)) == MatchWorld.Zone.INVALID and map.classify(Vector3(0, INF, 0)) == MatchWorld.Zone.INVALID
+		and map.classify(Vector3(0, 10001, 0)) == MatchWorld.Zone.INVALID and map.classify(Vector3(-20000, -5, 0)) == MatchWorld.Zone.INVALID, "void: invalid positions are technical")
+	check(map.is_out_of_bounds(Vector3(0, 61, 0)) and not map.is_out_of_bounds(Vector3(0, 1, 0)), "void: props still return home above the box")
+	map.free()
+	var rec := {}
+	check(WorldSync.stuck_for(rec, true, 1000) == 0.0 and is_equal_approx(WorldSync.stuck_for(rec, true, 2600), 1.6), "stuck: continuous time embedded")
+	check(WorldSync.stuck_for(rec, false, 2700) == 0.0 and WorldSync.stuck_for(rec, true, 2800) == 0.0, "stuck: a free state resets it")
+	check(WorldSync.invalid_for(rec, true, 5000) == 0.0 and is_equal_approx(WorldSync.invalid_for(rec, true, 6200), 1.2)
+		and WorldSync.invalid_for(rec, false, 0) == 0.0 and WorldSync.invalid_for(rec, true, 7000) == 0.0, "invalid: malformed time resets on a usable state")
+	check(WorldSync.STUCK_RECOVERY_SEC > 1.0 and WorldSync.INVALID_RECOVERY_SEC >= 1.0, "recovery delays tolerate transient overlaps")
+	check(not WorldSync.embedded_in_world(null, Vector3.ZERO, 1.8, 0.3), "embedded: no space, no test")
+
+
 ## PBZ-023 (MOV-11): the host's carrier match: a rider on a head (with slack for a moving carrier),
 ## not a character beside or far above.
 func test_player_carry() -> void:

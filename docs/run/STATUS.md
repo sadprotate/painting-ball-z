@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`23/177 completed | 13.0% | 0 in progress | 0 blocked | 154 pending | human validation pending: 14 tasks`
+`24/177 completed | 13.6% | 0 in progress | 0 blocked | 153 pending | human validation pending: 15 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 23 | |
+| Completed | 24 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 154 | Includes deferred tasks |
+| Pending (remaining) | 153 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 14 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 15 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 13.0% | |
+| Overall completion | 13.6% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M01 |
-| Current task | PBZ-025 |
-| Last completed task | PBZ-024 |
-| Next eligible task | PBZ-025 |
+| Current task | PBZ-026 |
+| Last completed task | PBZ-025 |
+| Next eligible task | PBZ-026 |
 | Latest checkpoint commit | `571fb82` (M01 checkpoint, Milestones "M01") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -49,7 +49,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | Milestone | Scope | Tasks | Completed | Progress |
 | --- | --- | ---: | ---: | ---: |
 | M01 | Foundation and run bootstrap | 12 | 12 | 100.0% |
-| M02 | Movement and player representation | 15 | 11 | 73.3% |
+| M02 | Movement and player representation | 15 | 12 | 80.0% |
 | M03 | Weapons and combat primitives | 23 | 0 | 0.0% |
 | M04 | Session lifecycle and economy | 23 | 0 | 0.0% |
 | M05 | Procedural generation foundation | 20 | 0 | 0.0% |
@@ -59,10 +59,11 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **23** | **13.0%** |
+| **Total** | | **177** | **24** | **13.6%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
+- **Correction (PBZ-025, 2026-12-07):** the M01 entry above counted `test_map` as PASS, but the fixture map probe's movement-course checks have failed since PBZ-014 (bisected in a worktree: `7dfb4f5` 0 failures, `738783a` 6 failures): its timed walks assumed the inherited walk speed and overshot at the 8 m/s gait with momentum-keeping air control. The probe now walks until positions are reached and steers in the air like a player (same assertions); `map_probe` 0 failures. Found by the PBZ-025 full regression.
 
 ## Task ledger
 
@@ -92,8 +93,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-021 | M02 | PBZ-020 | MOV-09 | completed | MOV-09: landing faster than the gait outside crouch retention opens a 0.12 s window (no braking, speed capped at 0.95 x landing speed); timely or buffered jumps keep 95 % per hop, never gain, hopping from the gait stays at the gait, late jumps brake. Host braking floor waits for window + 0.1 s. Unit 71/0; player probe 0 failures; arena 32/0; ENet play pair | `9118f8d` | Hop timing feel and window length (human playtest) |
 | PBZ-022 | M02 | PBZ-021 | MOV-10 | completed | MOV-10: MatchWorld gravity multiplier (limited to the balance table) applied to players; ice surface (slippery, 0.18 traction), WaterVolume (0.65 gait/accel/braking, drag, sink limit, swim jump), ForceVolume wind/fan (3-10 m/s2), LaunchPad (12-22 m/s, min lift); host samples the same environment (braking floor scale, airflow gain, rise envelope, pad search). Player probe 0 failures incl. gravity x0.1/1/2.5; arena probe 36/0; unit 72/0; ENet play pair (pad flight, no correction); ENet automation group 4/4 | `f41e1c2` | Ice/water/wind/fan/pad feel and readability (human playtest) |
 | PBZ-023 | M02 | PBZ-022 | MOV-11 | completed | unit test_player_carry (73/0); player_probe contact checks (block, head stand/lift, carry walk + 17 m/s burst, boost, jump/stand under rider, separation); arena 36/0; ENet pair ride with dodge offset 0.00 no correction; capacity soak 4 PASS | `297e4e2` | Stacking, boosting and body-block feel; collision fairness under real latency (human playtest, real EOS) |
-| PBZ-024 | M02 | PBZ-023 | MOV-12 | completed | unit test_impulse_bounds + test_impulse_credit + codec byte 37 (75/0); player_probe impulse checks (push, recovery, lift, air, clamps 60/100 m/s with diagnostics, 10 cm wall/slab at 100 m/s, nonfinite, absurd speed level); arena 36/0; ENet pair 11 impulses acknowledged no correction; automation group + capacity soak PASS | (this commit) | Knockback feel and readability, grounded push distance (human playtest); real EOS latency |
-| PBZ-025 | M02 | PBZ-024 | MOV-13 | pending | — | — | — |
+| PBZ-024 | M02 | PBZ-023 | MOV-12 | completed | unit test_impulse_bounds + test_impulse_credit + codec byte 37 (75/0); player_probe impulse checks (push, recovery, lift, air, clamps 60/100 m/s with diagnostics, 10 cm wall/slab at 100 m/s, nonfinite, absurd speed level); arena 36/0; ENet pair 11 impulses acknowledged no correction; automation group + capacity soak PASS | `07f0e1d` | Knockback feel and readability, grounded push distance (human playtest); real EOS latency |
+| PBZ-025 | M02 | PBZ-024 | MOV-13 | completed | unit test_void_vs_recovery (76/0); player_probe embedding checks; ENet pair: host-only block -> technical recovery 'stuck in geometry' (no elimination), fall -> void elimination on both sides; full ENet regression 28/29 + test_map fixed (pre-existing since PBZ-014, bisected), map_probe 0 failures | (this commit) | Void/ring-out boundaries and notices in real arenas (human playtest) |
 | PBZ-026 | M02 | PBZ-025 | NET-10, NET-12 | pending | — | — | — |
 | PBZ-027 | M02 | PBZ-026 | CMB-09, UI-06 | pending | — | — | — |
 | PBZ-028 | M02 | PBZ-027 | UI-06 | pending | — | — | — |
@@ -293,6 +294,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-022 | MOV-10 | unit `test_environment_interfaces`; `player_probe`: ice stop 2.67 m from 8 m/s (expected 2.74, concrete 0.49), water gait 5.20 m/s, crouched dodge in water 8.45 → 4.41 after 0.5 s (expected 4.41), three swim jumps, sink limited to 4.00 m/s, wind 7.33 m/s after 0.92 s airborne (standing 0.13), fan apex 4.07 m (expected 4.00), one pad launch, landing −14.49 m (expected −14.40), gravity × 0.1/1/2.5 apex 17.85/1.85/0.78 m and air time 8.92/0.92/0.38 s; `arena_probe` 36/0 (graybox features, sampling, host pad search, pad walk-on); unit 72/0; ENet `host_play:client_play` PASS (pad flight 6.6 m, no correction); ENet automation group 4/4 PASS | PASS (headless/ENet) |
 | PBZ-023 | MOV-11 | unit `test_player_carry`; `player_probe` with a proxy-driven second character: blocks at 0.601 m, stands on a crouched head (1.15 m) and is lifted to 1.80 m, carried 4 m walking (offset unchanged) and through a 17 m/s burst moved on process frames (drift 0.01 m), boost from the apex 5.42 m (expected 5.36), jumps 1.85 m and stands up under a rider, overlap separates to 0.60 m; unit 73/0; arena 36/0; ENet `host_play:client_play`: client placed on the host's head rides a walk with a dodge, offset 0.00 m, no correction (first ENet runs failed: rider pumped off the round head → flat head plate); ENet capacity soak (4 instances, 60 s) | PASS (headless/ENet) |
 | PBZ-024 | MOV-12 | unit `test_impulse_bounds` (BALANCE.md §4 table, invalid directions, finite and inside the envelope at levels up to 2·10⁹, resistance never immune, absurd speed levels finite), `test_impulse_credit` (credit once in order, unchanged/unknown ack, wrap, expiry), codec byte 37; unit 75/0; `player_probe`: grounded push 1.49 m, input recovery, upward 2.86 m, downward stays grounded, air push kept 6.00 m/s, extreme impulses clamped 60 → 100 m/s with diagnostics, 100 m/s into a 10 cm wall and onto a 10 cm slab without passing, nonfinite ignored, 500 m/s limited, absurd speed level 100 m/s; arena 36/0; ENet `host_play:client_play`: 11 host impulses (one 4/7 m/s, ten alternating 5 m/s at 20/s) applied and acknowledged, none pending, no correction; automation group and capacity soak (4 instances) | PASS (headless/ENet) |
+| PBZ-025 | MOV-13 | unit `test_void_vs_recovery` (zones: inside, below, beside, open sky, nonfinite, beyond 10 km; props box unchanged; stuck and malformed-state timers); unit 76/0; `player_probe` embedding checks (floor, 30° slope, stair step, against a wall, crouched under the low ceiling not embedded; inside a wall and a 10 cm wall embedded); ENet `host_play:client_play`: block only on the host where the client stands → technical recovery "stuck in geometry" after 1.5 s on both sides (recoveries +1, no elimination), then a fall below the arena → void elimination on both sides (`player_eliminated(void)`, void eliminations +1, recoveries unchanged), back at spawn; full ENet regression (29 entries): 28 PASS, `test_map` FAIL → bisected to PBZ-014 (pre-existing, see M01 correction), map probe adapted, 0 failures | PASS (headless/ENet) |
 
 ## Technical decisions
 
@@ -323,6 +325,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-022 | Environment = static map content queried by the moving character (layer 5 point query; host samples previous and claimed positions); ice scales acceleration and braking; water scales gait/accelerations/braking, drains extra speed (new provisional `water_drag` 3 /s), limits sinking (new `water_sink_speed` 4 m/s) and allows swim jumps; airflow vertical only in the air or above gravity; pads replace velocity and always lift (≥ 0.25); host rise envelope `vcap` and pad search only for out-of-envelope states; arena gravity limited to the balance table; player side of PBZ-093–096 brought forward | GAME.md §9, BALANCE.md §3.2, movement.md |
 | PBZ-023 | Player contacts in the owner simulation: explicit carry of riders (carrier feet + body height, move_and_collide; players excluded from native moving platforms), flat head plate (cylinder 0.9 r × 4 cm) for stable standing on heads, characters resting on a head pass through for the one below (jump/stand-up), deterministic overlap separation (3 m/s, user-id order), jump off a carrier keeps its horizontal velocity; host carrier allowance with 0.3 s lag slack | GAME.md §5, movement.md |
 | PBZ-024 | External impulses: host `WorldSync.apply_impulse` → reliable `_rpc_impulse(seq, Δv)`; the owner applies (additive, clamped to max_impact_delta_v and max_safe_speed with diagnostics) and acknowledges in player-state byte 37 (38 bytes, protocol 6 unchanged within this build); the host credits each impulse once on acknowledgement (exact, unforgeable; no time window); knockback ground burst 0.25 s (provisional, BALANCE.md) instead of an artificial upward component; ground jump uses max(vertical speed, jump speed); safety envelope enforced every frame in the owner simulation | GAME.md §4.3, BALANCE.md §4, movement.md |
+| PBZ-025 | Void (below or beside `playable_bounds`) is a gameplay elimination with its own signal, counter, log and HUD notice; above is open sky; technical recovery only for invalid positions, a body embedded in world geometry for 1.5 s (host shape query of a shrunken capsule) or 1 s of malformed states; interim immediate respawn until PBZ-044/049/053; sealed hollow cavities left to generation validation | GAME.md §4.3, movement.md |
 
 ## Outstanding questions
 

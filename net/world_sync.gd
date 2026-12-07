@@ -18,11 +18,15 @@ signal player_added(player: PlayerCharacter)
 signal player_removed(user_id: String)
 ## Emitted on the host and on the affected player's machine.
 signal player_recovered(user_id: String, reason: String)
+## PBZ-025 (GAME.md §4.3, MOV-13): a gameplay elimination (cause &"void": fell out of the arena).
+## Host: for every player; clients: for their own character. Distinct from player_recovered, which
+## is a technical safety net and never a death.
+signal player_eliminated(user_id: String, cause: StringName)
 
 var world: MatchWorld
 var players: Dictionary = {}  # user_id -> PlayerCharacter
 var stats := {states_sent = 0, states_received = 0, relays_sent = 0, corrections = 0, recoveries = 0,
-	interactions = 0, refused = 0, prop_packets = 0, impulses = 0, impulse_clamps = 0}
+	interactions = 0, refused = 0, prop_packets = 0, impulses = 0, impulse_clamps = 0, void_eliminations = 0}
 ## World entities by wire index (sorted by net_id).
 var entities: Array[Node] = []
 
@@ -56,6 +60,15 @@ const CARRY_LAG_SEC := 0.3
 ## how long an entry waits for its acknowledgement before it is dropped.
 const MAX_PENDING_IMPULSES := 64
 const IMPULSE_PENDING_SEC := 3.0
+## PBZ-025: teleport reason of a void elimination (clients tell it from technical recovery).
+const VOID_REASON := "void"
+## PBZ-025 technical recovery: a body embedded in world geometry this long, or a client sending only
+## malformed (nonfinite) states this long, returns to a spawn point. EMBED_MARGIN shrinks the
+## tested capsule (radius, and each end) so standing, slopes, steps, walls and ceilings never count.
+const STUCK_RECOVERY_SEC := 1.5
+const INVALID_RECOVERY_SEC := 1.0
+const EMBED_MARGIN := 0.1
+const EMBED_LIFT := 0.2
 ## Host: interaction, entity-action and release requests per player (token bucket; B06-W11). Each
 ## accepted request is broadcast to every player, so a flooding client was amplified.
 const REQUEST_RATE := 10.0  # per second
@@ -176,9 +189,7 @@ func _physics_process(delta: float) -> void:
 			var rec: Dictionary = _records.get(me.user_id, {})
 			if not rec.is_empty():
 				rec.pos = me.global_position
-			if world.is_out_of_bounds(me.global_position):
-				recover_player(me.user_id, "out of bounds")
-			else:
+			if _check_position(me.user_id, me.global_position, me.body_height()):
 				_relay[me.user_id] = PlayerStateCodec.encode(record)
 		else:
 			_rpc_state.rpc_id(1, PlayerStateCodec.encode(record))
@@ -246,8 +257,14 @@ func _rpc_state(bytes: PackedByteArray) -> void:
 	if rec.is_empty() or player == null or not Session.roster.get(user_id, {}).get("loaded", false):
 		return  # unknown, or not synchronized yet (late join / reconnect in progress)
 	var s := PlayerStateCodec.decode(bytes)
-	if s.is_empty() or int(s.tp) != int(rec.tp):
-		return  # malformed, or sent before the latest correction
+	if s.is_empty():
+		# PBZ-025: a client that keeps sending unusable (nonfinite) states is recovered.
+		if invalid_for(rec, true, Time.get_ticks_msec()) > INVALID_RECOVERY_SEC:
+			recover_player(user_id, "invalid state")
+		return
+	invalid_for(rec, false, 0)
+	if int(s.tp) != int(rec.tp):
+		return  # sent before the latest correction
 	if rec.has_seq and not PlayerStateCodec.seq_newer(s.seq, rec.seq):
 		return
 	stats.states_received += 1
@@ -271,10 +288,66 @@ func _rpc_state(bytes: PackedByteArray) -> void:
 	rec.t = s.t
 	rec.pos = s.pos
 	player.push_net_state(s)
-	if world.is_out_of_bounds(s.pos):
-		recover_player(user_id, "out of bounds")
+	var height := player_config().crouch_height if int(s.flags) & PlayerStateCodec.FLAG_CROUCH != 0 else player_config().standing_height
+	if not _check_position(user_id, s.pos, height):
 		return
 	_relay[user_id] = PlayerStateCodec.encode(s)
+
+
+## PBZ-025 (MOV-13), host: the position class of an accepted state. Void → gameplay elimination;
+## invalid, or embedded in world geometry for STUCK_RECOVERY_SEC → technical recovery. Returns
+## whether the state stands (false: the player was moved).
+func _check_position(user_id: String, pos: Vector3, height: float) -> bool:
+	match world.classify(pos):
+		MatchWorld.Zone.VOID:
+			eliminate_void(user_id)
+			return false
+		MatchWorld.Zone.INVALID:
+			recover_player(user_id, "invalid position")
+			return false
+	var rec: Dictionary = _records.get(user_id, {})
+	var embedded := embedded_in_world(_space(), pos, height, player_config().radius)
+	if not rec.is_empty() and stuck_for(rec, embedded, Time.get_ticks_msec()) > STUCK_RECOVERY_SEC:
+		recover_player(user_id, "stuck in geometry")
+		return false
+	return true
+
+
+## PBZ-025: whether a body standing at `feet` (height, radius) is inside world geometry: a capsule
+## shrunk by EMBED_MARGIN and lifted EMBED_LIFT off both ends overlaps the world layer. Standing,
+## slopes, steps and touching walls or ceilings never overlap it; other players, props and
+## environment volumes are not tested.
+static func embedded_in_world(space: PhysicsDirectSpaceState3D, feet: Vector3, height: float, radius: float) -> bool:
+	if space == null or not feet.is_finite():
+		return false
+	var shape := CapsuleShape3D.new()
+	shape.radius = maxf(0.05, radius - EMBED_MARGIN)
+	shape.height = maxf(shape.radius * 2.0, height - 2.0 * EMBED_LIFT)
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = shape
+	query.transform = Transform3D(Basis(), feet + Vector3.UP * (height * 0.5))
+	query.collision_mask = PlayerCharacter.WORLD_LAYER
+	return not space.intersect_shape(query, 1).is_empty()
+
+
+## PBZ-025: seconds a player has been continuously embedded (host clock); 0 when not embedded.
+static func stuck_for(rec: Dictionary, embedded: bool, now_msec: int) -> float:
+	if not embedded:
+		rec.stuck_since = 0
+		return 0.0
+	if int(rec.get("stuck_since", 0)) == 0:
+		rec.stuck_since = maxi(now_msec, 1)
+	return (now_msec - int(rec.stuck_since)) / 1000.0
+
+
+## PBZ-025: seconds a client has sent only malformed states (host clock); 0 after a usable one.
+static func invalid_for(rec: Dictionary, invalid: bool, now_msec: int) -> float:
+	if not invalid:
+		rec.invalid_since = 0
+		return 0.0
+	if int(rec.get("invalid_since", 0)) == 0:
+		rec.invalid_since = maxi(now_msec, 1)
+	return (now_msec - int(rec.invalid_since)) / 1000.0
 
 
 ## Plausibility check of a client state against the previous accepted one. Returns "" if fine.
@@ -573,9 +646,10 @@ func teleport_player(user_id: String, pos: Vector3, yaw: float, reason: String =
 			_rpc_teleport.rpc_id(peer, rec.tp, pos, yaw, reason)
 
 
-## Host: out-of-bounds (or other technical) recovery. Not a death or health mechanic: the held
-## object is released, then the player returns to the assigned spawn (or the nearest free valid
-## spawn) with zero velocity, and every peer sees the corrected position.
+## Host: technical recovery (PBZ-025: invalid position, stuck in world geometry, only malformed
+## states). Not a death or health mechanic: the held object is released, then the player returns
+## to the assigned spawn (or the nearest free valid spawn) with zero velocity, and every peer sees
+## the corrected position. Falling out of the arena is eliminate_void, not this.
 func recover_player(user_id: String, reason: String) -> void:
 	if not Session.is_host or world == null or not players.has(user_id):
 		return
@@ -585,6 +659,25 @@ func recover_player(user_id: String, reason: String) -> void:
 	AppLog.info("sync", "%s returned to a spawn point (%s)." % [_name(user_id), reason])
 	teleport_player(user_id, spawn.origin, spawn.basis.get_euler().y, reason)
 	player_recovered.emit(user_id, reason)
+
+
+## PBZ-025 (GAME.md §4.3, MOV-13), host: a player fell out of the arena (below or beside
+## playable_bounds): a gameplay elimination, logged and counted apart from technical recovery and
+## announced with player_eliminated (cause &"void"; the owner gets it with the teleport). Until the
+## death and respawn rules exist (life resolution PBZ-044, environmental attribution PBZ-049,
+## countdown and protection PBZ-053) the player returns to its assigned spawn at once; those tasks
+## replace this step. One elimination per fall: the teleport makes later states of the falling
+## body stale (old teleport sequence).
+func eliminate_void(user_id: String) -> void:
+	if not Session.is_host or world == null or not players.has(user_id):
+		return
+	stats.void_eliminations += 1
+	release_objects_of(user_id)
+	var spawn := world.recovery_spawn(user_id)
+	AppLog.info("sync", "%s fell into the void." % _name(user_id))
+	teleport_player(user_id, spawn.origin, spawn.basis.get_euler().y, VOID_REASON)
+	if user_id != Session.local_user_id():
+		player_eliminated.emit(user_id, &"void")
 
 
 ## Host: drops every object the player holds where it is (disconnect, recovery, removal).
@@ -813,7 +906,9 @@ func _apply_teleport(tp: int, pos: Vector3, yaw: float, reason: String) -> void:
 	if me == null or not pos.is_finite():
 		return
 	me.teleport(pos, yaw)
-	if reason != "":
+	if reason == VOID_REASON:
+		player_eliminated.emit(me.user_id, &"void")
+	elif reason != "":
 		player_recovered.emit(me.user_id, reason)
 
 

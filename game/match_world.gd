@@ -4,13 +4,16 @@ extends Node3D
 ## A map scene extends this script and provides spawn points (Marker3D children of a node named
 ## "SpawnPoints", in order) and a playable-bounds box. MatchWorld registers with WorldSync,
 ## spawns one PlayerCharacter per roster entry at its assigned spawn (Session roster "spawn"),
-## removes players that leave, and answers out-of-bounds and recovery-spawn queries for the host.
+## removes players that leave, and answers position-class (inside, void, invalid) and
+## recovery-spawn queries for the host.
 ## Map-specific content stays in the map scene; nothing here is game-specific.
 
 @export var player_scene: PackedScene = preload("res://game/player/player.tscn")
 ## Gameplay parameters for every player in this map; null uses game/player_config.
 @export var player_config: PlayerConfig
-## Players whose position leaves this box are returned to a spawn point by the host.
+## PBZ-025 (GAME.md §4.3, MOV-13): the arena. A player leaving it below or sideways falls into the
+## void (a gameplay elimination); above it is open sky (gravity brings everyone back). Props leaving
+## it in any direction return home (is_out_of_bounds).
 @export var playable_bounds := AABB(Vector3(-60, -15, -60), Vector3(120, 60, 120))
 ## A recovery spawn counts as occupied when another player stands within this distance.
 @export var spawn_clearance := 1.2
@@ -22,6 +25,13 @@ extends Node3D
 
 var players_root: Node3D
 var spawn_points: Array[Node3D] = []
+
+## PBZ-025: where a player's position is. VOID = below or beside the arena (gameplay elimination);
+## INVALID = not a usable position at all (nonfinite or beyond TECHNICAL_LIMIT on any axis:
+## technical recovery, never a death).
+enum Zone { INSIDE, VOID, INVALID }
+## Float-precision safety distance from the origin (metres per axis).
+const TECHNICAL_LIMIT := 10000.0
 
 
 func _ready() -> void:
@@ -110,6 +120,17 @@ func gravity_multiplier_value() -> float:
 
 func is_out_of_bounds(pos: Vector3) -> bool:
 	return not playable_bounds.has_point(pos)
+
+
+## PBZ-025: the zone of a player position (see Zone).
+func classify(pos: Vector3) -> Zone:
+	if not pos.is_finite() or absf(pos.x) > TECHNICAL_LIMIT or absf(pos.y) > TECHNICAL_LIMIT or absf(pos.z) > TECHNICAL_LIMIT:
+		return Zone.INVALID
+	var lo := playable_bounds.position
+	var hi := playable_bounds.end
+	if pos.y < lo.y or pos.x < lo.x or pos.x > hi.x or pos.z < lo.z or pos.z > hi.z:
+		return Zone.VOID
+	return Zone.INSIDE
 
 
 func _spawn_free(point: Vector3, except_user: String) -> bool:

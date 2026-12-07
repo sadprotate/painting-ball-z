@@ -121,6 +121,7 @@ func _run() -> void:
 	await _gravity_checks()
 	await _contact_checks()
 	await _impulse_checks()
+	await _embedding_checks()
 
 	# Crouch: speed, height, blocked standing under the low ceiling, stand after leaving.
 	await _place(Vector3(40, 0.05, 0))
@@ -894,6 +895,46 @@ func _impulse_checks() -> void:
 	player.refresh_movement_stats()
 	await _frames(int(FPS * 1.5))
 	player.impulsed.disconnect(on_impulse)
+
+
+## PBZ-025 (MOV-13): the host's embedded test never flags ordinary contact (floor, slope, stairs,
+## a wall touched, crouching under a low ceiling) and flags a body inside solid geometry.
+func _embedding_checks() -> void:
+	var space := player.get_world_3d().direct_space_state
+	var r := cfg.radius
+	var cases := [
+		["flat floor", Vector3(0, 0.05, 0), 0],
+		["30° slope", Vector3(20, 2.0, -6.0), 0],
+		["stairs", Vector3(10, 0.05, -1.5), 16],
+		["against the wall", Vector3(50, 0.05, -4.6), 45],
+	]
+	for c: Array in cases:
+		await _place(c[1])
+		if int(c[2]) > 0:
+			player.input.move = Vector2(0, 1)
+			await _frames(int(c[2]))
+			player.input.move = Vector2.ZERO
+		await _frames(30)
+		var embedded := WorldSync.embedded_in_world(space, player.global_position, player.body_height(), r)
+		_check(not embedded, "not embedded: %s" % c[0], str(player.global_position))
+	# Crouched under the 1.35 m ceiling: the crouched body is free, a standing body would not be.
+	await _place(Vector3(40, 0.05, -2.0))
+	player.input.crouch = true
+	await _frames(20)
+	player.input.move = Vector2(0, 1)
+	await _frames(int(FPS * 0.9))
+	player.input.move = Vector2.ZERO
+	await _frames(10)
+	var feet := player.global_position
+	_check(player.crouched and feet.z < -4.0 and not WorldSync.embedded_in_world(space, feet, cfg.crouch_height, r)
+		and WorldSync.embedded_in_world(space, feet, cfg.standing_height, r), "crouched under a ceiling is not embedded (standing would be)", str(feet))
+	player.input.move = Vector2(0, -1)
+	await _frames(int(FPS * 1.2))
+	player.input.move = Vector2.ZERO
+	player.input.crouch = false
+	await _frames(30)
+	_check(WorldSync.embedded_in_world(space, Vector3(50, 0.0, -5.25), cfg.standing_height, r)
+		and WorldSync.embedded_in_world(space, Vector3(-15, 0.0, -70), cfg.standing_height, r), "inside a wall is embedded (even a 10 cm one)", "")
 
 
 func _gravity_checks() -> void:

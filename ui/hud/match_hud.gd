@@ -53,6 +53,7 @@ func _ready() -> void:
 	vote.position.y = 84
 	add_child(vote)
 	WorldSync.player_recovered.connect(_on_player_recovered)
+	WorldSync.player_eliminated.connect(_on_player_eliminated)
 
 
 func _process(delta: float) -> void:
@@ -102,6 +103,12 @@ func show_notice(text: String) -> void:
 func _on_player_recovered(user_id: String, reason: String) -> void:
 	if user_id == Session.local_user_id():
 		show_notice("Returned to a spawn point (%s)." % reason)
+
+
+## PBZ-025: gameplay elimination (presentation and the kill feed arrive with M06/PBZ-148).
+func _on_player_eliminated(user_id: String, cause: StringName) -> void:
+	if user_id == Session.local_user_id() and cause == &"void":
+		show_notice("You fell into the void.")
 
 
 func _centered_label(variation: StringName, offset: Vector2) -> Label:

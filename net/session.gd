@@ -49,6 +49,8 @@ var code_revealed := false
 var roster: Dictionary = {}
 ## user_id -> round-trip ms measured by the host (clients receive the host's table).
 var pings: Dictionary = {}
+## PBZ-030: this client's estimate of the host's clock (host_msec()); reset with every new host.
+var host_clock := HostClock.new()
 ## Packet loss of the heartbeat probes (F3; ProbeLoss, packet_loss()).
 var _loss := ProbeLoss.new()
 var chat_history: Array[Dictionary] = []
@@ -186,6 +188,14 @@ func link_up() -> bool:
 	if not _has_peer():
 		return false
 	return is_host or multiplayer.multiplayer_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED
+
+
+## PBZ-030: the host's clock (its Time.get_ticks_msec()) in milliseconds: exact on the host, the
+## HostClock estimate on a client (NAN until the current host's first heartbeat ping arrived).
+func host_msec() -> float:
+	if is_host:
+		return float(Time.get_ticks_msec())
+	return host_clock.host_msec(float(Time.get_ticks_msec()))
 
 
 ## A reserved roster entry: the player lost their connection and may still return.
@@ -593,6 +603,7 @@ func drop_link() -> void:
 	_pending_joins.clear()
 	_syncing.clear()
 	pings.clear()
+	host_clock.reset()
 	_loss = ProbeLoss.new()  # B06-S05: the next host's probes start a new measurement
 	StateSync.reset(true)
 
@@ -613,6 +624,7 @@ func become_host(new_epoch: int, departed: String, departed_leaves: bool, depart
 	_leaving_peers.clear()
 	_syncing.clear()
 	pings.clear()
+	host_clock.reset()
 	_loss = ProbeLoss.new()
 	lobby.host_id = local_user_id()
 	var me := local_user_id()
@@ -840,6 +852,7 @@ func _reset_session() -> void:
 	lobby = {}
 	roster.clear()
 	pings.clear()
+	host_clock.reset()
 	_loss = ProbeLoss.new()
 	chat_history.clear()
 	_pending_joins.clear()
@@ -1910,6 +1923,7 @@ func _on_snapshot_received(env: Dictionary, id: int) -> void:
 @rpc("authority", "call_remote", "unreliable")
 func _rpc_ping(sent_msec: int) -> void:
 	_last_host_contact_msec = Time.get_ticks_msec()
+	host_clock.add_ping(float(sent_msec), float(_last_host_contact_msec))
 	_loss.received(sent_msec)
 	_rpc_pong.rpc_id(1, sent_msec)
 
@@ -1926,3 +1940,6 @@ func _rpc_pong(sent_msec: Variant) -> void:
 @rpc("authority", "call_remote", "unreliable")
 func _rpc_pings(table: Dictionary) -> void:
 	pings = table
+	var mine: Variant = table.get(local_user_id())
+	if mine is int or mine is float:
+		host_clock.add_round_trip(float(mine))

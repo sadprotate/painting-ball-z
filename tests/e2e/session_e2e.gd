@@ -44,7 +44,7 @@ func _ready() -> void:
 	# movement soak roles use it; every other role keeps the inherited test map, whose doors, props and voice devices
 	# it exercises (development-only override, the same on every instance of a run).
 	var role_name := str(_args.get("--e2e-role", ""))
-	if not (role_name.ends_with("_play") or role_name.ends_with("_auto") or role_name.ends_with("_move")):
+	if not (role_name.ends_with("_play") or role_name.ends_with("_auto") or role_name.ends_with("_move") or role_name.ends_with("_fire")):
 		Session.match_scene_override = TEST_MAP
 	if _args.has("--e2e-with-app"):
 		# Full UI and real world loading (App calls Session.report_loaded itself).
@@ -54,7 +54,7 @@ func _ready() -> void:
 			or str(_args.get("--e2e-role", "")).ends_with("_recover") or str(_args.get("--e2e-role", "")).ends_with("_migrate") \
 			or str(_args.get("--e2e-role", "")).ends_with("_cycles") or str(_args.get("--e2e-role", "")).ends_with("_authz") or str(_args.get("--e2e-role", "")).ends_with("_group") or str(_args.get("--e2e-role", "")).ends_with("_adverse") \
 			or str(_args.get("--e2e-role", "")).ends_with("_groups") or str(_args.get("--e2e-role", "")).ends_with("_auto") \
-			or role_name.ends_with("_move"):
+			or role_name.ends_with("_move") or role_name.ends_with("_fire"):
 		Session.state_changed.connect(_load_world_without_app)
 	else:
 		Session.state_changed.connect(func(s: Session.State) -> void:
@@ -106,6 +106,8 @@ func _ready() -> void:
 		"host_move": ok = await _host_move()
 		"client_move": ok = await _client_move()
 		"client_auto": ok = await _client_auto()
+		"host_fire": ok = await _host_fire()
+		"client_fire": ok = await _client_fire()
 	_log("RESULT %s %s" % [role, "PASS" if ok else "FAIL"])
 	# Exit like the application does (App.quit_app): leave any session first (bounded), so the
 	# peer, lobby and voice resources are released before the tree goes away (Batch 06 Task 24).
@@ -3006,6 +3008,145 @@ func _client_until_active() -> bool:
 	Session.set_ready(true)
 	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 40): return false
 	return await _step("both characters spawned", func() -> bool: return WorldSync.players.size() == 2 and WorldSync.local_player() != null, 10)
+
+
+# --- PBZ-030: firing cadence (EQ-02) --------------------------------------------------------------
+
+## [name, build levels, seconds of fire, tapping instead of holding]; both players fire in each.
+func _fire_phases() -> Array:
+	return [
+		["start", {}, 3.0, false],
+		["gravity", {BalanceIds.Upgrade.MARKER_TIER: 6}, 2.0, false],
+		["electric", {BalanceIds.Upgrade.MARKER_TIER: 6, BalanceIds.Upgrade.ELECTRIC_FEED: 1}, 2.0, false],
+		["tap", {}, 2.6, true],
+	]
+
+
+## Holds (or taps) fire for `seconds` after the previous shot is at least `rest` seconds old;
+## returns "<shots fired>|<window in host ms>".
+func _fire_for(me: PlayerCharacter, seconds: float, tap: bool) -> String:
+	me.input.scripted = true
+	await get_tree().create_timer(1.1).timeout  # previous shot at least one interval old (1 s at the slowest)
+	var before := Markers.local_fired
+	var t0 := Session.host_msec()
+	var until := Time.get_ticks_msec() + int(seconds * 1000.0)
+	if tap:
+		while Time.get_ticks_msec() < until:
+			me.input.fire = true
+			await get_tree().create_timer(0.1).timeout
+			me.input.fire = false
+			await get_tree().create_timer(0.15).timeout
+	else:
+		me.input.fire = true
+		await get_tree().create_timer(seconds).timeout
+	me.input.fire = false
+	return "%d|%d" % [Markers.local_fired - before, roundi(Session.host_msec() - t0)]
+
+
+## Host: the accepted stamps of one player in one phase match what the player fired: every shot
+## accepted, consecutive stamps exactly one interval apart (holding) or at least one (tapping), and
+## no more shots than holding allows in the window.
+func _fire_ok(label: String, stamps: Array, report: String, interval: float, tap: bool) -> bool:
+	var parts := report.split("|")
+	var fired := int(parts[0])
+	var window := float(parts[1]) if parts.size() > 1 else 0.0
+	var spacing_ok := true
+	for i in range(1, stamps.size()):
+		var gap := float(int(stamps[i]) - int(stamps[i - 1]))
+		spacing_ok = spacing_ok and (gap >= interval - 1.0 if tap else absf(gap - interval) <= 1.0)
+	var most := floori(window / interval) + 1
+	var count_ok := stamps.size() <= most + 1 and (tap or stamps.size() >= most - 1)
+	_log("%s: fired %d, accepted %d, window %d ms, interval %.1f ms, holding allows %d, spacing %s" % [label, fired, stamps.size(),
+		roundi(window), interval, most, "ok" if spacing_ok else "WRONG %s" % str(stamps)])
+	return fired > 0 and stamps.size() == fired and spacing_ok and count_ok
+
+
+func _host_fire() -> bool:
+	if not await _host_until_active(): return false
+	var me := WorldSync.local_player()
+	var mine := Session.local_user_id()
+	var client := ""
+	for user: String in Session.roster:
+		if user != mine:
+			client = user
+	var stamps := {}
+	var refused := {}
+	Markers.shot_fired.connect(func(user: String, shot: Dictionary) -> void:
+		if not stamps.has(user):
+			stamps[user] = []
+		(stamps[user] as Array).append(int(shot.time)))
+	Markers.shot_refused.connect(func(user: String, _seq: int, reason: int) -> void:
+		if not refused.has(user):
+			refused[user] = []
+		(refused[user] as Array).append(reason))
+	for phase: Array in _fire_phases():
+		var name := str(phase[0])
+		Builds.set_levels(client, phase[1])
+		Builds.set_levels(mine, phase[1])
+		stamps.clear()
+		refused.clear()
+		_mark("fire_" + name)
+		var own := await _fire_for(me, float(phase[2]), bool(phase[3]))
+		var report := (await _mark_wait("fired_" + name, 30)).strip_edges()
+		var interval := Builds.loadout(client).shot_interval() * 1000.0
+		await get_tree().create_timer(1.0).timeout  # the client's last shots arrive
+		if not await _step("%s: no shot refused" % name, func() -> bool: return refused.is_empty(), 1): return false
+		if not _fire_ok("%s client" % name, stamps.get(client, []), report, interval, bool(phase[3])): return false
+		if not _fire_ok("%s host" % name, stamps.get(mine, []), own, interval, bool(phase[3])): return false
+	# Forged requests (a modified client): faster than the marker, ahead of the clock, repeated,
+	# too old, implausible origin, no direction. One shot of the burst and the final valid shot pass.
+	Builds.set_levels(client, {BalanceIds.Upgrade.MARKER_TIER: 6, BalanceIds.Upgrade.ELECTRIC_FEED: 1})
+	stamps.clear()
+	refused.clear()
+	_mark("fire_cheat")
+	await _mark_wait("cheat_sent", 30)
+	var expected := [ShotClock.Refusal.TOO_FAST, ShotClock.Refusal.TOO_FAST, ShotClock.Refusal.TOO_FAST, ShotClock.Refusal.TOO_FAST,
+		ShotClock.Refusal.AHEAD, ShotClock.Refusal.REPEATED, ShotClock.Refusal.TOO_OLD, ShotClock.Refusal.BAD_ORIGIN, ShotClock.Refusal.BAD_AIM]
+	if not await _step("forged shots refused, valid ones accepted", func() -> bool: return refused.get(client, []) == expected \
+			and (stamps.get(client, []) as Array).size() == 2, 10):
+		_log("refused %s, accepted %s" % [str(refused.get(client, [])), str(stamps.get(client, []))])
+		return false
+	_mark("fire_done")
+	await _mark_wait("client_fire_done", 30)
+	return await _step("accepted shots counted", func() -> bool: return int(Markers.shots.get(client, 0)) > 0 and int(Markers.shots.get(mine, 0)) > 0, 2)
+
+
+func _client_fire() -> bool:
+	if not await _client_until_active(): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	if not await _step("host clock known", func() -> bool: return Session.host_clock.is_ready(), 10): return false
+	_log("host clock offset %.1f ms" % Session.host_clock.offset())
+	var refusals: Array = []
+	Markers.local_refused.connect(func(_seq: int, reason: int) -> void: refusals.append(reason))
+	for phase: Array in _fire_phases():
+		var name := str(phase[0])
+		await _mark_wait("fire_" + name, 60)
+		var rate := Loadout.from_levels(phase[1]).fire_rate()
+		if not await _step("%s: build replicated (%.0f shots/s)" % [name, rate], func() -> bool: return is_equal_approx(me.loadout.fire_rate(), rate), 10): return false
+		_mark("fired_" + name, await _fire_for(me, float(phase[2]), bool(phase[3])))
+	await _mark_wait("fire_cheat", 60)
+	if not await _step("cheat build replicated", func() -> bool: return is_equal_approx(me.loadout.fire_rate(), 20.0), 10): return false
+	if not await _step("legitimate fire never refused", func() -> bool: return refusals.is_empty(), 1): return false
+	await get_tree().create_timer(0.3).timeout
+	var now := roundi(Session.host_msec())
+	var eye := me.aim_transform().origin
+	var forward := me.aim_forward()
+	var seq := Markers._seq
+	for k in 5:  # 10 ms apart at 20 shots/s (50 ms): the first passes, four are too fast
+		Markers._rpc_fire.rpc_id(1, seq + 1 + k, now + 10 * k, eye, forward)
+	Markers._rpc_fire.rpc_id(1, seq + 6, now + 3000, eye, forward)  # ahead of the host clock
+	Markers._rpc_fire.rpc_id(1, seq + 6, now + 60, eye, forward)  # a sequence number used already
+	Markers._rpc_fire.rpc_id(1, seq + 7, now - 5000, eye, forward)  # five seconds old
+	Markers._rpc_fire.rpc_id(1, seq + 8, now + 80, eye + Vector3(0, 0, 60), forward)  # 60 m away
+	Markers._rpc_fire.rpc_id(1, seq + 9, now + 100, eye, Vector3.ZERO)  # no direction
+	Markers._rpc_fire.rpc_id(1, seq + 10, now + 120, eye, forward)  # valid
+	Markers._seq = seq + 10
+	_mark("cheat_sent")
+	if not await _step("refusals reported to the shooter", func() -> bool: return refusals.size() == 9, 10): return false
+	await _mark_wait("fire_done", 30)
+	_mark("client_fire_done")
+	return true
 
 
 func _entity_named(node_name: String) -> Node:

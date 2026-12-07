@@ -145,7 +145,7 @@ func detach_world(map: MatchWorld) -> void:
 ## PBZ-026: sends one gameplay message now, or through the development impairment (NET-12). A
 ## delayed message belongs to the connection it was sent on: it is dropped if the multiplayer peer
 ## has changed (host change, reconnection) or is no longer connected by the time it is due.
-func _send(message: Callable, reliable: bool) -> void:
+func send_gameplay(message: Callable, reliable: bool) -> void:
 	if impairment == null:
 		message.call()
 		return
@@ -225,14 +225,14 @@ func _physics_process(delta: float) -> void:
 				_relay[me.user_id] = PlayerStateCodec.encode(record)
 		else:
 			var state_bytes := PlayerStateCodec.encode(record)
-			_send(func() -> void: _rpc_state.rpc_id(1, state_bytes), false)
+			send_gameplay(func() -> void: _rpc_state.rpc_id(1, state_bytes), false)
 			stats.states_sent += 1
 	if Session.is_host and not _relay.is_empty():
 		if not multiplayer.get_peers().is_empty():
 			var packet := PackedByteArray()
 			for bytes: PackedByteArray in _relay.values():
 				packet.append_array(bytes)
-			_send(func() -> void: _rpc_states.rpc(packet), false)
+			send_gameplay(func() -> void: _rpc_states.rpc(packet), false)
 			stats.relays_sent += 1
 		_relay.clear()
 
@@ -611,7 +611,7 @@ func apply_impulse(user_id: String, delta_v: Vector3) -> Vector3:
 		entry = {seq = rec.impulse_seq, credit = credit, msec = Time.get_ticks_msec()}
 		pending.append(entry)
 	var seq := int(entry.seq)
-	_send(func() -> void: _rpc_impulse.rpc_id(peer, seq, dv), true)
+	send_gameplay(func() -> void: _rpc_impulse.rpc_id(peer, seq, dv), true)
 	return dv
 
 
@@ -756,7 +756,7 @@ func teleport_player(user_id: String, pos: Vector3, yaw: float, reason: String =
 		var peer := Session.peer_for_user(user_id)
 		if peer > 0:
 			var tp := int(rec.tp)
-			_send(func() -> void: _rpc_teleport.rpc_id(peer, tp, pos, yaw, reason), true)
+			send_gameplay(func() -> void: _rpc_teleport.rpc_id(peer, tp, pos, yaw, reason), true)
 
 
 ## Host: technical recovery (PBZ-025: invalid position, stuck in world geometry, only malformed

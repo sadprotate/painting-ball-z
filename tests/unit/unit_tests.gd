@@ -3240,3 +3240,145 @@ func test_builds() -> void:
 	Builds.changed.disconnect(record)
 	Builds.reset()
 	Session._reset_session()
+
+
+## PBZ-030 (EQ-02): fire binding: left mouse and right trigger, held (automatic), listed with
+## Combat, no conflicting gameplay binding, held fire waits for a release when gameplay resumes.
+func test_fire_input() -> void:
+	var mouse := InputEventMouseButton.new()
+	mouse.button_index = MOUSE_BUTTON_LEFT
+	check(InputMap.has_action(&"fire") and InputMap.action_has_event(&"fire", mouse)
+		and InputActions.controller_binding(&"fire") == "joyaxis:%d:+" % JOY_AXIS_TRIGGER_RIGHT, "fire: left mouse and right trigger by default")
+	check(str(InputActions.find(&"fire").get("group", "")) == "Combat" and bool(InputActions.find(&"fire").get("hold", false)),
+		"fire: listed with Combat, held action")
+	check(InputActions.conflicts(&"fire", "mouse:%d" % MOUSE_BUTTON_LEFT).is_empty()
+		and InputActions.conflicts(&"fire", "joyaxis:%d:+" % JOY_AXIS_TRIGGER_RIGHT).is_empty(), "fire: no conflicting gameplay binding")
+	check(PlayerInput.RESUME_HELD_ACTIONS.has("fire"), "fire: a held fire input waits for a release when gameplay resumes")
+	var input := PlayerInput.new()
+	input.fire = true
+	input.poll()
+	check(not input.fire, "fire: nothing fires while gameplay input is blocked")
+
+
+## PBZ-030: the client's estimate of the host clock from heartbeat pings and round trips.
+func test_host_clock() -> void:
+	var clock := HostClock.new()
+	check(not clock.is_ready() and is_nan(clock.host_msec(1000.0)), "host clock: unknown before the first ping")
+	# Host clock = local + 5000; one-way delays 40, 25 (fastest), 70 ms; round trips 80, 50, 140 ms.
+	clock.add_ping(10000.0, 5040.0)
+	check(clock.is_ready() and is_equal_approx(clock.offset(), 4960.0), "host clock: ready after one ping (offset low by the delay)")
+	clock.add_ping(11000.0, 6025.0)
+	clock.add_ping(12000.0, 7070.0)
+	clock.add_round_trip(80.0)
+	clock.add_round_trip(50.0)
+	clock.add_round_trip(140.0)
+	check(is_equal_approx(clock.offset(), 5000.0) and is_equal_approx(clock.host_msec(8000.0), 13000.0),
+		"host clock: fastest ping + half the smallest round trip = exact offset")
+	clock.add_ping(NAN, 1.0)
+	clock.add_round_trip(-5.0)
+	clock.add_round_trip(INF)
+	check(is_equal_approx(clock.offset(), 5000.0), "host clock: invalid samples ignored")
+	for i in HostClock.WINDOW:
+		clock.add_ping(20000.0 + i * 1000.0, 15100.0 + i * 1000.0)  # the clock moved: +4900, 100 ms paths
+	check(is_equal_approx(clock.offset(), 4925.0), "host clock: old samples leave the window (follows drift)")
+	clock.reset()
+	check(not clock.is_ready(), "host clock: reset with a new host")
+
+
+## PBZ-030 (EQ-02): the automatic trigger: exact interval while held at any frame rate, first press
+## at once, tapping never faster than holding, bounded catch-up after a hitch, clock changes.
+func test_marker_trigger() -> void:
+	for case: Array in [[1000.0, 60.0], [200.0, 60.0], [50.0, 60.0], [50.0, 15.0], [125.0, 144.0], [1000.0 / 3.0, 60.0]]:
+		var interval: float = case[0]
+		var frame := 1000.0 / float(case[1])
+		var trigger := MarkerTrigger.new()
+		var stamps: Array[float] = []
+		var t := 1000.0
+		while t <= 1000.0 + 3000.0:
+			stamps.append_array(trigger.update(t, true, interval))
+			t += frame
+		var spacing_ok := true
+		for i in range(1, stamps.size()):
+			spacing_ok = spacing_ok and is_equal_approx(stamps[i] - stamps[i - 1], interval)
+		var expected := floori(3000.0 / interval) + 1
+		check(stamps[0] == 1000.0 and spacing_ok and absi(stamps.size() - expected) <= 1,
+			"trigger: %.1f ms at %.0f fps: %d shots (expected %d), exact spacing" % [interval, case[1], stamps.size(), expected])
+	var tap := MarkerTrigger.new()
+	var taps: Array[float] = []
+	var now := 0.0
+	while now < 3000.0:
+		taps.append_array(tap.update(now, fmod(now, 250.0) < 100.0, 1000.0))  # pressed 100 ms of every 250 ms
+		now += 1000.0 / 60.0
+	var tap_ok := taps.size() <= 3
+	for i in range(1, taps.size()):
+		tap_ok = tap_ok and taps[i] - taps[i - 1] >= 1000.0 - 0.001
+	check(taps.size() >= 2 and tap_ok, "trigger: tapping is never faster than holding (%d shots)" % taps.size())
+	var hitch := MarkerTrigger.new()
+	hitch.update(0.0, true, 50.0)
+	var burst := hitch.update(1000.0, true, 50.0)  # one-second frame
+	check(burst.size() == 3 and burst[0] == 900.0, "trigger: after a hitch only %.0f ms of shots are fired (%d)" % [MarkerTrigger.CATCH_UP_MS, burst.size()])
+	var jump := MarkerTrigger.new()
+	jump.update(100000.0, true, 1000.0)
+	var after := jump.update(5000.0, true, 1000.0)  # the host clock moved back (new host)
+	var later := jump.update(6000.0, true, 1000.0)
+	check(after.is_empty() and later.size() == 1 and later[0] == 6000.0, "trigger: a schedule left in the future is pulled back")
+	check(jump.update(7000.0, false, 1000.0).is_empty() and jump.update(NAN, true, 1000.0).is_empty() and jump.update(8000.0, true, 0.0).is_empty(),
+		"trigger: nothing while released, without a clock or an interval")
+
+
+## PBZ-030 (EQ-02): the host's shot timing check: order, clock window, spacing; refused shots use
+## their sequence number; no stamp sequence can beat the rate.
+func test_shot_clock() -> void:
+	var c := ShotClock.new()
+	var R := ShotClock.Refusal
+	check(c.check(1, 10000.0, 10050.0, 50.0, 1000.0, 150.0) == R.OK, "shot clock: first shot")
+	c.accept(1, 10000.0)
+	check(c.check(2, 10050.0, 10120.0, 50.0, 1000.0, 150.0) == R.OK and c.check(2, 10049.0, 10120.0, 50.0, 1000.0, 150.0) == R.OK
+		and c.check(2, 10048.0, 10120.0, 50.0, 1000.0, 150.0) == R.TOO_FAST, "shot clock: one interval apart (1 ms rounding tolerance)")
+	check(c.check(1, 10100.0, 10120.0, 50.0, 1000.0, 150.0) == R.REPEATED, "shot clock: an old sequence number")
+	check(c.check(2, 10400.0, 10120.0, 50.0, 1000.0, 150.0) == R.AHEAD and c.check(2, NAN, 10120.0, 50.0, 1000.0, 150.0) == R.AHEAD,
+		"shot clock: stamped ahead of the host clock")
+	check(c.check(2, 9000.0, 11000.0, 50.0, 1000.0, 150.0) == R.TOO_OLD, "shot clock: older than the allowed delay")
+	c.refuse(5)
+	check(c.last_seq == 5 and c.refused == 1 and c.check(5, 10200.0, 10220.0, 50.0, 1000.0, 150.0) == R.REPEATED, "shot clock: a refused number is used")
+	# Legitimate fire under jitter and a 600 ms stall: arrival order and gaps do not matter.
+	var legit := ShotClock.new()
+	var all_ok := true
+	for i in 40:
+		var stamp := 20000.0 + 50.0 * i
+		var arrival := stamp + 40.0 + float((i * 37) % 30) + (600.0 if i >= 20 and i < 30 else 0.0)
+		var reason := legit.check(i + 1, stamp, arrival, 50.0, 1000.0, 150.0)
+		all_ok = all_ok and reason == R.OK
+		legit.accept(i + 1, stamp)
+	check(all_ok and legit.accepted == 40, "shot clock: jitter and a stall never refuse legitimate shots")
+	# A cheater: 100 requests at once, stamps as early as the window allows.
+	var cheat := ShotClock.new()
+	var now := 50000.0
+	for i in 100:
+		var stamp := now - 1000.0 + 10.0 * i
+		if cheat.check(i + 1, stamp, now, 50.0, 1000.0, 150.0) == R.OK:
+			cheat.accept(i + 1, stamp)
+		else:
+			cheat.refuse(i + 1)
+	check(cheat.accepted <= floori((1000.0 + 150.0) / 50.0) + 1, "shot clock: no stamp sequence beats the rate (%d accepted)" % cheat.accepted)
+	check(ShotClock.refusal_text(R.TOO_FAST) != "unknown" and ShotClock.refusal_text(99) == "unknown"
+		and ShotClock.REFUSAL_TEXT.size() == R.size(), "shot clock: refusal texts")
+
+
+## PBZ-030: the host refuses shots of players who are not in play; floods and malformed requests
+## never reach the clock; the markers section validates and resets.
+func test_markers_host() -> void:
+	Session._reset_session()
+	Session.is_host = true
+	check(Markers.host_fire("ghost", 2, 1, 1000, Vector3.ZERO, Vector3.FORWARD) == ShotClock.Refusal.NOT_PLAYING,
+		"markers: a player without a character is not in play")
+	check(Markers.clock_of("ghost") != null and Markers.clock_of("ghost").refused == 1, "markers: the refusal used the sequence number")
+	var old := Markers.clock_of("ghost")
+	check(Markers._clock_for("ghost", 3) != old and Markers.clock_of("ghost").refused == 0, "markers: another connection starts a fresh shot clock")
+	check(Markers._validate_state({shots = {"p1": 3}}) == "" and Markers._validate_state({shots = {"p1": -1}}) != ""
+		and Markers._validate_state({shots = {"": 1}}) != "" and Markers._validate_state([]) != "", "markers: section validation")
+	Markers._restore_state({shots = {"p1": 7}}, true)
+	check(int(Markers.shots.get("p1", 0)) == 7 and Markers.clock_of("ghost") == null, "markers: the new host restores the counts, fresh clocks")
+	Markers._reset_state()
+	check(Markers.shots.is_empty() and Markers.local_fired == 0, "markers: reset")
+	Session._reset_session()

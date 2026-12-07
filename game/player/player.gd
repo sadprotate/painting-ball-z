@@ -68,6 +68,8 @@ var pitch := 0.0
 var crouched := false
 ## PBZ-029: marker, hopper, gas tank and barrel from this player's build (Builds).
 var loadout: Loadout
+## PBZ-030: automatic trigger of the local player (shots go to the host through Markers).
+var trigger := MarkerTrigger.new()
 var grounded := true
 var flashlight_on := false
 ## Event counters: a change tells remote peers that a jump/landing/action happened.
@@ -281,9 +283,19 @@ func _physics_process(delta: float) -> void:
 	input.poll()
 	_update_crouch(delta, input.crouch)
 	_move(delta)
+	_update_trigger()
 	if input.consume("flashlight"):  # test fixtures only (scripted input; no binding since PBZ-010)
 		set_flashlight(not flashlight_on)
 	interactor.update()
+
+
+## PBZ-030 (GAME.md §7, EQ-02): fire held = automatic shots at the loadout's effective rate, stamped
+## in host time (MarkerTrigger); nothing fires before the host clock is known.
+func _update_trigger() -> void:
+	var held := input.fire and loadout != null and Markers.can_stamp()
+	var interval := loadout.shot_interval() * 1000.0 if loadout != null else 0.0
+	for stamp: float in trigger.update(Session.host_msec() if held else NAN, held, interval):
+		Markers.fire_local(self, stamp)
 
 
 # --- Queries --------------------------------------------------------------------------------

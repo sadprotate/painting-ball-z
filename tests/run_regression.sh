@@ -62,6 +62,8 @@ group migration host_migrate client_succ_migrate,client_follow_migrate --reserva
 group groups host_groups client_party_groups,client_solo_groups
 group automation host_auto client_auto,client_auto,client_auto --e2e-clients=3
 pair devkeys host_devkeys:client_devkeys --e2e-with-app --dev-tools --reservation-sec=8
+# PBZ-030 (EQ-02): automatic fire cadence of host and client, forged fire requests refused.
+pair firing host_fire:client_fire
 # Batch 06 Tasks 27-28 (ENet only: local stalls, cuts and simulated participants; not EOS evidence).
 if [ "$P" = "enet" ]; then
 	E2E_TIMEOUT=700 pair adverse host_adverse:client_adverse
@@ -69,6 +71,7 @@ if [ "$P" = "enet" ]; then
 	# PBZ-026 (NET-10, NET-12): movement soak under 80 +/- 30 ms lag and 5 % loss; the eight-player
 	# variant is in docs/features/testing_diagnostics.md.
 	E2E_TIMEOUT=420 group movement host_move client_move,client_move,client_move --e2e-clients=3 --e2e-soak-sec=30 --net-impair=80,30,0.05
+	pair firing_impaired host_fire:client_fire --net-impair=80,30,0.05
 fi
 # ENet only: an ENet join waits for its connect timeout, so it can be cancelled; EOS rejects the
 # unknown code in under a second (Batch 06 Task 08).

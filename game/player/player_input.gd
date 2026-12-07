@@ -13,6 +13,9 @@ extends RefCounted
 ##   the mode changes, the window loses focus, a controller disconnects or the character is
 ##   placed (spawn, restart, recovery). A crouch input still held when gameplay resumes (e.g. B
 ##   closing a menu) waits for a release, so closing a menu never crouches the character.
+## - fire (PBZ-030): held, read every frame (automatic fire, MarkerTrigger). Like crouch, a fire
+##   input still held when gameplay resumes (the click that captures the mouse, a trigger held
+##   while a menu closes) waits for a release, so resuming never fires.
 ## - jump, dodge, interact: one activation per press (echoes ignored, consume() once); a held
 ##   key never repeats. dodge_direction() gives the dodge direction from the movement input.
 ## Tests replace it with a scripted instance (scripted = true) and set the fields directly; press()
@@ -21,6 +24,7 @@ extends RefCounted
 
 var move := Vector2.ZERO  ## x = right, y = forward, length <= 1
 var crouch := false
+var fire := false  ## PBZ-030: fire held
 var scripted := false
 var look_delta := Vector2.ZERO  ## pixels since the last consume_look()
 
@@ -33,6 +37,8 @@ const EDGE_ACTIONS: PackedStringArray = ["jump", "dodge", "interact"]
 ## Movement input shorter than this counts as no direction for a dodge (forward is used).
 const DODGE_DIRECTION_MIN := 0.1
 const TOGGLE_ACTIONS: PackedStringArray = ["crouch"]
+## Held actions that wait for a release when gameplay input resumes.
+const RESUME_HELD_ACTIONS: PackedStringArray = ["crouch", "fire"]
 
 ## Incremented by reset_toggles(); every PlayerInput clears its toggles when it changes.
 static var _toggle_reset_count := 0
@@ -71,6 +77,7 @@ func poll() -> void:
 	if not gameplay_allowed():
 		move = Vector2.ZERO
 		crouch = false
+		fire = false
 		_crouch_latched = false
 		_pressed.clear()
 		look_delta = Vector2.ZERO
@@ -79,7 +86,7 @@ func poll() -> void:
 	if not _was_allowed:
 		_was_allowed = true
 		_held_on_resume.clear()
-		for action in TOGGLE_ACTIONS:
+		for action in RESUME_HELD_ACTIONS:
 			if Input.is_action_pressed(action):
 				_held_on_resume[action] = true
 	for action: String in _held_on_resume.keys():
@@ -92,6 +99,7 @@ func poll() -> void:
 		crouch = _crouch_latched
 	else:
 		crouch = _held("crouch")
+	fire = _held("fire")
 
 
 func _held(action: String) -> bool:
@@ -163,6 +171,7 @@ static func stick_turn(stick: Vector2, base_speed_deg: Vector2, delta: float) ->
 func clear() -> void:
 	move = Vector2.ZERO
 	crouch = false
+	fire = false
 	_crouch_latched = false
 	look_delta = Vector2.ZERO
 	_pressed.clear()

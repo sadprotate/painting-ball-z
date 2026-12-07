@@ -1,6 +1,6 @@
 # Combat
 
-Actual implementation. Intended rules: GAME.md §4 (projectiles, consecutive-hit elimination, knockback) and BALANCE.md; acceptance CMB-01 to CMB-16 (TESTING.md). Knockback delivery (`WorldSync.apply_impulse`, `BalanceConfig.impact_velocity`) is in movement.md PBZ-024; void elimination in movement.md PBZ-025. Projectiles, ordered accuracy counters, attribution and scoring are added by M03 (PBZ-029 onwards).
+Actual implementation. Intended rules: GAME.md §4 (projectiles, consecutive-hit elimination, knockback) and BALANCE.md; acceptance CMB-01 to CMB-16 (TESTING.md). Knockback delivery (`WorldSync.apply_impulse`, `BalanceConfig.impact_velocity`) is in movement.md PBZ-024; void elimination in movement.md PBZ-025. Projectiles, ordered accuracy counters, attribution and scoring are added by M03 (PBZ-029 onwards); accuracy chains and eliminations from PBZ-041.
 
 ## Stickman hit volumes (PBZ-027)
 
@@ -84,6 +84,37 @@ Real EOS delivery: HUMAN TEST REQUIRED.
 - Results are batched per physics frame and reliable (small, and they matter), instead of piggybacking on the unreliable broadcast.
 - Misses go only to the shooter (others end those balls at world geometry themselves).
 - No round identity until rounds exist (PBZ-051): host-side resets already discard voided rounds.
+
+## Accuracy chains and eliminations (PBZ-041)
+
+**Rule (GAME.md §4.2, BALANCE.md §7, CMB-01):** five consecutive enemy hits on one target eliminate it. Configuration: `BalanceConfig.hits_to_eliminate` (5, fixed rule).
+
+**Combat (autoload, `game/combat/combat.gd`, host):**
+- It takes every resolved shot from `Projectiles.shot_resolved`, so shots count in firing order per shooter, never in arrival order.
+- A body or head hit counts as an enemy hit when the target is a world player, the shooter is still in the roster, and the target is neither the shooter nor its teammate (`Combat.is_enemy`; FFA: everyone else).
+- Each enemy hit goes to `AccuracyChains.enemy_hit(attacker, target)` (`game/combat/accuracy_chains.gd`, plain data). A hit on the chain's target continues the chain; a hit on another enemy starts a new chain at one. `chain_changed(attacker, {target, hits, eliminated})` reports each change.
+- The `hits_to_eliminate`-th hit eliminates the target and closes the chain, so the shooter's next shot starts from nothing. The elimination:
+  - takes one `GameState.host_next_event()` id;
+  - calls `WorldSync.eliminate(victim, &"hits")`: counted in `stats.hit_eliminations`, teleport reason "hits", `player_eliminated(victim, &"hits")` on the host and on the victim's machine; until the death state exists (PBZ-044, PBZ-053) the victim returns to its spawn at once, as void falls do;
+  - is announced to every client with `_rpc_eliminated(event, victim, attacker, cause)` (reliable). Clients check the ids and the cause.
+- Every peer emits `eliminated(victim, attacker, cause, event)`. The HUD shows "Eliminated by …" / "You eliminated …" as placeholder text until the kill feed and announcer (PBZ-148).
+- Any elimination of a player (hits or void) and its departure (`WorldSync.player_removed`) end the chains aimed at it and its own (`AccuracyChains.end_player`). A second attacker's unfinished chain therefore cannot carry into the next life.
+- `WorldSync.eliminate_void` now goes through the same `eliminate(user, cause)` path (`ELIMINATION_REASONS`: "void", "hits").
+
+Misses, friendly and self-hits leave chains untouched until PBZ-043; headshot chains are PBZ-042; life binding and duplicate rejection PBZ-044.
+
+**Recovery:** chains are transient, like the projectiles they count. They reset with the match world, when a session ends and at any host change. Shots in flight are voided at a host change, so a chain could not continue consistently. A reset can only lose progress toward an elimination, never create one. Elimination event ids come from GameState, which is recovered (architecture.md "Authoritative identifiers").
+
+**Diagnostics:** F3 "Combat: chains · enemy hits · eliminations (announced, received, refused)" (`Combat.describe()`). `Combat.enabled = false` (host) ignores resolved shots. Only tests set it (the PBZ-039 duel keeps its targets on the lane); the F5 developer menu (PBZ-153) may expose it.
+
+**Tests:**
+- Unit `test_accuracy_chains`: four hits do not eliminate; the fifth eliminates once and closes the chain, and a later hit starts at one; a hit on another enemy starts a new chain at one; a death ends the chains aimed at the player and its own while other chains continue; enemy relation.
+- ENet duel `host_chains`/`client_chains` (regression `chains`, ENet only also `chains_impaired`):
+  - Host shooter: five single shots at the standing client's torso; after four, chain 1-4, no elimination, client on the lane; after the fifth, one elimination with cause hits, the chain closed and the client at its spawn (it confirms: told by the host, back at its spawn).
+  - Client shooter: the same five shots at the host across the network; the fifth eliminates the host.
+  - The client was told of both eliminations exactly as the host announced them.
+
+Real EOS: HUMAN TEST REQUIRED.
 
 ## Networked projectile model (PBZ-178)
 

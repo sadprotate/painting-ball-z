@@ -4199,3 +4199,31 @@ func test_paintball_results() -> void:
 	check(view.count() == 0 and int(flight.advance(null, 9.0e18 + 5000.0, null).get("kind", -1)) == ProjectileFlight.Kind.EXPIRED,
 		"paintball results: unusable huge times refused or ended, never looped")
 	view.free()
+
+
+## PBZ-041 (CMB-01): five consecutive enemy hits on one target eliminate it exactly once.
+func test_accuracy_chains() -> void:
+	var chains := AccuracyChains.new(Balance.active().hits_to_eliminate)
+	var early := false
+	for i in 4:
+		early = early or bool(chains.enemy_hit("a", "b").eliminated)
+	check(not early and int(chains.chain_of("a").hits) == 4 and chains.hits_needed == 5,
+		"accuracy chains: four consecutive hits do not eliminate (balance hits_to_eliminate = 5)")
+	var fifth := chains.enemy_hit("a", "b")
+	var after := chains.enemy_hit("a", "b")
+	check(bool(fifth.eliminated) and int(fifth.hits) == 5 and not bool(after.eliminated) and int(after.hits) == 1,
+		"accuracy chains: the fifth hit eliminates once and closes the chain; a later hit starts from one")
+	chains.clear()
+	for i in 3:
+		chains.enemy_hit("a", "b")
+	var other := chains.enemy_hit("a", "c")
+	check(int(other.hits) == 1 and str(chains.chain_of("a").target) == "c", "accuracy chains: a hit on another enemy starts a new chain at one")
+	chains.enemy_hit("b", "a")
+	chains.enemy_hit("d", "c")
+	chains.enemy_hit("e", "d")
+	var ended := chains.end_player("c")
+	check(ended == 2 and chains.chain_of("a").is_empty() and chains.chain_of("d").is_empty() and int(chains.chain_of("b").hits) == 1
+		and chains.size() == 2, "accuracy chains: a death ends the chains aimed at the player, other chains continue")
+	check(chains.end_player("e") == 1 and chains.chain_of("e").is_empty(), "accuracy chains: a death ends the player's own chain")
+	check(not Combat.is_enemy("a", "a") and Combat.is_enemy("a", "b") and not Combat.is_enemy("", "b"),
+		"accuracy chains: never an enemy of oneself; everyone else without teams")

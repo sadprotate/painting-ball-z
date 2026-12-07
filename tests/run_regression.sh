@@ -66,6 +66,8 @@ pair devkeys host_devkeys:client_devkeys --e2e-with-app --dev-tools --reservatio
 pair firing host_fire:client_fire
 # PBZ-039 (CMB-09): duel on the arena lane: head and body classification, leads on strafing targets.
 pair hits host_hits:client_hits
+# PBZ-041 (CMB-01): five consecutive body hits eliminate once, host and client shooters.
+pair chains host_chains:client_chains
 # Batch 06 Tasks 27-28 (ENet only: local stalls, cuts and simulated participants; not EOS evidence).
 if [ "$P" = "enet" ]; then
 	E2E_TIMEOUT=700 pair adverse host_adverse:client_adverse
@@ -75,6 +77,7 @@ if [ "$P" = "enet" ]; then
 	E2E_TIMEOUT=420 group movement host_move client_move,client_move,client_move --e2e-clients=3 --e2e-soak-sec=30 --net-impair=80,30,0.05
 	pair firing_impaired host_fire:client_fire --net-impair=80,30,0.05
 	pair hits_impaired host_hits:client_hits --net-impair=80,30,0.05
+	pair chains_impaired host_chains:client_chains --net-impair=80,30,0.05
 	# PBZ-178 (NET-12, CMB-20): shot broadcast with four players at 20 shots/s under the same impairment;
 	# the eight-player variant is in docs/features/testing_diagnostics.md.
 	E2E_TIMEOUT=300 group shots host_shots client_shots,client_shots,client_shots --e2e-clients=3 --e2e-soak-sec=8 --net-impair=80,30,0.05

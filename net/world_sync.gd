@@ -18,15 +18,16 @@ signal player_added(player: PlayerCharacter)
 signal player_removed(user_id: String)
 ## Emitted on the host and on the affected player's machine.
 signal player_recovered(user_id: String, reason: String)
-## PBZ-025 (GAME.md §4.3, MOV-13): a gameplay elimination (cause &"void": fell out of the arena).
-## Host: for every player; clients: for their own character. Distinct from player_recovered, which
-## is a technical safety net and never a death.
+## PBZ-025 (GAME.md §4.3, MOV-13): a gameplay elimination (cause &"void": fell out of the arena;
+## PBZ-041: &"hits", five consecutive enemy hits, from Combat). Host: for every player; clients: for
+## their own character. Distinct from player_recovered, which is a technical safety net and never a death.
 signal player_eliminated(user_id: String, cause: StringName)
 
 var world: MatchWorld
 var players: Dictionary = {}  # user_id -> PlayerCharacter
 var stats := {states_sent = 0, states_received = 0, relays_sent = 0, corrections = 0, recoveries = 0,
-	interactions = 0, refused = 0, prop_packets = 0, impulses = 0, impulse_clamps = 0, void_eliminations = 0}
+	interactions = 0, refused = 0, prop_packets = 0, impulses = 0, impulse_clamps = 0, void_eliminations = 0,
+	hit_eliminations = 0}
 ## World entities by wire index (sorted by net_id).
 var entities: Array[Node] = []
 
@@ -62,6 +63,8 @@ const MAX_PENDING_IMPULSES := 64
 const IMPULSE_PENDING_SEC := 3.0
 ## PBZ-025: teleport reason of a void elimination (clients tell it from technical recovery).
 const VOID_REASON := "void"
+## PBZ-041: teleport reasons that are gameplay eliminations (the cause); every other reason is recovery.
+const ELIMINATION_REASONS: Array[String] = [VOID_REASON, "hits"]
 ## PBZ-025 technical recovery: a body embedded in world geometry this long, or a client sending only
 ## malformed (nonfinite) states this long, returns to a spawn point. EMBED_MARGIN shrinks the
 ## tested capsule (radius, and each end) so standing, slopes, steps, walls and ceilings never count.
@@ -775,22 +778,32 @@ func recover_player(user_id: String, reason: String) -> void:
 
 
 ## PBZ-025 (GAME.md §4.3, MOV-13), host: a player fell out of the arena (below or beside
-## playable_bounds): a gameplay elimination, logged and counted apart from technical recovery and
-## announced with player_eliminated (cause &"void"; the owner gets it with the teleport). Until the
-## death and respawn rules exist (life resolution PBZ-044, environmental attribution PBZ-049,
-## countdown and protection PBZ-053) the player returns to its assigned spawn at once; those tasks
-## replace this step. One elimination per fall: the teleport makes later states of the falling
-## body stale (old teleport sequence).
+## playable_bounds): a gameplay elimination, logged and counted apart from technical recovery.
+## One elimination per fall: the teleport makes later states of the falling body stale (old
+## teleport sequence).
 func eliminate_void(user_id: String) -> void:
 	if not Session.is_host or world == null or not players.has(user_id):
 		return
-	stats.void_eliminations += 1
+	AppLog.info("sync", "%s fell into the void." % _name(user_id))
+	eliminate(user_id, &"void")
+
+
+## Host: a gameplay elimination (cause in ELIMINATION_REASONS: &"void" PBZ-025, &"hits" PBZ-041),
+## announced with player_eliminated (the owner gets it with the teleport). Until the death and
+## respawn rules exist (life resolution PBZ-044, environmental attribution PBZ-049, countdown and
+## protection PBZ-053) the player returns to its assigned spawn at once; those tasks replace this step.
+func eliminate(user_id: String, cause: StringName) -> void:
+	if not Session.is_host or world == null or not players.has(user_id) or not String(cause) in ELIMINATION_REASONS:
+		return
+	if cause == &"void":
+		stats.void_eliminations += 1
+	else:
+		stats.hit_eliminations += 1
 	release_objects_of(user_id)
 	var spawn := world.recovery_spawn(user_id)
-	AppLog.info("sync", "%s fell into the void." % _name(user_id))
-	teleport_player(user_id, spawn.origin, spawn.basis.get_euler().y, VOID_REASON)
+	teleport_player(user_id, spawn.origin, spawn.basis.get_euler().y, String(cause))
 	if user_id != Session.local_user_id():
-		player_eliminated.emit(user_id, &"void")
+		player_eliminated.emit(user_id, cause)
 
 
 ## Host: drops every object the player holds where it is (disconnect, recovery, removal).
@@ -1019,8 +1032,8 @@ func _apply_teleport(tp: int, pos: Vector3, yaw: float, reason: String) -> void:
 	if me == null or not pos.is_finite():
 		return
 	me.teleport(pos, yaw)
-	if reason == VOID_REASON:
-		player_eliminated.emit(me.user_id, &"void")
+	if reason in ELIMINATION_REASONS:
+		player_eliminated.emit(me.user_id, StringName(reason))
 	elif reason != "":
 		player_recovered.emit(me.user_id, reason)
 

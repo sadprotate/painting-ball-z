@@ -62,6 +62,7 @@ func _ready() -> void:
 	add_child(vote)
 	WorldSync.player_recovered.connect(_on_player_recovered)
 	WorldSync.player_eliminated.connect(_on_player_eliminated)
+	Combat.eliminated.connect(_on_combat_elimination)
 
 
 func _process(delta: float) -> void:
@@ -118,6 +119,20 @@ func _on_player_recovered(user_id: String, reason: String) -> void:
 func _on_player_eliminated(user_id: String, cause: StringName) -> void:
 	if user_id == Session.local_user_id() and cause == &"void":
 		show_notice("You fell into the void.")
+
+
+## PBZ-041: combat eliminations that concern the local player (placeholder text until the kill feed
+## and announcer, PBZ-148).
+func _on_combat_elimination(victim: String, attacker: String, _cause: StringName, _event: int) -> void:
+	var me := Session.local_user_id()
+	if victim == me:
+		show_notice("Eliminated by %s." % _player_name(attacker))
+	elif attacker == me:
+		show_notice("You eliminated %s." % _player_name(victim))
+
+
+func _player_name(user_id: String) -> String:
+	return str(Session.roster.get(user_id, {}).get("name", "a player"))
 
 
 func _centered_label(variation: StringName, offset: Vector2) -> Label:

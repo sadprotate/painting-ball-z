@@ -88,6 +88,7 @@ func _process(delta: float) -> void:
 		"Game ids: %s" % GameState.describe(),
 		"Firing: %s" % Markers.describe(),
 		"Shots: %s" % Projectiles.describe(),
+		"Combat: %s" % Combat.describe(),
 		"Match options: %s%s" % [MatchSetup.describe(), " (solo start allowed)" if MatchSetup.solo_allowed() else ""],
 		"Session state: %s%s" % [Session.State.keys()[Session.state], " (host)" if Session.is_host else ""],
 		"Connection: %s" % Session.connection_status_text(),

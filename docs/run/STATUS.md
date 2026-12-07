@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`40/177 completed | 22.6% | 0 in progress | 0 blocked | 137 pending | human validation pending: 27 tasks`
+`41/177 completed | 23.2% | 0 in progress | 0 blocked | 136 pending | human validation pending: 28 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 40 | |
+| Completed | 41 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 137 | Includes deferred tasks |
+| Pending (remaining) | 136 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 27 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 28 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 22.6% | |
+| Overall completion | 23.2% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M01 |
-| Current task | PBZ-041 |
-| Last completed task | PBZ-040 |
-| Next eligible task | PBZ-041 |
+| Current task | PBZ-042 |
+| Last completed task | PBZ-041 |
+| Next eligible task | PBZ-042 |
 | Latest checkpoint commit | `571fb82` (M01 checkpoint, Milestones "M01") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -50,7 +50,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | --- | --- | ---: | ---: | ---: |
 | M01 | Foundation and run bootstrap | 12 | 12 | 100.0% |
 | M02 | Movement and player representation | 15 | 15 | 100.0% |
-| M03 | Weapons and combat primitives | 23 | 13 | 56.5% |
+| M03 | Weapons and combat primitives | 23 | 14 | 60.9% |
 | M04 | Session lifecycle and economy | 23 | 0 | 0.0% |
 | M05 | Procedural generation foundation | 20 | 0 | 0.0% |
 | M06 | Hazards, portals and objectives | 19 | 0 | 0.0% |
@@ -59,7 +59,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **40** | **22.6%** |
+| **Total** | | **177** | **41** | **23.2%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -111,8 +111,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-178 | M03 | PBZ-037 | CMB-06, CMB-20, NET-12 | completed | CMB-06/CMB-20/NET-12: model decided and recorded in combat.md (host-authoritative projectiles, rewind lag compensation capped 250 ms, unreliable 30 Hz 24-byte shot broadcast, reliable results, in-flight voided at migration, budget). Prototype: ShotCodec, Projectiles autoload (broadcast, remote_shot, pose history), PoseHistory.sweep. Unit 97/0; 8-player 20/s soak PASS 100 % delivery, host 41->72 kB/s; 4-player impaired PASS 95 %; fire pair PASS | `0a02b8c` | Real EOS relay throughput and lag-compensation fairness with real players (human playtest) |
 | PBZ-038 | M03 | PBZ-178 | CMB-08 | completed | CMB-08: host ProjectileFlight per accepted shot (closed-form steps <= 1/60 s, swept world rays, OUT/EXPIRED, one terminal result, flight_ended); shots along the crosshair; PaintballView draws own (prediction) and remote (broadcast) balls converging from the muzzle in 0.1 s. Arena probe 45/0, unit 98/0; ENet fire pair PASS plain and impaired (every accepted shot one flight, one result; client balls own + remote drawn and gone); screenshot reviewed | `e8d31a4` | Projectile look and feel, visibility at range (human playtest) |
 | PBZ-039 | M03 | PBZ-038 | CMB-09 | completed | CMB-09: flight steps sweep the ball (projectile_radius) through rewound stickman volumes, earlier contact wins (world on ties), HEAD/BODY with target and part; muzzle guard against wall bypass; rewind from the minimum fire-request delay. Arena probe 50/0, unit 99/0; ENet duel PASS plain and impaired (standing 9/9 head/body; leads steady 16-19/16-19 both shooters); fire pair PASS plain and impaired | `3a1e00d` | Hit fairness and head/body feel against real players over real EOS (human playtest) |
-| PBZ-040 | M03 | PBZ-039 | CMB-06, CMB-20 | completed | CMB-06/CMB-20: one terminal result per shot; per-shooter ShotLedger releases results in firing order (bounded, oldest forced miss); 18-byte reliable result records (hits to all, misses to the shooter) end balls on every peer. Unit 102/0, compile 199/0; ENet duel PASS plain and impaired (lob/direct released in firing order, 87/87 in order, client 38/38 own and on it); fire pair and shots group of 4 impaired PASS | (this commit) | Result delivery and ball ends over real EOS (human playtest) |
-| PBZ-041 | M03 | PBZ-040 | CMB-01 | pending | — | — | — |
+| PBZ-040 | M03 | PBZ-039 | CMB-06, CMB-20 | completed | CMB-06/CMB-20: one terminal result per shot; per-shooter ShotLedger releases results in firing order (bounded, oldest forced miss); 18-byte reliable result records (hits to all, misses to the shooter) end balls on every peer. Unit 102/0, compile 199/0; ENet duel PASS plain and impaired (lob/direct released in firing order, 87/87 in order, client 38/38 own and on it); fire pair and shots group of 4 impaired PASS | `11730e2` | Result delivery and ball ends over real EOS (human playtest) |
+| PBZ-041 | M03 | PBZ-040 | CMB-01 | completed | CMB-01: Combat consumes resolved shots in firing order; five consecutive enemy hits eliminate once (one GameState event, WorldSync.eliminate cause hits, announced to every peer) and close the chain; deaths end chains on the player. Unit 103/0, compile 201/0; ENet chains duel PASS plain and impaired (host and client shooters, chain 1-4 no elimination, fifth eliminates once, client told exactly); hits duel and shots group of 4 PASS | (this commit) | Five-hit eliminations over real EOS and how attainable they feel (human playtest) |
 | PBZ-042 | M03 | PBZ-041 | CMB-02, CMB-03 | pending | — | — | — |
 | PBZ-043 | M03 | PBZ-042 | CMB-04, CMB-05 | pending | — | — | — |
 | PBZ-044 | M03 | PBZ-043 | CMB-07 | pending | — | — | — |
@@ -312,6 +312,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-038 | CMB-08 | arena probe 45/0 (8 new: wall hit on the gravity arc within 1 cm/1 ms, level ranges 12.000/30.000 m, 60 m/s ball stops at the wall face, OUT over the wall, EXPIRED at exactly 8 s, origin inside a wall ends at the stamp, late catch-up = stepping within 1 mm); unit `test_paintball_view` (first run FAIL: headless MultiMesh keeps no instance colours -> colour check only with a renderer; then PASS), unit 98/0, compile 197/0; ENet fire pair PASS: 1496 accepted = 1496 flights, one result each, all on world geometry, client drew 767 own + 727 remote balls, all gone; impaired (80 +- 30 ms, 5 % loss) PASS: 1495 flights, client drew 767 own + 697 remote; screenshot `--shot-match --shot-fire=air`: stream converges on the crosshair line and arcs down; newest ball oversized -> radius 0.035 -> 0.025 m | PASS |
 | PBZ-039 | CMB-09 | arena probe 50/0 (5 new: head/torso/shin classification at 60 m/s, ball touches the head sphere at radius + ball radius within 0.1 mm, wall shields a target behind it and a target in front is hit first, nearer target first, never the shooter, muzzle guard blocks an origin behind the wall); unit `test_projectile_hits` (crossing target hit through the rewind, missed without; one-way delay estimator; capped rewind; radius validation; first run FAIL: no host clock in the unit scene -> host mode for the check), unit 99/0, compile 197/0; ENet duel `host_hits`/`client_hits`: first run FAIL (client leads 69 % with a 70 % all-shots threshold: misses at strafe reversals) -> judged on steady shots; impaired run FAIL: client steady 0/18 with rewind 103 ms from the unimpaired session ping, steady misses would have hit at 130-200 ms -> rewind from the minimum fire-request delay; then PASS plain (standing 9/9 head, 9/9 body, 9/9 client head; leads steady 19/19 host, 18/18 client) and impaired 80 +- 30 ms, 5 % loss (standing 9/9; steady 16/16 host, 18/18 client, rewind 174 ms); fire pair PASS plain and impaired with no muzzle-guard block | PASS |
 | PBZ-040 | CMB-06, CMB-20 | unit `test_shot_ledger` (close hit waits for the earlier long shot, duplicates/unknown release nothing, 50 random arrival orders released once in firing order, bounded with oldest forced miss), `test_result_codec` (round trip, 60 records = 1080 B, malformed/inconsistent refused), `test_paintball_results` (result ends its ball, late broadcast not drawn, keys bounded, unusable huge times never looped); unit 102/0, compile 199/0; ENet duel first run: client froze (exit 124, NaN host clock before sync -> stamp -9.2e18 -> view step without progress) -> no-clock guard, MAX_STAMP, no-progress guards; second run FAIL: client missed its own misses (PackedByteArray copy from the per-shooter dictionary) -> stored back; then PASS plain (lob/direct ended [direct, lob], released [lob, direct]; 87/87 released in order, no overflow; client 38/38 own, 38/38 on it, 0 others' misses, 0 balls left) and impaired 80 +- 30 ms, 5 % loss (87/87 in order; client 38 own, 38 on it, 0 balls left); fire pair PASS; shots group of 4 impaired PASS | PASS |
+| PBZ-041 | CMB-01 | unit `test_accuracy_chains` (four hits no elimination, fifth eliminates once and closes the chain, another enemy starts at one, a death ends chains aimed at the player and its own, enemy relation), unit 103/0, compile 201/0; ENet duel `host_chains`/`client_chains` PASS first run, plain and impaired 80 +- 30 ms, 5 % loss: host shooter chain 1-4 with the client standing, fifth eliminates once (cause hits, chain closed, client at its spawn, confirmed by the client); client shooter across the network, fifth eliminates the host; client told of both eliminations exactly as announced; `hits` duel (eliminations off) and shots group of 4 impaired PASS | PASS |
 
 ## Technical decisions
 
@@ -359,6 +360,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-038 | Shots leave the eye along the crosshair (`crosshair_transform`) and the visible ball converges from the muzzle onto the authoritative flight over 0.1 s (exact aim, believable launch point; flying from the muzzle would miss what the crosshair covers at short range); host flights in steps of at most 1/60 s regardless of frame rate (late requests caught up exactly, no tunnelling); visual balls one MultiMesh, 1/30 s collision steps, radius 0.025 m (real 0.0086 m) for readability; placeholder look until PBZ-135 |
 | PBZ-039 | Player volumes swept in the same flight steps with the real ball radius (world with the ball centre), the world wins ties (no hits through walls); rewind and radius fixed at launch; muzzle guard: the origin must be visible from any recent eye of the shooter (host copy or pose history back to the rewind cap); deviation from PBZ-178: the view delay is interpolation delay + the minimum recent fire-request delay (host receipt - stamp), half the ping round trip only as fallback, because the client's buffers show others the minimum transit delay late and the ping path differs |
 | PBZ-040 | Per-shooter ShotLedger released in acceptance order (= firing order on one ordered reliable stream) rather than sorting stamps; overflow beyond ShotLedger.CAPACITY resolves the oldest as a forced miss and voids its flight (still exactly one result); results reliable 18-byte records batched per physics frame, hits to all and misses only to the shooter; no round identity until rounds exist (PBZ-051), host resets discard voided rounds |
+| PBZ-041 | Combat autoload consumes Projectiles.shot_resolved (firing order); AccuracyChains plain data; a hit on another enemy starts a new chain at one; the eliminating hit closes the chain; any elimination or departure ends chains aimed at the player and its own; eliminations reuse the void path as WorldSync.eliminate(user, cause) with immediate return to spawn until PBZ-044/PBZ-053; chains transient (reset at host change: voided flights make continuation inconsistent, a reset cannot create a kill); Combat.enabled test switch (host) keeps duel targets on the lane |
 
 ## Outstanding questions
 

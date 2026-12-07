@@ -189,7 +189,7 @@ Verified owner development environment (PBZ-00, 2026-12-07): Windows 10 Home 22H
 
 ## 10. Master roadmap and execution boundaries
 
-ROADMAP.md is the ordered implementation inventory: 176 dependency-aware tasks in 11 internal milestones (revision 2, reconciled by PBZ-00; the inventory changes in ROADMAP.md §16 await owner approval). It covers project identity and baseline validation; core player movement and combat; weapons and equipment; match lifecycle, teams and economy; procedural environments, hazards, portals and seed management; UI, art, audio and effects; integration, optimization, testing and final delivery. Do not infer authorization or manufacture tasks. Once the owner approves the full inventory and authorizes execution, all its tasks are in scope without further milestone approval. Update persistent completion percentage after every completed task, and use the recovery procedure in §2 when context is compacted or a session restarts.
+ROADMAP.md is the ordered implementation inventory: 176 dependency-aware tasks in 11 internal milestones (revision 2, reconciled by PBZ-00; the inventory changes in ROADMAP.md §16 were approved by the owner on 2026-12-07). It covers project identity and baseline validation; core player movement and combat; weapons and equipment; match lifecycle, teams and economy; procedural environments, hazards, portals and seed management; UI, art, audio and effects; integration, optimization, testing and final delivery. Do not infer authorization or manufacture tasks. Once the owner approves the full inventory and authorizes execution, all its tasks are in scope without further milestone approval. Update persistent completion percentage after every completed task, and use the recovery procedure in §2 when context is compacted or a session restarts.
 
 ## 11. Relationship to MFT and other projects
 
@@ -200,7 +200,7 @@ Painting Ball Z originates from the stable, owner-approved MFT v1.1.0 release (t
 - [x] MFT v1.1.0 released, exact tag/commit verified and owner-accepted. Evidence: owner brief of 2026-12-07; tag `v1.1.0` → commit `52fa40c`, protocol 5 (`docs/archive/README.md`).
 - [x] Independent Painting Ball Z repository and baseline created; product identity and isolation verified (automated). Evidence: `docs/run/PREPARATION.md` (core config test, isolation unit test, offline export and exported smoke test). Real-EOS isolation: NOT RUN (no credentials file).
 - [ ] GAME.md and supporting generation, balance, testing and roadmap documents approved and reconciled with actual inherited architecture. Reconciled by PBZ-00; owner approval pending.
-- [ ] Exact task inventory, branch identifiers and developer environment verified. Inventory (176) and environment verified by PBZ-00; owner approval of the inventory changes and of the run branch name pending.
+- [ ] Exact task inventory, branch identifiers and developer environment verified. Inventory (176, revision 2) approved by the owner on 2026-12-07; environment verified by PBZ-00; run branch name pending.
 - [ ] EOS setup and release access policy confirmed or explicitly tracked as external blockers. Shared inherited EOS configuration decided by the owner (§4.4); credentials file and release access policy are tracked in `docs/run/STATUS.md`.
 - [ ] Owner explicitly authorizes the complete autonomous development run.
 

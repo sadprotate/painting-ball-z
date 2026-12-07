@@ -57,7 +57,7 @@ MFT v1.1.0 shipped with these human checks deferred to the next game (`docs/arch
 
 ## 4. Critique of the design and roadmap
 
-### 4.1 Inventory corrections (owner approval required)
+### 4.1 Inventory corrections (approved by the owner, 2026-12-07)
 Summarized in ROADMAP.md §16: retire PBZ-002, PBZ-004, PBZ-007 (done by PBZ-00); add PBZ-176 graybox arena, PBZ-177 host lobby match configuration, PBZ-178 projectile network model, PBZ-179 per-round arena lifecycle; move PBZ-071 after PBZ-092; reword PBZ-003, PBZ-009, PBZ-010, PBZ-012, PBZ-026, PBZ-030, PBZ-033, PBZ-073, PBZ-112–115, PBZ-118, PBZ-127, PBZ-153. Denominator 175 → 176. No approved feature removed, no filler added. Considered and not added: a separate input-migration task (covered by rewording PBZ-009/010/030/033) and a separate ledger task (PBZ-003 kept, without the tracker).
 
 ### 4.2 Contradictions found and how they are resolved
@@ -129,7 +129,7 @@ Movement feel, accuracy and fairness under latency, balance and economy pacing, 
 3. Archive layout `docs/archive/mft-1.1.0/` with `.gdignore`, plus a verbatim snapshot of MFT's feature documents; the active feature documents were adapted in place.
 4. Did not read, copy or fingerprint MFT's local EOS credentials; the owner decides how PBZ gets the file.
 5. Removed `Roadmap.png` from the export exclude list (the image is archived where Godot ignores it).
-6. Roadmap revision 2 (§4.1), proposed for approval rather than final.
+6. Roadmap revision 2 (§4.1), proposed for approval; approved by the owner on 2026-12-07.
 7. Proposed run branch `PBZ-01-PG` (initials PG from the MFT records) and release naming `v<version>-run<NN>-playtest[<N>]` / `PBZ-v<version>-Run<NN>-Windows[-r<N>].zip`.
 8. Parties kept for now (question below).
 9. Demonstration content left in place until PBZ-010; useful recovery e2e roles to be ported, not deleted.
@@ -137,7 +137,7 @@ Movement feel, accuracy and fairness under latency, balance and economy pacing, 
 11. Left the two log files added to MFT's user-data folder in place (reported above).
 
 ## 6. Questions for the owner
-1. Approve roadmap revision 2 (176 tasks; ROADMAP.md §16)?
+1. ~~Approve roadmap revision 2 (176 tasks; ROADMAP.md §16)?~~ Answered: approved, 2026-12-07.
 2. EOS credentials: should PBZ get a copy of MFT's local `config/eos_credentials.cfg` (same values, consistent with the shared-configuration decision), or will you place the file yourself?
 3. Merge `PBZ-00-PG` into `main` (needed so the run starts from a clean synchronized `main`)? Run branch name `PBZ-01-PG` and initials PG?
 4. Release naming and access: who may download a private prerelease of the playtest build?

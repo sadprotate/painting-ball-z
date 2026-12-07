@@ -10,8 +10,8 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 | Authorization reference | None yet. At run start the master brief is saved verbatim in `docs/run/PROMPT.md` |
 | Run branch | Proposed `PBZ-01-PG`, created from clean synchronized `main` (owner confirms name and initials) |
 | Baseline | MFT v1.1.0, tag `v1.1.0`, commit `52fa40c8089f4ad6f9e54eff139c0285d5ea635a`, protocol 5; plus the PBZ-00 initialization (branch `PBZ-00-PG`, to be merged into `main` with owner authorization before the run) |
-| Roadmap revision | 2 (PBZ-00 reconciliation, 2026-12-07); inventory changes in ROADMAP.md §16 await owner approval |
-| Total authorized tasks | 176 (denominator once the owner approves revision 2) |
+| Roadmap revision | 2 (PBZ-00 reconciliation); inventory changes in ROADMAP.md §16 approved by the owner on 2026-12-07 |
+| Total authorized tasks | 176 (approved inventory; the run itself is not yet authorized) |
 | Product | Painting Ball Z 0.0.1, app ID `PBZ`, protocol 5 |
 
 ## Progress
@@ -248,7 +248,7 @@ Retired IDs (completed by PBZ-00 before the run, outside the denominator): PBZ-0
 
 | Date | Old → new denominator | Change | Reason | Authorization |
 | --- | --- | --- | --- | --- |
-| 2026-12-07 | 175 → 176 | Retired PBZ-002, PBZ-004, PBZ-007; added PBZ-176 to PBZ-179; moved PBZ-071 after PBZ-092; reworded scopes (ROADMAP.md §16) | PBZ-00 reconciliation with the verified MFT v1.1.0 architecture | **Pending owner approval** |
+| 2026-12-07 | 175 → 176 | Retired PBZ-002, PBZ-004, PBZ-007; added PBZ-176 to PBZ-179; moved PBZ-071 after PBZ-092; reworded scopes (ROADMAP.md §16) | PBZ-00 reconciliation with the verified MFT v1.1.0 architecture | Approved by the owner, 2026-12-07 ("Approve revision 2") |
 
 ## Focused test results
 
@@ -267,7 +267,7 @@ Open owner questions from PBZ-00: `docs/run/PREPARATION.md` "Questions for the o
 | Item | Affects | Status |
 | --- | --- | --- |
 | `config/eos_credentials.cfg` absent (shared inherited EOS configuration by owner decision; owner provides the file) | PBZ-005, real-EOS checks (NET-15, NET-16), signed-in exports (PBZ-171 to PBZ-173) | Open, external |
-| Owner approval of roadmap revision 2 and of the run branch name | Run start | Open |
+| Run branch name (proposed `PBZ-01-PG`) | Run start | Open (roadmap revision 2 approved 2026-12-07) |
 | `PBZ-00-PG` merged into `main` (owner authorization) | PBZ-001 (clean synchronized `main`) | Open |
 | Release access policy (who may download a private prerelease) | PBZ-174 | Open, owner |
 | Concept art and logo direction not in the repository | PBZ-124 onwards | Open, owner |

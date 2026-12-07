@@ -1,6 +1,6 @@
 # Painting Ball Z — Master Implementation Roadmap
 
-**Revision:** 2 — reconciled with the verified foundation during PBZ-00 initialization (2026-12-07); task inventory changes in §16 await owner approval. Not authorization to implement.  
+**Revision:** 2 — reconciled with the verified foundation during PBZ-00 initialization; task inventory changes in §16 approved by the owner (2026-12-07). Not authorization to implement.  
 **Studio:** Sad Dev | **Foundation:** MFT v1.1.0, tag `v1.1.0`, commit `52fa40c8089f4ad6f9e54eff139c0285d5ea635a`, network protocol 5 (verified)  
 **Execution model:** one authorized run, 176 implementation and verification tasks, 11 internal milestones.
 
@@ -309,13 +309,13 @@ The inventory references all 143 acceptance IDs defined in TESTING.md. The refer
 
 SES-12 is now referenced by PBZ-127; every TESTING.md case is referenced by at least one task.
 
-Reconciled during PBZ-00 initialization: actual MFT v1.1.0 architecture and networking APIs (`docs/features/architecture.md`, `networking.md`), project identity, isolation, export identity and this inventory. Still required before authorization: owner approval of the inventory changes in §16, the run branch name, the release access policy, the EOS credentials decision (CLAUDE.md §4.4) and the remaining GAME.md §17 defaults. Do not silently resolve owner decisions.
+Reconciled during PBZ-00 initialization: actual MFT v1.1.0 architecture and networking APIs (`docs/features/architecture.md`, `networking.md`), project identity, isolation, export identity and this inventory. The inventory changes in §16 were approved by the owner on 2026-12-07. Still required before authorization: the run branch name, the release access policy, the EOS credentials decision (CLAUDE.md §4.4) and the remaining GAME.md §17 defaults. Do not silently resolve owner decisions.
 
 At delivery, report automated versus human evidence, remaining blockers and exact tested commit. Export and package the complete Windows build; publish only under verified access restrictions. No direct main commits, PR before human approval, or merge without explicit authorization. If an external dependency prevents delivery, report it truthfully rather than claiming completion. The human owner performs final real EOS and subjective playtesting.
 
 ## 16. Inventory reconciliation (revision 2, PBZ-00)
 
-Owner approval required. Denominator 175 → 176. Task IDs keep their original numbers; added tasks take new numbers, so IDs are not in table order.
+Approved by the owner on 2026-12-07. Denominator 175 → 176. Task IDs keep their original numbers; added tasks take new numbers, so IDs are not in table order.
 
 | Change | Tasks | Rationale |
 |---|---|---|

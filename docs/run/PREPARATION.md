@@ -1,6 +1,6 @@
 # PBZ-00 — Project initialization record (2026-12-07)
 
-Preparation work done before the autonomous run, under the owner's initialization brief (`docs/run/PREPARATION_PROMPT.md`). It is **not** part of the roadmap run and does not count toward run progress (`docs/run/STATUS.md`: 0/176, 0.0%). Branch `PBZ-00-PG`, merged into `main` by the owner-authorized pull request after the final preparation checks (2026-12-07). The owner's design decisions (§8) were recorded afterwards on the same branch.
+Preparation work done before the autonomous run, under the owner's initialization brief (`docs/run/PREPARATION_PROMPT.md`). It is **not** part of the roadmap run and does not count toward run progress (`docs/run/STATUS.md`: 0/177, 0.0%). Branch `PBZ-00-PG`, merged into `main` by the owner-authorized pull request after the final preparation checks (2026-12-07). The owner's design decisions (§8) were recorded afterwards on the same branch.
 
 ## 1. What was done
 
@@ -254,3 +254,32 @@ New centralized initial values in BALANCE.md §2: stable-ground recovery 3 s, ar
 - Progress: 0/176.
 
 **Still required before the run:** the owner's visual reference materials and the separate master authorization. Implementation progress stays 0/176 (0.0%).
+
+## 9. Owner's final artistic direction (2026-12-07)
+
+The owner confirmed the visual reference package complete: eight images in `concept_art/`, untracked until the run starts.
+- The owner's direction is integrated in a new `ART_DIRECTION.md` (subordinate to GAME.md), created because a separate document keeps art guidance out of every gameplay task's reading.
+- Brief summaries and pointers were added to GAME.md (§1, §5, §13, §14, §15, §18), CLAUDE.md (role, authority table, run start, screenshot rule, graybox rule, presentation rule, verified tools), TESTING.md (GEN-06, UI-01, UI-06, UI-09, REL-01) and README.md.
+- The written specifications stay authoritative over the images. `ART_DIRECTION.md` §2 lists, image by image, what the illustrations show that must not be implemented: health, mask durability, armor, accuracy, mods, three-tier equipment ladders, seven-round cycle and "equip" toggles.
+
+**Roadmap correction (documented, permitted by the owner):**
+- Added PBZ-180, the environment art pass in M08 after PBZ-137. Without it, no task gave finished art to biome props, hazards, traversal elements, loot or objectives: PBZ-083 in M05 comes before the M06 mechanics exist.
+- PBZ-138 now follows PBZ-180 and also covers the GEN-17 loading screen.
+- Twelve existing task scopes were reworded instead of adding tasks: PBZ-001, 083, 124, 133, 134, 135, 138, 141, 147, 148, 149 and 164.
+- Denominator 176 → 177 (roadmap revision 3); acceptance IDs unchanged at 144. Progress stays 0/177 (0.0%).
+
+**Tools verified on this PC:**
+- Blender 5.2.2 LTS, GIMP 2.10, FFmpeg 9.0.2, Python numpy and scipy, and the Windows speech voices David and Zira.
+- Audacity is GUI-only. No fonts are in the repository; Python PIL is not installed.
+
+**Production limitations:** `ART_DIRECTION.md` §15 records them:
+- script-built art without an artist or image generator;
+- keyframed animation without motion capture;
+- synthesized music and sounds;
+- unverified redistribution terms for Windows-voice output;
+- no redistributable fonts;
+- no downloads without permission;
+- screenshot-limited visual review;
+- the main performance costs.
+
+**Run-start steps for the reference package:** `ART_DIRECTION.md` §16 and PBZ-001. Commit the images with `concept_art/.gdignore`, verify the references, record the package complete, and keep the images out of the export (REL-01).

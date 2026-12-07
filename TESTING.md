@@ -1,6 +1,6 @@
 # Painting Ball Z — Testing and Acceptance Specification
 
-Revision 2 — approved by the owner on 2026-12-07 with the owner's design decisions. No tests are represented as executed by this document.
+Revision 3 — approved by the owner on 2026-12-07 with the owner's design decisions and final artistic direction (GEN-06, UI-01, UI-06, UI-09 and REL-01 expectations). No tests are represented as executed by this document.
 
 ## 1. Authority and purpose
 
@@ -176,7 +176,7 @@ Use the generator contract and verification matrix in `PROCEDURAL_GENERATION.md`
 | GEN-03 | Save, copy, rename, favorite, delete, import and reuse | Persistent seed library; exact reproducible descriptor; generator-version/configuration compatibility and roster mismatch handled visibly (exact reproduction only when version and parameters match; otherwise a warned new generation labelled as not a reproduction) |
 | GEN-04 | Invalid candidate, forced exhaustion | Bounded retries, deterministic validated fallback from the same seed, announced to every player and identical on every client; accurate resolved descriptor; no hang or invisible seed substitution |
 | GEN-05 | All spawn slots in accepted arenas | Valid stable placement, accessible gas refill, baseline traversal route to main combat under selected gravity; fixed assignment throughout round |
-| GEN-06 | Representative topology/biome fixtures | Open, donut, holes, floating islands, smooth/rough mountains, temples, cities, snowy/rocky/Earth-like environments; sunny only; no unapproved weather/modifiers/events |
+| GEN-06 | Representative topology/biome fixtures | Open, donut, holes, floating islands, smooth/rough mountains, temples, cities, snowy/rocky/Earth-like environments; sunny only; no unapproved weather/modifiers/events; every biome uses finished stylized materials, props and set dressing, with no untextured placeholder or default-material geometry in generated arenas (ART_DIRECTION.md §6) |
 | GEN-07 | Extreme low/high gravity | Player and projectile response follows configuration; valid baseline exits and finite elimination boundary |
 | GEN-08 | Ice, water, wind, launch pads, fans | Physics effects and synchronization; no unintended destruction or impossible spawn trap |
 | GEN-09 | Moving, breaking, collapsing platforms | Predetermined behavior, collision and timing agree across clients; no paintball destruction |
@@ -239,15 +239,15 @@ Test migration both ways where possible, including former host returning as regu
 
 | ID | Check | Expected result |
 | --- | --- | --- |
-| UI-01 | Main menu, lobby, settings, pause, shop, scoreboards | Cohesive original anime/arcade styling, animated main background, readable typography and usable controls; not neutral MFT visuals |
+| UI-01 | Main menu, lobby, settings, pause, shop, scoreboards | Cohesive original anime/arcade styling, animated main background, readable typography and usable controls; not neutral MFT visuals; covers every redesigned screen of ART_DIRECTION.md §7; no inherited template visuals in player-facing screens |
 | UI-02 | Display modes and resolutions | Actual supported native resolution list including 2560×1440 when available; windowed/borderless/fullscreen, confirmation/revert, persistence and no clipping |
 | UI-03 | Keyboard/mouse and controller navigation | All actions accessible, focus visible, rebindable contextual prompts correct; no dead-end dialogs or accidental game input |
 | UI-04 | Busy arcade HUD at different resolutions | Timer, score, money, objective, ammo/gas, jump/dodge/cooldown, streak/aura, crosshair and feedback readable; no conventional health bar |
 | UI-05 | Body/head/kill/ring-out/removal feedback at high rate | Distinct hitmarkers and audio; rapid events bounded/aggregated; no misleading duplicate notifications |
-| UI-06 | Team colors, nameplates and outline | Verified MFT configuration with the approved default (all players, hidden behind geometry, 25 m); mask/stickman proportions; colors remain recognizable under aura |
+| UI-06 | Team colors, nameplates and outline | Verified MFT configuration with the approved default (all players, hidden behind geometry, 25 m); mask/stickman proportions following the character reference; colors remain recognizable under aura |
 | UI-07 | Aura stages in first person and world view | Visible to local player and other clients; no extra gameplay power; local effects do not excessively obscure aim |
 | UI-08 | Reload and CO2 effects | Intended partial visual obstruction; shooting remains possible; compressed air removes CO2 cloud, not unrelated effects |
-| UI-09 | Audio library and phase music | Original replaceable music, energetic announcements and distinct arcade SFX; correct category/volume settings; no copied franchise music/assets |
+| UI-09 | Audio library and phase music | Original replaceable music, energetic announcements and distinct arcade SFX; correct category/volume settings; no copied franchise music/assets; origin and licence of every asset recorded; no audio extracted from commercial games or anime |
 | UI-10 | Menu transitions and repeated session phases | No duplicate music layers, stuck cues or orphaned UI; proper transitions; no microphone/VOIP controls |
 | UI-11 | Seed, results and final awards interfaces | Copy/save/reuse works; controller accessible; correct round and extended totals; only host chooses post-cycle action; final awards section (for example most headshots, ring-outs, objective removals, highest aura, most treasure) computed by the host from authoritative cycle statistics, ties shared, no award for a zero value, identical on every client and after migration; no persistent progression |
 | UI-12 | Settings persistence and graphics quality | Central source of truth, supported options only; separate device preferences; quality controls bound effects without changing game rules |
@@ -278,7 +278,7 @@ Collect CPU/GPU frame times when supported, representative percentiles, peak/ste
 | DEV-02 | F4 inspection and F5 developer menu | Internal-only access and inherited permission rules; host validates shared-state controls; no new arbitrary F-key assignments |
 | DEV-03 | Seed generation, grant cash/upgrade, force aura, skip phase, physics probes | Development fixtures reproducible, disruptive actions confirmed where applicable, no accidental enablement in ordinary play |
 | DEV-04 | Automated targets and clients | Available only for testing; not playable bots or ordinary game modes |
-| REL-01 | Standalone Windows export | Correct Painting Ball Z identity and runtime files, verified inherited export pipeline, required dependencies |
+| REL-01 | Standalone Windows export | Correct Painting Ball Z identity and runtime files, verified inherited export pipeline, required dependencies; the owner's reference images (`concept_art/`) are not in the export |
 | REL-02 | Launch exported executable | Starts, menus functional, EOS sign-in when available, exits cleanly; record actual smoke evidence |
 | REL-03 | Package complete build | ZIP integrity, expected contents and SHA-256; no standalone secrets; note extractable restricted packed client config if applicable |
 | REL-04 | Restricted delivery | Exact tested commit, private repository access verified and release authorization confirmed before publication; otherwise local ZIP and reason |

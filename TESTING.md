@@ -16,7 +16,7 @@ The objective is one complete autonomous implementation run, followed by a human
 - At internal milestones, verify cross-system contracts only where necessary to protect downstream work. Continue automatically; do not request ordinary milestone approval or publish milestone builds by default.
 - At the end of the authorized roadmap, run one proportionate complete integration/regression pass, fix findings and rerun affected checks. A critical regression must be resolved or explicitly reported as a blocker. Do not repeat the whole suite for every subsequent minor fix.
 - Capture visual evidence only when cheaper assertions are inadequate: normally one inspected screenshot, at most two per visual task unless justified. Keep screenshots/logs outside release assets and avoid redundant captures.
-- Use isolated development profiles, distinct identities and deterministic fixtures. Verify actual inherited command-line flags and tool paths; do not assume O.N.L.Y. flags apply. Avoid concurrent benchmark workloads. Automated clients and test targets are not player-facing bots.
+- Use isolated development profiles, distinct identities and deterministic fixtures. Use the verified inherited command-line flags and tools (below and `docs/features/testing_diagnostics.md`); do not assume O.N.L.Y. flags apply. Avoid concurrent benchmark workloads. Automated clients and test targets are not player-facing bots.
 
 ## 3. Evidence, progress and resumption
 
@@ -55,7 +55,21 @@ Baseline acceptance IDs:
 | BASE-04 | Baseline smoke | Launch, main menu, host/join and clean exit in feasible verified development configuration |
 | BASE-05 | Exclusions | No player-facing bots, VOIP, third-person play option, sprint/stamina, commercial integrations or obsolete demo arena in playable rotation |
 
-Exact commands, script paths and provider details must be filled from actual MFT v1.1.0. Any baseline mismatch affecting later tasks is recorded and resolved before dependent implementation.
+Verified inherited test tooling (PBZ-00; `<godot>` is the Godot 4.7.2 mono console executable; wrap long runs in `timeout`):
+
+| Purpose | Command |
+|---|---|
+| Product/config checks (no autoloads) | `<godot> --headless --path . -s res://tests/core_config_test.gd` |
+| Unit tests (methods `test_*`) | `<godot> --headless --path . res://tests/unit/unit_tests.tscn -- --profile=dev7 --provider=none [--only=<name>]` |
+| Compile all scripts | `<godot> --headless --path . res://tests/probes/compile_probe.tscn -- --profile=dev7 --provider=none` |
+| Two-instance sessions (local ENet) | `bash tests/e2e/run_pair.sh <godot> <dir> <roles> --provider=enet` |
+| Multi-instance groups | `bash tests/e2e/run_group.sh <godot> <dir> <host_role> <client_roles> [args]` |
+| Regression set | `bash tests/run_regression.sh` (see `docs/features/testing_diagnostics.md`) |
+| Windows export and package | `powershell -ExecutionPolicy Bypass -File tools\export_windows.ps1 -Godot <godot> [-Zip -ZipSuffix <suffix>]` |
+| Exported smoke test | `build\windows\PBZ.exe --headless -- --profile=dev7 --smoke-exit=3` |
+| Several windowed instances | `tools\launch_instances.ps1 -Count <n> -Godot <godot> [-Enet]` |
+
+Provider flags: `--provider=enet` (development-only local transport, not EOS) and `--provider=none`; `--profile=<name>` isolates settings, EOS cache and instance lock. Real-EOS probes (`eos_lobby_probe`, `eos_p2p_probe`, `browser_probe`) need the gitignored `config/eos_credentials.cfg`, which is absent in this repository until the owner provides it. Any baseline mismatch affecting later tasks is recorded and resolved before dependent implementation.
 
 ## 5. Combat, scoring and projectile tests
 
@@ -253,7 +267,7 @@ Benchmark representative low/normal/high-load worlds with actual hardware, setti
 | PERF-06 | Low-spec preset and physical laptop | Usable observed performance and settings; actual hardware evidence; defer if unavailable |
 | PERF-07 | Large seed sweep and worst accepted candidate | Bounded generation, retry counts, latency and fallback rates; no unresponsive loading |
 
-Collect CPU/GPU frame times when supported, representative percentiles, peak/steady memory, active object counts, physics tick cost, packet sizes/rates and error counts. Verify actual EOS packet limits from inherited implementation. Do not optimize away gameplay effects or loosen acceptance merely to improve a benchmark. Test fixtures may accelerate workload creation but must identify synthetic results; eight automated clients are not eight human players. No production telemetry requirement is introduced.
+Collect CPU/GPU frame times when supported, representative percentiles, peak/steady memory, active object counts, physics tick cost, packet sizes/rates and error counts. The verified inherited EOS packet limit is 1170 bytes without fragmentation (`docs/features/networking.md`). Do not optimize away gameplay effects or loosen acceptance merely to improve a benchmark. Test fixtures may accelerate workload creation but must identify synthetic results; eight automated clients are not eight human players. No production telemetry requirement is introduced.
 
 ## 14. Developer tools and export acceptance
 
@@ -269,7 +283,7 @@ Collect CPU/GPU frame times when supported, representative percentiles, peak/ste
 | REL-04 | Restricted delivery | Exact tested commit, private repository access verified and release authorization confirmed before publication; otherwise local ZIP and reason |
 | REL-05 | Clean-machine and physical device testing | Actual evidence if available; otherwise explicit human check, not inferred from dependency scan |
 
-Use inherited internal export and dev-tool restrictions as verified in MFT v1.1.0. Do not copy O.N.L.Y. product IDs, export filenames, collaborator allowlist or command paths without verification. No repository access grants or distribution to friends by Opus. The owner shares builds privately. See CLAUDE.md §7 for exact delivery sequence and authorization boundaries.
+Use the inherited export pipeline (`tools/export_windows.ps1`, preset "Windows Desktop", `PBZ.exe`) and dev-tool gate (`Product.developer_mode()`: editor/debug runs or `-- --dev-tools`; no internal export feature flag) as verified by PBZ-00. Do not copy O.N.L.Y. product IDs, export filenames, collaborator allowlist or command paths without verification. No repository access grants or distribution to friends by Opus. The owner shares builds privately. See CLAUDE.md §7 for exact delivery sequence and authorization boundaries.
 
 ## 15. Final regression and human playtest
 
@@ -297,4 +311,4 @@ Record actual build tag/commit, machine and input device, player count, mode, se
 
 The autonomous run ends with the completion report, updated feature docs and GAME.md implementation status, STATUS.md, PLAYTEST.md, tested Windows build and restricted prerelease or local ZIP. Report unresolved defects, unverified capabilities, balance decisions made independently, missing hardware/players and external setup. A 100% implementation counter is not human acceptance. Stop for owner testing; do not create PR before human approval or merge without explicit authorization. Requested corrections remain on the same branch and get targeted tests and a revised build under the established workflow.
 
-Still pending verification: actual MFT v1.1.0 stable tag/commit, engine/provider APIs, test runner and commands, controller/team/nameplate behavior, deferred baseline tests, export presets, repository and authorized release access, EOS product and protocol configuration. Provisional scoring, price, gravity, cooldown, attribution, spawn-protection participation, team-change and tie policies are tested against the approved GAME.md/BALANCE.md defaults; record any final owner-approved or authorized tuning decisions. No tests have been run and no implementation is implied by this specification.
+Verified by PBZ-00: MFT v1.1.0 tag/commit, engine/provider APIs, test runners and commands, export preset and pipeline, repository, protocol 5 and application isolation (automated). Still pending: owner-confirmed release access policy, the EOS credentials file for real-EOS checks (shared inherited EOS configuration by owner decision, CLAUDE.md §4.4), and the inherited deferred human tests listed in `docs/run/PREPARATION.md`. Provisional scoring, price, gravity, cooldown, attribution, spawn-protection participation, team-change and tie policies are tested against the approved GAME.md/BALANCE.md defaults; record any final owner-approved or authorized tuning decisions. No tests have been run and no implementation is implied by this specification.

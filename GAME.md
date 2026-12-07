@@ -1,10 +1,10 @@
 # Painting Ball Z — Game Design Specification
 
 **Studio:** Sad Dev  
-**Document status:** Design baseline for owner review, revision 1  
+**Document status:** Design baseline for owner review, revision 1; foundation facts reconciled during PBZ-00 initialization (2026-12-07), no mechanics changed  
 **Platform:** Windows PC  
 **Audience:** Private multiplayer sessions with friends  
-**Technical foundation:** MFT (Multiplayer First-person Template) v1.1.0, pending final validation and release  
+**Technical foundation:** MFT (Multiplayer First-person Template) v1.1.0, released: tag `v1.1.0`, commit `52fa40c`, network protocol 5 (verified)  
 **Players:** 2–8 human players  
 **Perspective:** First-person arena FPS
 
@@ -27,9 +27,9 @@ This is also an experiment in autonomous game development. Once the new project 
 
 ## 2. Foundation and exclusions
 
-Clone the final, owner-approved stable MFT v1.1.0 release into an independent Painting Ball Z repository. Verify exact tag, commit, inherited documentation and capabilities before implementation. MFT v1.1.0 is being developed separately to add team support, team colors and nameplates. Do not assume unfinished template features are available. Preserve MFT's architecture and extension points rather than building redundant systems. Never modify MFT or O.N.L.Y. as part of Painting Ball Z development.
+Painting Ball Z was created on 2026-12-07 as an independent repository from the owner-approved stable MFT v1.1.0 release (tag `v1.1.0`, commit `52fa40c`). MFT v1.1.0 includes team support, parties, team colors and nameplates; the inherited capabilities are documented in `docs/features/` and must be read there rather than assumed. Preserve MFT's architecture and extension points rather than building redundant systems. Never modify MFT or O.N.L.Y. as part of Painting Ball Z development.
 
-Reuse the existing Godot, networking, EOS, lobby, settings, controls, controller support, text chat, administration, recovery, diagnostics and export infrastructure. Preserve keyboard/mouse and controller support throughout menus and gameplay; contextual prompts show active-device bindings and respect rebinding. Inherited resolution, display, graphics, audio, sensitivity and accessibility functionality remains functional. Adapt the shared UI theme rather than duplicating settings implementations. Give the new project its own identity, local data folder and compatible network isolation; exact identifiers, EOS configuration and export details are engineering decisions to verify after the clone. Never change external EOS configuration without authorization.
+Reuse the existing Godot, networking, EOS, lobby, settings, controls, controller support, text chat, administration, recovery, diagnostics and export infrastructure. Preserve keyboard/mouse and controller support throughout menus and gameplay; contextual prompts show active-device bindings and respect rebinding. Inherited resolution, display, graphics, audio, sensitivity and accessibility functionality remains functional. Adapt the shared UI theme rather than duplicating settings implementations. Give the new project its own identity, local data folder and compatible network isolation: app ID `PBZ`, data folder `Sad Dev/PBZ`, executable `PBZ.exe` (implemented and verified by PBZ-00). By owner decision the inherited MFT EOS configuration is kept temporarily, with application-level isolation (CLAUDE.md §4.4, `docs/features/networking.md`). Never change external EOS configuration without authorization.
 
 Remove or disable game-facing third-person gameplay, sprinting, stamina, voice chat in lobby and match, late joining and template demonstration content. Retain reusable infrastructure where appropriate rather than deleting unrelated validated code. No bots, single-player campaign, commercial distribution, Steam integration, persistent account progression, real-money purchases, conventional health pool, destructible scenery, randomized weapon spread, fall damage, weather system, special world-wide gameplay modifiers or mid-round environmental events. A private game may still use public/private lobby capabilities inherited from MFT if configured by the owner; private distribution is the intent.
 
@@ -298,7 +298,7 @@ The following are not unresolved fundamental concepts; they are details that mus
 | Round/cycle ties | Cumulative points as cycle tiebreaker; define round ties and exact remaining tie handling |
 | Spawn protection | Three seconds or until fire; decide objective/loot participation under protection |
 | Aura tiers | Unstoppable intermediate label proposed; confirmed final tier Super God Man; no Super Strong Man 2 |
-| Nameplates | Present; inherit MFT options; exact all-player versus teammate-only visibility not yet confirmed |
+| Nameplates | Present; inherit MFT options (verified: player setting all/teammates/opponents/disabled, default all, occluded, 25 m range); exact all-player versus teammate-only default not yet confirmed |
 | Paintball color | Match shooter/team color proposed |
 | Loot respawn | Large stashes one-time; small pickups optionally respawn |
 | Announcer audience | Ordinary calls local, major aura announcements global proposed |
@@ -306,24 +306,25 @@ The following are not unresolved fundamental concepts; they are details that mus
 | Seed compatibility | Store generation version/configuration; choose deterministic compatibility behavior for different roster sizes |
 | Endless regeneration | Host can choose new seeds while retaining builds, proposed convenience |
 | Numeric balance | Scoring weights, rewards, upgrade costs, force, velocities, gravity bounds, movement speeds, cooldowns, capacities beyond confirmed values, map generation weights and effect budgets centralized and tuneable |
-| Technical details | Exact MFT v1.1.0 tag/commit, API names, EOS isolation, network protocol and project IDs await verified template |
+| Parties | Inherited MFT parties (lobby groups that stay together for team assignment) are kept unless the owner removes them; not mentioned elsewhere in this design |
+| Technical details | Verified by PBZ-00: tag `v1.1.0`, commit `52fa40c`, protocol 5, app ID `PBZ`, data folder `Sad Dev/PBZ`; APIs in `docs/features/`. EOS: shared inherited configuration (owner decision, temporary) with application-level isolation; real-EOS checks wait for the credentials file |
 
 No new major mechanic should be added merely to fill the roadmap. Owner can review these defaults before the master authorization. Routine tuning may be delegated to Opus, with decisions recorded. Avoid allowing unresolved optional details to prevent independent implementation work.
 
 ## 18. Implementation status
 
-As of this design draft, Painting Ball Z has not been created from the final MFT v1.1.0 baseline in this conversation. MFT v1.1.0 is reported by the owner to be in progress. No Painting Ball Z-specific implementation, tests or export are claimed complete. Concept artwork and reference imagery exist in the design conversation; their integration into a repository is pending.
+As of PBZ-00 initialization (2026-12-07): the Painting Ball Z repository exists, created from the released MFT v1.1.0, with its own product identity and these design documents integrated. No Painting Ball Z gameplay is implemented; the roadmap run has not started (`docs/run/STATUS.md`). Concept artwork and reference imagery exist in the design conversation; they are not yet in the repository.
 
 | System | Status |
 |---|---|
-| MFT baseline/team colors/nameplates | Awaiting final template validation and release |
-| Independent project identity and repository | Planned |
+| MFT baseline/team colors/nameplates | Inherited from released MFT v1.1.0; automated baseline checks pass (`docs/run/PREPARATION.md`); Painting Ball Z presentation not yet adapted |
+| Independent project identity and repository | Implemented by PBZ-00 (repository, name, version 0.0.1, app ID, data folder, executable); automated isolation tests pass; real-EOS isolation not run |
 | Combat, movement and weapons | Designed; not implemented/verified |
 | Economy, upgrades, rounds and objectives | Designed; not implemented/verified |
 | Procedural worlds and seed library | Designed; not implemented/verified |
 | Multiplayer progression/recovery extensions | Designed; not implemented/verified |
 | Presentation, assets, UI and audio | Designed; not implemented/verified |
-| Developer tools, regression, Windows build | Planned |
+| Developer tools, regression, Windows build | Inherited F3 diagnostics, development tools and export pipeline verified (offline export and exported smoke test); Painting Ball Z F4/F5, regression and playtest build planned |
 | Human multiplayer acceptance | Not run |
 
 Update this section when designed features become real. Keep current technical behavior in categorized feature docs, not in speculative design text. Track roadmap completion in a persistent execution record with exact task counts, percentage, current task, dependencies, blockers, test status and commit references; percentages represent actual completed acceptance work, not elapsed time or estimates of subjective polish. Resume from that record after interruption. Human acceptance and authorized merge are separate from autonomous implementation completion.

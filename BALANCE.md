@@ -10,7 +10,7 @@ Painting Ball Z is a private, friends-first, two-to-eight-player arcade arena ga
 
 Numbers marked **Fixed** reflect established owner decisions. Numbers marked **Initial** are proposed values for the first implementation; tune them with evidence without changing the underlying mechanic. A **Policy** is a proposed resolution of an open design detail, not a claim of owner approval. Where an initial value is inconsistent with the verified MFT controller scale or engine behavior, measure, adapt and document the replacement. No hidden independent balancing constants in UI, network handlers or individual weapon scenes.
 
-Use one authoritative gameplay configuration registry or typed resources, consistent with verified MFT conventions. Store time in seconds, distance in meters (assuming verified Godot world scale), velocity in m/s, gravity in m/s², force effects as velocity changes, and score/money as nonnegative integer quantities except where fractional accrual is explicitly required. Distinguish base values, purchased levels, derived values and technical limits. Display derived values in the shop and use the same definitions for tests. Host owns the active balance configuration; clients must agree on its compatibility identity. Do not expose these internal knobs as ordinary lobby settings unless specified in GAME.md. Debug overrides belong in authorized developer tools and do not silently modify normal defaults.
+Use one authoritative gameplay configuration registry or typed resources, consistent with verified MFT conventions (inherited pattern: typed `Resource` configurations such as `PlayerConfig`, developer values in project.godot read through `Product`; `docs/features/architecture.md`). Store time in seconds, distance in meters (verified world scale: 1 unit = 1 m; the inherited player capsule is 1.8 m tall, radius 0.3 m), velocity in m/s, gravity in m/s², force effects as velocity changes, and score/money as nonnegative integer quantities except where fractional accrual is explicitly required. Distinguish base values, purchased levels, derived values and technical limits. Display derived values in the shop and use the same definitions for tests. Host owns the active balance configuration; clients must agree on its compatibility identity. Do not expose these internal knobs as ordinary lobby settings unless specified in GAME.md. Debug overrides belong in authorized developer tools and do not silently modify normal defaults.
 
 ## 2. Session timing and fixed rules
 
@@ -26,7 +26,7 @@ Use one authoritative gameplay configuration registry or typed resources, consis
 | Initial wallet | 0 spendable before round one | Policy consistent with no initial shop |
 | Respawn countdown | 3 s | Fixed |
 | Spawn protection after respawn | 3 s, ends upon firing | Fixed |
-| Reconnection reservation | 180 s | Inherited; verify MFT 1.1.0 |
+| Reconnection reservation | 180 s | Inherited; verified in MFT 1.1.0 (`online/reservation_sec`) |
 | Paint decal lifetime | 60 s | Fixed approximate target |
 | Endless arena timer / economy | None / frozen | Fixed |
 

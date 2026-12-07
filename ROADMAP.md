@@ -1,12 +1,12 @@
 # Painting Ball Z — Master Implementation Roadmap
 
-**Revision:** 1 — proposed for owner review; not authorization to implement.  
-**Studio:** Sad Dev | **Foundation:** stable MFT v1.1.0, exact release pending verification  
-**Execution model:** one authorized run, 175 implementation and verification tasks, 11 internal milestones.
+**Revision:** 2 — reconciled with the verified foundation during PBZ-00 initialization (2026-12-07); task inventory changes in §16 await owner approval. Not authorization to implement.  
+**Studio:** Sad Dev | **Foundation:** MFT v1.1.0, tag `v1.1.0`, commit `52fa40c8089f4ad6f9e54eff139c0285d5ea635a`, network protocol 5 (verified)  
+**Execution model:** one authorized run, 176 implementation and verification tasks, 11 internal milestones.
 
 ## 1. Authority and execution contract
 
-This inventory operationalizes GAME.md, CLAUDE.md, PROCEDURAL_GENERATION.md, BALANCE.md and TESTING.md. Confirmed game mechanics and engineering invariants take precedence over this plan; provisional values and policies stay provisional. Read the relevant source sections and full referenced acceptance cases before implementing each task. This roadmap is a proposal, not a claim that any functionality exists. Do not begin until the owner authorizes the complete run and the stable template and project identity are verified.
+This inventory operationalizes GAME.md, CLAUDE.md, PROCEDURAL_GENERATION.md, BALANCE.md and TESTING.md. Confirmed game mechanics and engineering invariants take precedence over this plan; provisional values and policies stay provisional. Read the relevant source sections and full referenced acceptance cases before implementing each task. This roadmap is a proposal, not a claim that any functionality exists. Do not begin until the owner authorizes the complete run. The template baseline, independent repository and project identity were verified during PBZ-00 initialization (`docs/run/PREPARATION.md`); PBZ-001 re-verifies them at the start of the run.
 
 Milestones are organizational only: no separate branches, mandatory approvals, milestone releases or human playtests. Follow CLAUDE.md for the smallest meaningful focused check per task, three distinct unsuccessful fixes before recording a blocker, documentation and individual commits. Never rerun unrelated tests merely to check a box. Test IDs below refer to TESTING.md; when a case spans multiple tasks, test only the portion implemented now and complete the cross-system assertion when all prerequisites exist. A human-only test may remain HUMAN TEST REQUIRED where allowed; do not report it passed. No new features simply to increase task count.
 
@@ -14,46 +14,47 @@ Milestones are organizational only: no separate branches, mandatory approvals, m
 
 Tasks are listed in intended order. Each milestone depends on the relevant completed contracts in preceding milestones, not on unrelated cosmetic or external checks. Within a milestone, earlier tasks provide prerequisites for later tasks unless the implementation already supplies them; verify actual dependencies before coding. The explicit prerequisite column identifies the immediately preceding planned task as the default sequencing dependency, **not** a claim that every pair has a hard technical dependency. If blocked, record actual hard dependencies and continue independent tasks, with justified local reordering in STATUS.md. Interfaces for later systems may be introduced early but must not be claimed fully implemented until their integration task passes. Existing inherited functionality may satisfy a task through inspection and focused evidence rather than rebuilding it.
 
-Maintain `docs/run/PROMPT.md`, `docs/run/STATUS.md`, and final `docs/run/PLAYTEST.md` as defined in CLAUDE.md. Use IDs below for commits and Jira issue mapping. Do not fabricate Jira IDs. Record task state, actual dependency exceptions, test evidence, commit, human checks, blocker and next eligible task. On resume, read CLAUDE.md and STATUS.md, verify branch and last checkpoint, and continue without restarting completed tasks.
+Maintain `docs/run/PROMPT.md`, `docs/run/STATUS.md`, and final `docs/run/PLAYTEST.md` as defined in CLAUDE.md. Use the IDs below in commit messages and in the STATUS.md ledger; Git/GitHub and these repository documents are the only task-tracking system (no external issue tracker). Task IDs are stable identifiers, not positions: the table order is the execution order, and retired IDs are never reused. Record task state, actual dependency exceptions, test evidence, commit, human checks, blocker and next eligible task. On resume, read CLAUDE.md and STATUS.md, verify branch and last checkpoint, and continue without restarting completed tasks.
 
-Progress = completed authorized tasks / 175 × 100, rounded to one decimal; blocked, pending and in-progress tasks do not count. Counts must sum to the authorized denominator. Any authorized scope change records old/new denominator and reason. Human acceptance is tracked separately. Initial progress is 0.0%; no tasks have been executed here.
+Progress = completed authorized tasks / 176 × 100, rounded to one decimal; blocked, pending and in-progress tasks do not count. Counts must sum to the authorized denominator. Any authorized scope change records old/new denominator and reason. Human acceptance is tracked separately. Initial progress is 0.0%; no tasks have been executed here.
 
-Example ledger fields: `ID | state | actual dependencies | evidence | commit | manual checks | notes`. Example progress: `0/175 complete | 0.0% | 0 active | 0 blocked | 175 pending`.
+Example ledger fields: `ID | state | actual dependencies | evidence | commit | manual checks | notes`. Example progress: `0/176 complete | 0.0% | 0 active | 0 blocked | 176 pending`.
 
 ## 3. Milestone inventory
 
 
 | Milestone | Scope | Tasks | Cumulative tasks |
 |---|---|---:|---:|
-| M01 | Foundation and run bootstrap | 13 | 13 |
-| M02 | Movement and player representation | 15 | 28 |
-| M03 | Weapons and combat primitives | 22 | 50 |
+| M01 | Foundation and run bootstrap | 12 | 12 |
+| M02 | Movement and player representation | 15 | 27 |
+| M03 | Weapons and combat primitives | 23 | 50 |
 | M04 | Session lifecycle and economy | 23 | 73 |
-| M05 | Procedural generation foundation | 19 | 92 |
-| M06 | Hazards, portals and objectives | 19 | 111 |
-| M07 | Multiplayer recovery and integration | 12 | 123 |
-| M08 | Presentation, art and interface | 20 | 143 |
-| M09 | Audio and effects | 8 | 151 |
-| M10 | Developer tools and performance | 12 | 163 |
-| M11 | Final integration and delivery | 12 | 175 |
+| M05 | Procedural generation foundation | 20 | 93 |
+| M06 | Hazards, portals and objectives | 19 | 112 |
+| M07 | Multiplayer recovery and integration | 12 | 124 |
+| M08 | Presentation, art and interface | 20 | 144 |
+| M09 | Audio and effects | 8 | 152 |
+| M10 | Developer tools and performance | 12 | 164 |
+| M11 | Final integration and delivery | 12 | 176 |
+
+Retired IDs (completed by PBZ-00 initialization before the run, not part of the denominator; evidence in `docs/run/PREPARATION.md`): PBZ-002, PBZ-004, PBZ-007. Added IDs: PBZ-176 to PBZ-179. Rationale in §16.
 
 ## 4. M01 — Foundation and run bootstrap
 
 | Task ID | Deliverable | Prior task (planned order) | Focused acceptance references |
 |---|---|---|---|
-| PBZ-001 | Verify stable MFT release, exact origin, clean independent repository and authorized branch | Owner authorization + verified baseline | BASE-01 |
-| PBZ-002 | Inventory actual inherited APIs, tests and deferred checks; reconcile architecture/networking documents | PBZ-001 | BASE-02 |
-| PBZ-003 | Initialize run ledger, stable Jira mapping and resume checkpoint with authorized denominator | PBZ-002 | BASE-01 |
-| PBZ-004 | Configure independent product name, version, data directory and compatibility identity | PBZ-003 | BASE-03, NET-15 |
-| PBZ-005 | Verify EOS configuration fingerprint and isolation without changing external accounts | PBZ-004 | BASE-03, NET-15 |
+| PBZ-001 | Re-verify the PBZ-00 baseline (origin, identity, isolation tests, export), clean synchronized `main` and the authorized run branch | Owner authorization + PBZ-00 baseline | BASE-01, BASE-02, BASE-03 |
+| PBZ-003 | Record the master authorization in `docs/run/PROMPT.md`; initialize the run ledger and resume checkpoint in STATUS.md with the authorized denominator | PBZ-001 | BASE-01 |
+| PBZ-005 | Verify EOS configuration fingerprint and isolation without changing external accounts (shared inherited EOS product, CLAUDE.md §4.4) | PBZ-003 | BASE-03, NET-15 |
 | PBZ-006 | Smoke-test inherited menu, lobby, settings and development provider | PBZ-005 | BASE-04, NET-01 |
-| PBZ-007 | Adapt export identity and preserve inherited dependencies and ignore rules | PBZ-006 | REL-01 |
-| PBZ-008 | Disable new late joins while retaining reserved reconnection | PBZ-007 | NET-02, NET-03 |
-| PBZ-009 | Remove player-facing voice features and settings; retain text chat and moderation | PBZ-008 | BASE-05, NET-13 |
-| PBZ-010 | Remove third-person play, sprint and stamina; isolate demo content as test fixtures | PBZ-009 | BASE-05 |
+| PBZ-008 | Disable new late joins while retaining reserved reconnection | PBZ-006 | NET-02, NET-03 |
+| PBZ-009 | Remove player-facing voice features, settings and the push-to-talk action; retain text chat and moderation | PBZ-008 | BASE-05, NET-13 |
+| PBZ-010 | Remove third-person play, sprint and stamina and retire their input actions (sprint, toggle_view); isolate demo content (beach ball, flashlight, doors/switches, throw/drop actions) as test fixtures | PBZ-009 | BASE-05 |
 | PBZ-011 | Define centralized balance resources, validation and stable configuration identifiers | PBZ-010 | MOV-12, EQ-11 |
-| PBZ-012 | Define authoritative session/player/life identifiers and serializable state interfaces | PBZ-011 | NET-03, NET-05 |
-| PBZ-013 | Establish isolated automated client and target fixtures, not playable bots | PBZ-012 | DEV-04 |
+| PBZ-012 | Define authoritative session/player/life identifiers and serializable state interfaces; each later authoritative system registers its StateSync section and host validation when it is implemented | PBZ-011 | NET-03, NET-05 |
+| PBZ-177 | Host lobby match configuration: Team/FFA per lobby, capacity 2–8 with a two-player start minimum (development-only solo override), shared-income and rotation options as host-owned replicated settings locked at match start | PBZ-012 | SES-01, NET-01 |
+| PBZ-013 | Establish isolated automated client and target fixtures (headless, development-gated), not playable bots | PBZ-177 | DEV-04 |
+| PBZ-176 | Build a static graybox development arena (slopes, gaps, heights, fixed spawn slots, refill zone) as the match scene until generated arenas exist; keep it as a test fixture | PBZ-013 | MOV-07, MOV-09, EQ-07 |
 
 Milestone checkpoint: record completed tasks, focused evidence and any unresolved dependencies; perform only necessary cross-system checks and continue automatically.
 
@@ -62,7 +63,7 @@ Milestone checkpoint: record completed tasks, focused evidence and any unresolve
 
 | Task ID | Deliverable | Prior task (planned order) | Focused acceptance references |
 |---|---|---|---|
-| PBZ-014 | Adapt first-person movement and analog/keyboard controls, normalized diagonals | PBZ-013 | MOV-01 |
+| PBZ-014 | Adapt first-person movement and analog/keyboard controls, normalized diagonals | PBZ-176 | MOV-01 |
 | PBZ-015 | Bind directional dodge and controller equivalent through inherited input system | PBZ-014 | MOV-02, MOV-14 |
 | PBZ-016 | Implement dodge impulses, charge tiers and recharge state | PBZ-015 | MOV-03, MOV-04 |
 | PBZ-017 | Implement jump charge tiers and landing reset | PBZ-016 | MOV-05 |
@@ -74,7 +75,7 @@ Milestone checkpoint: record completed tasks, focused evidence and any unresolve
 | PBZ-023 | Implement player collision, stacking and obstruction | PBZ-022 | MOV-11 |
 | PBZ-024 | Implement external directional impulse interface and safe numerical bounds | PBZ-023 | MOV-12 |
 | PBZ-025 | Separate invalid-state recovery from gameplay void elimination | PBZ-024 | MOV-13 |
-| PBZ-026 | Replicate movement, charges, crouch and impulse state using verified MFT authority model | PBZ-025 | NET-10, NET-12 |
+| PBZ-026 | Replicate movement, charges, crouch and impulse state using the verified MFT owner-simulated model; extend host plausibility validation for dodges, jumps, knockback, pads, portals, gravity and purchased speed | PBZ-025 | NET-10, NET-12 |
 | PBZ-027 | Build original stickman collision rig with thin limbs and distinct head hitbox | PBZ-026 | CMB-09, UI-06 |
 | PBZ-028 | Integrate team/FFA colors, nameplate policy and identity presentation | PBZ-027 | UI-06 |
 
@@ -86,15 +87,16 @@ Milestone checkpoint: record completed tasks, focused evidence and any unresolve
 | Task ID | Deliverable | Prior task (planned order) | Focused acceptance references |
 |---|---|---|---|
 | PBZ-029 | Create marker, hopper, gas and barrel equipment data and starting loadout | PBZ-028 | EQ-01 |
-| PBZ-030 | Implement host-validated firing cadence and automatic trigger | PBZ-029 | EQ-02 |
+| PBZ-030 | Implement host-validated firing cadence and automatic trigger; bind fire (mouse and controller) through the inherited input system | PBZ-029 | EQ-02 |
 | PBZ-031 | Implement independent hopper feeding ceiling and capacity tiers | PBZ-030 | EQ-02, EQ-03 |
 | PBZ-032 | Implement independent gas capacity and consumption | PBZ-031 | EQ-06 |
-| PBZ-033 | Implement reload timing, repeat-input handling and unlimited reserve | PBZ-032 | EQ-03, EQ-05 |
+| PBZ-033 | Implement reload timing, repeat-input handling and unlimited reserve; bind reload (keyboard and controller) | PBZ-032 | EQ-03, EQ-05 |
 | PBZ-034 | Support concurrent firing/reload with atomic ammunition accounting | PBZ-033 | EQ-04, EQ-05 |
 | PBZ-035 | Implement instant gas refill zone and idempotent entry | PBZ-034 | EQ-07 |
 | PBZ-036 | Implement CO2/compressed-air distinction and effect hook | PBZ-035 | EQ-08 |
 | PBZ-037 | Implement barrel tier projectile velocity and range | PBZ-036 | EQ-09 |
-| PBZ-038 | Implement crosshair-aligned visible ballistic projectile simulation, no spread or physical recoil | PBZ-037 | CMB-08 |
+| PBZ-178 | Decide and prototype the networked projectile model: fire requests, host-authoritative simulation, lag-compensated hit validation against owner-simulated players, client-side visual projectiles and a bandwidth budget for eight players at maximum fire rate; record it in combat.md | PBZ-037 | CMB-06, CMB-20, NET-12 |
+| PBZ-038 | Implement crosshair-aligned visible ballistic projectile simulation, no spread or physical recoil | PBZ-178 | CMB-08 |
 | PBZ-039 | Implement swept collision and body/head classification against players and geometry | PBZ-038 | CMB-09 |
 | PBZ-040 | Implement authoritative per-shot terminal results and bounded firing-order ledger | PBZ-039 | CMB-06, CMB-20 |
 | PBZ-041 | Implement five consecutive enemy hits elimination | PBZ-040 | CMB-01 |
@@ -116,7 +118,8 @@ Milestone checkpoint: record completed tasks, focused evidence and any unresolve
 | Task ID | Deliverable | Prior task (planned order) | Focused acceptance references |
 |---|---|---|---|
 | PBZ-051 | Implement host-owned phase machine with round/cycle identities and timers | PBZ-050 | SES-01, SES-02 |
-| PBZ-052 | Implement initial ready-to-battle flow without initial shopping | PBZ-051 | SES-01, EQ-01 |
+| PBZ-179 | Implement the per-round arena lifecycle: replace or reset the arena between rounds without leaving the match, peer load barrier with timeout, arena identity in snapshots and WorldSync entity re-registration | PBZ-051 | SES-02, GEN-15, NET-06 |
+| PBZ-052 | Implement initial ready-to-battle flow without initial shopping | PBZ-179 | SES-01, EQ-01 |
 | PBZ-053 | Implement death and three-second respawn countdown at fixed spawn | PBZ-052 | SES-04 |
 | PBZ-054 | Implement full resource refill and life reset on respawn | PBZ-053 | EQ-10, SES-04 |
 | PBZ-055 | Implement three-second protection ending on firing and validate protected interactions | PBZ-054 | SES-05, SES-06 |
@@ -135,9 +138,8 @@ Milestone checkpoint: record completed tasks, focused evidence and any unresolve
 | PBZ-068 | Implement ten-round cycle scoreboard and most-wins determination | PBZ-067 | SES-07 |
 | PBZ-069 | Implement host continuation choice and another ten rounds retaining build/wallet | PBZ-068 | SES-08 |
 | PBZ-070 | Implement endless phase with economy frozen and no timer | PBZ-069 | SES-09, ECO-12 |
-| PBZ-071 | Implement host seed regeneration in endless while retaining builds | PBZ-070 | SES-10 |
-| PBZ-072 | Implement clean return to lobby/new session resets and cleanup | PBZ-071 | SES-11, ECO-12 |
-| PBZ-073 | Implement host-validated team switching via scoreboard with accounting policy | PBZ-072 | NET-08, NET-09, ECO-06 |
+| PBZ-072 | Implement clean return to lobby/new session resets and cleanup | PBZ-070 | SES-11, ECO-12 |
+| PBZ-073 | Implement host-validated team switching via scoreboard with accounting policy (lift the inherited lobby-only team rule for matches) | PBZ-072 | NET-08, NET-09, ECO-06 |
 
 Milestone checkpoint: record completed tasks, focused evidence and any unresolved dependencies; perform only necessary cross-system checks and continue automatically.
 
@@ -165,6 +167,7 @@ Milestone checkpoint: record completed tasks, focused evidence and any unresolve
 | PBZ-090 | Implement persistent local seed library schema, version compatibility and migration | PBZ-089 | GEN-03 |
 | PBZ-091 | Implement copy/import/save/rename/favorite/delete seed operations | PBZ-090 | GEN-03 |
 | PBZ-092 | Implement random/custom/mixed rotations and compatible roster handling | PBZ-091 | GEN-03, GEN-15 |
+| PBZ-071 | Implement host seed regeneration in endless while retaining builds (moved after PBZ-092: needs the generator, descriptor replication and rotations) | PBZ-092 | SES-10 |
 
 Milestone checkpoint: record completed tasks, focused evidence and any unresolved dependencies; perform only necessary cross-system checks and continue automatically.
 
@@ -173,7 +176,7 @@ Milestone checkpoint: record completed tasks, focused evidence and any unresolve
 
 | Task ID | Deliverable | Prior task (planned order) | Focused acceptance references |
 |---|---|---|---|
-| PBZ-093 | Implement variable gravity for players and projectiles including extreme profiles | PBZ-092 | GEN-07, MOV-10 |
+| PBZ-093 | Implement variable gravity for players and projectiles including extreme profiles | PBZ-071 | GEN-07, MOV-10 |
 | PBZ-094 | Implement ice friction and water movement zones | PBZ-093 | GEN-08, MOV-10 |
 | PBZ-095 | Implement wind and fan force volumes | PBZ-094 | GEN-08, MOV-10 |
 | PBZ-096 | Implement directional launch pads | PBZ-095 | GEN-08, MOV-10 |
@@ -200,13 +203,13 @@ Milestone checkpoint: record completed tasks, focused evidence and any unresolve
 
 | Task ID | Deliverable | Prior task (planned order) | Focused acceptance references |
 |---|---|---|---|
-| PBZ-112 | Register equipment, pending shots, life and movement state for recovery | PBZ-111 | NET-03, NET-06 |
-| PBZ-113 | Register wallets, purchases, team state and scoring ledgers for recovery | PBZ-112 | NET-03, ECO-11 |
-| PBZ-114 | Register descriptors, dynamic platforms, portals, loot and objectives for recovery | PBZ-113 | GEN-14, NET-06 |
-| PBZ-115 | Register phase timers, shop ready state and round/cycle results for recovery | PBZ-114 | NET-06, NET-07 |
+| PBZ-112 | Verify and complete recovery registration of equipment, pending shots, life and movement state | PBZ-111 | NET-03, NET-06 |
+| PBZ-113 | Verify and complete recovery registration of wallets, purchases, team state and scoring ledgers | PBZ-112 | NET-03, ECO-11 |
+| PBZ-114 | Verify and complete recovery registration of descriptors, dynamic platforms, portals, loot and objectives | PBZ-113 | GEN-14, NET-06 |
+| PBZ-115 | Verify and complete recovery registration of phase timers, shop ready state and round/cycle results | PBZ-114 | NET-06, NET-07 |
 | PBZ-116 | Implement reservation expiry, disconnect body policy and kick exclusions | PBZ-115 | NET-04 |
 | PBZ-117 | Restore new authority exactly once and reject stale host events | PBZ-116 | NET-05, NET-06, NET-07 |
-| PBZ-118 | Validate client action identity, ranges, rates, phase and ownership | PBZ-117 | NET-11 |
+| PBZ-118 | Audit and complete validation of client action identity, ranges, rates, phase and ownership | PBZ-117 | NET-11 |
 | PBZ-119 | Verify packet budgets, ordering, latency and bounded queues with local fixtures | PBZ-118 | NET-12, CMB-20 |
 | PBZ-120 | Verify recovery during settlement and prevent duplicate money, deaths or loot | PBZ-119 | ECO-11, CMB-19 |
 | PBZ-121 | Verify team switches with pending projectiles, objective occupancy and fixed spawn policy | PBZ-120 | NET-09 |
@@ -223,7 +226,7 @@ Milestone checkpoint: record completed tasks, focused evidence and any unresolve
 | PBZ-124 | Create original logo and anime-inspired shared theme using owner direction | PBZ-123 | UI-01 |
 | PBZ-125 | Build animated main-menu background and original visual identity | PBZ-124 | UI-01, UI-10 |
 | PBZ-126 | Reskin main menu, host/join and lobby using inherited UI components | PBZ-125 | UI-01, UI-03 |
-| PBZ-127 | Reskin settings and pause menus; hide unsupported settings | PBZ-126 | UI-01, UI-12 |
+| PBZ-127 | Reskin settings and pause menus; hide unsupported settings; menus never pause the live match | PBZ-126 | UI-01, UI-12, SES-12 |
 | PBZ-128 | Build scoreboard, team-change controls and administration integration | PBZ-127 | UI-01, NET-08 |
 | PBZ-129 | Build categorized practical shop UI with component compatibility and purchase feedback | PBZ-128 | UI-01, ECO-08 |
 | PBZ-130 | Build arcade HUD for score, timer, ammo, gas, jumps, dodge cooldown, money and objectives | PBZ-129 | UI-04 |
@@ -265,7 +268,7 @@ Milestone checkpoint: record completed tasks, focused evidence and any unresolve
 | Task ID | Deliverable | Prior task (planned order) | Focused acceptance references |
 |---|---|---|---|
 | PBZ-152 | Adapt F3 diagnostics for generation seed, authority and performance without secrets | PBZ-151 | DEV-01 |
-| PBZ-153 | Implement authorized F4 inspection and F5 developer menu or compatible inherited tools | PBZ-152 | DEV-02 |
+| PBZ-153 | Implement authorized F4 inspection and F5 developer menu, consolidating the inherited F7/F8/F9 development keys | PBZ-152 | DEV-02 |
 | PBZ-154 | Add seed generation, map/spawn inspection and connectivity probes | PBZ-153 | DEV-03, GEN-05 |
 | PBZ-155 | Add test-only grants, upgrades, aura forcing and phase controls | PBZ-154 | DEV-03 |
 | PBZ-156 | Add physics/hitbox/projectile diagnostics and automated target fixtures | PBZ-155 | DEV-03, DEV-04 |
@@ -302,13 +305,33 @@ Milestone checkpoint: record completed tasks, focused evidence and any unresolve
 
 ## 15. Coverage and final gate
 
-The inventory references 142 distinct acceptance IDs from TESTING.md (143 identified table cases). The referenced acceptance descriptions are authoritative; final regression selects meaningful combined tests rather than duplicating every check.
+The inventory references all 143 acceptance IDs defined in TESTING.md. The referenced acceptance descriptions are authoritative; final regression selects meaningful combined tests rather than duplicating every check.
 
-Additional acceptance cases to cover in final regression: SES-12.
+SES-12 is now referenced by PBZ-127; every TESTING.md case is referenced by at least one task.
 
-Before authorization, reconcile the actual MFT v1.1.0 architecture and networking APIs, exact project identity, branch and Jira project, release access policy, EOS credentials isolation and remaining GAME.md §17 defaults. Do not silently resolve owner decisions. Verify the task inventory against the approved documents and record any scope changes.
+Reconciled during PBZ-00 initialization: actual MFT v1.1.0 architecture and networking APIs (`docs/features/architecture.md`, `networking.md`), project identity, isolation, export identity and this inventory. Still required before authorization: owner approval of the inventory changes in §16, the run branch name, the release access policy, the EOS credentials decision (CLAUDE.md §4.4) and the remaining GAME.md §17 defaults. Do not silently resolve owner decisions.
 
 At delivery, report automated versus human evidence, remaining blockers and exact tested commit. Export and package the complete Windows build; publish only under verified access restrictions. No direct main commits, PR before human approval, or merge without explicit authorization. If an external dependency prevents delivery, report it truthfully rather than claiming completion. The human owner performs final real EOS and subjective playtesting.
+
+## 16. Inventory reconciliation (revision 2, PBZ-00)
+
+Owner approval required. Denominator 175 → 176. Task IDs keep their original numbers; added tasks take new numbers, so IDs are not in table order.
+
+| Change | Tasks | Rationale |
+|---|---|---|
+| Retired (done before the run) | PBZ-002, PBZ-004, PBZ-007 | The inherited inventory and reconciled architecture/networking documents, the independent product identity (name, version, app ID, data directory, compatibility identity) and the export identity were delivered and verified by PBZ-00 initialization. Keeping them would either count pre-run work as run progress or repeat it. PBZ-001 re-verifies them at run start |
+| Reworded (external tracker mapping removed) | PBZ-003 | No external issue tracker; the run ledger lives in STATUS.md (owner instruction, 2026-12-07) |
+| Added | PBZ-176 graybox arena | M02–M04 need a playable static arena long before generated arenas (M05). The inherited `world/test_map` is MFT demonstration content to be isolated by PBZ-010 |
+| Added | PBZ-177 lobby match configuration | GAME.md §3 step 2 (host configures capacity 2–8, teams or FFA, rotation, shared income) had no task. MFT fixes team mode in project settings (`teams/enabled`) and allows capacity 1 |
+| Added | PBZ-178 projectile network model | Highest technical risk: hit registration against owner-simulated movement, latency fairness and the 1170-byte EOS packet limit at high fire rates. Decide before PBZ-038–040 build on it |
+| Added | PBZ-179 per-round arena lifecycle | MFT loads one map scene per match (`game/match_scene`); Painting Ball Z needs a different arena every round with a load barrier and entity re-registration. Needed before the ten-round cycle (PBZ-068) |
+| Moved | PBZ-071 after PBZ-092 | Endless seed regeneration needs the generator, descriptor replication and rotations from M05 |
+| Reworded scope | PBZ-009, PBZ-010, PBZ-030, PBZ-033 | Name the inherited input actions to retire (push_to_talk, sprint, toggle_view, throw, drop, flashlight) and the new bindings (fire, reload; dodge is PBZ-015). Inherited sprint uses Shift and throw uses the left mouse button, which Painting Ball Z needs for dodge and fire |
+| Reworded scope | PBZ-012, PBZ-112–115, PBZ-118 | CLAUDE.md §4.2 requires each system to be networked and recoverable from its initial design; M07 verifies and completes rather than adding registration late |
+| Reworded scope | PBZ-026 | The inherited host movement plausibility check (speed tolerance and excess budget) would reject dodges, knockback, pads, portals and purchased speed unless extended |
+| Reworded scope | PBZ-073 | Inherited team changes are lobby-only |
+| Reworded scope | PBZ-153 | Consolidate the inherited F7/F8/F9 development keys into F5 instead of adding more function keys |
+| Coverage | PBZ-127 | SES-12 was unreferenced |
 
 ## Acceptance reference index
 

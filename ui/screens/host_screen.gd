@@ -1,10 +1,10 @@
 extends Control
-## Host Game: lobby name, visibility, capacity (1..product/max_players), late-join preference.
+## Host Game: lobby name, visibility, capacity (1..product/max_players). Painting Ball Z never lets
+## new players join a running match (PBZ-008); reconnection into a reserved place always works.
 
 var _name: LineEdit
 var _visibility: OptionButton
 var _capacity: SpinBox
-var _late_join: CheckBox
 
 
 func _ready() -> void:
@@ -29,11 +29,9 @@ func _ready() -> void:
 	_capacity.value = Product.max_players()
 	cap_row.add_child(_capacity)
 	box.add_child(cap_row)
-	_late_join = CheckBox.new()
-	_late_join.text = "Allow joining a match in progress"
-	_late_join.button_pressed = Product.default_late_join()
-	_late_join.tooltip_text = "Players who lose their connection can always return, even when this is off."
-	box.add_child(_late_join)
+	var note := UIKit.label("New players cannot join a match in progress. Players who lose their connection can return to their place for %d minutes." % roundi(float(Product.online("reservation_sec", 180.0)) / 60.0), &"DimLabel")
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(note)
 	box.add_child(UIKit.spacer(4))
 	var row := UIKit.hbox()
 	row.alignment = BoxContainer.ALIGNMENT_END
@@ -50,7 +48,7 @@ func _create() -> void:
 		name = lobby_name if lobby_name != "" else "%s's lobby" % Settings.get_player_name(),
 		public = _visibility.selected == 0,
 		capacity = int(_capacity.value),
-		late_join = _late_join.button_pressed,
+		late_join = false,
 	})
 
 

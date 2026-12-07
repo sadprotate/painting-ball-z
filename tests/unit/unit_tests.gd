@@ -1157,6 +1157,23 @@ func test_admission_rules() -> void:
 	check(admit.call(hello, c2).reason.contains("Invalid"), "peer 1 is the host")
 
 
+## PBZ-008: no new joins into a running match; reserved players still return (NET-02/NET-03).
+func test_pbz_no_late_join() -> void:
+	check(not Product.late_join_allowed(), "late joining is disabled by product configuration")
+	check(not Product.default_late_join(), "the Host Game default cannot enable late joining")
+	var hello := {game = Product.app_id(), protocol = Product.protocol_version(), app_version = Product.version(), user_id = "new"}
+	var roster := {host = {user_id = "host", away = false}, back = {user_id = "back", away = true}}
+	for phase: String in ["active", "starting", "loading"]:
+		var ctx := {excluded = {}, pending = [], roster = roster, state = phase, late_join = Product.late_join_allowed(),
+			capacity = 8, peer_id = 5, restoring = false}
+		var r := Session.admission(hello, "", ctx)
+		check(r.reason != "" and not r.rejoin, "new player refused while %s" % phase)
+		var back := hello.duplicate()
+		back.user_id = "back"
+		r = Session.admission(back, "", ctx)
+		check(r.reason == "" and r.rejoin if phase == "active" else true, "reserved player returns while %s" % phase)
+
+
 ## Tasks 15-16, 9: reservations on the host (no network needed), the session section and the
 ## away flag on the wire.
 ## PBZ-00 initialization: Painting Ball Z application isolation. PBZ temporarily shares the

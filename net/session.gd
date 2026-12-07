@@ -351,6 +351,7 @@ func host_lobby(options: Dictionary) -> void:
 	var generation := _begin(State.CREATING)
 	var opts := options.duplicate()
 	opts.host_name = Settings.get_player_name()
+	opts.late_join = bool(opts.get("late_join", false)) and Product.late_join_allowed()  # PBZ-008
 	AppLog.info("session", "Creating %s lobby '%s' (capacity %d)." % [
 		"public" if opts.get("public", true) else "private", opts.get("name", ""), opts.get("capacity", 0)])
 	var created := await Online.provider.create_lobby(opts)

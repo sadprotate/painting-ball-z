@@ -21,7 +21,7 @@ The four classes below are kept current as roadmap tasks land. "Inherited" means
 **2. Inherited but needing adaptation or removal (roadmap task):**
 | Inherited | Painting Ball Z requirement | Task |
 | --- | --- | --- |
-| Late join (`online/default_late_join=true`, Host dialog option) | No new joins into an active game; reconnection stays | PBZ-008 |
+| Late join (`online/default_late_join=true`, Host dialog option) | Done (PBZ-008): `online/late_join_allowed=false`, option removed; reconnection stays | PBZ-008 |
 | Voice chat (`Voice`, voice devices, intercoms, radios, recorder, push-to-talk, voice settings) | Removed from the game; text chat and moderation stay | PBZ-009 |
 | Third-person view (`game/third_person_enabled=true`), sprint and stamina | Removed | PBZ-010 |
 | Demonstration map `world/test_map/` (beach ball, doors, switches, lights, signs, flashlight, sound station) | Isolated as test fixtures; replaced by a graybox arena, then generated arenas | PBZ-010, PBZ-176 |

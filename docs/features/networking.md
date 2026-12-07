@@ -51,7 +51,12 @@ Verification (PBZ-00): automated, without EOS — `core_config_test` (identity, 
 
 ## No new joins into an active game (PBZ-008)
 
-MFT allows joining a match in progress when the host enables it (`online/default_late_join`, currently `true`, and the Host dialog option "Allow joining a match in progress"). Painting Ball Z forbids new joins after the match starts; reconnection into a reserved place stays (MFT already supports returning to a reserved place with late joining off, archived Batch 04 test B5). PBZ-008 sets the default off, removes the host option and keeps the admission refusal for unknown identities during a match.
+Painting Ball Z forbids new joins after the match starts; reconnection into a reserved place stays (NET-02, NET-03).
+- `online/late_join_allowed=false` (new key, read by `Product.late_join_allowed()`) is the hard switch; `online/default_late_join=false` and `Product.default_late_join()` can never enable it while the switch is off.
+- `Session.host_lobby` forces `late_join = false` into the provider options and the session's lobby dictionary whatever the caller asks, so the advertised lobby attribute (`LATEJOIN`), the client precheck ("This match is in progress and does not allow late joining.") and the host admission rule all refuse new identities once the match is active; during STARTING/LOADING a new identity gets the retryable "The match is starting" refusal and then the final one.
+- Returning players are unaffected: `Session.admission` admits a roster identity that is away (or announces a rejoin) before the late-join rule, within the three-minute reservation (`online/reservation_sec`).
+- Host Game screen: the "Allow joining a match in progress" option was removed and replaced by a note explaining the rule and the reservation time.
+- Tests: unit `test_pbz_no_late_join` (product switch, new identity refused while active/starting/loading, reserved player admitted while active) and `test_admission_rules` PASS; session pair with UI over ENet PASS. The inherited e2e roles that exercise late joining (`client_late_recover`, `cycles`, group/recovery hosts passing `late_join = true`) now see the refusal; they are ported to Painting Ball Z rules with the recovery tasks (PBZ-116, PBZ-117).
 
 ## Voice removal plan (PBZ-009)
 

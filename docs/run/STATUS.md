@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`8/177 completed | 4.5% | 0 in progress | 0 blocked | 169 pending | human validation pending: 1 tasks`
+`9/177 completed | 5.1% | 0 in progress | 0 blocked | 168 pending | human validation pending: 1 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 8 | |
+| Completed | 9 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 169 | Includes deferred tasks |
+| Pending (remaining) | 168 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
 | Human validation pending | 1 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 4.5% | |
+| Overall completion | 5.1% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M01 |
-| Current task | PBZ-012 |
-| Last completed task | PBZ-011 |
-| Next eligible task | PBZ-012 |
+| Current task | PBZ-177 |
+| Last completed task | PBZ-012 |
+| Next eligible task | PBZ-177 |
 | Latest checkpoint commit | Run branch `PBZ-01-PG` at `f4b4fd0` (pre-run baseline) |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -48,7 +48,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 
 | Milestone | Scope | Tasks | Completed | Progress |
 | --- | --- | ---: | ---: | ---: |
-| M01 | Foundation and run bootstrap | 12 | 8 | 66.7% |
+| M01 | Foundation and run bootstrap | 12 | 9 | 75.0% |
 | M02 | Movement and player representation | 15 | 0 | 0.0% |
 | M03 | Weapons and combat primitives | 23 | 0 | 0.0% |
 | M04 | Session lifecycle and economy | 23 | 0 | 0.0% |
@@ -59,7 +59,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **8** | **4.5%** |
+| **Total** | | **177** | **9** | **5.1%** |
 
 ## Task ledger
 
@@ -74,8 +74,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-008 | M01 | PBZ-006 | NET-02, NET-03 | completed | NET-02/NET-03: unit test_pbz_no_late_join + test_admission_rules PASS; compile 147/0; run_pair client --e2e-with-app PASS (ENet); recovery group ported in PBZ-009 (late joins refused) PASS; NET-02 across cinematic/shop/results phases re-verified in PBZ-116/PBZ-167 | `fa128bd` | — |
 | PBZ-009 | M01 | PBZ-008 | BASE-05, NET-13 | completed | BASE-05/NET-13: voice_enabled=false (no RTC room/transport/mic), push_to_talk removed, Voice settings hidden, voice UI/F7/--voice-selftest gated; unit 53/0, compile 147/0, settings probe set/check PASS; ENet admin, recovery (ported), vote, devkeys, gameplay_ui PASS | `f5ffee8` | — |
 | PBZ-010 | M01 | PBZ-009 | BASE-05 | completed | BASE-05: sprint/stamina/third-person/toggle_view/throw/drop/flashlight actions and settings removed, protocol 6; demo map isolated in tests/fixtures (not exported); compile 146/0, unit 53/0, core config, player/map/acoustics probes PASS; ENet objects, gameplay_ui, admin pairs and recovery, capacity, migration groups PASS | `d1141d1` | — |
-| PBZ-011 | M01 | PBZ-010 | MOV-12, EQ-11 | completed | MOV-12/EQ-11 foundation: BalanceConfig (all BALANCE.md values, derived formulas, price formula, purchase refusals, safety envelope, validation), stable BalanceIds, fingerprint in handshake/F3/log; unit 57/0 (4 balance tests), compile 151/0, core config PASS, ENet gameplay pair PASS | (this commit) | — |
-| PBZ-012 | M01 | PBZ-011 | NET-03, NET-05 | pending | — | — | — |
+| PBZ-011 | M01 | PBZ-010 | MOV-12, EQ-11 | completed | MOV-12/EQ-11 foundation: BalanceConfig (all BALANCE.md values, derived formulas, price formula, purchase refusals, safety envelope, validation), stable BalanceIds, fingerprint in handshake/F3/log; unit 57/0 (4 balance tests), compile 151/0, core config PASS, ENet gameplay pair PASS | `372cd94` | — |
+| PBZ-012 | M01 | PBZ-011 | NET-03, NET-05 | completed | NET-03/NET-05 foundation: GameIds (cycle/round/round serial/lives/event serial, composite keys), GameSystem base (StateSync section, replication, request identity, rate budget), GameState autoload, Wire validators; unit 60/0, compile 155/0; ENet migration group (ids through transfer and crash) and recovery group PASS | (this commit) | — |
 | PBZ-177 | M01 | PBZ-012 | SES-01, NET-01 | pending | — | — | — |
 | PBZ-013 | M01 | PBZ-177 | DEV-04 | pending | — | — | — |
 | PBZ-176 | M01 | PBZ-013 | MOV-07, MOV-09, EQ-07 | pending | — | — | — |
@@ -275,6 +275,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-010 | BASE-05 | compile (146, roots incl. `tests/fixtures`), unit (53), core config (protocol 6), `player_probe`, `map_probe`, `acoustics_probe` (fixture map) | PASS: 0 failures; no sprint/stamina/third-person paths left |
 | PBZ-010 | BASE-05/NET-02/NET-03 | ENet `run_pair.sh` objects, gameplay_ui (`--e2e-with-app`), admin; `run_group.sh` recovery, capacity (host + 3), migration (`--reservation-sec=8`) | PASS (ENet, not EOS); migration first failed on a leftover voice step (made conditional on `voice_enabled`, rerun PASS) |
 | PBZ-011 | MOV-12/EQ-11 (foundation) | unit (57, incl. `test_balance_fixed_rules`, `_formulas`, `_extremes_and_refusals`, `_validation_and_identity`), compile (151), core config; ENet `host_play:client_play --e2e-with-app` | PASS; full MOV-12 stress (PBZ-026) and EQ-11 shop requests (M04) verified by their tasks |
+| PBZ-012 | NET-03/NET-05 (identifiers) | unit (60, incl. `test_game_ids`, `test_game_state_system`, `test_wire_validators`), compile (155); ENet migration group (transfer, follower replication, successor crash: round/lives/event serial kept, event ids skip ahead) and recovery group | PASS (ENet, not EOS); first migration run failed on a test race (follower checked after the successor's next round), sequenced with a mark, rerun PASS |
 
 ## Technical decisions
 
@@ -290,6 +291,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-010 | Demo map moved to `tests/fixtures/test_map/` (excluded from export) and kept as `game/match_scene` until the PBZ-176 graybox arena; props/doors/switches/lamps/signs/flashlight/voice-device scripts stay in `game/` as fixture-only systems; `throw`/`drop`/`flashlight` actions removed but still settable by scripted test input so the recovery, migration and authorization e2e roles keep running; demo `ball_*` sounds stay until the audio production replaces the library | CLAUDE.md §2.3 (never weaken tests), §5 (remove game-facing demo content without deleting reusable internals) |
 | PBZ-010 | Third-person review captures (`--shot-tp`, `character_shot --tp`) become an external art-review camera, not a player view | ART_DIRECTION self-critique needs full-body captures; GAME.md: no third-person gameplay |
 | PBZ-011 | `BalanceConfig` script defaults are the single source (resource file stores no overrides); fixed owner rules enforced by unit tests, not by `validate()`, so developer tools can shorten phases; safety envelope 100 m/s speed, 60 m/s impact, money limit 10⁹ (provisional until PBZ-026); balance fingerprint added to the join handshake under protocol 6 | BALANCE.md §1, §4, §6; CLAUDE.md §4.2 (central configuration), §7 version policy |
+| PBZ-012 | `GameSystem` base class (section registration, host replication, request identity, rate budget, reset) for every Painting Ball Z system; `GameState` autoload owns round/life/event ids; clients ignore snapshot copies and use replication; a new host skips event ids ahead by 2²⁰ instead of replicating every event | CLAUDE.md §4.2 (networked and recoverable from the first design), ROADMAP §16 reworded PBZ-012 |
 
 ## Outstanding questions
 

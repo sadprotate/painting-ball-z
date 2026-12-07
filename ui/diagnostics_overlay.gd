@@ -85,6 +85,7 @@ func _process(delta: float) -> void:
 		"EOS library: %s" % ("loaded" if Online.is_eos_library_loaded() else "NOT LOADED"),
 		"Profile: %s" % Profile.display_name(),
 		"Balance: %s" % Balance.describe(),
+		"Game ids: %s" % GameState.describe(),
 		"Session state: %s%s" % [Session.State.keys()[Session.state], " (host)" if Session.is_host else ""],
 		"Connection: %s" % Session.connection_status_text(),
 		"Transport link: %s" % (provider.transport_links() if provider.transport_links() != "" else "-"),

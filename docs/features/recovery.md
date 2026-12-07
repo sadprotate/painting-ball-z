@@ -133,7 +133,9 @@ everything (`SessionRecovery.abort`, phase TERMINATED/reset).
 ### State registry and snapshots (Tasks 08–10)
 - Sections (scope, owner): `session` (SESSION, Session: match id, state, host, roster incl. away
   entries, reservations as seconds left, exclusions, admin mutes, late-join setting, next join order),
-  `admin` (SESSION, Admin: vote cooldown ages, next vote id), `players` (WORLD, WorldSync: position,
+  `admin` (SESSION, Admin: vote cooldown ages, next vote id), `groups` (SESSION, Groups), `game_ids`
+  (SESSION, GameState, PBZ-012: cycle, round, round serial, lives, event serial; architecture.md
+  "Authoritative identifiers"; later Painting Ball Z systems add theirs through `GameSystem`), `players` (WORLD, WorldSync: position,
   rotation, velocity, crouch, flashlight; sprint, stamina and the third-person flag removed by PBZ-010), `entities` (WORLD,
   WorldSync: every `NetEntity.get_state()` — doors, switches, props incl. holder, voice devices). Chat
   history is not part of snapshots; a returning client keeps its own (hello `chat` count), a new one
@@ -320,7 +322,9 @@ unsent work is lost. Players see "Recovering session..." and then "X is now the 
   `client_cancel_recover` (`--reservation-sec=30`; ported to Painting Ball Z's no-late-join rule in PBZ-009: reservation + reconnect with kept position, team/colour and freeze; second client: interruption → Leave while reconnecting: main menu at once, stays there 4 s, lobby/world/snapshots/roster/epoch/voice/rejoin record released, then joining again is refused as a late join while the host still holds its reservation; first client: intentional leave releases the place at once, then its join is refused "does not allow late joining"; kick exclusion is covered by the admin pair and `test_admission_rules`); migration group
   `host_migrate` + `client_succ_migrate` + `client_follow_migrate` (voluntary transfer, new host
   crash → deterministic successor at epoch 2, ball holder and door kept, reservation expiry, End
-  Session without migration); pairs `host_leave`/`host_crash` + `client_hostleft` (the other player
+  Session without migration; PBZ-012: round, lives and event serial carried by the transfer and
+  replicated to the follower, a round begun by the successor kept through its crash, event ids
+  skip ahead after each takeover); pairs `host_leave`/`host_crash` + `client_hostleft` (the other player
   takes over the lobby). All in `tests/run_regression.sh` (groups run with `--reservation-sec=8`).
   v1.1.0 adds to these roles: the late joiner gets a team and a colour, the reconnected player keeps
   its team and colour, and nameplates are checked after late join, reconnection, kick, host transfer

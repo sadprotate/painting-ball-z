@@ -1314,6 +1314,96 @@ func test_balance_validation_and_identity() -> void:
 	check(Session._hello().get("balance", "") == Balance.fingerprint(), "the client hello carries the fingerprint")
 
 
+## PBZ-012: authoritative identifiers (rounds, lives, events) are monotonic, round-trip through
+## plain data and reject malformed or hostile sections (NET-03/NET-05 foundations).
+func test_game_ids() -> void:
+	var ids := GameIds.new()
+	check(ids.round_serial == 0 and ids.round_in_cycle == -1 and ids.signature() == "c0 r-1 s0 e0 []", "initial identifiers")
+	check(ids.begin_round() == 1 and ids.round_in_cycle == 0 and ids.begin_round() == 2 and ids.round_in_cycle == 1, "rounds advance")
+	check(ids.begin_round(true) == 3 and ids.cycle == 1 and ids.round_in_cycle == 0, "a new cycle restarts at map 0, serial keeps rising")
+	check(ids.begin_life("a") == 1 and ids.begin_life("a") == 2 and ids.begin_life("b") == 1, "lives per player")
+	check(ids.is_current_life("a", 2) and not ids.is_current_life("a", 1) and not ids.is_current_life("c", 0), "stale lives are not current")
+	check(ids.next_event() == 1 and ids.next_event() == 2, "events numbered")
+	check(GameIds.life_key("a", 2) != GameIds.life_key("a", 1) and GameIds.reward_key(3, 1, "a") != GameIds.reward_key(3, 2, "a")
+		and GameIds.reward_key(3, 1, "a") != GameIds.reward_key(4, 1, "a"), "composite keys distinct")
+	var copy := GameIds.new()
+	check(copy.restore(ids.capture()) and copy.signature() == ids.signature(), "capture/restore round trip")
+	check(bytes_to_var(var_to_bytes(ids.capture())) is Dictionary and copy.restore(bytes_to_var(var_to_bytes(ids.capture()))), "survives var_to_bytes")
+	var hostile := [
+		null, [], {cycle = 0, round = 0, serial = 0, events = 0}, {cycle = 0.0, round = 0, serial = 0, events = 0, lives = {}},
+		{cycle = -1, round = 0, serial = 0, events = 0, lives = {}}, {cycle = 0, round = -2, serial = 0, events = 0, lives = {}},
+		{cycle = 0, round = 0, serial = GameIds.MAX_SERIAL + 1, events = 0, lives = {}},
+		{cycle = 0, round = 0, serial = 0, events = 0, lives = {"a b": 1}}, {cycle = 0, round = 0, serial = 0, events = 0, lives = {a = "1"}},
+		{cycle = 0, round = 0, serial = 0, events = 0, lives = {a = -1}}, {cycle = 0, round = 0, serial = 0, events = 0, lives = {5: 1}},
+	]
+	var big := {}
+	for i in GameIds.MAX_PLAYERS_TRACKED + 1:
+		big["u%d" % i] = 1
+	hostile.append({cycle = 0, round = 0, serial = 0, events = 0, lives = big})
+	for i in hostile.size():
+		check(GameIds.validate(hostile[i]) != "" and not copy.restore(hostile[i]), "hostile identifiers %d rejected" % i)
+	check(copy.signature() == ids.signature(), "rejected data leaves the identifiers unchanged")
+	ids.reset()
+	check(ids.signature() == "c0 r-1 s0 e0 []", "reset")
+
+
+## PBZ-012: the GameState system registers its section, replicates as host, adopts as new host,
+## ignores snapshot copies as a client, resets with the session; request identity and rate budget.
+func test_game_state_system() -> void:
+	Session._reset_session()
+	GameState._reset_state()
+	check(StateSync.registry.has(GameState.SECTION) and StateSync.registry.version_of(GameState.SECTION) == 1, "game_ids section registered")
+	var order := StateSync.registry.order()
+	check(order.find(GameState.SECTION) > order.find("session"), "game_ids restores after the session section")
+	check(GameState.host_begin_round() == 0 and GameState.host_next_event() == 0, "clients cannot issue identifiers")
+	Session.is_host = true
+	Session.lobby = {code = "ABCDEF", capacity = 4, late_join = false, name = "T", public = true}
+	Session._next_order = 0
+	Session._add_roster_entry("host", 1, "Host", true)
+	Session._add_roster_entry("p2", 5, "Pat", false)
+	check(GameState.host_begin_round() == 1 and GameState.host_begin_life("p2") == 1 and GameState.host_begin_life("ghost") == 0,
+		"host issues rounds and lives for roster players only")
+	var event := GameState.host_next_event()
+	var sections := StateSync.registry.capture({}, [StateRegistry.Scope.SESSION])
+	check(sections.has(GameState.SECTION) and (sections[GameState.SECTION].d as Dictionary).get("serial") == 1, "host captures the identifiers")
+	var saved: Dictionary = sections[GameState.SECTION].d
+	GameState._reset_state()
+	GameState._restore_section(saved, {as_host = false})
+	check(GameState.round_id() == 0, "a client ignores snapshot copies")
+	GameState._restore_section(saved, {as_host = true})
+	check(GameState.round_id() == 1 and GameState.life_of("p2") == 1 and GameState.ids.event_serial == event + GameState.EVENT_GAP_AFTER_TAKEOVER,
+		"a new host adopts the identifiers and skips ahead in event numbers")
+	Session.is_host = false
+	GameState._replicate_state({cycle = 0, round = 4, serial = 9, events = 1, lives = {p2 = 3}})
+	check(GameState.round_id() == 9 and GameState.life_of("p2") == 3, "a client applies the host's replication")
+	GameState._replicate_state({cycle = "x"})
+	check(GameState.round_id() == 9, "a client ignores malformed replication")
+	check(GameState.request_user() == "", "request identity only on the host")
+	Session.is_host = true
+	var allowed := 0
+	for i in 10:
+		if GameState.allow_request("p2", "test", 2.0, 3.0):
+			allowed += 1
+	check(allowed == 3 and GameState.allow_request("p3", "test", 2.0, 3.0), "rate budget per player and operation")
+	GameState._budgets["p2|test"] = [0.0, Time.get_ticks_msec() - 1000]
+	check(GameState.allow_request("p2", "test", 2.0, 3.0), "budget refills over time")
+	Session._reset_session()
+	GameState._on_session_state(Session.State.MAIN_MENU)
+	check(GameState.round_id() == 0 and GameState.ids.lives.is_empty() and GameState._budgets.is_empty(), "session end resets the system")
+
+
+func test_wire_validators() -> void:
+	check(Wire.is_int_in(3, 0, 5) and not Wire.is_int_in(3.0, 0, 5) and not Wire.is_int_in(true, 0, 5) and not Wire.is_int_in("3", 0, 5)
+		and not Wire.is_int_in(6, 0, 5), "integers only, in range")
+	check(Wire.is_number_in(1.5, 0.0, 2.0) and Wire.is_number_in(1, 0.0, 2.0) and not Wire.is_number_in(NAN, 0.0, 2.0)
+		and not Wire.is_number_in(INF, 0.0, INF) and not Wire.is_number_in("1", 0.0, 2.0), "finite numbers in range")
+	check(Wire.is_vector3(Vector3(1, 2, 2), 3.0) and not Wire.is_vector3(Vector3(1, 2, 3), 3.0) and not Wire.is_vector3(Vector3(NAN, 0, 0), 3.0)
+		and not Wire.is_vector3([1, 2, 3], 9.0), "bounded finite vectors")
+	check(Wire.is_user_id("0002a1b2c3d4e5f6") and not Wire.is_user_id("") and not Wire.is_user_id("a b") and not Wire.is_user_id("é")
+		and not Wire.is_user_id("x".repeat(65)) and not Wire.is_user_id(12), "plausible user ids")
+	check(Wire.int_or(7, 0, 5, -1) == -1 and Wire.int_or(4, 0, 5, -1) == 4, "int_or")
+
+
 ## Tasks 15-16, 9: reservations on the host (no network needed), the session section and the
 ## away flag on the wire.
 ## PBZ-00 initialization: Painting Ball Z application isolation. PBZ temporarily shares the

@@ -2174,6 +2174,12 @@ func _host_migrate() -> bool:
 	var door_open := _toggle_first_door()
 	var ball := _first_prop()
 	ball.host_interact(WorldSync.players[follow])
+	# PBZ-012: authoritative identifiers travel through the transfer and the migration (NET-05).
+	GameState.host_begin_round()
+	for u: String in [Session.local_user_id(), succ, follow, follow]:
+		GameState.host_begin_life(u)
+	var event := GameState.host_next_event()
+	_mark("ids", "%s|%d" % [GameState.ids.signature(false), event])
 	_mark("state_ready", "%s|%s" % ["1" if door_open else "0", ball.net_id])
 	await get_tree().create_timer(1.0).timeout
 	var offer := Session.recovery_node.offer_transfer(succ)
@@ -2193,6 +2199,9 @@ func _host_migrate() -> bool:
 	_log("successor rule: %s" % Session.recovery_node.last_choice)
 	if not await _step("follower back", func() -> bool: return Session.roster.has(follow) and not Session.is_away(follow) \
 			and Session.roster[follow].loaded, 40): return false
+	var ids2 := (await _mark_wait("ids2", 5)).strip_edges()
+	if not await _step("identifiers kept through the migration (round begun by the lost host)", func() -> bool:
+			return GameState.ids.signature(false) == ids2 and GameState.ids.event_serial > GameState.EVENT_GAP_AFTER_TAKEOVER, 5): return false
 	if not await _step("ball still held by the follower", func() -> bool: return ball.holder == follow, 5): return false
 	if not await _step("door state kept", func() -> bool: return bool(_first_door().get_state().open) == door_open, 5): return false
 	if not await _step("crashed host was reserved", func() -> bool: return seen.reserved, 5): return false
@@ -2213,8 +2222,14 @@ func _client_succ_migrate() -> bool:
 			and Session.roster.values().all(func(e: Dictionary) -> bool: return e.loaded), 40): return false
 	if not await _step("door and ball carried over", func() -> bool: return bool(_first_door().get_state().open) == (state_mark[0] == "1") \
 			and _first_prop().holder == follow, 5): return false
+	var ids := (await _mark_wait("ids", 5)).split("|")
+	if not await _step("identifiers carried over by the transfer", func() -> bool: return GameState.ids.signature(false) == ids[0] \
+			and GameState.ids.event_serial > int(ids[1]), 5): return false
+	await _mark_wait("follow_ids_ok", 30)  # the follower checks the transferred identifiers first
+	GameState.host_begin_round()
+	_mark("ids2", GameState.ids.signature(false))
 	await _mark_wait("transfer_done", 60)
-	await get_tree().create_timer(1.0).timeout
+	await get_tree().create_timer(2.5).timeout  # the session envelope (1 s heartbeat) carries the new round
 	_log("simulating new host crash (process kill)")
 	# Every check of this role passed; the kill is the scenario (run_regression.sh reads this line).
 	_log("RESULT client_succ_migrate PASS (ends by a deliberate process kill)")
@@ -2230,10 +2245,15 @@ func _client_follow_migrate() -> bool:
 	var me := Session.local_user_id()
 	if not await _step("following the new host", func() -> bool: return Session.epoch == 1 and str(Session.host_entry().get("user_id", "")) == succ \
 			and not Session.recovery.is_active() and Session.link_up(), 60): return false
+	var ids := (await _mark_wait("ids", 5)).split("|")
+	if not await _step("identifiers replicated by the new host", func() -> bool: return GameState.ids.signature(false) == ids[0], 5): return false
+	_mark("follow_ids_ok")
 	if not await _step("ball still in hand", func() -> bool: return _first_prop().holder == me, 5): return false
 	if not await _step("nameplates after the host transfer", _nameplates_ok, 5): return false
 	if not await _step("with the original host after the crash", func() -> bool: return Session.epoch == 2 \
 			and str(Session.host_entry().get("user_id", "")) == original and not Session.recovery.is_active() and Session.link_up(), 120): return false
+	var ids2 := (await _mark_wait("ids2", 5)).strip_edges()
+	if not await _step("identifiers after the migration", func() -> bool: return GameState.ids.signature(false) == ids2, 10): return false
 	if not await _step("nameplates after migration (crashed host's hidden while reserved)", func() -> bool: return _nameplates_ok() \
 			and (not WorldSync.players.has(succ) or not Session.is_away(succ) or not WorldSync.players[succ].nameplate.should_show()), 10): return false
 	if Product.voice_enabled() and not await _step("voice channel connected to the new host", func() -> bool: return Voice.transport != null \

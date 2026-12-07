@@ -85,6 +85,15 @@ func spend() -> bool:
 	return true
 
 
+## PBZ-035: the gas tank to full (the spawn refill zone); the hopper and a running reload are
+## untouched. False (nothing changes) when the tank is full already.
+func refill_gas() -> bool:
+	if gas >= gas_capacity:
+		return false
+	gas = gas_capacity
+	return true
+
+
 func reloading() -> bool:
 	return reload_end != NO_RELOAD
 

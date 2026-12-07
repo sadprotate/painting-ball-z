@@ -3207,6 +3207,116 @@ func _host_reload(me: PlayerCharacter, mine: String, client: String, stamps: Dic
 	return await _step("reload: the host's own prediction matches", func() -> bool: return Markers.local_ammo.equals(Markers.ammo_of(mine)), 1)
 
 
+## PBZ-035: every player starts inside its spawn's refill zone, which tops the tank up while it
+## fires there; the firing phases happen after walking forward out of it.
+func _leave_refill_zone(me: PlayerCharacter) -> bool:
+	me.input.scripted = true
+	me.input.move = Vector2(0, 1)
+	await get_tree().create_timer(1.0).timeout
+	me.input.move = Vector2.ZERO
+	var world := WorldSync.world
+	return await _step("left the spawn refill zone", func() -> bool:
+			return not world.in_refill_zone(world.assigned_spawn(me.user_id), MatchWorld.refill_point(me)) and me.velocity.length() < 0.5, 3)
+
+
+## PBZ-035 (GAME.md §7.2, EQ-07), both players, from 3.5 m in front of their own spawn facing it
+## (outside its refill zone; the host placed them) with a full 50 hopper and 200 tank:
+##   1. fire outside until the tank holds 180;
+##   2. walk into the zone: the tank is full at once (one refill), the hopper unchanged;
+##   3. walk out and back in twice with the full tank: no further refill (idempotent);
+##   4. fire 0.5 s inside: the tank is topped up again to full, paint keeps falling;
+##   5. walk out and fire 0.25 s: the tank falls again.
+## Returns "<refills>|<ammunition wire>" ("" on a failed step).
+func _gas_zone_script(me: PlayerCharacter) -> String:
+	me.input.scripted = true
+	var world := WorldSync.world
+	var spawn := world.assigned_spawn(me.user_id)
+	var inside := func() -> bool: return world.in_refill_zone(spawn, MatchWorld.refill_point(me))
+	await get_tree().create_timer(0.6).timeout  # the host's placement arrives
+	if not await _step("gas zone: placed outside the refill zone, hopper and tank full", func() -> bool:
+			return not inside.call() and Markers.local_ammo.to_wire().slice(0, 5) == PackedInt64Array([50, 50, 200, 200, MarkerAmmo.NO_RELOAD]), 5):
+		return ""
+	var refills0 := Markers.local_gas_refills
+	await get_tree().create_timer(1.1).timeout
+	me.input.fire = true
+	await _step_quiet(func() -> bool: return Markers.local_ammo.gas <= 180, 3)
+	me.input.fire = false
+	var paint := Markers.local_ammo.paint
+	me.input.move = Vector2(0, 1)
+	await _step_quiet(func() -> bool: return inside.call(), 3)
+	me.input.move = Vector2.ZERO
+	if not await _step("gas zone: entering refills the tank at once (gas %d), hopper unchanged (%d)" % [Markers.local_ammo.gas, paint], func() -> bool:
+			return Markers.local_ammo.gas == 200 and Markers.local_ammo.paint == paint and Markers.local_gas_refills - refills0 == 1, 1):
+		return ""
+	for k in 2:
+		me.input.move = Vector2(0, -1)
+		await _step_quiet(func() -> bool: return not inside.call(), 3)
+		await get_tree().create_timer(0.2).timeout
+		me.input.move = Vector2(0, 1)
+		await _step_quiet(func() -> bool: return inside.call(), 3)
+		await get_tree().create_timer(0.2).timeout
+	me.input.move = Vector2.ZERO
+	await get_tree().create_timer(0.3).timeout
+	if not await _step("gas zone: leaving and entering again with a full tank refills nothing", func() -> bool:
+			return inside.call() and Markers.local_gas_refills - refills0 == 1 and Markers.local_ammo.gas == 200, 1):
+		return ""
+	me.input.fire = true
+	await get_tree().create_timer(0.5).timeout
+	me.input.fire = false
+	await get_tree().create_timer(0.3).timeout
+	if not await _step("gas zone: firing inside keeps the tank topped up (%d refills), paint %d" % [Markers.local_gas_refills - refills0, Markers.local_ammo.paint],
+			func() -> bool:
+				return Markers.local_ammo.gas == 200 and Markers.local_ammo.paint < paint and Markers.local_gas_refills - refills0 > 1, 1):
+		return ""
+	me.input.move = Vector2(0, -1)
+	await _step_quiet(func() -> bool: return not inside.call(), 3)
+	await get_tree().create_timer(0.3).timeout
+	me.input.move = Vector2.ZERO
+	await get_tree().create_timer(0.3).timeout
+	me.input.fire = true
+	await get_tree().create_timer(0.25).timeout
+	me.input.fire = false
+	await get_tree().create_timer(1.0).timeout  # the host's acknowledgements arrive
+	if not await _step("gas zone: outside again the tank falls (gas %d)" % Markers.local_ammo.gas, func() -> bool:
+			return not inside.call() and Markers.local_ammo.gas < 200, 1):
+		return ""
+	var wire := PackedStringArray()
+	for v: int in Markers.local_ammo.to_wire():
+		wire.append(str(v))
+	return "%d|%s" % [Markers.local_gas_refills - refills0, ",".join(wire)]
+
+
+## PBZ-035, host: places both players 3.5 m in front of their own spawn facing it, runs the gas
+## zone script with the client and checks for each player: no refusal, as many refills accepted
+## as the owner made, and the same ammunition on host and owner.
+func _host_gas_zone(me: PlayerCharacter, mine: String, client: String, refused: Dictionary) -> bool:
+	Builds.set_levels(client, _reload_levels())
+	Builds.set_levels(mine, _reload_levels())
+	Markers.host_refill(client)
+	Markers.host_refill(mine)
+	refused.clear()
+	var world := WorldSync.world
+	for user: String in [client, mine]:
+		var spawn := world.spawn_transform(world.assigned_spawn(user))
+		WorldSync.teleport_player(user, spawn.origin - spawn.basis.z * 3.5, spawn.basis.get_euler().y + PI, "e2e gas zone")
+	var refills := {}
+	var on_refill := func(user: String) -> void: refills[user] = int(refills.get(user, 0)) + 1
+	Markers.gas_refilled.connect(on_refill)
+	_mark("fire_gas")
+	var own := await _gas_zone_script(me)
+	var report := (await _mark_wait("fired_gas", 60)).strip_edges()
+	await get_tree().create_timer(0.5).timeout
+	Markers.gas_refilled.disconnect(on_refill)
+	for entry: Array in [["client", client, report], ["host", mine, own]]:
+		var parts := str(entry[2]).split("|")
+		var host_wire := Markers.ammo_of(str(entry[1])).to_wire()
+		var text := str(host_wire).replace(" ", "").trim_prefix("[").trim_suffix("]")
+		_log("gas zone %s: %d refills accepted, owner reported %s; host %s" % [entry[0], int(refills.get(entry[1], 0)), str(entry[2]), text])
+		if parts.size() != 2 or int(parts[0]) != int(refills.get(entry[1], 0)) or parts[1] != text or int(parts[0]) < 2:
+			return false
+	return await _step("gas zone: no refusal", func() -> bool: return refused.is_empty(), 1)
+
+
 ## PBZ-034 (EQ-04, EQ-05), client: from a full hopper of the reload build, fire 0.5 s, press reload
 ## and keep firing 1.5 s while the host refills (a respawn) in the middle. Returns
 ## "<shots>|<refusals>|<corrections>|<ammunition wire>" ("" on a failed step).
@@ -3294,6 +3404,7 @@ func _fire_ok(label: String, stamps: Array, report: String, interval: float, tap
 func _host_fire() -> bool:
 	if not await _host_until_active(): return false
 	var me := WorldSync.local_player()
+	if not await _leave_refill_zone(me): return false
 	var mine := Session.local_user_id()
 	var client := ""
 	for user: String in Session.roster:
@@ -3337,6 +3448,8 @@ func _host_fire() -> bool:
 	if not await _host_reload(me, mine, client, stamps, refused): return false
 	# PBZ-034: a respawn refill while the client fires and reloads.
 	if not await _host_refill_race(mine, client, stamps, refused): return false
+	# PBZ-035: the spawn refill zone (both players).
+	if not await _host_gas_zone(me, mine, client, refused): return false
 	# Forged requests (a modified client): faster than the marker, ahead of the clock, repeated,
 	# too old, implausible origin, no direction. One shot of the burst and the final valid shot pass.
 	Builds.set_levels(client, {BalanceIds.Upgrade.MARKER_TIER: 6, BalanceIds.Upgrade.ELECTRIC_FEED: 1})
@@ -3362,6 +3475,7 @@ func _client_fire() -> bool:
 	me.input.scripted = true
 	if not await _step("host clock known", func() -> bool: return Session.host_clock.is_ready(), 10): return false
 	_log("host clock offset %.1f ms" % Session.host_clock.offset())
+	if not await _leave_refill_zone(me): return false
 	var refusals: Array = []
 	Markers.local_refused.connect(func(_seq: int, reason: int) -> void: refusals.append(reason))
 	for phase: Array in _fire_phases():
@@ -3398,6 +3512,12 @@ func _client_fire() -> bool:
 	var race_report := await _client_refill_race(me, refusals)
 	if race_report == "": return false
 	_mark("raced_refill", race_report)
+	# PBZ-035: the spawn refill zone.
+	await _mark_wait("fire_gas", 60)
+	var gas_report := await _gas_zone_script(me)
+	if gas_report == "" or not await _step("gas zone: no refusal, no correction", func() -> bool:
+			return refusals.is_empty() and Markers.local_corrections == 0, 1): return false
+	_mark("fired_gas", gas_report)
 	await _mark_wait("fire_cheat", 60)
 	if not await _step("cheat build replicated", func() -> bool: return is_equal_approx(me.loadout.fire_rate(), 20.0), 10): return false
 	if not await _step("legitimate fire never refused", func() -> bool: return refusals.is_empty() and Markers.local_corrections == 0, 1): return false

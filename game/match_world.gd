@@ -25,6 +25,11 @@ extends Node3D
 
 var players_root: Node3D
 var spawn_points: Array[Node3D] = []
+## PBZ-035 (GAME.md §7.2, EQ-07): gas refill zones by spawn index: [global Transform3D of the box,
+## half extents]. Map content: Area3D nodes in group "refill_zone" below the map, meta `spawn_slot`
+## = the spawn index, with a BoxShape3D child. Static for the round; nothing replicated (every peer
+## builds the same map).
+var _refill_boxes: Dictionary = {}
 
 ## PBZ-025: where a player's position is. VOID = below or beside the arena (gameplay elimination);
 ## INVALID = not a usable position at all (nonfinite or beyond TECHNICAL_LIMIT on any axis:
@@ -47,6 +52,7 @@ func _ready() -> void:
 				spawn_points.append(child)
 	if spawn_points.is_empty():
 		AppLog.warn("world", "%s has no spawn points; using the map origin." % name)
+	_collect_refill_zones()
 	players_root = Node3D.new()
 	players_root.name = "Players"
 	add_child(players_root)
@@ -116,6 +122,43 @@ func gravity_multiplier_value() -> float:
 		low = minf(low, m)
 		high = maxf(high, m)
 	return clampf(gravity_multiplier, low, high)
+
+
+## PBZ-035: whether spawn `index` has a gas refill zone.
+func has_refill_zone(index: int) -> bool:
+	return _refill_boxes.has(_spawn_key(index))
+
+
+## PBZ-035: `point` (global) inside the refill zone of spawn `index`, grown by `margin` metres on
+## every side (the host's tolerance for positions it sees late).
+func in_refill_zone(index: int, point: Vector3, margin: float = 0.0) -> bool:
+	var box: Variant = _refill_boxes.get(_spawn_key(index))
+	if box == null or not point.is_finite():
+		return false
+	var local: Vector3 = ((box as Array)[0] as Transform3D).affine_inverse() * point
+	var half: Vector3 = (box as Array)[1]
+	return absf(local.x) <= half.x + margin and absf(local.y) <= half.y + margin and absf(local.z) <= half.z + margin
+
+
+## PBZ-035: the point of a player that touches a refill zone (just above the feet).
+static func refill_point(player: Node3D) -> Vector3:
+	return player.global_position + Vector3.UP * 0.1
+
+
+func _spawn_key(index: int) -> int:
+	return posmod(index, spawn_points.size()) if not spawn_points.is_empty() else index
+
+
+func _collect_refill_zones() -> void:
+	_refill_boxes.clear()
+	for node in find_children("*", "Area3D", true, false):
+		if not node.is_in_group(&"refill_zone") or not node.has_meta(&"spawn_slot"):
+			continue
+		for child in node.get_children():
+			if child is CollisionShape3D and (child as CollisionShape3D).shape is BoxShape3D:
+				var shape := child as CollisionShape3D
+				_refill_boxes[int(node.get_meta(&"spawn_slot"))] = [shape.global_transform, (shape.shape as BoxShape3D).size * 0.5]
+				break
 
 
 func is_out_of_bounds(pos: Vector3) -> bool:

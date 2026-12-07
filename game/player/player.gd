@@ -292,7 +292,7 @@ func _physics_process(delta: float) -> void:
 ## PBZ-030 (GAME.md §7, EQ-02): fire held = automatic shots at the loadout's effective rate, stamped
 ## in host time (MarkerTrigger); nothing fires before the host clock is known or (PBZ-031) while
 ## the predicted hopper is empty. PBZ-033: a reload press after this frame's shots (one per press;
-## firing continues during the reload).
+## firing continues during the reload). PBZ-035: then the spawn refill zone (gas).
 func _update_trigger() -> void:
 	var held := input.fire and loadout != null and Markers.can_stamp()
 	var interval := loadout.shot_interval() * 1000.0 if loadout != null else 0.0
@@ -301,6 +301,7 @@ func _update_trigger() -> void:
 			break  # PBZ-031: the hopper is empty
 	if input.consume("reload"):
 		Markers.reload_local(self)
+	Markers.touch_refill(self)  # PBZ-035: the spawn refill zone restores the gas tank
 
 
 # --- Queries --------------------------------------------------------------------------------

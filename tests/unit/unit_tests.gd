@@ -3726,3 +3726,60 @@ func test_ammo_interleavings() -> void:
 	Session._reset_session()
 	check(bad == "" and totals.stale > 0 and totals.completions > 0 and totals.empty > 0 and totals.refills > 0,
 		"ammo interleavings: owner = host, invariants hold %s %s" % [bad, str(totals)])
+
+
+## PBZ-035 (GAME.md §7.2, EQ-07): the gas refill event: the tank to full at once, the hopper and a
+## running reload untouched, nothing sent with a full tank (idempotent), shots before and after it
+## spend from the right tank in sequence order, a refill stamped before a respawn changes nothing,
+## the owner's replay agrees with the host, a request of a player not in play is refused.
+func test_gas_refill() -> void:
+	var l := Loadout.from_levels({BalanceIds.Upgrade.GAS_CAPACITY: 2})  # 50 hopper, 200 tank
+	var ammo := MarkerAmmo.full(l)
+	check(Markers.predict(ammo, Markers.EVENT_GAS, 100) == null, "gas refill: a full tank sends nothing")
+	for i in 30:
+		ammo.spend()
+	ammo.start_reload(1000, 1000)
+	var next := Markers.predict(ammo, Markers.EVENT_GAS, 1100)
+	check(next != null and next.gas == 200 and next.paint == 20 and next.reloading() and next.reload_end == 2000 and ammo.gas == 170,
+		"gas refill: the tank to full at once, hopper and running reload untouched, predicted on a copy")
+	check(Markers.predict(next, Markers.EVENT_GAS, 1200) == null and not next.refill_gas(), "gas refill: idempotent (a full tank stays full, nothing sent)")
+	var a := MarkerAmmo.full(l)
+	for i in 40:
+		a.spend()
+	for e: Array in [[Markers.EVENT_SHOT, 100], [Markers.EVENT_SHOT, 150], [Markers.EVENT_SHOT, 200], [Markers.EVENT_GAS, 250],
+			[Markers.EVENT_SHOT, 300], [Markers.EVENT_SHOT, 350]]:
+		Markers.apply_event(a, int(e[0]), int(e[1]))
+	check(a.gas == 198 and a.paint == 5, "gas refill: in sequence order (shots before it spend the old tank, after it the new one)")
+	a.fill(l, 5000)
+	a.spend()
+	check(Markers.apply_event(a, Markers.EVENT_GAS, 4999) == ShotClock.Refusal.BEFORE_REFILL and a.gas == 199,
+		"gas refill: one stamped before a respawn changes nothing")
+	var big := Loadout.from_levels({BalanceIds.Upgrade.HOPPER_CAPACITY: 2, BalanceIds.Upgrade.GAS_CAPACITY: 2})
+	Session._reset_session()
+	Markers._reset_ammo()
+	Markers.local_ammo = MarkerAmmo.full(big)
+	var host := MarkerAmmo.full(big)
+	var events := []
+	for i in 60:
+		events.append([Markers.EVENT_SHOT, 100 + 50 * i])
+	events.append([Markers.EVENT_GAS, 3100])
+	for i in 5:
+		events.append([Markers.EVENT_SHOT, 3150 + 50 * i])
+	for k in events.size():
+		Markers.local_ammo = Markers.predict(Markers.local_ammo, int(events[k][0]), int(events[k][1]))
+		Markers._log_event(k + 1, int(events[k][0]), int(events[k][1]), 0)
+	for k in 61:
+		Markers.apply_event(host, int(events[k][0]), int(events[k][1]))
+	Markers.apply_ammo(1, 61, host.to_wire())
+	var expected := PackedInt64Array([135, 200, 195, 200, MarkerAmmo.NO_RELOAD, MarkerAmmo.NO_FILL])
+	check(Markers.local_ammo.to_wire() == expected and Markers.local_corrections == 0 and Markers._pending.size() == 5,
+		"gas refill: acknowledged after the refill + replay = prediction")
+	for k in range(61, events.size()):
+		Markers.apply_event(host, int(events[k][0]), int(events[k][1]))
+	Markers.apply_ammo(2, events.size(), host.to_wire())
+	check(host.to_wire() == expected and Markers.local_ammo.equals(host) and Markers._pending.is_empty() and Markers.local_corrections == 0,
+		"gas refill: host and owner agree")
+	Session.is_host = true
+	check(Markers.host_refill_gas("ghost", 2, 1, 1000) == ShotClock.Refusal.NOT_PLAYING, "gas refill: a player not in play is refused")
+	Markers._reset_state()
+	Session._reset_session()

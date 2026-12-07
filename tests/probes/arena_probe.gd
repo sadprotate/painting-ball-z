@@ -77,6 +77,19 @@ func _run() -> void:
 			"spawn %d: on the ground, clear, facing the centre, inside its refill zone" % (i + 1),
 			"ground %s, blocked %d, facing %.2f, zone %s" % [not ground.is_empty(), blocked.size(), forward.dot(to_centre.normalized()), in_zone])
 	_check(signf(map.spawn_transform(0).origin.x) != signf(map.spawn_transform(1).origin.x), "the first two slots are on opposite sides", "")
+	# PBZ-035: the gas refill queries (MatchWorld.in_refill_zone) match each spawn's zone: the spawn
+	# is inside its own zone and no other, 3 m ahead is outside and inside again with a 2 m margin,
+	# spawn indices wrap like spawn_transform.
+	var zone_detail := ""
+	for i in map.spawn_points.size():
+		var t := map.spawn_transform(i)
+		var feet := t.origin + Vector3.UP * 0.1
+		var ahead := feet - t.basis.z * 3.0
+		var other := (i + 1) % map.spawn_points.size()
+		if not (map.has_refill_zone(i) and map.in_refill_zone(i, feet) and not map.in_refill_zone(other, feet) and not map.in_refill_zone(i, ahead)
+				and map.in_refill_zone(i, ahead, 2.0) and map.in_refill_zone(i + map.spawn_points.size(), feet)) and zone_detail == "":
+			zone_detail = "spawn %d" % (i + 1)
+	_check(zone_detail == "" and not map.in_refill_zone(0, Vector3(NAN, 0, 0)), "refill zone queries: own spawn inside, other spawns and 3 m ahead outside, margin, wrapping", zone_detail)
 	# Features: slopes measured by rays, heights and gaps from the metadata.
 	var slopes := 0
 	for body: StaticBody3D in bodies:

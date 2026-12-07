@@ -34,6 +34,14 @@ extends GameSystem
 ## sides. A refill (respawn, build change) is a cut in host time: events stamped before it are
 ## refused BEFORE_REFILL and left out of the owner's replay, so nothing in flight at a respawn
 ## spends from the new hopper or starts a reload there.
+## PBZ-035 (GAME.md §7.2, EQ-07): touching the refill zone of the player's own spawn restores the
+## gas tank to full at once, as a third event of the same log (EVENT_GAS): the owner sees its player
+## inside the zone (MatchWorld.in_refill_zone, no key, no wait), predicts the refill and sends
+## `_rpc_refill_gas`; the host checks it like a reload and against its own view of the player's
+## position (the zone grown by the shot-origin tolerance), then applies it in sequence order, so
+## shots before and after it spend gas from the right tank. Idempotent: a full tank sends nothing;
+## while the player stays inside, at most one refill per GAS_REFILL_INTERVAL_MSEC tops it up. The
+## hopper and a running reload are never touched by it.
 ## Recovery: section "markers" = accepted shots per player (statistics; replicated on host
 ## changes); section "marker_ammo" = every player's ammunition with the time left of a running
 ## reload (new host only; each owner then gets an acknowledgement). The cadence itself is not carried over: after a host change the new
@@ -52,6 +60,10 @@ signal local_refused(seq: int, reason: int)
 signal reload_started(user_id: String, end_msec: int)
 ## Owner: this peer's player started a reload (presentation: pod animation, sound).
 signal local_reload(seq: int, duration_sec: float)
+## Host: a player's gas tank was refilled at its spawn refill zone.
+signal gas_refilled(user_id: String)
+## Owner: this peer's player refilled its gas (presentation: refill sound and effect).
+signal local_gas_refill(seq: int)
 
 const SECTION_VERSION := 1
 const AMMO_SECTION_VERSION := 1
@@ -62,6 +74,9 @@ const MAX_PENDING_EVENTS := 256
 ## Owner event kinds in the pending log.
 const EVENT_SHOT := 0
 const EVENT_RELOAD := 1
+const EVENT_GAS := 2
+## PBZ-035: while the player stays in its refill zone, the shortest time between two refills.
+const GAS_REFILL_INTERVAL_MSEC := 100
 ## apply_event: the reload starts at the event's own stamp (the host may start it later).
 const AT_STAMP := -(1 << 62)
 ## Fire requests per second per player before the flood budget drops them (well above the fastest
@@ -71,6 +86,9 @@ const FLOOD_BURST := 40.0
 ## Reload requests: the owner sends one per reload started (at most about two per second).
 const RELOAD_FLOOD_PER_SECOND := 10.0
 const RELOAD_FLOOD_BURST := 10.0
+## Gas refill requests (at most one per GAS_REFILL_INTERVAL_MSEC while firing inside the zone).
+const GAS_FLOOD_PER_SECOND := 20.0
+const GAS_FLOOD_BURST := 20.0
 ## Largest plausible shot origin and direction values on the wire.
 const MAX_COORDINATE := 100000.0
 const MIN_DIRECTION_LENGTH := 0.9
@@ -88,6 +106,8 @@ var local_ammo: MarkerAmmo
 ## Owner: acknowledgements applied (corrections that changed the prediction are counted apart).
 var local_acks := 0
 var local_corrections := 0
+## Owner: gas refills this peer's player made at its refill zone (PBZ-035).
+var local_gas_refills := 0
 
 var _clocks: Dictionary = {}  # host: user_id -> ShotClock
 var _clock_peers: Dictionary = {}  # host: user_id -> peer id the clock belongs to
@@ -100,6 +120,7 @@ var _pending: Array = []  # owner: [seq, kind, stamp, reload msec] events not ac
 var _applied_version := 0  # owner: last acknowledgement applied (this authority epoch)
 var _applied_epoch := -1
 var _log_msec := -100000
+var _gas_due := 0  # owner: ticks msec before which no further refill is sent while inside the zone
 
 
 func _ready() -> void:
@@ -183,6 +204,8 @@ func _reset_ammo() -> void:
 	_applied_epoch = -1
 	local_acks = 0
 	local_corrections = 0
+	local_gas_refills = 0
+	_gas_due = 0
 
 
 func _on_state(state: Session.State) -> void:
@@ -254,7 +277,8 @@ func reload_local(player: PlayerCharacter) -> bool:
 ## owner (prediction, replay). An event stamped before the last refill changes nothing
 ## (BEFORE_REFILL). Otherwise a reload that has completed by the event's stamp refills first; then a
 ## shot spends one paintball and one gas (EMPTY or NO_GAS, nothing spent, when it cannot) or a reload
-## starts at `start` (OK also when ignored: one already runs or the hopper is full).
+## starts at `start` (OK also when ignored: one already runs or the hopper is full) or (PBZ-035)
+## the gas tank is filled (OK also when full already).
 static func apply_event(ammo: MarkerAmmo, kind: int, stamp: int, duration_msec: int = 0, start: int = AT_STAMP) -> ShotClock.Refusal:
 	if ammo.before_fill(stamp):
 		return ShotClock.Refusal.BEFORE_REFILL
@@ -262,6 +286,9 @@ static func apply_event(ammo: MarkerAmmo, kind: int, stamp: int, duration_msec: 
 	ammo.advance(at)
 	if kind == EVENT_RELOAD:
 		ammo.start_reload(at, duration_msec)
+		return ShotClock.Refusal.OK
+	if kind == EVENT_GAS:
+		ammo.refill_gas()
 		return ShotClock.Refusal.OK
 	if not ammo.can_fire():
 		return ShotClock.Refusal.EMPTY if ammo.lack() == MarkerAmmo.Lack.PAINT else ShotClock.Refusal.NO_GAS
@@ -276,6 +303,9 @@ static func predict(ammo: MarkerAmmo, kind: int, stamp: int, duration_msec: int 
 	var next := ammo.copy()
 	if kind == EVENT_RELOAD:
 		return next if _starts_reload(next, stamp, duration_msec) else null
+	if kind == EVENT_GAS:
+		var before := next.gas
+		return next if apply_event(next, EVENT_GAS, stamp) == ShotClock.Refusal.OK and next.gas > before else null
 	return next if apply_event(next, EVENT_SHOT, stamp) == ShotClock.Refusal.OK else null
 
 
@@ -284,6 +314,36 @@ static func _starts_reload(ammo: MarkerAmmo, stamp: int, duration_msec: int, sta
 	var before := ammo.reload_end
 	return apply_event(ammo, EVENT_RELOAD, stamp, duration_msec, start) == ShotClock.Refusal.OK and ammo.reloading() \
 		and ammo.reload_end != before
+
+
+## PBZ-035 (GAME.md §7.2, EQ-07): the local player touching its own spawn's refill zone with less
+## than a full tank refills it at once (no key, no wait): predicted now and sent to the host. A full
+## tank sends nothing; staying inside tops it up at most every GAS_REFILL_INTERVAL_MSEC; entering
+## again after leaving refills immediately.
+func touch_refill(player: PlayerCharacter) -> void:
+	var world := WorldSync.world
+	if local_ammo == null or world == null or not can_stamp() \
+			or not world.in_refill_zone(world.assigned_spawn(player.user_id), MatchWorld.refill_point(player)):
+		_gas_due = 0
+		return
+	var ticks := Time.get_ticks_msec()
+	if ticks < _gas_due:
+		return
+	var stamp := roundi(Session.host_msec())
+	var next := predict(local_ammo, EVENT_GAS, stamp)
+	if next == null:
+		return
+	_gas_due = ticks + GAS_REFILL_INTERVAL_MSEC
+	local_ammo = next
+	_seq += 1
+	local_gas_refills += 1
+	_log_event(_seq, EVENT_GAS, stamp, 0)
+	var seq := _seq
+	local_gas_refill.emit(seq)
+	if Session.is_host:
+		host_refill_gas(player.user_id, Session.local_peer_id(), seq, stamp)
+		return
+	WorldSync.send_gameplay(func() -> void: _rpc_refill_gas.rpc_id(1, seq, stamp), true)
 
 
 ## Reload duration of a loadout in whole milliseconds (the same on the owner and the host).
@@ -449,6 +509,52 @@ func host_reload(user: String, peer: int, seq: int, stamp: int) -> bool:
 		Session.mark_session_dirty()  # a running reload survives a host change
 		reload_started.emit(user, ammo.reload_end)
 	return started
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_refill_gas(seq: Variant, stamp: Variant) -> void:
+	var user := request_user()
+	if user == "" or not allow_request(user, "gas", GAS_FLOOD_PER_SECOND, GAS_FLOOD_BURST):
+		return
+	if not Wire.is_int_in(seq, 1, 1 << 40) or not Wire.is_int_in(stamp, -(1 << 40), 1 << 40):
+		_log_refusal(user, "malformed request", "a gas refill")
+		return
+	host_refill_gas(user, multiplayer.get_remote_sender_id(), int(seq), int(stamp))
+
+
+## Host: judges one gas refill of `user` (sent by `peer`): in play, sequence and clock window
+## (ShotClock.check_event), and the host's view of the player inside the refill zone of its own
+## assigned spawn, grown by the shot-origin tolerance for a position seen late. Applied in sequence
+## order (apply_event); a refused refill is corrected at once by an acknowledgement.
+func host_refill_gas(user: String, peer: int, seq: int, stamp: int) -> ShotClock.Refusal:
+	if not Session.is_host:
+		return ShotClock.Refusal.NOT_PLAYING
+	var clock := _clock_for(user, peer)
+	var player: PlayerCharacter = WorldSync.players.get(user)
+	var now := Session.host_msec()
+	var reason := ShotClock.Refusal.NOT_PLAYING
+	if player != null and Session.state == Session.State.ACTIVE and not Session.is_frozen() and not Session.is_away(user):
+		reason = clock.check_event(seq, float(stamp), now, float(Product.online("shot_max_age_ms", 1000.0)),
+			float(Product.online("shot_max_lead_ms", 150.0)))
+	clock.note_event(seq)
+	if seq > int(_processed.get(user, 0)):
+		_processed[user] = seq
+	if reason == ShotClock.Refusal.OK:
+		var world := WorldSync.world
+		var age := maxf(0.0, now - float(stamp)) * 0.001
+		var margin := float(Product.online("shot_origin_tolerance_m", 2.0)) + player.velocity.length() * (age + 0.25)
+		if world == null or not world.in_refill_zone(world.assigned_spawn(user), MatchWorld.refill_point(player), margin):
+			reason = ShotClock.Refusal.NOT_IN_ZONE
+	if reason == ShotClock.Refusal.OK:
+		reason = apply_event(ammo_of(user), EVENT_GAS, stamp)
+	if reason != ShotClock.Refusal.OK:
+		_log_refusal(user, ShotClock.refusal_text(reason), "a gas refill")
+		_send_ammo(user)  # the owner predicted a full tank: correct it now
+		return reason
+	if not _ack_due.has(user):
+		_ack_due[user] = Time.get_ticks_msec() + ACK_INTERVAL_MSEC
+	gas_refilled.emit(user)
+	return ShotClock.Refusal.OK
 
 
 ## Host: the reload just started does not end where the owner's prediction (from `stamp`) does.

@@ -5,17 +5,12 @@ extends Resource
 ## chosen by project setting game/player_config. Edit it in the inspector; no code changes needed.
 ## Local presentation preferences (camera effects, FOV, sensitivity) live in CameraConfig and
 ## Settings instead, because they never affect other players. PBZ-010 removed sprint and stamina
-## (GAME.md: no sprint/stamina); Painting Ball Z movement values come with M02 (BALANCE.md).
-## Interaction, carrying and flashlight values serve the demonstration test fixtures only.
+## (GAME.md: no sprint/stamina). PBZ-014: speeds, accelerations, gravity and jump speed are balance
+## values (BalanceConfig, resolved per player by MovementStats); this resource keeps the
+## character-controller technicalities below. Interaction, carrying and flashlight values serve the
+## demonstration test fixtures only.
 
 @export_group("Movement")
-@export_range(0.5, 20.0, 0.1, "suffix:m/s") var walk_speed := 3.5
-@export_range(0.2, 10.0, 0.1, "suffix:m/s") var crouch_speed := 1.5
-@export_range(1.0, 200.0, 0.5, "suffix:m/s²") var ground_acceleration := 30.0
-@export_range(1.0, 200.0, 0.5, "suffix:m/s²") var ground_deceleration := 40.0
-@export_range(0.0, 100.0, 0.5, "suffix:m/s²") var air_acceleration := 6.0
-@export_range(1.0, 60.0, 0.1, "suffix:m/s²") var gravity := 18.0
-@export_range(0.0, 20.0, 0.1, "suffix:m/s") var jump_velocity := 5.6
 ## Grace period after leaving a ledge during which a jump still counts as grounded.
 @export_range(0.0, 0.5, 0.01, "suffix:s") var coyote_time := 0.12
 ## A jump pressed this long before landing is performed on landing.
@@ -47,8 +42,8 @@ extends Resource
 
 @export_group("Footsteps")
 ## Distance covered per footstep for each gait.
-@export_range(0.2, 4.0, 0.05, "suffix:m") var step_length_walk := 1.5
-@export_range(0.2, 4.0, 0.05, "suffix:m") var step_length_crouch := 0.85
+@export_range(0.2, 4.0, 0.05, "suffix:m") var step_length_walk := 2.4  # PBZ-014: about 3.3 steps/s at 8 m/s
+@export_range(0.2, 4.0, 0.05, "suffix:m") var step_length_crouch := 1.4  # about 3.6 steps/s at 5 m/s
 ## Below this horizontal speed the character counts as standing still (no footsteps).
 @export_range(0.0, 2.0, 0.05, "suffix:m/s") var min_step_speed := 0.4
 

@@ -29,6 +29,9 @@ const FLASHLIGHT_SURFACE_GAP := 0.08
 const PLAYER_LAYER := 2
 
 var config: PlayerConfig
+## Movement values of this character (PBZ-014): BalanceConfig with this player's levels and the
+## arena gravity (refresh_movement_stats). The host validates this player's states against them.
+var stats := MovementStats.resolve(Balance.active())
 var user_id := ""
 var display_order := 0
 var is_local := false
@@ -223,6 +226,12 @@ func get_hold_point(object_radius: float = 0.0) -> Vector3:
 	return eye + (target - eye).normalized() * minf(allowed, eye.distance_to(target))
 
 
+## Applies new movement values (purchased levels, arena gravity multiplier; PBZ-014). The host
+## calls it for every character it validates; owners for their own simulation.
+func refresh_movement_stats(levels: Dictionary = {}, gravity_multiplier: float = 1.0) -> void:
+	stats = MovementStats.resolve(Balance.active(), levels, gravity_multiplier)
+
+
 func horizontal_speed() -> float:
 	return Vector2(velocity.x, velocity.z).length()
 
@@ -310,10 +319,10 @@ func _move(delta: float) -> void:
 	wish.y = 0.0
 	var moving_input := wish.length() > 0.1
 	var horizontal := Vector3(velocity.x, 0.0, velocity.z)
-	var speed := config.crouch_speed if crouched else config.walk_speed
-	var accel := config.air_acceleration
+	var speed := stats.gait_speed(crouched)
+	var accel := stats.air_acceleration
 	if is_on_floor():
-		accel = config.ground_acceleration if moving_input else config.ground_deceleration
+		accel = stats.ground_acceleration if moving_input else stats.ground_braking
 	horizontal = horizontal.move_toward(wish * speed, accel * delta)
 	velocity.x = horizontal.x
 	velocity.z = horizontal.z
@@ -331,7 +340,7 @@ func _move(delta: float) -> void:
 		if crouched:
 			_set_crouched(false)
 			input.end_toggle("crouch")
-		velocity.y = config.jump_velocity
+		velocity.y = stats.jump_speed
 		_jump_buffer = 0.0
 		_coyote = 0.0
 		jumped_now = true
@@ -339,7 +348,7 @@ func _move(delta: float) -> void:
 		rig.play_action(&"jump")
 		jumped.emit()
 	if not is_on_floor() and not jumped_now:
-		velocity.y -= config.gravity * delta
+		velocity.y -= stats.gravity * delta
 
 	var fall_speed := -velocity.y
 	var was_on_floor := is_on_floor()

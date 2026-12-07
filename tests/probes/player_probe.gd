@@ -39,13 +39,29 @@ func _run() -> void:
 	player.input.move = Vector2(0, 1)
 	await _frames(90)
 	var walk := player.horizontal_speed()
-	_check(absf(walk - cfg.walk_speed) < 0.05, "walk speed", "%.2f m/s" % walk)
+	var stats := player.stats  # PBZ-014: balance values (BALANCE.md §3)
+	_check(absf(walk - stats.move_speed) < 0.05 and is_equal_approx(stats.move_speed, Balance.active().move_speed), "walk speed", "%.2f m/s" % walk)
 	_steps = 0
 	await _frames(120)
-	_check(_steps >= 3 and _steps <= 6, "walk footsteps in 2 s", "%d steps" % _steps)
+	var expected_steps := 2.0 * stats.move_speed / cfg.step_length_walk
+	_check(absf(_steps - expected_steps) <= 1.5, "walk footsteps in 2 s", "%d steps (expected about %.1f)" % [_steps, expected_steps])
 	player.input.move = Vector2(1, 1)
 	await _frames(60)
-	_check(absf(player.horizontal_speed() - cfg.walk_speed) < 0.05, "diagonal normalized", "%.2f m/s" % player.horizontal_speed())
+	_check(absf(player.horizontal_speed() - stats.move_speed) < 0.05, "diagonal normalized", "%.2f m/s" % player.horizontal_speed())
+	# Analog: a half-deflected stick walks at half speed (magnitude kept, MOV-01).
+	player.input.move = Vector2(0.3, 0.4)
+	await _frames(60)
+	_check(absf(player.horizontal_speed() - stats.move_speed * 0.5) < 0.05, "analog half deflection", "%.2f m/s" % player.horizontal_speed())
+	# Responsiveness: from standing to full speed in about speed / acceleration seconds.
+	player.input.move = Vector2.ZERO
+	await _frames(40)
+	player.input.move = Vector2(0, 1)
+	var frames_to_speed := 0
+	while player.horizontal_speed() < stats.move_speed - 0.01 and frames_to_speed < 120:
+		await get_tree().physics_frame
+		frames_to_speed += 1
+	_check(absf(frames_to_speed / FPS - stats.move_speed / stats.ground_acceleration) < 0.05, "reaches full speed quickly",
+		"%.3f s (expected %.3f s)" % [frames_to_speed / FPS, stats.move_speed / stats.ground_acceleration])
 
 	# Standing still: decelerates and makes no footsteps.
 	player.input.move = Vector2.ZERO
@@ -68,7 +84,7 @@ func _run() -> void:
 	for i in 70:
 		await get_tree().physics_frame
 		peak = maxf(peak, player.global_position.y)
-	var expected := cfg.jump_velocity * cfg.jump_velocity / (2.0 * cfg.gravity)
+	var expected := player.stats.jump_height()
 	_check(absf((peak - y0) - expected) < 0.08, "jump height", "%.2f m (expected %.2f)" % [peak - y0, expected])
 	_check(player.jump_count == jumps + 1 and _landings.size() == 1 and player.grounded, "landing detected", "landings %s" % str(_landings))
 	player.input.press("jump")
@@ -85,8 +101,8 @@ func _run() -> void:
 	await _frames(30)
 	player.input.move = Vector2(0, 1)
 	await _frames(45)
-	_check(player.crouched and absf(player.horizontal_speed() - cfg.crouch_speed) < 0.05, "crouch speed", "%.2f m/s" % player.horizontal_speed())
-	await _frames(int(FPS * 2.5))
+	_check(player.crouched and absf(player.horizontal_speed() - player.stats.crouch_speed) < 0.05, "crouch speed", "%.2f m/s" % player.horizontal_speed())
+	await _walk_until(func() -> bool: return player.global_position.z < -6.0, 4.0)  # into the tunnel (z -3.5..-8.5)
 	player.input.move = Vector2.ZERO
 	player.input.crouch = false
 	await _frames(30)
@@ -103,7 +119,7 @@ func _run() -> void:
 	# Stairs (0.2 m steps) up to a 1.0 m landing.
 	await _place(Vector3(10, 0.05, 0))
 	player.input.move = Vector2(0, 1)
-	await _frames(int(FPS * 2.0))
+	await _walk_until(func() -> bool: return player.global_position.z < -6.0, 4.0)  # onto the landing (z -4.75..-7.75)
 	player.input.move = Vector2.ZERO
 	await _frames(20)
 	_check(player.global_position.y > 0.95 and player.grounded, "climbs stairs", "y=%.2f z=%.2f" % [player.global_position.y, player.global_position.z])
@@ -123,10 +139,11 @@ func _run() -> void:
 	# Walkable 30° slope, too steep 60° slope.
 	await _place(Vector3(20, 0.05, 0))
 	player.input.move = Vector2(0, 1)
-	await _frames(int(FPS * 2.0))
+	await _walk_until(func() -> bool: return player.global_position.z < -6.0, 4.0)  # halfway up (slope z -2.5..-9.4)
+	player.input.move = Vector2.ZERO
+	await _frames(20)  # braking from full speed (speed / braking s)
 	var slope_y := player.global_position.y
 	_check(slope_y > 1.5, "walks up 30° slope", "y=%.2f" % slope_y)
-	player.input.move = Vector2.ZERO
 	await _frames(60)
 	_check(absf(player.global_position.y - slope_y) < 0.1, "stands on slope without sliding", "y=%.2f" % player.global_position.y)
 	await _place(Vector3(30, 0.05, 0))
@@ -150,6 +167,15 @@ func _run() -> void:
 	player.input.look_delta = Vector2(300, 100000)
 	await _frames(2)
 	_check(absf(player.pitch - deg_to_rad(cfg.pitch_min)) < 0.001, "pitch clamped down", "%.1f°" % rad_to_deg(player.pitch))
+
+
+## PBZ-014: walks (input already set) until `done` or `timeout_sec`, so course checks depend on
+## distances, not on the walking speed of the balance configuration.
+func _walk_until(done: Callable, timeout_sec: float) -> void:
+	for i in int(FPS * timeout_sec):
+		if done.call():
+			return
+		await get_tree().physics_frame
 
 
 func _place(at: Vector3) -> void:

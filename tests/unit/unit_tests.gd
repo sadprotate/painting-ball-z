@@ -1404,6 +1404,41 @@ func test_wire_validators() -> void:
 	check(Wire.int_or(7, 0, 5, -1) == -1 and Wire.int_or(4, 0, 5, -1) == 4, "int_or")
 
 
+## PBZ-014 (MOV-01): movement values come from the balance configuration through MovementStats,
+## the same for the owner's simulation and the host's check; levels and gravity apply; hostile
+## inputs are ignored; the inherited PlayerConfig no longer carries gameplay speeds.
+func test_movement_stats() -> void:
+	var b := Balance.active()
+	var base := MovementStats.resolve(b)
+	check(is_equal_approx(base.move_speed, b.move_speed) and is_equal_approx(base.crouch_speed, b.crouch_speed)
+		and is_equal_approx(base.ground_acceleration, b.ground_acceleration) and is_equal_approx(base.ground_braking, b.ground_braking)
+		and is_equal_approx(base.air_acceleration, b.air_acceleration) and is_equal_approx(base.gravity, b.gravity)
+		and is_equal_approx(base.jump_speed, b.jump_speed), "level 0 equals the balance values")
+	check(is_equal_approx(base.move_speed, 8.0) and absf(base.jump_height() - 8.0 * 8.0 / 36.0) < 1e-9, "BALANCE.md §3: 8 m/s, jump about 1.78 m")
+	var fast := MovementStats.resolve(b, {BalanceIds.Upgrade.MOVE_SPEED: 5, BalanceIds.Upgrade.JUMP_HEIGHT: 2, BalanceIds.Upgrade.AIR_CONTROL: 4})
+	check(is_equal_approx(fast.move_speed, b.move_speed_at(5)) and is_equal_approx(fast.jump_speed, b.jump_speed_at(2))
+		and is_equal_approx(fast.air_acceleration, b.air_acceleration_at(4)), "purchased levels apply through the balance functions")
+	var factor := fast.move_speed / base.move_speed
+	check(is_equal_approx(fast.crouch_speed, base.crouch_speed * factor) and is_equal_approx(fast.ground_acceleration, base.ground_acceleration * factor)
+		and is_equal_approx(fast.move_speed / fast.ground_acceleration, base.move_speed / base.ground_acceleration), "speed upgrades keep the time to full speed")
+	var heavy := MovementStats.resolve(b, {}, 2.5)
+	check(is_equal_approx(heavy.gravity, b.gravity * 2.5) and is_equal_approx(heavy.jump_speed, base.jump_speed), "arena gravity multiplier")
+	for bad_mult: float in [0.0, -1.0, NAN, INF]:
+		check(is_equal_approx(MovementStats.resolve(b, {}, bad_mult).gravity, b.gravity), "invalid gravity multiplier %s ignored" % bad_mult)
+	var hostile := MovementStats.resolve(b, {BalanceIds.Upgrade.MOVE_SPEED: -3, "1": 4, BalanceIds.Upgrade.JUMP_HEIGHT: 2.0})
+	check(is_equal_approx(hostile.move_speed, base.move_speed) and is_equal_approx(hostile.jump_speed, base.jump_speed) and hostile.levels.is_empty(),
+		"negative, non-integer and string levels ignored")
+	var huge := MovementStats.resolve(b, {BalanceIds.Upgrade.MOVE_SPEED: 1 << 40})
+	check(is_finite(huge.move_speed) and is_finite(huge.ground_acceleration), "extreme levels stay finite (safety envelope applies to velocities)")
+	var player := (load("res://game/player/player.tscn") as PackedScene).instantiate() as PlayerCharacter
+	check(is_equal_approx(player.stats.move_speed, base.move_speed), "characters start with the balance values")
+	player.refresh_movement_stats({BalanceIds.Upgrade.MOVE_SPEED: 2}, 0.5)
+	check(is_equal_approx(player.stats.move_speed, b.move_speed_at(2)) and is_equal_approx(player.stats.gravity, b.gravity * 0.5), "refresh applies levels and gravity")
+	player.free()
+	for retired in ["walk_speed", "crouch_speed", "ground_acceleration", "ground_deceleration", "air_acceleration", "gravity", "jump_velocity"]:
+		check(not retired in PlayerConfig.load_default(), "PlayerConfig no longer defines %s" % retired)
+
+
 ## PBZ-177: host lobby match configuration on the wire (hostile values refused, FFA normalization).
 func test_match_options_wire() -> void:
 	var o := MatchOptions.new()

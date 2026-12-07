@@ -232,11 +232,12 @@ func _rpc_state(bytes: PackedByteArray) -> void:
 	stats.states_received += 1
 	s.order = int(Session.roster.get(user_id, {}).get("order", 0))  # never trust the sender's index
 	# B06-W03: the claimed velocity drives the proxy, footsteps and throws: keep it plausible.
-	var cfg := player_config()
+	# PBZ-014: limits from this player's own movement values (balance, levels, arena gravity).
+	var move := player.stats
 	var v: Vector3 = s.vel
-	var hv := Vector2(v.x, v.z).limit_length(cfg.walk_speed * 1.5)
-	s.vel = Vector3(hv.x, clampf(v.y, -MAX_FALL_SPEED, cfg.jump_velocity * 1.5), hv.y)
-	var problem := _validate(rec, s)
+	var hv := Vector2(v.x, v.z).limit_length(move.move_speed * 1.5)
+	s.vel = Vector3(hv.x, clampf(v.y, -MAX_FALL_SPEED, move.jump_speed * 1.5), hv.y)
+	var problem := _validate(rec, s, move)
 	if problem != "":
 		stats.corrections += 1
 		AppLog.warn("sync", "Correcting %s: %s." % [_name(user_id), problem])
@@ -254,7 +255,7 @@ func _rpc_state(bytes: PackedByteArray) -> void:
 
 
 ## Plausibility check of a client state against the previous accepted one. Returns "" if fine.
-func _validate(rec: Dictionary, s: Dictionary) -> String:
+func _validate(rec: Dictionary, s: Dictionary, move: MovementStats) -> String:
 	var cfg := player_config()
 	var pos: Vector3 = s.pos
 	if not rec.has_seq:
@@ -274,10 +275,10 @@ func _validate(rec: Dictionary, s: Dictionary) -> String:
 	var previous: Vector3 = rec.pos
 	var horizontal := Vector2(pos.x - previous.x, pos.z - previous.z).length()
 	# PBZ-010: no sprint or stamina; PBZ-026 extends this budget for dodges, jumps and impulses.
-	var max_speed := cfg.walk_speed
+	var max_speed := move.move_speed
 	var excess := maxf(0.0, horizontal - max_speed * dt * 1.15 - 0.05)
 	var rise := pos.y - previous.y
-	excess += maxf(0.0, rise - (cfg.jump_velocity * dt + cfg.step_height + 0.15))
+	excess += maxf(0.0, rise - (move.jump_speed * dt + cfg.step_height + 0.15))
 	rec.budget = maxf(0.0, float(rec.budget) - dt * 0.5) + excess
 	if excess > 3.0 or rec.budget > 2.0:
 		return "moved %.2f m more than allowed" % (excess if excess > 3.0 else float(rec.budget))

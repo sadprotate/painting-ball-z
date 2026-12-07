@@ -29,7 +29,7 @@ The four classes below are kept current as roadmap tasks land. "Inherited" means
 | Team mode as a project setting (`teams/enabled`); capacity 1..8 | Done: host chooses Team/FFA, shared income and rotation per lobby (`MatchSetup`, match.md); capacity 2–8 with a two-player start minimum and a development-only solo start | PBZ-177 |
 | Team, party and colour changes only in the lobby | Team switching through Tab during a match | PBZ-073 |
 | Host movement plausibility check (speed against walk speed since PBZ-010, teleport budget) | Must accept dodges, knockback, pads, portals, variable gravity and purchased speed | PBZ-026 |
-| `PlayerConfig` movement values (walk 3.5 m/s, jump 5.6, gravity 18; sprint removed by PBZ-010) | BALANCE.md values in the central balance configuration: `BalanceConfig` exists (PBZ-011, progression.md); the controller switches to it in PBZ-014 | PBZ-011, PBZ-014 |
+| `PlayerConfig` movement values (walk 3.5 m/s, jump 5.6, gravity 18; sprint removed by PBZ-010) | Done: BALANCE.md values in `BalanceConfig` (PBZ-011, progression.md), resolved per player by `MovementStats` for the simulation and the host check (PBZ-014, movement.md); `PlayerConfig` keeps controller technicalities only | PBZ-011, PBZ-014 |
 | One map scene per match (`game/match_scene`, `MatchWorld`) | A different arena every round, load barrier between rounds | PBZ-179, PBZ-088 |
 | Development keys F7 (voice setup preview), F8 (client interruption), F9 (host crash) | F4 inspection and F5 developer menu; consolidate F7–F9 | PBZ-153 |
 | Neutral grey MFT theme (`ui/theme/mft_theme.tres`), placeholder sounds | Original anime arcade presentation and audio | PBZ-124 to PBZ-150 |

@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`12/177 completed | 6.8% | 0 in progress | 0 blocked | 165 pending | human validation pending: 3 tasks`
+`13/177 completed | 7.3% | 0 in progress | 0 blocked | 164 pending | human validation pending: 4 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 12 | |
+| Completed | 13 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 165 | Includes deferred tasks |
+| Pending (remaining) | 164 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 3 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 4 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 6.8% | |
+| Overall completion | 7.3% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M01 |
-| Current task | PBZ-014 |
-| Last completed task | PBZ-176 |
-| Next eligible task | PBZ-014 |
+| Current task | PBZ-015 |
+| Last completed task | PBZ-014 |
+| Next eligible task | PBZ-015 |
 | Latest checkpoint commit | Run branch `PBZ-01-PG` at `f4b4fd0` (pre-run baseline) |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -49,7 +49,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | Milestone | Scope | Tasks | Completed | Progress |
 | --- | --- | ---: | ---: | ---: |
 | M01 | Foundation and run bootstrap | 12 | 12 | 100.0% |
-| M02 | Movement and player representation | 15 | 0 | 0.0% |
+| M02 | Movement and player representation | 15 | 1 | 6.7% |
 | M03 | Weapons and combat primitives | 23 | 0 | 0.0% |
 | M04 | Session lifecycle and economy | 23 | 0 | 0.0% |
 | M05 | Procedural generation foundation | 20 | 0 | 0.0% |
@@ -59,7 +59,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **12** | **6.8%** |
+| **Total** | | **177** | **13** | **7.3%** |
 
 ## Task ledger
 
@@ -79,7 +79,7 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-177 | M01 | PBZ-012 | SES-01, NET-01 | completed | SES-01/NET-01: MatchOptions (Team/FFA, shared income, rotation, dev solo; validated wire form) and MatchSetup GameSystem (host-only, lobby-only, unready on change, Groups session override, section after groups); 2-player start minimum via Session.start_checks, capacity clamp 2-8, lobby Match row; unit 62/0, compile 157/0; ENet session/gameplay/admin pairs and migration group PASS; ui_layout 133/0 | `26d348d` | Lobby controls (mouse/controller), real EOS FFA lobby |
 | PBZ-013 | M01 | PBZ-177 | DEV-04 | completed | DEV-04: AutoDriver (seeded pure patterns through scripted PlayerInput on real headless client instances) and TestTarget (passive body/head shapes, deterministic motion, hit records), development-gated, not exported, isolated from shipped code; unit 63/0, compile 160/0; ENet host_auto + 3 automated clients PASS | `f20bbfb` | — |
 | PBZ-176 | M01 | PBZ-013 | MOV-07, MOV-09, EQ-07 | completed | Graybox arena (world/graybox, builder tools/build_graybox_arena.gd) as game/match_scene: slopes 10-40°, 20° slide to 6 m deck, heights 0.5-4 m, gaps 2-6 m, bhop lane, 8 fixed spawn slots with refill zones; arena_probe 31/31; ENet play pairs (app and headless) and automation group on the arena; test-map roles via dev-only override; export contains the arena, smoke PASS | `7dfb4f5` | Arena feel and readability (human playtest) |
-| PBZ-014 | M02 | PBZ-176 | MOV-01 | pending | — | — | — |
+| PBZ-014 | M02 | PBZ-176 | MOV-01 | completed | MOV-01 values from BalanceConfig via MovementStats (levels, gravity multiplier, hostile inputs ignored); player probe 0 failures (walk/diagonal 8.00 m/s, half stick 4.00, full speed 0.150 s, jump 1.85 m, crouch 5.00, course); unit 64/0, compile 170/0; ENet play pairs with and without app PASS (host speed-hack correction at 8 m/s) | (this commit) | Movement feel at 8 m/s (human playtest) |
 | PBZ-015 | M02 | PBZ-014 | MOV-02, MOV-14 | pending | — | — | — |
 | PBZ-016 | M02 | PBZ-015 | MOV-03, MOV-04 | pending | — | — | — |
 | PBZ-017 | M02 | PBZ-016 | MOV-05 | pending | — | — | — |
@@ -279,6 +279,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-177 | SES-01, NET-01 (lobby match configuration) | unit (62, incl. `test_match_options_wire`, `test_match_setup_host`), compile (157); ENet session pair (lone host refused, FFA set/normalized/replicated, client refused, locked in match), gameplay pair with app, admin pair, migration group (options through transfer and crash migration); windowed `ui_layout_probe` (133 screens, lobby row at every aspect) | PASS (ENet, not EOS); lobby controls with mouse/controller and a real EOS FFA lobby: HUMAN TEST REQUIRED |
 | PBZ-013 | DEV-04 (automated clients and targets) | unit (63, `test_automation_fixtures`: pattern determinism and bounds, release-build refusal, scripted-input driving, target motion/velocity/head and body rays, hit records, no shipped script names the fixtures, export excludes `tests/`), compile (160); ENet group `host_auto client_auto×3` (each client's character travels ≥ 3 m in the host's view through the ordinary sync; strafing target matches its pattern; rays find body and head) | PASS (ENet, synthetic clients). First group run: target position one tick behind (`sync_to_physics`) → turned off, rerun PASS. One later run: all three clients reported an ENet connect timeout within the same second as connecting; immediate rerun PASS, not reproduced (watch in the final regression) |
 | PBZ-176 | MOV-07, MOV-09, EQ-07 (arena geometry; behaviour tested by those tasks) | `arena_probe` 31/31 (bounds, 8 spawn slots on ground/clear/facing centre/in refill zone, slopes 10/20/30/40/20/20° measured by rays, heights, gaps 2–6 m, base-movement access from every spawn); ENet `host_play:client_play` with and without the app on the arena (log: `Loading the match scene res://world/graybox/graybox_arena.tscn`), automation group (2 clients), objects/admin pairs and migration group on the test map through the override; windowed `input_gate_probe` 43/43 (test-map signs; its stale push-to-talk/microphone checks from before PBZ-009 now gated on `Product.voice_enabled()`, plus a no-Voice-tab check); `map_probe` 0 failures; unit 63/0, compile 169/0; export to scratch: `PBZ.pck` contains `world/graybox/graybox_arena` and no `tests/` fixtures or `concept_art/`, exported `--smoke-exit` exit 0; one arena screenshot reviewed | PASS (ENet, not EOS). First probe run: walk limit too short at inherited speed (10 s) → 20 s / 10 m centre area; the input-gate probe had 9 stale voice failures since PBZ-009 (never rerun then), fixed here |
+| PBZ-014 | MOV-01 (values, diagonal, analog, look) | `player_probe` (walk and diagonal 8.00 m/s, half stick 4.00 m/s, full speed after 0.150 s vs 0.145 s expected, footsteps ≈ 6.7 in 2 s, jump 1.85 m vs 1.78 m within discrete-step tolerance, single jump, crouch 5.00 m/s, low ceiling, stairs, 30° walkable, 60° not, wall; course walks distance-based), unit `test_movement_stats` (64/0), compile 170/0; ENet `host_play:client_play` with and without the app (host speed-hack correction with the new limits) | PASS (ENet, not EOS). First probe runs: course walks overshot at 8 m/s → distance-based walks; slope check measured while braking → settles 20 frames. Found before the pair: the host check's local `stats` shadowed the sync counters (`stats.corrections`) → renamed `move` |
 
 ## Technical decisions
 
@@ -298,6 +299,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-177 | Lobby options in a `GameSystem` (`MatchSetup`, section `match_setup` after `groups`) with no session protocol change; FFA is a per-session override of the inherited Groups `teams/enabled` setting; every option change unreadies all players; solo start only with developer mode on the host (`--solo-start` or the lobby option; probes set `MatchSetup.solo_cli`); shared income stored now, applied by M04 wallets | GAME.md §3, BALANCE.md §2/§10.2, ROADMAP §16 (PBZ-177) |
 | PBZ-013 | Automated clients are real headless instances (own profile and identity) that join through the normal session path and drive only their own character through scripted `PlayerInput` (`AutoDriver`, pure seeded patterns); test targets are passive local `AnimatableBody3D`s with `hit_part` body/head shapes on the player layer, not networked; both live in `tests/fixtures/automation/` (not exported) and refuse without developer mode | TESTING.md DEV-04, GAME.md §16 (no bots) |
 | PBZ-176 | Graybox arena generated by `tools/build_graybox_arena.gd` into `world/graybox/` (exported match scene until PBZ-179, then a fixture); measurable feature metadata (`slope_deg`, `height_m`, `gap_before_m`, `spawn_slot`); spawn slots alternate west/east; entity-heavy e2e roles keep the inherited test map through the development-only `Session.match_scene_override` / `--match-scene=` instead of being ported now | ROADMAP PBZ-176, architecture.md maps section |
+| PBZ-014 | Movement numbers leave `PlayerConfig` for `BalanceConfig`, resolved per character by `MovementStats` (levels, arena gravity multiplier) and used by both the owner's simulation and the host check; a movement-speed upgrade scales crouch speed, acceleration and braking by the same factor (constant responsiveness); footstep lengths 2.4/1.4 m for the faster gait | CLAUDE.md §4.2 (central configuration), BALANCE.md §3/§5 |
 
 ## Outstanding questions
 

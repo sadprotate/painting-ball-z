@@ -3361,6 +3361,16 @@ func test_shot_clock() -> void:
 		else:
 			cheat.refuse(i + 1)
 	check(cheat.accepted <= floori((1000.0 + 150.0) / 50.0) + 1, "shot clock: no stamp sequence beats the rate (%d accepted)" % cheat.accepted)
+	# PBZ-033: a non-shot event (reload) shares the numbers and the window, not the spacing.
+	var ev := ShotClock.new()
+	ev.accept(1, 1000.0)
+	check(ev.check_event(2, 1010.0, 1050.0, 1000.0, 150.0) == R.OK and ev.check(2, 1010.0, 1050.0, 50.0, 1000.0, 150.0) == R.TOO_FAST,
+		"shot clock: a non-shot event has no spacing rule")
+	ev.note_event(2)
+	check(ev.last_seq == 2 and ev.accepted == 1 and ev.check(2, 1060.0, 1070.0, 50.0, 1000.0, 150.0) == R.REPEATED
+		and ev.check(3, 1060.0, 1070.0, 50.0, 1000.0, 150.0) == R.OK, "shot clock: an event uses its number, shots continue after it")
+	check(ev.check_event(3, 3000.0, 1070.0, 1000.0, 150.0) == R.AHEAD and ev.check_event(3, -500.0, 1070.0, 1000.0, 150.0) == R.TOO_OLD,
+		"shot clock: events keep the clock window")
 	check(ShotClock.refusal_text(R.TOO_FAST) != "unknown" and ShotClock.refusal_text(99) == "unknown"
 		and ShotClock.REFUSAL_TEXT.size() == R.size(), "shot clock: refusal texts")
 
@@ -3373,6 +3383,8 @@ func test_markers_host() -> void:
 	check(Markers.host_fire("ghost", 2, 1, 1000, Vector3.ZERO, Vector3.FORWARD) == ShotClock.Refusal.NOT_PLAYING,
 		"markers: a player without a character is not in play")
 	check(Markers.clock_of("ghost") != null and Markers.clock_of("ghost").refused == 1, "markers: the refusal used the sequence number")
+	check(not Markers.host_reload("ghost", 2, 2, 1000) and Markers.clock_of("ghost").last_seq == 2 and Markers.clock_of("ghost").refused == 1,
+		"markers: a reload request of a player not in play starts nothing and uses its number")
 	var old := Markers.clock_of("ghost")
 	check(Markers._clock_for("ghost", 3) != old and Markers.clock_of("ghost").refused == 0, "markers: another connection starts a fresh shot clock")
 	check(Markers._validate_state({shots = {"p1": 3}}) == "" and Markers._validate_state({shots = {"p1": -1}}) != ""
@@ -3445,10 +3457,10 @@ func test_marker_ammo() -> void:
 			n += 1
 		check(n == [50, 100, 200][gas_tier], "ammo: a %d-shot tank fires %d shots" % [[50, 100, 200][gas_tier], n])
 	ammo.fill(Loadout.starting())
-	check(ammo.to_wire() == PackedInt32Array([50, 50, 50, 50]), "ammo: fill follows the build (hopper and tank)")
-	check(MarkerAmmo.from_wire(ammo.to_wire()).equals(ammo) and MarkerAmmo.from_wire(PackedInt32Array([51, 50, 1, 50])) == null
-		and MarkerAmmo.from_wire(PackedInt32Array([1, 50, 51, 50])) == null and MarkerAmmo.from_wire(PackedInt32Array([-1, 50, 1, 50])) == null
-		and MarkerAmmo.from_wire([1, 2, 1, 2]) == null and MarkerAmmo.from_wire(PackedInt32Array([1, 2])) == null,
+	check(ammo.to_wire() == PackedInt64Array([50, 50, 50, 50, -1]), "ammo: fill follows the build (hopper and tank)")
+	check(MarkerAmmo.from_wire(ammo.to_wire()).equals(ammo) and MarkerAmmo.from_wire(PackedInt64Array([51, 50, 1, 50, -1])) == null
+		and MarkerAmmo.from_wire(PackedInt64Array([1, 50, 51, 50, -1])) == null and MarkerAmmo.from_wire(PackedInt64Array([-1, 50, 1, 50, -1])) == null
+		and MarkerAmmo.from_wire([1, 2, 1, 2]) == null and MarkerAmmo.from_wire(PackedInt64Array([1, 2])) == null,
 		"ammo: wire round trip, malformed data refused")
 	Session._reset_session()
 	Markers._reset_ammo()
@@ -3456,29 +3468,131 @@ func test_marker_ammo() -> void:
 	# Five shots predicted (seq 1..5); the host processed three of them.
 	for seq in range(1, 6):
 		Markers.local_ammo.spend()
-		Markers._pending.append([seq, Markers.EVENT_SHOT])
-	Markers.apply_ammo(1, 3, PackedInt32Array([47, 50, 47, 50]))
-	check(Markers.local_ammo.to_wire() == PackedInt32Array([45, 50, 45, 50]) and Markers._pending.size() == 2 and Markers.local_corrections == 0,
+		Markers._log_event(seq, Markers.EVENT_SHOT, 0, 0)
+	Markers.apply_ammo(1, 3, PackedInt64Array([47, 50, 47, 50, -1]))
+	check(Markers.local_ammo.to_wire() == PackedInt64Array([45, 50, 45, 50, -1]) and Markers._pending.size() == 2 and Markers.local_corrections == 0,
 		"ammo: acknowledged state + replay of unprocessed shots = prediction (no correction)")
-	Markers.apply_ammo(2, 4, PackedInt32Array([47, 50, 47, 50]))  # the host refused shot 4
+	Markers.apply_ammo(2, 4, PackedInt64Array([47, 50, 47, 50, -1]))  # the host refused shot 4
 	check(Markers.local_ammo.paint == 46 and Markers.local_ammo.gas == 46 and Markers._pending.size() == 1 and Markers.local_corrections == 1,
 		"ammo: a refused shot is given back (paintball and gas)")
-	Markers.apply_ammo(2, 5, PackedInt32Array([10, 50, 10, 50]))
+	Markers.apply_ammo(2, 5, PackedInt64Array([10, 50, 10, 50, -1]))
 	check(Markers.local_ammo.paint == 46, "ammo: an older or repeated version is ignored")
-	Markers.apply_ammo(3, 5, PackedInt32Array([100, 100, 50, 50]), true)
+	Markers.apply_ammo(3, 5, PackedInt64Array([100, 100, 50, 50, -1]), true)
 	check(Markers.local_ammo.paint == 100 and Markers._pending.is_empty() and Markers.local_corrections == 1, "ammo: a refill is not a correction")
-	Markers.apply_ammo(4, 5, PackedInt32Array([200, 100, 1, 50]))
+	Markers.apply_ammo(4, 5, PackedInt64Array([200, 100, 1, 50, -1]))
 	check(Markers.local_ammo.paint == 100 and Markers._applied_version == 3, "ammo: malformed host data ignored")
 	Markers._applied_epoch = Session.epoch + 7  # a new authority epoch starts its versions again
-	Markers.apply_ammo(1, 0, PackedInt32Array([30, 50, 20, 50]), true)
+	Markers.apply_ammo(1, 0, PackedInt64Array([30, 50, 20, 50, -1]), true)
 	check(Markers.local_ammo.paint == 30 and Markers.local_ammo.gas == 20, "ammo: a new host's first version is applied")
-	check(Markers.validate_ammo({"p1": PackedInt32Array([3, 50, 3, 50])}) == "" and Markers.validate_ammo({"p1": PackedInt32Array([60, 50, 3, 50])}) != ""
-		and Markers.validate_ammo({1: PackedInt32Array([3, 50, 3, 50])}) != "" and Markers.validate_ammo(null) == "", "ammo: section validation")
+	check(Markers.validate_ammo({"p1": PackedInt64Array([3, 50, 3, 50, -1])}) == "" and Markers.validate_ammo({"p1": PackedInt64Array([60, 50, 3, 50, -1])}) != ""
+		and Markers.validate_ammo({1: PackedInt64Array([3, 50, 3, 50, -1])}) != "" and Markers.validate_ammo(null) == "", "ammo: section validation")
 	Session.is_host = true
-	Markers._restore_ammo({"p1": PackedInt32Array([12, 100, 7, 50])}, {as_host = true})
+	Markers._restore_ammo({"p1": PackedInt64Array([12, 100, 7, 50, -1])}, {as_host = true})
 	check(Markers.ammo_of("p1").paint == 12 and Markers.ammo_of("p1").gas == 7 and Markers.ammo_of("p2").paint == 50,
 		"ammo: the new host restores hoppers and tanks; unknown players start full")
-	Markers._restore_ammo({"p1": PackedInt32Array([40, 100, 40, 50])}, {})
+	Markers._restore_ammo({"p1": PackedInt64Array([40, 100, 40, 50, -1])}, {})
 	check(Markers.ammo_of("p1").paint == 12, "ammo: clients ignore snapshot copies")
 	Markers._reset_ammo()
 	Session._reset_session()
+
+## PBZ-033 (GAME.md §7.1, EQ-03, EQ-04, EQ-05): reload timing (1 / 1.5 / 2 s by hopper, shorter
+## with the upgrade), unlimited reserve, one reload at a time (a repeated press neither restarts
+## nor refills twice), full hopper ignored, firing during a reload, an empty hopper never goes
+## negative, gas never refilled, a refill cancels it; wire and recovery forms; owner prediction and
+## host agree on the same events; default bindings.
+func test_marker_reload() -> void:
+	var b := Balance.active()
+	for tier in 3:
+		var l := Loadout.from_levels({BalanceIds.Upgrade.HOPPER_CAPACITY: tier})
+		check(Markers.reload_msec(l) == [1000, 1500, 2000][tier], "reload: %d-paintball hopper reloads in %d ms" % [l.hopper_capacity(), Markers.reload_msec(l)])
+	var fast := Loadout.from_levels({BalanceIds.Upgrade.RELOAD_SPEED: 2})
+	var expected := roundi(1000.0 / (1.0 + 2.0 * b.spec(BalanceIds.Upgrade.RELOAD_SPEED).effect_per_level))
+	check(Markers.reload_msec(fast) == expected and expected < 1000, "reload: the reload speed upgrade shortens it (%d ms at level 2)" % expected)
+	var ammo := MarkerAmmo.full(Loadout.starting())
+	check(not ammo.start_reload(0, 1000) and not ammo.reloading(), "reload: a full hopper ignores the press")
+	for i in 20:
+		ammo.spend()
+	check(ammo.start_reload(10000, 1000) and ammo.reloading() and ammo.reload_end == 11000, "reload: starts at its stamp")
+	check(not ammo.start_reload(10500, 1000) and ammo.reload_end == 11000, "reload: a repeated press does not restart it")
+	check(not ammo.advance(10999.0) and ammo.paint == 30 and is_equal_approx(ammo.reload_left(10500.0), 0.5), "reload: nothing before its end")
+	check(ammo.spend() and ammo.paint == 29 and ammo.gas == 29, "reload: firing continues during the reload")
+	check(ammo.advance(11000.0) and ammo.paint == 50 and ammo.gas == 29 and not ammo.reloading() and ammo.reloads_done == 1,
+		"reload: completes once at its end: hopper full, gas untouched")
+	check(not ammo.advance(12000.0) and ammo.reloads_done == 1, "reload: no second completion")
+	while ammo.spend():
+		pass
+	check(ammo.paint == 21 and ammo.gas == 0 and ammo.start_reload(13000, 1000) and ammo.advance(14000.0) and ammo.paint == 50 and ammo.gas == 0
+		and not ammo.can_fire(), "reload: never refills the gas tank")
+	var big := MarkerAmmo.full(Loadout.from_levels({BalanceIds.Upgrade.GAS_CAPACITY: 2}))
+	for i in 50:
+		big.spend()
+	check(big.start_reload(20000, 1000) and not big.spend() and big.paint == 0 and big.lack() == MarkerAmmo.Lack.PAINT,
+		"reload: an empty hopper during the reload fires nothing and never goes negative")
+	big.advance(21000.0)
+	check(big.paint == 50 and big.gas == 150 and big.spend(), "reload: firing resumes with the refilled hopper")
+	var cycles := 0
+	var t := 30000
+	for k in 10:
+		for i in 5:
+			big.spend()
+		if big.start_reload(t, 1000) and big.advance(float(t + 1000)) and big.paint == 50:
+			cycles += 1
+		t += 2000
+	check(cycles == 10 and big.reloads_done == 11, "reload: unlimited reserve (every reload refills the hopper)")
+	big.spend()
+	big.start_reload(t, 1000)
+	big.fill(Loadout.starting())
+	check(not big.reloading() and big.paint == 50 and big.gas == 50, "reload: a refill (respawn) cancels the reload")
+	var w := MarkerAmmo.full(Loadout.starting())
+	w.spend()
+	w.start_reload(5000, 1000)
+	check(w.to_wire() == PackedInt64Array([49, 50, 49, 50, 6000]) and MarkerAmmo.from_wire(w.to_wire()).equals(w), "reload: the wire form carries the end time")
+	check(w.to_section(5400.0) == PackedInt64Array([49, 50, 49, 50, 600]) and MarkerAmmo.from_section(w.to_section(5400.0), 90000.0).reload_end == 90600
+		and MarkerAmmo.from_section(MarkerAmmo.full(Loadout.starting()).to_section(1.0), 5.0).reload_end == MarkerAmmo.NO_RELOAD,
+		"reload: the recovery form carries the time left to the new host's clock")
+	check(MarkerAmmo.from_wire(PackedInt64Array([1, 50, 1, 50, -2])) == null and MarkerAmmo.from_wire(PackedInt32Array([1, 50, 1, 50, -1])) == null,
+		"reload: malformed wire data refused")
+	check(Markers.validate_ammo({"p1": PackedInt64Array([1, 50, 1, 50, 600])}) == ""
+		and Markers.validate_ammo({"p1": PackedInt64Array([1, 50, 1, 50, 600000])}) != "", "reload: section validation bounds the time left")
+	# Owner and host apply the same events: 10 shots, a reload at 1000 ms (ends 2000), 5 shots
+	# during it, 3 after it. The host acknowledges after 12 events, then after all of them.
+	Session._reset_session()
+	Markers._reset_ammo()
+	var full := MarkerAmmo.full(Loadout.starting())
+	Markers.local_ammo = full.copy()
+	var host := full.copy()
+	var events_log := []
+	for i in 10:
+		events_log.append([Markers.EVENT_SHOT, 100 + 50 * i])
+	events_log.append([Markers.EVENT_RELOAD, 1000])
+	for i in 5:
+		events_log.append([Markers.EVENT_SHOT, 1100 + 50 * i])
+	for i in 3:
+		events_log.append([Markers.EVENT_SHOT, 2100 + 50 * i])
+	var play := func(a: MarkerAmmo, e: Array) -> void:
+		a.advance(float(e[1]))
+		if int(e[0]) == Markers.EVENT_SHOT:
+			a.spend()
+		else:
+			a.start_reload(int(e[1]), 1000)
+	for k in events_log.size():
+		play.call(Markers.local_ammo, events_log[k])
+		Markers._log_event(k + 1, int(events_log[k][0]), int(events_log[k][1]), 1000 if int(events_log[k][0]) == Markers.EVENT_RELOAD else 0)
+	for k in 12:
+		play.call(host, events_log[k])
+	Markers.apply_ammo(1, 12, host.to_wire())
+	var final_wire := PackedInt64Array([47, 50, 32, 50, -1])
+	check(Markers.local_ammo.to_wire() == final_wire and Markers._pending.size() == 7 and Markers.local_corrections == 0,
+		"reload: acknowledged mid-reload + replay = prediction")
+	for k in range(12, events_log.size()):
+		play.call(host, events_log[k])
+	Markers.apply_ammo(2, events_log.size(), host.to_wire())
+	check(Markers.local_ammo.to_wire() == final_wire and host.to_wire() == final_wire and Markers._pending.is_empty() and Markers.local_corrections == 0
+		and host.reloads_done == 1, "reload: host and owner agree (refilled once, after the shots fired during it)")
+	Markers._reset_ammo()
+	Session._reset_session()
+	var defaults := InputMap.action_get_events("reload")
+	check(defaults.any(func(e: InputEvent) -> bool: return e is InputEventKey and (e as InputEventKey).physical_keycode == KEY_R)
+		and defaults.any(func(e: InputEvent) -> bool: return e is InputEventJoypadButton and (e as InputEventJoypadButton).button_index == JOY_BUTTON_Y)
+		and "reload" in PlayerInput.EDGE_ACTIONS and InputActions.actions.any(func(a: Dictionary) -> bool: return a.id == &"reload" and a.group == "Combat"),
+		"reload: R and controller Y by default, one reload per press, listed under Combat")

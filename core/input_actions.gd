@@ -41,6 +41,7 @@ static var actions: Array[Dictionary] = [
 	{id = &"look_left", label = "Look Left", group = "Camera", hold = true, keyboard = false, stick = "look"},
 	{id = &"look_right", label = "Look Right", group = "Camera", hold = true, keyboard = false, stick = "look"},
 	{id = &"fire", label = "Fire", group = "Combat", hold = true},  # PBZ-030: left mouse / right trigger, held = automatic fire
+	{id = &"reload", label = "Reload", group = "Combat"},  # PBZ-033: R / Y, one reload per press
 	{id = &"interact", label = "Interact / Pick Up", group = "Actions", hold = true},
 	{id = &"chat_open", label = "Text Chat", group = "Communication"},
 	{id = &"player_management", label = "Player Stats & Management", group = "Interface"},

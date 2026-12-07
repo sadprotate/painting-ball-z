@@ -30,15 +30,27 @@ var refused := 0
 
 
 func check(seq: int, stamp_msec: float, now_msec: float, interval_msec: float, max_age_msec: float, max_lead_msec: float) -> Refusal:
+	var reason := check_event(seq, stamp_msec, now_msec, max_age_msec, max_lead_msec)
+	if reason == Refusal.OK and stamp_msec - last_stamp < interval_msec - SPACING_TOLERANCE_MS:
+		return Refusal.TOO_FAST
+	return reason
+
+
+## PBZ-033: the sequence and clock-window checks alone, for an event of the same player that is
+## not a shot (a reload): it shares the sequence numbers but not the spacing rule.
+func check_event(seq: int, stamp_msec: float, now_msec: float, max_age_msec: float, max_lead_msec: float) -> Refusal:
 	if seq <= last_seq:
 		return Refusal.REPEATED
 	if not is_finite(stamp_msec) or stamp_msec > now_msec + max_lead_msec:
 		return Refusal.AHEAD
 	if stamp_msec < now_msec - max_age_msec:
 		return Refusal.TOO_OLD
-	if stamp_msec - last_stamp < interval_msec - SPACING_TOLERANCE_MS:
-		return Refusal.TOO_FAST
 	return Refusal.OK
+
+
+## PBZ-033: a non-shot event, accepted or not, uses its sequence number.
+func note_event(seq: int) -> void:
+	last_seq = maxi(last_seq, seq)
 
 
 func accept(seq: int, stamp_msec: float) -> void:

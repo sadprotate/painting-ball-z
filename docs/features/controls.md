@@ -13,6 +13,7 @@ Gameplay code reads only Input Map action names, never physical keys or buttons.
 | `dodge` | Shift (either) | LB | dodge in the movement direction, forward when idle; one per press (PBZ-015, movement.md) |
 | `crouch` | Left Ctrl | B | crouch (Hold/Toggle) |
 | `fire` | Left mouse button | Right trigger (RT) | automatic fire while held, group Combat (PBZ-030, equipment.md "Firing"); a fire input still held when gameplay resumes (the click that captures the mouse, a trigger held while a menu closes) waits for a release |
+| `reload` | R | Y | refills the hopper (one reload per press; ignored while reloading or with a full hopper), group Combat (PBZ-033, equipment.md "Reload") |
 | `interact` | E | X | interact (test-fixture props, signs and switches until Painting Ball Z interactions; hold for intercoms) |
 | `chat_open` | Enter | D-pad Left | opens text chat |
 | `player_management` | Tab | View | Player Stats & Management |

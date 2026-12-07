@@ -3067,12 +3067,134 @@ func _fire_for(me: PlayerCharacter, seconds: float, tap: bool) -> String:
 	return "%d|%d" % [Markers.local_fired - before, roundi(Session.host_msec() - t0)]
 
 
-## PBZ-031/PBZ-032: [paint, capacity, gas, gas capacity] after firing a phase's exact count from full.
-func _ammo_left(phase: Array) -> PackedInt32Array:
+## PBZ-031 to PBZ-033: [paint, capacity, gas, gas capacity, no reload] after firing a phase's exact
+## count from full.
+func _ammo_left(phase: Array) -> PackedInt64Array:
 	var l := Loadout.from_levels(phase[1])
 	var shots := int(phase[4])
-	return PackedInt32Array([l.hopper_capacity() - shots, l.hopper_capacity(), l.gas_capacity() - shots, l.gas_capacity()])
+	return PackedInt64Array([l.hopper_capacity() - shots, l.hopper_capacity(), l.gas_capacity() - shots, l.gas_capacity(), MarkerAmmo.NO_RELOAD])
 
+
+## PBZ-033: the build of the reload phase: 20 shots/s, 50 hopper (1 s reload), 200 tank.
+func _reload_levels() -> Dictionary:
+	return {BalanceIds.Upgrade.MARKER_TIER: 6, BalanceIds.Upgrade.ELECTRIC_FEED: 1, BalanceIds.Upgrade.GAS_CAPACITY: 2}
+
+
+## PBZ-033 (EQ-03, EQ-04, EQ-05), run by both players at once from a full hopper of the reload build:
+##   1. hold fire 3 s: exactly 50 shots, then the empty hopper stops the marker;
+##   2. still holding fire, press reload, then three more presses within 0.4 s: one reload, ending
+##      1 s after the press; nothing fires while the hopper is empty;
+##   3. release; the hopper is full again 1 s after the press, not earlier;
+##   4. fire 0.5 s, press reload while holding fire 0.5 s more (shots continue from what is left),
+##      release, wait for the refill, fire 0.25 s.
+## Returns "<shots>|<first reload end>|<second reload end>|<ammunition wire>" ("" on a failed step).
+func _reload_script(me: PlayerCharacter) -> String:
+	me.input.scripted = true
+	await get_tree().create_timer(1.1).timeout
+	var fired0 := Markers.local_fired
+	me.input.fire = true
+	await get_tree().create_timer(3.0).timeout
+	if not await _step("reload: 50 shots empty the hopper", func() -> bool: return Markers.local_fired - fired0 == 50 and Markers.local_ammo.paint == 0, 1):
+		return ""
+	var t_press := Session.host_msec()
+	me.input.press("reload")
+	await _step_quiet(func() -> bool: return Markers.local_ammo.reloading(), 1)
+	var end1 := Markers.local_ammo.reload_end
+	for k in 3:
+		await get_tree().create_timer(0.1).timeout
+		me.input.press("reload")
+	await get_tree().create_timer(0.1).timeout
+	if not await _step("reload: one reload ending %.0f ms after the press; repeated presses ignored; nothing fired while empty" % (end1 - t_press),
+			func() -> bool:
+				return Markers.local_ammo.reloading() and Markers.local_ammo.reload_end == end1 and float(end1) - t_press >= 1000.0 \
+				and float(end1) - t_press < 1100.0 and Markers.local_fired - fired0 == 50 and Markers.local_ammo.paint == 0, 1):
+		return ""
+	me.input.fire = false
+	await _step_quiet(func() -> bool: return Markers.local_now().paint == 50, 2)
+	var refilled := Session.host_msec() - t_press
+	if not await _step("reload: hopper full %.0f ms after the press, gas untouched" % refilled, func() -> bool:
+			return refilled >= 1000.0 and refilled < 1150.0 and Markers.local_now().gas == 150 and Markers.local_fired - fired0 == 50, 1):
+		return ""
+	me.input.fire = true
+	await get_tree().create_timer(0.5).timeout
+	var before_press := Markers.local_fired
+	me.input.press("reload")
+	await _step_quiet(func() -> bool: return Markers.local_ammo.reloading(), 1)
+	var end2 := Markers.local_ammo.reload_end
+	await get_tree().create_timer(0.5).timeout
+	me.input.fire = false
+	if not await _step("reload: firing continued during the reload (%d shots)" % (Markers.local_fired - before_press), func() -> bool:
+			return Markers.local_fired - before_press >= 5 and Markers.local_ammo.reload_end == end2, 1):
+		return ""
+	await _step_quiet(func() -> bool: return Markers.local_now().paint == 50, 2)
+	me.input.fire = true
+	await get_tree().create_timer(0.25).timeout
+	me.input.fire = false
+	await get_tree().create_timer(1.0).timeout  # the host's acknowledgements arrive
+	var wire := PackedStringArray()
+	for v: int in Markers.local_ammo.to_wire():
+		wire.append(str(v))
+	return "%d|%d|%d|%s" % [Markers.local_fired - fired0, end1, end2, ",".join(wire)]
+
+
+## Host: one player's reload phase as the host saw it, against the player's report: every shot
+## accepted, exactly two reloads ending where the owner predicted, no shot during the first
+## (empty) reload, shots during the second, the hopper refilled once per reload (paint = 50 minus
+## the shots after the second refill), gas spent by every shot only, the same ammunition as the owner.
+func _reload_ok(label: String, user: String, stamps: Array, ends: Array, report: String) -> bool:
+	var parts := report.split("|")
+	if parts.size() != 4:
+		_log("%s: no report (%s)" % [label, report])
+		return false
+	var shots := int(parts[0])
+	var end1 := int(parts[1])
+	var end2 := int(parts[2])
+	var reported := PackedInt64Array(Array(parts[3].split(",")).map(func(v: String) -> int: return int(v)))
+	var before1 := 0
+	var during1 := 0
+	var during2 := 0
+	var after2 := 0
+	for stamp: int in stamps:
+		if stamp < end1 - 1000:
+			before1 += 1
+		elif stamp < end1:
+			during1 += 1
+		elif stamp >= end2 - 1000 and stamp < end2:
+			during2 += 1
+		elif stamp >= end2:
+			after2 += 1
+	var host_wire := Markers.ammo_of(user).to_wire()
+	_log("%s: %d shots (%d before, %d during the empty reload, %d during the second, %d after it), reload ends %s, host %s, owner %s" % [
+		label, stamps.size(), before1, during1, during2, after2, str(ends), str(host_wire), str(reported)])
+	return stamps.size() == shots and ends == [end1, end2] and before1 == 50 and during1 == 0 and during2 > 0 and after2 > 0 \
+		and host_wire == reported and host_wire == PackedInt64Array([50 - after2, 50, 200 - shots, 200, MarkerAmmo.NO_RELOAD])
+
+
+func _host_reload(me: PlayerCharacter, mine: String, client: String, stamps: Dictionary, refused: Dictionary) -> bool:
+	Builds.set_levels(client, _reload_levels())
+	Builds.set_levels(mine, _reload_levels())
+	Markers.host_refill(client)
+	Markers.host_refill(mine)
+	stamps.clear()
+	refused.clear()
+	var ends := {}
+	var on_reload := func(user: String, end_msec: int) -> void:
+		if not ends.has(user):
+			ends[user] = []
+		(ends[user] as Array).append(end_msec)
+	Markers.reload_started.connect(on_reload)
+	_mark("fire_reload")
+	var own := await _reload_script(me)
+	var report := (await _mark_wait("fired_reload", 60)).strip_edges()
+	await get_tree().create_timer(0.5).timeout
+	Markers.reload_started.disconnect(on_reload)
+	if not await _step("reload: no refusal", func() -> bool: return refused.is_empty(), 1): return false
+	if not _reload_ok("reload client", client, stamps.get(client, []), ends.get(client, []), report): return false
+	if not _reload_ok("reload host", mine, stamps.get(mine, []), ends.get(mine, []), own): return false
+	return await _step("reload: the host's own prediction matches", func() -> bool: return Markers.local_ammo.equals(Markers.ammo_of(mine)), 1)
+
+
+## Host: the accepted stamps of one player in one phase match what the player fired: every shot
 
 ## Host: the accepted stamps of one player in one phase match what the player fired: every shot
 ## accepted, consecutive stamps exactly one interval apart (holding) or at least one (tapping), and
@@ -3136,6 +3258,8 @@ func _host_fire() -> bool:
 		var left := _ammo_left(phase)
 		if exact > 0 and not await _step("%s: %s left on the host" % [name, str(left)], func() -> bool:
 				return Markers.ammo_of(client).to_wire() == left and Markers.ammo_of(mine).to_wire() == left and Markers.local_ammo.to_wire() == left, 2): return false
+	# PBZ-033: reloading (both players at once).
+	if not await _host_reload(me, mine, client, stamps, refused): return false
 	# Forged requests (a modified client): faster than the marker, ahead of the clock, repeated,
 	# too old, implausible origin, no direction. One shot of the burst and the final valid shot pass.
 	Builds.set_levels(client, {BalanceIds.Upgrade.MARKER_TIER: 6, BalanceIds.Upgrade.ELECTRIC_FEED: 1})
@@ -3184,6 +3308,15 @@ func _client_fire() -> bool:
 					return refusals == [reason] and Markers.local_ammo.to_wire() == _ammo_left(phase), 5): return false
 			refusals.clear()
 		_mark("fired_" + name, report)
+	# PBZ-033: reloading.
+	await _mark_wait("fire_reload", 60)
+	if not await _step("reload: build replicated, hopper and tank full", func() -> bool:
+			return Markers.local_ammo != null and Markers.local_ammo.to_wire() == PackedInt64Array([50, 50, 200, 200, MarkerAmmo.NO_RELOAD]) \
+			and is_equal_approx(me.loadout.fire_rate(), 20.0), 10): return false
+	var reload_report := await _reload_script(me)
+	if reload_report == "" or not await _step("reload: no refusal, no correction", func() -> bool:
+			return refusals.is_empty() and Markers.local_corrections == 0, 1): return false
+	_mark("fired_reload", reload_report)
 	await _mark_wait("fire_cheat", 60)
 	if not await _step("cheat build replicated", func() -> bool: return is_equal_approx(me.loadout.fire_rate(), 20.0), 10): return false
 	if not await _step("legitimate fire never refused", func() -> bool: return refusals.is_empty() and Markers.local_corrections == 0, 1): return false

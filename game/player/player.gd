@@ -291,13 +291,16 @@ func _physics_process(delta: float) -> void:
 
 ## PBZ-030 (GAME.md §7, EQ-02): fire held = automatic shots at the loadout's effective rate, stamped
 ## in host time (MarkerTrigger); nothing fires before the host clock is known or (PBZ-031) while
-## the predicted hopper is empty.
+## the predicted hopper is empty. PBZ-033: a reload press after this frame's shots (one per press;
+## firing continues during the reload).
 func _update_trigger() -> void:
 	var held := input.fire and loadout != null and Markers.can_stamp()
 	var interval := loadout.shot_interval() * 1000.0 if loadout != null else 0.0
 	for stamp: float in trigger.update(Session.host_msec() if held else NAN, held, interval):
 		if not Markers.fire_local(self, stamp):
 			break  # PBZ-031: the hopper is empty
+	if input.consume("reload"):
+		Markers.reload_local(self)
 
 
 # --- Queries --------------------------------------------------------------------------------

@@ -1,5 +1,23 @@
 # Starting a game from MFT (developer guide)
 
+## Painting Ball Z: creation steps (PBZ-00, 2026-12-07)
+Painting Ball Z followed the quick start below. Status of each step in this repository:
+
+| Step | Status |
+| --- | --- |
+| 1. Start from a stable release | Done: clone of tag `v1.1.0` (commit `52fa40c`), MFT remote replaced by `sadprotate/painting-ball-z`, history kept, MFT tags not copied |
+| 2. Name the game | Done: `Painting Ball Z`, studio `Sad Dev` |
+| 3. Version it | Done: `0.0.1`; protocol 5 kept (architecture.md policy) |
+| 4. Identity and data folder | Done: `product/app_id=PBZ`, `Sad Dev/PBZ`, `product/template_origin=MFT 1.1.0`; also the new `product/executable_name=PBZ` (exe and package names) |
+| 5. Own EOS project | **Owner exception:** the inherited MFT EOS configuration is kept temporarily (networking.md "Painting Ball Z EOS configuration"); the credentials file is not in this repository yet |
+| 6. Restyle | Planned: original anime arcade presentation (PBZ-124 to PBZ-143). Step 6's "keep menus bland" is MFT's own rule and does not apply to Painting Ball Z |
+| 7. Replace the demonstration map | Planned: graybox arena (PBZ-176), then generated arenas per round (PBZ-179, M05) |
+| 8. Remove demonstration content | Planned: PBZ-010 (keep valuable recovery tests by porting them) |
+| 9. Configure the environment | Planned: no late join (PBZ-008), no voice (PBZ-009), Team/FFA per lobby (PBZ-177) |
+| 10–11. Keep infrastructure, register systems | Rule for every task (CLAUDE.md §4) |
+| 12. Export and test | Offline export (`-AllowMissingCredentials`) and exported smoke test done; a signed-in export waits for the credentials file |
+
+
 The practical path from the MFT template to a new game. Read it first, then only the category docs it points to. Applies to **MFT 1.1.0** (Git tag `v1.1.0`): MFT 1.0.0 (tag `v1.0.0`, the first official stable template) plus parties, teams, player skin colours, team and party text chat, player nameplates and expanded display settings (docs/archive/mft-1.1.0/v1.1.0/). The reuse path was validated in Batch 06 Tasks 52–56 on a disposable copy (architecture.md "Template reuse validation"); v1.1.0 adds only configurable, removable systems on top of it.
 
 ## Quick start
@@ -7,7 +25,7 @@ The practical path from the MFT template to a new game. Read it first, then only
 2. **Name the game:** Project Settings (Advanced) → `application/config/name`, `product/studio_name`. The window title, menus, messages, F3, export metadata and the exe/ZIP names follow. No script edits.
 3. **Version it:** `application/config/version` (semantic, e.g. `0.0.1`). Keep `product/network_protocol_version` and bump it whenever messages, RPCs or lobby attributes change incompatibly (architecture.md "Versioning").
 4. **Give it its own identity and data folder:** `product/app_id` (e.g. `MYGAME`: lobby search, joining, snapshots), `application/config/custom_user_dir_name` (e.g. `MyStudio/MyGame`: settings, EOS device identity, logs), `product/template_origin` (e.g. `MFT 1.1.0`, diagnostics only).
-5. **Connect its own EOS project:** networking.md "Configuring another game's EOS project": the game's own product, sandbox, deployment and game-client credentials, in `config/eos_credentials.cfg`. Never reuse MFT's.
+5. **Connect its own EOS project:** networking.md "Configuring another game's EOS project": the game's own product, sandbox, deployment and game-client credentials, in `config/eos_credentials.cfg`. Never reuse MFT's (Painting Ball Z: owner exception, above).
 6. **Restyle:** `gui/theme/custom` (theme: fonts, sizes, colours, panels), `product/logo`, `product/menu_background`, `product/menu_background_color`, `application/config/icon`. Keep menus bland and readable (CLAUDE.md §5 applies to MFT itself; a game sets its own art direction).
 7. **Replace the demonstration map:** make a scene whose root extends `MatchWorld` (architecture.md "Map integration points"), set `game/match_scene` to it.
 8. **Remove demonstration content:** `world/test_map/`, `tools/build_test_map.gd`, the `ball_*` sounds, and the tests that check the test map (architecture.md "Demonstration content" and "Tests that need the demonstration map").
@@ -101,4 +119,4 @@ Project settings only (Project Settings > Advanced, or `project.godot`); no scri
 - MFT versions: 1.0.0 is the first official stable template (tag `v1.0.0`); 1.1.0 (tag `v1.1.0`, network protocol 5) adds parties, teams, skin colours, team and party chat, nameplates and expanded display settings. Next: 1.1.x / 1.0.x = compatible bug corrections, 1.2.0 = backward-compatible template improvements, 2.0.0 = incompatible template changes. A game on 1.0.0 that ports 1.1.0 systems must take the protocol bump with them (architecture.md "Versioning"). Older tags (`v0.0.x-batchNN-playtest*`) are development builds, not starting points.
 - A game is independent from the moment it is created: own repository, identity, version, `product/app_id`, data folder, EOS project, roadmap and releases. Record the starting point in `product/template_origin` (e.g. `MFT 1.1.0`).
 - MFT changes never reach a game automatically. When a later MFT release fixes or improves something the game also uses, port that change by hand (its release notes and commits name the files) and test it in the game.
-- Game-specific features stay in the game's repository; MFT keeps only reusable infrastructure and its removable demonstration map. Full principles: architecture.md "Template maintenance".
+- Game-specific features stay in the game's repository; MFT keeps only reusable infrastructure and its removable demonstration map. Full principles: `docs/archive/mft-1.1.0/features/architecture.md` "Template maintenance".

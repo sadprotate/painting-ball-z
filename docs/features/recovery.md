@@ -83,7 +83,7 @@ Extend the validated star architecture; do not replace it.
 - Host selection: eligible = connected, synchronized, not excluded; average client↔client latency is
   unavailable in the star topology, so the documented deterministic fallback (lowest join order,
   then user ID) is used. This is a deliberate deviation from the "best measured latency" wording
-  (CLAUDE.md §5), recorded in Batch 04 STATUS.md Decisions.
+  (MFT's CLAUDE.md §5, archived), recorded in MFT Batch 04 STATUS.md Decisions (`docs/archive/mft-1.1.0/batch04/`).
 - Split-brain: a host that loses EOS lobby membership or sees another member promoted steps down at
   once; a new host serves only after the arbiter names it. A network partition where EOS still
   considers the old host owner is treated as the client's own interruption (reconnect, not migrate).

@@ -1,5 +1,7 @@
 # Administration (player management, moderation, host match controls)
 
+**Painting Ball Z (PBZ-00 note):** inherited and kept. Tab becomes the scoreboard plus this management panel (PBZ-128). The host global mute applies to voice only; PBZ-009 decides whether it becomes a text-chat mute once voice is removed.
+
 Batch 03 Tasks 25–34. Host-authoritative; nothing here is a scoreboard (no scores, kills, deaths, rankings or timers). Team and party membership (v1.1.0) is infrastructure shown in the lobby (groups.md), never a ranking.
 
 ## Code

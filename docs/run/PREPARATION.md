@@ -1,6 +1,6 @@
 # PBZ-00 — Project initialization record (2026-12-07)
 
-Preparation work done before the autonomous run, under the owner's initialization brief (`docs/run/PREPARATION_PROMPT.md`). It is **not** part of the roadmap run and does not count toward run progress (`docs/run/STATUS.md`: 0/176, 0.0%). Branch `PBZ-00-PG`, merged into `main` by the owner-authorized pull request after the final preparation checks (2026-12-07).
+Preparation work done before the autonomous run, under the owner's initialization brief (`docs/run/PREPARATION_PROMPT.md`). It is **not** part of the roadmap run and does not count toward run progress (`docs/run/STATUS.md`: 0/176, 0.0%). Branch `PBZ-00-PG`, merged into `main` by the owner-authorized pull request after the final preparation checks (2026-12-07). The owner's design decisions (§8) were recorded afterwards on the same branch.
 
 ## 1. What was done
 
@@ -90,7 +90,7 @@ Summarized in ROADMAP.md §16: retire PBZ-002, PBZ-004, PBZ-007 (done by PBZ-00)
 | MFT allows lobby capacity 1; Painting Ball Z needs two to eight humans | PBZ-177: two-player start minimum, development-only solo override for testing | Covered by PBZ-177 |
 | Parties exist in MFT but GAME.md never mentions them | Keep (no gameplay cost; team auto-assignment keeps parties together) unless the owner removes them | **Question** |
 | Draft CLAUDE.md §4.3 asked for F4/F5 without knowing MFT has F7–F9 under `--dev-tools` | PBZ-153 consolidates into F5 | No |
-| GAME.md §17 nameplate default (all vs teammates) open; MFT default is all, occluded, 25 m | Keep MFT default until decided | Open item in §17 |
+| GAME.md §17 nameplate default (all vs teammates) open; MFT default is all, occluded, 25 m | Keep MFT default until decided | Decided by the owner on 2026-12-07: all players (§8) |
 | BALANCE.md movement values differ from MFT `PlayerConfig` (walk 3.5 vs 8 m/s, jump 5.6 vs 8 m/s, same gravity 18) | Not a contradiction: PBZ-011/014 replace the template values | No |
 
 ### 4.3 Multiplayer synchronization risks
@@ -163,11 +163,11 @@ Movement feel, accuracy and fairness under latency, balance and economy pacing, 
 8. ~~GEN-17?~~ Answered: added (TESTING.md; ROADMAP.md PBZ-089, PBZ-179, PBZ-166).
 9. ~~Performance target?~~ Answered: 1920 × 1080 at 60 FPS as the initial practical target, scalable graphics and lower-spec support through the inherited graphics configuration; never claimed without measuring and recording the hardware and conditions.
 10. ~~MFT logs?~~ Answered: leave them; MFT stays completely untouched; Painting Ball Z processes use only Painting Ball Z's data directory.
-11. GAME.md §17 review: open. The remaining defaults are summarized in §7 for the owner's review before the master authorization.
+11. ~~GAME.md §17 review?~~ Answered: decided on 2026-12-07 (§8); the specification documents were approved the same day.
 
-## 7. Remaining design decisions (owner review before the run authorization)
+## 7. Remaining design decisions (as presented for owner review)
 
-Provisional defaults from GAME.md §17 together with the written policy in BALANCE.md or PROCEDURAL_GENERATION.md, a recommendation and the main consequences. They are not owner decisions. Without an owner answer, the run applies the written default where one exists and the recommendation where the documents leave the point open, and records it (GAME.md §17). Recommendations marked **(changes a written default)** are applied only with the owner's yes. Settled on 2026-12-07 and not repeated here: parties, announcer voices, performance target, release naming and access, EOS credentials, GEN-17.
+The owner's answers are in §8; this section keeps the recommendations as they were presented. Provisional defaults from GAME.md §17 together with the written policy in BALANCE.md or PROCEDURAL_GENERATION.md, a recommendation and the main consequences. They are not owner decisions. Without an owner answer, the run applies the written default where one exists and the recommendation where the documents leave the point open, and records it (GAME.md §17). Recommendations marked **(changes a written default)** are applied only with the owner's yes. Settled on 2026-12-07 and not repeated here: parties, announcer voices, performance target, release naming and access, EOS credentials, GEN-17.
 
 ### GAME.md §17
 
@@ -198,3 +198,59 @@ Provisional defaults from GAME.md §17 together with the written policy in BALAN
 22. **First playtest version.** `config/version` is 0.0.1 and the owner confirms later numbers. Recommendation: deliver run 01 as 0.0.1 (tag `PBZ-v0.0.1-run01-playtest`) unless the owner names another version.
 23. **Real EOS with several identities during the run.** It needs a second Windows account or the laptop. Recommendation: keep the real part of NET-15 and NET-16 as HUMAN TEST REQUIRED at delivery unless the owner provides one during the run. Consequences: none on implementation; real multiplayer evidence comes from the human playtest stages.
 24. **Visual references and logo direction.** Decided: the owner adds them before the authorization; PBZ-124 onwards (art and interface) depend on them.
+
+## 8. Owner design decisions (2026-12-07)
+
+The owner reviewed the 24 recommendations of §7 and approved them, with three modifications and one clarification. Recorded in GAME.md §17 and the affected sections of GAME.md, BALANCE.md, PROCEDURAL_GENERATION.md and TESTING.md.
+
+**Approved as recommended:**
+- Items 1–3, 5–19, 22 and 23. This includes:
+  - stable-ground attribution clearing after 3 s;
+  - shared team income with individual wallets;
+  - the tie rules and the spawn protection rule;
+  - all-player nameplates, hidden behind geometry, 25 m;
+  - team-coloured paintballs and one-time loot per round;
+  - the announcer audience and the 2 s dodge recovery (a provisional balance value);
+  - the seed compatibility rule, endless seed selection and delegated numerical balance;
+  - the GEN-17 loading timeout and recovery;
+  - version 0.0.1 for the first playtest build;
+  - real multiplayer EOS validated in the final human testing.
+- Item 20's deterministic fallback arena: approved. It is announced clearly and every client receives the same authoritative arena.
+
+**Modified:**
+- **Item 4, team switching:** no end-of-round restriction. Players may switch through the Tab scoreboard throughout the round.
+  - Individual upgrades, equipment, money and player state are kept.
+  - Previously earned team points stay with the original team.
+  - A switch restores no ammunition, gas, health-equivalent state or dodge charges, does not change aura progression and does not teleport. Health-equivalent state means enemy hit chains against the player; they are kept while the attacker remains an opponent.
+  - The player keeps the assigned spawn until the next arena.
+- **Item 20, portal self-hits:** a player's paintball returning through a portal may hit that player.
+  - It applies directional knockback.
+  - It behaves like friendly fire: no elimination through consecutive hits, no score, no aura, and the accuracy chain is interrupted.
+  - A player can knock themselves into a hazard or off the map.
+- **Item 21, fun awards:** a lightweight awards section on the final scoreboard, using statistics the game already collects. Examples: most headshots, most ring-outs, most objective removals, highest aura reached, most treasure collected.
+  - No achievements framework and no persistent account progression.
+  - Integrated into the existing results task PBZ-140 rather than a new task.
+  - Implementation note: the host computes the awards from the authoritative cycle statistics when the final scoreboard is built.
+    - Ties are shared, and a zero value gives no award.
+    - The awards are part of the recovered results state.
+    - The two counters the scoreboard does not show yet (highest aura tier reached and treasure value collected) are added to the per-player cycle statistics by PBZ-140, when aura and loot exist.
+
+**Clarification (GEN-17):** a player already admitted to the session whose arena loads late may recover and enter the current round. This is recovery of an existing participant, not permission for new players to join an active session; late joining stays disabled.
+
+**Specification approval:** GAME.md, PROCEDURAL_GENERATION.md, BALANCE.md and TESTING.md are approved with these modifications (revision 2 of each). Together with ROADMAP.md revision 2 this completes the third item of the CLAUDE.md §12 checklist. Visual reference materials will be supplied separately before the run.
+
+**Task inventory:** no task added or removed; the denominator stays 176 and the acceptance IDs stay 144. Three tasks were reworded (ROADMAP.md §16; STATUS.md "Scope changes"):
+- PBZ-049 adds stable-ground attribution clearing.
+- PBZ-110 drops the loot respawn policy.
+- PBZ-140 adds the final awards section, with UI-11 extended accordingly.
+
+New centralized initial values in BALANCE.md §2: stable-ground recovery 3 s, arena loading wait 45 s.
+
+**Checks after recording (documentation only, no code changed):**
+- Roadmap and ledger integrity: PASS. 176 tasks, unbroken chain, all 144 acceptance IDs referenced and indexed, and the STATUS.md ledger matches.
+- Document link and path check: PASS (only known false positives such as setting keys).
+- Credential-value scan of 538 tracked files: PASS, 0 matches.
+- No active issue-tracker mention.
+- Progress: 0/176.
+
+**Still required before the run:** the owner's visual reference materials and the separate master authorization. Implementation progress stays 0/176 (0.0%).

@@ -249,6 +249,7 @@ Retired IDs (completed by PBZ-00 before the run, outside the denominator): PBZ-0
 | Date | Old → new denominator | Change | Reason | Authorization |
 | --- | --- | --- | --- | --- |
 | 2026-12-07 | 175 → 176 | Retired PBZ-002, PBZ-004, PBZ-007; added PBZ-176 to PBZ-179; moved PBZ-071 after PBZ-092; reworded scopes (ROADMAP.md §16) | PBZ-00 reconciliation with the verified MFT v1.1.0 architecture | Approved by the owner, 2026-12-07 ("Approve revision 2") |
+| 2026-12-07 | 176 → 176 (unchanged) | Reworded PBZ-049 (stable-ground attribution clearing), PBZ-110 (one-time loot, no respawn) and PBZ-140 (lightweight final awards section); no task added or removed (ROADMAP.md §16) | Owner design decisions on the remaining GAME.md §17 defaults | Owner design approval, 2026-12-07 (`docs/run/PREPARATION.md` §8) |
 
 ## Focused test results
 
@@ -260,19 +261,19 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 
 ## Outstanding questions
 
-The PBZ-00 owner questions were answered on 2026-12-07 (`docs/run/PREPARATION.md` §6). Remaining provisional design defaults for the owner's review before authorization: `docs/run/PREPARATION.md` §7. Nonblocking questions raised during the run are added here and the run continues.
+The PBZ-00 owner questions were answered on 2026-12-07 (`docs/run/PREPARATION.md` §6), and the owner decided the remaining design defaults the same day (`docs/run/PREPARATION.md` §8, GAME.md §17). Nonblocking questions raised during the run are added here and the run continues.
 
 ## Known issues, blockers and external dependencies
 
 | Item | Affects | Status |
 | --- | --- | --- |
 | `config/eos_credentials.cfg` (shared inherited EOS configuration by owner decision) | PBZ-005, real-EOS checks (NET-15, NET-16), signed-in exports (PBZ-171 to PBZ-173) | Resolved 2026-12-07: copied from MFT's local configuration with owner authorization, gitignored, never printed or committed; real-EOS sign-in and the single-identity lobby probe pass |
-| Real EOS with two or more identities (second Windows account or second PC) | NET-15 (real part), NET-16 | Open, external: HUMAN TEST REQUIRED at delivery unless the owner provides a second account or PC during the run |
+| Real EOS with two or more identities (second Windows account or second PC) | NET-15 (real part), NET-16 | External; owner-approved (2026-12-07): HUMAN TEST REQUIRED at delivery (final human multiplayer testing) unless the owner provides a second account or PC during the run |
 | Run branch name | Run start | Resolved 2026-12-07: `PBZ-01-PG` |
 | `PBZ-00-PG` merged into `main` | PBZ-001 (clean synchronized `main`) | Resolved 2026-12-07: owner-authorized pull request |
 | Release access policy | PBZ-174 | Resolved 2026-12-07: repository and releases private; verify the repository's actual access before publishing (nothing assumed from other projects); the owner distributes builds |
-| Visual reference materials and logo direction | PBZ-124 onwards | Open, owner: added before the run authorization; no artistic implementation before then |
-| Review of the remaining GAME.md §17 defaults (`docs/run/PREPARATION.md` §7) and approval of the reconciled specification documents | Run start (CLAUDE.md §12) | Open, owner |
+| Visual reference materials and logo direction | PBZ-124 onwards | Open, owner: supplied separately before the run begins; no artistic implementation before then |
+| Review of the remaining GAME.md §17 defaults and approval of the reconciled specification documents | Run start (CLAUDE.md §12) | Resolved 2026-12-07: recommendations approved with three modifications (no end-of-round team-switch restriction, portal self-hits treated like friendly fire, lightweight final awards); GAME.md, PROCEDURAL_GENERATION.md, BALANCE.md and TESTING.md approved (`docs/run/PREPARATION.md` §8) |
 | Master authorization of the complete run | Run start | Open, owner |
 | Real players and second PC for human playtests | Human acceptance | Owner, after delivery |
 

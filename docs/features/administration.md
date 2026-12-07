@@ -1,6 +1,6 @@
 # Administration (player management, moderation, host match controls)
 
-Batch 03 Tasks 25–34. Host-authoritative; nothing here is a scoreboard (no scores, kills, deaths, rankings, timers or teams).
+Batch 03 Tasks 25–34. Host-authoritative; nothing here is a scoreboard (no scores, kills, deaths, rankings or timers). Team and party membership (v1.1.0) is infrastructure shown in the lobby (groups.md), never a ranking.
 
 ## Code
 | Concern | Code |

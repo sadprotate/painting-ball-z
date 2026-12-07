@@ -1,0 +1,216 @@
+## Interface layout across window shapes (v1.1.0 Task 13). Runs the real app in a window (not
+## headless) and, for each window size, opens every screen and checks that every visible control
+## lies inside the window (controls inside scroll or clipping containers are checked through that
+## container) and that buttons, lists and fields are not squeezed below their minimum size.
+## The interface stretches with canvas_items/expand from 1152 × 648, so the layout depends only on
+## the window's aspect ratio: 1280 × 720 stands for 1920 × 1080, 2560 × 1440, 3840 × 2160 and
+## 7680 × 4320; 1680 × 720 for 2560 × 1080, 3440 × 1440, 3840 × 1600 and 5120 × 2160; 1792 × 504
+## for 3840 × 1080, 5120 × 1440 and 7680 × 2160.
+## Run: godot --path . res://tests/probes/ui_layout_probe.tscn -- --profile=dev8 --provider=enet [--shots=<dir>]
+## --shots saves one PNG of the lobby and of the match HUD per size. Exit 0 = all checks passed.
+extends Node
+
+const SIZES := {
+	"16:9": Vector2i(1280, 720), "16:10": Vector2i(1280, 800), "4:3": Vector2i(1024, 768), "5:4": Vector2i(1000, 800),
+	"21:9": Vector2i(1680, 720), "32:9": Vector2i(1792, 504), "16:9 minimum": Vector2i(640, 360),
+}
+
+var _failures := PackedStringArray()
+var _checked := 0
+var _shots := ""
+
+
+func _ready() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--shots="):
+			_shots = arg.get_slice("=", 1)
+	add_child(load("res://ui/app.tscn").instantiate())
+	await _wait(2.0)
+	if DisplayServer.get_name() == "headless":
+		_fail("window", "run without --headless")
+		return _finish()
+	var window := get_window()
+	window.mode = Window.MODE_WINDOWED
+	for label: String in SIZES:
+		window.size = SIZES[label]
+		await _wait(0.4)
+		await _screens(label)
+	_finish()
+
+
+func _screens(size_label: String) -> void:
+	var app := App.instance
+	app.show_main_menu()
+	await _wait(0.3)
+	_check_all(size_label, "main menu")
+	app.open_settings()
+	await _wait(0.3)
+	var settings: SettingsPanel = app._settings
+	for c in Settings.visible_categories():
+		settings.show_category(c.id)
+		await _wait(0.15)
+		_check_all(size_label, "settings: %s" % c.label)
+	settings.queue_free()
+	app._settings = null
+	app.confirm_exit()
+	await _wait(0.2)
+	_check_all(size_label, "exit dialog")
+	_clear_dialogs()
+	app.show_host_screen()
+	await _wait(0.3)
+	_check_all(size_label, "host game")
+	Session.open_browser()
+	await _wait(0.5)
+	_check_all(size_label, "join game")
+	Session.close_browser()
+	await _wait(0.3)
+	app._show_progress("Loading match", "Cancel", "Loading the match world.", true)
+	await _wait(0.2)
+	_check_all(size_label, "loading")
+	app.show_main_menu()
+	Session.host_lobby({name = "Layout lobby with a long name", public = true, capacity = 8, late_join = true})
+	await _until(func() -> bool: return Session.state == Session.State.LOBBY, 10.0)
+	await _wait(0.5)
+	_sample_groups()
+	await _wait(0.4)
+	_check_all(size_label, "lobby (groups, invitation, host controls)")
+	_shot(size_label, "lobby")
+	app.open_player_panel()
+	await _wait(0.3)
+	_check_all(size_label, "player management (lobby)")
+	app._close_player_panel()
+	for user_id in Session.roster.keys():
+		if str(user_id).begins_with("layout-"):
+			Session.roster.erase(user_id)
+	Groups._host_reconcile()
+	Session.set_ready(true)
+	await _wait(0.2)
+	Session.start_match()
+	await _until(func() -> bool: return Session.state == Session.State.ACTIVE, 30.0)
+	await _wait(1.0)
+	var hud := app.hud()
+	if hud:
+		hud.chat.open()
+		await _wait(0.2)
+		_check_all(size_label, "match HUD with chat open")
+		hud.chat.close()
+	var overlay := _find(app, "DiagnosticsOverlay") as Control
+	if overlay:
+		overlay.visible = true
+		await _wait(0.4)
+		_check_all(size_label, "F3 diagnostics")
+		_shot(size_label, "match")
+		overlay.visible = false
+	app._open_escape_menu()
+	await _wait(0.3)
+	_check_all(size_label, "escape menu")
+	app._close_escape_menu()
+	app.open_player_panel()
+	await _wait(0.3)
+	_check_all(size_label, "player management (match)")
+	app._close_player_panel()
+	Session.leave()
+	await _until(func() -> bool: return Session.state == Session.State.MAIN_MENU, 15.0)
+	await _wait(0.3)
+
+
+## Fake players (no connection) filling the lobby's groups controls: teams, colours, a party, an
+## invitation from another party and host controls.
+func _sample_groups() -> void:
+	var me := Session.local_user_id()
+	var names := ["Sample Player Name", "Ann", "Bo", "Cyrus Longname", "Dee"]
+	for i in names.size():
+		Session._add_roster_entry("layout-%d" % i, 20 + i, names[i], false)
+	Groups._host_reconcile()
+	Groups._host_request(me, Groups.Op.CREATE_PARTY, null, null)
+	Groups._host_request(me, Groups.Op.INVITE, "layout-1", null)
+	Groups._host_request("layout-1", Groups.Op.RESPOND, Groups.party_of(me), true)
+	Groups._host_request("layout-2", Groups.Op.INVITE, me, null)
+	Groups._host_request("layout-3", Groups.Op.INVITE, me, null)
+	Session.send_chat("A team message to check the layout.", "team")
+
+
+# --- Checks -------------------------------------------------------------------------------------
+
+func _check_all(size_label: String, screen: String) -> void:
+	var view := get_viewport().get_visible_rect().grow(1.0)
+	var bad := PackedStringArray()
+	for node in get_tree().root.find_children("*", "Control", true, false):
+		var control := node as Control
+		if not control.is_visible_in_tree() or _clipped_inside(control) or control is Container and control.get_child_count() == 0:
+			continue
+		if not (control is BaseButton or control is LineEdit or control is Label or control is Range or control is ItemList
+				or control is Tree or control is RichTextLabel or control is ScrollContainer or control is PanelContainer):
+			continue
+		if control.size.x <= 0.0 and control.size.y <= 0.0:
+			continue
+		var rect := control.get_global_rect()
+		if not view.encloses(rect):
+			bad.append("%s outside the window (%s)" % [_describe(control), rect])
+		elif (control is BaseButton or control is LineEdit or control is Range) and \
+				(control.size.x + 0.5 < control.get_combined_minimum_size().x or control.size.y + 0.5 < control.get_combined_minimum_size().y):
+			bad.append("%s squeezed (%s < %s)" % [_describe(control), control.size, control.get_combined_minimum_size()])
+	_checked += 1
+	if bad.is_empty():
+		print("PASS %s · %s" % [size_label, screen])
+	else:
+		_fail("%s · %s" % [size_label, screen], "; ".join(bad.slice(0, 4)) + (" (+%d more)" % (bad.size() - 4) if bad.size() > 4 else ""))
+
+
+## Inside a scroll container or a clipping parent: that ancestor is checked instead.
+static func _clipped_inside(control: Control) -> bool:
+	var parent := control.get_parent()
+	while parent is Control:
+		if parent is ScrollContainer or (parent as Control).clip_contents:
+			return true
+		parent = parent.get_parent()
+	return false
+
+
+static func _describe(control: Control) -> String:
+	var text := ""
+	if control is Button:
+		text = (control as Button).text
+	elif control is Label:
+		text = (control as Label).text.left(30)
+	return "%s%s" % [control.get_class(), " \"%s\"" % text if text != "" else " %s" % control.name]
+
+
+func _clear_dialogs() -> void:
+	for child in App.instance.dialog_layer().get_children():
+		child.queue_free()
+
+
+func _find(root: Node, cls: String) -> Node:
+	for node in root.find_children("*", "", true, false):
+		if node.get_script() and (node.get_script() as Script).get_global_name() == cls:
+			return node
+	return null
+
+
+func _shot(size_label: String, what: String) -> void:
+	if _shots == "":
+		return
+	var image := get_viewport().get_texture().get_image()
+	var path := _shots.path_join("%s_%s.png" % [what, size_label.replace(":", "x").replace(" ", "_")])
+	image.save_png(path)
+
+
+func _fail(what: String, detail: String) -> void:
+	_failures.append(what)
+	print("FAIL %s: %s" % [what, detail])
+
+
+func _wait(sec: float) -> void:
+	await get_tree().create_timer(sec).timeout
+
+
+func _until(condition: Callable, timeout: float) -> void:
+	var start := Time.get_ticks_msec()
+	while not condition.call() and Time.get_ticks_msec() - start < timeout * 1000.0:
+		await get_tree().process_frame
+
+
+func _finish() -> void:
+	print("UI_LAYOUT %d screens checked, %d failures %s" % [_checked, _failures.size(), _failures])
+	get_tree().quit(0 if _failures.is_empty() else 1)

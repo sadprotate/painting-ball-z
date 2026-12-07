@@ -276,7 +276,14 @@ func all_ready() -> bool:
 
 
 func can_start() -> bool:
-	return is_host and state == State.LOBBY and all_ready()
+	return is_host and state == State.LOBBY and all_ready() and Groups.start_problem() == ""
+
+
+## Host: makes a player unready (Groups: a team change needs a new Ready).
+func clear_ready(user_id: String) -> void:
+	if is_host and roster.has(user_id) and roster[user_id].ready:
+		roster[user_id].ready = false
+		_broadcast_roster()
 
 
 func connection_status_text() -> String:
@@ -1263,6 +1270,9 @@ func _rpc_set_ready(value: Variant) -> void:
 
 
 func _host_set_ready(user_id: String, value: bool) -> void:
+	if value and Groups.ready_problem(user_id) != "":
+		notice(user_id, Groups.ready_problem(user_id))  # v1.1.0: a team is needed first (groups.md)
+		return
 	if roster.has(user_id) and roster[user_id].ready != value:
 		roster[user_id].ready = value
 		_broadcast_roster()
@@ -1277,6 +1287,10 @@ func start_match() -> String:
 		return "The match cannot start right now."
 	if not all_ready():
 		return "Everyone, including the host, must be ready."
+	var groups_problem := Groups.start_problem()
+	if groups_problem != "":
+		return groups_problem
+	Groups.prepare_start()  # automatic team balancing, when enabled (groups.md)
 	_launch_match()
 	return ""
 
@@ -1460,6 +1474,14 @@ func notice(user_id: String, text: String) -> void:
 		_notice(user_id, text)
 
 
+## Host: a private information line to one player (shown like a system line, not as an error;
+## party invitations and replies, groups.md).
+func info(user_id: String, text: String) -> void:
+	if not is_host or not is_in_session():
+		return
+	_send_entry(user_id, {kind = "system", user_id = "", name = "", text = text, channel = "direct"})
+
+
 func _begin_loading(id: int) -> void:
 	match_id = id
 	_load_deadline_msec = Time.get_ticks_msec() + int(float(Product.online("loading_timeout_sec", 45.0)) * 1000.0)
@@ -1586,36 +1608,53 @@ func _check_loading_deadline() -> void:
 
 # --- Chat -----------------------------------------------------------------------------------
 
-func send_chat(text: String) -> void:
+## Text chat channels (communication.md "Text chat"): global, team and party (v1.1.0; Groups
+## decides who may write to and who receives team/party messages). "direct" marks private
+## information lines (Session.info); it is never a channel players write to.
+const CHAT_CHANNELS: Array[String] = ["global", "team", "party"]
+
+
+func send_chat(text: String, channel: String = "global") -> void:
 	if not is_in_session() or not Product.text_chat_enabled():
 		return
 	if is_host:
-		_host_chat(local_user_id(), text)
+		_host_chat(local_user_id(), text, channel)
 	elif link_up() and not recovery.phase in [RecoveryState.Phase.INTERRUPTED, RecoveryState.Phase.RECONNECTING]:
-		_rpc_chat_request.rpc_id(1, text)
+		_rpc_chat_request.rpc_id(1, text, channel)
 	else:
 		_receive_chat({kind = "notice", text = "Not connected to the host; the message was not sent."})
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func _rpc_chat_request(text: Variant) -> void:
+func _rpc_chat_request(text: Variant, channel: Variant) -> void:
 	if is_host:
 		var entry := _sender_entry()
-		if not entry.is_empty():
-			_host_chat(entry.user_id, str(text))
+		if not entry.is_empty() and channel is String:
+			_host_chat(entry.user_id, str(text), channel)
 
 
-func _host_chat(user_id: String, raw: String) -> void:
+## Host: validates and delivers one message. Team and party messages go only to the current
+## connected members (Groups.chat_recipients); a refused channel answers with a notice.
+func _host_chat(user_id: String, raw: String, channel: String = "global") -> void:
 	if not Product.text_chat_enabled():
 		return
 	var max_length := Product.chat_max_length()
 	var text := TextRules.sanitize_chat(raw.left(max_length * 4), max_length)
-	if text == "" or not roster.has(user_id):
+	if text == "" or not roster.has(user_id) or not CHAT_CHANNELS.has(channel):
 		return
-	if not _chat_allowed(user_id):
+	if not _chat_allowed(user_id):  # before the channel check: refused channels count too
 		_notice(user_id, "You are sending messages too quickly. Wait a moment.")
 		return
-	_broadcast_chat({kind = "player", user_id = user_id, name = roster[user_id].name, text = text})
+	var problem := Groups.chat_problem(user_id, channel)
+	if problem != "":
+		_notice(user_id, problem)
+		return
+	var entry := {kind = "player", user_id = user_id, name = roster[user_id].name, text = text, channel = channel}
+	if channel == "global":
+		_broadcast_chat(entry)
+		return
+	for recipient in Groups.chat_recipients(user_id, channel):
+		_send_entry(recipient, entry)
 
 
 func _chat_allowed(user_id: String) -> bool:
@@ -1640,7 +1679,11 @@ func _system_chat(text: String, broadcast: bool = true) -> void:
 
 
 func _notice(user_id: String, text: String) -> void:
-	var entry := {kind = "notice", user_id = "", name = "", text = text}
+	_send_entry(user_id, {kind = "notice", user_id = "", name = "", text = text})
+
+
+## Host: one chat entry to one player (locally for the host itself).
+func _send_entry(user_id: String, entry: Dictionary) -> void:
 	if user_id == local_user_id():
 		_receive_chat(entry)
 	elif roster.has(user_id) and int(roster[user_id].peer_id) > 1 and link_up():
@@ -1666,9 +1709,10 @@ func _rpc_clients(method: Callable, arg: Variant) -> void:
 		method.rpc_id(peer_id, arg)
 
 
+## Recent public lines for a joining peer: never notices, team, party or private lines.
 func _send_chat_history(peer_id: int) -> void:
 	for entry in chat_history.slice(maxi(0, chat_history.size() - 20)):
-		if entry.kind != "notice":
+		if entry.kind != "notice" and entry.channel == "global":
 			_rpc_chat.rpc_id(peer_id, entry)
 
 
@@ -1683,7 +1727,10 @@ func _receive_chat(entry: Dictionary) -> void:
 		user_id = str(entry.get("user_id", "")),
 		name = TextRules.sanitize_player_name(str(entry.get("name", ""))),
 		text = TextRules.sanitize_chat(str(entry.get("text", "")), Product.chat_max_length() * 2),
+		channel = str(entry.get("channel", "global")),
 	}
+	if not (CHAT_CHANNELS.has(clean.channel) or clean.channel == "direct"):
+		clean.channel = "global"
 	chat_history.append(clean)
 	if chat_history.size() > CHAT_HISTORY_LIMIT:
 		chat_history.remove_at(0)

@@ -53,6 +53,39 @@ func update_pose(_delta: float) -> void:
 	pass
 
 
-## Cosmetic per-player variation (e.g. clothing shade by roster order).
+## Cosmetic per-player variation for the neutral appearance (e.g. clothing shade by roster order;
+## used when no skin colour applies, groups.md "Colours").
 func set_tint(_index: int) -> void:
 	pass
+
+
+## Skin colour of this character (v1.1.0, groups.md): a Color (the player's or team's colour) or
+## null for the neutral appearance. Change only this instance's own material copies, so one
+## player's colour never reaches another character, and keep textures, shading and animation
+## (tint_material multiplies the albedo).
+func set_skin_color(_color: Variant) -> void:
+	pass
+
+
+## Global position just above the head, following posture (nameplates, player.md "Nameplates").
+## Default: a standing head height that lowers while crouched; rigs with a head bone override it.
+func nameplate_anchor() -> Vector3:
+	return global_position + Vector3.UP * lerpf(1.85, 1.3, crouch_amount)
+
+
+## Sets the colour of a material: albedo of a BaseMaterial3D (multiplies its texture) or the
+## "skin_color" uniform of a ShaderMaterial (custom shaders declare it to support skin colours).
+static func tint_material(material: Material, color: Color) -> void:
+	if material is BaseMaterial3D:
+		(material as BaseMaterial3D).albedo_color = color
+	elif material is ShaderMaterial:
+		(material as ShaderMaterial).set_shader_parameter(&"skin_color", color)
+
+
+static func material_color(material: Material) -> Color:
+	if material is BaseMaterial3D:
+		return (material as BaseMaterial3D).albedo_color
+	if material is ShaderMaterial:
+		var v: Variant = (material as ShaderMaterial).get_shader_parameter(&"skin_color")
+		return v if v is Color else Color.WHITE
+	return Color.WHITE

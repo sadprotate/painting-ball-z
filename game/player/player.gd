@@ -10,7 +10,8 @@ extends CharacterBody3D
 ##
 ## Visuals come from a replaceable CharacterRig (PlayerConfig.rig_scene). Gameplay parameters:
 ## PlayerConfig (game/player/default_player_config.tres). Camera preferences: CameraConfig and
-## Settings. No nameplates are ever shown. See docs/features/player.md.
+## Settings. Skin colour: Groups (apply_appearance). Nameplate: Nameplate (other players; the local
+## player only in third person when configured). See docs/features/player.md.
 
 signal footstep(foot: int, gait: int)
 signal jumped
@@ -36,6 +37,8 @@ var stamina: Stamina
 var interactor: PlayerInteractor
 var rig: CharacterRig
 var camera_rig: PlayerCamera
+## Name above the character (null when nameplates are disabled, player.md "Nameplates").
+var nameplate: Nameplate
 
 # Replicated movement state (owner-simulated, host-validated).
 var pitch := 0.0
@@ -107,7 +110,14 @@ func _ready() -> void:
 	rig = scene.instantiate() as CharacterRig
 	rig.name = "Rig"
 	add_child(rig)
-	rig.set_tint(display_order)
+	apply_appearance()
+	Groups.changed.connect(apply_appearance)
+	var plates := NameplateConfig.current()
+	if plates.active() and (not is_local or plates.show_local_third_person):
+		nameplate = Nameplate.new()
+		nameplate.name = "Nameplate"
+		nameplate.player = self
+		add_child(nameplate)
 	var sounds := PlayerSounds.new()
 	sounds.name = "Sounds"
 	sounds.player = self
@@ -132,6 +142,17 @@ func _ready() -> void:
 			add_child(glare)
 	else:
 		rig.set_view_mode(false)
+
+
+## Skin colour from Groups (the team's or the player's own colour, groups.md), or the neutral
+## look: shades by join order (original MFT) or one shade for everyone ("uniform").
+func apply_appearance() -> void:
+	if rig == null:
+		return
+	var color: Variant = Groups.skin_color(user_id)
+	rig.set_skin_color(color)
+	if color == null:
+		rig.set_tint(0 if Groups.config.color_mode == "uniform" else display_order)
 
 
 func _unhandled_input(event: InputEvent) -> void:

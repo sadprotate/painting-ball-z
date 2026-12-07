@@ -76,15 +76,24 @@ static func _video(s: Node) -> void:
 	s.define({id = "video/monitor", category = c, label = "Monitor", type = TYPE_INT, default = 0, min = 0, max = 15,
 		choices = func() -> Array: return VideoSettings.monitor_choices(),
 		option_labels = func(v: int) -> String: return VideoSettings.monitor_label(v),
-		visible = func() -> bool: return DisplayServer.get_screen_count() > 1,
+		shown = func() -> bool: return DisplayServer.get_screen_count() > 1,
 		edit = display_edit.call("video/monitor"), apply = apply_display})
+	# Window size (Windowed) and fullscreen resolution (Borderless/Fullscreen) are separate settings
+	# with one "Resolution" row each; only the row of the current mode is shown (settings_ui.md "Video").
 	s.define({id = "video/resolution", category = c, label = "Resolution", default = VideoSettings.default_resolution(),
 		validate = func(v: String) -> Variant: return v if VideoSettings.parse_resolution(v) != Vector2i.ZERO else null,
 		choices = func() -> Array: return VideoSettings.resolution_choices(),
 		option_labels = func(v: String) -> String: return VideoSettings.resolution_label(v),
-		enabled = func() -> bool: return Settings.get_setting("video/display_mode") == "windowed",
-		help_dynamic = func() -> String: return VideoSettings.resolution_note(),
+		shown = func() -> bool: return VideoSettings.windowed(),
+		help_dynamic = func() -> String: return VideoSettings.window_note(),
 		edit = display_edit.call("video/resolution"), apply = apply_display})
+	s.define({id = "video/fullscreen_resolution", category = c, label = "Resolution", default = "native",
+		validate = func(v: String) -> Variant: return v if v == "native" or VideoSettings.parse_resolution(v) != Vector2i.ZERO else null,
+		choices = func() -> Array: return VideoSettings.fullscreen_choices(),
+		option_labels = func(v: String) -> String: return VideoSettings.fullscreen_label(v),
+		shown = func() -> bool: return not VideoSettings.windowed(),
+		help_dynamic = func() -> String: return VideoSettings.fullscreen_note(),
+		apply = func(_v: String) -> void: VideoSettings.apply_render_scale()})
 	s.define({id = "video/vsync", category = c, label = "V-Sync", default = true,
 		apply = func(_v: bool) -> void: VideoSettings.apply_vsync()})
 	s.define({id = "video/fps_limit", category = c, label = "FPS Limit", type = TYPE_INT, default = 0,

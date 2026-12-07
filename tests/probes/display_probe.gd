@@ -6,6 +6,8 @@
 ## rollback), Keep/Revert, a saved monitor that is not connected, a saved size larger than the
 ## monitor, V-Sync, FPS limit (measured), render scale, every quality preset, anti-aliasing mode,
 ## shadow and ambient-occlusion level and bloom rendered for a few frames in a lit 3D scene.
+## v1.1.0: window sizes up to the monitor size, drag-resize stored as a custom size, fullscreen
+## resolution as 3D render size, F3 display line.
 ## Exit 0 = all checks passed. Restores the video and graphics defaults of the profile.
 extends Node3D
 
@@ -46,12 +48,38 @@ func _ready() -> void:
 	_check(not DisplayConfirm.is_open() and window.size == Vector2i(1024, 768) and Settings.get_setting("video/resolution") == "1024x768",
 		"automatic rollback after the countdown", "after %.1f s, size %s" % [(Time.get_ticks_msec() - started) / 1000.0, window.size])
 
+	# v1.1.0: the monitor's own size is offered; drag-resizing stores a custom size in place.
+	var desktop := VideoSettings.desktop_size()
+	var offered := VideoSettings.resolution_choices()
+	_check(offered.has(VideoSettings.size_text(desktop)) and offered.all(func(t: String) -> bool:
+			var size := VideoSettings.parse_resolution(t)
+			return size.x <= desktop.x and size.y <= desktop.y), "window sizes up to the monitor size", "%s on %s" % [offered, desktop])
+	var before := window.position
+	window.size = Vector2i(1100, 700)  # as if the player dragged the window edges
+	await _wait(1.2)
+	_check(Settings.get_setting("video/resolution") == "1100x700" and window.size == Vector2i(1100, 700) and window.position == before
+		and VideoSettings.resolution_label("1100x700").contains("custom"), "drag-resized window stored as a custom size, not moved",
+		"%s, size %s, position %s (was %s)" % [Settings.get_setting("video/resolution"), window.size, window.position, before])
+	Settings.set_setting("video/resolution", "1024x768")
+	await _frames(10)
+
 	# Borderless (kept), Fullscreen (reverted -> Borderless), back to Windowed (kept).
 	var screen_size := DisplayServer.screen_get_size(VideoSettings.screen_index())
 	VideoSettings.request_display_change("video/display_mode", "borderless")
 	await _wait(1.0)
 	_check(window.mode == Window.MODE_FULLSCREEN and window.size == screen_size, "borderless covers the monitor", "mode %d size %s" % [window.mode, window.size])
 	DisplayConfirm.current().finish(true)
+	var lower: Array = VideoSettings.fullscreen_choices()
+	if lower.size() > 1:
+		Settings.set_setting("video/fullscreen_resolution", lower[1])
+		await _frames(5)
+		var factor := VideoSettings.fullscreen_factor_for(lower[1], screen_size)
+		_check(factor < 1.0 and is_equal_approx(get_viewport().scaling_3d_scale, factor) and window.size == screen_size
+			and VideoSettings.diagnostics_text().contains("3D %s" % lower[1]), "fullscreen resolution %s renders the 3D view at that size" % lower[1],
+			"scale %.3f, window %s, %s" % [get_viewport().scaling_3d_scale, window.size, VideoSettings.diagnostics_text()])
+		Settings.set_setting("video/fullscreen_resolution", "native")
+		await _frames(5)
+		_check(is_equal_approx(get_viewport().scaling_3d_scale, 1.0), "native fullscreen resolution", "%.3f" % get_viewport().scaling_3d_scale)
 	VideoSettings.request_display_change("video/display_mode", "fullscreen")
 	await _wait(1.0)
 	_check(window.mode == Window.MODE_EXCLUSIVE_FULLSCREEN and window.size == screen_size, "fullscreen", "mode %d size %s" % [window.mode, window.size])
@@ -76,9 +104,30 @@ func _ready() -> void:
 	_check(VideoSettings.screen_index() == DisplayServer.get_primary_screen() and window.current_screen == VideoSettings.screen_index(),
 		"missing monitor falls back to the primary", "index %d, window on %d" % [VideoSettings.screen_index(), window.current_screen])
 	Settings.set_setting("video/monitor", 0)
+	await _frames(10)
+	if screens > 1:  # v1.1.0: a real second monitor (windowed, then borderless there, then back)
+		var other := 1 if VideoSettings.screen_index() == 0 else 0
+		VideoSettings.request_display_change("video/monitor", other)
+		await _wait(1.0)
+		var rect := Rect2i(DisplayServer.screen_get_position(other), DisplayServer.screen_get_size(other))
+		_check(window.current_screen == other and rect.encloses(Rect2i(window.position, window.size)), "window moved to monitor %d" % (other + 1),
+			"screen %d, window %s %s, monitor %s" % [window.current_screen, window.position, window.size, rect])
+		DisplayConfirm.current().finish(true)
+		VideoSettings.request_display_change("video/display_mode", "borderless")
+		await _wait(1.0)
+		_check(window.mode == Window.MODE_FULLSCREEN and window.current_screen == other and Rect2i(window.position, window.size) == rect,
+			"borderless covers monitor %d" % (other + 1), "position %s size %s, monitor %s" % [window.position, window.size, rect])
+		DisplayConfirm.current().finish(false)
+		await _wait(1.0)
+		VideoSettings.request_display_change("video/monitor", 0)
+		await _wait(1.0)
+		DisplayConfirm.current().finish(true)
+		await _frames(10)
+		_check(window.current_screen == VideoSettings.screen_index() and window.mode == Window.MODE_WINDOWED, "back to monitor 1, windowed",
+			"screen %d mode %d" % [window.current_screen, window.mode])
 	Settings.set_setting("video/resolution", "7680x4320")
 	await _frames(10)
-	var limit := VideoSettings.max_window_size()
+	var limit := VideoSettings.desktop_size()
 	_check(window.size.x <= limit.x and window.size.y <= limit.y and window.mode == Window.MODE_WINDOWED,
 		"oversized saved resolution fits the monitor", "size %s, limit %s" % [window.size, limit])
 	Settings.set_setting("video/resolution", "1280x720")
@@ -98,8 +147,13 @@ func _ready() -> void:
 	await _frames(5)
 	_check(DisplayServer.window_get_vsync_mode() == DisplayServer.VSYNC_ENABLED, "V-Sync on", "")
 	var vsync_fps := await _measure_fps(2.0)
-	_check(VideoSettings.refresh_rate() <= 0 or vsync_fps <= VideoSettings.refresh_rate() + 3, "V-Sync caps at the refresh rate",
-		"%.1f FPS at %d Hz" % [vsync_fps, VideoSettings.refresh_rate()])
+	# A window is presented by the Windows compositor, which runs at the fastest connected monitor's
+	# rate when monitors differ (v1.1.0: measured 180 FPS on a 60 Hz monitor beside a 240 Hz one).
+	var fastest := VideoSettings.refresh_rate()
+	for i in DisplayServer.get_screen_count():
+		fastest = maxi(fastest, roundi(DisplayServer.screen_get_refresh_rate(i)))
+	_check(fastest <= 0 or vsync_fps <= fastest + 3, "V-Sync caps at the refresh rate (fastest monitor in a window)",
+		"%.1f FPS; selected monitor %d Hz, fastest %d Hz" % [vsync_fps, VideoSettings.refresh_rate(), fastest])
 	Settings.set_setting("video/render_scale", 0.5)
 	await _frames(5)
 	_check(is_equal_approx(get_viewport().scaling_3d_scale, 0.5) and get_viewport().scaling_3d_mode == Viewport.SCALING_3D_MODE_BILINEAR,

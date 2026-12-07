@@ -757,10 +757,10 @@ func test_comm_packet_sizes() -> void:
 	var max_len := Product.chat_max_length()
 	var wide := String.chr(0x1F600).repeat(max_len * 2)  # 4-byte UTF-8 characters: the widest text
 	var entry := {kind = "player", user_id = "0123456789abcdef0123456789abcdef",
-		name = TextRules.sanitize_player_name(wide), text = TextRules.sanitize_chat(wide, max_len)}
+		name = TextRules.sanitize_player_name(wide), text = TextRules.sanitize_chat(wide, max_len), channel = "direct"}
 	var size := var_to_bytes(entry).size()
 	check(size + RPC_HEADROOM <= EOS_PACKET_LIMIT, "chat: widest broadcast %d bytes" % size)
-	check(var_to_bytes(wide.left(max_len)).size() + RPC_HEADROOM <= EOS_PACKET_LIMIT, "chat: widest request")
+	check(var_to_bytes(wide.left(max_len)).size() + var_to_bytes("party").size() + RPC_HEADROOM <= EOS_PACKET_LIMIT, "chat: widest request (text, channel)")
 	var frames := PackedInt32Array()
 	frames.resize(480)
 	for i in frames.size():
@@ -1674,3 +1674,562 @@ func test_hud_indicators() -> void:
 	Settings.set_setting("gameplay/show_ping", false)
 	check(MatchHud.indicator_text().begins_with("FPS: ") and not MatchHud.indicator_text().contains("Ping"), "hud: FPS alone")
 	Settings.reset_category("gameplay")
+
+
+# --- v1.1.0: parties, teams and skin colours (docs/features/groups.md) ---------------------------
+
+func _group_config(team_count: int, caps: Array) -> GroupConfig:
+	var cfg := GroupConfig.from_project()
+	cfg.teams_enabled = true
+	cfg.team_count = team_count
+	cfg.team_names = PackedStringArray()
+	cfg.team_capacities = PackedInt32Array()
+	cfg.team_colors = PackedInt32Array()
+	for t in team_count:
+		cfg.team_names.append("Team %d" % (t + 1))
+		cfg.team_capacities.append(int(caps[t]))
+		cfg.team_colors.append([1, 0, 2, 3][t % 4])
+	cfg.auto_balance = false
+	cfg.auto_assign = true
+	cfg.manual_selection = true
+	cfg.host_assignment = true
+	cfg.color_override = false
+	cfg.parties_enabled = true
+	cfg.party_max_size = 3
+	cfg.color_mode = "selectable"
+	cfg.allow_duplicate_colors = false
+	return cfg
+
+
+## Pure rules: capacity, balance, party-aware automatic teams, balancing that keeps parties
+## together, colours (free, duplicates, team override, neutral modes), leadership order.
+func test_group_rules() -> void:
+	var cfg := _group_config(2, [2, 2])
+	var players := ["a", "b", "c", "d", "e"]
+	var teams := {}
+	for user in ["a", "b", "c", "d"]:
+		teams[user] = GroupRules.auto_team(cfg, teams, players, {}, user, 8)
+	check(teams.a == 0 and teams.b == 1 and teams.c == 0 and teams.d == 1, "auto team: smallest team, lowest index first %s" % str(teams))
+	check(GroupRules.auto_team(cfg, teams, players, {}, "e", 8) == -1, "auto team: -1 when every team is full")
+	check(GroupRules.team_change_problem(cfg, teams, players, "e", 0, 8).contains("full"), "full team refused")
+	check(GroupRules.team_change_problem(cfg, teams, players, "a", 5, 8) != "", "unknown team refused")
+	check(GroupRules.team_capacity(cfg, 0, 3) == 2 and GroupRules.team_capacity(_group_config(1, [0]), 0, 3) == 3, "capacity 0 = lobby capacity")
+	cfg = _group_config(2, [4, 4])
+	cfg.auto_balance = true
+	teams = {a = 0, b = 0, c = 1}
+	players = ["a", "b", "c", "d"]
+	check(GroupRules.team_change_problem(cfg, teams, players, "d", 0, 8).contains("balanced"), "balance: joining the bigger team refused")
+	check(GroupRules.team_change_problem(cfg, teams, players, "d", 1, 8) == "", "balance: joining the smaller team allowed")
+	var parties := {1: {leader = "a", members = ["a", "d"]}}
+	cfg.auto_balance = false
+	check(GroupRules.party_team(cfg, teams, players, parties, "d", 8) == 0, "party team: the party's team")
+	check(GroupRules.auto_team(cfg, teams, players, parties, "d", 8) == 0, "auto team keeps the party together")
+	cfg.auto_balance = true
+	teams = {a = 0, b = 0, c = 0, d = 0}
+	parties = {1: {leader = "a", members = ["a", "b"]}}
+	var result := GroupRules.balanced(cfg, teams, players, parties, 8)
+	check(result.a == result.b and GroupRules.spread(GroupRules.sizes_after(cfg, result, players, "", -1)) == 0, "balanced: 2/2 with the party together %s" % str(result))
+	teams = {a = 0, b = 0, c = 0}
+	parties = {1: {leader = "a", members = ["a", "b", "c"]}}
+	result = GroupRules.balanced(cfg, teams, ["a", "b", "c"], parties, 8)
+	check(GroupRules.spread(GroupRules.sizes_after(cfg, result, ["a", "b", "c"], "", -1)) == 1 and result.a == 0, "balanced: a party is split only when nothing else evens the teams")
+	result = GroupRules.balanced(cfg, {a = 0}, ["a", "b", "c"], {}, 8)
+	check(int(result.b) >= 0 and int(result.c) >= 0, "balanced: places players without a team")
+	var colors := {a = 0}
+	check(GroupRules.free_color(cfg, colors, ["a", "b"], "b", 10) == 1, "free colour: first unused")
+	check(GroupRules.free_color(cfg, colors, ["a", "b"], "b", 10, 0) == 1, "free colour: a used preference is skipped")
+	check(GroupRules.free_color(cfg, colors, ["a", "b"], "b", 10, 4) == 4, "free colour: preference kept")
+	check(GroupRules.color_problem(cfg, colors, ["a", "b"], "b", 0, 10) != "", "duplicate colour refused")
+	cfg.allow_duplicate_colors = true
+	check(GroupRules.color_problem(cfg, colors, ["a", "b"], "b", 0, 10) == "", "duplicate colour allowed when configured")
+	check(GroupRules.color_problem(cfg, colors, ["a"], "a", 10, 10) != "", "colour outside the palette refused")
+	check(GroupRules.effective_color(cfg, {a = 1}, {a = 4}, "a") == 4, "effective colour: own colour")
+	cfg.color_override = true
+	check(GroupRules.effective_color(cfg, {a = 1}, {a = 4}, "a") == cfg.team_colors[1], "effective colour: team colour overrides")
+	check(GroupRules.effective_color(cfg, {}, {a = 4}, "a") == 4, "effective colour: no team keeps the own colour")
+	cfg.color_override = false
+	cfg.color_mode = "shades"
+	check(GroupRules.effective_color(cfg, {}, {a = 4}, "a") == -1, "shades/uniform: neutral appearance")
+	check(GroupRules.next_leader(["a", "b", "c"], "a", func(u: String) -> bool: return u == "c") == "c", "next leader: earliest connected member")
+	check(GroupRules.next_leader(["a", "b"], "a", func(_u: String) -> bool: return false) == "b", "next leader: earliest member when nobody is connected")
+	check(GroupRules.free_party_id({1: {}, 2: {}}) == 3, "party ids")
+	check(SkinPalette.configured().size() == 10 and SkinPalette.configured().color_name(1) == "Blue"
+		and SkinPalette.configured().index_of("black") == 9, "default palette: ten named colours")
+
+
+func _groups_lobby(users: Array) -> void:
+	Session._reset_session()
+	Groups._reset()
+	Session.is_host = true
+	Session.state = Session.State.LOBBY
+	Session.lobby = {code = "ABCDEF", capacity = 8, late_join = true, name = "T", public = true}
+	Session._next_order = 0
+	var peer := 1
+	for user: String in users:
+		Session._add_roster_entry(user, peer, user.capitalize(), peer == 1)
+		peer += 1
+	Groups.config = _group_config(2, [4, 4])
+	Groups._host_reconcile()
+
+
+## v1.1.0 developer recipes (template_guide.md "Group configuration recipes"): switched-off systems
+## behave like MFT 1.0.0 (ready and start without teams, requests refused, global chat only, neutral
+## models, no lobby rows); co-operative, team-based and original-look settings work as documented.
+func test_group_recipes() -> void:
+	var lobby_with := func(teams: bool, parties: bool, color_mode: String) -> void:
+		_groups_lobby(["host", "p2", "p3", "p4"])
+		Groups._reset()
+		var cfg := _group_config(2, [4, 4])
+		cfg.teams_enabled = teams
+		cfg.parties_enabled = parties
+		cfg.color_mode = color_mode
+		Groups.config = cfg
+		Groups._host_reconcile()
+	var g := Groups
+	# No party or team system, anonymous (uniform) look.
+	lobby_with.call(false, false, "uniform")
+	check(g.team_of("p2") < 0 and g.color_of("p2") < 0 and g.skin_color("p2") == null, "off: no team, no colour, neutral model")
+	check(g.ready_problem("p2") == "" and g.start_problem() == "", "off: ready and start need no team")
+	check(g._host_request("p2", Groups.Op.SET_TEAM, 0, null) != "" and g._host_request("p2", Groups.Op.SET_COLOR, 3, null) != "" \
+		and g._host_request("p2", Groups.Op.CREATE_PARTY, null, null) != "" and g._host_request("host", Groups.Op.INVITE, "p2", null) != "" \
+		and g._host_request("host", Groups.Op.ASSIGN_TEAM, "p2", 1) != "", "off: team, colour and party requests refused")
+	check(g.chat_channels("p2").size() == 1 and g.chat_problem("p2", "team") != "" and g.chat_problem("p2", "party") != "", "off: global chat only")
+	var panel := LobbyGroupsPanel.new()
+	add_child(panel)
+	await get_tree().process_frame
+	panel.refresh()
+	check(not panel.visible, "off: no group rows in the lobby (panel hidden)")
+	Groups.config.parties_enabled = true
+	panel.refresh()
+	check(panel.visible and panel.get_combined_minimum_size().y < 80.0, "parties only: just the party rows (%.0f px)" % panel.get_combined_minimum_size().y)
+	panel.free()
+	# Co-operative: no teams, parties and selectable colours.
+	lobby_with.call(false, true, "selectable")
+	check(g.team_of("p2") < 0 and g.ready_problem("p2") == "" and g.skin_color("p2") is Color, "co-op: no team needed, own colour on the model")
+	check(g._host_request("host", Groups.Op.INVITE, "p2", null) == "" and g._host_request("p2", Groups.Op.RESPOND, g.party_of("host"), true) == "" \
+		and g.party_of("p2") == g.party_of("host") and g.chat_channels("p2") == (["global", "party"] as Array[String]), "co-op: parties and party chat, no team chat")
+	check(g._host_request("host", Groups.Op.INVITE, "p3", null) == "" and g.invites_for("p3").size() == 1 \
+		and g._host_request("host", Groups.Op.LEAVE_PARTY, null, null) == "" and g.invites_for("p3").is_empty(), "an inviter leaving the party ends its invitations")
+	var full_invites: Array[Dictionary] = []
+	for i in Groups.MAX_INVITES:
+		full_invites.append({party = 99, target = "x%d" % i, from = "y", expires_msec = Time.get_ticks_msec() + 60000})
+	g.invites = full_invites
+	check(g._host_request("p3", Groups.Op.INVITE, "p4", null) != "" and g.party_of("p3") == 0, "a refused invitation creates no party")
+	g.invites = [] as Array[Dictionary]
+	# Team-based: team colours on the models and balancing at the start.
+	lobby_with.call(true, true, "selectable")
+	g.config.color_override = true
+	g.config.auto_balance = true
+	check(g.skin_color_index("p2") == g.config.team_colors[g.team_of("p2")] and g.skin_color_index("host") != g.skin_color_index("p2"), "teams: team colour on the model")
+	g.teams.erase("p4")
+	check(g.start_problem() == "", "teams: balancing places a player without a team at the start")
+	g.prepare_start()
+	check(g.team_of("p4") >= 0 and absi(g.team_members(0).size() - g.team_members(1).size()) <= 1, "teams: balanced at the start")
+	# Original MFT 1.0.0 look.
+	lobby_with.call(false, false, "shades")
+	check(g.skin_color("p2") == null and not g.config.colors_selectable(), "original look: neutral shades, no colour choice")
+	Session._reset_session()
+	Groups._reset()
+
+
+## Host flows: automatic teams and colours, team requests with capacity and ready reset, colour
+## requests, parties (create, invite rules, accept/decline, capacity, removal, leader on away),
+## chat recipients, lobby-only changes, late joiners, start check, snapshot section round trip.
+func test_groups_host() -> void:
+	_groups_lobby(["host", "p2", "p3", "p4"])
+	var g := Groups
+	check(g.team_of("host") == 0 and g.team_of("p2") == 1 and g.team_of("p3") == 0 and g.team_of("p4") == 1, "join: automatic teams")
+	var used := {}
+	for u in ["host", "p2", "p3", "p4"]:
+		used[g.color_of(u)] = true
+	check(used.size() == 4 and not used.has(-1), "join: distinct colours")
+	Session.roster.p2.ready = true
+	check(g._host_request("p2", Groups.Op.SET_TEAM, 0, null) == "" and g.team_of("p2") == 0 and not Session.roster.p2.ready, "team change accepted and unreadies")
+	g.config.team_capacities = PackedInt32Array([3, 3])
+	check(g._host_request("p4", Groups.Op.SET_TEAM, 0, null).contains("full"), "full team refused")
+	check(g._host_request("p4", Groups.Op.SET_TEAM, "0", null) != "" and g._host_request("p4", Groups.Op.SET_TEAM, 9, null) != "", "malformed team values refused")
+	g.config.manual_selection = false
+	check(g._host_request("p4", Groups.Op.SET_TEAM, 1, null) != "", "manual selection off")
+	g.config.manual_selection = true
+	var taken := g.color_of("host")
+	check(g._host_request("p2", Groups.Op.SET_COLOR, taken, null) != "", "colour of another player refused")
+	var free := GroupRules.free_color(g.config, g.colors, g.players(), "p2", 10, 9)
+	check(g._host_request("p2", Groups.Op.SET_COLOR, free, null) == "" and g.color_of("p2") == free, "free colour accepted")
+	g.config.color_override = true
+	check(g._host_request("p2", Groups.Op.SET_COLOR, 8, null).contains("team"), "team colour override blocks own colours")
+	check(g.skin_color_index("p2") == g.config.team_colors[g.team_of("p2")] and g.color_label("p2").contains("team colour"), "override shows the team colour")
+	g.config.color_override = false
+	# Parties
+	check(g._host_request("host", Groups.Op.CREATE_PARTY, null, null) == "" and g.is_party_leader("host"), "create party")
+	check(g._host_request("host", Groups.Op.CREATE_PARTY, null, null) != "", "one party at a time")
+	check(g._host_request("host", Groups.Op.INVITE, "host", null) != "", "cannot invite yourself")
+	check(g._host_request("host", Groups.Op.INVITE, "p4", null) == "" and g.invites_for("p4").size() == 1, "invite sent")
+	check(g._host_request("host", Groups.Op.INVITE, "p4", null).contains("already"), "duplicate invite refused")
+	g.config.auto_assign = true
+	check(g._host_request("p4", Groups.Op.RESPOND, g.party_of("host"), true) == "" and g.party_of("p4") == g.party_of("host"), "invite accepted")
+	check(g.team_of("p4") == g.team_of("host") or not GroupRules.team_has_space(g.config, g.teams, g.players(), g.team_of("host"), 8, "p4"), "accepting joins the party's team when it has room")
+	check(g._host_request("p4", Groups.Op.INVITE, "p2", null).contains("leader"), "only the leader invites")
+	check(g._host_request("host", Groups.Op.INVITE, "p3", null) == "", "third member invited")
+	check(g._host_request("host", Groups.Op.INVITE, "p2", null).contains("full"), "party capacity counts open invitations")
+	check(g._host_request("p3", Groups.Op.RESPOND, g.party_of("host"), false) == "" and g.party_of("p3") == 0 and g.invites.is_empty(), "invite declined")
+	check(g._host_request("p3", Groups.Op.RESPOND, g.party_of("host"), true) != "", "a declined invite cannot be accepted")
+	check(g._host_request("p4", Groups.Op.REMOVE_MEMBER, "host", null) != "", "members cannot remove others")
+	check(g._host_request("host", Groups.Op.REMOVE_MEMBER, "p4", null) == "" and g.party_of("p4") == 0, "leader removes a member")
+	check(g._host_request("p3", Groups.Op.INVITE, "p4", null) == "" and g.is_party_leader("p3"), "inviting without a party creates one")
+	var p3_party := g.party_of("p3")
+	g._host_request("p4", Groups.Op.RESPOND, p3_party, true)
+	Session._reserve(Session.roster.p3)
+	g._host_reconcile()
+	check(g.party_leader(p3_party) == "p4" and g.party_of("p3") == p3_party, "leader away: leadership passes, membership stays")
+	check(g.team_of("p3") >= 0 and g.color_of("p3") >= 0, "reserved player keeps team and colour")
+	# Chat channels
+	var team_mates := g.chat_recipients("host", "team")
+	check(team_mates.has("host") and team_mates.all(func(u: String) -> bool: return g.team_of(u) == g.team_of("host")), "team chat: teammates only")
+	check(g.chat_recipients("p4", "party") == ["p4"], "party chat: connected members only (p3 is away)")
+	check(g.chat_problem("p2", "party") != "" and g.chat_channels("p2") == ["global", "team"], "no party, no party channel")
+	g.config.team_chat = false
+	check(g.chat_problem("host", "team") != "", "team chat disabled by configuration")
+	g.config.team_chat = true
+	# Snapshot round trip
+	var section: Variant = g._capture_section({})
+	check(Groups.validate_section(section) == "", "section valid")
+	var before := [g.teams.duplicate(), g.colors.duplicate(), str(g.parties)]
+	g.teams.clear()
+	g.colors.clear()
+	g.parties.clear()
+	g._restore_section(section, {as_host = true})
+	check(g.teams == before[0] and g.colors == before[1] and str(g.parties) == before[2], "a new host restores teams, colours and parties")
+	# Departure, lobby-only changes, late joiners, start check
+	Session.roster.erase("p3")
+	g._host_reconcile()
+	check(not g.teams.has("p3") and g.party_members(p3_party) == ["p4"], "departed player removed from tables")
+	Session.state = Session.State.ACTIVE
+	check(g._host_request("p2", Groups.Op.SET_TEAM, 1, null) == Groups.LOBBY_ONLY, "changes only in the lobby")
+	g.config.auto_assign = false
+	Session._add_roster_entry("late", 9, "Late", false)
+	g._host_reconcile()
+	check(g.team_of("late") >= 0, "late joiner in a running match gets a team")
+	Session.state = Session.State.LOBBY
+	Session._add_roster_entry("new", 10, "New", false)
+	g._host_reconcile()
+	check(g.team_of("new") == -1 and g.ready_problem("new") != "" and g.start_problem() != "", "manual-only lobby: a team is needed to be ready and to start")
+	Session._host_set_ready("new", true)
+	check(not Session.roster.new.ready, "ready refused without a team")
+	Session._reset_session()
+	Groups._reset()
+	check(Groups.teams.is_empty() and Groups.parties.is_empty(), "reset")
+
+
+## The groups state packet stays far below the 1170-byte EOS packet with eight players, four
+## parties and the maximum of open invitations; malformed packets are rejected.
+func test_group_packets() -> void:
+	_groups_lobby(["0123456789abcdef0123456789abcd00", "0123456789abcdef0123456789abcd01", "0123456789abcdef0123456789abcd02",
+		"0123456789abcdef0123456789abcd03", "0123456789abcdef0123456789abcd04", "0123456789abcdef0123456789abcd05",
+		"0123456789abcdef0123456789abcd06", "0123456789abcdef0123456789abcd07"])
+	var ids := Groups.players()
+	for i in 4:
+		Groups.parties[i + 1] = {leader = ids[i * 2], members = [ids[i * 2], ids[i * 2 + 1]]}
+	for i in Groups.MAX_INVITES:
+		Groups.invites.append({party = (i % 4) + 1, target = ids[(i + 3) % 8], from = ids[(i % 4) * 2], expires_msec = Time.get_ticks_msec() + 30000})
+	var packet := Groups.encode_state()
+	var size := var_to_bytes(packet).size()
+	check(size + RPC_HEADROOM <= 700, "groups state %d bytes" % size)
+	check(var_to_bytes(Groups.config.to_wire()).size() + RPC_HEADROOM <= EOS_PACKET_LIMIT, "groups config fits one packet")
+	var st := Groups.decode_state(packet)
+	check(st.teams == Groups.teams and st.colors == Groups.colors and st.parties.size() == 4 and st.invites.size() == Groups.MAX_INVITES, "state round trip")
+	check(str(st.parties[1].leader) == ids[0] and (st.parties[1].members as Array).has(ids[1]), "party leader and members on the wire")
+	check(Groups.decode_state({u = ["a"], p = PackedInt32Array(), g = PackedByteArray(), i = PackedByteArray()}).is_empty(), "size mismatch rejected")
+	check(Groups.decode_state({u = [1], p = PackedInt32Array([0]), g = PackedByteArray(), i = PackedByteArray()}).is_empty(), "non-string id rejected")
+	check(Groups.decode_state("x").is_empty(), "non-dictionary rejected")
+	var cfg := GroupConfig.from_wire(Groups.config.to_wire())
+	check(cfg != null and cfg.team_count == Groups.config.team_count and cfg.team_names == Groups.config.team_names, "config round trip")
+	check(GroupConfig.from_wire({tc = 99, tn = ["x".repeat(80)], tcap = [99], tcol = [99]}).team_count == GroupConfig.MAX_TEAMS, "config values clamped")
+	print("  groups state %d bytes for 8 players, 4 parties, %d invitations" % [size, Groups.MAX_INVITES])
+	Session._reset_session()
+	Groups._reset()
+
+
+## Skin colours change only the character's own material copies (also when the rig scene shares
+## one exported material), restore the neutral look, and PlayerCharacter follows Groups (own colour,
+## team override, shades).
+func test_skin_colors() -> void:
+	var shared := StandardMaterial3D.new()
+	shared.albedo_color = Color(0.3, 0.3, 0.3)
+	var scene := load("res://game/player/rig/procedural_humanoid_rig.tscn") as PackedScene
+	var a := scene.instantiate() as ProceduralHumanoidRig
+	var b := scene.instantiate() as ProceduralHumanoidRig
+	for rig: ProceduralHumanoidRig in [a, b]:
+		rig.top_material = shared
+		rig.bottom_material = shared
+		add_child(rig)
+	var blue := Color(0.13, 0.32, 0.86)
+	a.set_skin_color(blue)
+	check(CharacterRig.material_color(a._top) == blue and CharacterRig.material_color(a._bottom) == blue, "skin colour on top and bottom")
+	check(CharacterRig.material_color(b._top) != blue and CharacterRig.material_color(b._bottom) != blue and shared.albedo_color == Color(0.3, 0.3, 0.3),
+		"material isolation: other rigs and the shared resource unchanged")
+	check(CharacterRig.material_color(a.skin_material) != blue, "skin (head, hands) keeps its colour by default")
+	var colored := 0
+	for mesh in a.find_children("*", "MeshInstance3D", true, false):
+		if (mesh as MeshInstance3D).material_override == a._top or (mesh as MeshInstance3D).material_override == a._bottom:
+			colored += 1
+	check(colored >= 9, "torso, arms, pelvis and legs use the instance materials (%d meshes)" % colored)
+	a.set_skin_color(null)
+	a.set_tint(2)
+	var g := ProceduralHumanoidRig.TINTS[2]
+	check(CharacterRig.material_color(a._top) == Color(g, g, g) and CharacterRig.material_color(a._bottom) == Color(0.3, 0.3, 0.3), "neutral look restored")
+	a.queue_free()
+	b.queue_free()
+	_groups_lobby(["host", "p2"])
+	Groups.colors["p2"] = 1
+	var player := (load("res://game/player/player.tscn") as PackedScene).instantiate() as PlayerCharacter
+	player.setup("p2", false)
+	add_child(player)
+	await get_tree().process_frame
+	var rig := player.rig as ProceduralHumanoidRig
+	check(CharacterRig.material_color(rig._top) == SkinPalette.configured().color_at(1), "player model shows the chosen colour")
+	Groups.config.color_override = true
+	Groups.teams["p2"] = 1
+	Groups._changed()
+	check(CharacterRig.material_color(rig._top) == SkinPalette.configured().color_at(Groups.config.team_colors[1]), "team colour override on the model")
+	Groups.config.color_override = false
+	Groups.config.color_mode = "shades"
+	Groups._changed()
+	g = ProceduralHumanoidRig.TINTS[posmod(player.display_order, ProceduralHumanoidRig.TINTS.size())]
+	check(CharacterRig.material_color(rig._top) == Color(g, g, g), "shades mode: the original neutral look")
+	player.queue_free()
+	await get_tree().process_frame
+	Session._reset_session()
+	Groups._reset()
+
+
+## Team and party text chat (v1.1.0 Task 10): host validation and delivery, channel commands,
+## private lines kept out of the history a joining peer receives.
+func test_group_chat() -> void:
+	var me := Session.local_user_id()
+	_groups_lobby([me, "p2", "p3"])
+	Session._chat_times.clear()
+	var received: Array[Dictionary] = []
+	var listen := func(e: Dictionary) -> void: received.append(e)
+	Session.chat_received.connect(listen)
+	var other_team := "p2" if Groups.team_of("p2") != Groups.team_of(me) else "p3"
+	Session.send_chat("to team", "team")
+	check(received.size() == 1 and received[0].channel == "team" and received[0].text == "to team", "team chat reaches the sender's team")
+	check(not Groups.chat_recipients(me, "team").has(other_team) and Groups.chat_recipients(me, "team").has(me), "team chat: other team excluded")
+	received.clear()
+	Session.send_chat("to party", "party")
+	check(received.size() == 1 and received[0].kind == "notice" and received[0].text == "You are not in a party.", "party chat refused without a party")
+	received.clear()
+	Session._host_chat(me, "bad channel", "private")
+	Session._host_chat(me, "bad channel", "direct")
+	check(received.is_empty(), "unknown channels and \"direct\" are refused")
+	Groups.config.team_chat = false
+	Session.send_chat("off", "team")
+	check(received.size() == 1 and received[0].kind == "notice" and received[0].text == "Team chat is not available.", "disabled team chat refused")
+	check(Groups.chat_channels(me) == ["global"], "channels: global only when team chat is off and there is no party")
+	Groups.config.team_chat = true
+	Session._receive_chat({kind = "player", user_id = "x", name = "X", text = "t", channel = "bogus"})
+	check(Session.chat_history[-1].channel == "global", "received entries: unknown channel becomes global")
+	Session.info(me, "private line")
+	check(Session.chat_history[-1].channel == "direct", "information lines are private (direct)")
+	var shared := Session.chat_history.filter(func(e: Dictionary) -> bool: return e.kind != "notice" and e.channel == "global")
+	check(not shared.any(func(e: Dictionary) -> bool: return e.channel != "global" or e.text in ["to team", "private line"]), "history for joiners: public lines only")
+	check(ChatPanel.parse_command("/t hello", "global") == {channel = "team", text = "hello"}, "command /t")
+	check(ChatPanel.parse_command("/P hi there", "global") == {channel = "party", text = "hi there"}, "command /p (any case)")
+	check(ChatPanel.parse_command("/team x", "party") == {channel = "party", text = "/team x"}, "no command: current channel")
+	check(ChatPanel.channel_prefix({channel = "team"}) == "[Team] " and ChatPanel.channel_prefix({channel = "global"}) == "", "line prefixes")
+	Session.chat_received.disconnect(listen)
+	Session._reset_session()
+	Groups._reset()
+
+
+## Nameplates (v1.1.0 Task 11): visibility modes, distance look, on-screen size, and a remote
+## player's plate in a scene: shown, hidden by a wall, beyond the distance, while away and by
+## team mode; follows crouching; reuses the roster name.
+func test_nameplates() -> void:
+	check(NameplateConfig.mode_allows("all", true, false) and not NameplateConfig.mode_allows("disabled", false, true), "modes: all, disabled")
+	check(NameplateConfig.mode_allows("teammates", true, true) and not NameplateConfig.mode_allows("teammates", true, false), "mode teammates")
+	check(NameplateConfig.mode_allows("opponents", true, false) and not NameplateConfig.mode_allows("opponents", true, true), "mode opponents")
+	check(NameplateConfig.mode_allows("teammates", false, false) and NameplateConfig.mode_allows("opponents", false, false), "team modes without teams act like all")
+	var cfg := NameplateConfig.new()
+	cfg.max_distance = 20.0
+	check(cfg.distance_look(1.0).alpha == 1.0 and is_equal_approx(cfg.distance_look(20.0).scale, cfg.min_scale), "distance: opaque near, smallest at the limit")
+	check(is_equal_approx(cfg.distance_look(18.0).alpha, 0.5) and cfg.distance_look(21.0).alpha == 0.0, "distance: fades over the last fifth, hidden beyond")
+	cfg.fade = false
+	cfg.distance_scaling = false
+	check(cfg.distance_look(19.0).alpha == 1.0 and cfg.distance_look(19.0).scale == 1.0, "fade and scaling can be off")
+	var base_h := float(ProjectSettings.get_setting("display/window/size/viewport_height", 648))
+	var on_screen := Nameplate.FONT_SIZE * Nameplate.pixel_size_for(16.0, 75.0) / tan(deg_to_rad(37.5)) * 1080.0 * 0.5
+	check(is_equal_approx(on_screen, 16.0 * 1080.0 / base_h), "size: 16 interface pixels at any window height (%.1f px at 1080 p)" % on_screen)
+	check(Nameplate.short_name("x".repeat(40)).length() == TextRules.NAME_MAX_LENGTH and Nameplate.short_name("Ann") == "Ann", "long names are cut")
+	var me := Session.local_user_id()
+	_groups_lobby([me, "p2", "p3"])
+	Groups.teams = {me: 0, "p2": 1, "p3": 0}
+	var root := Node3D.new()
+	add_child(root)
+	var camera := Camera3D.new()
+	root.add_child(camera)
+	camera.make_current()
+	var player := (load("res://game/player/player.tscn") as PackedScene).instantiate() as PlayerCharacter
+	player.setup("p2", false)
+	root.add_child(player)
+	player.global_position = Vector3(0, -1.6, -6)
+	await get_tree().process_frame
+	var plate := player.nameplate
+	check(plate != null and plate.text == Groups.display_name("p2"), "remote player has a nameplate with the roster name")
+	if plate == null:
+		root.queue_free()
+		return
+	plate.update(0.016, true)
+	check(plate.visible and plate.modulate.a > 0.99, "visible in view")
+	check(plate.global_position.y > player.global_position.y + 1.6, "above the head")
+	var standing := plate.global_position.y
+	player.crouch_amount = 1.0
+	for i in 3:
+		await get_tree().process_frame
+	plate.update(0.016, true)
+	check(plate.global_position.y < standing - 0.25, "follows crouching (%.2f → %.2f)" % [standing, plate.global_position.y])
+	player.crouch_amount = 0.0
+	var gray := func(c: Color) -> bool: return is_equal_approx(c.r, c.g) and is_equal_approx(c.g, c.b)
+	check(plate.billboard == BaseMaterial3D.BILLBOARD_ENABLED and plate.fixed_size and gray.call(plate.modulate) \
+		and gray.call(plate.outline_modulate), "camera-facing, fixed on-screen size, grayscale")
+	# Sprinting (animated head bob and lean) and a jump: the plate stays above the head and over the character.
+	var head := (player.rig as ProceduralHumanoidRig)._head
+	for i in 3:
+		await get_tree().process_frame
+	plate.update(0.016, true)  # settle after the instant stand-up above (real stand-ups take 0.14 s)
+	var above := true
+	var margin := INF
+	player.gait = PlayerCharacter.Gait.SPRINT
+	player.velocity = Vector3(0, 0, -6.5)
+	for i in 30:
+		player.gait_phase = fmod(player.gait_phase + 0.05, 1.0)
+		await get_tree().process_frame
+		plate.update(0.016)
+		margin = minf(margin, plate.global_position.y - head.global_position.y)
+		above = above and plate.global_position.y > head.global_position.y + 0.1
+	player.gait = PlayerCharacter.Gait.IDLE
+	player.velocity = Vector3.ZERO
+	check(above, "stays above the head while sprinting (lowest %.2f m above the head joint)" % margin)
+	player.global_position = Vector3(1.5, -0.6, -6)  # sideways and a metre up: a jump
+	for i in 20:
+		await get_tree().process_frame
+		plate.update(0.033)
+	check(is_equal_approx(plate.global_position.x, player.global_position.x) and plate.global_position.y > head.global_position.y + 0.1, \
+		"follows a jump and sideways movement (%.2f above the head)" % (plate.global_position.y - head.global_position.y))
+	player.global_position = Vector3(0, -1.6, -6)
+	await get_tree().process_frame
+	plate.update(0.016, true)
+	var wall := StaticBody3D.new()
+	wall.collision_layer = 1
+	var shape := CollisionShape3D.new()
+	shape.shape = BoxShape3D.new()
+	(shape.shape as BoxShape3D).size = Vector3(6, 6, 0.2)
+	wall.add_child(shape)
+	root.add_child(wall)
+	wall.global_position = Vector3(0, 0, -3)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	plate.update(0.016, true)
+	check(not plate.visible, "hidden behind a wall")
+	wall.collision_layer = 8
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	plate.update(0.016, true)
+	check(plate.visible, "interactable-only bodies do not hide it")
+	plate.settings = NameplateConfig.from_project()
+	plate.settings.occlusion = false
+	wall.collision_layer = 1
+	await get_tree().physics_frame
+	plate.update(0.016, true)
+	check(plate.visible, "occlusion can be off")
+	plate.settings.occlusion = true
+	wall.free()
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	player.global_position = Vector3(0, -1.6, -40)
+	plate.update(0.016, true)
+	check(not plate.visible, "hidden beyond the maximum distance")
+	player.global_position = Vector3(0, -1.6, -6)
+	Session.roster["p2"].away = true
+	plate.update(0.016, true)
+	check(not plate.visible, "hidden while the player is away")
+	Session.roster["p2"].away = false
+	plate.settings.visibility = "teammates"
+	plate.update(0.016, true)
+	check(not plate.visible, "teammates mode hides an opponent")
+	Groups.teams["p2"] = 0
+	plate.update(0.016, true)
+	check(plate.visible, "teammates mode shows a teammate")
+	plate.settings.visibility = "opponents"
+	plate.update(0.016, true)
+	check(not plate.visible, "opponents mode hides a teammate")
+	Session.roster["p2"].name = "Renamed"
+	Session.roster_changed.emit()
+	check(plate.text == "Renamed", "name follows the roster")
+	player.is_local = true
+	plate.settings.visibility = "all"
+	plate.update(0.016, true)
+	check(not plate.visible, "the local player's own nameplate is hidden in first person")
+	player.is_local = false
+	var off := NameplateConfig.new()
+	off.enabled = false
+	NameplateConfig._current = off
+	var plain := (load("res://game/player/player.tscn") as PackedScene).instantiate() as PlayerCharacter
+	plain.setup("p3", false)
+	root.add_child(plain)
+	check(plain.nameplate == null and plain.find_children("*", "Label3D").is_empty(), "disabled: no nameplate node at all")
+	NameplateConfig._current = null
+	root.queue_free()
+	await get_tree().process_frame
+	Session._reset_session()
+	Groups._reset()
+
+
+## Display resolutions (v1.1.0 Task 12): generated window sizes and fullscreen resolutions for
+## monitors this PC does not have (1440p, 4K, 8K, ultrawide, super-ultrawide, 3:2), labels,
+## fallbacks and the 3D render factor.
+func test_display_resolutions() -> void:
+	var has := func(list: Array, items: Array) -> bool: return items.all(func(i: String) -> bool: return list.has(i))
+	var none_above := func(list: Array, desktop: Vector2i) -> bool:
+		return list.all(func(t: String) -> bool:
+			var s := VideoSettings.parse_resolution(t)
+			return s.x <= desktop.x and s.y <= desktop.y)
+	var cases := {
+		Vector2i(1920, 1080): ["1280x720", "1600x900", "1920x1080"],
+		Vector2i(2560, 1440): ["1920x1080", "2560x1440", "2560x1080", "1600x1200"],
+		Vector2i(3840, 2160): ["2560x1440", "3840x2160", "3440x1440", "3840x1600", "3840x1080"],
+		Vector2i(7680, 4320): ["7680x4320", "5120x2880", "5120x2160", "5120x1440", "7680x2160"],
+		Vector2i(3440, 1440): ["3440x1440", "2560x1080", "1920x1080"],
+		Vector2i(3840, 1600): ["3840x1600", "3440x1440", "2560x1080"],
+		Vector2i(5120, 2160): ["5120x2160", "3840x1600", "3840x2160"],
+		Vector2i(5120, 1440): ["5120x1440", "3840x1080", "2560x1440"],
+		Vector2i(2880, 1920): ["2880x1920", "2160x1440", "1440x960"],
+	}
+	for desktop: Vector2i in cases:
+		var list := VideoSettings.resolution_choices_for(desktop)
+		check(has.call(list, cases[desktop]) and none_above.call(list, desktop), "window sizes for %s (%d offered)" % [desktop, list.size()])
+	var sorted := VideoSettings.resolution_choices_for(Vector2i(2560, 1440))
+	check(sorted[0] == "1152x648" and sorted[-1] == "2560x1440", "window sizes: smallest first, the monitor size last")
+	check(VideoSettings.resolution_choices_for(Vector2i(1920, 1080), ["1500x900"]).has("1500x900"), "a saved custom size is offered")
+	check(not VideoSettings.resolution_choices_for(Vector2i(1920, 1080), ["2560x1440"]).has("2560x1440"), "a saved size larger than the monitor is not")
+	var full := VideoSettings.fullscreen_choices_for(Vector2i(2560, 1440))
+	check(full[0] == "native" and full.has("1920x1080") and full.has("1280x720") and not full.has("1280x1024") and not full.has("2560x1440"),
+		"fullscreen 1440p: native, then smaller 16:9 sizes")
+	var wide := VideoSettings.fullscreen_choices_for(Vector2i(3440, 1440))
+	check(wide.has("2560x1080") and not wide.has("1920x1080"), "fullscreen ultrawide: only ultrawide sizes")
+	var superwide := VideoSettings.fullscreen_choices_for(Vector2i(5120, 1440))
+	check(superwide.has("3840x1080") and superwide.has("2560x720"), "fullscreen super-ultrawide: 32:9 sizes and fractions")
+	check(VideoSettings.fullscreen_choices_for(Vector2i.ZERO) == ["native"], "fullscreen: native only when the monitor is unknown")
+	check(VideoSettings.fit_window_size(Vector2i(3840, 2160), Vector2i(1920, 1080)) == Vector2i(1920, 1080), "fallback: 4K window on a 1080p monitor → 1920 × 1080")
+	check(VideoSettings.fit_window_size(Vector2i(3440, 1440), Vector2i(1920, 1080)) == Vector2i(1920, 1080), "fallback: no matching shape → largest that fits")
+	check(VideoSettings.fit_window_size(Vector2i(1280, 720), Vector2i(1920, 1080)) == Vector2i(1280, 720), "fallback: fitting sizes unchanged")
+	check(is_equal_approx(VideoSettings.fullscreen_factor_for("1920x1080", Vector2i(2560, 1440)), 0.75), "render factor 1080p on 1440p = 75 %")
+	check(VideoSettings.fullscreen_factor_for("native", Vector2i(2560, 1440)) == 1.0 and VideoSettings.fullscreen_factor_for("3840x2160", Vector2i(2560, 1440)) == 1.0,
+		"render factor: native, and a size larger than the monitor → 100 %")
+	check(VideoSettings.aspect_name(Vector2i(3440, 1440)) == "21:9" and VideoSettings.aspect_name(Vector2i(5120, 1440)) == "32:9"
+		and VideoSettings.aspect_name(Vector2i(2560, 1600)) == "16:10" and VideoSettings.aspect_name(Vector2i(1366, 768)) == "16:9"
+		and VideoSettings.aspect_name(Vector2i(1000, 999)) == "", "aspect ratio names")
+	check(VideoSettings.parse_resolution("7680x4320") == Vector2i(7680, 4320) and VideoSettings.parse_resolution("639x360") == Vector2i.ZERO, "limits")
+	check(Settings.set_setting("video/fullscreen_resolution", "bogus") == "native" and Settings.set_setting("video/fullscreen_resolution", "1920x1080") == "1920x1080",
+		"fullscreen resolution validated")
+	Settings.set_setting("video/fullscreen_resolution", "native")

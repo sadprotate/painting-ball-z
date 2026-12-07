@@ -4,7 +4,7 @@
 
 ## Authority rules
 - Host = multiplayer peer 1. It owns the roster, ready flags, chat relay, match transitions and ping table.
-- Client→host requests are `any_peer` RPCs (`_rpc_set_ready`, `_rpc_chat_request`, `_rpc_loaded`, `_rpc_pong`; gameplay requests live in `WorldSync`); the host maps the sender's peer ID to a roster entry and validates state and values.
+- Client→host requests are `any_peer` RPCs (`_rpc_set_ready`, `_rpc_chat_request(text, channel)` (protocol 5), `_rpc_loaded`, `_rpc_pong`; gameplay requests live in `WorldSync`, party/team/colour requests in `Groups._rpc_request` (groups.md)); the host maps the sender's peer ID to a roster entry and validates state and values.
 - Host→client RPCs are `authority` RPCs (only peer 1 is accepted): `_rpc_roster`, `_rpc_chat`, `_rpc_load_match`, `_rpc_match_active`, `_rpc_session_closed`, `_rpc_removed`, `_rpc_return_to_lobby`, `_rpc_ping`, `_rpc_pings`. Roster and chat broadcasts go through `_rpc_clients` (one `rpc_id` per peer, skipping ENet peers that are no longer connected), so a broadcast from a disconnect handler never hits a torn-down peer (B06-S11).
 - Host-only actions (start, restart, return to lobby, end session, kick, global mute; administration.md) run locally on the host; no client RPC exists for them.
 - Helpers for gameplay modules: `Session.user_for_peer(peer_id)`, `Session.peer_for_user(user_id)`, `Session.world_scene()` (project setting `game/match_scene`, default `res://world/test_map/test_map.tscn`).
@@ -17,6 +17,8 @@ The client sends `{game, app_version, protocol, user_id, name, epoch, rejoin, ma
 ## Roster
 `Session.roster`: user_id → `{user_id, peer_id, name, ready, host, loaded, muted, order, spawn, away}` (`muted` = host global voice mute; `away` = disconnected with a reserved place, recovery.md), broadcast whole (≤ 8 entries) on every change. Keyed by stable identity. Queries: `connected_count()`, `reserved_count()`, `connected_roster()`, `is_away(id)`, `reservation_left(id)`.
 Wire format (Batch 02): `Session.encode_roster()` sends one array per player `[user_id, peer_id, name, flags(ready=1|host=2|loaded=4|muted=8|away=16), order, spawn]`; `decode_roster_entry()` validates and re-sanitizes names. Reason: EOS packets are capped at 1170 bytes without fragmentation; eight dictionary entries measured 1928 bytes (would fail on EOS with about five or more players), the array format 840 bytes. Unit test `test_roster_fits_eos_packet`.
+
+v1.1.0 (groups.md): `_host_set_ready(user, true)` is refused with a notice while `Groups.ready_problem(user)` (a team is needed); `start_match()`/`can_start()` also require `Groups.start_problem() == ""` and run `Groups.prepare_start()` (balancing) before `_launch_match()`. `clear_ready(user_id)` (host; a team change) and `info(user_id, text)` (host; a private system line, e.g. party invitations) are public helpers. The roster wire format is unchanged; team, colour and party travel in the separate Groups state.
 
 ## States (`Session.State`)
 MAIN_MENU, DISCOVERY (browser), CREATING, JOINING, LOBBY, STARTING (host only, brief), LOADING, ACTIVE, LEAVING, FAILED (`last_error` + `last_error_title` for the dialog: "Connection problem", "Removed from session", "Session ended"; `retry()` when `has_retry()`, `acknowledge_failure()` → MAIN_MENU).
@@ -63,7 +65,7 @@ The host pings each client every second (unreliable), stores RTT per user_id in 
 - `client_badcode` (single instance): "AB" → format error; unknown code → FAILED after a finite timeout: PASS (ENet; with EOS the message is "no longer exists or the code is wrong").
 - Administration (Batch 03, ENet): `host_admin:client_admin` pair and the three-instance `run_group.sh host_vote client_vote,client_target` (administration.md "Tests"): PASS.
 - Cancellation and host loss (ENet): `client_cancel` (cancel while joining → MAIN_MENU, no late failure after the connect timeout); `host_leave:client_hostleft` and `host_crash:client_hostleft` (Batch 04: the remaining player takes over the lobby as host at epoch 1; a crashed host's place is reserved, a leaving host's released); chat burst notice in `client`: all PASS. Batch 04 recovery and migration groups: recovery.md "Tests".
-- Compatibility (Task 22): lobby metadata (`app_version`, `protocol`) shown in the browser and prechecked before joining; the handshake enforces it (`client_badproto` PASS). Application version and protocol version are separate settings (architecture.md).
+- Compatibility (Task 22): lobby metadata (`app_version`, `protocol`) shown in the browser and prechecked before joining; the handshake enforces it (`client_badproto` PASS). Application version and protocol version are separate settings (architecture.md). Protocol history: 1 (Batch 01), 2 (Batch 02), 3 (Batch 03), 4 (Batch 04 to MFT 1.0.0), **5 (MFT 1.1.0: groups RPCs and state, chat channels)**.
 - Human (Batch 06 final validation, owner, real EOS, desktop + laptop, 2026-12-05): public lobby hosted by each PC in turn and joined from the browser, which refreshed by itself; text chat, ready-up, match start, Restart Match, Return Everyone to Lobby, another match, End Session (both PCs to the main menu), clean exits: PASS. Private-code join was not repeated in Batch 06; three or more players deferred after MFT 1.0.0 (docs/batch06/PLAYTEST.md).
 
 ## Guards (Batch 01 playtest fix)

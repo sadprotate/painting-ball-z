@@ -1404,6 +1404,22 @@ func test_wire_validators() -> void:
 	check(Wire.int_or(7, 0, 5, -1) == -1 and Wire.int_or(4, 0, 5, -1) == 4, "int_or")
 
 
+## M01 checkpoint: AsyncOp timeouts are real-time; a timer that fires early (seen in headless e2e
+## clients: 20 s timer after 1-2 ms) re-arms instead of failing the operation.
+func test_async_op_timeout() -> void:
+	var op := AsyncOp.new("Probe", 0.4, get_tree())
+	op._on_timeout(get_tree(), 0.4)  # a premature firing
+	check(not op.finished, "async op: premature timer firing ignored")
+	var t0 := Time.get_ticks_msec()
+	var result := await op.wait()
+	var waited := Time.get_ticks_msec() - t0
+	check(result.get("timed_out", false) and waited >= 300 and waited < 1500, "async op: times out after the real timeout (%d ms)" % waited)
+	var quick := AsyncOp.new("Quick", 5.0, get_tree())
+	quick.complete(AsyncOp.success())
+	quick._on_timeout(get_tree(), 5.0)
+	check(quick.result.ok, "async op: first outcome wins")
+
+
 ## PBZ-014 (MOV-01): movement values come from the balance configuration through MovementStats,
 ## the same for the owner's simulation and the host's check; levels and gravity apply; hostile
 ## inputs are ignored; the inherited PlayerConfig no longer carries gameplay speeds.

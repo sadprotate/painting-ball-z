@@ -41,7 +41,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | Current task | PBZ-015 |
 | Last completed task | PBZ-014 |
 | Next eligible task | PBZ-015 |
-| Latest checkpoint commit | Run branch `PBZ-01-PG` at `f4b4fd0` (pre-run baseline) |
+| Latest checkpoint commit | M01 checkpoint commit (Milestones: "M01") |
 | Delivery status | Not started (no playtest build, no release) |
 
 ## Milestones
@@ -61,6 +61,9 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
 | **Total** | | **177** | **13** | **7.3%** |
 
+Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
+- **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
+
 ## Task ledger
 
 States: `pending`, `in progress`, `completed`, `blocked` (reason required; `failed` when automated acceptance failed). Evidence = command and result or document reference; Commit = task commit, or "no change" with the reason. Task order is execution order; IDs are stable identifiers (ROADMAP.md §2).
@@ -79,7 +82,7 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-177 | M01 | PBZ-012 | SES-01, NET-01 | completed | SES-01/NET-01: MatchOptions (Team/FFA, shared income, rotation, dev solo; validated wire form) and MatchSetup GameSystem (host-only, lobby-only, unready on change, Groups session override, section after groups); 2-player start minimum via Session.start_checks, capacity clamp 2-8, lobby Match row; unit 62/0, compile 157/0; ENet session/gameplay/admin pairs and migration group PASS; ui_layout 133/0 | `26d348d` | Lobby controls (mouse/controller), real EOS FFA lobby |
 | PBZ-013 | M01 | PBZ-177 | DEV-04 | completed | DEV-04: AutoDriver (seeded pure patterns through scripted PlayerInput on real headless client instances) and TestTarget (passive body/head shapes, deterministic motion, hit records), development-gated, not exported, isolated from shipped code; unit 63/0, compile 160/0; ENet host_auto + 3 automated clients PASS | `f20bbfb` | — |
 | PBZ-176 | M01 | PBZ-013 | MOV-07, MOV-09, EQ-07 | completed | Graybox arena (world/graybox, builder tools/build_graybox_arena.gd) as game/match_scene: slopes 10-40°, 20° slide to 6 m deck, heights 0.5-4 m, gaps 2-6 m, bhop lane, 8 fixed spawn slots with refill zones; arena_probe 31/31; ENet play pairs (app and headless) and automation group on the arena; test-map roles via dev-only override; export contains the arena, smoke PASS | `7dfb4f5` | Arena feel and readability (human playtest) |
-| PBZ-014 | M02 | PBZ-176 | MOV-01 | completed | MOV-01 values from BalanceConfig via MovementStats (levels, gravity multiplier, hostile inputs ignored); player probe 0 failures (walk/diagonal 8.00 m/s, half stick 4.00, full speed 0.150 s, jump 1.85 m, crouch 5.00, course); unit 64/0, compile 170/0; ENet play pairs with and without app PASS (host speed-hack correction at 8 m/s) | (this commit) | Movement feel at 8 m/s (human playtest) |
+| PBZ-014 | M02 | PBZ-176 | MOV-01 | completed | MOV-01 values from BalanceConfig via MovementStats (levels, gravity multiplier, hostile inputs ignored); player probe 0 failures (walk/diagonal 8.00 m/s, half stick 4.00, full speed 0.150 s, jump 1.85 m, crouch 5.00, course); unit 64/0, compile 170/0; ENet play pairs with and without app PASS (host speed-hack correction at 8 m/s) | `738783a` | Movement feel at 8 m/s (human playtest) |
 | PBZ-015 | M02 | PBZ-014 | MOV-02, MOV-14 | pending | — | — | — |
 | PBZ-016 | M02 | PBZ-015 | MOV-03, MOV-04 | pending | — | — | — |
 | PBZ-017 | M02 | PBZ-016 | MOV-05 | pending | — | — | — |
@@ -320,6 +323,7 @@ The PBZ-00 owner questions were answered on 2026-12-07 (`docs/run/PREPARATION.md
 | Master authorization of the complete run | Run start | Resolved 2026-12-07: master authorization for Autonomous Run 01 (`docs/run/PROMPT.md`) |
 | Real players and second PC for human playtests | Human acceptance | Owner, after delivery |
 | Exported build cannot start a match (match scene is the non-exported test fixture) | Exports between PBZ-010 and PBZ-176 | Resolved by PBZ-176: `game/match_scene` is the exported graybox arena; export verified to contain `world/graybox/graybox_arena` and no `tests/` fixtures, exported smoke start/exit PASS (a match start in an exported build is part of the delivery smoke test, PBZ-172) |
+| Early `AsyncOp` timeouts in headless e2e clients (join failed "timed out" within 2 ms; automation group, twice) | Every network operation with a timeout (`AsyncOp`) | Resolved at the M01 checkpoint: scaled timer plus real-time guard (see Milestones); the inherited short `ignore_time_scale` delays in `eos_provider.gd`, `session.gd` and `session_recovery.gd` are cosmetic waits and stay unchanged |
 
 ## Human validation pending
 

@@ -15,8 +15,8 @@ Branch: `MFT-1.1.0-PG` (from `main` @ `d825d0a`, tag `v1.0.0`). Developer: PG. T
 - [x] 06 — Party system (create, invite, accept/decline, leave, remove, leadership, capacity)
 - [x] 07 — Team system (selection, capacity, auto-assignment, balancing, host assignment, ready/start, late join, return to lobby)
 - [x] 08 — Player skin colours on the character model (material isolation, team override, original shades)
-- [ ] 09 — Lobby interface for parties, teams and colours
-- [ ] 10 — Team and party text chat (host-validated routing, channel selection)
+- [x] 09 — Lobby interface for parties, teams and colours
+- [x] 10 — Team and party text chat (host-validated routing, channel selection)
 ### Phase C — Nameplates
 - [ ] 11 — Nameplate system (placement, posture, billboard, distance, occlusion, visibility modes, configuration)
 ### Phase D — Display
@@ -34,6 +34,8 @@ Branch: `MFT-1.1.0-PG` (from `main` @ `d825d0a`, tag `v1.0.0`). Developer: PG. T
 - 03: `application/config/version` 1.1.0, `product/network_protocol_version` 5, export preset file/product version 1.1.0.0 (also synced by `tools/export_windows.ps1`). Test: `core_config_test` PASS. Protocol mismatch handling is existing behaviour (browser filter, handshake, snapshot envelope; e2e `badproto`), rerun in the final pass.
 - 04–07: `SkinPalette` + `default_skin_palette.tres` (ten colours), `GroupConfig` (`[teams]`, `[parties]`, `[appearance]`), `GroupRules`, autoload `Groups` (requests, host rules, parties, teams, colours, state packet, `groups` snapshot section, reconciliation with the roster, leadership on away), Session hooks (ready needs a team, start check and balancing, `clear_ready`, `info`). Tests: compile probe 144 files PASS; unit `group_rules`, `groups_host`, `group_packets` PASS (one failure found and fixed: after a restore, players no longer in the roster stayed in the tables → reconciliation now scans every table). Docs: new groups.md, README index, architecture.md, sessions.md.
 - 08: `CharacterRig.set_skin_color` / `nameplate_anchor` / `tint_material`; procedural rig uses per-instance top, bottom and optional skin materials (`skin_color_parts`); `PlayerCharacter.apply_appearance()` follows `Groups.changed` (also late join, reconnection and migration: the model is recoloured whenever the state arrives). Tests: unit `skin_colors` PASS, `player_probe` PASS. Docs: player.md.
+- 09: lobby panel 1100 × 600: roster `Tree` (Player, Team, Colour, Party, Status; feature columns only when enabled), `LobbyGroupsPanel` beside the chat (team and colour selectors, party actions and invitations, host Assign Teams…/Balance Teams), Ready disabled with the reason while `Groups.ready_problem`. Tests: compile probe 145 files PASS; `screenshot_probe --shot-host --shot-groups` (new sample option) inspected: 3 captures (layout corrected twice: the roster was squeezed under the controls and the team selector clipped; final layout has no clipping except long names, which end with "…"). Docs: groups.md "Lobby interface", settings_ui.md "Lobby".
+- 10: chat entries carry `channel`; host validation and member-only delivery; private information lines (`direct`) and team/party lines excluded from the history sent to joiners (a leak of the host's own invitations into that history was prevented by this rule); lobby channel selector, HUD Tab cycling, `/g` `/t` `/p`. `_rpc_chat_request` takes two arguments (protocol 5). Tests: unit `group_chat`, `comm_packet_sizes`, `groups_host` PASS. Docs: communication.md "Text chat channels".
 
 ## Decisions
 - D-01: Teams, parties and colours live in a separate autoload (`Groups`) with its own RPCs and snapshot section instead of new roster fields: the validated roster wire format (840 B of 1170 B) stays unchanged and the system can be disabled or removed without touching Session's admission and recovery code.

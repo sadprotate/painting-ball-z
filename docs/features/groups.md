@@ -50,6 +50,15 @@ The host sends its configuration to each client (`_rpc_config`), so every peer s
 - Snapshot section `groups` (session scope, depends on `session`): teams, colours, parties with leaders and member order, invitations with time left. Captured by the host for the replicated session snapshot (`Session.mark_session_dirty` on every change); restored only by a new host (transfer or migration), whose `_host_reconcile` then drops players no longer in the roster, passes on leadership of reserved leaders and resends everything (`_on_host_changed`). Clients always take the newer `_rpc_state`.
 - Reconnection: a reserved player keeps its tables; nothing is resent except the normal state to its new peer.
 
+## Lobby interface (v1.1.0 Task 09)
+`ui/lobby_groups_panel.gd` (`LobbyGroupsPanel`, a `VBoxContainer` in the lobby's right column above the chat; standard grayscale controls, no swatches):
+- Team row: `Team` selector ("Team 1 (2/4)"; teams that would be refused are disabled; "Choose a team" while the player has none; disabled without `manual_selection`) and `Colour` selector (palette names, used colours "(taken)" and disabled; a single "Blue (team colour)" entry while the team colour applies; hidden in `shades`/`uniform`).
+- Party: "No party" / "Party: Ann (leader), Bo (away)" and Create Party, Leave Party, Invite… (connected players outside the party; "(invited)" disabled), Remove… (leader). Invitations to the local player appear as rows "Ann invited you to a party (42 s)" with Accept/Decline (a notification sound when one arrives).
+- Host row (host, teams on, `host_assignment` or `auto_balance`): Assign Teams… (a submenu per player with every team; full teams disabled) and Balance Teams.
+- A request the client already knows is refused shows a status line for 6 s; host refusals and party news arrive in the chat as private lines. Everything is disabled outside the lobby; each row hides when its system is off.
+- The roster table shows each player's team, colour name and party number ("1 (leader)") (settings_ui.md "Lobby").
+- Test: compile probe; visual check `screenshot_probe --shot-host --shot-groups` (three sample players, a party, an invitation, a team line; inspected at 1152 × 648, v1.1.0 Task 09).
+
 ## Queries for games
 `team_of(user)`, `team_name(t)`, `team_members(t)`, `team_capacity(t)`, `are_teammates(a, b)`, `party_of(user)`, `party_leader(id)`, `party_members(id)`, `is_party_leader(user)`, `invites_for(user)`, `color_of(user)`, `skin_color_index(user)`, `skin_color(user)`, `color_label(user)`, `chat_channels(user)`; signal `changed`. Example (a game's friendly-fire rule, not in MFT): `if Groups.are_teammates(attacker, target): return`.
 
@@ -58,3 +67,4 @@ The host sends its configuration to each client (`_rpc_config`), so every peer s
 
 ## History
 - v1.1.0 Tasks 04–07: configuration, palette, `GroupRules`, `Groups` autoload, parties, teams, Session ready/start hooks (`Session.clear_ready`, `Session.info`).
+- v1.1.0 Tasks 09–10: lobby interface (`LobbyGroupsPanel`, roster table), team and party text chat (communication.md "Text chat channels").

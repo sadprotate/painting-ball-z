@@ -1,12 +1,22 @@
 extends Control
-## Lobby: name, code (masked until revealed, copyable: LobbyCodeField), roster with host and ready states, text chat,
-## Ready/Unready, host-only Start, Settings, Leave. Permissions are enforced by Session (host);
-## hiding the Start button for clients is cosmetic only.
+## Lobby: name, code (masked until revealed, copyable: LobbyCodeField), roster table (player, team,
+## colour name, party, ready/ping), team/colour/party controls (LobbyGroupsPanel, v1.1.0), text chat
+## with its channel (global/team/party), Ready/Unready, host-only Start, Settings, Leave.
+## Permissions are enforced by Session and Groups on the host; hiding controls is cosmetic only.
+## Everything is grayscale text: skin colours are shown by name only (groups.md).
+
+const PANEL_SIZE := Vector2(1100, 600)
+const ROSTER_WIDTH := 560
+## Minimum widths of the roster columns; the Player column takes the rest.
+const COLUMN_WIDTHS := {"Player": 150, "Team": 72, "Colour": 68, "Party": 92, "Status": 104}
 
 var _count: Label
-var _roster: ItemList
+var _roster: Tree
+var _groups: LobbyGroupsPanel
 var _chat_log: RichTextLabel
 var _chat_input: LineEdit
+var _channel: OptionButton
+var _channels: Array[String] = ["global"]
 var _ready_button: Button
 var _start_button: Button
 var _start_hint: Label
@@ -17,7 +27,7 @@ var _voice_repair: Button
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var box := UIKit.centered_panel(self, Vector2(1000, 600), 10)
+	var box := UIKit.centered_panel(self, PANEL_SIZE, 10)
 	var header := UIKit.hbox(12)
 	header.add_child(UIKit.expand(UIKit.label(str(Session.lobby.get("name", "Lobby")), &"HeaderLabel")))
 	header.add_child(UIKit.label("Code"))
@@ -31,11 +41,16 @@ func _ready() -> void:
 	UIKit.expand(columns, true)
 	box.add_child(columns)
 	var left := UIKit.vbox()
-	left.custom_minimum_size.x = 360
+	left.custom_minimum_size.x = ROSTER_WIDTH
 	_count = UIKit.label("")
 	left.add_child(_count)
-	_roster = ItemList.new()
+	_roster = Tree.new()
 	_roster.focus_mode = Control.FOCUS_NONE
+	_roster.hide_root = true
+	_roster.select_mode = Tree.SELECT_ROW
+	_roster.mouse_filter = Control.MOUSE_FILTER_PASS
+	_roster.scroll_horizontal_enabled = false
+	_roster.custom_minimum_size.y = 150
 	left.add_child(UIKit.expand(_roster, true))
 	var banner := VoteBanner.new()
 	left.add_child(banner)
@@ -48,13 +63,20 @@ func _ready() -> void:
 	columns.add_child(left)
 	var right := UIKit.vbox()
 	UIKit.expand(right, true)
-	right.add_child(UIKit.label("Chat"))
+	_groups = LobbyGroupsPanel.new()
+	right.add_child(_groups)
 	_chat_log = RichTextLabel.new()
 	_chat_log.bbcode_enabled = false
 	_chat_log.scroll_following = true
 	_chat_log.selection_enabled = true
 	right.add_child(UIKit.expand(_chat_log, true))
 	var chat_row := UIKit.hbox()
+	_channel = OptionButton.new()
+	_channel.custom_minimum_size.x = 100
+	_channel.item_selected.connect(func(_i: int) -> void:
+		Audio.play_ui(&"select")
+		_update_placeholder())
+	chat_row.add_child(_channel)
 	_chat_input = UIKit.line_edit("Type a message and press Enter", Product.chat_max_length())
 	_chat_input.text_submitted.connect(func(_t: String) -> void: _send_chat())
 	chat_row.add_child(_chat_input)
@@ -82,6 +104,7 @@ func _ready() -> void:
 	Session.chat_received.connect(_append_chat)
 	Voice.speaking_changed.connect(func(_u: String, _on: bool) -> void: _refresh())
 	Voice.changed.connect(_refresh)
+	Groups.changed.connect(_refresh)
 	for entry in Session.chat_history:
 		_append_chat(entry, false)
 	_refresh()
@@ -108,16 +131,11 @@ func _refresh() -> void:
 		return
 	var list := Session.roster_list()
 	_count.text = "Players %d/%d" % [list.size(), int(Session.lobby.get("capacity", 0))]
-	_roster.clear()
-	for entry in list:
-		var ping := ""
-		if Session.pings.has(entry.user_id):
-			ping = " · %d ms" % int(Session.pings[entry.user_id])
-		var line := "%s %s%s   %s%s%s%s" % [
-			_voice_mark(entry.user_id), entry.name, " (host)" if entry.host else "", "READY" if entry.ready else "not ready", ping,
-			_voice_note(entry.user_id), "   (you)" if entry.user_id == Session.local_user_id() else ""]
-		_roster.add_item(line)
+	_fill_roster(list)
+	_refresh_channels()
 	_ready_button.text = "Unready" if _local_ready() else "Ready"
+	var ready_problem := Groups.ready_problem(Session.local_user_id())
+	_ready_button.disabled = ready_problem != "" and not _local_ready()
 	if _voice.visible:
 		_voice.text = "Voice: %s · %s · %s" % [Voice.MODE_LABELS[Voice.effective_mode()], Voice.transmission_status(), Voice.channel_status()]
 		if Voice.transport != null and Voice.transport.state == VoiceTransport.State.FAILED:
@@ -131,10 +149,86 @@ func _refresh() -> void:
 		if repair != "" and Voice.transport.state == VoiceTransport.State.FAILED and not VoiceSelfTest.requested():
 			VoiceRepair.offer(App.instance.dialog_layer(), self)
 	_start_button.disabled = not Session.can_start()
-	if Session.is_host:
-		_start_hint.text = "Start when everyone, including you, is ready." if not Session.all_ready() else "Everyone is ready."
+	if ready_problem != "" and not _local_ready():
+		_start_hint.text = ready_problem
+	elif Session.is_host:
+		var start_problem := Groups.start_problem()
+		_start_hint.text = "Start when everyone, including you, is ready." if not Session.all_ready() \
+			else (start_problem if start_problem != "" else "Everyone is ready.")
 	else:
 		_start_hint.text = "Waiting for the host to start the match."
+
+
+## Columns: player (speaking mark, host, you), then team, colour and party when those systems are
+## on, then ready state and ping. Long names are cut with "…"; the tooltip shows the whole row.
+func _fill_roster(list: Array[Dictionary]) -> void:
+	var cfg := Groups.config
+	var columns: Array[String] = ["Player"]
+	if cfg.teams_enabled:
+		columns.append("Team")
+	if cfg.individual_colors() or cfg.team_colors_apply():
+		columns.append("Colour")
+	if cfg.parties_enabled:
+		columns.append("Party")
+	columns.append("Status")
+	if _roster.columns != columns.size() or _roster.get_meta(&"columns", []) != columns:
+		_roster.columns = columns.size()
+		_roster.column_titles_visible = true
+		for i in columns.size():
+			_roster.set_column_title(i, columns[i])
+			_roster.set_column_title_alignment(i, HORIZONTAL_ALIGNMENT_LEFT)
+			_roster.set_column_expand(i, i == 0)
+			_roster.set_column_clip_content(i, true)
+			_roster.set_column_custom_minimum_width(i, COLUMN_WIDTHS[columns[i]])
+		_roster.set_meta(&"columns", columns)
+	_roster.clear()
+	var root := _roster.create_item()
+	for entry in list:
+		var user_id: String = entry.user_id
+		var cells: Array[String] = ["%s %s%s%s" % [_voice_mark(user_id), entry.name, " (host)" if entry.host else "",
+			" (you)" if user_id == Session.local_user_id() else ""]]
+		if cfg.teams_enabled:
+			cells.append(Groups.team_name(Groups.team_of(user_id)) if Groups.team_of(user_id) >= 0 else "—")
+		if cfg.individual_colors() or cfg.team_colors_apply():
+			var index := Groups.skin_color_index(user_id)
+			cells.append(Groups.palette().color_name(index) if Groups.palette().is_valid_index(index) else "—")
+		if cfg.parties_enabled:
+			var party := Groups.party_of(user_id)
+			cells.append("" if party == 0 else "%d%s" % [party, " (leader)" if Groups.party_leader(party) == user_id else ""])
+		var ping := " · %d ms" % int(Session.pings[user_id]) if Session.pings.has(user_id) else ""
+		cells.append(("Away" if entry.get("away", false) else ("Ready" if entry.ready else "Not ready")) + ping + _voice_note(user_id))
+		var item := _roster.create_item(root)
+		for i in cells.size():
+			item.set_text(i, cells[i])
+			item.set_text_overrun_behavior(i, TextServer.OVERRUN_TRIM_ELLIPSIS)
+			item.set_tooltip_text(i, " · ".join(cells).strip_edges())
+			item.set_selectable(i, false)
+
+
+## Channels the local player can write to now (Groups.chat_channels); the selector hides when
+## only global chat exists.
+func _refresh_channels() -> void:
+	var available := Groups.chat_channels(Session.local_user_id())
+	if available != _channels:
+		var current := _current_channel()
+		_channels = available
+		_channel.clear()
+		for channel in _channels:
+			_channel.add_item(CHANNEL_LABELS[channel])
+		_channel.select(maxi(0, _channels.find(current)))
+	_channel.visible = _channels.size() > 1
+	_update_placeholder()
+
+
+const CHANNEL_LABELS := {"global": "Global", "team": "Team", "party": "Party"}
+
+
+func _current_channel() -> String:
+	return _channels[_channel.selected] if _channel.selected >= 0 and _channel.selected < _channels.size() else "global"
+
+
+func _update_placeholder() -> void:
+	_chat_input.placeholder_text = ChatPanel.channel_hint(_current_channel())
 
 
 func _append_chat(entry: Dictionary, with_sound: bool = true) -> void:
@@ -142,7 +236,7 @@ func _append_chat(entry: Dictionary, with_sound: bool = true) -> void:
 		return
 	match entry.kind:
 		"player":
-			_chat_log.add_text("%s: %s\n" % [entry.name, entry.text])
+			_chat_log.add_text("%s%s: %s\n" % [ChatPanel.channel_prefix(entry), entry.name, entry.text])
 			if with_sound and entry.user_id != Session.local_user_id():
 				Audio.play_ui(&"notify")
 		"notice":
@@ -159,7 +253,9 @@ func _send_chat() -> void:
 	var text := _chat_input.text.strip_edges()
 	if text == "":
 		return
-	Session.send_chat(text)
+	var parsed := ChatPanel.parse_command(text, _current_channel())
+	if parsed.text != "":
+		Session.send_chat(parsed.text, parsed.channel)
 	_chat_input.clear()
 
 

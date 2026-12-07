@@ -1778,7 +1778,7 @@ func _client_authz() -> bool:
 	Session.rpc_id(1, "_rpc_set_ready", "yes")
 	Session.rpc_id(1, "_rpc_loaded", "bogus")
 	Session.rpc_id(1, "_rpc_pong", "x")
-	Session.rpc_id(1, "_rpc_chat_request", "x".repeat(70000))
+	Session.rpc_id(1, "_rpc_chat_request", "x".repeat(70000), "global")
 	Admin.rpc_id(1, "_rpc_vote_start", host_user)  # the host can never be vote-kicked
 	Admin.rpc_id(1, "_rpc_vote_cast", "bogus", true)
 	recovery.rpc_id(1, "_rpc_transfer_reply", epoch, true)  # no transfer was offered

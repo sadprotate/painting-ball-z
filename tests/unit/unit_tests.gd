@@ -757,10 +757,10 @@ func test_comm_packet_sizes() -> void:
 	var max_len := Product.chat_max_length()
 	var wide := String.chr(0x1F600).repeat(max_len * 2)  # 4-byte UTF-8 characters: the widest text
 	var entry := {kind = "player", user_id = "0123456789abcdef0123456789abcdef",
-		name = TextRules.sanitize_player_name(wide), text = TextRules.sanitize_chat(wide, max_len)}
+		name = TextRules.sanitize_player_name(wide), text = TextRules.sanitize_chat(wide, max_len), channel = "direct"}
 	var size := var_to_bytes(entry).size()
 	check(size + RPC_HEADROOM <= EOS_PACKET_LIMIT, "chat: widest broadcast %d bytes" % size)
-	check(var_to_bytes(wide.left(max_len)).size() + RPC_HEADROOM <= EOS_PACKET_LIMIT, "chat: widest request")
+	check(var_to_bytes(wide.left(max_len)).size() + var_to_bytes("party").size() + RPC_HEADROOM <= EOS_PACKET_LIMIT, "chat: widest request (text, channel)")
 	var frames := PackedInt32Array()
 	frames.resize(480)
 	for i in frames.size():
@@ -1938,5 +1938,45 @@ func test_skin_colors() -> void:
 	check(CharacterRig.material_color(rig._top) == Color(g, g, g), "shades mode: the original neutral look")
 	player.queue_free()
 	await get_tree().process_frame
+	Session._reset_session()
+	Groups._reset()
+
+
+## Team and party text chat (v1.1.0 Task 10): host validation and delivery, channel commands,
+## private lines kept out of the history a joining peer receives.
+func test_group_chat() -> void:
+	var me := Session.local_user_id()
+	_groups_lobby([me, "p2", "p3"])
+	Session._chat_times.clear()
+	var received: Array[Dictionary] = []
+	var listen := func(e: Dictionary) -> void: received.append(e)
+	Session.chat_received.connect(listen)
+	var other_team := "p2" if Groups.team_of("p2") != Groups.team_of(me) else "p3"
+	Session.send_chat("to team", "team")
+	check(received.size() == 1 and received[0].channel == "team" and received[0].text == "to team", "team chat reaches the sender's team")
+	check(not Groups.chat_recipients(me, "team").has(other_team) and Groups.chat_recipients(me, "team").has(me), "team chat: other team excluded")
+	received.clear()
+	Session.send_chat("to party", "party")
+	check(received.size() == 1 and received[0].kind == "notice" and received[0].text == "You are not in a party.", "party chat refused without a party")
+	received.clear()
+	Session._host_chat(me, "bad channel", "private")
+	Session._host_chat(me, "bad channel", "direct")
+	check(received.is_empty(), "unknown channels and \"direct\" are refused")
+	Groups.config.team_chat = false
+	Session.send_chat("off", "team")
+	check(received.size() == 1 and received[0].kind == "notice" and received[0].text == "Team chat is not available.", "disabled team chat refused")
+	check(Groups.chat_channels(me) == ["global"], "channels: global only when team chat is off and there is no party")
+	Groups.config.team_chat = true
+	Session._receive_chat({kind = "player", user_id = "x", name = "X", text = "t", channel = "bogus"})
+	check(Session.chat_history[-1].channel == "global", "received entries: unknown channel becomes global")
+	Session.info(me, "private line")
+	check(Session.chat_history[-1].channel == "direct", "information lines are private (direct)")
+	var shared := Session.chat_history.filter(func(e: Dictionary) -> bool: return e.kind != "notice" and e.channel == "global")
+	check(not shared.any(func(e: Dictionary) -> bool: return e.channel != "global" or e.text in ["to team", "private line"]), "history for joiners: public lines only")
+	check(ChatPanel.parse_command("/t hello", "global") == {channel = "team", text = "hello"}, "command /t")
+	check(ChatPanel.parse_command("/P hi there", "global") == {channel = "party", text = "hi there"}, "command /p (any case)")
+	check(ChatPanel.parse_command("/team x", "party") == {channel = "party", text = "/team x"}, "no command: current channel")
+	check(ChatPanel.channel_prefix({channel = "team"}) == "[Team] " and ChatPanel.channel_prefix({channel = "global"}) == "", "line prefixes")
+	Session.chat_received.disconnect(listen)
 	Session._reset_session()
 	Groups._reset()

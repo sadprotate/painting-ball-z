@@ -1,9 +1,12 @@
 class_name ChatPanel
 extends Control
-## Global in-match text chat (docs/features/communication.md "Text chat"). Reusable HUD widget:
-## recent messages fade when chat is inactive; Enter (chat_open) opens the input and reveals the
+## In-match text chat (docs/features/communication.md "Text chat"). Reusable HUD widget: recent
+## messages fade when chat is inactive; Enter (chat_open) opens the input and reveals the
 ## scrollable history; Enter sends; Escape closes without sending (and never opens the escape
-## menu). Messages are plain text (no BBCode); the host sanitizes and rate-limits them (Session).
+## menu). Channels (v1.1.0): global, plus team and party when Groups allows them; Tab cycles the
+## channel while typing and "/g", "/t", "/p" at the start of a message pick one for that message.
+## Team and party lines start with "[Team]"/"[Party]" (grayscale text, no colours).
+## Messages are plain text (no BBCode); the host sanitizes, rate-limits and routes them (Session).
 ## While the input has focus App.gameplay_input_allowed() is false, so the character, camera,
 ## interactions and push-to-talk ignore the keyboard. Disabled by communication/text_chat_enabled.
 
@@ -20,6 +23,10 @@ var _log: RichTextLabel
 var _field: LineEdit
 var _background: Panel
 var _idle := 0.0
+var _channel := "global"
+
+const CHANNEL_PREFIXES := {"team": "[Team] ", "party": "[Party] ", "direct": ""}
+const COMMANDS := {"/g": "global", "/t": "team", "/p": "party"}
 
 
 func _ready() -> void:
@@ -51,7 +58,7 @@ func _ready() -> void:
 	_log.add_theme_constant_override("outline_size", 4)
 	_log.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
 	box.add_child(UIKit.expand(_log, true))
-	_field = UIKit.line_edit("Message everyone (Enter to send, Escape to cancel)", Product.chat_max_length())
+	_field = UIKit.line_edit("", Product.chat_max_length())
 	_field.visible = false
 	_field.text_submitted.connect(_submit)
 	_field.focus_exited.connect(func() -> void:
@@ -77,6 +84,12 @@ func _input(event: InputEvent) -> void:
 	if is_open and (event.is_action_pressed("pause_menu") or event.is_action_pressed("ui_cancel")):
 		get_viewport().set_input_as_handled()
 		close()
+	elif is_open and event.is_action_pressed("ui_focus_next") and not event.is_echo():
+		# Tab cycles the channel instead of moving the focus (which would close the chat).
+		get_viewport().set_input_as_handled()
+		var channels := Groups.chat_channels(Session.local_user_id())
+		_channel = channels[(channels.find(_channel) + 1) % channels.size()]
+		_update_placeholder()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -95,6 +108,9 @@ func open() -> void:
 	_field.visible = true
 	_log.mouse_filter = Control.MOUSE_FILTER_STOP  # wheel scrolls the history
 	_field.clear()
+	if not Groups.chat_channels(Session.local_user_id()).has(_channel):
+		_channel = "global"
+	_update_placeholder()
 	_field.grab_focus()
 	opened_changed.emit(true)
 	if App.instance:
@@ -119,10 +135,33 @@ func close() -> void:
 
 
 func _submit(text: String) -> void:
-	text = text.strip_edges()
-	if text != "":
-		Session.send_chat(text)
+	var parsed := parse_command(text.strip_edges(), _channel)
+	if parsed.text != "":
+		Session.send_chat(parsed.text, parsed.channel)
 	close()
+
+
+func _update_placeholder() -> void:
+	var several := Groups.chat_channels(Session.local_user_id()).size() > 1
+	_field.placeholder_text = "%s (%sEnter to send, Escape to cancel)" % [channel_hint(_channel), "Tab: channel, " if several else ""]
+
+
+## "Message everyone" / "Message your team" / "Message your party".
+static func channel_hint(channel: String) -> String:
+	return {"team": "Message your team", "party": "Message your party"}.get(channel, "Message everyone")
+
+
+## "[Team] " / "[Party] " before a team or party line, "" otherwise.
+static func channel_prefix(entry: Dictionary) -> String:
+	return CHANNEL_PREFIXES.get(str(entry.get("channel", "global")), "")
+
+
+## A leading "/g", "/t" or "/p" chooses the channel of one message: {channel, text}.
+static func parse_command(text: String, channel: String) -> Dictionary:
+	var word := text.get_slice(" ", 0).to_lower()
+	if COMMANDS.has(word):
+		return {channel = COMMANDS[word], text = text.substr(word.length()).strip_edges()}
+	return {channel = channel, text = text}
 
 
 func _on_chat(entry: Dictionary) -> void:
@@ -137,7 +176,7 @@ func _on_chat(entry: Dictionary) -> void:
 func _append(entry: Dictionary) -> void:
 	match entry.kind:
 		"player":
-			_log.add_text("%s: %s\n" % [entry.name, entry.text])
+			_log.add_text("%s%s: %s\n" % [channel_prefix(entry), entry.name, entry.text])
 		"notice":
 			_log.add_text("! %s\n" % entry.text)
 		_:

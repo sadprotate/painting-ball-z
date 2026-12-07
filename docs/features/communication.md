@@ -1,6 +1,6 @@
 # Communication (text chat, voice, remote voice routing)
 
-Global text chat, microphone capture, voice transmission, lobby and proximity voice, speaking
+Text chat (global, team and party channels), microphone capture, voice transmission, lobby and proximity voice, speaking
 intensity, voice noise events, remote voice routing (intercoms, radios) and the solo recording
 station. Acoustic propagation shared with world sounds: audio.md "Acoustics". Moderation (mutes,
 kicks, votes): administration.md.
@@ -378,6 +378,14 @@ Human (Batch 06 final validation, owner, real EOS, desktop + laptop, 2026-12-05)
 - Focus (Task 06): while the field has focus `App.gameplay_input_allowed()` is false (controls.md "Input handling"): no movement, jump, sprint, crouch, flashlight, interaction, throw/drop, view toggle or camera; push-to-talk ignores keys while `App.text_input_focused()`. The world keeps running (nothing pauses).
 - Disable: project setting `communication/text_chat_enabled = false` → no HUD chat, the lobby hides its input row, `Session.send_chat` and the host ignore messages (system messages still appear in the lobby log).
 - Test: `input_gate_probe` chat checks (see controls.md), including on-screen checks since round 2 (open input and history inside the window, real key events typed into the visible field, sent message in the visible history, fade-out, history on reopen) → PASS; `screenshot_probe --shot-match --shot-chat` (open chat with typed text, a sent and a sample received message) for a visual check.
+
+### Text chat channels (v1.1.0 Task 10)
+- Channels: `global`, `team`, `party` (`Session.CHAT_CHANNELS`). `Session.send_chat(text, channel = "global")`; clients send `_rpc_chat_request(text, channel)` (two arguments since protocol 5). The host (`_host_chat`) refuses unknown channels silently and a channel the sender may not use with a private notice (`Groups.chat_problem`: "Team chat is not available.", "You are not on a team.", "Party chat is not available.", "You are not in a party."), applies the same sanitizing and rate limit, then delivers a team or party line only to the connected current members, sender included (`Groups.chat_recipients`, evaluated at send time: someone who changed team no longer receives the old team's lines). Global lines are broadcast as before.
+- Entries carry `channel` (`global`, `team`, `party`, or `direct` for private information lines from `Session.info`, such as party invitations). Receivers keep unknown values as `global`. A joining peer receives only the recent `global` non-notice lines (`_send_chat_history`): team, party and private lines never reach anyone else later.
+- Interface: team and party lines start with "[Team] "/"[Party] " (`ChatPanel.channel_prefix`; grayscale text). Lobby: a channel selector beside the input (hidden when only global is available; `Groups.chat_channels`). In-match HUD: Tab cycles the channel while typing (instead of moving the focus); the placeholder names the channel. In both, a leading `/g`, `/t` or `/p` picks the channel for one message (`ChatPanel.parse_command`).
+- Configuration: `teams/text_chat`, `parties/text_chat` (groups.md); `communication/text_chat_enabled = false` still disables every channel.
+- Voice is unaffected (no team, party or private voice).
+- Tests: unit `test_group_chat` (team delivery, refusals, unknown channels, private lines kept out of the joiner history, commands, prefixes) and `test_comm_packet_sizes` (widest line with channel 964 B; request with channel within 1170 B): PASS. Multi-instance delivery: e2e `groups` (v1.1.0 Task 14).
 
 ## Batch 06 corrections (docs/batch06/BUG_REGISTER.md)
 - Recording station (V01): refused while the host has muted the player; a running recording stops when the mute arrives (as the Batch 04 human result already described).

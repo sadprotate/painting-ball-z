@@ -12,6 +12,8 @@
 ##   --shot-away                with --shot-players: the second sample player is reconnecting (Batch 04)
 ##   --shot-other=x,y,z,yaw     another (remote-mode) player there with its flashlight on
 ##   --shot-chat                send a message, show a sample received one, open chat with typed text
+## With --shot-host:
+##   --shot-groups              three sample players with teams, colours, a party, an invitation and a team message
 ## Any state (main menu, --shot-host lobby or --shot-match):
 ##   --shot-settings=Audio|Voice  open Settings on that tab   --shot-mic-test  start the microphone test
 ##   --shot-saved                 save the Music volume again (footer shows "Saved")
@@ -37,6 +39,8 @@ func _ready() -> void:
 		Session.host_lobby({name = "Screenshot lobby", public = false, capacity = 4, late_join = false})
 		await get_tree().create_timer(1.5).timeout
 		Session.send_chat("Hello from the lobby chat.")
+		if opts.has("--shot-groups"):
+			_sample_groups()
 		Session.set_ready(true)
 		await get_tree().create_timer(1.0).timeout
 	if match_shot:
@@ -155,3 +159,20 @@ func _print_stats(image: Image) -> void:
 	print("STATS mean=%.4f p50=%.4f p99=%.4f max=%.4f visible=%.1f%%" % [total / values.size(),
 			values[values.size() / 2], values[int(values.size() * 0.99)], values[values.size() - 1],
 			100.0 * bright / values.size()])
+
+
+## Sample lobby groups (v1.1.0): three fake players (no connection), a party with the local player
+## as leader, an invitation from another party and one team message.
+func _sample_groups() -> void:
+	var me := Session.local_user_id()
+	var names := ["Sample Player With A Long Name", "Ann", "Bo"]
+	for i in names.size():
+		Session._add_roster_entry("sample-%d" % i, 10 + i, names[i], false)
+	Groups._host_reconcile()
+	Groups._host_request(me, Groups.Op.CREATE_PARTY, null, null)
+	Groups._host_request(me, Groups.Op.INVITE, "sample-1", null)
+	Groups._host_request("sample-1", Groups.Op.RESPOND, Groups.party_of(me), true)
+	Groups._host_request("sample-2", Groups.Op.INVITE, me, null)
+	Groups._host_request(me, Groups.Op.SET_COLOR, 4, null)
+	Session.roster["sample-0"].ready = true
+	Session.send_chat("Hello, team.", "team")

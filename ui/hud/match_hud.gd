@@ -1,24 +1,20 @@
 class_name MatchHud
 extends Control
 ## In-match HUD (docs/features/settings_ui.md "Match HUD"): crosshair, interaction prompt,
-## stamina bar, short notices and the optional FPS/Ping indicators (Gameplay settings; hidden
+## short notices and the optional FPS/Ping indicators (Gameplay settings; hidden
 ## while the F3 overlay shows the same values). Bland grayscale, theme label styles.
 ## It never shows health, damage, ammunition, inventory, score, objectives or nameplates, and no
 ## automatic control tutorial (permanent template rule, round 3 UI-001: games add their own).
 ## Crosshair and prompt hide while a menu, dialog or text field owns the input.
 
-const STAMINA_FADE_DELAY := 1.5
 const NOTICE_SECONDS := 4.0
 const INDICATOR_REFRESH_SEC := 0.25
 
 var _crosshair: _Crosshair
 var _prompt: Label
-var _stamina_root: Control
-var _stamina_fill: ColorRect
 var _notice: Label
 var chat: ChatPanel
 var _voice: Label
-var _full_for := 0.0
 var _notice_left := 0.0
 var _indicators: Label
 var _indicator_timer := 0.0
@@ -40,24 +36,6 @@ func _ready() -> void:
 	_notice.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
 	_notice.position.y = 48
 	_notice.grow_horizontal = Control.GROW_DIRECTION_BOTH
-
-	_stamina_root = Control.new()
-	_stamina_root.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	_stamina_root.custom_minimum_size = Vector2(220, 6)
-	_stamina_root.size = Vector2(220, 6)
-	_stamina_root.position = Vector2(-110, -110)
-	_stamina_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_stamina_root)
-	var back := ColorRect.new()
-	back.color = Color(0, 0, 0, 0.45)
-	back.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	back.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_stamina_root.add_child(back)
-	_stamina_fill = ColorRect.new()
-	_stamina_fill.size = Vector2(220, 6)
-	_stamina_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_stamina_root.add_child(_stamina_fill)
-	_stamina_root.modulate.a = 0.0
 
 	if Product.text_chat_enabled():
 		chat = ChatPanel.new()
@@ -90,7 +68,6 @@ func _process(delta: float) -> void:
 	_crosshair.active = prompt != ""
 	_crosshair.queue_redraw()
 	_prompt.text = "[%s]  %s" % [PlayerInput.action_label(&"interact"), prompt] if prompt != "" else ""
-	_update_stamina(player, delta)
 	_voice.text = _voice_text()
 	if _notice_left > 0.0:
 		_notice_left -= delta
@@ -120,18 +97,6 @@ func show_notice(text: String) -> void:
 	_notice.text = text
 	_notice.modulate.a = 1.0
 	_notice_left = NOTICE_SECONDS
-
-
-func _update_stamina(player: PlayerCharacter, delta: float) -> void:
-	if player == null:
-		_stamina_root.modulate.a = 0.0
-		return
-	var ratio := player.stamina.ratio()
-	_stamina_fill.size.x = 220.0 * ratio
-	_stamina_fill.color = Color(0.45, 0.45, 0.45) if player.stamina.exhausted else Color(0.9, 0.9, 0.9)
-	_full_for = _full_for + delta if ratio >= 0.999 else 0.0
-	var target := 0.0 if _full_for > STAMINA_FADE_DELAY else 1.0
-	_stamina_root.modulate.a = move_toward(_stamina_root.modulate.a, target, delta * 3.0)
 
 
 func _on_player_recovered(user_id: String, reason: String) -> void:

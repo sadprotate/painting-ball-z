@@ -1,8 +1,8 @@
 [gd_scene format=3]
 
-[ext_resource type="Material" path="res://world/test_map/materials/wall.tres" id="1_htvgk"]
+[ext_resource type="Material" path="res://tests/fixtures/test_map/materials/wall.tres" id="1_htvgk"]
 [ext_resource type="Script" path="res://game/objects/door.gd" id="2_uohan"]
-[ext_resource type="Material" path="res://world/test_map/materials/metal.tres" id="3_1f1hv"]
+[ext_resource type="Material" path="res://tests/fixtures/test_map/materials/metal.tres" id="3_1f1hv"]
 [ext_resource type="Script" path="res://game/objects/light_fixture.gd" id="4_g4lfl"]
 [ext_resource type="Script" path="res://game/objects/light_switch.gd" id="5_vuyww"]
 [ext_resource type="Script" path="res://game/objects/readable_sign.gd" id="6_it4x0"]
@@ -107,6 +107,6 @@ text = "Look at an object: the crosshair ring and prompt show what {interact} do
 
 Door: {interact} opens it away from you and closes it. It will not close on a player.
 Switch: {interact} toggles the lamp above the door for everyone.
-Beach ball (arena): {interact} picks it up, {throw} throws, {drop} drops. Only one player can hold it; it stays where it is left.
+Beach ball (arena): {interact} picks it up (throw and drop are scripted in tests). Only one player can hold it; it stays where it is left.
 Signs like this one open only on your screen."
 wall_mounted = true

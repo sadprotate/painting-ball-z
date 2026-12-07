@@ -1,11 +1,11 @@
 ## Runs the real app (ui/app.tscn), optionally drives it, and saves one PNG of the window.
 ## Run (not headless): godot --path . res://tests/probes/screenshot_probe.tscn -- --shot=<png> [--shot-host] [--shot-match] [--shot-diag] [--provider=enet]
 ## --shot-match hosts alone and starts the match. Then, in order:
-##   --shot-hud                 fill the HUD with sample values (prompt, stamina, notice)
+##   --shot-hud                 fill the HUD with sample values (prompt, notice)
 ##   --shot-pos=x,y,z           move the local player (--shot-yaw=deg, --shot-pitch=deg)
 ##   --shot-use=id[;id...]      host-side use of entities by net_id (doors, switches)
 ##   --shot-hold                pick up the beach ball      --shot-flashlight   flashlight on
-##   --shot-tp                  third-person view           --shot-read         read the sign in view
+##   --shot-tp                  external review camera      --shot-read         read the sign in view
 ##   --shot-nohud               hide the HUD                --shot-stats        print image luminance
 ##   --shot-escape              open the Escape menu
 ##   --shot-players             Player Management with two sample players and a sample vote
@@ -86,14 +86,18 @@ func _ready() -> void:
 					break
 		if opts.has("--shot-flashlight"):
 			me.input.press("flashlight")
-		if opts.has("--shot-tp"):
-			me.set_third_person(true)
+		if opts.has("--shot-tp"):  # art review only (no third-person view since PBZ-010)
+			me.rig.set_view_mode(false)
+			var review := Camera3D.new()
+			me.add_child(review)
+			review.position = Vector3(0.4, 1.9, 2.8)
+			review.look_at(me.global_position + Vector3(0, 1.2, 0))
+			review.current = true
 		if opts.has("--shot-read"):
 			await get_tree().create_timer(0.3).timeout
 			me.input.press("interact")
 		if opts.has("--shot-hud"):
 			me.interaction_prompt = "Open door"
-			me.stamina.value = 40.0
 			App.instance.hud().show_notice("Returned to a spawn point (out of bounds).")
 		if opts.has("--shot-nohud"):
 			App.instance.hud().visible = false

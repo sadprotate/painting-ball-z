@@ -1,6 +1,6 @@
 # Controls and input
 
-**Painting Ball Z (PBZ-00 note):** inherited bindings. Conflicts with Painting Ball Z: `sprint` uses Left Shift (Painting Ball Z dodge) and `throw` uses the left mouse button (Painting Ball Z fire). PBZ-009 removed `push_to_talk` (action, `[input]` entry, registry row and its LB default; `Voice` ignores input without it); PBZ-010 retires `sprint`, `toggle_view`, `throw`, `drop` and `flashlight`; PBZ-015, PBZ-030 and PBZ-033 add `dodge`, `fire` and `reload` with controller defaults. Tab stays the scoreboard plus management.
+**Painting Ball Z:** inherited registry and binding storage. PBZ-009 removed `push_to_talk` (action, `[input]` entry, registry row and its LB default; `Voice` ignores input without it). PBZ-010 retired `sprint`, `toggle_view`, `throw`, `drop` and `flashlight` (actions, `[input]` entries and registry rows), freeing Left Shift/L3 for the dodge, the left mouse button/RT for fire, G/Y, F/D-pad Up and V/R3; saved bindings of retired actions are ignored. PBZ-015, PBZ-030 and PBZ-033 add `dodge`, `fire` and `reload` with controller defaults. Tab stays the scoreboard plus management.
 
 ## Action registry (Batch 05 Task 30)
 Gameplay code reads only Input Map action names, never physical keys or buttons. Default bindings live in project.godot `[input]` (Project Settings > Input Map): keyboard/mouse events (WASD etc. as physical key codes, layout-independent) and one controller event per action (Xbox layout). `core/input_actions.gd` (`InputActions`, static) adds what the Input Map cannot express, per action: label, menu group, context (`GAMEPLAY`, `VOICE`, `GLOBAL`, `MENU`), whether it is listed on the Keybinds/Controller pages, rebindable, `required` (must keep a binding), `locked` (keyboard code that always stays: Escape for the menu), `hold` (held actions refuse the mouse wheel) and `stick` (analog actions using the stick deadzones). Development-only keys (DevTools F7–F9) are not actions and are never listed.
@@ -10,19 +10,14 @@ Gameplay code reads only Input Map action names, never physical keys or buttons.
 | `move_forward/back/left/right` | W / S / A / D | Left stick | `PlayerInput.move` (`Input.get_vector`) |
 | `look_up/down/left/right` | (mouse motion) | Right stick | `PlayerInput.look_stick` (controller only) |
 | `jump` | Space | A | jump |
-| `sprint` | Left Shift | L3 (left stick click) | sprint (Hold/Toggle) |
 | `crouch` | Left Ctrl | B | crouch (Hold/Toggle) |
-| `toggle_view` | V | R3 | first/third person (not listed when `game/third_person_enabled` is false) |
-| `interact` | E | X | interact / pick up (hold for intercoms) |
-| `drop` | G | Y | drop held object |
-| `throw` | Left mouse | RT | throw held object |
-| `flashlight` | F | D-pad Up | flashlight |
+| `interact` | E | X | interact (test-fixture props, signs and switches until Painting Ball Z interactions; hold for intercoms) |
 | `chat_open` | Enter | D-pad Left | opens text chat |
 | `player_management` | Tab | View | Player Stats & Management |
 | `toggle_diagnostics` | F3 | D-pad Down | F3 overlay (context GLOBAL) |
 | `pause_menu` | Escape (locked) | Menu | Escape menu, closes overlays (GLOBAL, required) |
 
-Deviation from the brief's proposed layout: **Y = Drop** (MFT has a separate drop action; X stays Interact / Pick Up, as proposed). Free buttons (RB, LT, D-pad Right) are left unassigned rather than inventing actions. Menu buttons are added by `InputActions.setup()` (not rebindable: essential navigation): `ui_accept` = A, `ui_cancel` = B, `ui_category_prev/next` = LB/RB; Godot's built-in `ui_up/down/left/right` already include the D-pad and left stick.
+Free buttons after PBZ-010 (Left Shift, left mouse, G, F, V; L3, R3, RT, Y, RB, LT, D-pad Up/Right) stay unassigned until the Painting Ball Z actions claim them, rather than inventing actions. Menu buttons are added by `InputActions.setup()` (not rebindable: essential navigation): `ui_accept` = A, `ui_cancel` = B, `ui_category_prev/next` = LB/RB; Godot's built-in `ui_up/down/left/right` already include the D-pad and left stick.
 
 Games add actions with `InputActions.register({id, label, group, ...})` after adding their defaults to the Input Map (or pass `defaults = [InputEvent...]`); the Keybinds and Controller pages list them automatically.
 
@@ -43,19 +38,19 @@ Stored in the profile settings file, not as registered settings: `[keybinds] <ac
 - **One player, one controller:** controller bindings listen to one joypad (`active_joypad`). The first connected controller is used; another controller takes over when one of its buttons is pressed (its sticks never do). No combined control, no split-screen.
 - **Hot-plugging:** connecting a controller with none active makes it active; disconnecting the active one releases every action (no stuck input) and switches to another connected controller or back to keyboard/mouse. In a match the HUD shows "Controller connected." / "Controller disconnected." (log too); no device details on screen.
 - **Analog movement:** `Input.get_vector` with a circular deadzone = Left Stick Deadzone (rescaled, magnitude kept, never above 1, diagonals not faster). The same deadzones are set on the stick actions (`InputActions.apply_deadzones`).
-- **Analog camera:** `PlayerInput.look_stick` → `stick_turn`: quadratic response × `PlayerConfig.stick_look_speed` (180°/s horizontal, 120°/s vertical at full deflection) × Controller Camera Sensitivity × delta; added to mouse look; the shared Invert X/Y applies once to both; first and third person alike.
+- **Analog camera:** `PlayerInput.look_stick` → `stick_turn`: quadratic response × `PlayerConfig.stick_look_speed` (180°/s horizontal, 120°/s vertical at full deflection) × Controller Camera Sensitivity × delta; added to mouse look; the shared Invert X/Y applies once to both; first-person only (PBZ-010).
 - **Vibration:** `InputDevices.vibrate(weak, strong, seconds)` hook respecting `controller/vibration`; nothing in MFT vibrates, so the setting stays hidden until a game sets `vibration_used = true`.
 - **Menus:** focus navigation with D-pad/left stick, A accept, B back everywhere, LB/RB switch settings categories; `App.focus_default()` focuses the top-most menu's first control when controller navigation, or an arrow key, arrives with nothing focused (that press only gives focus; Enter, Escape and Tab keep their meaning; B06-U16, ENet `session_ui` step "keyboard focus").
 - `game/controller_enabled = false` disables controller bindings and hides the Controller category.
 - **Text chat:** a controller opens chat (Text Chat binding) and B closes it, but typing needs a keyboard. No on-screen keyboard (accepted by the owner, Batch 05 closure); a future game may add one.
 
 ## Input handling and gating
-- `PlayerInput` (`game/player/player_input.gd`): held states (`move`, `sprint`, `crouch`) polled each physics frame; one-shot presses (`jump`, `interact`, `throw`, `drop`, `flashlight`, `toggle_view`) recorded and consumed once; mouse motion accumulates until `consume_look()`.
-- **Gate:** `PlayerInput.gameplay_allowed()` = cursor captured and `App.gameplay_input_allowed()` (match ACTIVE; no escape menu, settings, dialog or modal panel; no focused text field) and `App.window_focused()` (Godot reads controllers even in the background, so an unfocused instance ignores them; headless runs count as focused). While blocked, held inputs are zeroed and pending presses/look dropped: menus or text entry never move, turn, jump, interact or throw, and inputs held when a menu opens stop at once.
-- **Sprint/crouch Hold or Toggle** (Gameplay settings): Toggle flips on each press. Toggles reset when input is blocked (menus, chat, dialogs), the mode changes, the window loses focus, a controller disconnects, or the character is placed (spawn, restart, recovery); sprint also ends when movement stops or stamina runs out, crouch when a jump stands up. An input still held when gameplay resumes (e.g. B closing a menu, B = crouch) waits for a release, so closing a menu never crouches.
+- `PlayerInput` (`game/player/player_input.gd`): held states (`move`, `crouch`) polled each physics frame; one-shot presses (`jump`, `interact`) recorded and consumed once; fixture-only one-shots (`throw`, `drop`, `flashlight`) have no binding and are set only by scripted test input (PBZ-010); mouse motion accumulates until `consume_look()`.
+- **Gate:** `PlayerInput.gameplay_allowed()` = cursor captured and `App.gameplay_input_allowed()` (match ACTIVE; no escape menu, settings, dialog or modal panel; no focused text field) and `App.window_focused()` (Godot reads controllers even in the background, so an unfocused instance ignores them; headless runs count as focused). While blocked, held inputs are zeroed and pending presses/look dropped: menus or text entry never move, turn, jump or interact, and inputs held when a menu opens stop at once.
+- **Crouch Hold or Toggle** (Gameplay settings; sprint and its mode retired by PBZ-010): Toggle flips on each press. The toggle resets when input is blocked (menus, chat, dialogs), the mode changes, the window loses focus, a controller disconnects, or the character is placed (spawn, restart, recovery); crouch also ends when a jump stands up. An input still held when gameplay resumes (e.g. B closing a menu, B = crouch) waits for a release, so closing a menu never crouches.
 - **Mouse look:** `controls/mouse_sensitivity_x|y` (multipliers of `PlayerConfig.mouse_sensitivity`), `controls/invert_x|y`; `PlayerCharacter.refresh_look_settings()` follows `Settings.setting_changed`.
 - Window focus loss releases every action (`InputDevices.release_all`) and resets toggles.
-- Text input: `App.text_input_focused()` is part of the gate and blocks push-to-talk; Enter opens chat only while gameplay input is allowed; Escape or B while typing closes chat (never opens the escape menu). Voice keys: `App.voice_keys_allowed()` / `voice_keys_block_reason()` (communication.md). `App.assume_window_focus` is a probe-only hook.
+- Text input: `App.text_input_focused()` is part of the gate; Enter opens chat only while gameplay input is allowed; Escape or B while typing closes chat (never opens the escape menu). Voice keys: `App.voice_keys_allowed()` / `voice_keys_block_reason()` (communication.md). `App.assume_window_focus` is a probe-only hook.
 - Player Management: Tab/View opens it in a match; Tab, Escape or B close it.
 - Tests drive characters with `input.scripted = true`.
 
@@ -72,3 +67,4 @@ Stored in the profile settings file, not as registered settings: `[keybinds] <ac
 - Batch 05 closure (2026-12-04): human-approved on the desktop with one physical controller (see Tests); chat typing by keyboard only accepted; no code change.
 - Batch 06 (BUG_REGISTER.md): a controller press that only gives focus is consumed, and Show Code is never the default focus (`no_default_focus`, U02); menus read their rebindable close actions through `UIKit.menu_key`, which ignores mouse buttons and the accept input (U03); a controller button cancels a keyboard binding capture (U04); push-to-talk pauses only for editable text fields (U09); a damaged saved binding or an unbound required action returns the defaults (`InputActions._valid_keyboard_code`, U10); Player Management host menu and volume are focusable (U07). Controller paths need the owner's hardware (PLAYTEST.md).
 - Batch 06 final validation (2026-12-05): push-to-talk and voice activation used by the owner on two PCs; no controller retest (the Batch 05 controller validation stays accepted).
+- PBZ-010: `sprint`, `toggle_view`, `throw`, `drop` and `flashlight` retired (sprint/stamina and third person removed; the demo prop actions became scripted fixture inputs). The Batch 05 human results above for those actions are historical.

@@ -2,13 +2,17 @@
 ## Run: godot --headless --path . res://tests/probes/compile_probe.tscn   (exit 0 = all loaded)
 extends Node
 
-const ROOTS: PackedStringArray = ["res://core", "res://net", "res://audio", "res://ui", "res://game", "res://world"]
+## res://world holds Painting Ball Z arenas (PBZ-176 onward); res://tests/fixtures the demonstration
+## map and other test fixtures (PBZ-010). Missing roots are skipped.
+const ROOTS: PackedStringArray = ["res://core", "res://net", "res://audio", "res://ui", "res://game", "res://world", "res://tests/fixtures"]
 
 
 func _ready() -> void:
 	var failures := PackedStringArray()
 	var count := 0
 	for root in ROOTS:
+		if not DirAccess.dir_exists_absolute(root):
+			continue
 		for path in _files(root):
 			count += 1
 			var res := load(path)

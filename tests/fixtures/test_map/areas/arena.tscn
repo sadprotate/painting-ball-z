@@ -1,7 +1,7 @@
 [gd_scene format=3]
 
-[ext_resource type="Material" path="res://world/test_map/materials/metal.tres" id="1_p50ic"]
-[ext_resource type="Material" path="res://world/test_map/materials/wall.tres" id="2_xqkco"]
+[ext_resource type="Material" path="res://tests/fixtures/test_map/materials/metal.tres" id="1_p50ic"]
+[ext_resource type="Material" path="res://tests/fixtures/test_map/materials/wall.tres" id="2_xqkco"]
 [ext_resource type="Script" path="res://game/objects/readable_sign.gd" id="3_5aq6n"]
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_ar0cm"]
@@ -174,8 +174,8 @@ script = ExtResource("3_5aq6n")
 title = "MFT test map"
 text = "Technical test map, no objectives.
 
-Move {move_forward} {move_left} {move_back} {move_right}, sprint {sprint}, jump {jump}, crouch {crouch} (hold).
-Use, pick up, read: {interact}. Throw {throw}, drop {drop}. Flashlight {flashlight}. First/third person {toggle_view}. Chat {chat_open}. Push-to-talk {push_to_talk}. Players {player_management}. Diagnostics {toggle_diagnostics}. Menu {pause_menu}.
+Move {move_forward} {move_left} {move_back} {move_right}, jump {jump}, crouch {crouch} (hold).
+Use, pick up, read: {interact}. Chat {chat_open}. Players {player_management}. Diagnostics {toggle_diagnostics}. Menu {pause_menu}.
 
 North: door, lamp switch, north radio. West: lighting building and dark room. East: movement course and the out-of-bounds pier. South: sound rooms, L-shaped corridor and intercom rooms. South-west: recording studio. Far south: south radio and the voice range lane. The beach ball starts at the arena centre; the plate to the south-west is metal.
 The two signs to the west explain voice, chat and player management."
@@ -186,7 +186,7 @@ script = ExtResource("3_5aq6n")
 title = "Voice and text chat"
 text = "Text chat is global: {chat_open} opens it, Enter sends, Escape cancels. Messages fade after a while.
 
-Voice activation is the default: speak and you transmit. Settings > Voice > Transmission switches to push-to-talk (hold {push_to_talk}) or Microphone off; the same page selects the microphone and sets gain and activation threshold, and Microphone test plays your voice back to you only. Settings > Audio > Incoming voice sets how loud others are.
+Voice activation is the default: speak and you transmit. Settings > Voice > Transmission switches to push-to-talk or Microphone off (voice is off in Painting Ball Z); the same page selects the microphone and sets gain and activation threshold, and Microphone test plays your voice back to you only. Settings > Audio > Incoming voice sets how loud others are.
 
 Lobby voice is global. In a match voice is positional: a whisper carries about 5 m, normal speech 15 m, a shout 30 m (marked on the voice range lane, far south). Walls block voice, closed doors muffle it, open doors and corners let it through."
 

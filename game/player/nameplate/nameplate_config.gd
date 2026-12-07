@@ -24,8 +24,6 @@ var min_scale := 0.65
 var fade := true
 ## Hidden while a wall or closed door is between the camera and the player's head.
 var occlusion := true
-## The local player's own nameplate in third-person view.
-var show_local_third_person := false
 
 static var _current: NameplateConfig
 
@@ -48,7 +46,6 @@ static func from_project() -> NameplateConfig:
 	c.min_scale = clampf(float(ProjectSettings.get_setting("nameplates/min_scale", 0.65)), 0.1, 1.0)
 	c.fade = bool(ProjectSettings.get_setting("nameplates/fade", true))
 	c.occlusion = bool(ProjectSettings.get_setting("nameplates/occlusion", true))
-	c.show_local_third_person = bool(ProjectSettings.get_setting("nameplates/show_local_third_person", false))
 	return c
 
 

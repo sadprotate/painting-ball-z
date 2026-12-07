@@ -5,12 +5,14 @@ extends RefCounted
 ## Layout (little endian):
 ##   0 u8 order (roster order, stable for the session)   1 u16 seq   3 u8 teleport seq
 ##   4 u32 owner time (ms)   8 f32 x,y,z   20 f16 vx,vy,vz   26 u16 yaw   28 u16 pitch
-##   30 u8 flags   31 u8 stamina (0..255 of max)   32 u8 jump count   33 u8 land count
-##   34 u8 land strength (0..255)   35 u8 action seq   36 u8 action id
+##   30 u8 flags   31 u8 reserved (0; the inherited stamina byte, removed by PBZ-010)
+##   32 u8 jump count   33 u8 land count   34 u8 land strength (0..255)   35 u8 action seq
+##   36 u8 action id
+## Flags: 1 grounded, 2 reserved (was sprint), 4 crouch, 8 flashlight (test fixtures only).
+## Painting Ball Z movement state (charges, slide, impulses) extends this layout in PBZ-026.
 
 const SIZE := 37
 const FLAG_GROUNDED := 1
-const FLAG_SPRINT := 2
 const FLAG_CROUCH := 4
 const FLAG_FLASHLIGHT := 8
 const ACTIONS: Array[StringName] = [&"", &"reach", &"throw", &"drop"]
@@ -34,7 +36,7 @@ static func encode(s: Dictionary) -> PackedByteArray:
 	b.encode_u16(26, int(roundf(wrapf(float(s.yaw), 0.0, TAU) / TAU * 65535.0)) & 0xFFFF)
 	b.encode_u16(28, int(roundf((clampf(float(s.pitch), -PI * 0.5, PI * 0.5) + PI * 0.5) / PI * 65535.0)))
 	b.encode_u8(30, int(s.flags) & 0xFF)
-	b.encode_u8(31, int(roundf(clampf(float(s.stamina), 0.0, 1.0) * 255.0)))
+	b.encode_u8(31, int(s.get("reserved", 0)) & 0xFF)
 	b.encode_u8(32, int(s.jump) & 0xFF)
 	b.encode_u8(33, int(s.land) & 0xFF)
 	b.encode_u8(34, int(roundf(clampf(float(s.land_strength), 0.0, 1.0) * 255.0)))
@@ -57,7 +59,7 @@ static func decode(b: PackedByteArray, offset: int = 0) -> Dictionary:
 		t = b.decode_u32(offset + 4), pos = pos, vel = vel,
 		yaw = b.decode_u16(offset + 26) / 65535.0 * TAU,
 		pitch = b.decode_u16(offset + 28) / 65535.0 * PI - PI * 0.5,
-		flags = b.decode_u8(offset + 30), stamina = b.decode_u8(offset + 31) / 255.0,
+		flags = b.decode_u8(offset + 30), reserved = b.decode_u8(offset + 31),
 		jump = b.decode_u8(offset + 32), land = b.decode_u8(offset + 33),
 		land_strength = b.decode_u8(offset + 34) / 255.0, action_seq = b.decode_u8(offset + 35),
 		action = ACTIONS[action_index] if action_index < ACTIONS.size() else &"",

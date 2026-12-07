@@ -1,6 +1,6 @@
 [gd_scene format=3]
 
-[ext_resource type="Material" path="res://world/test_map/materials/concrete.tres" id="1_lur7p"]
+[ext_resource type="Material" path="res://tests/fixtures/test_map/materials/concrete.tres" id="1_lur7p"]
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_m2twc"]
 size = Vector3(100, 1, 100)

@@ -12,7 +12,7 @@ The four classes below are kept current as roadmap tasks land. "Inherited" means
 - Session lifecycle, roster, host authority (peer 1), match start/end, return to lobby (sessions.md).
 - Recovery: reservations (three minutes), reconnection, late join, deliberate host transfer, unexpected host migration, state registry and chunked snapshots (recovery.md).
 - Groups: parties, teams, team colours, player skin colours, team/party chat channels; nameplates (groups.md, player.md).
-- First-person `CharacterBody3D` controller with owner-simulated, host-validated movement, camera, stamina and sprint, crouch, jump, rig, third-person view (player.md).
+- First-person `CharacterBody3D` controller with owner-simulated, host-validated movement, first-person camera, walk, crouch, jump and rig (player.md; sprint, stamina and third-person view removed by PBZ-010).
 - Shared-world entities (`net_entity`), interaction requests, physics props (interactions.md).
 - Settings registry, video/display/graphics, audio buses, keyboard/mouse and controller input with rebinding and active-device prompts (settings_ui.md, controls.md, audio.md).
 - Administration (kick, vote kick, host controls), F3 diagnostics, development tools, logging, multi-instance profiles, headless test suite (administration.md, testing_diagnostics.md).
@@ -23,13 +23,13 @@ The four classes below are kept current as roadmap tasks land. "Inherited" means
 | --- | --- | --- |
 | Late join (`online/default_late_join=true`, Host dialog option) | Done (PBZ-008): `online/late_join_allowed=false`, option removed; reconnection stays | PBZ-008 |
 | Voice chat (`Voice`, voice devices, intercoms, radios, recorder, push-to-talk, voice settings) | Done (PBZ-009): `communication/voice_enabled=false`, no RTC room/transport/microphone, `push_to_talk` removed, Voice settings hidden, voice UI hidden; text chat and moderation stay (communication.md). Demo voice devices and recorder go with PBZ-010 | PBZ-009 |
-| Third-person view (`game/third_person_enabled=true`), sprint and stamina | Removed | PBZ-010 |
-| Demonstration map `world/test_map/` (beach ball, doors, switches, lights, signs, flashlight, sound station) | Isolated as test fixtures; replaced by a graybox arena, then generated arenas | PBZ-010, PBZ-176 |
+| Third-person view (`game/third_person_enabled=true`), sprint and stamina | Done (PBZ-010): removed (settings, actions, `Stamina`, HUD bar, codec stamina/sprint fields, host stamina model); the local body stays hidden in first person | PBZ-010 |
+| Demonstration map `world/test_map/` (beach ball, doors, switches, lights, signs, flashlight, sound station) | Done (PBZ-010): moved to `tests/fixtures/test_map/` (not exported); replaced by a graybox arena, then generated arenas | PBZ-010, PBZ-176 |
 | Input actions `sprint` (Left Shift), `throw` (left mouse), `drop`, `flashlight`, `toggle_view`, `push_to_talk` | Shift = dodge, left mouse = fire; new `fire`, `reload`, `dodge` actions with controller defaults | PBZ-009, PBZ-010, PBZ-015, PBZ-030, PBZ-033 |
 | Team mode as a project setting (`teams/enabled`); capacity 1..8 | Host chooses Team/FFA per lobby; capacity 2–8 with a two-player start minimum | PBZ-177 |
 | Team, party and colour changes only in the lobby | Team switching through Tab during a match | PBZ-073 |
-| Host movement plausibility check (speed against the stamina model, teleport budget) | Must accept dodges, knockback, pads, portals, variable gravity and purchased speed | PBZ-026 |
-| `PlayerConfig` movement values (walk 3.5 m/s, sprint 6.0, jump 5.6, gravity 18) | BALANCE.md values in the central balance configuration | PBZ-011, PBZ-014 |
+| Host movement plausibility check (speed against walk speed since PBZ-010, teleport budget) | Must accept dodges, knockback, pads, portals, variable gravity and purchased speed | PBZ-026 |
+| `PlayerConfig` movement values (walk 3.5 m/s, jump 5.6, gravity 18; sprint removed by PBZ-010) | BALANCE.md values in the central balance configuration | PBZ-011, PBZ-014 |
 | One map scene per match (`game/match_scene`, `MatchWorld`) | A different arena every round, load barrier between rounds | PBZ-179, PBZ-088 |
 | Development keys F7 (voice setup preview), F8 (client interruption), F9 (host crash) | F4 inspection and F5 developer menu; consolidate F7–F9 | PBZ-153 |
 | Neutral grey MFT theme (`ui/theme/mft_theme.tres`), placeholder sounds | Original anime arcade presentation and audio | PBZ-124 to PBZ-150 |
@@ -69,10 +69,10 @@ Rules for every new system (CLAUDE.md §4.2), using the inherited extension poin
 | `audio/` | Audio manager (`Audio`), sound library resource, voice (`audio/voice/`, disabled in Painting Ball Z by PBZ-009, kept internally), acoustics (`audio/acoustics/`) | No |
 | `assets/audio/` | Generated placeholder sounds: `ui/`, `music/`, `player/`, `interactions/`, `environment/`. Demo-only: `interactions/ball_*` | No |
 | `ui/` | Theme, screens, dialogs, overlays, HUD (no networking calls except through `Session`/`Online`/`Admin`/`Voice`) | No |
-| `game/` | Reusable gameplay systems: player character, rig, camera, stamina, interaction, networked objects, surfaces, appearance, gameplay noise, `MatchWorld` | No |
-| `world/` | Map content only: `world/test_map/` is the inherited demonstration map. Removing a map never removes `game/` systems | No |
+| `game/` | Reusable gameplay systems: player character, rig, camera, interaction, networked objects, surfaces, appearance, gameplay noise, `MatchWorld` | No |
+| `world/` | Map content only: Painting Ball Z arenas (from PBZ-176; absent until then). The inherited demonstration map is a test fixture in `tests/fixtures/test_map/` (PBZ-010). Removing a map never removes `game/` systems | No |
 | `tests/` | Automated checks: `unit/`, `probes/`, `e2e/` (ENet pairs and groups), `run_regression.sh`, `perf_run.ps1`, `core_config_test.gd` (testing_diagnostics.md). Not exported | No |
-| `tools/` | Developer scripts, not exported: `export_windows.ps1` (export + package), `check_dll_dependencies.py`, `launch_instances.ps1`, `import_eos_credentials.py`, `generate_audio.py` + `build_audio_library.gd` (placeholder sounds), `build_test_map.gd` (demo map generator) | No |
+| `tools/` | Developer scripts, not exported: `export_windows.ps1` (export + package), `check_dll_dependencies.py`, `launch_instances.ps1`, `import_eos_credentials.py`, `generate_audio.py` + `build_audio_library.gd` (placeholder sounds), `build_test_map.gd` (fixture map generator, writes `tests/fixtures/test_map/`) | No |
 | `config/` | `eos_credentials.example.cfg` (in Git); the real `eos_credentials.cfg` is gitignored and packed only into exports (networking.md) | — |
 | `docs/` | `features/`: actual implementation knowledge (index `docs/features/README.md`); `run/`: Painting Ball Z run records; `archive/mft-1.1.0/`: frozen MFT records (no authority, ignored by Godot through `.gdignore`) | — |
 
@@ -91,7 +91,7 @@ Identity rules: the authenticated provider ID (EOS Product User ID) is the stabl
 | Online provider and transport | `Online` (`net/online.gd`) → `EOSProvider` (`net/eos/`) or the development `LocalENetProvider` (`net/local/`) |
 | Recovery (late join, reconnection, transfer, migration) | `SessionRecovery` (`net/recovery/`), `StateSync`/`StateRegistry` (`net/state/`) |
 | World synchronization, interaction requests, prop ownership | `WorldSync` (`net/world_sync.gd`), `NetProp` (`game/objects/net_prop.gd`) |
-| Character controller, camera, stamina, rig, nameplate | `game/player/` |
+| Character controller, camera, rig, nameplate | `game/player/` |
 | Interaction infrastructure, doors, switches, lights, signs, voice devices, recorder | `game/interaction/`, `game/objects/`, `game/lighting/` |
 | Voice communication (disabled by PBZ-009, internal only) | `Voice` (`audio/voice/`), transports in `net/eos/eos_voice_transport.gd` and `net/local/peer_voice_transport.gd` |
 | Audio buses, sound library, propagation | `Audio` (`audio/audio_manager.gd`), `Acoustics` (`audio/acoustics/`) |
@@ -100,13 +100,13 @@ Identity rules: the authenticated provider ID (EOS Product User ID) is the stabl
 | Settings, input actions, devices, video/graphics | `Settings`, `InputActions`, `InputDevices`, `VideoSettings`, `GraphicsSettings` (`core/`) |
 | UI components and theme | `ui/` (`UIKit`, `ModalDialog`, screens, settings pages) |
 | Developer configuration | `project.godot` through `Product` (`core/product.gd`), `config/` for EOS credentials |
-| Demonstration content | `world/test_map/` (map, areas, materials, demo-only objects) |
+| Demonstration content (test fixture) | `tests/fixtures/test_map/` (map, areas, materials, demo-only objects; excluded from export by `tests/*`) |
 
 Rules: UI reaches networking only through `Session`, `Online`, `Admin` and `Voice`; `core/`, `net/`, `audio/` and `game/` never build UI, and only ask `App.instance` whether gameplay or voice keys are allowed (always null-checked, so headless tests run without the app); provider-specific calls stay in `net/eos/` (EOSG) and `net/local/`; reusable code never references the test map: maps plug in through `MatchWorld` and `game/match_scene`. Host match controls stay in `Session` although they are administration: moving their RPCs would change RPC paths (network protocol) and the validated recovery integration.
 
 ## Maps and demonstration content
 
-**Active map:** project setting `game/match_scene` (currently `res://world/test_map/test_map.tscn`; `Session.world_scene()`), loaded by `App` at match start. There is no built-in fallback: a missing or broken scene ends the start for everyone within a second with "The match scene could not be loaded." (log names the path and the setting). The map is created at LOADING and freed when the match ends; one map serves the whole match. Painting Ball Z replaces the arena every round (PBZ-179).
+**Active map:** project setting `game/match_scene` (currently the fixture `res://tests/fixtures/test_map/test_map.tscn` until the graybox arena of PBZ-176; `Session.world_scene()`; the fixture is not exported, so an exported build cannot start a match before PBZ-176), loaded by `App` at match start. There is no built-in fallback: a missing or broken scene ends the start for everyone within a second with "The match scene could not be loaded." (log names the path and the setting). The map is created at LOADING and freed when the match ends; one map serves the whole match. Painting Ball Z replaces the arena every round (PBZ-179).
 
 **Map integration points** (everything a replacement map needs; nothing else refers to a map):
 - Root node extends `MatchWorld` (`game/match_world.gd`): registers with `WorldSync`, spawns/removes one `PlayerCharacter` per roster entry, answers bounds and recovery-spawn queries. Exports: `player_scene`, `player_config` (null = `game/player_config`), `playable_bounds` (out-of-bounds recovery box), `spawn_clearance`.
@@ -116,9 +116,9 @@ Rules: UI reaches networking only through `Session`, `Online`, `Admin` and `Voic
 - Lighting and graphics: a `WorldEnvironment` (receives the AO/bloom/brightness settings); optional `InteriorZone` and `OpeningLight`.
 - The map must not keep state elsewhere (autoloads hold the session).
 
-**Demonstration content to remove or isolate later (PBZ-010; not removed by PBZ-00):** `world/test_map/` (map scene, generated areas, materials, demo-only beach ball scene and shader), `tools/build_test_map.gd`, the demo-only sounds `ball_*` (remove their lines from `tools/generate_audio.py` and `tools/build_audio_library.gd`, their entries from `audio/audio_library.tres`, then the WAVs), the voice devices, intercoms, radios and recorder (`game/objects/`, `ui/recorder_panel.gd`; with PBZ-009), flashlight, doors, switches and signs as gameplay content. `emitter_hum` is also the `SoundEmitter` default id; keep it unless no emitter uses it. Keep reusable infrastructure (`core/`, `net/`, `game/` systems, `ui/` components).
+**Demonstration content (isolated by PBZ-010):** the map scene, generated areas, materials and the demo-only beach ball scene and shader live in `tests/fixtures/test_map/` (generator `tools/build_test_map.gd`), excluded from export with the rest of `tests/`. The prop, door, switch, lamp, sign, flashlight and voice-device scripts stay in `game/` as fixture-only systems (no Painting Ball Z content uses them; their input actions `throw`, `drop`, `flashlight` are gone, scripted test input still sets them). The demo-only sounds `ball_*` stay in `audio/audio_library.tres` until the audio production tasks replace the library (PBZ-138 onward); `emitter_hum` is also the `SoundEmitter` default id. Reusable infrastructure (`core/`, `net/`, `game/` systems, `ui/` components) is unchanged.
 
-**Tests that need the demonstration map** (keep them as fixtures, or replace them when the map goes): `tests/probes/map_probe`, `acoustics_probe`, the four sign checks of `input_gate_probe`, unit `test_prop_snapshot_codec` and `test_world_snapshot`, and the e2e roles that use the beach ball, doors or voice devices: `objects`, `voice`, `admin`, `authz`, `group`/`full`, `cycles`, `recovery`, `migration`, `adverse`. Map-agnostic: the other unit tests, `player_probe`, `settings_probe`, the rest of `input_gate_probe`, and the e2e session pairs and `play` roles. Recovery, migration and authorization e2e roles are valuable regression tests: port them to the graybox arena rather than deleting them.
+**Tests that need the demonstration map** (they load the fixture; e2e selects it through `game/match_scene` until PBZ-176 adds a test-only override): `tests/probes/map_probe`, `acoustics_probe`, the four sign checks of `input_gate_probe`, unit `test_prop_snapshot_codec` and `test_world_snapshot`, and the e2e roles that use the beach ball, doors or voice devices: `objects`, `voice`, `admin`, `authz`, `group`/`full`, `cycles`, `recovery`, `migration`, `adverse`. Map-agnostic: the other unit tests, `player_probe`, `settings_probe`, the rest of `input_gate_probe`, and the e2e session pairs and `play` roles. Recovery, migration and authorization e2e roles are valuable regression tests: port them to the graybox arena rather than deleting them.
 
 MFT validated in a disposable copy that the demonstration content can be deleted without breaking the reusable infrastructure (archived MFT Batch 06 Tasks 52–56).
 
@@ -126,7 +126,7 @@ MFT validated in a disposable copy that the demonstration content can be deleted
 
 - `Session` keeps the roster (stable `user_id`, `order`, assigned `spawn`), match lifecycle and peer-to-identity mapping. Gameplay replication is a separate provider-independent autoload, `WorldSync`, on the same SceneMultiplayer peer: host = peer 1, clients send `any_peer` requests only to the host, the host maps the sender's peer ID to a roster identity, `server_relay = false` so the host relays explicitly.
 
-1. **Movement: owner-simulated, host-validated.** Each peer simulates its own `CharacterBody3D` and sends a compact state (37-byte `PlayerStateCodec` record: position, velocity, yaw/pitch, movement flags, stamina, event counters) at `game/player_send_rate` (20 Hz), unreliable with sequence numbers. The host validates (sanity of values, speed against its own stamina model, out-of-bounds) and corrects with a sequenced teleport; it relays accepted states in one batched packet. Remote characters are interpolated `game/interpolation_delay_ms` (100 ms) behind with short extrapolation. Painting Ball Z keeps this model for responsiveness; knockback, launch pads and portals are host-decided impulses applied by the owner, and the plausibility check is extended for them (PBZ-024, PBZ-026).
+1. **Movement: owner-simulated, host-validated.** Each peer simulates its own `CharacterBody3D` and sends a compact state (37-byte `PlayerStateCodec` record: position, velocity, yaw/pitch, movement flags, a reserved byte (stamina until PBZ-010), event counters) at `game/player_send_rate` (20 Hz), unreliable with sequence numbers. The host validates (sanity of values, speed against walk speed, out-of-bounds) and corrects with a sequenced teleport; it relays accepted states in one batched packet. Remote characters are interpolated `game/interpolation_delay_ms` (100 ms) behind with short extrapolation. Painting Ball Z keeps this model for responsiveness; knockback, launch pads and portals are host-decided impulses applied by the owner, and the plausibility check is extended for them (PBZ-024, PBZ-026).
 2. **Shared world: host-authoritative.** Shared objects change only on the host after validating distance, line of sight and ownership; reliable state broadcasts. Physics props are simulated only on the host; clients show kinematic copies interpolated from unreliable snapshots. Simultaneous requests resolve in host arrival order.
 3. **Stable identity everywhere.** Players by `user_id`; world objects by `net_id`. Compact packets use roster `order` and sorted object indices, never node references. `WorldSync.capture_snapshot()` / `restore_snapshot()` combine entity and player states for late join, reconnection and migration.
 4. **Packet budget.** EOS rejects any packet above 1170 bytes and does not fragment. Gameplay packets are compact binary. Measured upload (MFT, ENet): host 11–13 kB/s with 4 players, 50 kB/s with 8. Painting Ball Z's projectile traffic needs its own budget (PBZ-178).
@@ -147,7 +147,7 @@ Single source: **project.godot** (Project Settings, "Advanced Settings"), read o
 | `application/config/version` | `0.0.1` | Game version (semantic), numeric form `0.0.1.0` for the exe |
 | `product/studio_name` | `Sad Dev` | Export company name, menus |
 | `product/template_origin` | `MFT 1.1.0` | Provenance, shown in F3 and the startup log line |
-| `product/network_protocol_version` | `5` | Integer; peers must match exactly (policy below) |
+| `product/network_protocol_version` | `6` | Integer; peers must match exactly (policy below); 5 → 6 by PBZ-010 |
 | `product/max_players` | `8` | Maximum lobby capacity, clamped to 1..8 (`Product.HARD_MAX_PLAYERS`) |
 | `dotnet/project/assembly_name` | `PBZ` | Mono-editor entry only (no C# code) |
 | `online/*` | inherited | Provider (`eos`), credentials path, timeouts, lobby code length, chat limits, Host Game defaults |
@@ -155,7 +155,7 @@ Single source: **project.godot** (Project Settings, "Advanced Settings"), read o
 
 Export metadata: `tools/export_windows.ps1` copies `config/name`, `config/version` (four-part) and `product/studio_name` into the Windows preset right before exporting (CLI exports ignore editor-plugin overrides).
 
-**Version and protocol policy:** semantic game version, owner-confirmed (0.0.1 now). `product/network_protocol_version` is separate: it stays 5 while message formats, RPCs, snapshot layout, lobby attributes and admission rules stay compatible; raise it by one at the first change that makes builds incompatible on the wire, at most once per distributed build. Painting Ball Z builds already refuse MFT and O.N.L.Y. builds through the app ID, whatever the protocol (networking.md). Builds with different protocols refuse each other at the lobby browser (`Session.compatibility_problem`), at the join handshake and for snapshots.
+**Version and protocol policy:** semantic game version, owner-confirmed (0.0.1 now). `product/network_protocol_version` is separate: it stays unchanged while message formats, RPCs, snapshot layout, lobby attributes and admission rules stay compatible; raise it by one at the first change that makes builds incompatible on the wire, at most once per distributed build. Run 01: 5 → 6 by PBZ-010 (teleport RPC signature, player state without stamina/sprint); no further raise before the Run 01 playtest build is distributed, since no Run 01 build has been distributed yet and all Run 01 wire changes ship together. Painting Ball Z builds already refuse MFT and O.N.L.Y. builds through the app ID, whatever the protocol (networking.md). Builds with different protocols refuse each other at the lobby browser (`Session.compatibility_problem`), at the join handshake and for snapshots.
 
 ## Instance profiles
 

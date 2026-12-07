@@ -1,13 +1,13 @@
 [gd_scene format=3]
 
-[ext_resource type="Material" path="res://world/test_map/materials/wall.tres" id="1_mdsb6"]
+[ext_resource type="Material" path="res://tests/fixtures/test_map/materials/wall.tres" id="1_mdsb6"]
 [ext_resource type="Script" path="res://game/objects/door.gd" id="2_48rri"]
-[ext_resource type="Material" path="res://world/test_map/materials/metal.tres" id="3_3fsfb"]
+[ext_resource type="Material" path="res://tests/fixtures/test_map/materials/metal.tres" id="3_3fsfb"]
 [ext_resource type="Script" path="res://audio/acoustics/acoustic_zone.gd" id="4_y3v6k"]
 [ext_resource type="Script" path="res://audio/acoustics/acoustic_portal.gd" id="5_4dqu2"]
 [ext_resource type="Script" path="res://game/objects/voice_device.gd" id="6_h7dh4"]
 [ext_resource type="Script" path="res://game/objects/recorder_station.gd" id="7_7x7ya"]
-[ext_resource type="Material" path="res://world/test_map/materials/trim.tres" id="8_yqfio"]
+[ext_resource type="Material" path="res://tests/fixtures/test_map/materials/trim.tres" id="8_yqfio"]
 [ext_resource type="Script" path="res://game/objects/readable_sign.gd" id="9_ijeuj"]
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_jlv1o"]

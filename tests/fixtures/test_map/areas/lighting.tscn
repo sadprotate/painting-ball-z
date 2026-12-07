@@ -1,12 +1,12 @@
 [gd_scene format=3]
 
-[ext_resource type="Material" path="res://world/test_map/materials/wall.tres" id="1_8h3ud"]
+[ext_resource type="Material" path="res://tests/fixtures/test_map/materials/wall.tres" id="1_8h3ud"]
 [ext_resource type="Script" path="res://game/objects/door.gd" id="2_c8ad2"]
-[ext_resource type="Material" path="res://world/test_map/materials/metal.tres" id="3_dcu6r"]
-[ext_resource type="Material" path="res://world/test_map/materials/dark.tres" id="4_d2ljh"]
+[ext_resource type="Material" path="res://tests/fixtures/test_map/materials/metal.tres" id="3_dcu6r"]
+[ext_resource type="Material" path="res://tests/fixtures/test_map/materials/dark.tres" id="4_d2ljh"]
 [ext_resource type="Script" path="res://game/objects/light_fixture.gd" id="5_n5x32"]
 [ext_resource type="Script" path="res://game/objects/light_switch.gd" id="6_8fc4d"]
-[ext_resource type="Material" path="res://world/test_map/materials/trim.tres" id="7_428s1"]
+[ext_resource type="Material" path="res://tests/fixtures/test_map/materials/trim.tres" id="7_428s1"]
 [ext_resource type="Script" path="res://game/lighting/interior_zone.gd" id="8_sdcem"]
 [ext_resource type="Script" path="res://game/lighting/opening_light.gd" id="9_ta8ec"]
 [ext_resource type="Script" path="res://audio/acoustics/acoustic_zone.gd" id="10_c16u0"]
@@ -382,7 +382,7 @@ script = ExtResource("12_bsk30")
 title = "Lighting"
 text = "Two switches beside the entrance control the north and south ceiling lamps; the spotlight switch is on the north wall (it lights the pillar: shadow test). Everyone sees the same light states.
 
-With every lamp off, the doors closed and no flashlight, the hall is completely dark: only real lights illuminate it. Use the flashlight ({flashlight}); other players see your beam. The door at the back leads to a dark room without a lamp; a machine hums in its far corner (heard clearly with that door open, strongly muffled with it closed)."
+With every lamp off, the doors closed and no flashlight, the hall is completely dark: only real lights illuminate it. A scripted test flashlight shows its beam to other players. The door at the back leads to a dark room without a lamp; a machine hums in its far corner (heard clearly with that door open, strongly muffled with it closed)."
 
 [node name="DarkRoomMachine" type="StaticBody3D" parent="." unique_id=1191165515]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -35.2, 0.4, -7.2)

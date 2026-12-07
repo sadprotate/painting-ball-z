@@ -367,7 +367,7 @@ func _client_play() -> bool:
 		await get_tree().create_timer(0.3).timeout
 	Settings.set_setting("camera/fov", 90)
 	Settings.set_setting("graphics/preset", "low")
-	Settings.set_setting("gameplay/sprint_mode", "toggle")
+	Settings.set_setting("gameplay/crouch_mode", "toggle")
 	Settings.set_setting("audio/music_volume", 0.2)
 	Settings.set_setting("video/render_scale", 0.75)
 	Settings.save_now()
@@ -771,7 +771,6 @@ func _host_admin() -> bool:
 	door.host_interact(me)
 	ball.global_position = ball_start + Vector3(4, 1, 3)
 	WorldSync.teleport_player(Session.local_user_id(), me.global_position + Vector3(6, 0, 6), 0.0, "test")
-	me.stamina.value = 0.0
 	await get_tree().create_timer(0.5).timeout
 	if not await _step("world changed before restart", func() -> bool: return door.is_open and ball.global_position.distance_to(ball_start) > 2.0, 3): return false
 	var door_name := door.name
@@ -786,8 +785,7 @@ func _host_admin() -> bool:
 	door = _entity_named(door_name) as Door
 	ball = _entity_named("BeachBall") as Node3D
 	if not await _step("fresh world after restart", func() -> bool:
-			return not door.is_open and ball.global_position.distance_to(ball_start) < 0.5 and Vector2(me.global_position.x - spawn.x, me.global_position.z - spawn.z).length() < 1.0 \
-				and me.stamina.ratio() > 0.99, 5): return false
+			return not door.is_open and ball.global_position.distance_to(ball_start) < 0.5 and Vector2(me.global_position.x - spawn.x, me.global_position.z - spawn.z).length() < 1.0, 5): return false
 	if voice and not await _step("mute and voice channel kept", func() -> bool: return Session.roster[client].muted and Voice.transport.is_connected_to_channel(), 3): return false
 	_mark("restarted")
 	await _wait_mark("client_checked_restart")
@@ -1858,13 +1856,13 @@ func _cycles(first_host: bool) -> bool:
 				if not await _step("lobby %d rejoined" % i, func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
 			var mode: Voice.Mode = [Voice.Mode.PUSH_TO_TALK, Voice.Mode.OFF, Voice.Mode.VOICE_ACTIVATION][i % 3]
 			Voice.set_mode(mode)
-			if not await _step("lobby %d: voice mode %s, channel kept" % [i, Voice.Mode.keys()[mode]], func() -> bool:
+			if Product.voice_enabled() and not await _step("lobby %d: voice mode %s, channel kept" % [i, Voice.Mode.keys()[mode]], func() -> bool:
 					return Voice.effective_mode() == mode and Voice.transport.is_connected_to_channel() \
 						and Voice.mic.is_requested(&"session") == (mode != Voice.Mode.OFF), 10): return false
 			_mark("b_ready%d" % i)
 			if not await _step("lobby %d ended by the host" % i, func() -> bool: return Session.state in [Session.State.FAILED, Session.State.MAIN_MENU], 30): return false
 			Session.acknowledge_failure()
-			if not await _step("lobby %d: voice released" % i, func() -> bool: return Voice.transport.state == VoiceTransport.State.OFF \
+			if not await _step("lobby %d: voice released" % i, func() -> bool: return (Voice.transport == null or Voice.transport.state == VoiceTransport.State.OFF) \
 					and not Voice.mic.is_requested(&"session"), 10): return false
 			_mark("b_menu%d" % i)
 		await get_tree().create_timer(0.3).timeout
@@ -2017,7 +2015,7 @@ func _stable(players: int) -> bool:
 ## Five representative settings operations per call (camera, gameplay, graphics, persistence).
 func _settings_ops(i: int) -> bool:
 	Settings.set_setting("camera/fov", 60 + i * 3)
-	Settings.set_setting("gameplay/sprint_mode", "toggle" if i % 2 == 0 else "hold")
+	Settings.set_setting("gameplay/crouch_mode", "toggle" if i % 2 == 0 else "hold")
 	Settings.set_setting("graphics/preset", ["low", "medium", "high", "ultra"][i % 4])
 	if not Settings.save_now():
 		_log("STEP FAIL settings save %d" % i)
@@ -2238,7 +2236,7 @@ func _client_follow_migrate() -> bool:
 			and str(Session.host_entry().get("user_id", "")) == original and not Session.recovery.is_active() and Session.link_up(), 120): return false
 	if not await _step("nameplates after migration (crashed host's hidden while reserved)", func() -> bool: return _nameplates_ok() \
 			and (not WorldSync.players.has(succ) or not Session.is_away(succ) or not WorldSync.players[succ].nameplate.should_show()), 10): return false
-	if not await _step("voice channel connected to the new host", func() -> bool: return Voice.transport != null \
+	if Product.voice_enabled() and not await _step("voice channel connected to the new host", func() -> bool: return Voice.transport != null \
 			and Voice.transport.state == VoiceTransport.State.CONNECTED, 15): return false
 	await _mark_wait("ending", 90)
 	if not await _step("session ended by the host (no migration)", func() -> bool: return Session.state == Session.State.FAILED \

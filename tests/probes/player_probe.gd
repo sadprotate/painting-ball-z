@@ -54,40 +54,10 @@ func _run() -> void:
 	await _frames(60)
 	_check(player.horizontal_speed() < 0.01 and _steps == 0, "stop, no footsteps when still", "%.3f m/s, %d steps" % [player.horizontal_speed(), _steps])
 
-	# Sprint until exhausted.
-	await _place(Vector3(0, 0.05, 0))
-	player.input.move = Vector2(0, 1)
-	player.input.sprint = true
-	await _frames(60)
-	var sprint := player.horizontal_speed()
-	var s0 := player.stamina.value
-	await _frames(60)
-	var drain := s0 - player.stamina.value
-	_check(absf(sprint - cfg.sprint_speed) < 0.05 and player.sprinting, "sprint speed", "%.2f m/s" % sprint)
-	_check(absf(drain - cfg.stamina_sprint_cost) < 0.6, "stamina drain per second", "%.2f" % drain)
-	_step_gaits.clear()
-	var waited := 0
-	while not player.stamina.exhausted and waited < int(FPS * 8.0):
-		await get_tree().physics_frame
-		waited += 1
-	_check(player.stamina.exhausted and not player.sprinting and player.stamina.value == 0.0, "exhaustion stops sprint", "after %.1f s" % (2.0 + waited / FPS))
-	await _frames(int(FPS * 0.5))
-	_check(absf(player.horizontal_speed() - cfg.walk_speed) < 0.05 and not player.sprinting, "walk continues when exhausted", "%.2f m/s" % player.horizontal_speed())
-	_check(player.stamina.value == 0.0, "regeneration delay", "%.2f after 0.5 s" % player.stamina.value)
-	_check(_step_gaits.has(PlayerCharacter.Gait.SPRINT), "sprint footsteps", str(_step_gaits.slice(0, 6)))
-	await _frames(int(FPS * 1.0))
-	var regen_start := player.stamina.value
-	await _frames(int(FPS))
-	_check(absf(player.stamina.value - regen_start - cfg.stamina_regen) < 0.6, "regeneration rate", "%.2f/s" % (player.stamina.value - regen_start))
-	_check(not player.sprinting and player.stamina.value < cfg.stamina_resume_threshold, "no sprint below resume threshold", "stamina %.1f, sprint held" % player.stamina.value)
-	await _frames(int(FPS * 1.5))
-	_check(player.sprinting, "sprint resumes above threshold", "stamina %.1f" % player.stamina.value)
-	player.input.sprint = false
-	player.input.move = Vector2.ZERO
-	player.stamina.value = cfg.stamina_max
-	player.stamina.exhausted = false
+	# PBZ-010: no sprint or stamina (GAME.md); the retired action no longer exists.
+	_check(not InputMap.has_action(&"sprint") and not InputMap.has_action(&"toggle_view"), "sprint and camera switch retired", "")
 
-	# Jump: height, landing event, stamina cost.
+	# Jump: height, landing event.
 	await _place(Vector3(0, 0.05, 0))
 	await _frames(20)
 	var y0 := player.global_position.y
@@ -166,13 +136,11 @@ func _run() -> void:
 	await _frames(60)
 	_check(player.global_position.y < 0.4, "cannot walk up 60° slope", "y=%.2f" % player.global_position.y)
 
-	# Wall: cannot pass through, sprinting into it.
+	# Wall: cannot pass through, walking into it.
 	await _place(Vector3(50, 0.05, 0))
 	player.input.move = Vector2(0, 1)
-	player.input.sprint = true
 	await _frames(int(FPS * 2.0))
 	player.input.move = Vector2.ZERO
-	player.input.sprint = false
 	_check(player.global_position.z > -5.0 + 0.25, "wall blocks movement", "z=%.2f" % player.global_position.z)
 
 	# Look: pitch limits.

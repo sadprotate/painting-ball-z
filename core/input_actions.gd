@@ -34,17 +34,12 @@ static var actions: Array[Dictionary] = [
 	{id = &"move_left", label = "Move Left", group = "Movement", hold = true, required = true, stick = "move"},
 	{id = &"move_right", label = "Move Right", group = "Movement", hold = true, required = true, stick = "move"},
 	{id = &"jump", label = "Jump", group = "Movement"},
-	{id = &"sprint", label = "Sprint", group = "Movement", hold = true},
 	{id = &"crouch", label = "Crouch", group = "Movement", hold = true},
 	{id = &"look_up", label = "Look Up", group = "Camera", hold = true, keyboard = false, stick = "look"},
 	{id = &"look_down", label = "Look Down", group = "Camera", hold = true, keyboard = false, stick = "look"},
 	{id = &"look_left", label = "Look Left", group = "Camera", hold = true, keyboard = false, stick = "look"},
 	{id = &"look_right", label = "Look Right", group = "Camera", hold = true, keyboard = false, stick = "look"},
-	{id = &"toggle_view", label = "Switch Camera", group = "Camera"},
 	{id = &"interact", label = "Interact / Pick Up", group = "Actions", hold = true},
-	{id = &"drop", label = "Drop", group = "Actions"},
-	{id = &"throw", label = "Throw", group = "Actions"},
-	{id = &"flashlight", label = "Flashlight", group = "Actions"},
 	{id = &"chat_open", label = "Text Chat", group = "Communication"},
 	{id = &"player_management", label = "Player Stats & Management", group = "Interface"},
 	{id = &"toggle_diagnostics", label = "Diagnostics", group = "Interface", context = Context.GLOBAL},
@@ -80,8 +75,6 @@ static func listed(controller: bool) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for def in actions:
 		if not bool(def.get("rebind", true)) or not bool(def.get("controller" if controller else "keyboard", true)):
-			continue
-		if def.id == &"toggle_view" and not PlayerCamera.third_person_enabled():
 			continue
 		result.append(def)
 	return result

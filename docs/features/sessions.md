@@ -7,7 +7,7 @@
 - Client→host requests are `any_peer` RPCs (`_rpc_set_ready`, `_rpc_chat_request(text, channel)` (protocol 5), `_rpc_loaded`, `_rpc_pong`; gameplay requests live in `WorldSync`, party/team/colour requests in `Groups._rpc_request` (groups.md)); the host maps the sender's peer ID to a roster entry and validates state and values.
 - Host→client RPCs are `authority` RPCs (only peer 1 is accepted): `_rpc_roster`, `_rpc_chat`, `_rpc_load_match`, `_rpc_match_active`, `_rpc_session_closed`, `_rpc_removed`, `_rpc_return_to_lobby`, `_rpc_ping`, `_rpc_pings`. Roster and chat broadcasts go through `_rpc_clients` (one `rpc_id` per peer, skipping ENet peers that are no longer connected), so a broadcast from a disconnect handler never hits a torn-down peer (B06-S11).
 - Host-only actions (start, restart, return to lobby, end session, kick, global mute; administration.md) run locally on the host; no client RPC exists for them.
-- Helpers for gameplay modules: `Session.user_for_peer(peer_id)`, `Session.peer_for_user(user_id)`, `Session.world_scene()` (project setting `game/match_scene`, default `res://world/test_map/test_map.tscn`).
+- Helpers for gameplay modules: `Session.user_for_peer(peer_id)`, `Session.peer_for_user(user_id)`, `Session.world_scene()` (project setting `game/match_scene`, default `res://tests/fixtures/test_map/test_map.tscn`).
 - `server_relay = false`: clients cannot message each other through the host.
 - Starting is host-only: `start_match()` returns an error on clients and no client start RPC exists.
 
@@ -52,7 +52,7 @@ The host pings each client every second (unreliable), stores RTT per user_id in 
 
 ## World snapshot (Task 29, Batch 04 entry points)
 `WorldSync` (net/world_sync.gd) "World snapshot" section; the restorable state of a running match keyed by stable ids only:
-- `capture_snapshot() -> {version (SNAPSHOT_VERSION 1), protocol, map, time_ms, players: {user_id: capture_player()}, entities: {net_id: get_state()}}`. Player state: `pos`, `yaw`, `pitch`, `crouched`, `flashlight`, `stamina`, `holding` (net_id); on the host, remote players use their last accepted state and the host's stamina model. Entity states: door `{open, swing}`, switch `{on}`, prop `{holder, tp, t, pos, rot, vel, ang}`.
+- `capture_snapshot() -> {version (SNAPSHOT_VERSION 1), protocol, map, time_ms, players: {user_id: capture_player()}, entities: {net_id: get_state()}}`. Player state: `pos`, `yaw`, `pitch`, `crouched`, `flashlight`, `holding` (net_id; `stamina` removed by PBZ-010); on the host, remote players use their last accepted position. Entity states: door `{open, swing}`, switch `{on}`, prop `{holder, tp, t, pos, rot, vel, ang}`.
 - `snapshot_to_bytes()` / `snapshot_from_bytes()` (Godot binary, objects never decoded; malformed → `{}`). Size: 1468 bytes for the test map with one player, so more than one EOS packet (1170); Batch 04 sends snapshots in ≤ 1 KB chunks on the reliable channel (recovery.md).
 - `restore_snapshot(snap) -> bool` (host or offline; same version and map, else rejected): entity states applied by net_id and broadcast; holders not in the match are cleared (object stays where it was); present players teleported with yaw and stamina (`restore_player`); pitch/crouch/flashlight are owner-controlled and restored only for the host's own character. Unknown ids are skipped and logged.
 - Batch 04: network snapshots use the state registry sections instead (`StateSync`, recovery.md "State registry and snapshots"); these functions remain for local save/restore and the unit test.

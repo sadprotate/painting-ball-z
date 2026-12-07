@@ -41,9 +41,6 @@ static func _gameplay(s: Node) -> void:
 	s.define({id = "gameplay/motion_blur", category = c, group = "Comfort", label = "Motion Blur", default = false,
 		visible = func() -> bool: return PlayerCamera.motion_blur_provider.is_valid(),
 		apply = func(_v: bool) -> void: PlayerCamera.refresh_motion_blur()})
-	s.define({id = "gameplay/sprint_mode", category = c, group = "Movement", label = "Sprint Behavior", default = "hold",
-		options = ["hold", "toggle"], option_labels = ["Hold", "Toggle"],
-		apply = func(_v: String) -> void: PlayerInput.reset_toggles()})
 	s.define({id = "gameplay/crouch_mode", category = c, group = "Movement", label = "Crouch Behavior", default = "hold",
 		options = ["hold", "toggle"], option_labels = ["Hold", "Toggle"],
 		apply = func(_v: String) -> void: PlayerInput.reset_toggles()})
@@ -54,15 +51,6 @@ static func _camera(s: Node) -> void:
 	var cam := CameraConfig.load_default()
 	s.define({id = "camera/fov", category = c, group = "First Person", label = "Field of View", type = TYPE_INT,
 		default = clampi(roundi(cam.fov), 55, 95), min = 55, max = 95, step = 1, format = "%d° vertical"})
-	var third_person := func() -> bool: return PlayerCamera.third_person_enabled()
-	s.define({id = "camera/third_person_height", category = c, group = "Third Person", label = "Camera Height",
-		default = cam.third_person_offset.y, min = -0.2, max = 0.8, step = 0.05, format = "%.2f m", visible = third_person})
-	s.define({id = "camera/third_person_angle", category = c, group = "Third Person", label = "Camera Angle", type = TYPE_INT,
-		default = 0, min = -10, max = 25, step = 1, format = "%d°", visible = third_person,
-		help = "Positive values look down at your character from above."})
-	s.define({id = "camera/third_person_distance", category = c, group = "Third Person", label = "Camera Distance",
-		default = clampf(cam.third_person_distance, 1.5, 5.0), min = 1.5, max = 5.0, step = 0.1, format = "%.1f m",
-		visible = third_person})
 
 
 static func _video(s: Node) -> void:

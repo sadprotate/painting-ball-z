@@ -134,7 +134,7 @@ everything (`SessionRecovery.abort`, phase TERMINATED/reset).
 - Sections (scope, owner): `session` (SESSION, Session: match id, state, host, roster incl. away
   entries, reservations as seconds left, exclusions, admin mutes, late-join setting, next join order),
   `admin` (SESSION, Admin: vote cooldown ages, next vote id), `players` (WORLD, WorldSync: position,
-  rotation, velocity, crouch/sprint, stamina, flashlight, third-person flag), `entities` (WORLD,
+  rotation, velocity, crouch, flashlight; sprint, stamina and the third-person flag removed by PBZ-010), `entities` (WORLD,
   WorldSync: every `NetEntity.get_state()` — doors, switches, props incl. holder, voice devices). Chat
   history is not part of snapshots; a returning client keeps its own (hello `chat` count), a new one
   gets the host's recent history as before. Not included: audio, recordings, local preferences.

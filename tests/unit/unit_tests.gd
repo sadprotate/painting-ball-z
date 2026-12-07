@@ -92,7 +92,7 @@ func test_roster_fits_eos_packet() -> void:
 
 func test_player_state_codec() -> void:
 	var s := {order = 5, seq = 65535, tp = 3, t = 123456789, pos = Vector3(12.5, -3.25, 40.125),
-		vel = Vector3(5.5, -9.0, 0.25), yaw = 5.0, pitch = -1.2, flags = 13, stamina = 0.5,
+		vel = Vector3(5.5, -9.0, 0.25), yaw = 5.0, pitch = -1.2, flags = 13,
 		jump = 7, land = 255, land_strength = 0.8, action_seq = 9, action = &"throw"}
 	var bytes := PlayerStateCodec.encode(s)
 	check(bytes.size() == PlayerStateCodec.SIZE, "codec size %d" % bytes.size())
@@ -101,7 +101,7 @@ func test_player_state_codec() -> void:
 	check((d.pos as Vector3).is_equal_approx(s.pos), "codec position exact")
 	check((d.vel as Vector3).distance_to(s.vel) < 0.01, "codec velocity")
 	check(absf(angle_difference(d.yaw, s.yaw)) < 0.001 and absf(d.pitch - s.pitch) < 0.001, "codec angles")
-	check(d.flags == 13 and absf(d.stamina - 0.5) < 0.01 and d.jump == 7 and d.land == 255, "codec flags/counters")
+	check(d.flags == 13 and d.reserved == 0 and d.jump == 7 and d.land == 255, "codec flags/counters (byte 31 reserved, PBZ-010)")
 	check(d.action == &"throw" and d.action_seq == 9, "codec action")
 	var relay := PackedByteArray()
 	for i in 8:
@@ -139,7 +139,7 @@ func test_snapshot_buffer() -> void:
 
 
 func test_prop_snapshot_codec() -> void:
-	var ball := (load("res://world/test_map/objects/beach_ball.tscn") as PackedScene).instantiate() as NetProp
+	var ball := (load("res://tests/fixtures/test_map/objects/beach_ball.tscn") as PackedScene).instantiate() as NetProp
 	add_child(ball)
 	ball.net_index = 513
 	ball.global_transform = Transform3D(Basis(Vector3(0.3, 1, 0.2).normalized(), 1.1), Vector3(-7.25, 0.5, 33.125))
@@ -252,8 +252,8 @@ func test_graphics_settings() -> void:
 func test_gameplay_noise() -> void:
 	var config := GameNoise.config
 	check(config.step_intensity(PlayerCharacter.Gait.CROUCH) == 0.2 and config.step_intensity(PlayerCharacter.Gait.WALK) == 0.5
-		and config.step_intensity(PlayerCharacter.Gait.SPRINT) == 1.0 and config.step_intensity(PlayerCharacter.Gait.IDLE) == 0.0
-		and config.landing == 0.8, "noise intensities 20/50/100 %, landing 80 %")
+		and config.step_intensity(PlayerCharacter.Gait.IDLE) == 0.0
+		and config.landing == 0.8, "noise intensities crouch 20 %, walk 50 %, landing 80 % (no sprint, PBZ-010)")
 	var count := GameNoise.recent.size()
 	GameNoise.emit_noise(Vector3(1, 0, 2), "p1", &"footstep", 0.5, &"metal", 1.25)
 	check(GameNoise.recent.size() == count, "clients and menus emit nothing")
@@ -279,7 +279,7 @@ func test_gameplay_noise() -> void:
 func test_world_snapshot() -> void:
 	var was_host := Session.is_host
 	Session.is_host = true
-	var map := (load("res://world/test_map/test_map.tscn") as PackedScene).instantiate() as MatchWorld
+	var map := (load("res://tests/fixtures/test_map/test_map.tscn") as PackedScene).instantiate() as MatchWorld
 	add_child(map)
 	var player := (load("res://game/player/player.tscn") as PackedScene).instantiate() as PlayerCharacter
 	var user_id := Session.local_user_id()
@@ -314,14 +314,13 @@ func test_world_snapshot() -> void:
 	light.apply_state({on = true})
 	ball.apply_state({holder = "", pos = Vector3(6, 2, 6), rot = Quaternion.IDENTITY})
 	player.teleport(Vector3(-5.0, 0.05, -5.0), -1.0)
-	player.stamina.value = 10.0
 	await get_tree().physics_frame
 	check(WorldSync.restore_snapshot(decoded), "restore accepted")
 	check(not door.is_open and not light.is_on, "door and switch restored")
 	check(ball.global_position.distance_to(ball_pos) < 0.01, "ball position restored")
 	var saved: Dictionary = snap.players[user_id]
 	check(player.global_position.distance_to(saved.pos) < 0.01 and absf(player.rotation.y - float(saved.yaw)) < 0.001, "player position and yaw restored")
-	check(absf(player.stamina.value - float(snap.players[user_id].stamina)) < 0.01, "player stamina restored")
+	check(not snap.players[user_id].has("stamina"), "no stamina in the player snapshot (PBZ-010)")
 	var other := snap.duplicate(true)
 	other.map = "res://elsewhere.tscn"
 	check(not WorldSync.restore_snapshot(other), "snapshot of another map rejected")
@@ -1395,7 +1394,7 @@ func test_settings_registry() -> void:
 		check(Settings.get_setting(id) != null, "registry: %s has a value" % id)
 	check(Settings.set_setting("camera/fov", 200) == 95, "registry: FOV clamped to its maximum")
 	check(Settings.set_setting("camera/fov", "abc") == Settings.default_of("camera/fov"), "registry: invalid value -> default")
-	check(Settings.set_setting("gameplay/sprint_mode", "sideways") == "hold", "registry: unknown option -> default")
+	check(Settings.set_setting("gameplay/crouch_mode", "sideways") == "hold", "registry: unknown option -> default")
 	Settings.set_setting("gameplay/show_fps", true)
 	Settings.set_setting("camera/fov", 80)
 	Settings.reset_category("gameplay")
@@ -1545,9 +1544,9 @@ func test_rebinding() -> void:
 	var wheel := InputEventMouseButton.new()
 	wheel.button_index = MOUSE_BUTTON_WHEEL_UP
 	wheel.pressed = true
-	await press.call(page, &"sprint", 1, wheel)
-	check(InputActions.keyboard_bindings(&"sprint")[1] == "", "bind: held actions refuse the mouse wheel")
-	await press.call(page, &"jump", 1, _key(KEY_F))  # Flashlight's key
+	await press.call(page, &"crouch", 1, wheel)
+	check(InputActions.keyboard_bindings(&"crouch")[1] == "", "bind: held actions refuse the mouse wheel")
+	await press.call(page, &"jump", 1, _key(KEY_E))  # Interact's key (PBZ-010: Flashlight retired)
 	await get_tree().process_frame
 	var dialog: ModalDialog = null
 	for child in page.get_children():
@@ -1557,8 +1556,8 @@ func test_rebinding() -> void:
 	if dialog:
 		dialog._choose("Replace")
 	await get_tree().process_frame
-	check(InputActions.keyboard_bindings(&"jump")[1] == "key:%d" % KEY_F and InputActions.keyboard_bindings(&"flashlight")[0] == ""
-			and InputActions.prompt_label(&"flashlight", false) == InputActions.UNBOUND_TEXT, "bind: Replace moves the key")
+	check(InputActions.keyboard_bindings(&"jump")[1] == "key:%d" % KEY_E and InputActions.keyboard_bindings(&"interact")[0] == ""
+			and InputActions.prompt_label(&"interact", false) == InputActions.UNBOUND_TEXT, "bind: Replace moves the key")
 	panel.show_category("controller")
 	await get_tree().process_frame
 	var pad: BindingsPage = _child_of_type(panel._page, BindingsPage)
@@ -1567,24 +1566,24 @@ func test_rebinding() -> void:
 		var drift := InputEventJoypadMotion.new()
 		drift.axis = JOY_AXIS_RIGHT_X
 		drift.axis_value = 0.3
-		await press.call(pad, &"throw", 0, drift)
+		await press.call(pad, &"interact", 0, drift)
 		check(pad.is_capturing(), "bind: stick drift is not captured")
 		pad._process(BindingsPage.CONTROLLER_TIMEOUT_SEC + 0.1)
-		check(not pad.is_capturing() and InputActions.controller_binding(&"throw") == "joyaxis:%d:+" % JOY_AXIS_TRIGGER_RIGHT, "bind: controller capture times out unchanged")
-		var y := InputEventJoypadButton.new()
-		y.button_index = JOY_BUTTON_Y
-		y.pressed = true
-		await press.call(pad, &"jump", 0, y)
+		check(not pad.is_capturing() and InputActions.controller_binding(&"interact") == "joybutton:%d" % JOY_BUTTON_X, "bind: controller capture times out unchanged")
+		var x := InputEventJoypadButton.new()
+		x.button_index = JOY_BUTTON_X
+		x.pressed = true
+		await press.call(pad, &"jump", 0, x)
 		await get_tree().process_frame
 		for child in pad.get_children():
 			if child is ModalDialog:
 				child._choose("Replace")
 		await get_tree().process_frame
-		check(InputActions.controller_binding(&"jump") == "joybutton:%d" % JOY_BUTTON_Y and InputActions.controller_binding(&"drop") == "",
+		check(InputActions.controller_binding(&"jump") == "joybutton:%d" % JOY_BUTTON_X and InputActions.controller_binding(&"interact") == "",
 				"bind: controller conflict replaced")
 	Settings.reset_all()
 	check(InputActions.keyboard_bindings(&"jump")[0] == "key:%d" % KEY_SPACE and InputActions.controller_binding(&"jump") == "joybutton:%d" % JOY_BUTTON_A
-			and InputActions.keyboard_bindings(&"flashlight")[0] == "key:%d" % KEY_F, "bind: Reset All restores default bindings")
+			and InputActions.keyboard_bindings(&"interact")[0] == "key:%d" % KEY_E, "bind: Reset All restores default bindings")
 	panel.queue_free()
 	await get_tree().process_frame
 
@@ -1602,8 +1601,8 @@ func test_controller_defaults() -> void:
 			if code != "":
 				check(InputActions.conflicts(def.id, code).is_empty(), "pad: default %s of %s conflicts with %s" % [code, def.id, InputActions.conflicts(def.id, code)])
 	check(InputActions.default_controller(&"jump") == "joybutton:%d" % JOY_BUTTON_A and InputActions.default_controller(&"move_forward") == "joyaxis:%d:-" % JOY_AXIS_LEFT_Y
-			and InputActions.default_controller(&"throw") == "joyaxis:%d:+" % JOY_AXIS_TRIGGER_RIGHT and InputActions.default_controller(&"pause_menu") == "joybutton:%d" % JOY_BUTTON_START,
-			"pad: Xbox layout (A jump, left stick move, RT throw, Menu pause)")
+			and InputActions.default_controller(&"pause_menu") == "joybutton:%d" % JOY_BUTTON_START,
+			"pad: Xbox layout (A jump, left stick move, Menu pause; RT is free for fire, PBZ-030)")
 	for action: StringName in InputActions.MENU_BUTTONS:
 		var button := InputEventJoypadButton.new()
 		button.button_index = InputActions.MENU_BUTTONS[action]
@@ -2133,14 +2132,14 @@ func test_nameplates() -> void:
 	var gray := func(c: Color) -> bool: return is_equal_approx(c.r, c.g) and is_equal_approx(c.g, c.b)
 	check(plate.billboard == BaseMaterial3D.BILLBOARD_ENABLED and plate.fixed_size and gray.call(plate.modulate) \
 		and gray.call(plate.outline_modulate), "camera-facing, fixed on-screen size, grayscale")
-	# Sprinting (animated head bob and lean) and a jump: the plate stays above the head and over the character.
+	# Fast running (animated head bob and lean) and a jump: the plate stays above the head and over the character.
 	var head := (player.rig as ProceduralHumanoidRig)._head
 	for i in 3:
 		await get_tree().process_frame
 	plate.update(0.016, true)  # settle after the instant stand-up above (real stand-ups take 0.14 s)
 	var above := true
 	var margin := INF
-	player.gait = PlayerCharacter.Gait.SPRINT
+	player.gait = PlayerCharacter.Gait.WALK
 	player.velocity = Vector3(0, 0, -6.5)
 	for i in 30:
 		player.gait_phase = fmod(player.gait_phase + 0.05, 1.0)
@@ -2150,7 +2149,7 @@ func test_nameplates() -> void:
 		above = above and plate.global_position.y > head.global_position.y + 0.1
 	player.gait = PlayerCharacter.Gait.IDLE
 	player.velocity = Vector3.ZERO
-	check(above, "stays above the head while sprinting (lowest %.2f m above the head joint)" % margin)
+	check(above, "stays above the head while running fast (lowest %.2f m above the head joint)" % margin)
 	player.global_position = Vector3(1.5, -0.6, -6)  # sideways and a metre up: a jump
 	for i in 20:
 		await get_tree().process_frame

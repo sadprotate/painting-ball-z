@@ -4,7 +4,7 @@ extends Node
 ##
 ## Players: each peer simulates its own character and sends a PlayerStateCodec record to the host
 ## (unreliable, game/player_send_rate Hz). The host validates it (teleport sequence, ordering,
-## speed against its own stamina model, out-of-bounds), corrects with a sequenced teleport when
+## speed against PlayerConfig, out-of-bounds), corrects with a sequenced teleport when
 ## needed, and relays accepted records of every player to all clients in one packet. Remote
 ## characters interpolate through SnapshotBuffer. A client can only ever send its own state: the
 ## host derives the identity from the transport peer, never from packet content.
@@ -155,7 +155,6 @@ func _physics_process(delta: float) -> void:
 			var rec: Dictionary = _records.get(me.user_id, {})
 			if not rec.is_empty():
 				rec.pos = me.global_position
-				rec.stamina.value = me.stamina.value
 			if world.is_out_of_bounds(me.global_position):
 				recover_player(me.user_id, "out of bounds")
 			else:
@@ -203,13 +202,12 @@ func _local_state(me: PlayerCharacter) -> Dictionary:
 	_local_seq = (_local_seq + 1) & 0xFFFF
 	var flags := 0
 	if me.grounded: flags |= PlayerStateCodec.FLAG_GROUNDED
-	if me.sprinting: flags |= PlayerStateCodec.FLAG_SPRINT
 	if me.crouched: flags |= PlayerStateCodec.FLAG_CROUCH
 	if me.flashlight_on: flags |= PlayerStateCodec.FLAG_FLASHLIGHT
 	return {
 		order = int(Session.roster.get(me.user_id, {}).get("order", 0)), seq = _local_seq, tp = _local_tp,
 		t = Time.get_ticks_msec(), pos = me.global_position, vel = me.velocity, yaw = me.rotation.y,
-		pitch = me.pitch, flags = flags, stamina = me.stamina.ratio(), jump = me.jump_count,
+		pitch = me.pitch, flags = flags, jump = me.jump_count,
 		land = me.land_count, land_strength = me.land_strength, action_seq = me.action_seq,
 		action = me.action_name,
 	}
@@ -236,7 +234,7 @@ func _rpc_state(bytes: PackedByteArray) -> void:
 	# B06-W03: the claimed velocity drives the proxy, footsteps and throws: keep it plausible.
 	var cfg := player_config()
 	var v: Vector3 = s.vel
-	var hv := Vector2(v.x, v.z).limit_length(cfg.sprint_speed * 1.5)
+	var hv := Vector2(v.x, v.z).limit_length(cfg.walk_speed * 1.5)
 	s.vel = Vector3(hv.x, clampf(v.y, -MAX_FALL_SPEED, cfg.jump_velocity * 1.5), hv.y)
 	var problem := _validate(rec, s)
 	if problem != "":
@@ -275,22 +273,19 @@ func _validate(rec: Dictionary, s: Dictionary) -> String:
 	rec.credit = float(rec.credit) - dt
 	var previous: Vector3 = rec.pos
 	var horizontal := Vector2(pos.x - previous.x, pos.z - previous.z).length()
-	var sprint_claimed := int(s.flags) & PlayerStateCodec.FLAG_SPRINT != 0
-	var stamina: Stamina = rec.stamina
-	stamina.tick(dt, sprint_claimed and horizontal / dt > cfg.min_step_speed)
-	var max_speed := cfg.sprint_speed if stamina.can_sprint() else cfg.walk_speed
+	# PBZ-010: no sprint or stamina; PBZ-026 extends this budget for dodges, jumps and impulses.
+	var max_speed := cfg.walk_speed
 	var excess := maxf(0.0, horizontal - max_speed * dt * 1.15 - 0.05)
 	var rise := pos.y - previous.y
 	excess += maxf(0.0, rise - (cfg.jump_velocity * dt + cfg.step_height + 0.15))
 	rec.budget = maxf(0.0, float(rec.budget) - dt * 0.5) + excess
 	if excess > 3.0 or rec.budget > 2.0:
-		return "moved %.2f m more than allowed (stamina %.0f)" % [excess if excess > 3.0 else float(rec.budget), stamina.value]
+		return "moved %.2f m more than allowed" % (excess if excess > 3.0 else float(rec.budget))
 	return ""
 
 
 func _new_record(player: PlayerCharacter) -> Dictionary:
-	var stamina := Stamina.new(player.config if player.config else player_config())
-	return {tp = 0, seq = 0, has_seq = false, t = 0, pos = player.global_position, budget = 0.0, stamina = stamina}
+	return {tp = 0, seq = 0, has_seq = false, t = 0, pos = player.global_position, budget = 0.0}
 
 
 ## Host: moves a player (validation correction or recovery). The owner applies it and
@@ -306,12 +301,12 @@ func teleport_player(user_id: String, pos: Vector3, yaw: float, reason: String =
 	rec.budget = 0.0
 	_relay.erase(user_id)
 	if user_id == Session.local_user_id():
-		_apply_teleport(rec.tp, pos, yaw, rec.stamina.value, reason)
+		_apply_teleport(rec.tp, pos, yaw, reason)
 	else:
 		player.reset_net_state(pos, yaw)
 		var peer := Session.peer_for_user(user_id)
 		if peer > 0:
-			_rpc_teleport.rpc_id(peer, rec.tp, pos, yaw, float(rec.stamina.value), reason)
+			_rpc_teleport.rpc_id(peer, rec.tp, pos, yaw, reason)
 
 
 ## Host: out-of-bounds (or other technical) recovery. Not a death or health mechanic: the held
@@ -544,17 +539,16 @@ func _rpc_states(packet: PackedByteArray) -> void:
 
 
 @rpc("authority", "call_remote", "reliable")
-func _rpc_teleport(tp: int, pos: Vector3, yaw: float, stamina_value: float, reason: String) -> void:
-	_apply_teleport(tp, pos, yaw, stamina_value, reason)
+func _rpc_teleport(tp: int, pos: Vector3, yaw: float, reason: String) -> void:
+	_apply_teleport(tp, pos, yaw, reason)
 
 
-func _apply_teleport(tp: int, pos: Vector3, yaw: float, stamina_value: float, reason: String) -> void:
+func _apply_teleport(tp: int, pos: Vector3, yaw: float, reason: String) -> void:
 	_local_tp = tp
 	var me := local_player()
 	if me == null or not pos.is_finite():
 		return
 	me.teleport(pos, yaw)
-	me.stamina.value = clampf(stamina_value, 0.0, me.stamina.max_value)
 	if reason != "":
 		player_recovered.emit(me.user_id, reason)
 
@@ -566,7 +560,7 @@ func _apply_teleport(tp: int, pos: Vector3, yaw: float, stamina_value: float, re
 # it through the "players" and "entities" state sections (StateRegistry, WORLD scope).
 
 ## The world as this peer's authority sees it. On the host: remote players at their last
-## accepted state with the host's stamina model. {} entries when no world is loaded.
+## accepted state. {} entries when no world is loaded.
 func capture_snapshot() -> Dictionary:
 	var snap := {
 		version = SNAPSHOT_VERSION, protocol = Product.protocol_version(),
@@ -582,27 +576,25 @@ func capture_snapshot() -> Dictionary:
 	return snap
 
 
-## One player's restorable state: position, yaw, pitch, crouch, flashlight, stamina, held object.
+## One player's restorable state: position, yaw, pitch, crouch, flashlight, held object.
 func capture_player(user_id: String) -> Dictionary:
 	var player: PlayerCharacter = players.get(user_id)
 	if player == null:
 		return {}
 	var pos := player.global_position
-	var stamina := player.stamina.value
 	var rec: Dictionary = _records.get(user_id, {})
 	if not rec.is_empty() and user_id != Session.local_user_id():
 		pos = rec.pos
-		stamina = (rec.stamina as Stamina).value
 	var held := held_by(user_id)
 	return {
 		pos = pos, yaw = player.rotation.y, pitch = player.pitch, crouched = player.crouched,
-		flashlight = player.flashlight_on, stamina = stamina, holding = str(held.net_id) if held else "",
+		flashlight = player.flashlight_on, holding = str(held.net_id) if held else "",
 	}
 
 
 ## Host (or offline): applies a capture_snapshot() result to the running world of the same map
 ## and sends the outcome to every client: entities by net_id (apply_state + broadcast), players
-## present by user_id (teleported with yaw and stamina; held objects of absent players are
+## present by user_id (teleported with yaw; held objects of absent players are
 ## dropped). Crouch, pitch and flashlight stay owner-controlled: they are restored only for the
 ## host's own character. Unknown ids are skipped and logged. Returns false if incompatible.
 func restore_snapshot(snap: Dictionary) -> bool:
@@ -645,10 +637,6 @@ func restore_player(user_id: String, state: Dictionary) -> void:
 	var player: PlayerCharacter = players.get(user_id)
 	if player == null or not pos is Vector3 or not (pos as Vector3).is_finite():
 		return
-	var rec: Dictionary = _records.get(user_id, {})
-	if not rec.is_empty():
-		var model := rec.stamina as Stamina
-		model.value = clampf(float(state.get("stamina", model.value)), 0.0, model.max_value)
 	teleport_player(user_id, pos, float(state.get("yaw", 0.0)))
 	if user_id == Session.local_user_id():
 		player.pitch = float(state.get("pitch", 0.0))
@@ -706,9 +694,7 @@ func _on_authority(as_host: bool) -> void:
 	if as_host:
 		for user_id: String in players:
 			var player: PlayerCharacter = players[user_id]
-			var rec := _new_record(player)
-			(rec.stamina as Stamina).value = player.stamina.value
-			_records[user_id] = rec
+			_records[user_id] = _new_record(player)
 	for entity in entities:
 		if entity.has_method("on_authority_changed"):
 			entity.on_authority_changed(as_host)
@@ -772,7 +758,6 @@ func _restore_local(state: Dictionary) -> void:
 	_local_tp = int(state.get("tp", 0))
 	me.teleport(pos, float(state.get("yaw", me.rotation.y)))
 	me.pitch = float(state.get("pitch", 0.0))
-	me.stamina.value = clampf(float(state.get("stamina", me.stamina.value)), 0.0, me.stamina.max_value)
 	if bool(state.get("flashlight", false)) != me.flashlight_on:
 		me.set_flashlight(bool(state.get("flashlight", false)))
 

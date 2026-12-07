@@ -2,23 +2,24 @@ class_name PlayerCharacter
 extends CharacterBody3D
 ## Reusable networked first-person character (game/player/player.tscn).
 ##
-## Local mode (is_local): reads PlayerInput, simulates movement with CharacterBody3D (walk,
-## sprint with stamina, jump with coyote time and buffering, crouch with a standing-clearance
-## check, slopes, step-up for stairs), owns the camera rig and sends its state through WorldSync.
+## Local mode (is_local): reads PlayerInput, simulates movement with CharacterBody3D (walk, jump
+## with coyote time and buffering, crouch with a standing-clearance check, slopes, step-up for
+## stairs), owns the first-person camera rig and sends its state through WorldSync. Painting Ball Z
+## (PBZ-010): no sprint, stamina or third-person view; the flashlight, carrying, throwing and
+## dropping remain only for the demonstration test fixtures (scripted input, no binding).
 ## Remote mode: a proxy positioned from interpolated network states (WorldSync); it keeps its
 ## collision so players bump into each other, and animates/plays footsteps from that state.
 ##
 ## Visuals come from a replaceable CharacterRig (PlayerConfig.rig_scene). Gameplay parameters:
 ## PlayerConfig (game/player/default_player_config.tres). Camera preferences: CameraConfig and
-## Settings. Skin colour: Groups (apply_appearance). Nameplate: Nameplate (other players; the local
-## player only in third person when configured). See docs/features/player.md.
+## Settings. Skin colour: Groups (apply_appearance). Nameplate: Nameplate (other players only).
+## See docs/features/player.md.
 
 signal footstep(foot: int, gait: int)
 signal jumped
 signal landed(strength: float)
-signal view_changed(first_person: bool)
 
-enum Gait { IDLE, WALK, SPRINT, CROUCH }
+enum Gait { IDLE, WALK, CROUCH }
 
 const WORLD_LAYER := 1
 ## Flashlight position on the head: ahead of the first-person hands (no self-shadow). Pulled back
@@ -32,7 +33,6 @@ var user_id := ""
 var display_order := 0
 var is_local := false
 var input := PlayerInput.new()
-var stamina: Stamina
 ## Local player only: crosshair interaction (game/interaction/player_interactor.gd).
 var interactor: PlayerInteractor
 var rig: CharacterRig
@@ -43,7 +43,6 @@ var nameplate: Nameplate
 # Replicated movement state (owner-simulated, host-validated).
 var pitch := 0.0
 var crouched := false
-var sprinting := false
 var grounded := true
 var flashlight_on := false
 ## Event counters: a change tells remote peers that a jump/landing/action happened.
@@ -93,7 +92,6 @@ func setup(p_user_id: String, p_is_local: bool, p_config: PlayerConfig = null) -
 func _ready() -> void:
 	if config == null:
 		config = PlayerConfig.load_default()
-	stamina = Stamina.new(config)
 	_shape = (_collision.shape as CapsuleShape3D).duplicate() as CapsuleShape3D
 	_collision.shape = _shape
 	_shape.radius = config.radius
@@ -113,7 +111,7 @@ func _ready() -> void:
 	apply_appearance()
 	Groups.changed.connect(apply_appearance)
 	var plates := NameplateConfig.current()
-	if plates.active() and (not is_local or plates.show_local_third_person):
+	if plates.active() and not is_local:
 		nameplate = Nameplate.new()
 		nameplate.name = "Nameplate"
 		nameplate.player = self
@@ -130,9 +128,9 @@ func _ready() -> void:
 		camera_rig.name = "CameraRig"
 		camera_rig.player = self
 		add_child(camera_rig)
-		rig.set_view_mode(not camera_rig.third_person)
+		rig.set_view_mode(true)
 		interactor = PlayerInteractor.new(self)
-		var listener := AudioListener3D.new()  # hear from the head in first and third person
+		var listener := AudioListener3D.new()  # hear from the head
 		listener.name = "Listener"
 		head.add_child(listener)
 		listener.make_current()
@@ -163,8 +161,6 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	if is_local:
 		_apply_look(delta)
-		if input.consume("toggle_view") and PlayerCamera.third_person_enabled():
-			set_third_person(not camera_rig.third_person)
 		camera_rig.update_camera(delta)
 	else:
 		_remote_update(delta)
@@ -181,15 +177,14 @@ func _physics_process(delta: float) -> void:
 		return
 	if Session.is_frozen():
 		# Session freeze (late join, reconnection, host change; recovery.md "Freeze"): no
-		# movement, stamina change or interaction until the authoritative state is back.
+		# movement or interaction until the authoritative state is back.
 		velocity = Vector3.ZERO
-		sprinting = false
 		input.clear()
 		return
 	input.poll()
 	_update_crouch(delta, input.crouch)
 	_move(delta)
-	if input.consume("flashlight"):
+	if input.consume("flashlight"):  # test fixtures only (scripted input; no binding since PBZ-010)
 		set_flashlight(not flashlight_on)
 	interactor.update()
 
@@ -206,7 +201,7 @@ func aim_forward() -> Vector3:
 
 
 ## The crosshair's ray (global): the camera's view axis through the screen centre when this player
-## has a camera (first or third person, including head bob), otherwise the eye's aim. Local
+## has a camera (including head bob), otherwise the eye's aim. Local
 ## targeting uses it so the target is what the crosshair covers (playtest R01); reach and line of
 ## sight are still measured from the eye (aim_transform), as the host validates them.
 func crosshair_transform() -> Transform3D:
@@ -233,14 +228,7 @@ func horizontal_speed() -> float:
 
 
 func is_first_person() -> bool:
-	return is_local and camera_rig != null and not camera_rig.third_person
-
-
-func set_third_person(enabled: bool) -> void:
-	if camera_rig == null or camera_rig.third_person == enabled:
-		return
-	camera_rig.third_person = enabled
-	view_changed.emit(not enabled)
+	return is_local and camera_rig != null
 
 
 ## Starts a one-shot body animation that other players see (reach, throw, drop).
@@ -322,14 +310,7 @@ func _move(delta: float) -> void:
 	wish.y = 0.0
 	var moving_input := wish.length() > 0.1
 	var horizontal := Vector3(velocity.x, 0.0, velocity.z)
-	var wants_sprint := input.sprint and moving_input and not crouched and input.move.y > -0.1
-	sprinting = wants_sprint and stamina.can_sprint()
-	stamina.tick(delta, sprinting and horizontal.length() > config.min_step_speed)
-	if not stamina.can_sprint():
-		sprinting = false  # exhausted: back to walking, movement continues
-		if wants_sprint:
-			input.end_toggle("sprint")
-	var speed := config.crouch_speed if crouched else (config.sprint_speed if sprinting else config.walk_speed)
+	var speed := config.crouch_speed if crouched else config.walk_speed
 	var accel := config.air_acceleration
 	if is_on_floor():
 		accel = config.ground_acceleration if moving_input else config.ground_deceleration
@@ -354,7 +335,6 @@ func _move(delta: float) -> void:
 		_jump_buffer = 0.0
 		_coyote = 0.0
 		jumped_now = true
-		stamina.on_jump()
 		jump_count = (jump_count + 1) % 256
 		rig.play_action(&"jump")
 		jumped.emit()
@@ -457,7 +437,7 @@ func register_landing(strength: float) -> void:
 ## and a character standing still never produces footsteps.
 func update_gait(delta: float, speed: float) -> void:
 	if grounded and speed > config.min_step_speed:
-		gait = Gait.CROUCH if crouched else (Gait.SPRINT if sprinting else Gait.WALK)
+		gait = Gait.CROUCH if crouched else Gait.WALK
 	else:
 		gait = Gait.IDLE
 		return
@@ -496,7 +476,7 @@ func reset_net_state(pos: Vector3, yaw: float) -> void:
 	velocity = Vector3.ZERO
 
 
-## Remote proxies: the state from a late-join or reconnect snapshot, so players that send no
+## Remote proxies: the state from a reconnect or migration snapshot, so players that send no
 ## updates (reserved players) still show where they are, facing, crouch and flashlight.
 func restore_remote(state: Dictionary) -> void:
 	var pos: Variant = state.get("pos")
@@ -508,7 +488,6 @@ func restore_remote(state: Dictionary) -> void:
 		_set_crouched(bool(state.get("crouched", false)))
 	crouch_amount = 1.0 if crouched else 0.0
 	set_flashlight(bool(state.get("flashlight", false)))
-	stamina.value = clampf(float(state.get("stamina", stamina.value)), 0.0, stamina.max_value)
 
 
 ## Local player: applies a host correction or recovery (position, facing, zero velocity).
@@ -519,7 +498,6 @@ func teleport(pos: Vector3, yaw: float) -> void:
 	velocity = Vector3.ZERO
 	_coyote = 0.0
 	_jump_buffer = 0.0
-	sprinting = false
 	if crouched and can_stand():
 		_set_crouched(false)
 	input.clear()
@@ -537,10 +515,8 @@ func _remote_update(delta: float) -> void:
 	var crouch_flag := flags & PlayerStateCodec.FLAG_CROUCH != 0
 	if crouch_flag != crouched:
 		_set_crouched(crouch_flag)
-	sprinting = flags & PlayerStateCodec.FLAG_SPRINT != 0
 	grounded = flags & PlayerStateCodec.FLAG_GROUNDED != 0
 	set_flashlight(flags & PlayerStateCodec.FLAG_FLASHLIGHT != 0)
-	stamina.value = float(s.stamina) * stamina.max_value
 	if _net_jump == -1:
 		_net_jump = int(s.jump)
 		_net_land = int(s.land)

@@ -4,11 +4,12 @@ extends Resource
 ## movement against the same resource). Default: res://game/player/default_player_config.tres,
 ## chosen by project setting game/player_config. Edit it in the inspector; no code changes needed.
 ## Local presentation preferences (camera effects, FOV, sensitivity) live in CameraConfig and
-## Settings instead, because they never affect other players.
+## Settings instead, because they never affect other players. PBZ-010 removed sprint and stamina
+## (GAME.md: no sprint/stamina); Painting Ball Z movement values come with M02 (BALANCE.md).
+## Interaction, carrying and flashlight values serve the demonstration test fixtures only.
 
 @export_group("Movement")
 @export_range(0.5, 20.0, 0.1, "suffix:m/s") var walk_speed := 3.5
-@export_range(0.5, 20.0, 0.1, "suffix:m/s") var sprint_speed := 6.0
 @export_range(0.2, 10.0, 0.1, "suffix:m/s") var crouch_speed := 1.5
 @export_range(1.0, 200.0, 0.5, "suffix:m/s²") var ground_acceleration := 30.0
 @export_range(1.0, 200.0, 0.5, "suffix:m/s²") var ground_deceleration := 40.0
@@ -44,20 +45,9 @@ extends Resource
 @export_range(-89.0, 0.0, 1.0, "suffix:°") var pitch_min := -85.0
 @export_range(0.0, 89.0, 1.0, "suffix:°") var pitch_max := 85.0
 
-@export_group("Stamina")
-@export_range(1.0, 1000.0, 1.0) var stamina_max := 100.0
-@export_range(0.0, 200.0, 0.5, "suffix:/s") var stamina_sprint_cost := 15.0
-@export_range(0.0, 200.0, 0.5, "suffix:/s") var stamina_regen := 12.0
-@export_range(0.0, 10.0, 0.1, "suffix:s") var stamina_regen_delay := 1.0
-## After exhaustion, sprinting resumes only once stamina is back to this value.
-@export_range(0.0, 1000.0, 1.0) var stamina_resume_threshold := 25.0
-## Stamina used per jump (0 disables jump stamina).
-@export_range(0.0, 100.0, 0.5) var stamina_jump_cost := 5.0
-
 @export_group("Footsteps")
 ## Distance covered per footstep for each gait.
 @export_range(0.2, 4.0, 0.05, "suffix:m") var step_length_walk := 1.5
-@export_range(0.2, 4.0, 0.05, "suffix:m") var step_length_sprint := 1.85
 @export_range(0.2, 4.0, 0.05, "suffix:m") var step_length_crouch := 0.85
 ## Below this horizontal speed the character counts as standing still (no footsteps).
 @export_range(0.0, 2.0, 0.05, "suffix:m/s") var min_step_speed := 0.4
@@ -111,7 +101,6 @@ func pitch_limits() -> Vector2:
 
 func step_length(gait: int) -> float:
 	match gait:
-		PlayerCharacter.Gait.SPRINT: return step_length_sprint
 		PlayerCharacter.Gait.CROUCH: return step_length_crouch
 	return step_length_walk
 

@@ -1,8 +1,8 @@
 [gd_scene format=3]
 
-[ext_resource type="Material" path="res://world/test_map/materials/wall.tres" id="1_ae0pc"]
+[ext_resource type="Material" path="res://tests/fixtures/test_map/materials/wall.tres" id="1_ae0pc"]
 [ext_resource type="Script" path="res://game/objects/door.gd" id="2_w2q5r"]
-[ext_resource type="Material" path="res://world/test_map/materials/metal.tres" id="3_qj686"]
+[ext_resource type="Material" path="res://tests/fixtures/test_map/materials/metal.tres" id="3_qj686"]
 [ext_resource type="Script" path="res://game/audio/sound_emitter.gd" id="4_eawim"]
 [ext_resource type="Script" path="res://audio/acoustics/acoustic_zone.gd" id="5_s1ujb"]
 [ext_resource type="Script" path="res://audio/acoustics/acoustic_portal.gd" id="6_b1kpy"]

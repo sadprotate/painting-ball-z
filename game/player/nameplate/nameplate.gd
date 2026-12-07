@@ -1,7 +1,7 @@
 class_name Nameplate
 extends Label3D
 ## The player's name above its character (docs/features/player.md "Nameplates"). Created by
-## PlayerCharacter for other players (and, when configured, the local player in third person).
+## PlayerCharacter for other players (never the local player: Painting Ball Z is first-person only).
 ## Everything is evaluated locally from existing state (roster name, Groups teams, the active
 ## camera, physics): no network traffic. Grayscale text with a dark outline, camera-facing,
 ## constant on-screen size (optionally smaller and fading with distance), hidden behind walls and
@@ -96,7 +96,7 @@ func should_show() -> bool:
 	if not settings.active() or not player.visible or Session.is_away(player.user_id):
 		return false
 	if player.is_local:
-		return settings.show_local_third_person and player.camera_rig != null and player.camera_rig.third_person
+		return false
 	var me := Session.local_user_id()
 	return NameplateConfig.mode_allows(settings.visibility, Groups.config.teams_enabled, Groups.are_teammates(me, player.user_id))
 

@@ -4,13 +4,12 @@ extends Node
 ## feet (SurfaceLibrary). Every peer plays them for every character it shows, driven by the
 ## character's own (local or interpolated) movement, so no sound messages exist and nothing plays
 ## twice. On the host it also emits the matching gameplay noise events (GameNoise): footsteps at
-## crouch 20 % / walk 50 % / sprint 100 %, landings 80 % (NoiseConfig), times the surface's
+## crouch 20 % / walk 50 %, landings 80 % (NoiseConfig), times the surface's
 ## noise_multiplier. Volumes: docs/features/audio.md "Movement sounds".
 
 const STEP_VOLUME_DB := {
 	PlayerCharacter.Gait.CROUCH: -10.0,
 	PlayerCharacter.Gait.WALK: -4.0,
-	PlayerCharacter.Gait.SPRINT: 0.0,
 }
 const FLOOR_MASK := 1 | 4  # world, props
 

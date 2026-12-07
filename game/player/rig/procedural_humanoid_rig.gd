@@ -129,7 +129,8 @@ func update_pose(delta: float) -> void:
 	var move_dir := horizontal / speed if speed > 0.05 else Vector3.FORWARD
 	var moving := gait != PlayerCharacter.Gait.IDLE
 	_move_blend = move_toward(_move_blend, clampf(speed / 3.0, 0.0, 1.0) if moving else 0.0, delta * 5.0)
-	_sprint_blend = move_toward(_sprint_blend, 1.0 if gait == PlayerCharacter.Gait.SPRINT else 0.0, delta * 4.0)
+	# PBZ-010: no sprint gait; the running pose blends in with horizontal speed (fast movement).
+	_sprint_blend = move_toward(_sprint_blend, clampf((velocity_local.length() - 4.0) / 3.0, 0.0, 1.0), delta * 4.0)
 	_air_blend = move_toward(_air_blend, 0.0 if grounded else 1.0, delta * 6.0)
 	_hold_blend = move_toward(_hold_blend, 1.0 if hold_point != null else 0.0, delta * 7.0)
 	if hold_point != null:

@@ -14,7 +14,7 @@ var _camera: Camera3D
 
 
 func _ready() -> void:
-	map = (load("res://world/test_map/test_map.tscn") as PackedScene).instantiate() as MatchWorld
+	map = (load("res://tests/fixtures/test_map/test_map.tscn") as PackedScene).instantiate() as MatchWorld
 	add_child(map)
 	_camera = Camera3D.new()
 	add_child(_camera)

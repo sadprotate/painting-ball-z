@@ -1,10 +1,10 @@
 [gd_scene format=3]
 
-[ext_resource type="Material" path="res://world/test_map/materials/trim.tres" id="1_vx750"]
-[ext_resource type="Material" path="res://world/test_map/materials/concrete.tres" id="2_qh0ni"]
-[ext_resource type="Material" path="res://world/test_map/materials/metal.tres" id="3_gw41w"]
-[ext_resource type="Material" path="res://world/test_map/materials/wall.tres" id="4_cece0"]
-[ext_resource type="Material" path="res://world/test_map/materials/dark.tres" id="5_48cxl"]
+[ext_resource type="Material" path="res://tests/fixtures/test_map/materials/trim.tres" id="1_vx750"]
+[ext_resource type="Material" path="res://tests/fixtures/test_map/materials/concrete.tres" id="2_qh0ni"]
+[ext_resource type="Material" path="res://tests/fixtures/test_map/materials/metal.tres" id="3_gw41w"]
+[ext_resource type="Material" path="res://tests/fixtures/test_map/materials/wall.tres" id="4_cece0"]
+[ext_resource type="Material" path="res://tests/fixtures/test_map/materials/dark.tres" id="5_48cxl"]
 [ext_resource type="Script" path="res://game/objects/readable_sign.gd" id="6_mh1io"]
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_47hfy"]
@@ -484,7 +484,7 @@ title = "Movement course"
 text = "North: blocks of 0.3 m (walk up), 0.6 m (jump {jump}), 1.0 and 1.5 m (jump from the block before).
 Stairs to a platform with a walkable slope down the far side; beyond them a slope too steep to climb.
 South: a low tunnel, hold {crouch} to pass. You cannot stand up under the roof.
-Sprint {sprint} uses stamina; it refills after a short rest."
+No sprint or stamina in Painting Ball Z."
 
 [node name="OutOfBoundsSign" type="Node3D" parent="." unique_id=1928033197]
 transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, 46, 0, 2.5)

@@ -3035,10 +3035,14 @@ func _fire_phases() -> Array:
 		["gravity", {BalanceIds.Upgrade.MARKER_TIER: 6}, 2.0, false, 0],
 		["electric", fast, 2.0, false, 0],
 		["tap", {}, 2.6, true, 0],
-		# PBZ-031 (EQ-03): holding longer than the hopper lasts fires exactly its capacity.
+		# PBZ-031 (EQ-03): holding longer than the hopper lasts fires exactly its capacity (with a
+		# tank at least as large).
 		["hopper50", fast, 3.0, false, 50],
-		["hopper100", fast.merged({BalanceIds.Upgrade.HOPPER_CAPACITY: 1}), 5.6, false, 100],
-		["hopper200", fast.merged({BalanceIds.Upgrade.HOPPER_CAPACITY: 2}), 10.6, false, 200],
+		["hopper100", fast.merged({BalanceIds.Upgrade.HOPPER_CAPACITY: 1, BalanceIds.Upgrade.GAS_CAPACITY: 1}), 5.6, false, 100],
+		["hopper200", fast.merged({BalanceIds.Upgrade.HOPPER_CAPACITY: 2, BalanceIds.Upgrade.GAS_CAPACITY: 2}), 10.6, false, 200],
+		# PBZ-032 (EQ-06): with a 200 hopper the tank decides: exactly 50 and 100 shots.
+		["gas50", fast.merged({BalanceIds.Upgrade.HOPPER_CAPACITY: 2}), 3.0, false, 50],
+		["gas100", fast.merged({BalanceIds.Upgrade.HOPPER_CAPACITY: 2, BalanceIds.Upgrade.GAS_CAPACITY: 1}), 5.6, false, 100],
 	]
 
 
@@ -3061,6 +3065,13 @@ func _fire_for(me: PlayerCharacter, seconds: float, tap: bool) -> String:
 		await get_tree().create_timer(seconds).timeout
 	me.input.fire = false
 	return "%d|%d" % [Markers.local_fired - before, roundi(Session.host_msec() - t0)]
+
+
+## PBZ-031/PBZ-032: [paint, capacity, gas, gas capacity] after firing a phase's exact count from full.
+func _ammo_left(phase: Array) -> PackedInt32Array:
+	var l := Loadout.from_levels(phase[1])
+	var shots := int(phase[4])
+	return PackedInt32Array([l.hopper_capacity() - shots, l.hopper_capacity(), l.gas_capacity() - shots, l.gas_capacity()])
 
 
 ## Host: the accepted stamps of one player in one phase match what the player fired: every shot
@@ -3115,14 +3126,16 @@ func _host_fire() -> bool:
 		var report := (await _mark_wait("fired_" + name, 40)).strip_edges()
 		var interval := Builds.loadout(client).shot_interval() * 1000.0
 		await get_tree().create_timer(1.0).timeout  # the client's last shots arrive
-		# PBZ-031: after emptying the hopper the client forges one more shot: refused, nothing spent.
-		var expected_refusals := [ShotClock.Refusal.EMPTY] if exact == 50 else []
+		# PBZ-031/PBZ-032: after emptying the hopper (gas) the client forges one more shot: refused,
+		# nothing spent.
+		var expected_refusals := ([ShotClock.Refusal.EMPTY] if name == "hopper50" else [ShotClock.Refusal.NO_GAS]) if name in ["hopper50", "gas50"] else []
 		if not await _step("%s: refusals %s" % [name, str(expected_refusals)], func() -> bool: return refused.get(client, []) == expected_refusals \
 				and not refused.has(mine), 3): return false
 		if not _fire_ok("%s client" % name, stamps.get(client, []), report, interval, bool(phase[3]), exact): return false
 		if not _fire_ok("%s host" % name, stamps.get(mine, []), own, interval, bool(phase[3]), exact): return false
-		if exact > 0 and not await _step("%s: both hoppers empty on the host" % name, func() -> bool:
-				return Markers.ammo_of(client).paint == 0 and Markers.ammo_of(mine).paint == 0 and Markers.local_ammo.paint == 0, 2): return false
+		var left := _ammo_left(phase)
+		if exact > 0 and not await _step("%s: %s left on the host" % [name, str(left)], func() -> bool:
+				return Markers.ammo_of(client).to_wire() == left and Markers.ammo_of(mine).to_wire() == left and Markers.local_ammo.to_wire() == left, 2): return false
 	# Forged requests (a modified client): faster than the marker, ahead of the clock, repeated,
 	# too old, implausible origin, no direction. One shot of the burst and the final valid shot pass.
 	Builds.set_levels(client, {BalanceIds.Upgrade.MARKER_TIER: 6, BalanceIds.Upgrade.ELECTRIC_FEED: 1})
@@ -3157,16 +3170,18 @@ func _client_fire() -> bool:
 		var capacity := Loadout.from_levels(phase[1]).hopper_capacity()
 		if not await _step("%s: build replicated (%.0f shots/s), hopper refilled" % [name, rate], func() -> bool:
 				return is_equal_approx(me.loadout.fire_rate(), rate) and Markers.local_ammo != null and Markers.local_ammo.paint == capacity \
-				and Markers.local_ammo.capacity == capacity, 10): return false
+				and Markers.local_ammo.capacity == capacity and Markers.local_ammo.gas == Loadout.from_levels(phase[1]).gas_capacity(), 10): return false
 		var report := await _fire_for(me, float(phase[2]), bool(phase[3]))
 		if int(phase[4]) > 0:
-			if not await _step("%s: predicted hopper empty, no correction" % name, func() -> bool:
-					return Markers.local_ammo.paint == 0 and Markers.local_corrections == 0, 2): return false
-		if int(phase[4]) == 50:
+			var left := _ammo_left(phase)
+			if not await _step("%s: predicted %s left, no correction" % [name, str(left)], func() -> bool:
+					return Markers.local_ammo.to_wire() == left and Markers.local_corrections == 0, 2): return false
+		if name in ["hopper50", "gas50"]:
+			var reason := ShotClock.Refusal.EMPTY if name == "hopper50" else ShotClock.Refusal.NO_GAS
 			Markers._seq += 1
 			Markers._rpc_fire.rpc_id(1, Markers._seq, roundi(Session.host_msec()), me.aim_transform().origin, me.aim_forward())
-			if not await _step("empty hopper: forged shot refused", func() -> bool:
-					return refusals == [ShotClock.Refusal.EMPTY] and Markers.local_ammo.paint == 0, 5): return false
+			if not await _step("%s: forged shot refused (%s)" % [name, ShotClock.refusal_text(reason)], func() -> bool:
+					return refusals == [reason] and Markers.local_ammo.to_wire() == _ammo_left(phase), 5): return false
 			refusals.clear()
 		_mark("fired_" + name, report)
 	await _mark_wait("fire_cheat", 60)

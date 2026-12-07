@@ -3395,7 +3395,7 @@ func test_hopper_combinations() -> void:
 		for electric in [0, 1]:
 			for capacity_tier in b.hopper_capacities.size():
 				var l := Loadout.from_levels({BalanceIds.Upgrade.MARKER_TIER: tier, BalanceIds.Upgrade.ELECTRIC_FEED: electric,
-					BalanceIds.Upgrade.HOPPER_CAPACITY: capacity_tier})
+					BalanceIds.Upgrade.HOPPER_CAPACITY: capacity_tier, BalanceIds.Upgrade.GAS_CAPACITY: capacity_tier})  # tank as large: the hopper decides
 				var feed := b.electric_feed_rate if electric == 1 else b.gravity_feed_rate
 				var rate := minf(b.marker_rates[tier], feed)
 				var ok := is_equal_approx(l.fire_rate(), rate) and l.feed_limited() == (feed < b.marker_rates[tier]) \
@@ -3420,21 +3420,36 @@ func test_hopper_combinations() -> void:
 		b.marker_rates.size() * 2 * b.hopper_capacities.size(), detail])
 
 
-## PBZ-031: the hopper model (fill, spend, empty, wire format) and the owner's prediction:
-## authoritative state at the acknowledged event plus a replay of the later ones; refills are not
-## corrections; stale versions ignored; malformed data refused.
+## PBZ-031/PBZ-032 (EQ-03, EQ-06): the ammunition model (fill, one paintball and one gas per shot,
+## no shot without either, wire format) and the owner's prediction: authoritative state at the
+## acknowledged event plus a replay of the later ones; refills are not corrections; stale
+## versions ignored; malformed data refused.
 func test_marker_ammo() -> void:
-	var l := Loadout.from_levels({BalanceIds.Upgrade.HOPPER_CAPACITY: 1})
+	var l := Loadout.from_levels({BalanceIds.Upgrade.HOPPER_CAPACITY: 1, BalanceIds.Upgrade.GAS_CAPACITY: 2})
 	var ammo := MarkerAmmo.full(l)
-	check(ammo.paint == 100 and ammo.capacity == 100 and ammo.can_fire(), "ammo: a full 100 hopper")
+	check(ammo.paint == 100 and ammo.capacity == 100 and ammo.gas == 200 and ammo.gas_capacity == 200 and ammo.can_fire(),
+		"ammo: a full 100 hopper and 200 tank")
 	for i in 100:
 		ammo.spend()
-	check(ammo.paint == 0 and not ammo.can_fire() and not ammo.spend() and ammo.paint == 0, "ammo: empty hopper cannot fire, never negative")
+	check(ammo.paint == 0 and ammo.gas == 100 and ammo.lack() == MarkerAmmo.Lack.PAINT and not ammo.spend() and ammo.gas == 100,
+		"ammo: one paintball and one gas per shot; an empty hopper cannot fire and spends no gas")
+	var tank := MarkerAmmo.full(Loadout.from_levels({BalanceIds.Upgrade.HOPPER_CAPACITY: 2}))
+	for i in 60:
+		tank.spend()
+	check(tank.paint == 150 and tank.gas == 0 and tank.lack() == MarkerAmmo.Lack.GAS and not tank.spend() and tank.paint == 150,
+		"ammo: an empty tank cannot fire and spends no paintball (50 shots)")
+	for gas_tier in 3:
+		var t := MarkerAmmo.full(Loadout.from_levels({BalanceIds.Upgrade.HOPPER_CAPACITY: 2, BalanceIds.Upgrade.GAS_CAPACITY: gas_tier}))
+		var n := 0
+		while t.spend():
+			n += 1
+		check(n == [50, 100, 200][gas_tier], "ammo: a %d-shot tank fires %d shots" % [[50, 100, 200][gas_tier], n])
 	ammo.fill(Loadout.starting())
-	check(ammo.paint == 50 and ammo.capacity == 50, "ammo: fill follows the build")
-	check(MarkerAmmo.from_wire(ammo.to_wire()).equals(ammo) and MarkerAmmo.from_wire(PackedInt32Array([51, 50])) == null
-		and MarkerAmmo.from_wire(PackedInt32Array([-1, 50])) == null and MarkerAmmo.from_wire([1, 2]) == null
-		and MarkerAmmo.from_wire(PackedInt32Array([1])) == null, "ammo: wire round trip, malformed data refused")
+	check(ammo.to_wire() == PackedInt32Array([50, 50, 50, 50]), "ammo: fill follows the build (hopper and tank)")
+	check(MarkerAmmo.from_wire(ammo.to_wire()).equals(ammo) and MarkerAmmo.from_wire(PackedInt32Array([51, 50, 1, 50])) == null
+		and MarkerAmmo.from_wire(PackedInt32Array([1, 50, 51, 50])) == null and MarkerAmmo.from_wire(PackedInt32Array([-1, 50, 1, 50])) == null
+		and MarkerAmmo.from_wire([1, 2, 1, 2]) == null and MarkerAmmo.from_wire(PackedInt32Array([1, 2])) == null,
+		"ammo: wire round trip, malformed data refused")
 	Session._reset_session()
 	Markers._reset_ammo()
 	Markers.local_ammo = MarkerAmmo.full(Loadout.starting())
@@ -3442,27 +3457,28 @@ func test_marker_ammo() -> void:
 	for seq in range(1, 6):
 		Markers.local_ammo.spend()
 		Markers._pending.append([seq, Markers.EVENT_SHOT])
-	Markers.apply_ammo(1, 3, PackedInt32Array([47, 50]))
-	check(Markers.local_ammo.paint == 45 and Markers._pending.size() == 2 and Markers.local_corrections == 0,
+	Markers.apply_ammo(1, 3, PackedInt32Array([47, 50, 47, 50]))
+	check(Markers.local_ammo.to_wire() == PackedInt32Array([45, 50, 45, 50]) and Markers._pending.size() == 2 and Markers.local_corrections == 0,
 		"ammo: acknowledged state + replay of unprocessed shots = prediction (no correction)")
-	Markers.apply_ammo(2, 4, PackedInt32Array([47, 50]))  # the host refused shot 4
-	check(Markers.local_ammo.paint == 46 and Markers._pending.size() == 1 and Markers.local_corrections == 1,
-		"ammo: a refused shot is given back")
-	Markers.apply_ammo(2, 5, PackedInt32Array([10, 50]))
+	Markers.apply_ammo(2, 4, PackedInt32Array([47, 50, 47, 50]))  # the host refused shot 4
+	check(Markers.local_ammo.paint == 46 and Markers.local_ammo.gas == 46 and Markers._pending.size() == 1 and Markers.local_corrections == 1,
+		"ammo: a refused shot is given back (paintball and gas)")
+	Markers.apply_ammo(2, 5, PackedInt32Array([10, 50, 10, 50]))
 	check(Markers.local_ammo.paint == 46, "ammo: an older or repeated version is ignored")
-	Markers.apply_ammo(3, 5, PackedInt32Array([100, 100]), true)
+	Markers.apply_ammo(3, 5, PackedInt32Array([100, 100, 50, 50]), true)
 	check(Markers.local_ammo.paint == 100 and Markers._pending.is_empty() and Markers.local_corrections == 1, "ammo: a refill is not a correction")
-	Markers.apply_ammo(4, 5, PackedInt32Array([200, 100]))
+	Markers.apply_ammo(4, 5, PackedInt32Array([200, 100, 1, 50]))
 	check(Markers.local_ammo.paint == 100 and Markers._applied_version == 3, "ammo: malformed host data ignored")
 	Markers._applied_epoch = Session.epoch + 7  # a new authority epoch starts its versions again
-	Markers.apply_ammo(1, 0, PackedInt32Array([30, 50]), true)
-	check(Markers.local_ammo.paint == 30, "ammo: a new host's first version is applied")
-	check(Markers.validate_ammo({"p1": PackedInt32Array([3, 50])}) == "" and Markers.validate_ammo({"p1": PackedInt32Array([60, 50])}) != ""
-		and Markers.validate_ammo({1: PackedInt32Array([3, 50])}) != "" and Markers.validate_ammo(null) == "", "ammo: section validation")
+	Markers.apply_ammo(1, 0, PackedInt32Array([30, 50, 20, 50]), true)
+	check(Markers.local_ammo.paint == 30 and Markers.local_ammo.gas == 20, "ammo: a new host's first version is applied")
+	check(Markers.validate_ammo({"p1": PackedInt32Array([3, 50, 3, 50])}) == "" and Markers.validate_ammo({"p1": PackedInt32Array([60, 50, 3, 50])}) != ""
+		and Markers.validate_ammo({1: PackedInt32Array([3, 50, 3, 50])}) != "" and Markers.validate_ammo(null) == "", "ammo: section validation")
 	Session.is_host = true
-	Markers._restore_ammo({"p1": PackedInt32Array([12, 100])}, {as_host = true})
-	check(Markers.ammo_of("p1").paint == 12 and Markers.ammo_of("p2").paint == 50, "ammo: the new host restores hoppers; unknown players start full")
-	Markers._restore_ammo({"p1": PackedInt32Array([40, 100])}, {})
+	Markers._restore_ammo({"p1": PackedInt32Array([12, 100, 7, 50])}, {as_host = true})
+	check(Markers.ammo_of("p1").paint == 12 and Markers.ammo_of("p1").gas == 7 and Markers.ammo_of("p2").paint == 50,
+		"ammo: the new host restores hoppers and tanks; unknown players start full")
+	Markers._restore_ammo({"p1": PackedInt32Array([40, 100, 40, 50])}, {})
 	check(Markers.ammo_of("p1").paint == 12, "ammo: clients ignore snapshot copies")
 	Markers._reset_ammo()
 	Session._reset_session()

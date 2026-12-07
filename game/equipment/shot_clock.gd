@@ -14,11 +14,12 @@ extends RefCounted
 ## shot is placed at its stamp, so delaying shots to release them together gains nothing either
 ## (projectile simulation starts each from its own time, PBZ-178).
 
-## Codes travel to the shooter: append only. EMPTY (PBZ-031): no paintball in the hopper.
-enum Refusal { OK, REPEATED, TOO_FAST, TOO_OLD, AHEAD, NOT_PLAYING, BAD_AIM, BAD_ORIGIN, EMPTY }
+## Codes travel to the shooter: append only. EMPTY (PBZ-031): no paintball in the hopper; NO_GAS
+## (PBZ-032): the gas tank is empty.
+enum Refusal { OK, REPEATED, TOO_FAST, TOO_OLD, AHEAD, NOT_PLAYING, BAD_AIM, BAD_ORIGIN, EMPTY, NO_GAS }
 const REFUSAL_TEXT: Array[String] = ["accepted", "repeated or out-of-order shot", "faster than the marker allows",
 	"too old", "stamped ahead of the host's clock", "player not in play", "invalid aim direction", "fired from an implausible position",
-	"hopper empty"]
+	"hopper empty", "gas tank empty"]
 ## Whole-millisecond stamps: spacing may be up to this much shorter than the exact interval.
 const SPACING_TOLERANCE_MS := 1.0
 

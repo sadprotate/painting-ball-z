@@ -11,7 +11,7 @@ extends GameSystem
 ## (local_refused) and are logged at most once per second. The host never trusts the shooter's
 ## identity (transport sender, GameSystem.request_user) and floods are dropped by a rate budget.
 ##
-## PBZ-031: ammunition (MarkerAmmo: the hopper) is accounted by the host and predicted by the
+## PBZ-031/PBZ-032: ammunition (MarkerAmmo: hopper and gas tank) is accounted by the host and predicted by the
 ## owner. The owner applies its own shots at once and keeps them in a log until the host has
 ## processed them; the host sends the owner its authoritative ammunition with the sequence number
 ## of the last event it processed (`_rpc_ammo`: at once after a refusal or a refill, otherwise at
@@ -278,7 +278,7 @@ func host_fire(user: String, peer: int, seq: int, stamp: int, origin: Vector3, d
 		reason = _check_aim(player, origin, direction, maxf(0.0, now - float(stamp)) * 0.001)
 	var ammo := ammo_of(user)
 	if reason == ShotClock.Refusal.OK and not ammo.can_fire():
-		reason = ShotClock.Refusal.EMPTY
+		reason = ShotClock.Refusal.EMPTY if ammo.lack() == MarkerAmmo.Lack.PAINT else ShotClock.Refusal.NO_GAS
 	if seq > int(_processed.get(user, 0)):
 		_processed[user] = seq
 	if reason != ShotClock.Refusal.OK:
@@ -356,14 +356,20 @@ func _send_ammo(user: String, refill: bool = false) -> void:
 		WorldSync.send_gameplay(func() -> void: _rpc_ammo.rpc_id(peer, version, ack, data, refill), true)
 
 
+## A purchase that changes the hopper or tank capacity fills both (builds change between rounds,
+## whose start refills everything anyway).
 func _on_build_changed(user: String) -> void:
-	if Session.is_host and _ammo.has(user) and (_ammo[user] as MarkerAmmo).capacity != Builds.loadout(user).hopper_capacity():
+	if not Session.is_host or not _ammo.has(user):
+		return
+	var ammo := _ammo[user] as MarkerAmmo
+	var loadout := Builds.loadout(user)
+	if ammo.capacity != loadout.hopper_capacity() or ammo.gas_capacity != loadout.gas_capacity():
 		host_refill(user)
 
 
 func _on_eliminated(user: String, _cause: StringName) -> void:
 	if Session.is_host:
-		host_refill(user)  # respawning restores the hopper (GAME.md §7.2)
+		host_refill(user)  # respawning restores the hopper and the gas (GAME.md §7.2)
 
 
 # --- Ammunition section (new host only) ------------------------------------------------------------

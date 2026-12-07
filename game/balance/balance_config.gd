@@ -109,6 +109,9 @@ extends Resource
 ## PBZ-037: muzzle height of the level shot over level ground that defines a barrel's effective range
 ## (Loadout.effective_range(); BALANCE.md §5.4 example: 1.5 m, so 12 m stock to 30 m extreme-range).
 @export_range(0.1, 10.0, 0.05, "suffix:m") var range_reference_height := 1.5
+## PBZ-039: the paintball's radius against player volumes (0.68 in = 17.3 mm calibre); world
+## geometry is tested with the ball's centre.
+@export_range(0.0, 0.1, 0.0001, "suffix:m") var projectile_radius := 0.0086
 
 @export_group("Upgrades")
 ## Multiplier of the level price formula ceil(base_price × multiplier^level).
@@ -499,6 +502,8 @@ func validate() -> PackedStringArray:
 		errors.append("decal fade ends before the hold")
 	if co2_puff_seconds <= 0.0 or co2_puff_intensity > 1.0 or co2_cloud_max > 1.0:
 		errors.append("CO2 puff duration must be positive, puff and cloud intensities at most 1")
+	if not is_finite(projectile_radius) or projectile_radius < 0.0 or projectile_radius > 0.1:
+		errors.append("projectile_radius must be between 0 and 0.1 m")
 	_check_table(errors, "gravity", gravity_multipliers.size(), gravity_weights.size())
 	_check_weights(errors, "gravity_weights", gravity_weights)
 	if not gravity_multipliers.has(1.0):

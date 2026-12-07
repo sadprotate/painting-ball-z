@@ -4034,3 +4034,55 @@ func test_paintball_view() -> void:
 	check(view.count() == 0 and view.multimesh.visible_instance_count == 0, "paintball view: clear")
 	view.free()
 	check(Projectiles.paint_color("nobody-here") == PaintballView.PAINT_DEFAULT, "paintball view: default paint colour without a team or player colour")
+
+
+## PBZ-039: the host flight hits players through the lag-compensation rewind: a target crossing at
+## 8 m/s, led as the shooter's screen showed it (150 ms view delay), is hit in the head or torso with
+## the flight's rewind and missed without; the result point lies on the flight at the result time;
+## the projectile radius is validated.
+func test_projectile_hits() -> void:
+	var config := PlayerConfig.load_default()
+	var target := PoseHistory.new()
+	for i in 121:
+		var t := i * 1000.0 / 60.0
+		target.record(t, Vector3(8.0 * t * 0.001, 0, -20), 0.0, 0.0, 0.0)
+	var g := Ballistics.gravity(Balance.active(), 1.0)
+	var origin := Vector3(0, 1.6, 0)
+	var fire := 600.0
+	var flight_sec := 0.35
+	var results := {}
+	for aim_height: float in [1.0, 1.48]:
+		var seen := Vector3(8.0 * (fire + flight_sec * 1000.0 - 150.0) * 0.001, aim_height, -20)
+		var v := (seen - origin - g * (0.5 * flight_sec * flight_sec)) / flight_sec
+		for rewind: float in [150.0, 0.0]:
+			var flight := ProjectileFlight.launch("shooter", 1, fire, origin, v, g, 8.0, rewind, Balance.active().projectile_radius)
+			var result := {}
+			var now := fire
+			while result.is_empty() and now < fire + 1000.0:
+				now += 1000.0 / 60.0
+				result = flight.advance(null, now, null, {"target": target}, config)
+			var on_path := result.is_empty() or (result.point as Vector3).distance_to(flight.position_at(float(result.time))) < 0.002
+			results["%.2f/%d" % [aim_height, rewind]] = ("" if result.is_empty() else "%s %s %s" % [ProjectileFlight.KIND_NAMES[int(result.kind)],
+				result.target, result.part]) + ("" if on_path else " off-path")
+	check(str(results["1.00/150"]).begins_with("body target") and results["1.48/150"] == "head target head" and results["1.00/0"] == ""
+		and results["1.48/0"] == "", "projectile hits: a lead on the shooter's screen hits with the rewind, misses without %s" % str(results))
+	var was_host := Session.is_host
+	Session.is_host = true  # host time = local ticks
+	var now := Session.host_msec()
+	Projectiles._note_fire_delay("delay-a", now - 90.0)
+	Projectiles._note_fire_delay("delay-a", now - 70.0)
+	var smallest := Projectiles.one_way_ms("delay-a")
+	Projectiles._note_fire_delay("delay-a", now + 20.0)  # a stamp ahead of the host clock counts as 0
+	Projectiles._note_fire_delay("delay-b", now - 40.0)
+	Projectiles.fire_delays["delay-b"][0][0] = now - Projectiles.FIRE_DELAY_WINDOW_MS - 1.0  # too old: the round trip again
+	Session.pings["delay-b"] = 120
+	check(absf(smallest - 70.0) < 1.0 and is_equal_approx(Projectiles.one_way_ms("delay-a"), 0.0) and is_equal_approx(Projectiles.one_way_ms("delay-b"), 60.0)
+		and is_equal_approx(Projectiles.rewind_ms("delay-b"), 160.0), "projectile hits: one-way delay = smallest recent fire-request delay, else half the round trip")
+	Projectiles._note_fire_delay("delay-c", now - 300.0)
+	check(is_equal_approx(Projectiles.rewind_ms("delay-c"), 250.0), "projectile hits: the rewind stays capped")
+	Projectiles.fire_delays.clear()
+	Session.pings.erase("delay-b")
+	Session.is_host = was_host
+	var balance := BalanceConfig.new()
+	balance.projectile_radius = -0.01
+	check(balance.validate().has("projectile_radius must be between 0 and 0.1 m"), "projectile hits: invalid projectile radius refused")

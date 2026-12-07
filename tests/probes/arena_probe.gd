@@ -10,6 +10,10 @@
 ## shot does not tunnel, a high shot over the wall leaves the arena, a vertical shot expires at the
 ## lifetime, an origin inside a wall ends there, and a late request caught up at once ends exactly
 ## where frame-by-frame stepping does.
+## PBZ-039: the same flights against stickman targets beside the wall: head and torso shots classify
+## HEAD and BODY, a fast low ball hits a shin, a target behind the wall is never hit (the wall
+## ends the ball), a target just in front of it is, the nearer of two targets in line is hit, the
+## shooter is never its own target; the muzzle guard ends a shot whose origin is behind the wall.
 ## Exit 0 = all checks passed.
 extends Node3D
 
@@ -215,15 +219,17 @@ func _frames(count: int) -> void:
 
 
 ## PBZ-038: flights stepped like the host does (one physics frame per step) unless `at_once`.
-func _fly(space: PhysicsDirectSpaceState3D, from: Vector3, velocity: Vector3, at_once: bool = false) -> Dictionary:
+func _fly(space: PhysicsDirectSpaceState3D, from: Vector3, velocity: Vector3, at_once: bool = false, targets: Dictionary = {}) -> Dictionary:
 	var g := Ballistics.gravity(Balance.active(), map.gravity_multiplier_value())
-	var flight := ProjectileFlight.launch("probe", 1, 1000.0, from, velocity, g, Balance.active().projectile_lifetime)
+	var flight := ProjectileFlight.launch("probe", 1, 1000.0, from, velocity, g, Balance.active().projectile_lifetime, 0.0,
+		Balance.active().projectile_radius)
+	var config := PlayerConfig.load_default()
 	if at_once:
-		return flight.advance(space, 1000.0 + 12000.0, map)
+		return flight.advance(space, 1000.0 + 12000.0, map, targets, config)
 	var now := 1000.0
 	for i in 800:
 		now += 1000.0 / 60.0
-		var result := flight.advance(space, now, map)
+		var result := flight.advance(space, now, map, targets, config)
 		if not result.is_empty():
 			return result
 	return {}
@@ -275,3 +281,45 @@ func _projectile_checks(space: PhysicsDirectSpaceState3D) -> void:
 	var late := _fly(space, Vector3(x0, 1.5, lane), Vector3(24, 0, 0), true)
 	_check(int(late.get("kind", -1)) == ProjectileFlight.Kind.WORLD and (late.point as Vector3).distance_to(wall.point) < 0.001
 		and absf(float(late.time) - float(wall.time)) < 0.1, "projectiles: a late request caught up at once ends where stepping does", "%s" % str(late.get("point")))
+	_player_hit_checks(space, face, lane)
+
+
+## A standing target (feet at `x` on the lane, facing north) as a pose history.
+func _target(x: float, lane: float) -> PoseHistory:
+	var history := PoseHistory.new()
+	history.record(0.0, Vector3(x, 0, lane), 0.0, 0.0, 0.0)
+	return history
+
+
+func _player_hit_checks(space: PhysicsDirectSpaceState3D, face: float, lane: float) -> void:
+	var config := PlayerConfig.load_default()
+	var head_y := config.standing_height - config.stickman().head_radius
+	var east := Vector3(60, 0, 0)
+	var head := _fly(space, Vector3(face - 8.0, head_y, lane), east, false, {"t1": _target(face - 5.0, lane)})
+	var torso := _fly(space, Vector3(face - 8.0, 0.95, lane), east, false, {"t1": _target(face - 5.0, lane)})
+	var shin := _fly(space, Vector3(face - 7.0, 0.3, lane), east, false, {"t1": _target(face - 5.0, lane)})
+	_check(int(head.get("kind", -1)) == ProjectileFlight.Kind.HEAD and head.get("target") == "t1" and head.get("part") == "head"
+		and int(torso.get("kind", -1)) == ProjectileFlight.Kind.BODY and torso.get("target") == "t1"
+		and int(shin.get("kind", -1)) == ProjectileFlight.Kind.BODY and str(shin.get("part", "")).contains("shin"),
+		"player hits: head shot HEAD, torso shot BODY, a 60 m/s ball at 0.3 m hits a shin", "%s / %s / %s" % [head.get("part"), torso.get("part"), shin.get("part")])
+	var head_x := float((head.get("point", Vector3.ZERO) as Vector3).x)
+	_check(absf(head_x - (face - 5.0 - config.stickman().head_radius - Balance.active().projectile_radius)) < 0.01,
+		"player hits: the ball touches the head sphere's surface (radius + ball radius)", "x %.4f" % head_x)
+	var behind := _fly(space, Vector3(face - 3.0, head_y, lane), east, false, {"t1": _target(face + 1.5, lane)})
+	var front := _fly(space, Vector3(face - 3.0, head_y, lane), east, false, {"t1": _target(face - 0.35, lane)})
+	_check(int(behind.get("kind", -1)) == ProjectileFlight.Kind.WORLD and absf((behind.point as Vector3).x - face) < 0.01
+		and int(front.get("kind", -1)) == ProjectileFlight.Kind.HEAD and (front.point as Vector3).x < face,
+		"player hits: the wall shields a target behind it; a target in front of it is hit first", "%s / %s" % [behind.get("kind"), front.get("kind")])
+	var both := _fly(space, Vector3(face - 14.0, head_y, lane), east, false, {"far": _target(face - 6.0, lane), "near": _target(face - 10.0, lane)})
+	var self_hit := _fly(space, Vector3(face - 8.0, head_y, lane), east, false, {"probe": _target(face - 8.1, lane), "t1": _target(face - 5.0, lane)})
+	_check(both.get("target") == "near" and self_hit.get("target") == "t1", "player hits: the nearer target in line; never the shooter itself",
+		"%s / %s" % [both.get("target"), self_hit.get("target")])
+	var eye := Vector3(face - 0.4, config.eye_height, lane)
+	var beyond := Vector3(face + 1.2, config.eye_height, lane)
+	var guard := ProjectileFlight.muzzle_blocked(space, [eye], beyond)
+	var lagged: Array[Vector3] = [Vector3.INF, eye + Vector3(-1, 0, 0), eye]
+	_check(absf(float((guard.get("point", Vector3.ZERO) as Vector3).x) - face) < 0.01 and guard.get("collider") != null
+		and ProjectileFlight.muzzle_blocked(space, [eye], eye + Vector3(0.3, 0, 0)).is_empty()
+		and ProjectileFlight.muzzle_blocked(space, lagged, eye + Vector3(0.3, 0, 0)).is_empty()
+		and not ProjectileFlight.muzzle_blocked(space, lagged, beyond).is_empty() and ProjectileFlight.muzzle_blocked(space, [], beyond).is_empty(),
+		"muzzle guard: an origin behind the wall is blocked at the wall face; a visible one passes", "%s" % str(guard))

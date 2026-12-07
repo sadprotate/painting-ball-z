@@ -84,11 +84,20 @@ func pose(t: float, config: PlayerConfig) -> StickmanHitboxes.Pose:
 		config.standing_height, config.crouch_height, float(s.crouch), float(s.pitch))
 
 
+## PBZ-039: the eye (aim origin) at host time `t`: feet + the eye height for the crouch amount
+## (PlayerCharacter head); Vector3.INF without samples.
+func eye(t: float, config: PlayerConfig) -> Vector3:
+	var s := sample(t)
+	if s.is_empty():
+		return Vector3.INF
+	return (s.pos as Vector3) + Vector3.UP * lerpf(config.eye_height, config.crouch_eye_height, float(s.crouch))
+
+
 func _at(i: int) -> Dictionary:
 	return {pos = _pos[i], yaw = _yaw[i], crouch = _crouch[i], pitch = _pitch[i]}
 
 
-## Lag-compensated sweep (prototype for PBZ-039): the first player volume crossed by the paintball
+## Lag-compensated sweep (PBZ-178, used by ProjectileFlight since PBZ-039): the first player volume crossed by the paintball
 ## launched at host time `launch_ms` from `origin` with `velocity` between host times t0 and t1,
 ## every target posed `rewind_ms` earlier than the middle of the step. `histories` maps user id →
 ## PoseHistory; the shooter is skipped. Returns the StickmanHitboxes hit plus `user` (and `fraction`

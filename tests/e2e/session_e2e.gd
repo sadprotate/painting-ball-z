@@ -43,9 +43,10 @@ func _ready() -> void:
 	# PBZ-176: the graybox arena is the match scene. The map-agnostic gameplay, automation and
 	# movement soak roles use it; every other role keeps the inherited test map, whose doors, props and voice devices
 	# it exercises (development-only override, the same on every instance of a run). PBZ-178: the
-	# shot soak (`_shots`) too.
+	# shot soak (`_shots`) and PBZ-039 duel (`_hits`) too.
 	var role_name := str(_args.get("--e2e-role", ""))
-	if not (role_name.ends_with("_play") or role_name.ends_with("_auto") or role_name.ends_with("_move") or role_name.ends_with("_fire") or role_name.ends_with("_shots")):
+	if not (role_name.ends_with("_play") or role_name.ends_with("_auto") or role_name.ends_with("_move") or role_name.ends_with("_fire") or role_name.ends_with("_shots")
+			or role_name.ends_with("_hits")):
 		Session.match_scene_override = TEST_MAP
 	if _args.has("--e2e-with-app"):
 		# Full UI and real world loading (App calls Session.report_loaded itself).
@@ -55,7 +56,7 @@ func _ready() -> void:
 			or str(_args.get("--e2e-role", "")).ends_with("_recover") or str(_args.get("--e2e-role", "")).ends_with("_migrate") \
 			or str(_args.get("--e2e-role", "")).ends_with("_cycles") or str(_args.get("--e2e-role", "")).ends_with("_authz") or str(_args.get("--e2e-role", "")).ends_with("_group") or str(_args.get("--e2e-role", "")).ends_with("_adverse") \
 			or str(_args.get("--e2e-role", "")).ends_with("_groups") or str(_args.get("--e2e-role", "")).ends_with("_auto") \
-			or role_name.ends_with("_move") or role_name.ends_with("_fire") or role_name.ends_with("_shots"):
+			or role_name.ends_with("_move") or role_name.ends_with("_fire") or role_name.ends_with("_shots") or role_name.ends_with("_hits"):
 		Session.state_changed.connect(_load_world_without_app)
 	else:
 		Session.state_changed.connect(func(s: Session.State) -> void:
@@ -109,6 +110,8 @@ func _ready() -> void:
 		"client_auto": ok = await _client_auto()
 		"host_fire": ok = await _host_fire()
 		"client_fire": ok = await _client_fire()
+		"host_hits": ok = await _host_hits()
+		"client_hits": ok = await _client_hits()
 		"host_shots": ok = await _host_shots()
 		"client_shots": ok = await _client_shots()
 	_log("RESULT %s %s" % [role, "PASS" if ok else "FAIL"])
@@ -3544,7 +3547,7 @@ func _host_fire() -> bool:
 		str(ended.keys().filter(func(k: String) -> bool: return not "/" in k).map(func(k: String) -> String: return "%s %d" % [k, ended[k]])), Projectiles.describe()])
 	if not await _step("projectiles: one flight and one terminal result per accepted shot", func() -> bool:
 			return accepted[0] > 0 and int(Projectiles.stats.flights_started) - started_before == accepted[0] and results == accepted[0] and once \
-			and int(Projectiles.stats.flights_overflow) == 0 and int(ended.get("world", 0)) > 0, 1): return false
+			and int(Projectiles.stats.flights_overflow) == 0 and int(Projectiles.stats.muzzle_blocked) == 0 and int(ended.get("world", 0)) > 0, 1): return false
 	if not await _step("projectiles: the host's balls drawn and gone", func() -> bool:
 			return Projectiles.view() != null and Projectiles.view().added >= accepted[0] and Projectiles.visual_count() == 0, 3): return false
 	_mark("fire_done")
@@ -3831,3 +3834,234 @@ func _client_shots() -> bool:
 		speeds = speeds.keys(), unknown = int(Projectiles.stats.unknown_shooter), bad = int(Projectiles.stats.bad_packets), up = bytes.x, down = bytes.y}))
 	await _mark_wait("shots_done", 120)
 	return true
+
+
+# --- PBZ-039: player hits (CMB-09) -----------------------------------------------------------------
+
+## PBZ-039: 5 shots/s (gravity hopper), 200 hopper and tank, extreme-range barrel (60 m/s).
+const HITS_LEVELS := {BalanceIds.Upgrade.MARKER_TIER: 6, BalanceIds.Upgrade.HOPPER_CAPACITY: 2, BalanceIds.Upgrade.GAS_CAPACITY: 2,
+	BalanceIds.Upgrade.BARREL_TIER: 4}
+## Duel positions on the open bunny-hop lane (generation.md), 10 m apart, facing each other.
+const HITS_HOST_POS := Vector3(-5, 0, 36)
+const HITS_CLIENT_POS := Vector3(5, 0, 36)
+
+
+## PBZ-039 (CMB-09): host and client duel on the graybox arena's open lane and the host checks every
+## result (ProjectileFlight through the lag-compensation rewind):
+##   1. the host shoots the standing client's head for 2 s: every shot HEAD on the client;
+##   2. its torso: every shot BODY on the client;
+##   3. the client shoots the standing host's head: every shot HEAD on the host;
+##   4. the client strafes (1.2 s each way) while the host leads its proxy (aim at the displayed head
+##      plus the displayed velocity × flight time);
+##   5. the host strafes while the client leads the host as its screen shows it (the rewind brings
+##      the host back to where the client saw it).
+## Moving phases: a shot is "steady" when the target kept the velocity the shooter saw for the whole
+## flight (host pose history, as the rewind poses it: within 0.15 m of the straight prediction);
+## leads can only work on those, reversals during the flight miss by design. Pass: at least 10
+## steady shots and 90 % of them on target (`--e2e-steady-min`, default 0.9), 50 % of all shots.
+## No other outcome than a world contact or a hit on the intended target; one result per shot.
+func _host_hits() -> bool:
+	if not await _host_until_active(): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var mine := Session.local_user_id()
+	var client := ""
+	for user: String in Session.roster:
+		if user != mine:
+			client = user
+	var results := {}  # shooter -> [kind name + " " + target]
+	var steady := {}  # shooter -> [true when the target kept its seen velocity during the flight]
+	var seen := {}
+	var fired := {}  # "user/seq" -> {stamp, origin}
+	var duplicates := [0]
+	Markers.shot_fired.connect(func(user: String, shot: Dictionary) -> void:
+		fired["%s/%d" % [user, int(shot.seq)]] = {stamp = float(shot.time), origin = shot.origin, velocity = shot.velocity})
+	var rewinds := {}  # shooter -> rewinds (ms) that would have hit the steady misses (diagnostics)
+	Projectiles.flight_ended.connect(func(user: String, seq: int, result: Dictionary) -> void:
+		var key := "%s/%d" % [user, seq]
+		if seen.has(key):
+			duplicates[0] += 1
+		seen[key] = true
+		if not results.has(user):
+			results[user] = []
+			steady[user] = []
+		(results[user] as Array).append("%s %s" % [ProjectileFlight.KIND_NAMES[int(result.kind)], str(result.get("target", ""))])
+		var calm := _steady_target(user, client if user == mine else mine, fired.get(key, {}))
+		(steady[user] as Array).append(calm)
+		if calm and not result.has("target"):
+			if not rewinds.has(user):
+				rewinds[user] = []
+			(rewinds[user] as Array).append(_hitting_rewind(user, client if user == mine else mine, fired.get(key, {}))))
+	for u: String in [mine, client]:
+		Builds.set_levels(u, HITS_LEVELS)
+		Markers.host_refill(u)
+	WorldSync.teleport_player(mine, HITS_HOST_POS, -PI / 2.0)  # facing east
+	WorldSync.teleport_player(client, HITS_CLIENT_POS, PI / 2.0)  # facing west
+	var proxy := WorldSync.players[client] as PlayerCharacter
+	if not await _step("hits: both placed on the lane", func() -> bool:
+			return me.global_position.distance_to(HITS_HOST_POS) < 0.3 and proxy.global_position.distance_to(HITS_CLIENT_POS) < 0.3 \
+			and proxy.velocity.length() < 0.1, 5): return false
+	var config := PlayerConfig.load_default()
+	var head := config.standing_height - config.stickman().head_radius
+	var space := WorldSync.world.get_world_3d().direct_space_state
+	if not await _step("hits: a clear line between the heads", func() -> bool: return space.intersect_ray(PhysicsRayQueryParameters3D.create(
+			HITS_HOST_POS + Vector3.UP * head, HITS_CLIENT_POS + Vector3.UP * head, PlayerCharacter.WORLD_LAYER)).is_empty(), 1): return false
+	_mark("hits_placed")
+	await _mark_wait("hits_ready", 20)
+	var phases := [["host head", mine, head, false], ["host torso", mine, 0.95, false], ["client head", client, 0.0, false],
+		["host leads", mine, head, true], ["client leads", client, 0.0, true]]
+	for phase: Array in phases:
+		var name := str(phase[0])
+		var shooter := str(phase[1])
+		var moving := bool(phase[3])
+		Markers.host_refill(mine)
+		Markers.host_refill(client)
+		results.clear()
+		steady.clear()
+		rewinds.clear()
+		if shooter == mine:
+			if moving:
+				_mark("hits_strafe")
+			await get_tree().create_timer(0.5 if not moving else 0.8).timeout
+			await _duel_fire(me, proxy, float(phase[2]), 6.0 if moving else 2.0)
+			if moving:
+				await _mark_wait("hits_strafed", 15)
+		else:
+			_mark("hits_fire_" + name.replace(" ", "_"), "1" if moving else "0")
+			if moving:
+				await _duel_strafe(me, 6.8)
+			await _mark_wait("hits_fired_" + name.replace(" ", "_"), 20)
+		await get_tree().create_timer(1.0).timeout  # the last balls land
+		var target := client if shooter == mine else mine
+		var shots: Array = results.get(shooter, [])
+		var expect := ("body " if name == "host torso" else "head ") + target
+		var on_target := shots.filter(func(r: String) -> bool: return r.ends_with(" " + target)).size()
+		var heads := shots.filter(func(r: String) -> bool: return r == "head " + target).size()
+		var strays := shots.filter(func(r: String) -> bool: return not r.ends_with(" " + target) and not r.begins_with("world")).size()
+		var calm: Array = steady.get(shooter, [])
+		var calm_shots := 0
+		var calm_hits := 0
+		for i in mini(shots.size(), calm.size()):
+			if bool(calm[i]):
+				calm_shots += 1
+				calm_hits += 1 if str(shots[i]).ends_with(" " + target) else 0
+		var steady_min := float(_args.get("--e2e-steady-min", "0.9"))
+		_log("hits %s: %d shots, %d on target (%d head), %d stray; steady %d/%d on target; %s" % [name, shots.size(), on_target, heads, strays,
+			calm_hits, calm_shots, Projectiles.describe()])
+		if moving:
+			_log("hits %s: rewind %.0f ms (one-way %.0f ms, ping %s); steady misses would have hit with %s" % [name, Projectiles.rewind_ms(shooter),
+				Projectiles.one_way_ms(shooter) if shooter != mine else 0.0, str(Session.pings.get(shooter, "-")), str(rewinds.get(shooter, []))])
+		var ok := shots.size() >= (25 if moving else 8) and strays == 0
+		if moving:
+			ok = ok and calm_shots >= 10 and calm_hits >= ceili(calm_shots * steady_min) and on_target >= ceili(shots.size() * 0.5)
+		else:
+			ok = ok and shots.all(func(r: String) -> bool: return r == expect)
+		if not await _step("hits %s: %s" % [name, ("%d %% of the steady shots on target" % roundi(steady_min * 100.0) if moving else "every shot " + expect.get_slice(" ", 0))],
+				func() -> bool: return ok, 1):
+			_log("steady %s" % str(calm))
+			_log("results %s" % str(shots))
+			return false
+	_mark("hits_done")
+	return await _step("hits: one result per shot", func() -> bool: return duplicates[0] == 0 and Projectiles.flights_in_air() == 0, 2)
+
+
+func _client_hits() -> bool:
+	if not await _client_until_active(): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	await _mark_wait("hits_placed", 60)
+	var host := ""
+	for user: String in WorldSync.players:
+		if user != Session.local_user_id():
+			host = user
+	var proxy := WorldSync.players[host] as PlayerCharacter
+	if not await _step("hits: placed, host seen, build replicated", func() -> bool:
+			return me.global_position.distance_to(HITS_CLIENT_POS) < 0.3 and proxy.global_position.distance_to(HITS_HOST_POS) < 0.3 \
+			and is_equal_approx(me.loadout.launch_speed(), 60.0) and is_equal_approx(me.loadout.fire_rate(), 5.0), 10): return false
+	_mark("hits_ready")
+	var config := PlayerConfig.load_default()
+	var head := config.standing_height - config.stickman().head_radius
+	await _mark_wait("hits_fire_client_head", 60)
+	await get_tree().create_timer(0.5).timeout
+	await _duel_fire(me, proxy, head, 2.0)
+	_mark("hits_fired_client_head")
+	await _mark_wait("hits_strafe", 60)
+	await _duel_strafe(me, 6.8)
+	_mark("hits_strafed")
+	await _mark_wait("hits_fire_client_leads", 60)
+	await get_tree().create_timer(0.8).timeout
+	await _duel_fire(me, proxy, head, 6.0)
+	_mark("hits_fired_client_leads")
+	await _mark_wait("hits_done", 60)
+	return true
+
+
+## PBZ-039: whether `target` kept the velocity the shooter saw during the shot's flight. The host's
+## pose history holds the target as the rewind poses it: seen at stamp − rewind (velocity over the
+## preceding 50 ms), reached about distance / speed later; steady when the target is then within
+## 0.15 m (horizontally) of the straight-line prediction.
+func _steady_target(shooter: String, target: String, shot: Dictionary) -> bool:
+	var history := Projectiles.histories.get(target) as PoseHistory
+	if history == null or shot.is_empty():
+		return false
+	var seen_t := float(shot.stamp) - Projectiles.rewind_ms(shooter)
+	var p0 := history.sample(seen_t).pos as Vector3
+	var velocity := (p0 - (history.sample(seen_t - 50.0).pos as Vector3)) / 0.05
+	velocity.y = 0.0
+	var flight_ms := 1000.0 * Vector2(p0.x - (shot.origin as Vector3).x, p0.z - (shot.origin as Vector3).z).length() / 60.0
+	var p1 := history.sample(seen_t + flight_ms).pos as Vector3
+	var predicted := p0 + velocity * flight_ms * 0.001
+	return Vector2(p1.x - predicted.x, p1.z - predicted.z).length() < 0.15
+
+
+## Diagnostics: the rewinds (0-400 ms, 10 ms steps) with which the shot would have hit `target`.
+func _hitting_rewind(shooter: String, target: String, shot: Dictionary) -> String:
+	if shot.is_empty():
+		return "?"
+	var hits: Array[int] = []
+	var g := Ballistics.gravity(Balance.active(), WorldSync.world.gravity_multiplier_value())
+	for r in range(0, 410, 10):
+		var flight := ProjectileFlight.launch(shooter, 0, float(shot.stamp), shot.origin, shot.velocity, g, 1.0, float(r), Balance.active().projectile_radius)
+		var now := float(shot.stamp)
+		var result := {}
+		while result.is_empty() and now < float(shot.stamp) + 600.0:
+			now += 1000.0 / 60.0
+			result = flight.advance(null, now, null, {target: Projectiles.histories[target]}, PlayerConfig.load_default())
+		if result.has("target"):
+			hits.append(r)
+	return "%d-%d" % [hits[0], hits[-1]] if not hits.is_empty() else "none"
+
+
+## Holds fire for `seconds`, aiming every physics frame so a 60 m/s ball meets `target`'s point
+## `height` above its feet as this peer shows it, led by its shown velocity × the flight time.
+func _duel_fire(me: PlayerCharacter, target: PlayerCharacter, height: float, seconds: float) -> void:
+	var speed := me.loadout.launch_speed()
+	var g := Ballistics.gravity(Balance.active(), WorldSync.world.gravity_multiplier_value()).length()
+	var start := Time.get_ticks_msec()
+	var until := start + int(seconds * 1000.0)
+	while Time.get_ticks_msec() < until:
+		var eye := me.crosshair_transform().origin
+		var point := target.global_position + Vector3.UP * height
+		var flight := 0.0
+		for i in 3:
+			var d := point + Vector3(target.velocity.x, 0, target.velocity.z) * flight - eye
+			var x := Vector2(d.x, d.z).length()
+			var disc := speed * speed * speed * speed - g * (g * x * x + 2.0 * d.y * speed * speed)
+			var angle := atan2(speed * speed - sqrt(maxf(0.0, disc)), g * x)
+			flight = x / (speed * cos(angle))
+			me.rotation.y = atan2(-d.x, -d.z)
+			me.pitch = angle
+		me.input.fire = Time.get_ticks_msec() > start + 200  # the view settles on the aim first
+		await get_tree().physics_frame
+	me.input.fire = false
+
+
+## Strafes right and left (1.2 s each) for `seconds`, keeping the facing.
+func _duel_strafe(me: PlayerCharacter, seconds: float) -> void:
+	var until := Time.get_ticks_msec() + int(seconds * 1000.0)
+	var side := 1.0
+	while Time.get_ticks_msec() < until:
+		me.input.move = Vector2(side, 0)
+		await get_tree().create_timer(minf(1.2, (until - Time.get_ticks_msec()) / 1000.0)).timeout
+		side = -side
+	me.input.move = Vector2.ZERO

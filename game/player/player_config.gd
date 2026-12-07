@@ -24,6 +24,8 @@ extends Resource
 @export_range(0.1, 1.0, 0.01, "suffix:m") var radius := 0.3
 @export_range(1.0, 2.5, 0.01, "suffix:m") var standing_height := 1.8
 @export_range(0.6, 2.0, 0.01, "suffix:m") var crouch_height := 1.15
+## PBZ-023: speed at which a character overlapping another (shared spawn, teleport) is pushed out.
+@export_range(0.5, 20.0, 0.1, "suffix:m/s") var player_separation_speed := 3.0
 @export_range(0.5, 2.4, 0.01, "suffix:m") var eye_height := 1.65
 @export_range(0.3, 1.9, 0.01, "suffix:m") var crouch_eye_height := 1.0
 ## Speed of the visual crouch transition (camera height, rig), in full transitions per second.

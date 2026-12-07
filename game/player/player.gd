@@ -37,6 +37,13 @@ const PLAYER_LAYER := 2
 ## PBZ-020: speed above the crouch gait (m/s) from which a held crouch keeps momentum instead of
 ## braking to the crouch gait (so ordinary crouch-walking keeps its responsive stop).
 const SLIDE_SPEED_MARGIN := 0.25
+## PBZ-023: every character (local and proxies) is in this group for player-contact checks.
+const PLAYER_GROUP := &"player_characters"
+## PBZ-023: a carrier moving further than this in one physics frame (teleport, respawn) drops its rider.
+const MAX_CARRY_STEP := 1.5
+## PBZ-023: flat head plate (share of the radius, thickness in metres).
+const HEAD_PLATE_RADIUS := 0.9
+const HEAD_PLATE_THICKNESS := 0.04
 
 var config: PlayerConfig
 ## Movement values of this character (PBZ-014): BalanceConfig with this player's levels and the
@@ -96,6 +103,14 @@ var _bunny_hop_speed := 0.0
 var on_ice := false
 var in_water := false
 var _pad_latch: LaunchPad = null
+## PBZ-023 (GAME.md §5, MOV-11; local simulation only, others are proxies): the character whose
+## head this one stands on; its motion (feet and current height: walking, jumping, standing up)
+## carries this one. Characters resting on this one's head are collision exceptions (_passing),
+## so it can jump or stand up under them while their own simulation rides along.
+var riding: PlayerCharacter = null
+var _ride_anchor := Vector3.ZERO
+var _head_plate: CollisionShape3D
+var _passing: Array[PlayerCharacter] = []
 ## Global position the last reach action aimed at (local only).
 var action_point := Vector3.ZERO
 
@@ -140,13 +155,27 @@ func setup(p_user_id: String, p_is_local: bool, p_config: PlayerConfig = null) -
 func _ready() -> void:
 	if config == null:
 		config = PlayerConfig.load_default()
+	add_to_group(PLAYER_GROUP)
 	reset_dodges()
 	_shape = (_collision.shape as CapsuleShape3D).duplicate() as CapsuleShape3D
 	_collision.shape = _shape
 	_shape.radius = config.radius
+	# PBZ-023: a flat plate at the top of the head (inside the capsule's radius, flush with its top)
+	# so a rider stands on a flat floor: on the round capsule top, a proxy's shape trailing its node
+	# by a physics step turned the floor snap and depenetration into a sideways push off the head.
+	_head_plate = CollisionShape3D.new()
+	_head_plate.name = "HeadPlate"
+	var plate := CylinderShape3D.new()
+	plate.radius = config.radius * HEAD_PLATE_RADIUS
+	plate.height = HEAD_PLATE_THICKNESS
+	_head_plate.shape = plate
+	add_child(_head_plate)
 	_set_crouched(false)
 	collision_layer = PLAYER_LAYER
 	collision_mask = WORLD_LAYER | PLAYER_LAYER
+	# PBZ-023: other characters are carried explicitly (_update_player_contacts), not as native
+	# moving platforms (their proxy transforms change on render frames, not physics steps).
+	platform_floor_layers = WORLD_LAYER
 	floor_max_angle = deg_to_rad(config.max_floor_angle)
 	floor_snap_length = config.floor_snap
 	floor_stop_on_slope = true
@@ -341,6 +370,8 @@ func _set_crouched(value: bool) -> void:
 	var height := config.crouch_height if value else config.standing_height
 	_shape.height = height
 	_collision.position.y = height * 0.5
+	if _head_plate != null:
+		_head_plate.position.y = height - HEAD_PLATE_THICKNESS * 0.5
 
 
 ## True when nothing blocks the standing capsule above a crouched character.
@@ -353,14 +384,73 @@ func can_stand() -> bool:
 		probe.height = config.standing_height - 0.08
 		_stand_query = PhysicsShapeQueryParameters3D.new()
 		_stand_query.shape = probe
-		_stand_query.collision_mask = collision_mask
+		# PBZ-023: only the world blocks standing up; a character resting on this one's head is
+		# lifted by its own riding simulation.
+		_stand_query.collision_mask = WORLD_LAYER
 		_stand_query.exclude = [get_rid()]
 	var height := (_stand_query.shape as CapsuleShape3D).height
 	_stand_query.transform = Transform3D(Basis(), global_position + Vector3.UP * (0.1 + height * 0.5))
 	return get_world_3d().direct_space_state.intersect_shape(_stand_query, 1).is_empty()
 
 
+## Height of the current capsule (feet to top of the head): standing or crouched.
+func body_height() -> float:
+	return _shape.height if _shape != null else config.standing_height
+
+
+## PBZ-023 (MOV-11): contacts with the other characters before this frame's movement. Applies the
+## carrier's motion since the last frame to a rider (move_and_collide, so walls still stop it),
+## chooses the carrier for the next frame, keeps characters resting on this head as collision
+## exceptions, and pushes this character out of any character it overlaps (away from it; for
+## identical positions in a direction fixed by the user ids, so the two separate oppositely).
+func _update_player_contacts(delta: float) -> void:
+	if riding != null and is_instance_valid(riding) and riding.is_inside_tree():
+		var carry := riding.global_position + Vector3.UP * riding.body_height() - _ride_anchor
+		if carry.is_finite() and carry.length() < MAX_CARRY_STEP:
+			# The carrier itself never blocks its own carry (it may have grown into the rider).
+			var excepted := _passing.has(riding)
+			if not excepted:
+				add_collision_exception_with(riding)
+			move_and_collide(carry)
+			if not excepted:
+				remove_collision_exception_with(riding)
+	riding = null
+	for i in range(_passing.size() - 1, -1, -1):
+		if not is_instance_valid(_passing[i]):
+			_passing.remove_at(i)
+	var reach := config.radius * 2.0
+	var feet := global_position.y
+	var top := feet + body_height()
+	var best := INF
+	for node in get_tree().get_nodes_in_group(PLAYER_GROUP):
+		var other := node as PlayerCharacter
+		if other == null or other == self:
+			continue
+		var offset := other.global_position - global_position
+		var flat := Vector2(offset.x, offset.z).length()
+		var other_top := other.global_position.y + other.body_height()
+		var resting_above := other.global_position.y >= top - 0.25 and flat < reach + 0.1
+		if resting_above and not _passing.has(other):
+			add_collision_exception_with(other)
+			_passing.append(other)
+		elif not resting_above and _passing.has(other):
+			remove_collision_exception_with(other)
+			_passing.erase(other)
+		if is_on_floor() and flat < reach and feet >= other_top - 0.25 and feet <= other_top + 0.1 and flat < best:
+			riding = other
+			best = flat
+		elif not resting_above and flat < reach - 0.02 and other.global_position.y < top - 0.1 and feet < other_top - 0.1:
+			var away := Vector2(-offset.x, -offset.z)
+			if away.length() < 0.01:
+				away = Vector2(1.0 if user_id < other.user_id else -1.0, 0.0)
+			away = away.normalized() * minf(config.player_separation_speed * delta, reach - flat)
+			move_and_collide(Vector3(away.x, 0.0, away.y))
+	if riding != null:
+		_ride_anchor = riding.global_position + Vector3.UP * riding.body_height()
+
+
 func _move(delta: float) -> void:
+	_update_player_contacts(delta)
 	var wish := Vector3(input.move.x, 0.0, -input.move.y)
 	if wish.length() > 1.0:
 		wish = wish.normalized()  # diagonal movement is never faster
@@ -439,6 +529,9 @@ func _move(delta: float) -> void:
 		velocity.y = maxf(velocity.y, stats.jump_speed)
 		air_jumps_left -= 1
 		jumped_now = true
+	if jumped_now and riding != null and is_instance_valid(riding):
+		# PBZ-023: jumping off a moving carrier keeps its horizontal motion.
+		velocity += Vector3(riding.velocity.x, 0.0, riding.velocity.z)
 	if jumped_now:
 		_jump_buffer = 0.0
 		_coyote = 0.0
@@ -719,6 +812,7 @@ func restore_remote(state: Dictionary) -> void:
 
 ## Local player: applies a host correction or recovery (position, facing, zero velocity).
 func teleport(pos: Vector3, yaw: float) -> void:
+	riding = null
 	global_position = pos
 	rotation.y = yaw
 	_prev_yaw = yaw

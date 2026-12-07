@@ -374,6 +374,25 @@ func _host_play() -> bool:
 	# 5. Impossible client movement is corrected by the host.
 	await _wait_mark("client_cheated")
 	if not await _step("host corrected speed hack", func() -> bool: return WorldSync.stats.corrections >= 2, 5): return false
+	# PBZ-023: the host places the client on its head and walks; the client rides along in its own
+	# simulation and the host's carrier allowance accepts the carried states (no correction).
+	await _wait_mark("client_ride_ready")
+	var corrections_before: int = WorldSync.stats.corrections
+	WorldSync.teleport_player(proxy.user_id, me.global_position + Vector3.UP * (me.body_height() + 0.1), proxy.rotation.y)
+	await get_tree().create_timer(1.5).timeout
+	me.input.move = Vector2(0, 1)
+	await get_tree().create_timer(0.8).timeout
+	me.reset_dodges()
+	me.input.press("dodge")  # carried above the gait speed
+	await get_tree().create_timer(0.7).timeout
+	me.input.move = Vector2.ZERO
+	await get_tree().create_timer(1.0).timeout
+	_log("carry: host %s, client proxy %s, corrections %d -> %d" % [str(me.global_position), str(proxy.global_position), corrections_before, WorldSync.stats.corrections])
+	if not await _step("client rode on the host's head without correction", func() -> bool:
+		var off := proxy.global_position - me.global_position
+		return Vector2(off.x, off.z).length() < 0.7 and absf(off.y - me.body_height()) < 0.2 and WorldSync.stats.corrections == corrections_before, 3): return false
+	_log("rider offset %s after a walk with a dodge" % str(proxy.global_position - me.global_position))
+	_mark("host_carried")
 	# 6. Out-of-bounds recovery returns the client to its spawn for everyone.
 	await _wait_mark("client_fell")
 	if not await _step("host recovered client", func() -> bool: return WorldSync.stats.recoveries >= 1, 5): return false
@@ -486,6 +505,15 @@ func _client_play() -> bool:
 	_mark("client_cheated")
 	if not await _step("speed hack corrected", func() -> bool: return me.global_position.distance_to(before) < 0.5, 5): return false
 	await get_tree().create_timer(0.5).timeout
+	# PBZ-023: ride on the host's head while it walks (the host places this character there).
+	var ride_tp := WorldSync._local_tp
+	_mark("client_ride_ready")
+	if not await _step("placed on the host's head", func() -> bool: return WorldSync._local_tp != ride_tp and me.riding == host_proxy, 5): return false
+	var placed_tp := WorldSync._local_tp
+	await _wait_mark("host_carried")
+	if not await _step("rode along without correction", func() -> bool:
+		var off := me.global_position - host_proxy.global_position
+		return WorldSync._local_tp == placed_tp and me.riding == host_proxy and Vector2(off.x, off.z).length() < 0.7, 3): return false
 	me.global_position = Vector3(me.global_position.x, -20.0, me.global_position.z)
 	_mark("client_fell")
 	if not await _step("recovered to spawn", func() -> bool: return me.global_position.distance_to(spawn) < 0.3 and me.velocity.length() < 0.5, 5): return false

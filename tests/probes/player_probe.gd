@@ -119,6 +119,7 @@ func _run() -> void:
 	await _bunny_hop_checks()
 	await _environment_checks()
 	await _gravity_checks()
+	await _contact_checks()
 
 	# Crouch: speed, height, blocked standing under the low ceiling, stand after leaving.
 	await _place(Vector3(40, 0.05, 0))
@@ -688,6 +689,102 @@ func _environment_checks() -> void:
 	_check(launches.size() == 1 and launches[0].is_equal_approx(expected_v) and absf(landed_dz - expected_v.z * t) < 1.0,
 		"launch pad: one launch, ballistic landing", "%d launches %s, %.2f m (expected %.2f)" % [launches.size(), str(launches), landed_dz, expected_v.z * t])
 	await _frames(30)
+
+
+## PBZ-023 (MOV-11): another character (a proxy positioned like a remote player) blocks, carries
+## a rider through its walking, standing up and jumping (a boost from its apex), lets the character
+## under a rider jump and stand up, and overlapping characters separate.
+func _contact_checks() -> void:
+	player.refresh_movement_stats({}, 1.0)
+	var other := (load("res://game/player/player.tscn") as PackedScene).instantiate() as PlayerCharacter
+	other.setup("probe-zz-other", false, cfg)
+	add_child(other)
+	var base := Vector3(60, 0.05, -95)
+	other.global_position = base
+	# Block: walking straight into it stops at contact (two radii), it does not move.
+	await _place(base + Vector3(0, 0, 5))
+	player.input.move = Vector2(0, 1)
+	await _frames(int(FPS * 1.2))
+	player.input.move = Vector2.ZERO
+	await _frames(10)
+	var gap := Vector2(player.global_position.x - base.x, player.global_position.z - base.z).length()
+	_check(gap > cfg.radius * 2.0 - 0.03 and gap < cfg.radius * 2.0 + 0.1 and other.global_position == base, "another player blocks", "axes %.3f m apart" % gap)
+	# Stand on a crouched head, lifted when it stands up.
+	other._set_crouched(true)
+	await _place(base + Vector3(0.1, cfg.crouch_height + 0.3, 0))
+	await _walk_until(func() -> bool: return player.grounded, 1.0)
+	await _frames(5)
+	var on_crouched := player.global_position.y - base.y
+	var rode := player.riding == other
+	other._set_crouched(false)
+	await _frames(5)
+	var lifted := player.global_position.y - base.y
+	_check(rode and absf(on_crouched - cfg.crouch_height) < 0.05 and absf(lifted - cfg.standing_height) < 0.05 and player.riding == other,
+		"stands on a crouched head and is lifted when it stands", "feet %.2f m (riding %s), then %.2f m (riding %s, grounded %s)" % [on_crouched, rode, lifted, player.riding == other, player.grounded])
+	# Carried while the carrier walks 4 m at 6 m/s.
+	for i in int(FPS * 4.0 / 6.0):
+		other.global_position += Vector3(6.0 / FPS, 0, 0)
+		await get_tree().physics_frame
+	await _frames(3)
+	var drift := Vector2(player.global_position.x - other.global_position.x, player.global_position.z - other.global_position.z).length()
+	_check(player.riding == other and player.grounded and drift < 0.2, "carried while the carrier walks", "offset %.2f m (riding %s, grounded %s)" % [drift, player.riding == other, player.grounded])
+	# Carried through a dodge-like burst: 17 m/s, then braking at 65 m/s² to rest; the carrier moves
+	# on process frames like a network proxy.
+	var burst_offset := player.global_position - other.global_position
+	var v := 17.0
+	var lost := 0
+	for i in int(FPS * 0.6):
+		await get_tree().process_frame
+		other.global_position += Vector3(v / FPS, 0, 0)
+		if i >= int(FPS * 0.2):
+			v = maxf(0.0, v - 65.0 / FPS)
+		if player.riding != other:
+			lost += 1
+	await _frames(3)
+	var burst_drift := (player.global_position - other.global_position - burst_offset).length()
+	_check(player.riding == other and lost == 0 and burst_drift < 0.1, "carried through a dodge burst", "drift %.2f m, %d frames without carrier" % [burst_drift, lost])
+	# Boost: ride the carrier's jump and jump from its apex.
+	var start := other.global_position
+	var st := player.stats
+	var t := 0.0
+	var peak := 0.0
+	var jumped := false
+	for i in int(FPS * 2.5):
+		t += 1.0 / FPS
+		other.global_position = start + Vector3.UP * maxf(0.0, st.jump_speed * t - 0.5 * st.gravity * t * t)
+		if not jumped and t >= st.jump_speed / st.gravity:
+			player.input.press("jump")
+			jumped = true
+		await get_tree().physics_frame
+		peak = maxf(peak, player.global_position.y - start.y)
+	var expected_peak := cfg.standing_height + 2.0 * st.jump_height()
+	_check(absf(peak - expected_peak) < 0.25, "boost: jump from the carrier's apex", "peak feet %.2f m (expected %.2f; a ground jump %.2f)" % [peak, expected_peak, st.jump_height()])
+	await _walk_until(func() -> bool: return player.grounded and player.global_position.y < 0.5, 3.0)
+	# Under a rider: jumping and standing up are not blocked by the character resting on the head.
+	await _place(base + Vector3(-6, 0, 0))
+	other.global_position = player.global_position + Vector3.UP * cfg.standing_height
+	await _frames(3)
+	var y0 := player.global_position.y
+	player.input.press("jump")
+	var top := y0
+	for i in int(FPS * 1.2):
+		other.global_position = player.global_position + Vector3.UP * cfg.standing_height  # rider rides along
+		await get_tree().physics_frame
+		top = maxf(top, player.global_position.y)
+	player.input.crouch = true
+	await _frames(20)
+	other.global_position = player.global_position + Vector3.UP * cfg.crouch_height
+	player.input.crouch = false
+	await _frames(20)
+	_check(absf(top - y0 - st.jump_height()) < 0.1 and not player.crouched, "jumps and stands up under a rider", "jump %.2f m, crouched %s" % [top - y0, player.crouched])
+	# Overlap (shared spawn): pushed apart, the lower user id toward +X.
+	other.global_position = base + Vector3(0, 0, 10)
+	await _place(base + Vector3(0, 0, 10))
+	await _frames(int(FPS * 0.5))
+	var apart := player.global_position - other.global_position
+	_check(Vector2(apart.x, apart.z).length() > cfg.radius * 2.0 - 0.05 and apart.x > 0.0, "overlapping players separate", "%.2f m apart along %s" % [Vector2(apart.x, apart.z).length(), str(apart)])
+	other.queue_free()
+	await _frames(5)
 
 
 ## PBZ-022 (MOV-10): jump apex and air time follow v² / 2g and 2v / g at gravity × 0.1, 1 and 2.5,

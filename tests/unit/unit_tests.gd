@@ -1576,6 +1576,18 @@ func test_slide_acceleration() -> void:
 	check(is_equal_approx(up.slope_acceleration(n30).length(), 9.0 * 1.4 * 0.5), "slide: purchased factor and arena gravity scale it")
 
 
+## PBZ-023 (MOV-11): the host's carrier match: a rider on a head (with slack for a moving carrier),
+## not a character beside or far above.
+func test_player_carry() -> void:
+	var carrier := Vector3(0, 0, 0)
+	check(WorldSync.carries(carrier, 1.8, Vector3(0.2, 1.8, 0), 0.3) and WorldSync.carries(carrier, 1.15, Vector3(0, 1.1, 0.3), 0.3),
+		"carry: rider on a standing or crouched head")
+	check(not WorldSync.carries(carrier, 1.8, Vector3(0.7, 0.0, 0), 0.3) and not WorldSync.carries(carrier, 1.8, Vector3(0, 3.0, 0), 0.3)
+		and not WorldSync.carries(carrier, 1.8, Vector3(1.5, 1.8, 0), 0.3), "carry: not beside, above or off the head")
+	check(WorldSync.carries(carrier, 1.8, Vector3(1.5, 1.8, 0), 0.3, Vector2(8.0, 8.0) * WorldSync.CARRY_LAG_SEC), "carry: slack for a moving carrier")
+	check(PlayerConfig.load_default().player_separation_speed > 0.0, "carry: separation speed configured")
+
+
 ## PBZ-022 (MOV-10): environment interfaces clamp generator input to the balance ranges and stay
 ## finite; arena gravity is limited to the approved table; ice and water scale the host braking floor.
 func test_environment_interfaces() -> void:

@@ -49,6 +49,9 @@ const GROUND_GRACE_SEC := 0.1
 ## PBZ-022: metres around the previous and the claimed position searched for a launch pad when a
 ## state exceeds the speed envelope (states arrive a few frames apart).
 const PAD_REACH := 3.0
+## PBZ-023: a rider follows its carrier's interpolated proxy, so it trails the carrier's latest state
+## by about the interpolation delay plus latency; the carrier match allows that much motion.
+const CARRY_LAG_SEC := 0.3
 ## Host: interaction, entity-action and release requests per player (token bucket; B06-W11). Each
 ## accepted request is broadcast to every player, so a flooding client was amplified.
 const REQUEST_RATE := 10.0  # per second
@@ -253,7 +256,7 @@ func _rpc_state(bytes: PackedByteArray) -> void:
 	var hv := Vector2(v.x, v.z).limit_length(Balance.active().max_safe_speed)
 	# PBZ-022: the upward limit is the rise envelope (jumps, pads, fans), applied in _validate.
 	s.vel = Vector3(hv.x, clampf(v.y, -MAX_FALL_SPEED, Balance.active().max_safe_speed), hv.y)
-	var problem := _validate(rec, s, move)
+	var problem := _validate(rec, s, move, user_id)
 	if problem != "":
 		stats.corrections += 1
 		AppLog.warn("sync", "Correcting %s: %s." % [_name(user_id), problem])
@@ -271,7 +274,7 @@ func _rpc_state(bytes: PackedByteArray) -> void:
 
 
 ## Plausibility check of a client state against the previous accepted one. Returns "" if fine.
-func _validate(rec: Dictionary, s: Dictionary, move: MovementStats) -> String:
+func _validate(rec: Dictionary, s: Dictionary, move: MovementStats, user_id: String = "") -> String:
 	var cfg := player_config()
 	var pos: Vector3 = s.pos
 	if not rec.has_seq:
@@ -333,6 +336,12 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats) -> String:
 	var claimed := Vector2(vel.x, vel.z)
 	var rise := pos.y - previous.y
 	var rise_allowance := maxf(vcap_before, vcap) * dt + cfg.step_height + 0.15
+	# PBZ-023: a rider on another character's head moves with it (its claimed velocity is its own,
+	# relative motion): the carrier's speed is added to the distance and rise allowances.
+	var carrier := _carrier_of(user_id, previous, pos)
+	if not carrier.is_empty():
+		rise_allowance += float(carrier.vcap) * dt
+		limit += float(carrier.hspeed)  # a jump off a carrier keeps its horizontal motion
 	if claimed.length() > limit or vel.y > vcap * 1.5 or rise > rise_allowance:
 		# PBZ-022: a launch pad near either position replaces the velocity with its launch.
 		var launch := _pad_launch_near(space, previous, pos)
@@ -344,7 +353,7 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats) -> String:
 	if claimed.length() > limit:
 		claimed = claimed.limit_length(limit)
 	s.vel = Vector3(claimed.x, minf(vel.y, vcap * 1.5), claimed.y)
-	max_speed = maxf(maxf(float(rec.get("hspeed", 0.0)), claimed.length()), max_speed)
+	max_speed = maxf(maxf(float(rec.get("hspeed", 0.0)), claimed.length()), max_speed) + float(carrier.get("hspeed", 0.0))
 	rec.hspeed = claimed.length()
 	rec.flags = flags
 	var excess := maxf(0.0, horizontal - max_speed * dt * 1.15 - 0.05)
@@ -365,6 +374,34 @@ func _floor_normal_at(pos: Vector3) -> Vector3:
 
 func _space() -> PhysicsDirectSpaceState3D:
 	return world.get_world_3d().direct_space_state if world != null and world.is_inside_tree() else null
+
+
+## PBZ-023: {hspeed, vcap} of a character carrying `user_id` on its head at position `a` or `b`
+## (another client's latest accepted state, or the host's own character), or {} when none does.
+func _carrier_of(user_id: String, a: Vector3, b: Vector3) -> Dictionary:
+	if user_id == "":
+		return {}
+	var radius := player_config().radius
+	for other_id: String in players:
+		var other: PlayerCharacter = players[other_id]
+		if other_id == user_id or not is_instance_valid(other):
+			continue
+		var other_rec: Dictionary = _records.get(other_id, {})
+		var feet: Vector3 = other.global_position if other.is_local or other_rec.is_empty() else other_rec.pos
+		var hspeed := other.horizontal_speed() if other.is_local else float(other_rec.get("hspeed", 0.0))
+		var vcap := maxf(other.velocity.y if other.is_local else float(other_rec.get("vcap", 0.0)), other.stats.jump_speed)
+		var slack := Vector2(hspeed, vcap) * CARRY_LAG_SEC
+		if carries(feet, other.body_height(), a, radius, slack) or carries(feet, other.body_height(), b, radius, slack):
+			return {hspeed = hspeed, vcap = vcap}
+	return {}
+
+
+## PBZ-023: whether a character whose feet are at rider_feet can be standing on the head of one at
+## carrier_feet with carrier_height (generous: states of the two arrive at different times; `slack`
+## adds metres horizontally (x) and vertically (y) for a moving carrier).
+static func carries(carrier_feet: Vector3, carrier_height: float, rider_feet: Vector3, radius: float, slack := Vector2.ZERO) -> bool:
+	var top := carrier_feet.y + carrier_height
+	return Vector2(rider_feet.x - carrier_feet.x, rider_feet.z - carrier_feet.z).length() < radius * 2.0 + 0.3 + slack.x 		and rider_feet.y > top - 0.6 - slack.y and rider_feet.y < top + 0.6 + slack.y
 
 
 ## PBZ-022: the launch velocity of the fastest launch pad within PAD_REACH of `a` or `b`, or zero.

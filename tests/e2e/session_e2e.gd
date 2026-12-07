@@ -2757,6 +2757,9 @@ func _groups_kept(host_id: String, b: String, a: String, b_color: int) -> bool:
 func _host_groups() -> bool:
 	_clear_marks()
 	ProjectSettings.set_setting("teams/capacities", PackedInt32Array([2, 2]))  # this host's rules
+	# PBZ-028: Painting Ball Z shows team colours in team play (teams/color_override); this role
+	# checks the own-colour rules (choice, refusal, preference), which free-for-all still uses.
+	ProjectSettings.set_setting("teams/color_override", false)
 	Groups.config = GroupConfig.from_project()
 	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
 	Session.host_lobby({name = "E2E groups", public = false, capacity = 4, late_join = false})

@@ -37,8 +37,12 @@ static func current() -> NameplateConfig:
 static func from_project() -> NameplateConfig:
 	var c := NameplateConfig.new()
 	c.enabled = bool(ProjectSettings.get_setting("nameplates/enabled", true))
-	var mode := str(ProjectSettings.get_setting("nameplates/visibility", "all"))
-	c.visibility = mode if MODES.has(mode) else "all"
+	c.visibility = project_visibility()
+	# PBZ-028: the player's own choice (gameplay/nameplates) replaces the project default.
+	if Engine.get_main_loop() != null and Settings.has_setting("gameplay/nameplates"):
+		var chosen := str(Settings.get_setting("gameplay/nameplates"))
+		if MODES.has(chosen):
+			c.visibility = chosen
 	c.max_distance = clampf(float(ProjectSettings.get_setting("nameplates/max_distance", 25.0)), 1.0, 500.0)
 	c.vertical_offset = clampf(float(ProjectSettings.get_setting("nameplates/vertical_offset", 0.1)), -1.0, 2.0)
 	c.text_size = clampf(float(ProjectSettings.get_setting("nameplates/text_size", 16)), 6.0, 64.0)
@@ -47,6 +51,12 @@ static func from_project() -> NameplateConfig:
 	c.fade = bool(ProjectSettings.get_setting("nameplates/fade", true))
 	c.occlusion = bool(ProjectSettings.get_setting("nameplates/occlusion", true))
 	return c
+
+
+## The game's default visibility mode (project setting nameplates/visibility).
+static func project_visibility() -> String:
+	var mode := str(ProjectSettings.get_setting("nameplates/visibility", "all"))
+	return mode if MODES.has(mode) else "all"
 
 
 ## Nameplates exist (enabled and not "disabled").

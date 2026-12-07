@@ -323,9 +323,9 @@ As of PBZ-00 initialization (2026-12-07): the Painting Ball Z repository exists,
 
 | System | Status |
 |---|---|
-| MFT baseline/team colors/nameplates | Inherited from released MFT v1.1.0; automated baseline checks pass (`docs/run/PREPARATION.md`); Painting Ball Z presentation not yet adapted |
+| MFT baseline/team colors/nameplates | Inherited from released MFT v1.1.0; automated baseline checks pass (`docs/run/PREPARATION.md`). Adapted by PBZ-028: Red Team and Blue Team, team colour on the character and nameplate in team play, own colours in FFA, nameplate default all players/hidden behind geometry/25 m with a player setting (automated tests; look and readability: human playtest) |
 | Independent project identity and repository | Implemented by PBZ-00 (repository, name, version 0.0.1, app ID, data folder, executable); automated isolation tests pass; real-EOS isolation not run |
-| Combat, movement and weapons | Designed; not implemented/verified |
+| Combat, movement and weapons | Movement implemented with automated verification (M02, PBZ-014 to PBZ-026: speeds, dodges and charges, jump charges, air control, slides, crouch momentum, bunny hopping, gravity and environment effects, player collision and stacking, knockback impulses with safety envelope, void elimination versus technical recovery, host validation and replication; ENet soaks up to eight players with simulated latency and loss). Stickman hit volumes with head/body classification (PBZ-027). Weapons, projectiles and combat rules: not implemented. Movement feel and real-EOS multiplayer: human playtest |
 | Economy, upgrades, rounds and objectives | Designed; not implemented/verified |
 | Procedural worlds and seed library | Designed; not implemented/verified |
 | Multiplayer progression/recovery extensions | Designed; not implemented/verified |

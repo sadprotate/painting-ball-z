@@ -252,14 +252,14 @@ menu_background_color=Color(0.1, 0.1, 0.1, 1)
 
 enabled=true
 count=2
-names=PackedStringArray("Team 1", "Team 2", "Team 3", "Team 4", "Team 5", "Team 6", "Team 7", "Team 8", "Team 9", "Team 10")
+names=PackedStringArray("Red Team", "Blue Team", "Green Team", "Yellow Team", "Purple Team", "Pink Team", "Orange Team", "Cyan Team", "White Team", "Black Team")
 capacities=PackedInt32Array(4, 4, 4, 4, 4, 4, 4, 4, 4, 4)
-colors=PackedStringArray("Blue", "Red", "Green", "Yellow", "Orange", "Purple", "Pink", "Cyan", "White", "Black")
+colors=PackedStringArray("Red", "Blue", "Green", "Yellow", "Purple", "Pink", "Orange", "Cyan", "White", "Black")
 manual_selection=true
 auto_assign=true
 auto_balance=false
 host_assignment=true
-color_override=false
+color_override=true
 text_chat=true
 
 [rendering]

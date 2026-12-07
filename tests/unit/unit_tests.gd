@@ -2933,8 +2933,18 @@ func test_nameplates() -> void:
 	check(plate.global_position.y < standing - 0.25, "follows crouching (%.2f → %.2f)" % [standing, plate.global_position.y])
 	player.crouch_amount = 0.0
 	var gray := func(c: Color) -> bool: return is_equal_approx(c.r, c.g) and is_equal_approx(c.g, c.b)
-	check(plate.billboard == BaseMaterial3D.BILLBOARD_ENABLED and plate.fixed_size and gray.call(plate.modulate) \
-		and gray.call(plate.outline_modulate), "camera-facing, fixed on-screen size, grayscale")
+	var own := Nameplate.text_color(Groups.skin_color("p2"))
+	check(plate.billboard == BaseMaterial3D.BILLBOARD_ENABLED and plate.fixed_size and Color(plate.modulate, 1.0).is_equal_approx(Color(own, 1.0))
+		and gray.call(plate.outline_modulate), "camera-facing, fixed on-screen size, the player's colour on a dark outline")
+	# PBZ-028: the text follows the player's effective colour (team colour with the override).
+	Groups.config.color_override = true
+	Groups.changed.emit()
+	var red_team := Groups.palette().color_at(Groups.config.team_colors[1])
+	check(Color(plate.modulate, 1.0).is_equal_approx(Color(red_team.lerp(Color.WHITE, Nameplate.TEXT_LIGHTEN), 1.0)) and plate.modulate.a > 0.99,
+		"nameplate takes the team colour, opacity kept")
+	Groups.config.color_override = false
+	Groups.changed.emit()
+	check(Nameplate.text_color(null) == Color.WHITE and Nameplate.text_color(Color(0.1, 0.1, 0.1)).get_luminance() > 0.3, "neutral players white, dark colours lightened")
 	# Fast running (animated head bob and lean) and a jump: the plate stays above the head and over the character.
 	var head := (player.rig as ProceduralHumanoidRig)._head
 	for i in 3:
@@ -3143,3 +3153,28 @@ func test_stickman_hitboxes() -> void:
 
 func _hit_name(pose: StickmanHitboxes.Pose, from: Vector3, to: Vector3, extra: float = 0.0) -> StringName:
 	return StickmanHitboxes.intersect(pose, from, to, extra).get("name", &"")
+
+
+## PBZ-028 (UI-06, GAME.md §17): Painting Ball Z identity: two teams named and coloured after the
+## character sheet (Red, Blue), the team colour on the character in team play; the nameplate
+## default (all players, 25 m, hidden behind world geometry) and the player's own nameplate setting.
+func test_pbz_identity_config() -> void:
+	var cfg := GroupConfig.from_project()
+	var palette := SkinPalette.configured()
+	check(cfg.team_count == 2 and cfg.team_names[0] == "Red Team" and cfg.team_names[1] == "Blue Team"
+		and palette.color_name(cfg.team_colors[0]) == "Red" and palette.color_name(cfg.team_colors[1]) == "Blue", "teams: Red Team and Blue Team in their colours")
+	check(cfg.color_override and cfg.team_colors_apply(), "teams: the team colour replaces the player's own colour in team play")
+	var names := {}
+	for i in 8:
+		names[palette.color_name(i)] = true
+	check(names.has_all(["Red", "Blue", "Green", "Yellow", "Purple", "Pink", "Orange", "Cyan"]), "palette: the character sheet's eight colours for free-for-all")
+	var plates := NameplateConfig.from_project()
+	check(plates.enabled and NameplateConfig.project_visibility() == "all" and is_equal_approx(plates.max_distance, 25.0) and plates.occlusion,
+		"nameplates: all players by default, 25 m, hidden behind world geometry")
+	var before: Variant = Settings.get_setting("gameplay/nameplates")
+	check(Settings.has_setting("gameplay/nameplates") and Settings.definition("gameplay/nameplates").options == NameplateConfig.MODES, "nameplates: a player setting with every mode")
+	Settings.set_setting("gameplay/nameplates", "opponents")
+	var chosen := NameplateConfig.current().visibility
+	var fresh := NameplateConfig.from_project().visibility
+	Settings.set_setting("gameplay/nameplates", before)
+	check(chosen == "opponents" and fresh == "opponents" and NameplateConfig.current().visibility == str(before), "nameplates: the player's choice applies at once and on the next load")

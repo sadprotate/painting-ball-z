@@ -32,6 +32,14 @@ static func _gameplay(s: Node) -> void:
 	s.define({id = "gameplay/show_fps", category = c, group = "Interface", label = "Show FPS", default = false})
 	s.define({id = "gameplay/show_ping", category = c, group = "Interface", label = "Show Ping", default = false})
 	s.define({id = "gameplay/show_crosshair", category = c, group = "Interface", label = "Show Crosshair", default = true})
+	# PBZ-028 (GAME.md §17 "Nameplates"): each player chooses whose names are shown; the project
+	# setting nameplates/visibility is the default. Hidden when the game has nameplates off.
+	s.define({id = "gameplay/nameplates", category = c, group = "Interface", label = "Nameplates",
+		default = NameplateConfig.project_visibility(), options = NameplateConfig.MODES,
+		option_labels = ["All Players", "Teammates", "Opponents", "Off"],
+		help = "Whose names appear above other players (never through walls).",
+		visible = func() -> bool: return bool(ProjectSettings.get_setting("nameplates/enabled", true)),
+		apply = func(v: String) -> void: NameplateConfig.current().visibility = v})
 	s.define(_percent({id = "gameplay/screen_shake", category = c, group = "Comfort", label = "Screen Shake Intensity",
 		default = 1.0, help = "Camera jolts such as landing. 0% turns them off."}))
 	s.define(_percent({id = "gameplay/head_bob", category = c, group = "Comfort", label = "Head Bob Intensity",

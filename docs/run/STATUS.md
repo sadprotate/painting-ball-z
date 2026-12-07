@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`26/177 completed | 14.7% | 0 in progress | 0 blocked | 151 pending | human validation pending: 17 tasks`
+`27/177 completed | 15.3% | 0 in progress | 0 blocked | 150 pending | human validation pending: 18 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 26 | |
+| Completed | 27 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 151 | Includes deferred tasks |
+| Pending (remaining) | 150 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 17 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 18 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 14.7% | |
+| Overall completion | 15.3% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M01 |
-| Current task | PBZ-028 |
-| Last completed task | PBZ-027 |
-| Next eligible task | PBZ-028 |
+| Current task | PBZ-029 |
+| Last completed task | PBZ-028 |
+| Next eligible task | PBZ-029 |
 | Latest checkpoint commit | `571fb82` (M01 checkpoint, Milestones "M01") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -49,7 +49,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | Milestone | Scope | Tasks | Completed | Progress |
 | --- | --- | ---: | ---: | ---: |
 | M01 | Foundation and run bootstrap | 12 | 12 | 100.0% |
-| M02 | Movement and player representation | 15 | 14 | 93.3% |
+| M02 | Movement and player representation | 15 | 15 | 100.0% |
 | M03 | Weapons and combat primitives | 23 | 0 | 0.0% |
 | M04 | Session lifecycle and economy | 23 | 0 | 0.0% |
 | M05 | Procedural generation foundation | 20 | 0 | 0.0% |
@@ -59,11 +59,12 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **26** | **14.7%** |
+| **Total** | | **177** | **27** | **15.3%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
 - **Correction (PBZ-025, 2026-12-07):** the M01 entry above counted `test_map` as PASS, but the fixture map probe's movement-course checks have failed since PBZ-014 (bisected in a worktree: `7dfb4f5` 0 failures, `738783a` 6 failures): its timed walks assumed the inherited walk speed and overshot at the 8 m/s gait with momentum-keeping air control. The probe now walks until positions are reached and steers in the air like a player (same assertions); `map_probe` 0 failures. Found by the PBZ-025 full regression.
+- **M02 (2026-12-07):** cross-system checks on the PBZ-028 tree: full ENet regression 30/30 after one test adaptation (`groups`, above), including the new `movement` soak; owner-simulated movement with every Painting Ball Z mechanic, impulses, carriers, void elimination and the jump mirror validated by the host without false corrections in 8-player soaks (plain and with simulated latency/loss); hit volumes match the visible stickman (player probe); team colours and nameplates consistent across peers through recovery and migration. GAME.md §18 updated (movement implemented with automated verification; identity adapted). Human checks for M02 remain in the ledger (movement feel, knockback readability, real EOS).
 
 ## Task ledger
 
@@ -96,8 +97,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-024 | M02 | PBZ-023 | MOV-12 | completed | unit test_impulse_bounds + test_impulse_credit + codec byte 37 (75/0); player_probe impulse checks (push, recovery, lift, air, clamps 60/100 m/s with diagnostics, 10 cm wall/slab at 100 m/s, nonfinite, absurd speed level); arena 36/0; ENet pair 11 impulses acknowledged no correction; automation group + capacity soak PASS | `07f0e1d` | Knockback feel and readability, grounded push distance (human playtest); real EOS latency |
 | PBZ-025 | M02 | PBZ-024 | MOV-13 | completed | unit test_void_vs_recovery (76/0); player_probe embedding checks; ENet pair: host-only block -> technical recovery 'stuck in geometry' (no elimination), fall -> void elimination on both sides; full ENet regression 28/29 + test_map fixed (pre-existing since PBZ-014, bisected), map_probe 0 failures | `bdc780d` | Void/ring-out boundaries and notices in real arenas (human playtest) |
 | PBZ-026 | M02 | PBZ-025 | NET-10, NET-12 | completed | NET-10/NET-12: host jump mirror with verified ground contact (footprint query), rise envelope only from paid jumps/impulses/pads/standing climbs; slide flag; dev-only --net-impair (lag, jitter, loss, reordering; peer-bound). Unit test_jump_accounting + test_net_impairment (78/0); player_probe footprint; ENet pair fly hack corrected, legit flows uncorrected, impaired pairs PASS; movement soak 8 players 60 s and 8 players 40 s at 80±30 ms/5 % and 4 players at 150±60 ms/10 %: 0 corrections/recoveries/pending, 56 views agree; full ENet regression 30/30 | `bcfe480` | Movement and knockback sync over real EOS between computers, 2-8 players (human playtest); real internet latency |
-| PBZ-027 | M02 | PBZ-026 | CMB-09, UI-06 | completed | CMB-09/UI-06: StickmanProportions (head r 0.32 largest, thin limbs, gloves, boots) shared by StickmanHitboxes (14 analytic capsules from replicated transform/crouch/pitch; swept sphere test, head/body classification, no tunnelling) and the graybox stickman rig. Unit test_stickman_hitboxes (79/0); player_probe visible vs hit volumes <= 0.008 m standing/aimed/crouched; arena 36/0; ENet app pair PASS; capture reviewed | (this commit) | Headshot balance with the 0.64 m head and hit fairness under real latency (human playtest); final character model PBZ-133 |
-| PBZ-028 | M02 | PBZ-027 | UI-06 | pending | — | — | — |
+| PBZ-027 | M02 | PBZ-026 | CMB-09, UI-06 | completed | CMB-09/UI-06: StickmanProportions (head r 0.32 largest, thin limbs, gloves, boots) shared by StickmanHitboxes (14 analytic capsules from replicated transform/crouch/pitch; swept sphere test, head/body classification, no tunnelling) and the graybox stickman rig. Unit test_stickman_hitboxes (79/0); player_probe visible vs hit volumes <= 0.008 m standing/aimed/crouched; arena 36/0; ENet app pair PASS; capture reviewed | `0070a83` | Headshot balance with the 0.64 m head and hit fairness under real latency (human playtest); final character model PBZ-133 |
+| PBZ-028 | M02 | PBZ-027 | UI-06 | completed | UI-06: Red Team/Blue Team with team colour override on characters and nameplates, FFA own colours, nameplate default all/hidden behind geometry/25 m plus player setting gameplay/nameplates (live). Unit test_pbz_identity_config + test_nameplates (80/0); full ENet regression 30/30 (groups role adapted to exercise own colours); capture of red/blue stickmen reviewed. M02 checkpoint recorded | (this commit) | Team colour and nameplate readability in real arenas and under auras; nameplate setting use (human playtest) |
 | PBZ-029 | M03 | PBZ-028 | EQ-01 | pending | — | — | — |
 | PBZ-030 | M03 | PBZ-029 | EQ-02 | pending | — | — | — |
 | PBZ-031 | M03 | PBZ-030 | EQ-02, EQ-03 | pending | — | — | — |
@@ -297,6 +298,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-025 | MOV-13 | unit `test_void_vs_recovery` (zones: inside, below, beside, open sky, nonfinite, beyond 10 km; props box unchanged; stuck and malformed-state timers); unit 76/0; `player_probe` embedding checks (floor, 30° slope, stair step, against a wall, crouched under the low ceiling not embedded; inside a wall and a 10 cm wall embedded); ENet `host_play:client_play`: block only on the host where the client stands → technical recovery "stuck in geometry" after 1.5 s on both sides (recoveries +1, no elimination), then a fall below the arena → void elimination on both sides (`player_eliminated(void)`, void eliminations +1, recoveries unchanged), back at spawn; full ENet regression (29 entries): 28 PASS, `test_map` FAIL → bisected to PBZ-014 (pre-existing, see M01 correction), map probe adapted, 0 failures | PASS (headless/ENet) |
 | PBZ-026 | NET-10, NET-12 | unit `test_jump_accounting` (refill on verified contact, coyote lapse, paid/unpaid jumps, forced counters, wrap, first state), `test_net_impairment` (delay, jitter, loss and reordering of unreliable messages only, reliable order, bounded queue, off by default), codec slide flag; unit 78/0, compile 180/0; `player_probe` host ground footprint; ENet `host_play:client_play`: six forced air jumps (fly hack) corrected, legitimate pads/air dodges/carries/11 knockbacks uncorrected, also impaired 80±30 ms/5 % and 150±60 ms/10 %; movement soak (`host_move` + `client_move`, Move Speed 3, Extra Jump 2, Dodge Charges 2, knockback every 0.5 s): 4 players 20 s, 8 players 60 s (120 knockbacks), 8 players 40 s at 80±30 ms/5 % (two runs), 4 players 30 s at 150±60 ms/10 %: 0 corrections, 0 recoveries, 0 pending impulses, all views at rest agree (56 views, worst 0.000 m); first impaired 8-player run: one client exit 139 during the teardown host change (see Known issues); full ENet regression 30/30 PASS (adds the `movement` entry: 4 players, 30 s, 80±30 ms, 5 %) | PASS (ENet, one PC; real EOS between computers HUMAN TEST REQUIRED) |
 | PBZ-027 | CMB-09, UI-06 | unit `test_stickman_hitboxes` (head largest, volumes span ground to standing height, head edge ±1 cm, torso/thin arm/shin/glove classification, 1000 m/s step through a 3.5 cm shin, misses between legs and over head, first volume wins, start inside, crouch drop and lean, arms follow pitch to the limit, yaw/position, determinism, invalid input); unit 79/0, compile 183/0; `player_probe` visible stickman vs hit volumes (head 0.003, hands 0.008, ankles 0.001 m; aimed 0.007 m; crouched 0.004 m), 0 failures; arena probe 36/0; ENet `host_play:client_play --e2e-with-app` PASS; `character_shot --tp` capture reviewed | PASS (subjective look and headshot balance: human playtest) |
+| PBZ-028 | UI-06 | unit `test_pbz_identity_config` (Red Team/Blue Team colours, override, eight sheet colours, nameplate defaults all/25 m/occlusion, player setting applied at once and at next load), `test_nameplates` (player-coloured text, team colour, neutral white, dark lightened); unit 80/0, compile 183/0; full ENet regression 29/30 first run: `groups` FAIL (inherited own-colour test vs the new team-colour override) → role sets the override off on its host; rerun PASS (30/30); recovery/migration/capacity PASS with the override on; review capture red/blue stickmen | PASS (readability on real arenas and under auras: human playtest) |
 
 ## Technical decisions
 
@@ -330,6 +332,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-025 | Void (below or beside `playable_bounds`) is a gameplay elimination with its own signal, counter, log and HUD notice; above is open sky; technical recovery only for invalid positions, a body embedded in world geometry for 1.5 s (host shape query of a shrunken capsule) or 1 s of malformed states; interim immediate respawn until PBZ-044/049/053; sealed hollow cavities left to generation validation | GAME.md §4.3, movement.md |
 | PBZ-026 | Host mirrors jump charges (refill only on a ground contact it verifies with a footprint query; landings between states via the landing counter); only paid jumps, impulses, pads and standing climbs raise the rise envelope; step slack only while standing; slide flag in the former sprint bit; development-only `--net-impair` in WorldSync's send path (messages bound to their peer); portal validation moved to PBZ-101 where portals first exist (local reordering) |
 | PBZ-027 | One `StickmanProportions` source for hit volumes and the visible character (head 0.64 m across, thin limbs, gloves, boots); analytic capsule volumes posed from replicated state (transform, crouch, pitch), never from animation: same on every peer, rewindable, no tunnelling; head = head sphere only, marker not a volume; placeholder rig rebuilt as the graybox stickman now so hitboxes follow the visible shapes; `combat.md` created |
+| PBZ-028 | Two default teams named and coloured Red/Blue after the character sheet, team colour override on (character, nameplate, later paint); FFA own colours; nameplate text in the player's colour lightened 35 %; player setting `gameplay/nameplates` with the project default; nameplate nodes created whenever the game has nameplates so the setting applies live; auras must never recolour the stickman (constraint for PBZ-058/PBZ-132) |
 
 ## Outstanding questions
 

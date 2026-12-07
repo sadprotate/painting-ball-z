@@ -202,7 +202,9 @@ func _ready() -> void:
 	apply_appearance()
 	Groups.changed.connect(apply_appearance)
 	var plates := NameplateConfig.current()
-	if plates.active() and not is_local:
+	# PBZ-028: created whenever the game has nameplates, so a player switching them on in the
+	# settings sees them at once (the visibility mode hides them otherwise).
+	if plates.enabled and not is_local:
 		nameplate = Nameplate.new()
 		nameplate.name = "Nameplate"
 		nameplate.player = self

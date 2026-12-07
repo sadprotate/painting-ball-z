@@ -133,7 +133,8 @@ everything (`SessionRecovery.abort`, phase TERMINATED/reset).
 ### State registry and snapshots (Tasks 08–10)
 - Sections (scope, owner): `session` (SESSION, Session: match id, state, host, roster incl. away
   entries, reservations as seconds left, exclusions, admin mutes, late-join setting, next join order),
-  `admin` (SESSION, Admin: vote cooldown ages, next vote id), `groups` (SESSION, Groups), `game_ids`
+  `admin` (SESSION, Admin: vote cooldown ages, next vote id), `groups` (SESSION, Groups), `builds`
+  (SESSION, Builds, PBZ-029: every player's upgrade levels; new host only, then resent; progression.md), `game_ids`
   (SESSION, GameState, PBZ-012: cycle, round, round serial, lives, event serial; architecture.md
   "Authoritative identifiers"; later Painting Ball Z systems add theirs through `GameSystem`), `match_setup`
   (SESSION, MatchSetup, PBZ-177: Team/FFA, shared income, rotation, solo option; after `groups`, the new host reapplies

@@ -66,6 +66,8 @@ var nameplate: Nameplate
 # Replicated movement state (owner-simulated, host-validated).
 var pitch := 0.0
 var crouched := false
+## PBZ-029: marker, hopper, gas tank and barrel from this player's build (Builds).
+var loadout: Loadout
 var grounded := true
 var flashlight_on := false
 ## Event counters: a change tells remote peers that a jump/landing/action happened.
@@ -195,6 +197,8 @@ func _ready() -> void:
 	var scene := config.rig_scene if config.rig_scene else load("res://game/player/rig/procedural_humanoid_rig.tscn") as PackedScene
 	rig = scene.instantiate() as CharacterRig
 	rig.name = "Rig"
+	refresh_build()  # PBZ-029: movement values and equipment from this player's build
+	Builds.changed.connect(_on_build_changed)
 	rig.proportions = config.stickman()  # PBZ-027: the visible stickman matches the hit volumes
 	rig.standing_height = config.standing_height
 	rig.crouch_height = config.crouch_height
@@ -314,6 +318,18 @@ func get_hold_point(object_radius: float = 0.0) -> Vector3:
 		return target
 	var allowed := maxf(0.05, eye.distance_to(hit.position) - object_radius)
 	return eye + (target - eye).normalized() * minf(allowed, eye.distance_to(target))
+
+
+## PBZ-029: movement values and equipment (Loadout) from this player's build (Builds), keeping the
+## arena gravity. Called at spawn and whenever the host changes the build.
+func refresh_build() -> void:
+	refresh_movement_stats(Builds.levels_of(user_id))
+	loadout = Builds.loadout(user_id)
+
+
+func _on_build_changed(changed_user: String) -> void:
+	if changed_user == user_id:
+		refresh_build()
 
 
 ## Applies new movement values (purchased levels, arena gravity multiplier; PBZ-014). The host

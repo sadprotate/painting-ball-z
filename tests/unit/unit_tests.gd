@@ -3178,3 +3178,65 @@ func test_pbz_identity_config() -> void:
 	var fresh := NameplateConfig.from_project().visibility
 	Settings.set_setting("gameplay/nameplates", before)
 	check(chosen == "opponents" and fresh == "opponents" and NameplateConfig.current().visibility == str(before), "nameplates: the player's choice applies at once and on the next load")
+
+
+## PBZ-029 (EQ-01, GAME.md §7, BALANCE.md §5): the starting loadout and loadouts derived from
+## upgrade levels: effective rate = the slower of marker and hopper, capacities, reload duration,
+## barrel speed, propellant, tier limits, names, round trip.
+func test_loadout() -> void:
+	var b := Balance.active()
+	var start := Loadout.starting()
+	check(is_equal_approx(start.marker_rate(), 1.0) and is_equal_approx(start.fire_rate(), 1.0) and is_equal_approx(start.shot_interval(), 1.0)
+		and start.hopper_capacity() == 50 and start.gas_capacity() == 50 and is_equal_approx(start.reload_seconds(), 1.0)
+		and is_equal_approx(start.launch_speed(), 24.0) and start.makes_vapor() and not start.electric_feed and not start.feed_limited(),
+		"loadout: starting marker 1/s, gravity hopper 50, CO2 50, 1 s reload, stock barrel 24 m/s")
+	check(start.marker_name() == "Starter" and start.feed_name() == "Gravity-fed" and start.propellant_name() == "CO2" and start.barrel_name() == "Stock"
+		and start.describe().contains("Starter marker") and start.to_levels().is_empty(), "loadout: starting names and empty levels")
+	var fast := Loadout.from_levels({BalanceIds.Upgrade.MARKER_TIER: 6})
+	check(is_equal_approx(fast.marker_rate(), 20.0) and is_equal_approx(fast.fire_rate(), b.gravity_feed_rate) and fast.feed_limited(),
+		"loadout: a 20/s marker on a gravity hopper fires at the feed rate (bottleneck)")
+	var full := Loadout.from_levels({BalanceIds.Upgrade.MARKER_TIER: 6, BalanceIds.Upgrade.ELECTRIC_FEED: 1, BalanceIds.Upgrade.HOPPER_CAPACITY: 2, BalanceIds.Upgrade.GAS_CAPACITY: 2, BalanceIds.Upgrade.COMPRESSED_AIR: 1, BalanceIds.Upgrade.BARREL_TIER: 4, BalanceIds.Upgrade.RELOAD_SPEED: 4})
+	check(is_equal_approx(full.fire_rate(), 20.0) and not full.feed_limited() and is_equal_approx(full.shot_interval(), 0.05) and full.hopper_capacity() == 200
+		and full.gas_capacity() == 200 and is_equal_approx(full.launch_speed(), 60.0) and not full.makes_vapor() and full.reload_seconds() < 2.0
+		and is_equal_approx(full.reload_seconds(), b.reload_seconds_at(2, 4)), "loadout: fully upgraded equipment")
+	check(Loadout.from_levels({BalanceIds.Upgrade.MARKER_TIER: 3}).fire_rate() == b.gravity_feed_rate and is_equal_approx(Loadout.from_levels({BalanceIds.Upgrade.MARKER_TIER: 3, BalanceIds.Upgrade.ELECTRIC_FEED: 1}).fire_rate(), 8.0)
+		and is_equal_approx(Loadout.from_levels({BalanceIds.Upgrade.MARKER_TIER: 2}).fire_rate(), 5.0), "loadout: effective rate = min(marker, feed)")
+	var wild := Loadout.from_levels({BalanceIds.Upgrade.MARKER_TIER: 99, BalanceIds.Upgrade.BARREL_TIER: -3, BalanceIds.Upgrade.HOPPER_CAPACITY: 2.0, BalanceIds.Upgrade.GAS_CAPACITY: "x", BalanceIds.Upgrade.RELOAD_SPEED: 1000000})
+	check(wild.marker_tier == 6 and wild.barrel_tier == 0 and wild.hopper_tier == 2 and wild.gas_tier == 0 and wild.reload_level == 4,
+		"loadout: tiers limited to the tables, invalid values count as 0")
+	var again := Loadout.from_levels(full.to_levels())
+	check(again.to_levels() == full.to_levels() and again.describe() == full.describe(), "loadout: levels round trip")
+
+
+## PBZ-029: the replicated build store: sanitizing (known ids, caps, uncapped limit, zeros dropped),
+## the wire encoding, the recovery section, host-only changes and the changed signal.
+func test_builds() -> void:
+	var clean := Builds.sanitize({BalanceIds.Upgrade.MARKER_TIER: 9, BalanceIds.Upgrade.MOVE_SPEED: 3000000000.0, BalanceIds.Upgrade.JUMP_CHARGES: -2, 999: 4, "x": 1, BalanceIds.Upgrade.BARREL_TIER: 0, BalanceIds.Upgrade.DODGE_CHARGES: 1.7})
+	check(clean == {int(BalanceIds.Upgrade.MARKER_TIER): 6, int(BalanceIds.Upgrade.MOVE_SPEED): Builds.MAX_STORED_LEVEL, int(BalanceIds.Upgrade.DODGE_CHARGES): 1}, "builds: sanitized levels %s" % str(clean))
+	var packed := Builds.encode(clean)
+	check(packed.size() == 6 and Builds.decode(packed) == clean and Builds.decode(PackedInt32Array([1, 2, 3])).is_empty() and Builds.decode("junk").is_empty(),
+		"builds: encoding round trip, malformed data refused")
+	check(Builds.validate_section({"a": packed}) == "" and Builds.validate_section({"a": [1, 2]}) != "" and Builds.validate_section({1: packed}) != "" and Builds.validate_section([]) != "",
+		"builds: section validation")
+	var events: Array[String] = []
+	var record := func(u: String) -> void: events.append(u)
+	Builds.changed.connect(record)
+	Session._reset_session()
+	Builds.reset()
+	events.clear()
+	check(not Builds.set_levels("p1", {BalanceIds.Upgrade.MARKER_TIER: 2}) and Builds.levels_of("p1").is_empty(), "builds: only the host changes builds")
+	Session.is_host = true
+	check(Builds.set_levels("p1", {BalanceIds.Upgrade.MARKER_TIER: 2, BalanceIds.Upgrade.JUMP_CHARGES: 1}) and Builds.loadout("p1").marker_tier == 2 and Builds.level_of("p1", BalanceIds.Upgrade.JUMP_CHARGES) == 1
+		and events.size() == 1 and events[0] == "p1", "builds: host change applies and signals once")
+	check(Builds.set_levels("p1", {BalanceIds.Upgrade.MARKER_TIER: 2, BalanceIds.Upgrade.JUMP_CHARGES: 1}) and events.size() == 1, "builds: an identical build signals nothing")
+	var section: Variant = Builds._capture_section({})
+	Builds.reset()
+	check(Builds.levels_of("p1").is_empty() and Builds.loadout("p1").marker_tier == 0, "builds: reset returns everyone to the starting loadout")
+	Builds._restore_section(section, {})
+	check(Builds.levels_of("p1").is_empty(), "builds: clients ignore snapshot copies (replication is newer)")
+	Builds._restore_section(section, {as_host = true})
+	check(Builds.loadout("p1").marker_tier == 2 and Builds.level_of("p1", BalanceIds.Upgrade.JUMP_CHARGES) == 1, "builds: the new host restores every build")
+	check(Builds.set_levels("p1", {}) and Builds.levels_of("p1").is_empty() and not Builds.levels.has("p1"), "builds: an empty build is the starting build")
+	Builds.changed.disconnect(record)
+	Builds.reset()
+	Session._reset_session()

@@ -1,0 +1,225 @@
+extends Node
+## PBZ-029 (GAME.md §7–§8, EQ-01): every player's build: the upgrade levels they own, keyed by the
+## stable user id. Host-authoritative and replicated to every peer; MovementStats and Loadout are
+## derived from it on each peer (an empty build is the starting loadout). Purchases (PBZ-063 onwards)
+## and developer grants change it through set_levels on the host only; clients never send builds.
+## Autoload "Builds". Replication is per player (one reliable message of at most ~300 bytes per
+## build), not the whole table, so eight full builds never approach the 1170-byte EOS packet limit.
+## Recovery: the "builds" session section; the new host adopts it after a transfer or migration and
+## resends every build; clients rely on that replication. A reserved player's build is kept; a
+## player who leaves the roster loses it; leaving the session clears everything.
+
+signal changed(user_id: String)
+
+const SECTION_VERSION := 1
+## Highest level stored for an uncapped statistic (int32 on the wire; BalanceConfig keeps every
+## derived value finite and inside the safety envelope at any level, PBZ-024).
+const MAX_STORED_LEVEL := 2147483647
+## At most this many entries per build (every catalogue entry once).
+const MAX_ENTRIES := 32
+
+## user_id -> {upgrade id (int) -> level (int)}; absent or empty = starting build.
+var levels: Dictionary = {}
+var _sent_peers: Dictionary = {}  # host: peer -> true once every build was sent
+
+
+func _ready() -> void:
+	StateSync.registry.register("builds", SECTION_VERSION, _capture_section, _restore_section,
+		{scope = StateRegistry.Scope.SESSION, depends_on = ["session"], validate = validate_section})
+	Session.roster_changed.connect(_on_roster)
+	Session.state_changed.connect(_on_state)
+	Session.host_changed.connect(_on_host_changed)
+
+
+# --- Queries (every peer) -----------------------------------------------------------------------
+
+func levels_of(user_id: String) -> Dictionary:
+	return levels.get(user_id, {})
+
+
+func level_of(user_id: String, id: BalanceIds.Upgrade) -> int:
+	return int(levels_of(user_id).get(int(id), 0))
+
+
+func loadout(user_id: String) -> Loadout:
+	return Loadout.from_levels(levels_of(user_id))
+
+
+# --- Host changes ---------------------------------------------------------------------------------
+
+## Host only: replaces a player's levels (sanitized) and replicates them. Returns false elsewhere.
+func set_levels(user_id: String, new_levels: Dictionary) -> bool:
+	if not Session.is_host or user_id == "":
+		return false
+	var clean := sanitize(new_levels)
+	if clean == levels_of(user_id):
+		return true
+	if clean.is_empty():
+		levels.erase(user_id)
+	else:
+		levels[user_id] = clean
+	changed.emit(user_id)
+	Session.mark_session_dirty()
+	if Session.is_in_session() and Session.link_up():
+		_send_to_clients(user_id, encode(clean))
+	return true
+
+
+## Clears every build (end of the session; PBZ-072 also resets on return to the lobby).
+func reset() -> void:
+	var users := levels.keys()
+	levels.clear()
+	_sent_peers.clear()
+	for user: String in users:
+		changed.emit(user)
+
+
+# --- Encoding and validation --------------------------------------------------------------------
+
+## Known upgrade ids only, levels at least 0 and at most the entry's cap (uncapped: MAX_STORED_LEVEL);
+## zero levels are dropped, so equal builds compare equal.
+static func sanitize(raw: Dictionary) -> Dictionary:
+	var out := {}
+	var balance := Balance.active()
+	for key: Variant in raw:
+		if not (key is int or key is float) or out.size() >= MAX_ENTRIES:
+			continue
+		var id := int(key)
+		var spec := balance.spec(id as BalanceIds.Upgrade) if BalanceIds.Upgrade.values().has(id) else null
+		var value: Variant = raw[key]
+		if spec == null or not (value is int or value is float) or not is_finite(float(value)):
+			continue
+		var top := MAX_STORED_LEVEL if spec.uncapped() else spec.max_level
+		var level := int(clampf(float(value), 0.0, float(top)))
+		if level > 0:
+			out[id] = level
+	return out
+
+
+## [id, level, id, level, …] (8 bytes per entry; at most MAX_ENTRIES entries).
+static func encode(build: Dictionary) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	var ids := build.keys()
+	ids.sort()
+	for id: Variant in ids:
+		out.append(int(id))
+		out.append(int(build[id]))
+	return out
+
+
+static func decode(data: Variant) -> Dictionary:
+	if not data is PackedInt32Array or (data as PackedInt32Array).size() % 2 != 0 or (data as PackedInt32Array).size() > MAX_ENTRIES * 2:
+		return {}
+	var packed := data as PackedInt32Array
+	var raw := {}
+	for i in range(0, packed.size(), 2):
+		raw[packed[i]] = packed[i + 1]
+	return sanitize(raw)
+
+
+# --- Replication ---------------------------------------------------------------------------------
+
+## Host: one build to every connected client (skips ENet peers already torn down, like
+## Session._rpc_clients).
+func _send_to_clients(user_id: String, data: PackedInt32Array) -> void:
+	var enet := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	for peer in multiplayer.get_peers():
+		if enet != null:
+			var link := enet.get_peer(peer)
+			if link == null or link.get_state() != ENetPacketPeer.STATE_CONNECTED:
+				continue
+		_rpc_build.rpc_id(peer, user_id, data)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_build(user_id: String, data: PackedInt32Array) -> void:
+	if Session.is_host or user_id == "" or user_id.length() > 128:
+		return
+	var clean := decode(data)
+	if clean == levels_of(user_id):
+		return
+	if clean.is_empty():
+		levels.erase(user_id)
+	else:
+		levels[user_id] = clean
+	changed.emit(user_id)
+
+
+## Host: builds of players who left the roster are dropped (everywhere), and every peer that
+## connected since the last roster change gets every build once.
+func _on_roster() -> void:
+	if not (Session.is_host and Session.is_in_session()):
+		return
+	for user: String in levels.keys():
+		if not Session.roster.has(user):
+			set_levels(user, {})
+	_send_to_new_peers()
+
+
+func _send_to_new_peers() -> void:
+	if not Session.link_up():
+		return
+	var peers := multiplayer.get_peers()
+	for peer: int in _sent_peers.keys():
+		if not peers.has(peer):
+			_sent_peers.erase(peer)
+	for entry: Dictionary in Session.roster.values():
+		var peer := int(entry.get("peer_id", 0))
+		if peer <= 1 or not peers.has(peer) or _sent_peers.has(peer):
+			continue
+		_sent_peers[peer] = true
+		for user: String in levels:
+			_rpc_build.rpc_id(peer, user, encode(levels[user]))
+
+
+## A new host (transfer or migration) resends every build, so every client matches its table.
+func _on_host_changed(_user_id: String) -> void:
+	_sent_peers.clear()
+	if Session.is_host:
+		_on_roster()
+
+
+func _on_state(_state: Session.State) -> void:
+	if not Session.is_in_session():
+		reset()
+
+
+# --- Recovery section -----------------------------------------------------------------------------
+
+func _capture_section(_ctx: Dictionary) -> Variant:
+	var out := {}
+	for user: String in levels:
+		out[user] = encode(levels[user])
+	return out
+
+
+## New host only (transfer, migration): adopt the previous host's builds. Clients ignore snapshot
+## copies; the host's per-player replication is never older.
+func _restore_section(data: Variant, ctx: Dictionary) -> void:
+	if not ctx.get("as_host", false) or validate_section(data) != "":
+		return
+	var before := levels.keys()
+	levels.clear()
+	for user: Variant in (data as Dictionary):
+		var clean := decode((data as Dictionary)[user])
+		if not clean.is_empty():
+			levels[str(user)] = clean
+	_sent_peers.clear()
+	for user: Variant in before + levels.keys():
+		changed.emit(str(user))
+	Session.mark_session_dirty()
+	_send_to_new_peers()
+
+
+static func validate_section(data: Variant) -> String:
+	if not data is Dictionary:
+		return "builds: not a dictionary"
+	if (data as Dictionary).size() > Product.HARD_MAX_PLAYERS * 4:
+		return "builds: too many players"
+	for user: Variant in (data as Dictionary):
+		if not user is String:
+			return "builds: invalid user id"
+		var entry: Variant = (data as Dictionary)[user]
+		if not entry is PackedInt32Array or (entry as PackedInt32Array).size() % 2 != 0 or (entry as PackedInt32Array).size() > MAX_ENTRIES * 2:
+			return "builds: invalid build"
+	return ""

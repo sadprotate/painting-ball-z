@@ -1869,8 +1869,10 @@ func _host_move() -> bool:
 		users.append((await _mark_wait("id_%d" % k, 30)).strip_edges())
 	Session.set_ready(true)
 	if not await _group_start(n + 1): return false
-	for p: PlayerCharacter in WorldSync.players.values():
-		p.refresh_movement_stats(MOVE_LEVELS)
+	# PBZ-029: the levels travel through the replicated build store (host only), like purchases.
+	for u: String in users + [Session.local_user_id()]:
+		Builds.set_levels(u, MOVE_LEVELS)
+	if not await _step("builds applied on the host", func() -> bool: return WorldSync.players.values().all(_move_build_ok), 5): return false
 	var corrections: int = WorldSync.stats.corrections
 	var recoveries: int = WorldSync.stats.recoveries
 	var voids: int = WorldSync.stats.void_eliminations
@@ -1928,6 +1930,12 @@ func _host_move() -> bool:
 
 
 ## Waits (physics frames) until `done` or `timeout_sec`, without logging.
+## PBZ-029: a character carries MOVE_LEVELS from the build store and the starting equipment.
+func _move_build_ok(p: PlayerCharacter) -> bool:
+	return (p.stats.jump_charges == 3 and p.stats.dodge_charges == 3 and Builds.level_of(p.user_id, BalanceIds.Upgrade.MOVE_SPEED) == 3
+		and p.loadout.fire_rate() == 1.0 and p.loadout.hopper_capacity() == 50 and p.loadout.gas_capacity() == 50)
+
+
 func _step_quiet(done: Callable, timeout_sec: float) -> void:
 	var until := Time.get_ticks_msec() + int(timeout_sec * 1000.0)
 	while not done.call() and Time.get_ticks_msec() < until:
@@ -1949,8 +1957,9 @@ func _client_move() -> bool:
 	Session.set_ready(true)
 	if not await _step("match running", func() -> bool: return _stable_client(), 90): return false
 	await _mark_wait("move_go", 120)
-	for p: PlayerCharacter in WorldSync.players.values():
-		p.refresh_movement_stats(MOVE_LEVELS)
+	# PBZ-029 (EQ-01): every peer derives the same build: replicated levels, starting equipment.
+	if not await _step("builds replicated", func() -> bool:
+			return WorldSync.players.size() == Session.roster.size() and WorldSync.players.values().all(_move_build_ok), 10): return false
 	var me := WorldSync.local_player()
 	me.input.scripted = true
 	var home := me.global_position
@@ -2626,6 +2635,8 @@ func _host_migrate() -> bool:
 	for u: String in [Session.local_user_id(), succ, follow, follow]:
 		GameState.host_begin_life(u)
 	var event := GameState.host_next_event()
+	# PBZ-029: builds travel through the transfer and the migration.
+	Builds.set_levels(follow, {BalanceIds.Upgrade.MARKER_TIER: 3})
 	_mark("ids", "%s|%d" % [GameState.ids.signature(false), event])
 	_mark("state_ready", "%s|%s" % ["1" if door_open else "0", ball.net_id])
 	await get_tree().create_timer(1.0).timeout
@@ -2651,6 +2662,7 @@ func _host_migrate() -> bool:
 			return GameState.ids.signature(false) == ids2 and GameState.ids.event_serial > GameState.EVENT_GAP_AFTER_TAKEOVER, 5): return false
 	if not await _step("match options kept through the migration", func() -> bool:
 			return MatchSetup.options.shared_income and MatchSetup.options.teams() and Groups.config.teams_enabled and MatchSetup.locked(), 5): return false
+	if not await _step("builds kept through the migration (changed by the lost host)", func() -> bool: return _migrated_build_ok(follow), 5): return false
 	if not await _step("ball still held by the follower", func() -> bool: return ball.holder == follow, 5): return false
 	if not await _step("door state kept", func() -> bool: return bool(_first_door().get_state().open) == door_open, 5): return false
 	if not await _step("crashed host was reserved", func() -> bool: return seen.reserved, 5): return false
@@ -2676,8 +2688,11 @@ func _client_succ_migrate() -> bool:
 			and GameState.ids.event_serial > int(ids[1]), 5): return false
 	if not await _step("match options carried over by the transfer", func() -> bool:
 			return MatchSetup.options.shared_income and MatchSetup.options.teams() and Groups.config.teams_enabled, 5): return false
+	if not await _step("builds carried over by the transfer", func() -> bool: return Builds.level_of(follow, BalanceIds.Upgrade.MARKER_TIER) == 3 \
+			and WorldSync.players[follow].loadout.marker_tier == 3, 5): return false
 	await _mark_wait("follow_ids_ok", 30)  # the follower checks the transferred identifiers first
 	GameState.host_begin_round()
+	Builds.set_levels(follow, {BalanceIds.Upgrade.MARKER_TIER: 4, BalanceIds.Upgrade.GAS_CAPACITY: 1})
 	_mark("ids2", GameState.ids.signature(false))
 	await _mark_wait("transfer_done", 60)
 	await get_tree().create_timer(2.5).timeout  # the session envelope (1 s heartbeat) carries the new round
@@ -2698,6 +2713,7 @@ func _client_follow_migrate() -> bool:
 			and not Session.recovery.is_active() and Session.link_up(), 60): return false
 	var ids := (await _mark_wait("ids", 5)).split("|")
 	if not await _step("identifiers replicated by the new host", func() -> bool: return GameState.ids.signature(false) == ids[0], 5): return false
+	if not await _step("own build after the host transfer", func() -> bool: return WorldSync.players[me].loadout.marker_tier == 3, 5): return false
 	_mark("follow_ids_ok")
 	if not await _step("ball still in hand", func() -> bool: return _first_prop().holder == me, 5): return false
 	if not await _step("nameplates after the host transfer", _nameplates_ok, 5): return false
@@ -2706,6 +2722,7 @@ func _client_follow_migrate() -> bool:
 	var ids2 := (await _mark_wait("ids2", 5)).strip_edges()
 	if not await _step("identifiers after the migration", func() -> bool: return GameState.ids.signature(false) == ids2, 10): return false
 	if not await _step("match options after the migration", func() -> bool: return MatchSetup.options.shared_income and MatchSetup.options.teams(), 5): return false
+	if not await _step("own build after the migration", func() -> bool: return _migrated_build_ok(me), 10): return false
 	if not await _step("nameplates after migration (crashed host's hidden while reserved)", func() -> bool: return _nameplates_ok() \
 			and (not WorldSync.players.has(succ) or not Session.is_away(succ) or not WorldSync.players[succ].nameplate.should_show()), 10): return false
 	if Product.voice_enabled() and not await _step("voice channel connected to the new host", func() -> bool: return Voice.transport != null \
@@ -2717,6 +2734,13 @@ func _client_follow_migrate() -> bool:
 		return false
 	Session.acknowledge_failure()
 	return true
+
+
+## PBZ-029: the build the successor gave the follower before it crashed (marker tier 4, gas tier 1).
+func _migrated_build_ok(user_id: String) -> bool:
+	var player: PlayerCharacter = WorldSync.players.get(user_id)
+	return (Builds.level_of(user_id, BalanceIds.Upgrade.MARKER_TIER) == 4 and Builds.level_of(user_id, BalanceIds.Upgrade.GAS_CAPACITY) == 1
+		and player != null and player.loadout.marker_tier == 4 and player.loadout.gas_capacity() == 100)
 
 
 # --- v1.1.0: parties, teams, colours, group chat -------------------------------------------------

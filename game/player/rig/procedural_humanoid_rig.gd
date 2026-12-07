@@ -38,6 +38,9 @@ extends CharacterRig
 @export var bottom_material: Material
 @export var shoe_material: Material
 @export var face_material: Material
+## Parts that take the player's skin colour (groups.md): clothing top (torso, arms), bottom
+## (pelvis, legs) and skin (head, neck, hands). Each rig uses its own copies of these materials.
+@export_flags("Top", "Bottom", "Skin") var skin_color_parts := 3
 
 const TINTS: PackedFloat32Array = [0.55, 0.42, 0.68, 0.34, 0.6, 0.47, 0.76, 0.28]
 
@@ -47,7 +50,11 @@ var _neck: Node3D
 var _head: Node3D
 var _head_meshes: Array[GeometryInstance3D] = []
 var _limbs := {}  # "arm_-1" -> [upper, lower, hand], "leg_1" -> [thigh, shin, foot]
-var _top: StandardMaterial3D
+var _top: Material
+var _bottom: Material
+var _base_colors := {}  # material -> its colour before any skin colour (neutral appearance)
+var _shade := 0
+var _skin_color: Variant = null
 
 var _move_blend := 0.0
 var _sprint_blend := 0.0
@@ -77,9 +84,22 @@ func set_view_mode(local_first_person: bool) -> void:
 
 
 func set_tint(index: int) -> void:
-	if _top:
+	_shade = index
+	if _top and _skin_color == null:
 		var g := TINTS[posmod(index, TINTS.size())]
-		_top.albedo_color = Color(g, g, g)
+		tint_material(_top, Color(g, g, g))
+
+
+func set_skin_color(color: Variant) -> void:
+	_skin_color = color if color is Color else null
+	if _top == null:
+		return
+	for entry: Array in [[_top, 1], [_bottom, 2], [skin_material, 4]]:
+		var material: Material = entry[0]
+		if skin_color_parts & int(entry[1]):
+			tint_material(material, _skin_color if _skin_color != null else _base_colors.get(material, Color.WHITE))
+	if _skin_color == null:
+		set_tint(_shade)
 
 
 func play_action(action: StringName, point: Vector3 = Vector3.ZERO, strength: float = 1.0) -> void:
@@ -252,13 +272,18 @@ static func _place(bone: Node3D, from: Vector3, to: Vector3, up_hint: Vector3) -
 # --- Construction -------------------------------------------------------------------------
 
 func _build() -> void:
+	# Own copies of every material a skin colour may change (never the shared scene resources).
 	skin_material = _material(skin_material, 0.72)
-	_top = _material(top_material, TINTS[0]).duplicate() as StandardMaterial3D
-	bottom_material = _material(bottom_material, 0.3)
+	if skin_color_parts & 4:
+		skin_material = skin_material.duplicate()
+	_top = _material(top_material, TINTS[0]).duplicate()
+	_bottom = _material(bottom_material, 0.3).duplicate()
+	for material: Material in [_top, _bottom, skin_material]:
+		_base_colors[material] = material_color(material)
 	shoe_material = _material(shoe_material, 0.16)
 	face_material = _material(face_material, 0.1)
 	_pelvis = _joint(self, "Pelvis", Vector3(0.0, hip_height, 0.0))
-	_add_mesh(_pelvis, _box(Vector3(0.34, 0.16, 0.2)), Vector3(0.0, -0.02, 0.0), bottom_material)
+	_add_mesh(_pelvis, _box(Vector3(0.34, 0.16, 0.2)), Vector3(0.0, -0.02, 0.0), _bottom)
 	_spine = _joint(_pelvis, "Spine", Vector3.ZERO)
 	_add_mesh(_spine, _box(Vector3(0.38, torso_length, 0.22)), Vector3(0.0, torso_length * 0.5, 0.0), _top)
 	_neck = _joint(_spine, "Neck", Vector3(0.0, torso_length, 0.0))
@@ -283,8 +308,8 @@ func _build() -> void:
 		var foot := _joint(self, "Foot", Vector3.ZERO)
 		_add_mesh(foot, _box(Vector3(0.1, 0.07, 0.27)), Vector3(0.0, -0.035, -0.08), shoe_material)
 		_limbs["leg_%d" % side] = [
-			_bone("Thigh", thigh_length, 0.075, bottom_material),
-			_bone("Shin", shin_length, 0.058, bottom_material),
+			_bone("Thigh", thigh_length, 0.075, _bottom),
+			_bone("Shin", shin_length, 0.058, _bottom),
 			foot,
 		]
 	update_pose(0.0)

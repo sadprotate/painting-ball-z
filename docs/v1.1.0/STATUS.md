@@ -14,7 +14,7 @@ Branch: `MFT-1.1.0-PG` (from `main` @ `d825d0a`, tag `v1.0.0`). Developer: PG. T
 - [x] 05 — Groups module: host-authoritative state, sync, state section, join/leave/away handling
 - [x] 06 — Party system (create, invite, accept/decline, leave, remove, leadership, capacity)
 - [x] 07 — Team system (selection, capacity, auto-assignment, balancing, host assignment, ready/start, late join, return to lobby)
-- [ ] 08 — Player skin colours on the character model (material isolation, team override, original shades)
+- [x] 08 — Player skin colours on the character model (material isolation, team override, original shades)
 - [ ] 09 — Lobby interface for parties, teams and colours
 - [ ] 10 — Team and party text chat (host-validated routing, channel selection)
 ### Phase C — Nameplates
@@ -33,6 +33,7 @@ Branch: `MFT-1.1.0-PG` (from `main` @ `d825d0a`, tag `v1.0.0`). Developer: PG. T
 - 02: CLAUDE.md §1, §3 (new `groups.md` category), §5 (interface, names, boundaries, lobbies, player controller, voice and text), §6, §11 updated; contradicting lines in administration.md, communication.md and settings_ui.md revised. Historical `docs/batchNN/` records and the §10 batch history are unchanged.
 - 03: `application/config/version` 1.1.0, `product/network_protocol_version` 5, export preset file/product version 1.1.0.0 (also synced by `tools/export_windows.ps1`). Test: `core_config_test` PASS. Protocol mismatch handling is existing behaviour (browser filter, handshake, snapshot envelope; e2e `badproto`), rerun in the final pass.
 - 04–07: `SkinPalette` + `default_skin_palette.tres` (ten colours), `GroupConfig` (`[teams]`, `[parties]`, `[appearance]`), `GroupRules`, autoload `Groups` (requests, host rules, parties, teams, colours, state packet, `groups` snapshot section, reconciliation with the roster, leadership on away), Session hooks (ready needs a team, start check and balancing, `clear_ready`, `info`). Tests: compile probe 144 files PASS; unit `group_rules`, `groups_host`, `group_packets` PASS (one failure found and fixed: after a restore, players no longer in the roster stayed in the tables → reconciliation now scans every table). Docs: new groups.md, README index, architecture.md, sessions.md.
+- 08: `CharacterRig.set_skin_color` / `nameplate_anchor` / `tint_material`; procedural rig uses per-instance top, bottom and optional skin materials (`skin_color_parts`); `PlayerCharacter.apply_appearance()` follows `Groups.changed` (also late join, reconnection and migration: the model is recoloured whenever the state arrives). Tests: unit `skin_colors` PASS, `player_probe` PASS. Docs: player.md.
 
 ## Decisions
 - D-01: Teams, parties and colours live in a separate autoload (`Groups`) with its own RPCs and snapshot section instead of new roster fields: the validated roster wire format (840 B of 1170 B) stays unchanged and the system can be disabled or removed without touching Session's admission and recovery code.

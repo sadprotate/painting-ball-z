@@ -1887,3 +1887,56 @@ func test_group_packets() -> void:
 	print("  groups state %d bytes for 8 players, 4 parties, %d invitations" % [size, Groups.MAX_INVITES])
 	Session._reset_session()
 	Groups._reset()
+
+
+## Skin colours change only the character's own material copies (also when the rig scene shares
+## one exported material), restore the neutral look, and PlayerCharacter follows Groups (own colour,
+## team override, shades).
+func test_skin_colors() -> void:
+	var shared := StandardMaterial3D.new()
+	shared.albedo_color = Color(0.3, 0.3, 0.3)
+	var scene := load("res://game/player/rig/procedural_humanoid_rig.tscn") as PackedScene
+	var a := scene.instantiate() as ProceduralHumanoidRig
+	var b := scene.instantiate() as ProceduralHumanoidRig
+	for rig: ProceduralHumanoidRig in [a, b]:
+		rig.top_material = shared
+		rig.bottom_material = shared
+		add_child(rig)
+	var blue := Color(0.13, 0.32, 0.86)
+	a.set_skin_color(blue)
+	check(CharacterRig.material_color(a._top) == blue and CharacterRig.material_color(a._bottom) == blue, "skin colour on top and bottom")
+	check(CharacterRig.material_color(b._top) != blue and CharacterRig.material_color(b._bottom) != blue and shared.albedo_color == Color(0.3, 0.3, 0.3),
+		"material isolation: other rigs and the shared resource unchanged")
+	check(CharacterRig.material_color(a.skin_material) != blue, "skin (head, hands) keeps its colour by default")
+	var colored := 0
+	for mesh in a.find_children("*", "MeshInstance3D", true, false):
+		if (mesh as MeshInstance3D).material_override == a._top or (mesh as MeshInstance3D).material_override == a._bottom:
+			colored += 1
+	check(colored >= 9, "torso, arms, pelvis and legs use the instance materials (%d meshes)" % colored)
+	a.set_skin_color(null)
+	a.set_tint(2)
+	var g := ProceduralHumanoidRig.TINTS[2]
+	check(CharacterRig.material_color(a._top) == Color(g, g, g) and CharacterRig.material_color(a._bottom) == Color(0.3, 0.3, 0.3), "neutral look restored")
+	a.queue_free()
+	b.queue_free()
+	_groups_lobby(["host", "p2"])
+	Groups.colors["p2"] = 1
+	var player := (load("res://game/player/player.tscn") as PackedScene).instantiate() as PlayerCharacter
+	player.setup("p2", false)
+	add_child(player)
+	await get_tree().process_frame
+	var rig := player.rig as ProceduralHumanoidRig
+	check(CharacterRig.material_color(rig._top) == SkinPalette.configured().color_at(1), "player model shows the chosen colour")
+	Groups.config.color_override = true
+	Groups.teams["p2"] = 1
+	Groups._changed()
+	check(CharacterRig.material_color(rig._top) == SkinPalette.configured().color_at(Groups.config.team_colors[1]), "team colour override on the model")
+	Groups.config.color_override = false
+	Groups.config.color_mode = "shades"
+	Groups._changed()
+	g = ProceduralHumanoidRig.TINTS[posmod(player.display_order, ProceduralHumanoidRig.TINTS.size())]
+	check(CharacterRig.material_color(rig._top) == Color(g, g, g), "shades mode: the original neutral look")
+	player.queue_free()
+	await get_tree().process_frame
+	Session._reset_session()
+	Groups._reset()

@@ -10,7 +10,7 @@ extends CharacterBody3D
 ##
 ## Visuals come from a replaceable CharacterRig (PlayerConfig.rig_scene). Gameplay parameters:
 ## PlayerConfig (game/player/default_player_config.tres). Camera preferences: CameraConfig and
-## Settings. No nameplates are ever shown. See docs/features/player.md.
+## Settings. Skin colour: Groups (apply_appearance). See docs/features/player.md.
 
 signal footstep(foot: int, gait: int)
 signal jumped
@@ -107,7 +107,8 @@ func _ready() -> void:
 	rig = scene.instantiate() as CharacterRig
 	rig.name = "Rig"
 	add_child(rig)
-	rig.set_tint(display_order)
+	apply_appearance()
+	Groups.changed.connect(apply_appearance)
 	var sounds := PlayerSounds.new()
 	sounds.name = "Sounds"
 	sounds.player = self
@@ -132,6 +133,17 @@ func _ready() -> void:
 			add_child(glare)
 	else:
 		rig.set_view_mode(false)
+
+
+## Skin colour from Groups (the team's or the player's own colour, groups.md), or the neutral
+## look: shades by join order (original MFT) or one shade for everyone ("uniform").
+func apply_appearance() -> void:
+	if rig == null:
+		return
+	var color: Variant = Groups.skin_color(user_id)
+	rig.set_skin_color(color)
+	if color == null:
+		rig.set_tint(0 if Groups.config.color_mode == "uniform" else display_order)
 
 
 func _unhandled_input(event: InputEvent) -> void:

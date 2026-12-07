@@ -122,6 +122,7 @@ func _run() -> void:
 	await _contact_checks()
 	await _impulse_checks()
 	await _embedding_checks()
+	await _hitbox_checks()
 
 	# Crouch: speed, height, blocked standing under the low ceiling, stand after leaving.
 	await _place(Vector3(40, 0.05, 0))
@@ -944,6 +945,40 @@ func _embedding_checks() -> void:
 		and not WorldSync.ground_within(space, Vector3(-15 - 0.05 - r, 1.0, -70), reach, r),
 		"host ground footprint: floor and ledge edge yes; mid-air, beside walls no", "")
 
+
+
+## PBZ-027 (UI-06, CMB-09): the visible stickman stands where its hit volumes are (head standing and
+## crouched, gloves in the holding pose and when aiming up, ankles), and the player's own hit pose
+## follows its crouch and aim.
+func _hitbox_checks() -> void:
+	await _place(Vector3(40, 0.05, 0))
+	var rig := player.rig as ProceduralHumanoidRig
+	var was_first_person := rig.first_person
+	rig.set_view_mode(false)  # world view: the arms hold the marker instead of first-person hands
+	await _frames(10)
+	var pose := player.hit_pose()
+	var head_err := rig._head.global_position.distance_to(pose.a[0])
+	var hand_err := maxf((rig._limbs["arm_1"][2] as Node3D).global_position.distance_to(pose.a[4]),
+		(rig._limbs["arm_-1"][2] as Node3D).global_position.distance_to(pose.a[7]))
+	var ankle_err := maxf((rig._limbs["leg_1"][2] as Node3D).global_position.distance_to(pose.b[9]),
+		(rig._limbs["leg_-1"][2] as Node3D).global_position.distance_to(pose.b[12]))
+	_check(head_err < 0.03 and hand_err < 0.03 and ankle_err < 0.03, "visible stickman matches its hit volumes standing",
+		"head %.3f, hands %.3f, ankles %.3f m" % [head_err, hand_err, ankle_err])
+	player.pitch = 0.8
+	await _frames(5)
+	var aimed := player.hit_pose()
+	hand_err = (rig._limbs["arm_1"][2] as Node3D).global_position.distance_to(aimed.a[4])
+	_check(aimed.a[4].y > pose.a[4].y + 0.1 and hand_err < 0.03, "aiming up raises the arms of both", "glove %.2f -> %.2f m, error %.3f m" % [pose.a[4].y, aimed.a[4].y, hand_err])
+	player.pitch = 0.0
+	player.input.crouch = true
+	await _frames(40)
+	var low := player.hit_pose()
+	head_err = rig._head.global_position.distance_to(low.a[0])
+	_check(player.crouch_amount > 0.99 and is_equal_approx(low.a[0].y, pose.a[0].y - (player.config.standing_height - player.config.crouch_height))
+		and head_err < 0.03, "crouching lowers the head volume and the visible head together", "head %.2f m, error %.3f m" % [low.a[0].y - player.global_position.y, head_err])
+	player.input.crouch = false
+	await _frames(40)
+	rig.set_view_mode(was_first_person)
 
 func _gravity_checks() -> void:
 	for m: float in [0.1, 1.0, 2.5]:

@@ -195,6 +195,9 @@ func _ready() -> void:
 	var scene := config.rig_scene if config.rig_scene else load("res://game/player/rig/procedural_humanoid_rig.tscn") as PackedScene
 	rig = scene.instantiate() as CharacterRig
 	rig.name = "Rig"
+	rig.proportions = config.stickman()  # PBZ-027: the visible stickman matches the hit volumes
+	rig.standing_height = config.standing_height
+	rig.crouch_height = config.crouch_height
 	add_child(rig)
 	apply_appearance()
 	Groups.changed.connect(apply_appearance)
@@ -404,6 +407,12 @@ func can_stand() -> bool:
 
 
 ## Height of the current capsule (feet to top of the head): standing or crouched.
+## PBZ-027 (CMB-09): this player's hit volumes now (StickmanHitboxes): feet transform with the body
+## yaw, crouch amount and aim pitch, so every peer poses the same volumes for the same state.
+func hit_pose() -> StickmanHitboxes.Pose:
+	return StickmanHitboxes.pose(config.stickman(), global_transform, config.standing_height, config.crouch_height, crouch_amount, pitch)
+
+
 func body_height() -> float:
 	return _shape.height if _shape != null else config.standing_height
 

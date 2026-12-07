@@ -35,6 +35,12 @@ var hold_radius := 0.25
 var fp_hand_offset := Vector3.ZERO
 ## True for the locally controlled character in first-person view.
 var first_person := false
+## PBZ-027: the stickman's shape and the body heights it is posed for, set by PlayerCharacter before
+## the rig enters the tree. The hit volumes use the same values (StickmanHitboxes), so a rig built
+## from them shows where the player can be hit. Null: the rig keeps its own proportions.
+var proportions: StickmanProportions
+var standing_height := 1.8
+var crouch_height := 1.15
 
 
 ## Local first-person view on/off: hide the head (keep its shadow), switch to view-space hands.

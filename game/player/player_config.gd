@@ -32,6 +32,9 @@ extends Resource
 @export_range(0.5, 30.0, 0.1) var crouch_transition_speed := 7.0
 ## Replaceable character visuals: any scene whose root extends CharacterRig.
 @export var rig_scene: PackedScene
+## PBZ-027: the stickman's shape, shared by the hit volumes (StickmanHitboxes) and the character
+## rig; empty = game/player/default_stickman_proportions.tres.
+@export var proportions: StickmanProportions
 
 @export_group("Look")
 ## Radians per pixel of mouse motion. Players override it in Settings [controls].
@@ -109,3 +112,10 @@ static func load_default() -> PlayerConfig:
 		push_warning("Player config missing at %s; using built-in defaults." % path)
 		config = PlayerConfig.new()
 	return config
+
+
+## PBZ-027: the stickman proportions in use (the configured ones or the default resource).
+func stickman() -> StickmanProportions:
+	if proportions == null:
+		proportions = StickmanProportions.load_default()
+	return proportions

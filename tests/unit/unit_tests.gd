@@ -3076,3 +3076,70 @@ func test_display_resolutions() -> void:
 	check(Settings.set_setting("video/fullscreen_resolution", "bogus") == "native" and Settings.set_setting("video/fullscreen_resolution", "1920x1080") == "1920x1080",
 		"fullscreen resolution validated")
 	Settings.set_setting("video/fullscreen_resolution", "native")
+
+
+## PBZ-027 (CMB-09, UI-06): stickman hit volumes. The head is the largest volume and the volumes
+## span the body's height; shots through the head, torso, a thin arm, a shin and a glove classify
+## correctly; between the legs and over the head miss; a fast projectile cannot pass through a thin
+## limb; the first volume along the path wins; a start inside hits at once; crouching lowers the
+## head and leans the torso; the arms follow the aim within their limit; the body transform (yaw,
+## position) applies; the same state always gives the same pose; invalid input hits nothing.
+func test_stickman_hitboxes() -> void:
+	var p := StickmanProportions.load_default()
+	var cfg := PlayerConfig.load_default()
+	var h := cfg.standing_height
+	var ch := cfg.crouch_height
+	var stand := StickmanHitboxes.pose(p, Transform3D(), h, ch, 0.0, 0.0)
+	var largest := stand.size() == StickmanHitboxes.NAMES.size() and stand.part(0) == StickmanHitboxes.Part.HEAD
+	for i in range(1, stand.size()):
+		largest = largest and stand.radius[i] < stand.radius[0] and stand.part(i) == StickmanHitboxes.Part.BODY
+	check(largest, "hitbox: the head is the largest volume, every other volume is body")
+	var top := -INF
+	var bottom := INF
+	for i in stand.size():
+		top = maxf(top, maxf(stand.a[i].y, stand.b[i].y) + stand.radius[i])
+		bottom = minf(bottom, minf(stand.a[i].y, stand.b[i].y) - stand.radius[i])
+	check(absf(top - h) < 0.001 and absf(bottom) < 0.001, "hitbox: volumes span the ground to the standing height")
+	var head_y := h - p.head_radius
+	var paint := 0.0087  # a 0.68 calibre paintball's radius
+	check(_hit_name(stand, Vector3(0, head_y, -10), Vector3(0, head_y, 10)) == &"head"
+		and _hit_name(stand, Vector3(p.head_radius - 0.01, head_y, -10), Vector3(p.head_radius - 0.01, head_y, 10)) == &"head"
+		and _hit_name(stand, Vector3(p.head_radius + 0.01, head_y, -10), Vector3(p.head_radius + 0.01, head_y, 10)) == &"",
+		"hitbox: head shots follow the head sphere's edge")
+	var head_hit := StickmanHitboxes.intersect(stand, Vector3(0, head_y, -10), Vector3(0, head_y, 10))
+	check(head_hit.get("part", -1) == StickmanHitboxes.Part.HEAD and (head_hit.normal as Vector3).is_equal_approx(Vector3(0, 0, -1))
+		and is_equal_approx(float(head_hit.t), (10.0 - p.head_radius) / 20.0), "hitbox: head hit point, normal and fraction")
+	check(_hit_name(stand, Vector3(0, 0.95, 10), Vector3(0, 0.95, -10)) == &"torso", "hitbox: torso from behind")
+	check(_hit_name(stand, Vector3(5, 1.0, -0.05), Vector3(-5, 1.0, -0.05), paint) == &"upper_arm_r", "hitbox: thin upper arm from the side")
+	check(_hit_name(stand, Vector3(0.1, 0.98 + 0.08 - 0.1, -10), Vector3(0.1, 0.98 + 0.08 - 0.1, 10)) in [&"glove_r", &"forearm_r"],
+		"hitbox: hands in front of the torso are hit before it")
+	check(_hit_name(stand, Vector3(8.0, 0.3, 0), Vector3(-8.7, 0.3, 0), paint) == &"shin_r", "hitbox: 1000 m/s projectile (16.7 m in one frame) hits a 3.5 cm shin")
+	check(_hit_name(stand, Vector3(0, 0.4, -10), Vector3(0, 0.4, 10), paint) == &"" and _hit_name(stand, Vector3(-5, h + 0.02, 0), Vector3(5, h + 0.02, 0)) == &"",
+		"hitbox: between the legs and over the head miss")
+	check(_hit_name(stand, Vector3(0, 5, 0), Vector3(0, -1, 0)) == &"head" and _hit_name(stand, Vector3(0, 0.3, 0), Vector3(0, 0.3, 0.5)) == &"",
+		"hitbox: the first volume along the path wins")
+	var inside := StickmanHitboxes.intersect(stand, Vector3(0, head_y, 0), Vector3(0, head_y, -3))
+	check(inside.get("name", &"") == &"head" and float(inside.t) == 0.0, "hitbox: a start inside hits at once")
+	var crouched := StickmanHitboxes.pose(p, Transform3D(), h, ch, 1.0, 0.0)
+	var torso := StickmanHitboxes.torso(p, h, ch, 1.0)
+	check(is_equal_approx(crouched.a[0].y, head_y - (h - ch)) and _hit_name(crouched, Vector3(0, head_y, -10), Vector3(0, head_y, 10)) == &""
+		and _hit_name(crouched, Vector3(0, head_y - (h - ch), -10), Vector3(0, head_y - (h - ch), 10)) == &"head",
+		"hitbox: crouching lowers the head by the crouch drop")
+	check(is_equal_approx(torso.x, p.crouch_pelvis_min) and torso.y > 0.1 and is_equal_approx(Vector2(torso.y, torso.z - torso.x).length(), p.torso_length()),
+		"hitbox: crouched torso keeps its length and leans forward")
+	var up := StickmanHitboxes.pose(p, Transform3D(), h, ch, 0.0, 0.8)
+	var limit := StickmanHitboxes.pose(p, Transform3D(), h, ch, 0.0, p.arm_pitch_limit)
+	var beyond := StickmanHitboxes.pose(p, Transform3D(), h, ch, 0.0, 3.0)
+	check(up.a[4].y > stand.a[4].y + 0.1 and beyond.a[4].is_equal_approx(limit.a[4]) and up.a[0] == stand.a[0], "hitbox: the arms follow the aim pitch up to the limit, the head does not move")
+	var moved := Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(10, 2, -5))
+	var turned := StickmanHitboxes.pose(p, moved, h, ch, 0.0, 0.0)
+	check(turned.a[4].is_equal_approx(moved * stand.a[4]) and turned.b[13].is_equal_approx(moved * stand.b[13])
+		and _hit_name(turned, Vector3(10, 2 + head_y, -15), Vector3(10, 2 + head_y, 5)) == &"head", "hitbox: body yaw and position apply")
+	var again := StickmanHitboxes.pose(p, moved, h, ch, 0.0, 0.0)
+	check(again.a == turned.a and again.b == turned.b and again.radius == turned.radius, "hitbox: the same state gives the same pose")
+	check(StickmanHitboxes.intersect(stand, Vector3(NAN, 1, 0), Vector3(0, 1, 0)).is_empty() and StickmanHitboxes.intersect(null, Vector3.ZERO, Vector3.ONE).is_empty()
+		and StickmanHitboxes.pose(p, Transform3D(), h, ch, 0.0, NAN).a[4] == stand.a[4], "hitbox: invalid input hits nothing")
+
+
+func _hit_name(pose: StickmanHitboxes.Pose, from: Vector3, to: Vector3, extra: float = 0.0) -> StringName:
+	return StickmanHitboxes.intersect(pose, from, to, extra).get("name", &"")

@@ -1,7 +1,11 @@
 class_name ProceduralHumanoidRig
 extends CharacterRig
 ## Default placeholder character: a humanoid made of primitive meshes (head, torso, upper/lower
-## arms, hands, thighs, shins, feet) on a joint hierarchy, animated procedurally. Arms and legs
+## arms, hands, thighs, shins, feet) on a joint hierarchy, animated procedurally. PBZ-027: with
+## CharacterRig.proportions set (always in Painting Ball Z) it becomes the graybox stickman: the
+## oversized head with mask and visor, thin stick torso and limbs, gloves and boots, the torso and
+## crouch posture of StickmanHitboxes and the arms in the marker-holding pose, so the visible
+## shapes match the hit volumes until the final character model (PBZ-133) replaces it. Arms and legs
 ## use two-bone IK, so idle, breathing, walking, running, crouching, crouch walking, airborne,
 ## landing, turning in place, reaching, holding, throwing and dropping all come from the same
 ## few inputs (see CharacterRig). Proportions, motion amounts and materials are exported.
@@ -72,7 +76,27 @@ var _land_strength := 0.0
 
 
 func _ready() -> void:
+	if proportions:
+		_adopt(proportions)
 	_build()
+
+
+## PBZ-027: takes the joint lengths from the stickman proportions.
+func _adopt(p: StickmanProportions) -> void:
+	hip_height = p.pelvis_height
+	crouch_hip_height = p.crouch_pelvis_min
+	hip_half_width = p.hip_half_width
+	thigh_length = p.leg_segment()
+	shin_length = p.leg_segment()
+	ankle_height = p.ankle_height
+	torso_length = p.torso_length()
+	shoulder_half_width = p.shoulder_half_width
+	# One length per bone for both arms: the longer side, so both hands reach their holding pose.
+	upper_arm_length = maxf((p.right_elbow - Vector3(p.shoulder_half_width, 0.0, 0.0)).length(),
+		(p.left_elbow + Vector3(p.shoulder_half_width, 0.0, 0.0)).length())
+	forearm_length = maxf((p.right_hand - p.right_elbow).length(), (p.left_hand - p.left_elbow).length())
+	neck_length = maxf(0.0, p.head_center_height(standing_height) - p.head_radius - p.shoulder_height)
+	head_radius = p.head_radius
 
 
 func set_view_mode(local_first_person: bool) -> void:
@@ -95,7 +119,8 @@ func set_tint(index: int) -> void:
 func nameplate_anchor() -> Vector3:
 	if _head == null:
 		return super()
-	return Vector3(global_position.x, _head.global_position.y + head_radius * 2.1, global_position.z)
+	var above := head_radius * (1.1 if proportions else 2.1)  # stickman: the head joint is the sphere's centre
+	return Vector3(global_position.x, _head.global_position.y + above, global_position.z)
 
 
 func set_skin_color(color: Variant) -> void:
@@ -149,17 +174,28 @@ func update_pose(delta: float) -> void:
 
 	# Pelvis: height (crouch, walking bob, landing dip) and forward lean.
 	var hip_y := lerpf(hip_height, crouch_hip_height, crouch)
+	var pelvis_back := 0.07 * crouch
+	var lean := deg_to_rad(24.0) * crouch + deg_to_rad(9.0) * _sprint_blend * _move_blend
+	if proportions:
+		# PBZ-027: the posture of the hit volumes (upright standing, forward lean when crouched).
+		var torso := StickmanHitboxes.torso(proportions, standing_height, crouch_height, crouch)
+		hip_y = torso.x
+		pelvis_back = torso.y
+		lean = atan2(torso.y, torso.z - torso.x)
+	elif not first_person:
+		lean -= look_pitch * 0.2
 	hip_y -= 0.03 * _move_blend * absf(cos(gait_phase))
 	hip_y -= _land_strength * 0.14 * _envelope(_land_t, 0.05, 0.0, 0.3)
 	hip_y += 0.08 * _air_blend
-	_pelvis.position = Vector3(0.0, hip_y, 0.07 * crouch)
-	var lean := deg_to_rad(24.0) * crouch + deg_to_rad(9.0) * _sprint_blend * _move_blend
-	if not first_person:
-		lean -= look_pitch * 0.2
+	_pelvis.position = Vector3(0.0, hip_y, pelvis_back)
 	_spine.rotation.x = -lean
 	var breath := sin(_breath) * (1.0 - _move_blend)
 	_spine.scale = Vector3(1.0 + 0.008 * breath, 1.0 + 0.006 * breath, 1.0 + 0.02 * breath)
-	_head.rotation.x = clampf(look_pitch + lean, -1.3, 1.3)
+	if proportions:
+		_neck.rotation.x = lean  # the neck stays upright: the head sits above the shoulders
+		_head.rotation.x = clampf(look_pitch, -1.3, 1.3)
+	else:
+		_head.rotation.x = clampf(look_pitch + lean, -1.3, 1.3)
 
 	# Legs.
 	var stride := lerpf(stride_walk, stride_sprint, _sprint_blend) * _move_blend * (1.0 - 0.35 * crouch)
@@ -171,7 +207,7 @@ func update_pose(delta: float) -> void:
 		foot.y += maxf(0.0, -sin(phase)) * lift
 		foot.y += maxf(0.0, sin(_turn_phase + (0.0 if side < 0 else PI))) * 0.06 * _turn_blend
 		foot = foot.lerp(Vector3(side * hip_half_width, hip_y - 0.62, 0.12), _air_blend)
-		var hip := _pelvis.position + Vector3(side * hip_half_width, -0.05, 0.0)
+		var hip := _pelvis.position + Vector3(side * hip_half_width, 0.0 if proportions else -0.05, 0.0)
 		var bones: Array = _limbs["leg_%d" % side]
 		var knee := _ik(hip, foot, thigh_length, shin_length, Vector3(side * 0.15, 0.0, -1.0))
 		var ankle := _ik_end(hip, foot, thigh_length, shin_length)
@@ -184,7 +220,7 @@ func update_pose(delta: float) -> void:
 	var view_local := global_transform.affine_inverse() * view_transform
 	var swing := lerpf(arm_swing_walk, arm_swing_sprint, _sprint_blend) * _move_blend
 	for side: int in [-1, 1]:
-		var shoulder := chest * Vector3(side * shoulder_half_width, torso_length - 0.05, 0.0)
+		var shoulder := chest * Vector3(side * shoulder_half_width, torso_length - (0.0 if proportions else 0.05), 0.0)
 		var arm_phase := gait_phase + (PI if side < 0 else 0.0)
 		var target: Vector3
 		var pole: Vector3
@@ -194,6 +230,13 @@ func update_pose(delta: float) -> void:
 			local += Vector3(0.0, 0.012 * sin(2.0 * arm_phase), 0.05 * cos(arm_phase)) * _move_blend
 			target = view_local * local
 			pole = view_local.basis * Vector3(side * 0.8, -1.0, 0.3)
+		elif proportions:
+			var pivot := chest * Vector3(0.0, torso_length, 0.0)
+			var aim := Basis(Vector3.RIGHT, clampf(look_pitch, -proportions.arm_pitch_limit, proportions.arm_pitch_limit))
+			target = pivot + aim * (proportions.right_hand if side > 0 else proportions.left_hand)
+			target += move_dir * (0.25 * swing * cos(arm_phase))
+			target.y += 0.01 * breath
+			pole = aim * Vector3(side * 1.0, -0.6, 0.2)
 		else:
 			target = shoulder + Vector3(side * (0.06 + 0.18 * _air_blend), -0.55 + 0.14 * _sprint_blend + 0.2 * _air_blend, -0.15 * crouch - 0.08 * _sprint_blend)
 			target += move_dir * (swing * cos(arm_phase))
@@ -292,8 +335,12 @@ func _build() -> void:
 	shoe_material = _material(shoe_material, 0.16)
 	face_material = _material(face_material, 0.1)
 	_pelvis = _joint(self, "Pelvis", Vector3(0.0, hip_height, 0.0))
-	_add_mesh(_pelvis, _box(Vector3(0.34, 0.16, 0.2)), Vector3(0.0, -0.02, 0.0), _bottom)
 	_spine = _joint(_pelvis, "Spine", Vector3.ZERO)
+	if proportions:
+		_build_stickman_body()
+		update_pose(0.0)
+		return
+	_add_mesh(_pelvis, _box(Vector3(0.34, 0.16, 0.2)), Vector3(0.0, -0.02, 0.0), _bottom)
 	_add_mesh(_spine, _box(Vector3(0.38, torso_length, 0.22)), Vector3(0.0, torso_length * 0.5, 0.0), _top)
 	_neck = _joint(_spine, "Neck", Vector3(0.0, torso_length, 0.0))
 	var neck := CylinderMesh.new()
@@ -322,6 +369,64 @@ func _build() -> void:
 			foot,
 		]
 	update_pose(0.0)
+
+
+## PBZ-027: the graybox stickman (StickmanProportions): pelvis knot, stick torso and neck, the
+## head sphere (joint at its centre) with a dark mask and a light visor facing -Z, stick limbs,
+## round gloves and capsule boots. Same sizes as the hit volumes (StickmanHitboxes).
+func _build_stickman_body() -> void:
+	var p := proportions
+	# Colours after the character sheet: head, torso, gloves and boots take the player's colour
+	# (the tinted top material), stick limbs, neck and mask stay dark.
+	_add_mesh(_pelvis, _sphere(p.torso_radius * 1.15), Vector3.ZERO, face_material)
+	_add_mesh(_spine, _stick(torso_length, p.torso_radius), Vector3(0.0, torso_length * 0.5, 0.0), _top)
+	_neck = _joint(_spine, "Neck", Vector3(0.0, torso_length, 0.0))
+	_head_meshes.append(_add_mesh(_neck, _stick(neck_length, p.torso_radius * 0.6), Vector3(0.0, neck_length * 0.5, 0.0), face_material))
+	_head = _joint(_neck, "Head", Vector3(0.0, neck_length + p.head_radius, 0.0))
+	var r := p.head_radius
+	_head_meshes.append(_add_mesh(_head, _sphere(r), Vector3.ZERO, _top))
+	# Mask: a dark shell over the lower face, a light visor band above it and a strap around.
+	var mask := _add_mesh(_head, _sphere(r * 0.62), Vector3(0.0, -r * 0.3, -r * 0.55), face_material)
+	mask.scale = Vector3(1.15, 0.75, 0.8)
+	_head_meshes.append(mask)
+	var visor_material := StandardMaterial3D.new()
+	visor_material.albedo_color = Color(0.45, 0.78, 0.95)
+	visor_material.roughness = 0.2
+	var visor := _add_mesh(_head, _sphere(r * 0.55), Vector3(0.0, r * 0.18, -r * 0.62), visor_material)
+	visor.scale = Vector3(1.5, 0.62, 0.75)
+	_head_meshes.append(visor)
+	var strap := TorusMesh.new()
+	strap.inner_radius = r * 0.97
+	strap.outer_radius = r * 1.04
+	var band := _add_mesh(_head, strap, Vector3(0.0, r * 0.18, 0.0), face_material)
+	band.rotation.x = deg_to_rad(-8.0)
+	_head_meshes.append(band)
+	for side: int in [-1, 1]:
+		var hand := _joint(self, "Hand", Vector3.ZERO)
+		_add_mesh(hand, _sphere(p.glove_radius), Vector3.ZERO, _top)
+		_limbs["arm_%d" % side] = [_bone("UpperArm", upper_arm_length, p.arm_radius, face_material), _bone("Forearm", forearm_length, p.arm_radius, face_material), hand]
+		var boot := _joint(self, "Foot", Vector3.ZERO)
+		var shoe := _add_mesh(boot, _stick(p.boot_heel + p.boot_toe, p.boot_radius), Vector3(0.0, p.boot_radius - ankle_height, (p.boot_heel - p.boot_toe) * 0.5), _top)
+		shoe.rotation.x = -PI * 0.5
+		_limbs["leg_%d" % side] = [_bone("Thigh", thigh_length, p.leg_radius, face_material), _bone("Shin", shin_length, p.leg_radius, face_material), boot]
+
+
+func _stick(length: float, radius: float) -> CapsuleMesh:
+	var capsule := CapsuleMesh.new()
+	capsule.radius = radius
+	capsule.height = length + 2.0 * radius
+	capsule.radial_segments = 12
+	capsule.rings = 4
+	return capsule
+
+
+func _sphere(radius: float) -> SphereMesh:
+	var sphere := SphereMesh.new()
+	sphere.radius = radius
+	sphere.height = radius * 2.0
+	sphere.radial_segments = 24
+	sphere.rings = 12
+	return sphere
 
 
 func _material(material: Material, gray: float) -> Material:

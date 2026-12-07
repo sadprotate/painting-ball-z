@@ -37,7 +37,8 @@ var invites: Array[Dictionary] = []
 var _known: Dictionary = {}  # host: user_id -> away flag last seen (reconciliation with the roster)
 var _sent_peers: Dictionary = {}  # host: peer_id -> true once config and state were sent
 var _flush_queued := false
-var _preference_sent := false  # client: the saved colour preference was requested this session
+var _preference_sent := false
+var _requested_color := -1  # colour asked for, saved as the preference once the host applied it  # client: the saved colour preference was requested this session
 
 
 func _ready() -> void:
@@ -245,11 +246,20 @@ func request_team(team: int) -> String:
 	return _send(Op.SET_TEAM, team, null)
 
 
+## The chosen colour becomes the saved preference once the host has applied it (at once on the
+## host; on a client when the host's state shows it, so a refused colour is never saved).
 func request_color(index: int) -> String:
 	var problem := _send(Op.SET_COLOR, index, null)
 	if problem == "" and palette().is_valid_index(index):
-		Settings.set_value("player", "skin_color", palette().color_name(index))
+		_requested_color = index
+		_save_confirmed_color()
 	return problem
+
+
+func _save_confirmed_color() -> void:
+	if _requested_color >= 0 and color_of(Session.local_user_id()) == _requested_color:
+		Settings.set_value("player", "skin_color", palette().color_name(_requested_color))
+		_requested_color = -1
 
 
 func create_party() -> String:
@@ -699,6 +709,7 @@ func _reset() -> void:
 	_known.clear()
 	_sent_peers.clear()
 	_preference_sent = false
+	_requested_color = -1
 	config = GroupConfig.from_project()
 	if had:
 		changed.emit()
@@ -813,6 +824,7 @@ func _rpc_state(packet: Variant) -> void:
 	colors = st.colors
 	parties = st.parties
 	invites = st.invites
+	_save_confirmed_color()
 	changed.emit()
 
 

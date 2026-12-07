@@ -11,6 +11,12 @@
 ## Recovery group (Batch 04): host_recover + client_recover + client_late_recover check late
 ## joining with the authoritative state, an unexpected disconnect with reservation and
 ## reconnection, a kick that excludes in a joinable running match, and an intentional leave.
+## Groups (v1.1.0): host_groups + client_party_groups + client_solo_groups check automatic teams,
+## a full team refused, colours (a used colour refused by the host, a free one applied everywhere),
+## a party invitation and acceptance moving the member to the party's team, a non-leader invite
+## refused, team/party chat delivered only to members, teams, party and colours kept in the match
+## and shown on the character models, leadership passing on when the leader crashes, and all of
+## it kept through a voluntary host transfer.
 ## Migration group (Batch 04): host_migrate + client_succ_migrate + client_follow_migrate check a
 ## voluntary host transfer, the new host crashing (deterministic successor, epoch 2), object and
 ## door state through both changes, reservation expiry (run with --reservation-sec=8) and End
@@ -35,7 +41,8 @@ func _ready() -> void:
 	elif str(_args.get("--e2e-role", "")).ends_with("_play") or str(_args.get("--e2e-role", "")).ends_with("_objects") \
 			or str(_args.get("--e2e-role", "")).ends_with("_voice") or str(_args.get("--e2e-role", "")).ends_with("_admin") \
 			or str(_args.get("--e2e-role", "")).ends_with("_recover") or str(_args.get("--e2e-role", "")).ends_with("_migrate") \
-			or str(_args.get("--e2e-role", "")).ends_with("_cycles") or str(_args.get("--e2e-role", "")).ends_with("_authz") or str(_args.get("--e2e-role", "")).ends_with("_group") or str(_args.get("--e2e-role", "")).ends_with("_adverse"):
+			or str(_args.get("--e2e-role", "")).ends_with("_cycles") or str(_args.get("--e2e-role", "")).ends_with("_authz") or str(_args.get("--e2e-role", "")).ends_with("_group") or str(_args.get("--e2e-role", "")).ends_with("_adverse") \
+			or str(_args.get("--e2e-role", "")).ends_with("_groups"):
 		Session.state_changed.connect(_load_world_without_app)
 	else:
 		Session.state_changed.connect(func(s: Session.State) -> void:
@@ -80,6 +87,9 @@ func _ready() -> void:
 		"host_adverse": ok = await _host_adverse()
 		"client_adverse": ok = await _client_adverse()
 		"client_authz": ok = await _client_authz()
+		"host_groups": ok = await _host_groups()
+		"client_party_groups": ok = await _client_party_groups()
+		"client_solo_groups": ok = await _client_solo_groups()
 	_log("RESULT %s %s" % [role, "PASS" if ok else "FAIL"])
 	# Exit like the application does (App.quit_app): leave any session first (bounded), so the
 	# peer, lobby and voice resources are released before the tree goes away (Batch 06 Task 24).
@@ -2225,6 +2235,181 @@ func _client_follow_migrate() -> bool:
 		return false
 	Session.acknowledge_failure()
 	return true
+
+
+# --- v1.1.0: parties, teams, colours, group chat -------------------------------------------------
+
+## True when the user's character model shows the user's effective skin colour (Groups).
+func _model_color_ok(user_id: String) -> bool:
+	var player: PlayerCharacter = WorldSync.players.get(user_id)
+	var expected: Variant = Groups.skin_color(user_id)
+	return player != null and player.rig is ProceduralHumanoidRig and expected != null \
+		and CharacterRig.material_color((player.rig as ProceduralHumanoidRig)._top) == expected
+
+
+func _groups_kept(host_id: String, b: String, a: String, b_color: int) -> bool:
+	var party := Groups.party_of(b)
+	return Groups.team_of(host_id) == 0 and Groups.team_of(b) == 1 and Groups.color_of(b) == b_color \
+		and party > 0 and Groups.party_leader(party) == b and Groups.party_members(party).has(a)
+
+
+func _host_groups() -> bool:
+	_clear_marks()
+	ProjectSettings.set_setting("teams/capacities", PackedInt32Array([2, 2]))  # this host's rules
+	Groups.config = GroupConfig.from_project()
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	Session.host_lobby({name = "E2E groups", public = false, capacity = 4, late_join = false})
+	if not await _step("lobby created", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+	var me := Session.local_user_id()
+	_mark("id_host", me)
+	_write_code()
+	var a := (await _mark_wait("id_client_party_groups", 90)).strip_edges()
+	var b := (await _mark_wait("id_client_solo_groups", 90)).strip_edges()
+	if not await _step("three players", func() -> bool: return Session.roster.has(a) and Session.roster.has(b), 60): return false
+	if not await _step("automatic teams (host 1, A 2, B 1)", func() -> bool:
+			return Groups.team_of(me) == 0 and Groups.team_of(a) == 1 and Groups.team_of(b) == 0, 10): return false
+	if not await _step("distinct colours", func() -> bool:
+			return Groups.color_of(me) >= 0 and Groups.color_of(a) >= 0 and Groups.color_of(b) >= 0 and Groups.color_of(me) != Groups.color_of(a) \
+				and Groups.color_of(a) != Groups.color_of(b) and Groups.color_of(me) != Groups.color_of(b), 10): return false
+	_mark("teams_ready")
+	var b_color := int((await _mark_wait("b_colour", 60)).strip_edges())
+	if not await _step("B's colour applied on the host", func() -> bool: return Groups.color_of(b) == b_color, 10): return false
+	if not await _step("A leads a party with B, B moved to team 2", func() -> bool:
+			var p := Groups.party_of(a)
+			return p > 0 and Groups.party_of(b) == p and Groups.party_leader(p) == a and Groups.team_of(b) == 1 and Groups.team_of(a) == 1, 60): return false
+	if not await _step("global line from B", func() -> bool: return _chat.has("global from B"), 40): return false
+	await get_tree().create_timer(0.5).timeout
+	if _chat.has("party from A") or _chat.has("team from A"):
+		_log("STEP FAIL the host received a party or team line of another team")
+		return false
+	_log("step ok: party and team lines not delivered to the host")
+	_mark("chat_checked")
+	Session.set_ready(true)
+	if not await _step("all ready", func() -> bool: return Session.all_ready(), 40): return false
+	if Session.start_match() != "": return false
+	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE and WorldSync.players.size() == 3, 40): return false
+	if not await _step("teams, party and colours kept in the match", func() -> bool:
+			return Groups.team_of(me) == 0 and Groups.team_of(a) == 1 and Groups.team_of(b) == 1 and Groups.color_of(b) == b_color \
+				and Groups.party_leader(Groups.party_of(b)) == a, 5): return false
+	if not await _step("colours on the character models (host view)", func() -> bool:
+			return _model_color_ok(me) and _model_color_ok(a) and _model_color_ok(b), 10): return false
+	if not await _step("nameplates with roster names", func() -> bool:
+			return WorldSync.players[a].nameplate != null and WorldSync.players[a].nameplate.text == Groups.display_name(a) \
+				and WorldSync.players[me].nameplate == null, 5): return false
+	if not await _step("A reserved after its crash, B leads the party", func() -> bool:
+			var p := Groups.party_of(b)
+			return Session.is_away(a) and p > 0 and Groups.party_leader(p) == b and Groups.party_members(p).has(a), 60): return false
+	var offer := Session.recovery_node.offer_transfer(b)
+	if offer != "":
+		_log("offer refused: %s" % offer)
+		return false
+	if not await _step("B is the host", func() -> bool: return not Session.is_host and str(Session.host_entry().get("user_id", "")) == b \
+			and not Session.recovery.is_active() and Session.link_up(), 60): return false
+	if not await _step("groups kept after the transfer (old host's view)", func() -> bool: return _groups_kept(me, b, a, b_color), 20): return false
+	_mark("transfer_checked")
+	await _mark_wait("ending", 60)
+	if not await _step("session ended by the new host", func() -> bool: return Session.state in [Session.State.FAILED, Session.State.MAIN_MENU], 40): return false
+	if Session.state == Session.State.FAILED:
+		Session.acknowledge_failure()
+	return true
+
+
+func _client_party_groups() -> bool:
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	var code := await _read_code()
+	if code == "" or Session.join_by_code(code) != "": return false
+	if not await _step("joined lobby", func() -> bool: return Session.state == Session.State.LOBBY, 60): return false
+	var me := Session.local_user_id()
+	_mark("id_client_party_groups", me)
+	var host_id := (await _mark_wait("id_host", 5)).strip_edges()
+	var b := (await _mark_wait("id_client_solo_groups", 90)).strip_edges()
+	await _mark_wait("teams_ready", 60)
+	if not await _step("host's rules and teams seen", func() -> bool:
+			return Groups.config.team_capacities == PackedInt32Array([2, 2]) and Groups.team_of(me) == 1 and Groups.team_of(b) == 0, 10): return false
+	if Groups.request_team(0) != "": return false
+	if not await _step("full team refused by the host", func() -> bool:
+			return _chat.any(func(t: String) -> bool: return t.ends_with("is full.")) and Groups.team_of(me) == 1, 10): return false
+	await _mark_wait("b_colour", 60)
+	if Groups.invite(b) != "": return false
+	if not await _step("B joined my party and team", func() -> bool:
+			var p := Groups.party_of(me)
+			return p > 0 and Groups.party_of(b) == p and Groups.party_leader(p) == me and Groups.team_of(b) == 1, 30): return false
+	_mark("party_ready")
+	await _mark_wait("b_refused", 30)
+	Session.send_chat("party from A", "party")
+	Session.send_chat("team from A", "team")
+	if not await _step("own party and team lines delivered", func() -> bool: return _chat.has("party from A") and _chat.has("team from A"), 10): return false
+	_mark("a_chat_sent")
+	if not await _step("global line from B", func() -> bool: return _chat.has("global from B"), 30): return false
+	await _mark_wait("chat_checked", 30)
+	Session.set_ready(true)
+	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE and WorldSync.players.size() == 3, 60): return false
+	if not await _step("colours on the character models (A's view)", func() -> bool:
+			return _model_color_ok(host_id) and _model_color_ok(b) and _model_color_ok(me), 10): return false
+	_mark("a_match_checked")
+	await get_tree().create_timer(1.0).timeout
+	_log("simulating the party leader's crash (process kill)")
+	# Every check of this role passed; the kill is the scenario (run_regression.sh reads this line).
+	_log("RESULT client_party_groups PASS (ends by a deliberate process kill)")
+	OS.kill(OS.get_process_id())
+	return true
+
+
+func _client_solo_groups() -> bool:
+	Session.recovery_node.transfer_offered.connect(func(_n: String, _s: float) -> void: Session.recovery_node.answer_transfer(true))
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	await _mark_wait("id_client_party_groups", 90)  # join after A: deterministic automatic teams
+	var code := await _read_code()
+	if code == "" or Session.join_by_code(code) != "": return false
+	if not await _step("joined lobby", func() -> bool: return Session.state == Session.State.LOBBY, 60): return false
+	var me := Session.local_user_id()
+	_mark("id_client_solo_groups", me)
+	var host_id := (await _mark_wait("id_host", 5)).strip_edges()
+	var a := (await _mark_wait("id_client_party_groups", 5)).strip_edges()
+	await _mark_wait("teams_ready", 60)
+	var a_color := Groups.color_of(a)
+	if Groups.color_problem_for(me, a_color) == "": return false  # the lobby offers it as "(taken)"
+	Settings.set_value("player", "skin_color", "")
+	Groups.request_color(a_color)  # sent anyway: the host decides
+	if not await _step("used colour refused by the host, not saved as my preference", func() -> bool:
+			return _chat.has("Another player already uses that colour.") and Groups.color_of(me) != a_color 				and str(Settings.get_value("player", "skin_color", "")) == "", 10): return false
+	var free := -1
+	for i in Groups.palette().size():
+		if Groups.color_problem_for(me, i) == "" and i != Groups.color_of(me):
+			free = i
+			break
+	if free < 0 or Groups.request_color(free) != "": return false
+	if not await _step("free colour applied and saved as my preference", func() -> bool:
+			return Groups.color_of(me) == free and str(Settings.get_value("player", "skin_color", "")) == Groups.palette().color_name(free), 10): return false
+	_mark("b_colour", str(free))
+	if not await _step("invitation from A", func() -> bool:
+			return Groups.invites_for(me).size() == 1 and str(Groups.invites_for(me)[0].from) == a, 30): return false
+	if Groups.respond_invite(int(Groups.invites_for(me)[0].party), true) != "": return false
+	await _mark_wait("party_ready", 30)
+	if not await _step("in A's party, moved to its team", func() -> bool:
+			return Groups.party_of(me) == Groups.party_of(a) and Groups.team_of(me) == 1, 10): return false
+	Groups._rpc_request.rpc_id(1, Groups.Op.INVITE, host_id, null)
+	if not await _step("non-leader invite refused", func() -> bool: return _chat.has("Only the party leader can invite players."), 10): return false
+	_mark("b_refused")
+	await _mark_wait("a_chat_sent", 30)
+	if not await _step("A's party and team lines received", func() -> bool: return _chat.has("party from A") and _chat.has("team from A"), 10): return false
+	Session.send_chat("global from B")
+	await _mark_wait("chat_checked", 40)
+	Session.set_ready(true)
+	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE and WorldSync.players.size() == 3, 60): return false
+	if not await _step("colours on the character models (B's view)", func() -> bool:
+			return _model_color_ok(host_id) and _model_color_ok(a) and _model_color_ok(me), 10): return false
+	if not await _step("leadership passed to me when A crashed", func() -> bool:
+			var p := Groups.party_of(me)
+			return Session.is_away(a) and p > 0 and Groups.party_leader(p) == me and _chat.has("You are now the party leader."), 60): return false
+	if not await _step("became host", func() -> bool: return Session.is_host and not Session.recovery.is_active(), 60): return false
+	if not await _step("groups restored on the new host", func() -> bool:
+			return _groups_kept(host_id, me, a, free) and Groups.colors.has(host_id) and Groups.teams.has(a), 10): return false
+	await _mark_wait("transfer_checked", 40)
+	_mark("ending")
+	await get_tree().create_timer(0.5).timeout
+	if Session.end_session() != "": return false
+	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
 
 
 func _other_user() -> String:

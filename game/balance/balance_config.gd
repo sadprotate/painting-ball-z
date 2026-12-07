@@ -40,6 +40,9 @@ extends Resource
 @export_range(0.5, 50.0, 0.1, "suffix:m/s") var dodge_impulse := 9.0
 @export_range(0.05, 30.0, 0.05, "suffix:s") var dodge_cooldown := 2.0
 @export_range(0.0, 2.0, 0.01, "suffix:s") var dodge_min_interval := 0.12
+## Seconds after a dodge during which ordinary braking and acceleration leave the burst alone
+## (PBZ-016; without it ground braking would cancel the impulse within a few frames).
+@export_range(0.0, 1.0, 0.01, "suffix:s") var dodge_burst_seconds := 0.2
 @export_range(1, 3, 1) var start_jump_charges := 1
 @export_range(1, 3, 1) var start_dodge_charges := 1
 ## Downhill acceleration as a factor of gravity projected onto the slope (BALANCE.md §3).

@@ -50,6 +50,7 @@ The initial numbers below are a coherent prototype, not measured facts. Preserve
 | Dodge horizontal impulse | 9 m/s | Directional burst, additive subject to safe simulation |
 | Dodge cooldown per charge | 2.0 s | Sequential recovery |
 | Minimum interval between dodge activations | 0.12 s | Input and collision stability |
+| Dodge burst duration | 0.2 s | Braking and ordinary control do not cancel the impulse during the burst (implementation value added by PBZ-016, provisional) |
 | Downhill acceleration factor | 1.0 × gravity projected onto slope | Momentum from terrain |
 | Slide activation minimum slope | 8 degrees | Avoid accidental acceleration on nearly flat surfaces |
 | Ordinary bunny-hop retention | 0.95 × prior horizontal speed at eligible landing | Reward timing, not unbounded energy creation |

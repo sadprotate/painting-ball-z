@@ -13,6 +13,13 @@ var ground_braking := 65.0
 var air_acceleration := 18.0
 var gravity := 18.0
 var jump_speed := 8.0
+## Dodge (PBZ-016): horizontal burst speed, purchased maximum charges, seconds per recovered charge
+## (sequential), minimum seconds between dodges, seconds during which braking leaves the burst.
+var dodge_impulse := 9.0
+var dodge_charges := 1
+var dodge_cooldown := 2.0
+var dodge_min_interval := 0.12
+var dodge_burst_seconds := 0.2
 var gravity_multiplier := 1.0
 ## Purchased levels used (BalanceIds.Upgrade code -> level); absent = 0.
 var levels: Dictionary = {}
@@ -36,6 +43,11 @@ static func resolve(balance: BalanceConfig, upgrade_levels: Dictionary = {}, gra
 	s.air_acceleration = balance.air_acceleration_at(s.level(BalanceIds.Upgrade.AIR_CONTROL))
 	s.gravity = balance.gravity * s.gravity_multiplier
 	s.jump_speed = balance.jump_speed_at(s.level(BalanceIds.Upgrade.JUMP_HEIGHT))
+	s.dodge_impulse = balance.dodge_impulse_at(s.level(BalanceIds.Upgrade.DODGE_DISTANCE))
+	s.dodge_charges = balance.dodge_charges_at(s.level(BalanceIds.Upgrade.DODGE_CHARGES))
+	s.dodge_cooldown = balance.dodge_cooldown_at(s.level(BalanceIds.Upgrade.DODGE_COOLDOWN))
+	s.dodge_min_interval = balance.dodge_min_interval
+	s.dodge_burst_seconds = balance.dodge_burst_seconds
 	return s
 
 
@@ -48,11 +60,20 @@ func gait_speed(crouched: bool) -> float:
 	return crouch_speed if crouched else move_speed
 
 
+## Extra horizontal distance one dodge can add beyond ordinary movement: the burst at full impulse,
+## then the impulse braked away by the weaker of air and ground deceleration, plus a margin. The
+## host's plausibility check grants it per validated dodge (WorldSync).
+func dodge_extra_distance() -> float:
+	var decel := maxf(1.0, minf(air_acceleration, ground_braking))
+	return dodge_impulse * (dodge_burst_seconds + dodge_impulse / (2.0 * decel)) + 0.5
+
+
 ## Height of a standing jump without other forces (v² / 2g).
 func jump_height() -> float:
 	return jump_speed * jump_speed / (2.0 * gravity)
 
 
 func describe() -> String:
-	return "speed %.2f m/s (crouch %.2f), accel %.0f/%.0f, air %.1f, gravity %.1f (×%.2f), jump %.2f m/s" % [
-		move_speed, crouch_speed, ground_acceleration, ground_braking, air_acceleration, gravity, gravity_multiplier, jump_speed]
+	return "speed %.2f m/s (crouch %.2f), accel %.0f/%.0f, air %.1f, gravity %.1f (×%.2f), jump %.2f m/s, dodge %.1f m/s ×%d every %.2f s" % [
+		move_speed, crouch_speed, ground_acceleration, ground_braking, air_acceleration, gravity, gravity_multiplier, jump_speed,
+		dodge_impulse, dodge_charges, dodge_cooldown]

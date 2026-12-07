@@ -21,6 +21,8 @@ signal landed(strength: float)
 ## PBZ-015: one dodge press with its world-space horizontal direction (unit length, from the
 ## movement input relative to the view yaw; forward when idle). PBZ-016 turns it into a dodge.
 signal dodge_requested(direction: Vector3)
+## PBZ-016: a dodge happened (local: accepted; remote proxies: replicated counter changed).
+signal dodged(direction: Vector3)
 
 enum Gait { IDLE, WALK, CROUCH }
 
@@ -57,6 +59,12 @@ var land_count := 0
 var land_strength := 0.0
 var action_seq := 0
 var action_name := &""
+## Dodges (PBZ-016, movement.md): charges available now (0..stats.dodge_charges); recovery is
+## sequential, one charge per stats.dodge_cooldown, dodge_recharge = seconds toward the next one.
+## Landing never refills them. dodge_count is the replicated event counter.
+var dodge_charges := 1
+var dodge_recharge := 0.0
+var dodge_count := 0
 ## Global position the last reach action aimed at (local only).
 var action_point := Vector3.ZERO
 
@@ -83,6 +91,9 @@ var _net_tp := -1
 var _net_jump := -1
 var _net_land := -1
 var _net_action := -1
+var _net_dodge := -1
+var _dodge_gap := 0.0  # seconds left of the minimum interval between dodges
+var _dodge_burst := 0.0  # seconds left during which ordinary braking leaves the burst alone
 
 @onready var head: Node3D = $Head
 @onready var _collision: CollisionShape3D = $Collision
@@ -98,6 +109,7 @@ func setup(p_user_id: String, p_is_local: bool, p_config: PlayerConfig = null) -
 func _ready() -> void:
 	if config == null:
 		config = PlayerConfig.load_default()
+	reset_dodges()
 	_shape = (_collision.shape as CapsuleShape3D).duplicate() as CapsuleShape3D
 	_collision.shape = _shape
 	_shape.radius = config.radius
@@ -233,6 +245,7 @@ func get_hold_point(object_radius: float = 0.0) -> Vector3:
 ## calls it for every character it validates; owners for their own simulation.
 func refresh_movement_stats(levels: Dictionary = {}, gravity_multiplier: float = 1.0) -> void:
 	stats = MovementStats.resolve(Balance.active(), levels, gravity_multiplier)
+	dodge_charges = mini(dodge_charges, stats.dodge_charges)  # a new round refills (reset_dodges)
 
 
 func horizontal_speed() -> float:
@@ -326,16 +339,22 @@ func _move(delta: float) -> void:
 	var accel := stats.air_acceleration
 	if is_on_floor():
 		accel = stats.ground_acceleration if moving_input else stats.ground_braking
-	horizontal = horizontal.move_toward(wish * speed, accel * delta)
-	velocity.x = horizontal.x
-	velocity.z = horizontal.z
+	if _dodge_burst > 0.0:
+		_dodge_burst -= delta  # the dodge travels; ordinary control resumes after the burst
+	else:
+		horizontal = horizontal.move_toward(wish * speed, accel * delta)
+		velocity.x = horizontal.x
+		velocity.z = horizontal.z
 
 	if is_on_floor():
 		_coyote = config.coyote_time
 	else:
 		_coyote -= delta
+	_update_dodge_recovery(delta)
 	if input.consume("dodge"):
-		dodge_requested.emit(dodge_world_direction(global_basis, input.dodge_direction()))
+		var dodge_dir := dodge_world_direction(global_basis, input.dodge_direction())
+		dodge_requested.emit(dodge_dir)
+		try_dodge(dodge_dir)
 	if input.consume("jump"):
 		_jump_buffer = config.jump_buffer_time
 	else:
@@ -368,6 +387,74 @@ func _move(delta: float) -> void:
 		var strength := clampf((fall_speed - 1.5) / 10.0, 0.05, 1.0)
 		register_landing(strength)
 	update_gait(delta, horizontal_speed())
+
+
+## PBZ-016 (GAME.md §6.1): spends one charge and adds the dodge impulse in direction (horizontal);
+## velocity against the direction is cancelled first, so a dodge always moves the way it points,
+## while momentum along or across it is kept. Refused without a charge or within the minimum
+## interval. Works on the ground and in the air.
+func try_dodge(direction: Vector3) -> bool:
+	if dodge_charges <= 0 or _dodge_gap > 0.0:
+		return false
+	var dir := Vector3(direction.x, 0.0, direction.z)
+	if not dir.is_finite() or dir.length_squared() < 0.000001:
+		return false
+	dir = dir.normalized()
+	var horizontal := Vector3(velocity.x, 0.0, velocity.z)
+	var along := horizontal.dot(dir)
+	if along < 0.0:
+		horizontal -= dir * along
+	horizontal += dir * stats.dodge_impulse
+	velocity.x = horizontal.x
+	velocity.z = horizontal.z
+	if dodge_charges >= stats.dodge_charges:
+		dodge_recharge = 0.0
+	dodge_charges -= 1
+	_dodge_gap = stats.dodge_min_interval
+	_dodge_burst = stats.dodge_burst_seconds
+	dodge_count = (dodge_count + 1) % 256
+	rig.play_action(&"dodge")
+	dodged.emit(dir)
+	return true
+
+
+## Sequential recovery: one charge per cooldown until full (progress kept across charges).
+func _update_dodge_recovery(delta: float) -> void:
+	_dodge_gap = maxf(0.0, _dodge_gap - delta)
+	var cap := stats.dodge_charges
+	if dodge_charges >= cap:
+		dodge_charges = cap
+		dodge_recharge = 0.0
+		return
+	dodge_recharge += delta
+	while dodge_recharge >= stats.dodge_cooldown and dodge_charges < cap:
+		dodge_recharge -= stats.dodge_cooldown
+		dodge_charges += 1
+	if dodge_charges >= cap:
+		dodge_recharge = 0.0
+
+
+## Progress toward the next dodge charge for the HUD: 1.0 when every charge is available.
+func dodge_recharge_fraction() -> float:
+	if dodge_charges >= stats.dodge_charges:
+		return 1.0
+	return clampf(dodge_recharge / stats.dodge_cooldown, 0.0, 1.0)
+
+
+## Full dodge charges and no pending burst (spawn, respawn, new round).
+func reset_dodges() -> void:
+	dodge_charges = stats.dodge_charges
+	dodge_recharge = 0.0
+	_dodge_gap = 0.0
+	_dodge_burst = 0.0
+
+
+## Reconnect: the host's record of this character's charges (clamped to the purchased maximum).
+func restore_dodges(charges: int, recharge: float) -> void:
+	dodge_charges = clampi(charges, 0, stats.dodge_charges)
+	dodge_recharge = clampf(recharge, 0.0, stats.dodge_cooldown) if is_finite(recharge) else 0.0
+	if dodge_charges >= stats.dodge_charges:
+		dodge_recharge = 0.0
 
 
 ## World-space horizontal unit direction of a dodge given in the character's frame (x = right,
@@ -555,6 +642,14 @@ func _remote_update(delta: float) -> void:
 		_net_land = int(s.land)
 		register_landing(float(s.land_strength))
 		land_count = _net_land
+	if _net_dodge == -1:
+		_net_dodge = int(s.get("dodge", 0))
+	if int(s.get("dodge", 0)) != _net_dodge:
+		_net_dodge = int(s.get("dodge", 0))
+		dodge_count = _net_dodge
+		var seen := Vector3(velocity.x, 0.0, velocity.z)
+		rig.play_action(&"dodge")
+		dodged.emit(seen.normalized() if seen.length_squared() > 0.01 else -global_basis.z)
 	if int(s.action_seq) != _net_action:
 		_net_action = int(s.action_seq)
 		action_seq = _net_action

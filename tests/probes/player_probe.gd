@@ -111,6 +111,7 @@ func _run() -> void:
 	_check(dodges.size() == 2 and dodges[0].is_equal_approx(Vector3(right.x, 0, right.z).normalized())
 		and dodges[1].is_equal_approx(Vector3(forward.x, 0, forward.z).normalized()), "dodge request", str(dodges))
 	await _frames(30)
+	await _dodge_checks()
 
 	# Crouch: speed, height, blocked standing under the low ceiling, stand after leaving.
 	await _place(Vector3(40, 0.05, 0))
@@ -184,6 +185,102 @@ func _run() -> void:
 	player.input.look_delta = Vector2(300, 100000)
 	await _frames(2)
 	_check(absf(player.pitch - deg_to_rad(cfg.pitch_min)) < 0.001, "pitch clamped down", "%.1f°" % rad_to_deg(player.pitch))
+
+
+## PBZ-016 (MOV-02 to MOV-04, MOV-06): impulse, distance, diagonal, charges, minimum interval,
+## sequential recovery, air dodge, landing does not refill. Open floor west of the course.
+func _dodge_checks() -> void:
+	player.refresh_movement_stats()
+	await _place(Vector3(-20, 0.05, 0))
+	player.rotation.y = 0.0
+	player.reset_dodges()
+	await _frames(20)
+	var st := player.stats
+	_check(player.dodge_charges == 1, "one dodge charge at start", "%d" % player.dodge_charges)
+	var count := player.dodge_count
+	var z0 := player.global_position.z
+	player.input.press("dodge")  # idle: forward (-Z)
+	await _frames(2)
+	var burst := player.horizontal_speed()
+	_check(absf(burst - st.dodge_impulse) < 0.3 and player.velocity.z < 0.0, "dodge impulse forward from standstill", "%.2f m/s" % burst)
+	player.input.press("dodge")
+	await _frames(2)
+	_check(player.dodge_charges == 0 and player.dodge_count == (count + 1) % 256, "exhausted charge refuses a dodge", "count +%d" % (player.dodge_count - count))
+	var frames := 4
+	while player.dodge_charges == 0 and frames < int(FPS * 5.0):
+		await get_tree().physics_frame
+		frames += 1
+	var dist := z0 - player.global_position.z
+	_check(dist > 2.0 and dist < 4.0 and absf(player.global_position.x + 20.0) < 0.05, "dodge distance", "%.2f m" % dist)
+	_check(absf(frames / FPS - st.dodge_cooldown) < 0.06, "charge recovered after the cooldown", "%.3f s (expected %.2f s)" % [frames / FPS, st.dodge_cooldown])
+	# Straight and diagonal dodges with movement held reach the same speed (normalized direction).
+	player.input.move = Vector2(1, 0)
+	player.input.press("dodge")
+	await _frames(2)
+	var straight := player.horizontal_speed()
+	player.input.move = Vector2.ZERO
+	await _frames(int(FPS * (st.dodge_cooldown + 0.2)))
+	var d := sqrt(0.5)
+	player.input.move = Vector2(d, d)
+	player.input.press("dodge")
+	await _frames(2)
+	var diagonal := player.horizontal_speed()
+	player.input.move = Vector2.ZERO
+	_check(absf(straight - diagonal) < 0.1 and straight > st.dodge_impulse, "diagonal dodge not faster than straight", "%.2f / %.2f m/s" % [straight, diagonal])
+	await _frames(int(FPS * (st.dodge_cooldown + 0.2)))
+	# Triple dodge: three in different directions, a fourth refused, minimum interval, sequential recovery.
+	player.refresh_movement_stats({BalanceIds.Upgrade.DODGE_CHARGES: 2})
+	player.reset_dodges()
+	st = player.stats
+	await _place(Vector3(-20, 0.05, -20))
+	await _frames(20)
+	count = player.dodge_count
+	player.input.move = Vector2(1, 0)
+	player.input.press("dodge")
+	await _frames(2)
+	player.input.press("dodge")  # within the minimum interval
+	await _frames(2)
+	_check(player.dodge_count == (count + 1) % 256 and player.dodge_charges == 2, "minimum interval between dodges", "%d charges" % player.dodge_charges)
+	await _frames(8)
+	player.input.move = Vector2(-1, 0)
+	player.input.press("dodge")
+	await _frames(10)
+	player.input.move = Vector2(0, -1)
+	player.input.press("dodge")
+	await _frames(10)
+	player.input.press("dodge")
+	await _frames(2)
+	player.input.move = Vector2.ZERO
+	_check(player.dodge_count == (count + 3) % 256 and player.dodge_charges == 0, "three charges, fourth refused", "count +%d" % (player.dodge_count - count))
+	var first := 0
+	var second := 0
+	for i in int(FPS * (st.dodge_cooldown * 2.0 + 0.5)):
+		await get_tree().physics_frame
+		if first == 0 and player.dodge_charges >= 1: first = i + 1
+		if second == 0 and player.dodge_charges >= 2: second = i + 1
+	_check(first > 0 and second > first and absf((second - first) / FPS - st.dodge_cooldown) < 0.06, "sequential recovery",
+		"first %.2f s, second %.2f s" % [first / FPS, second / FPS])
+	# Air dodge works; landing does not refill the spent charge.
+	player.reset_dodges()
+	player.refresh_movement_stats()
+	await _place(Vector3(-20, 0.05, -40))
+	await _frames(20)
+	player.input.press("jump")
+	await _frames(12)
+	var air_before := player.horizontal_speed()
+	player.input.press("dodge")
+	await _frames(2)
+	_check(not player.grounded and player.horizontal_speed() > air_before + st.dodge_impulse * 0.8, "air dodge", "%.2f m/s" % player.horizontal_speed())
+	var landed := false
+	for i in 90:
+		await get_tree().physics_frame
+		if player.grounded:
+			landed = true
+			break
+	_check(landed and player.dodge_charges == 0, "landing does not refill dodge charges", "%d" % player.dodge_charges)
+	player.reset_dodges()
+	player.refresh_movement_stats()
+	await _frames(int(FPS * 0.5))
 
 
 ## PBZ-014: walks (input already set) until `done` or `timeout_sec`, so course checks depend on

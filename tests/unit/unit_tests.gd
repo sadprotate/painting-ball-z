@@ -93,7 +93,7 @@ func test_roster_fits_eos_packet() -> void:
 func test_player_state_codec() -> void:
 	var s := {order = 5, seq = 65535, tp = 3, t = 123456789, pos = Vector3(12.5, -3.25, 40.125),
 		vel = Vector3(5.5, -9.0, 0.25), yaw = 5.0, pitch = -1.2, flags = 13,
-		jump = 7, land = 255, land_strength = 0.8, action_seq = 9, action = &"throw"}
+		jump = 7, dodge = 4, land = 255, land_strength = 0.8, action_seq = 9, action = &"throw"}
 	var bytes := PlayerStateCodec.encode(s)
 	check(bytes.size() == PlayerStateCodec.SIZE, "codec size %d" % bytes.size())
 	var d := PlayerStateCodec.decode(bytes)
@@ -101,7 +101,7 @@ func test_player_state_codec() -> void:
 	check((d.pos as Vector3).is_equal_approx(s.pos), "codec position exact")
 	check((d.vel as Vector3).distance_to(s.vel) < 0.01, "codec velocity")
 	check(absf(angle_difference(d.yaw, s.yaw)) < 0.001 and absf(d.pitch - s.pitch) < 0.001, "codec angles")
-	check(d.flags == 13 and d.reserved == 0 and d.jump == 7 and d.land == 255, "codec flags/counters (byte 31 reserved, PBZ-010)")
+	check(d.flags == 13 and d.dodge == 4 and d.jump == 7 and d.land == 255, "codec flags/counters (byte 31 dodge count, PBZ-016)")
 	check(d.action == &"throw" and d.action_seq == 9, "codec action")
 	var relay := PackedByteArray()
 	for i in 8:
@@ -1494,6 +1494,49 @@ func test_dodge_input() -> void:
 		and PlayerCharacter.dodge_world_direction(yaw, Vector2(0, 1)).is_equal_approx(Vector3.LEFT)
 		and PlayerCharacter.dodge_world_direction(yaw, Vector2(-1, 0)).is_equal_approx(Vector3.BACK)
 		and is_equal_approx(PlayerCharacter.dodge_world_direction(yaw, Vector2(d, d)).length(), 1.0), "dodge: world direction follows the view yaw")
+
+
+## PBZ-016 (MOV-03, MOV-04): dodge values per purchased level; the host's mirror of the charges
+## pays each new dodge once (sequential recovery), refuses dodges without a charge and lets unused
+## credit fade; reconnect restore clamps to the purchased maximum.
+func test_dodge_charges() -> void:
+	var b := Balance.active()
+	var base := MovementStats.resolve(b)
+	check(base.dodge_charges == 1 and is_equal_approx(base.dodge_impulse, 9.0) and is_equal_approx(base.dodge_cooldown, 2.0)
+		and is_equal_approx(base.dodge_min_interval, 0.12) and is_equal_approx(base.dodge_burst_seconds, 0.2), "dodge: BALANCE.md base values")
+	var up := MovementStats.resolve(b, {BalanceIds.Upgrade.DODGE_CHARGES: 2, BalanceIds.Upgrade.DODGE_DISTANCE: 4, BalanceIds.Upgrade.DODGE_COOLDOWN: 4})
+	check(up.dodge_charges == 3 and is_equal_approx(up.dodge_impulse, 9.0 * 1.48) and absf(up.dodge_cooldown - 1.044) < 0.001,
+		"dodge: triple dodge, +48 % impulse, 1.04 s recovery at maximum levels")
+	check(MovementStats.resolve(b, {BalanceIds.Upgrade.DODGE_CHARGES: 9}).dodge_charges == 3, "dodge: never more than three charges")
+	var extra := base.dodge_extra_distance()
+	check(is_finite(extra) and extra > base.dodge_impulse * base.dodge_burst_seconds and extra < 10.0, "dodge: host allowance %.2f m per dodge" % extra)
+	var rec := {dodge_pool = -1.0, dodge_seen = 10, dodge_credit = 0.0}
+	WorldSync._account_dodges(rec, 11, 0.05, base)
+	check(is_equal_approx(float(rec.dodge_credit), extra - 0.05 * WorldSync.DODGE_CREDIT_FADE) and float(rec.dodge_pool) < 0.1,
+		"dodge: host pays a dodge from its full mirror")
+	WorldSync._account_dodges(rec, 12, 0.05, base)
+	check(float(rec.dodge_credit) < extra, "dodge: no credit for a dodge without a charge")
+	rec.dodge_credit = 0.0
+	WorldSync._account_dodges(rec, 12, base.dodge_cooldown, base)
+	WorldSync._account_dodges(rec, 13, 0.05, base)
+	check(float(rec.dodge_credit) > extra - 0.2, "dodge: one charge recovered after the cooldown")
+	rec = {dodge_pool = 3.0, dodge_seen = 255, dodge_credit = 0.0}
+	WorldSync._account_dodges(rec, 0, 0.05, up)
+	check(float(rec.dodge_pool) < 2.1 and float(rec.dodge_pool) > 1.9, "dodge: counter wraps 255 -> 0 as one dodge")
+	rec = {dodge_pool = 3.0, dodge_seen = 0, dodge_credit = 0.0}
+	WorldSync._account_dodges(rec, 200, 0.05, up)
+	check(float(rec.dodge_pool) >= -0.01 and float(rec.dodge_credit) <= 3.0 * up.dodge_extra_distance(), "dodge: a hostile counter jump pays at most the charges")
+	rec = {dodge_pool = 1.0, dodge_seen = 0, dodge_credit = 50.0}
+	WorldSync._account_dodges(rec, 0, 2.0, base)
+	check(is_equal_approx(float(rec.dodge_credit), 50.0 - 2.0 * WorldSync.DODGE_CREDIT_FADE), "dodge: unused credit fades")
+	var pc := PlayerCharacter.new()
+	pc.restore_dodges(7, 99.0)
+	var full_ok := pc.dodge_charges == 1 and pc.dodge_recharge == 0.0
+	pc.restore_dodges(0, 1.5)
+	var partial_ok := pc.dodge_charges == 0 and is_equal_approx(pc.dodge_recharge, 1.5)
+	pc.restore_dodges(-3, NAN)
+	check(full_ok and partial_ok and pc.dodge_charges == 0 and pc.dodge_recharge == 0.0, "dodge: reconnect restore clamps charges and progress")
+	pc.free()
 
 
 ## PBZ-177: host lobby match configuration on the wire (hostile values refused, FFA normalization).

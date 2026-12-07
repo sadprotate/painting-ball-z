@@ -358,14 +358,22 @@ func _host_play() -> bool:
 	me.input.move = Vector2.ZERO
 	await get_tree().create_timer(0.8).timeout
 	_mark("host_stopped", var_to_str(me.global_position))
-	# 4. Impossible client movement is corrected by the host.
+	# 4. PBZ-016: a dodge paid by the host's mirror of the charges is accepted and replicated;
+	# dodges beyond the purchased charges (forced on the client) are corrected.
+	var proxy_dodges := proxy.dodge_count
+	var dodged_at: Vector3 = str_to_var(await _wait_mark("client_dodged"))
+	if not await _step("client dodge replicated without correction", func() -> bool:
+		return proxy.dodge_count == (proxy_dodges + 1) % 256 and proxy.global_position.distance_to(dodged_at) < 0.1 				and WorldSync.stats.corrections == 0, 5): return false
+	await _wait_mark("client_dodge_cheated")
+	if not await _step("host corrected dodges without charges", func() -> bool: return WorldSync.stats.corrections >= 1, 5): return false
+	# 5. Impossible client movement is corrected by the host.
 	await _wait_mark("client_cheated")
-	if not await _step("host corrected speed hack", func() -> bool: return WorldSync.stats.corrections >= 1, 5): return false
-	# 5. Out-of-bounds recovery returns the client to its spawn for everyone.
+	if not await _step("host corrected speed hack", func() -> bool: return WorldSync.stats.corrections >= 2, 5): return false
+	# 6. Out-of-bounds recovery returns the client to its spawn for everyone.
 	await _wait_mark("client_fell")
 	if not await _step("host recovered client", func() -> bool: return WorldSync.stats.recoveries >= 1, 5): return false
 	if not await _step("client proxy back at spawn", func() -> bool: return proxy.global_position.distance_to(spawn) < 0.3, 5): return false
-	# 6. The client's character disappears when it leaves.
+	# 7. The client's character disappears when it leaves.
 	var proxy_ref: WeakRef = weakref(proxy)
 	if not await _step("client character removed", func() -> bool: return WorldSync.players.size() == 1 and proxy_ref.get_ref() == null, 30): return false
 	_log("sync stats %s" % str(WorldSync.stats))
@@ -420,6 +428,22 @@ func _client_play() -> bool:
 	var host_stopped: Vector3 = str_to_var(await _wait_mark("host_stopped"))
 	if not await _step("host proxy matches host position", func() -> bool: return host_proxy.global_position.distance_to(host_stopped) < 0.05, 5): return false
 	me.input.crouch = false
+	await get_tree().create_timer(0.5).timeout
+	# PBZ-016: one legitimate dodge (forward), then three dodges forced past the single charge.
+	var tp_before := WorldSync._local_tp
+	var dodge_from := me.global_position
+	me.input.press("dodge")
+	await get_tree().create_timer(1.0).timeout
+	if not await _step("dodge accepted by the host (%.2f m)" % me.global_position.distance_to(dodge_from), func() -> bool:
+		return WorldSync._local_tp == tp_before and me.global_position.distance_to(dodge_from) > 2.0 and me.dodge_charges == 0, 2): return false
+	_mark("client_dodged", var_to_str(me.global_position))
+	for i in 3:
+		me.dodge_charges = 3  # cheat: charges the host never granted
+		me.input.press("dodge")
+		await get_tree().create_timer(0.15).timeout
+	_mark("client_dodge_cheated")
+	if not await _step("forced dodges corrected", func() -> bool: return WorldSync._local_tp != tp_before, 5): return false
+	me.reset_dodges()
 	await get_tree().create_timer(0.5).timeout
 	var before := me.global_position
 	me.global_position += Vector3(8, 0, 0)

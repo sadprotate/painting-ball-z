@@ -35,6 +35,10 @@ const RETURN_TOLERANCE := 3.0
 ## the fastest plausible fall (m/s) for a claimed velocity.
 const CLOCK_ALLOWANCE_SEC := 0.25
 const MAX_FALL_SPEED := 60.0
+## PBZ-016 dodge accounting: share of a charge the host's mirror may lack (clock jitter between
+## owner and host), and how fast unused dodge credit fades (m/s).
+const DODGE_POOL_TOLERANCE := 0.1
+const DODGE_CREDIT_FADE := 1.0
 ## Host: interaction, entity-action and release requests per player (token bucket; B06-W11). Each
 ## accepted request is broadcast to every player, so a flooding client was amplified.
 const REQUEST_RATE := 10.0  # per second
@@ -207,7 +211,7 @@ func _local_state(me: PlayerCharacter) -> Dictionary:
 	return {
 		order = int(Session.roster.get(me.user_id, {}).get("order", 0)), seq = _local_seq, tp = _local_tp,
 		t = Time.get_ticks_msec(), pos = me.global_position, vel = me.velocity, yaw = me.rotation.y,
-		pitch = me.pitch, flags = flags, jump = me.jump_count,
+		pitch = me.pitch, flags = flags, jump = me.jump_count, dodge = me.dodge_count,
 		land = me.land_count, land_strength = me.land_strength, action_seq = me.action_seq,
 		action = me.action_name,
 	}
@@ -235,7 +239,8 @@ func _rpc_state(bytes: PackedByteArray) -> void:
 	# PBZ-014: limits from this player's own movement values (balance, levels, arena gravity).
 	var move := player.stats
 	var v: Vector3 = s.vel
-	var hv := Vector2(v.x, v.z).limit_length(move.move_speed * 1.5)
+	# PBZ-016: plus every charge's dodge impulse (finite: at most three charges).
+	var hv := Vector2(v.x, v.z).limit_length(move.move_speed * 1.5 + move.dodge_impulse * move.dodge_charges)
 	s.vel = Vector3(hv.x, clampf(v.y, -MAX_FALL_SPEED, move.jump_speed * 1.5), hv.y)
 	var problem := _validate(rec, s, move)
 	if problem != "":
@@ -262,6 +267,7 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats) -> String:
 		# First state after spawning or a teleport must start where the host put the player.
 		rec.rt = Time.get_ticks_msec()
 		rec.credit = 0.0
+		rec.dodge_seen = int(s.get("dodge", 0))
 		var start: Vector3 = rec.pos
 		return "" if pos.distance_to(start) < 3.0 else "started %.1f m away from the expected position" % pos.distance_to(start)
 	# B06-W02: the client's clock may not claim more time than passed on the host (plus a small
@@ -277,6 +283,11 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats) -> String:
 	# PBZ-010: no sprint or stamina; PBZ-026 extends this budget for dodges, jumps and impulses.
 	var max_speed := move.move_speed
 	var excess := maxf(0.0, horizontal - max_speed * dt * 1.15 - 0.05)
+	# PBZ-016: a dodge the host can pay from its mirror of the charges earns its extra distance.
+	_account_dodges(rec, int(s.get("dodge", 0)), dt, move)
+	var covered := minf(excess, float(rec.dodge_credit))
+	rec.dodge_credit = float(rec.dodge_credit) - covered
+	excess -= covered
 	var rise := pos.y - previous.y
 	excess += maxf(0.0, rise - (move.jump_speed * dt + cfg.step_height + 0.15))
 	rec.budget = maxf(0.0, float(rec.budget) - dt * 0.5) + excess
@@ -285,8 +296,28 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats) -> String:
 	return ""
 
 
+## PBZ-016: the host mirrors the owner's dodge charges (same balance values: sequential recovery
+## as a fractional pool, one charge per cooldown). Each new dodge on the counter spends one charge
+## and adds MovementStats.dodge_extra_distance() of credit, which the movement check uses before
+## the excess budget; a dodge without a charge earns nothing, so its distance counts as excess.
+## Unused credit fades (DODGE_CREDIT_FADE m/s) so it cannot be banked.
+func _account_dodges(rec: Dictionary, count: int, dt: float, move: MovementStats) -> void:
+	var cap := float(move.dodge_charges)
+	var pool := float(rec.dodge_pool)
+	pool = cap if pool < 0.0 else minf(cap, pool + dt / move.dodge_cooldown)
+	var new_dodges := (count - int(rec.dodge_seen)) & 0xFF if int(rec.dodge_seen) >= 0 else 0
+	for i in mini(new_dodges, 3):
+		if pool >= 1.0 - DODGE_POOL_TOLERANCE:
+			pool -= 1.0
+			rec.dodge_credit = float(rec.dodge_credit) + move.dodge_extra_distance()
+	rec.dodge_pool = pool
+	rec.dodge_seen = count
+	rec.dodge_credit = maxf(0.0, float(rec.dodge_credit) - dt * DODGE_CREDIT_FADE)
+
+
 func _new_record(player: PlayerCharacter) -> Dictionary:
-	return {tp = 0, seq = 0, has_seq = false, t = 0, pos = player.global_position, budget = 0.0}
+	return {tp = 0, seq = 0, has_seq = false, t = 0, pos = player.global_position, budget = 0.0,
+		dodge_pool = -1.0, dodge_seen = -1, dodge_credit = 0.0}
 
 
 ## Host: moves a player (validation correction or recovery). The owner applies it and
@@ -587,9 +618,17 @@ func capture_player(user_id: String) -> Dictionary:
 	if not rec.is_empty() and user_id != Session.local_user_id():
 		pos = rec.pos
 	var held := held_by(user_id)
+	# PBZ-016: dodge charges (the host's own character, or the host's mirror of a client's).
+	var charges := player.dodge_charges
+	var recharge := player.dodge_recharge
+	if not rec.is_empty() and user_id != Session.local_user_id() and float(rec.get("dodge_pool", -1.0)) >= 0.0:
+		var pool := float(rec.dodge_pool)
+		charges = floori(pool)
+		recharge = (pool - floorf(pool)) * player.stats.dodge_cooldown
 	return {
 		pos = pos, yaw = player.rotation.y, pitch = player.pitch, crouched = player.crouched,
 		flashlight = player.flashlight_on, holding = str(held.net_id) if held else "",
+		dodge_charges = charges, dodge_recharge = recharge,
 	}
 
 
@@ -639,7 +678,14 @@ func restore_player(user_id: String, state: Dictionary) -> void:
 	if player == null or not pos is Vector3 or not (pos as Vector3).is_finite():
 		return
 	teleport_player(user_id, pos, float(state.get("yaw", 0.0)))
+	var rec: Dictionary = _records.get(user_id, {})
+	if not rec.is_empty() and state.get("dodge_charges") is int:
+		var recharge := float(state.get("dodge_recharge", 0.0))
+		rec.dodge_pool = clampf(float(state.dodge_charges) + (recharge / player.stats.dodge_cooldown if is_finite(recharge) else 0.0),
+			0.0, float(player.stats.dodge_charges))
 	if user_id == Session.local_user_id():
+		if state.get("dodge_charges") is int:
+			player.restore_dodges(int(state.dodge_charges), float(state.get("dodge_recharge", 0.0)))
 		player.pitch = float(state.get("pitch", 0.0))
 		if bool(state.get("flashlight", false)) != player.flashlight_on:
 			player.set_flashlight(bool(state.get("flashlight", false)))
@@ -759,6 +805,8 @@ func _restore_local(state: Dictionary) -> void:
 	_local_tp = int(state.get("tp", 0))
 	me.teleport(pos, float(state.get("yaw", me.rotation.y)))
 	me.pitch = float(state.get("pitch", 0.0))
+	if state.get("dodge_charges") is int:
+		me.restore_dodges(int(state.dodge_charges), float(state.get("dodge_recharge", 0.0)))
 	if bool(state.get("flashlight", false)) != me.flashlight_on:
 		me.set_flashlight(bool(state.get("flashlight", false)))
 

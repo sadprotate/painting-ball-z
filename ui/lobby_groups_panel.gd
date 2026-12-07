@@ -9,6 +9,7 @@ extends VBoxContainer
 
 const OPTION_WIDTH := 165
 
+var _choice_row: HBoxContainer
 var _team_label: Label
 var _team: OptionButton
 var _color_label: Label
@@ -32,16 +33,16 @@ var _status_left := 0.0
 
 func _ready() -> void:
 	add_theme_constant_override("separation", 6)
-	var row := UIKit.hbox(8)
+	_choice_row = UIKit.hbox(8)
 	_team_label = UIKit.label("Team")
-	row.add_child(_team_label)
+	_choice_row.add_child(_team_label)
 	_team = _option(_on_team)
-	row.add_child(_team)
+	_choice_row.add_child(_team)
 	_color_label = UIKit.label("Colour")
-	row.add_child(_color_label)
+	_choice_row.add_child(_color_label)
 	_color = _option(_on_color)
-	row.add_child(_color)
-	add_child(row)
+	_choice_row.add_child(_color)
+	add_child(_choice_row)
 	_party_box = UIKit.vbox(4)
 	_party_text = UIKit.label("", &"DimLabel")
 	_party_text.clip_text = true
@@ -113,6 +114,7 @@ func _report(problem: String) -> void:
 	else:
 		_status.text = problem
 		_status.visible = true
+		visible = true
 		_status_left = 6.0
 		Audio.play_ui(&"error")
 	refresh.call_deferred()
@@ -150,6 +152,7 @@ func refresh() -> void:
 	var colors_on := cfg.individual_colors() or cfg.team_colors_apply()
 	_color_label.visible = colors_on
 	_color.visible = colors_on
+	_choice_row.visible = teams_on or colors_on
 	if colors_on:
 		var items: Array[String] = []
 		var disabled: Array[int] = []
@@ -186,6 +189,8 @@ func refresh() -> void:
 	_assign.visible = cfg.host_assignment
 	_assign.disabled = not lobby
 	_balance.disabled = not lobby
+	# Empty rows take no room; with every group system off the panel disappears (original lobby).
+	visible = _choice_row.visible or _party_box.visible or _invites_box.visible or _host_row.visible or _status.visible
 
 
 ## "No party" or "Party: Ann (leader), Bo, Cy (away)".
@@ -240,6 +245,7 @@ func _refresh_invites(me: String, enabled: bool) -> void:
 			_invites_box.add_child(row)
 		if not list.is_empty():
 			Audio.play_ui(&"notify")
+	_invites_box.visible = not list.is_empty()
 	var rows := _invites_box.get_children()
 	for i in mini(rows.size(), list.size()):
 		var label := (rows[i] as HBoxContainer).get_child(0) as Label

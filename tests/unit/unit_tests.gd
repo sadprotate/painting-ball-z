@@ -1772,6 +1772,58 @@ func _groups_lobby(users: Array) -> void:
 	Groups._host_reconcile()
 
 
+## v1.1.0 developer recipes (template_guide.md "Group configuration recipes"): switched-off systems
+## behave like MFT 1.0.0 (ready and start without teams, requests refused, global chat only, neutral
+## models, no lobby rows); co-operative, team-based and original-look settings work as documented.
+func test_group_recipes() -> void:
+	var lobby_with := func(teams: bool, parties: bool, color_mode: String) -> void:
+		_groups_lobby(["host", "p2", "p3", "p4"])
+		Groups._reset()
+		var cfg := _group_config(2, [4, 4])
+		cfg.teams_enabled = teams
+		cfg.parties_enabled = parties
+		cfg.color_mode = color_mode
+		Groups.config = cfg
+		Groups._host_reconcile()
+	var g := Groups
+	# No party or team system, anonymous (uniform) look.
+	lobby_with.call(false, false, "uniform")
+	check(g.team_of("p2") < 0 and g.color_of("p2") < 0 and g.skin_color("p2") == null, "off: no team, no colour, neutral model")
+	check(g.ready_problem("p2") == "" and g.start_problem() == "", "off: ready and start need no team")
+	check(g._host_request("p2", Groups.Op.SET_TEAM, 0, null) != "" and g._host_request("p2", Groups.Op.SET_COLOR, 3, null) != "" \
+		and g._host_request("p2", Groups.Op.CREATE_PARTY, null, null) != "" and g._host_request("host", Groups.Op.INVITE, "p2", null) != "" \
+		and g._host_request("host", Groups.Op.ASSIGN_TEAM, "p2", 1) != "", "off: team, colour and party requests refused")
+	check(g.chat_channels("p2").size() == 1 and g.chat_problem("p2", "team") != "" and g.chat_problem("p2", "party") != "", "off: global chat only")
+	var panel := LobbyGroupsPanel.new()
+	add_child(panel)
+	await get_tree().process_frame
+	panel.refresh()
+	check(not panel.visible, "off: no group rows in the lobby (panel hidden)")
+	Groups.config.parties_enabled = true
+	panel.refresh()
+	check(panel.visible and panel.get_combined_minimum_size().y < 80.0, "parties only: just the party rows (%.0f px)" % panel.get_combined_minimum_size().y)
+	panel.free()
+	# Co-operative: no teams, parties and selectable colours.
+	lobby_with.call(false, true, "selectable")
+	check(g.team_of("p2") < 0 and g.ready_problem("p2") == "" and g.skin_color("p2") is Color, "co-op: no team needed, own colour on the model")
+	check(g._host_request("host", Groups.Op.INVITE, "p2", null) == "" and g._host_request("p2", Groups.Op.RESPOND, g.party_of("host"), true) == "" \
+		and g.party_of("p2") == g.party_of("host") and g.chat_channels("p2") == (["global", "party"] as Array[String]), "co-op: parties and party chat, no team chat")
+	# Team-based: team colours on the models and balancing at the start.
+	lobby_with.call(true, true, "selectable")
+	g.config.color_override = true
+	g.config.auto_balance = true
+	check(g.skin_color_index("p2") == g.config.team_colors[g.team_of("p2")] and g.skin_color_index("host") != g.skin_color_index("p2"), "teams: team colour on the model")
+	g.teams.erase("p4")
+	check(g.start_problem() == "", "teams: balancing places a player without a team at the start")
+	g.prepare_start()
+	check(g.team_of("p4") >= 0 and absi(g.team_members(0).size() - g.team_members(1).size()) <= 1, "teams: balanced at the start")
+	# Original MFT 1.0.0 look.
+	lobby_with.call(false, false, "shades")
+	check(g.skin_color("p2") == null and not g.config.colors_selectable(), "original look: neutral shades, no colour choice")
+	Session._reset_session()
+	Groups._reset()
+
+
 ## Host flows: automatic teams and colours, team requests with capacity and ready reset, colour
 ## requests, parties (create, invite rules, accept/decline, capacity, removal, leader on away),
 ## chat recipients, lobby-only changes, late joiners, start check, snapshot section round trip.

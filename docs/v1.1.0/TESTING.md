@@ -8,7 +8,7 @@ All automated testing ran on the developer PC (PG, Windows 10, Godot 4.7.2, two 
 | Full ENet regression `bash tests/run_regression.sh <godot> <dir> enet` (31 entries: EOSG smoke, core config, compile, unit, voice setup, player course, test map, acoustics, settings persistence set/check, voice solo, session pairs, bad protocol, gameplay, objects, voice, admin, authorization, vote kick, host leave, host crash, recovery, migration, **groups**, dev keys, adverse network, capacity, cancel join, offline guard, bad code) | PASS 31/31 (648 s) |
 | Runtime error inspection of every regression log | PASS: only the deliberate forged-RPC refusals of the authorization test and the known exit-time engine messages (testing_diagnostics.md "Known exit-time messages") |
 | Compile probe (every script parses and compiles) | PASS 147 files |
-| Unit tests (50, including the new nameplate checks for camera-facing, grayscale, sprinting and jumping) | PASS 50/50 (first run 49/50: the new sprint check started while the plate was still catching up with an instant stand-up set by the test; test corrected to settle first, not a defect) |
+| Unit tests (51 after Task 16, including the new nameplate checks for camera-facing, grayscale, sprinting and jumping and the recipe test) | PASS 51/51 (first run 49/50: the new sprint check started while the plate was still catching up with an instant stand-up set by the test; test corrected to settle first, not a defect) |
 | Recovery and migration groups with the new nameplate and team checks (late joiner team/colour, team and colour kept through reconnection, nameplates after late join, reconnection, kick, host transfer, crash migration, none left after leaving) | PASS |
 | Windowed input gating `input_gate_probe` | PASS 63/63 |
 | Windowed display `display_probe` (two real monitors) | PASS 44 checks, 0 failures |
@@ -32,6 +32,7 @@ All automated testing ran on the developer PC (PG, Windows 10, Godot 4.7.2, two 
 | Reconnection (team, colour, party kept for a reserved player) | unit; e2e `groups` (reserved member stays in the party), `recovery` (team and colour kept) | PASS |
 | Host migration (groups restored from the snapshot section) | unit (section round trip); e2e `groups` (voluntary transfer keeps teams, colours and the party with the reserved member) | PASS |
 | Packet size (eight players, four parties, 16 invitations) | unit `test_group_packets`: 512 B of 1170 B | PASS |
+| Developer recipes and disabling every system (template guide) | unit `test_group_recipes` (everything off, co-operative, team-based, original look); nameplates disabled: unit `test_nameplates` | PASS (first run found an empty 6 px lobby panel with everything off; fixed) |
 
 ## Nameplate validation
 | Item | How | Result |
@@ -72,6 +73,7 @@ All automated testing ran on the developer PC (PG, Windows 10, Godot 4.7.2, two 
 | Investigation (Task 12) | 2560 × 1440 and larger sizes missing: the list was limited to the usable area minus the frame; fullscreen offered nothing | Sizes up to the desktop size; fullscreen resolution choice |
 | `ui_layout_probe` (Task 13) | F3 overlay ran past the bottom of the window in a match at 16:9 and wider | Two columns, text shrinks to fit |
 | e2e `groups` (Task 14) | A client saved a colour as its preference even when the host refused it | Saved only once the host's state confirms it |
+| Unit `test_group_recipes` (Task 16) | With teams, parties and individual colours off, the lobby still kept an empty 6 px group panel (cosmetic) | Empty rows and the empty panel hide themselves; UI layout probe 140/140 and the lobby UI session pairs rerun: PASS |
 | Test corrections (not defects) | Nameplate test expected "P2" (roster name is "P 2"); a freed wall still occluded within the same frame; wrong expected smallest size; one e2e check that could not fail | Tests corrected |
 
 No release-blocking defect is known.

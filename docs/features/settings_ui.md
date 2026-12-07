@@ -104,6 +104,9 @@ Developer-controlled values live in project.godot (Project Settings, "Advanced S
 | Active map | `game/match_scene` (architecture.md "Maps and demonstration content") |
 | EOS project | `config/eos_credentials.cfg` (gitignored; path `online/eos_credentials_path`) and `online/provider` (networking.md "Configuring another game's EOS project") |
 | Third person, controllers | `game/third_person_enabled`, `game/controller_enabled` |
+| Parties, teams, skin colours, team/party chat (v1.1.0) | `parties/*`, `teams/*`, `appearance/*` (groups.md "Configuration"; recipes in template_guide.md) |
+| Nameplates (v1.1.0) | `nameplates/*` (player.md "Nameplates") |
+| Window sizes offered | `VideoSettings.CATALOGUE` plus each monitor's own size ("Video") |
 | Player setting defaults | `core/settings_schema.gd`; camera `CameraConfig` (`game/player/default_camera_config.tres`); voice `VoiceConfig`; volumes `AudioManager.DEFAULT_VOLUMES`; graphics `GraphicsSettings.PRESETS`/`DEFAULT_PRESET`; keyboard and controller bindings in `[input]` (Input Map) |
 | Hidden settings and categories | `settings_ui/hidden` (setting or category ids) |
 | Not used | `dotnet/project/assembly_name` is written by the Godot Mono editor; MFT has no C# code, so it can stay as it is |

@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`1/177 completed | 0.6% | 0 in progress | 0 blocked | 176 pending | human validation pending: 0 tasks`
+`2/177 completed | 1.1% | 0 in progress | 0 blocked | 175 pending | human validation pending: 0 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 1 | |
+| Completed | 2 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 176 | Includes deferred tasks |
+| Pending (remaining) | 175 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
 | Human validation pending | 0 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 0.6% | |
+| Overall completion | 1.1% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M01 |
-| Current task | PBZ-003 |
-| Last completed task | PBZ-001 |
-| Next eligible task | PBZ-003 |
+| Current task | PBZ-005 |
+| Last completed task | PBZ-003 |
+| Next eligible task | PBZ-005 |
 | Latest checkpoint commit | Run branch `PBZ-01-PG` at `f4b4fd0` (pre-run baseline) |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -48,7 +48,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 
 | Milestone | Scope | Tasks | Completed | Progress |
 | --- | --- | ---: | ---: | ---: |
-| M01 | Foundation and run bootstrap | 12 | 1 | 8.3% |
+| M01 | Foundation and run bootstrap | 12 | 2 | 16.7% |
 | M02 | Movement and player representation | 15 | 0 | 0.0% |
 | M03 | Weapons and combat primitives | 23 | 0 | 0.0% |
 | M04 | Session lifecycle and economy | 23 | 0 | 0.0% |
@@ -59,7 +59,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **1** | **0.6%** |
+| **Total** | | **177** | **2** | **1.1%** |
 
 ## Task ledger
 
@@ -67,8 +67,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 
 | ID | Milestone | Prior task | Acceptance | State | Evidence | Commit | Manual checks |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| PBZ-001 | M01 | Owner authorization + PBZ-00 baseline | BASE-01, BASE-02, BASE-03 | completed | BASE-01: branch from synced main f4b4fd0, MFT 52fa40c ancestor; BASE-02/03: core_config_test PASS, unit pbz_application_isolation PASS; export_windows.ps1 Export OK + DLL check PASS, PBZ.exe smoke exit 0, no concept_art in PBZ.pck; concept_art/ + .gdignore committed | (this commit) | — |
-| PBZ-003 | M01 | PBZ-001 | BASE-01 | pending | — | — | — |
+| PBZ-001 | M01 | Owner authorization + PBZ-00 baseline | BASE-01, BASE-02, BASE-03 | completed | BASE-01: branch from synced main f4b4fd0, MFT 52fa40c ancestor; BASE-02/03: core_config_test PASS, unit pbz_application_isolation PASS; export_windows.ps1 Export OK + DLL check PASS, PBZ.exe smoke exit 0, no concept_art in PBZ.pck; concept_art/ + .gdignore committed | `2eea2a1` | — |
+| PBZ-003 | M01 | PBZ-001 | BASE-01 | completed | BASE-01: master brief saved verbatim in docs/run/PROMPT.md; run identity, ledger tool and resume checkpoint initialized (177 tasks) | (this commit) | — |
 | PBZ-005 | M01 | PBZ-003 | BASE-03, NET-15 | pending | — | — | — |
 | PBZ-006 | M01 | PBZ-005 | BASE-04, NET-01 | pending | — | — | — |
 | PBZ-008 | M01 | PBZ-006 | NET-02, NET-03 | pending | — | — | — |
@@ -271,6 +271,11 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 
 Run decisions are recorded here with their task ID; feature-level detail goes into the feature documents. Pre-run decisions taken by PBZ-00 without explicit owner guidance: `docs/run/PREPARATION.md` "Decisions".
 
+| Task | Decision | Basis |
+| --- | --- | --- |
+| PBZ-003 | Open-licensed fonts may be downloaded and used; announcer voices must be lawfully redistributable for the private build (otherwise own synthesis); the cleaned supplied logo is the in-game logo | Owner master authorization (`docs/run/PROMPT.md`), superseding the ART_DIRECTION.md §15 defaults |
+| PBZ-003 | Commits normally carry one task; when two tasks change the same code inseparably they share one commit whose subject names both IDs, and the ledger records it | CLAUDE.md §2.3 (task commits), practical granularity |
+
 ## Outstanding questions
 
 The PBZ-00 owner questions were answered on 2026-12-07 (`docs/run/PREPARATION.md` §6), and the owner decided the remaining design defaults the same day (`docs/run/PREPARATION.md` §8, GAME.md §17). Nonblocking questions raised during the run are added here and the run continues.
@@ -285,7 +290,7 @@ The PBZ-00 owner questions were answered on 2026-12-07 (`docs/run/PREPARATION.md
 | `PBZ-00-PG` merged into `main` | PBZ-001 (clean synchronized `main`) | Resolved 2026-12-07: owner-authorized pull request |
 | Release access policy | PBZ-174 | Resolved 2026-12-07: repository and releases private; verify the repository's actual access before publishing (nothing assumed from other projects); the owner distributes builds |
 | Visual reference materials and logo direction | PBZ-001, PBZ-124 onwards | Resolved 2026-12-07: complete package of eight images in `concept_art/`, committed by PBZ-001 with `concept_art/.gdignore` (verified absent from the export); artistic direction in `ART_DIRECTION.md` |
-| Announcer voice source and fonts (ART_DIRECTION.md §15) | PBZ-124, PBZ-149 | Nonblocking: defaults recorded (stylized Windows voices for private builds; script-drawn display typeface and Godot's default font); the owner may choose otherwise |
+| Announcer voice source and fonts (ART_DIRECTION.md §15) | PBZ-124, PBZ-149 | Resolved by the master authorization (2026-12-07): open-licensed fonts allowed; announcer voices only if lawfully redistributable, else own synthesis |
 | Review of the remaining GAME.md §17 defaults and approval of the reconciled specification documents | Run start (CLAUDE.md §12) | Resolved 2026-12-07: recommendations approved with three modifications (no end-of-round team-switch restriction, portal self-hits treated like friendly fire, lightweight final awards); GAME.md, PROCEDURAL_GENERATION.md, BALANCE.md and TESTING.md approved (`docs/run/PREPARATION.md` §8) |
 | Master authorization of the complete run | Run start | Resolved 2026-12-07: master authorization for Autonomous Run 01 (`docs/run/PROMPT.md`) |
 | Real players and second PC for human playtests | Human acceptance | Owner, after delivery |
@@ -297,7 +302,7 @@ None from the run yet. Inherited MFT checks that are still not passed (real EOS 
 ## Resumption instructions
 
 After context compaction, interruption or a new session:
-1. Read `CLAUDE.md`, then `docs/run/PROMPT.md` (once it exists) and this file; then only the ROADMAP.md entries and feature documents relevant to the next task.
+1. Read `CLAUDE.md`, then `docs/run/PROMPT.md` and this file; then only the ROADMAP.md entries and feature documents relevant to the next task.
 2. Run `git status`, `git branch --show-current` and `git log --oneline -15`; confirm the run branch and that its last commits match the ledger.
 3. Reconcile: a task whose code exists without its commit, tests or ledger entry is still in progress; verify what actually exists before continuing. Never redo completed tasks or repeat passed checks, never open a replacement branch, never overwrite uncommitted changes.
 4. Continue with the next eligible task in table order. Authorization continues until the run is complete, revoked or explicitly paused; a resumed session needs no new authorization.

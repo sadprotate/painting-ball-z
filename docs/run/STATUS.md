@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`2/177 completed | 1.1% | 0 in progress | 0 blocked | 175 pending | human validation pending: 0 tasks`
+`3/177 completed | 1.7% | 0 in progress | 0 blocked | 174 pending | human validation pending: 1 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 2 | |
+| Completed | 3 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 175 | Includes deferred tasks |
+| Pending (remaining) | 174 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 0 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 1 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 1.1% | |
+| Overall completion | 1.7% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M01 |
-| Current task | PBZ-005 |
-| Last completed task | PBZ-003 |
-| Next eligible task | PBZ-005 |
+| Current task | PBZ-006 |
+| Last completed task | PBZ-005 |
+| Next eligible task | PBZ-006 |
 | Latest checkpoint commit | Run branch `PBZ-01-PG` at `f4b4fd0` (pre-run baseline) |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -48,7 +48,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 
 | Milestone | Scope | Tasks | Completed | Progress |
 | --- | --- | ---: | ---: | ---: |
-| M01 | Foundation and run bootstrap | 12 | 2 | 16.7% |
+| M01 | Foundation and run bootstrap | 12 | 3 | 25.0% |
 | M02 | Movement and player representation | 15 | 0 | 0.0% |
 | M03 | Weapons and combat primitives | 23 | 0 | 0.0% |
 | M04 | Session lifecycle and economy | 23 | 0 | 0.0% |
@@ -59,7 +59,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **2** | **1.1%** |
+| **Total** | | **177** | **3** | **1.7%** |
 
 ## Task ledger
 
@@ -68,8 +68,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | ID | Milestone | Prior task | Acceptance | State | Evidence | Commit | Manual checks |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | PBZ-001 | M01 | Owner authorization + PBZ-00 baseline | BASE-01, BASE-02, BASE-03 | completed | BASE-01: branch from synced main f4b4fd0, MFT 52fa40c ancestor; BASE-02/03: core_config_test PASS, unit pbz_application_isolation PASS; export_windows.ps1 Export OK + DLL check PASS, PBZ.exe smoke exit 0, no concept_art in PBZ.pck; concept_art/ + .gdignore committed | `2eea2a1` | — |
-| PBZ-003 | M01 | PBZ-001 | BASE-01 | completed | BASE-01: master brief saved verbatim in docs/run/PROMPT.md; run identity, ledger tool and resume checkpoint initialized (177 tasks) | (this commit) | — |
-| PBZ-005 | M01 | PBZ-003 | BASE-03, NET-15 | pending | — | — | — |
+| PBZ-003 | M01 | PBZ-001 | BASE-01 | completed | BASE-01: master brief saved verbatim in docs/run/PROMPT.md; run identity, ledger tool and resume checkpoint initialized (177 tasks) | `07c833b` | — |
+| PBZ-005 | M01 | PBZ-003 | BASE-03, NET-15 | completed | BASE-03/NET-15: credentials fingerprint (322 B, sha256 043c37bfdaaa, 5 keys non-empty, gitignored, no history); real-EOS eos_lobby_probe PASS 20 checks (PBZ bucket/prefix); no external account change | (this commit) | NET-15 real cross-game/multi-identity part: HUMAN TEST REQUIRED at delivery |
 | PBZ-006 | M01 | PBZ-005 | BASE-04, NET-01 | pending | — | — | — |
 | PBZ-008 | M01 | PBZ-006 | NET-02, NET-03 | pending | — | — | — |
 | PBZ-009 | M01 | PBZ-008 | BASE-05, NET-13 | pending | — | — | — |

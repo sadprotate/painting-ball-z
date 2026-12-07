@@ -30,7 +30,8 @@ Actual networking of Painting Ball Z (PBZ). Everything below "Selected integrati
 
 Current state of this repository:
 - `config/eos_credentials.cfg` exists locally and is gitignored (`.gitignore` rule `/config/eos_credentials.cfg`; `git check-ignore` confirmed; never committed). With the owner's authorization (2026-12-07) it was copied unchanged from MFT's local `config/eos_credentials.cfg` (byte comparison only; the values were never displayed, logged or committed). MFT's file was not modified (timestamp unchanged). A `git clone` never contains the file; a new checkout needs it copied again by the owner's rule.
-- PBZ-005 records a non-secret fingerprint at run start. Exports now pack the file into `PBZ.pck` (`tools/export_windows.ps1` validates it without printing values).
+- PBZ-005 (run start, 2026-12-07) recorded a non-secret fingerprint: file size 322 bytes, first 12 hex digits of its SHA-256 `043c37bfdaaa`, the five keys `product_id`, `sandbox_id`, `deployment_id`, `client_id`, `client_secret` present and non-empty (values never displayed), `git check-ignore` matches `.gitignore:5`, no Git history entry for the path. A different fingerprint later means the local file changed. Exports pack the file into `PBZ.pck` (`tools/export_windows.ps1` validates it without printing values).
+- PBZ-005 re-verification (real EOS, one identity, profile dev1): `eos_lobby_probe` PASS, 20 checks (sign-in, public/private lobbies with the `PBZ` prefix and attributes, bucket search, code lookup, private lobby absent from search, epoch-1 re-hosting, recovery attributes, clean leave). No portal, product, sandbox, deployment or client change was made. Cross-game invisibility against a running MFT and multi-identity checks stay NOT RUN (NET-15 real part, NET-16: human tests at delivery).
 
 What application-level isolation separates, and what stays shared:
 | Layer | Separated? | How |

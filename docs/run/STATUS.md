@@ -10,24 +10,24 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 | Authorization reference | None yet. At run start the master brief is saved verbatim in `docs/run/PROMPT.md` |
 | Run branch | `PBZ-01-PG` (approved by the owner, 2026-12-07); created from clean synchronized `main` only when the master authorization is given |
 | Baseline | MFT v1.1.0, tag `v1.1.0`, commit `52fa40c8089f4ad6f9e54eff139c0285d5ea635a`, protocol 5; plus the PBZ-00 initialization (branch `PBZ-00-PG`, merged into `main` by the owner-authorized pull request of 2026-12-07) |
-| Roadmap revision | 2 (PBZ-00 reconciliation); inventory changes in ROADMAP.md §16 approved by the owner on 2026-12-07 |
-| Total authorized tasks | 176 (approved inventory; the run itself is not yet authorized) |
+| Roadmap revision | 3: revision 2 (approved by the owner on 2026-12-07) plus the documented art-direction corrections of the same day (ROADMAP.md §16) |
+| Total authorized tasks | 177 (approved inventory with PBZ-180 from the owner's art direction; the run itself is not yet authorized) |
 | Product | Painting Ball Z 0.0.1, app ID `PBZ`, protocol 5 |
 
 ## Progress
 
-`0/176 completed | 0.0% | 0 in progress | 0 blocked | 176 pending | human acceptance: not started`
+`0/177 completed | 0.0% | 0 in progress | 0 blocked | 177 pending | human acceptance: not started`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
-| Total authorized tasks | 176 | |
+| Total authorized tasks | 177 | |
 | Completed | 0 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 176 | Includes deferred tasks |
+| Pending (remaining) | 177 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
 | Human validation pending | 0 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
@@ -53,11 +53,11 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M05 | Procedural generation foundation | 20 | 0 | 0.0% |
 | M06 | Hazards, portals and objectives | 19 | 0 | 0.0% |
 | M07 | Multiplayer recovery and integration | 12 | 0 | 0.0% |
-| M08 | Presentation, art and interface | 20 | 0 | 0.0% |
+| M08 | Presentation, art and interface | 21 | 0 | 0.0% |
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **176** | **0** | **0.0%** |
+| **Total** | | **177** | **0** | **0.0%** |
 
 ## Task ledger
 
@@ -203,7 +203,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-135 | M08 | PBZ-134 | UI-08, EQ-04 | pending | — | — | — |
 | PBZ-136 | M08 | PBZ-135 | UI-08, EQ-08 | pending | — | — | — |
 | PBZ-137 | M08 | PBZ-136 | GEN-16, PERF-03 | pending | — | — | — |
-| PBZ-138 | M08 | PBZ-137 | GEN-13 | pending | — | — | — |
+| PBZ-180 | M08 | PBZ-137 | GEN-06, GEN-08, PERF-03 | pending | — | — | — |
+| PBZ-138 | M08 | PBZ-180 | GEN-13, GEN-17 | pending | — | — | — |
 | PBZ-139 | M08 | PBZ-138 | SES-04, SES-05 | pending | — | — | — |
 | PBZ-140 | M08 | PBZ-139 | UI-11, SES-07 | pending | — | — | — |
 | PBZ-141 | M08 | PBZ-140 | UI-11, GEN-03 | pending | — | — | — |
@@ -250,6 +251,7 @@ Retired IDs (completed by PBZ-00 before the run, outside the denominator): PBZ-0
 | --- | --- | --- | --- | --- |
 | 2026-12-07 | 175 → 176 | Retired PBZ-002, PBZ-004, PBZ-007; added PBZ-176 to PBZ-179; moved PBZ-071 after PBZ-092; reworded scopes (ROADMAP.md §16) | PBZ-00 reconciliation with the verified MFT v1.1.0 architecture | Approved by the owner, 2026-12-07 ("Approve revision 2") |
 | 2026-12-07 | 176 → 176 (unchanged) | Reworded PBZ-049 (stable-ground attribution clearing), PBZ-110 (one-time loot, no respawn) and PBZ-140 (lightweight final awards section); no task added or removed (ROADMAP.md §16) | Owner design decisions on the remaining GAME.md §17 defaults | Owner design approval, 2026-12-07 (`docs/run/PREPARATION.md` §8) |
+| 2026-12-07 | 176 → 177 | Added PBZ-180 (environment art pass, M08); reworded PBZ-001, PBZ-083, PBZ-124, PBZ-133, PBZ-134, PBZ-135, PBZ-138 (now after PBZ-180, adds GEN-17), PBZ-141, PBZ-147, PBZ-148, PBZ-149, PBZ-164 (ROADMAP.md §16) | Owner's final artistic direction: finished generated environments and complete art, interface, effects and audio coverage | Owner art direction, 2026-12-07 (documented correction permitted by the owner; `docs/run/PREPARATION.md` §9) |
 
 ## Focused test results
 
@@ -272,7 +274,8 @@ The PBZ-00 owner questions were answered on 2026-12-07 (`docs/run/PREPARATION.md
 | Run branch name | Run start | Resolved 2026-12-07: `PBZ-01-PG` |
 | `PBZ-00-PG` merged into `main` | PBZ-001 (clean synchronized `main`) | Resolved 2026-12-07: owner-authorized pull request |
 | Release access policy | PBZ-174 | Resolved 2026-12-07: repository and releases private; verify the repository's actual access before publishing (nothing assumed from other projects); the owner distributes builds |
-| Visual reference materials and logo direction | PBZ-124 onwards | Open, owner: supplied separately before the run begins; no artistic implementation before then |
+| Visual reference materials and logo direction | PBZ-001, PBZ-124 onwards | Resolved 2026-12-07: complete package of eight images in `concept_art/` (untracked until the run starts; PBZ-001 commits it with a `.gdignore`); artistic direction in `ART_DIRECTION.md` |
+| Announcer voice source and fonts (ART_DIRECTION.md §15) | PBZ-124, PBZ-149 | Nonblocking: defaults recorded (stylized Windows voices for private builds; script-drawn display typeface and Godot's default font); the owner may choose otherwise |
 | Review of the remaining GAME.md §17 defaults and approval of the reconciled specification documents | Run start (CLAUDE.md §12) | Resolved 2026-12-07: recommendations approved with three modifications (no end-of-round team-switch restriction, portal self-hits treated like friendly fire, lightweight final awards); GAME.md, PROCEDURAL_GENERATION.md, BALANCE.md and TESTING.md approved (`docs/run/PREPARATION.md` §8) |
 | Master authorization of the complete run | Run start | Open, owner |
 | Real players and second PC for human playtests | Human acceptance | Owner, after delivery |

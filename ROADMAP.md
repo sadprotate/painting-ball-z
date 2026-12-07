@@ -1,8 +1,8 @@
 # Painting Ball Z — Master Implementation Roadmap
 
-**Revision:** 2 — reconciled with the verified foundation during PBZ-00 initialization; task inventory changes in §16 approved by the owner (2026-12-07). Not authorization to implement.  
+**Revision:** 3 — revision 2 (reconciled with the verified foundation during PBZ-00 initialization; inventory changes in §16 approved by the owner on 2026-12-07) plus the documented corrections for the owner's final artistic direction of the same day (§16: PBZ-180 added, art scopes reworded). Not authorization to implement.  
 **Studio:** Sad Dev | **Foundation:** MFT v1.1.0, tag `v1.1.0`, commit `52fa40c8089f4ad6f9e54eff139c0285d5ea635a`, network protocol 5 (verified)  
-**Execution model:** one authorized run, 176 implementation and verification tasks, 11 internal milestones.
+**Execution model:** one authorized run, 177 implementation and verification tasks, 11 internal milestones.
 
 ## 1. Authority and execution contract
 
@@ -16,9 +16,9 @@ Tasks are listed in intended order. Each milestone depends on the relevant compl
 
 Maintain `docs/run/PROMPT.md`, `docs/run/STATUS.md`, and final `docs/run/PLAYTEST.md` as defined in CLAUDE.md. Use the IDs below in commit messages and in the STATUS.md ledger; Git/GitHub and these repository documents are the only task-tracking system (no external issue tracker). Task IDs are stable identifiers, not positions: the table order is the execution order, and retired IDs are never reused. Record task state, actual dependency exceptions, test evidence, commit, human checks, blocker and next eligible task. On resume, read CLAUDE.md and STATUS.md, verify branch and last checkpoint, and continue without restarting completed tasks.
 
-Progress = completed authorized tasks / 176 × 100, rounded to one decimal; blocked, pending and in-progress tasks do not count. Counts must sum to the authorized denominator. Any authorized scope change records old/new denominator and reason. Human acceptance is tracked separately. Initial progress is 0.0%; no tasks have been executed here.
+Progress = completed authorized tasks / 177 × 100, rounded to one decimal; blocked, pending and in-progress tasks do not count. Counts must sum to the authorized denominator. Any authorized scope change records old/new denominator and reason. Human acceptance is tracked separately. Initial progress is 0.0%; no tasks have been executed here.
 
-Example ledger fields: `ID | state | actual dependencies | evidence | commit | manual checks | notes`. Example progress: `0/176 complete | 0.0% | 0 active | 0 blocked | 176 pending`.
+Example ledger fields: `ID | state | actual dependencies | evidence | commit | manual checks | notes`. Example progress: `0/177 complete | 0.0% | 0 active | 0 blocked | 177 pending`.
 
 ## 3. Milestone inventory
 
@@ -32,10 +32,10 @@ Example ledger fields: `ID | state | actual dependencies | evidence | commit | m
 | M05 | Procedural generation foundation | 20 | 93 |
 | M06 | Hazards, portals and objectives | 19 | 112 |
 | M07 | Multiplayer recovery and integration | 12 | 124 |
-| M08 | Presentation, art and interface | 20 | 144 |
-| M09 | Audio and effects | 8 | 152 |
-| M10 | Developer tools and performance | 12 | 164 |
-| M11 | Final integration and delivery | 12 | 176 |
+| M08 | Presentation, art and interface | 21 | 145 |
+| M09 | Audio and effects | 8 | 153 |
+| M10 | Developer tools and performance | 12 | 165 |
+| M11 | Final integration and delivery | 12 | 177 |
 
 Retired IDs (completed by PBZ-00 initialization before the run, not part of the denominator; evidence in `docs/run/PREPARATION.md`): PBZ-002, PBZ-004, PBZ-007. Added IDs: PBZ-176 to PBZ-179. Rationale in §16.
 
@@ -43,7 +43,7 @@ Retired IDs (completed by PBZ-00 initialization before the run, not part of the 
 
 | Task ID | Deliverable | Prior task (planned order) | Focused acceptance references |
 |---|---|---|---|
-| PBZ-001 | Re-verify the PBZ-00 baseline (origin, identity, isolation tests, export), clean synchronized `main` and the authorized run branch | Owner authorization + PBZ-00 baseline | BASE-01, BASE-02, BASE-03 |
+| PBZ-001 | Re-verify the PBZ-00 baseline (origin, identity, isolation tests, export), clean synchronized `main` and the authorized run branch; commit the owner's `concept_art/` reference package with a `.gdignore` (ART_DIRECTION.md §16) | Owner authorization + PBZ-00 baseline | BASE-01, BASE-02, BASE-03 |
 | PBZ-003 | Record the master authorization in `docs/run/PROMPT.md`; initialize the run ledger and resume checkpoint in STATUS.md with the authorized denominator | PBZ-001 | BASE-01 |
 | PBZ-005 | Verify EOS configuration fingerprint and isolation without changing external accounts (shared inherited EOS product, CLAUDE.md §4.4) | PBZ-003 | BASE-03, NET-15 |
 | PBZ-006 | Smoke-test inherited menu, lobby, settings and development provider | PBZ-005 | BASE-04, NET-01 |
@@ -157,7 +157,7 @@ Milestone checkpoint: record completed tasks, focused evidence and any unresolve
 | PBZ-080 | Implement floating islands, gaps and bridges topology | PBZ-079 | GEN-06, GEN-11 |
 | PBZ-081 | Implement smooth and rough mountains and vertical traversal topology | PBZ-080 | GEN-06, GEN-11 |
 | PBZ-082 | Implement modular temple/city structures, cover and floor holes | PBZ-081 | GEN-06 |
-| PBZ-083 | Implement sunny Earth-like, snow, rocky, alien and cloud visual profiles | PBZ-082 | GEN-06 |
+| PBZ-083 | Implement sunny Earth-like, snow, rocky, alien and cloud visual profiles on a shared cel-shaded material, outline and sky/lighting foundation | PBZ-082 | GEN-06 |
 | PBZ-084 | Implement deterministic terrain hazard/void boundary placement | PBZ-083 | GEN-05, CMB-16 |
 | PBZ-085 | Implement fixed spawn slot placement, basic-movement access and refill stations | PBZ-084 | GEN-05, EQ-07 |
 | PBZ-086 | Implement reachability validation and optional advanced parkour route tagging | PBZ-085 | GEN-05, GEN-11 |
@@ -223,7 +223,7 @@ Milestone checkpoint: record completed tasks, focused evidence and any unresolve
 
 | Task ID | Deliverable | Prior task (planned order) | Focused acceptance references |
 |---|---|---|---|
-| PBZ-124 | Create original logo and anime-inspired shared theme using owner direction | PBZ-123 | UI-01 |
+| PBZ-124 | Create the in-game logo from the owner's supplied logo, the application icon and the anime-inspired shared UI theme and display typography | PBZ-123 | UI-01 |
 | PBZ-125 | Build animated main-menu background and original visual identity | PBZ-124 | UI-01, UI-10 |
 | PBZ-126 | Reskin main menu, host/join and lobby using inherited UI components | PBZ-125 | UI-01, UI-03 |
 | PBZ-127 | Reskin settings and pause menus; hide unsupported settings; menus never pause the live match | PBZ-126 | UI-01, UI-12, SES-12 |
@@ -232,15 +232,16 @@ Milestone checkpoint: record completed tasks, focused evidence and any unresolve
 | PBZ-130 | Build arcade HUD for score, timer, ammo, gas, jumps, dodge cooldown, money and objectives | PBZ-129 | UI-04 |
 | PBZ-131 | Build hitmarkers, streak counters and combat announcements | PBZ-130 | UI-05 |
 | PBZ-132 | Build all aura tiers with world and subtle first-person effects | PBZ-131 | UI-07 |
-| PBZ-133 | Build original mask and marker component visuals and colored stickman presentation | PBZ-132 | UI-06 |
-| PBZ-134 | Animate movement, jump, dodge, slide and visible equipment changes | PBZ-133 | UI-06, UI-08 |
-| PBZ-135 | Animate one-handed reload with intentional view obstruction and continued firing | PBZ-134 | UI-08, EQ-04 |
+| PBZ-133 | Build the stickman character models (character sheet), mask and visibly distinct marker, hopper, tank and barrel tier models with team-colored presentation | PBZ-132 | UI-06 |
+| PBZ-134 | Animate movement, jump, dodge, crouch/slide, firing, knockback and elimination in world and first-person views, with movement effects and visible equipment changes | PBZ-133 | UI-06, UI-08 |
+| PBZ-135 | Animate one-handed reload (pouring paintballs from a pod into the hopper) with intentional view obstruction and continued firing | PBZ-134 | UI-08, EQ-04 |
 | PBZ-136 | Implement CO2 cloud, compressed-air presentation and refill feedback | PBZ-135 | UI-08, EQ-08 |
 | PBZ-137 | Implement visible projectile trails and optimized paint decals with fade/cleanup | PBZ-136 | GEN-16, PERF-03 |
-| PBZ-138 | Implement 20-second 360-degree cinematic, map characteristics and seed controls | PBZ-137 | GEN-13 |
+| PBZ-180 | Build the environment art pass: stylized biome prop and set-dressing kits and finished visuals for hazards, launch pads, moving and collapsing platforms, portal frames, refill stations, loot containers and objective zones | PBZ-137 | GEN-06, GEN-08, PERF-03 |
+| PBZ-138 | Implement the arena loading screen with per-player status, the 20-second 360-degree cinematic, map characteristics and seed controls | PBZ-180 | GEN-13, GEN-17 |
 | PBZ-139 | Implement blinking spawn countdown and protection cues | PBZ-138 | SES-04, SES-05 |
 | PBZ-140 | Build round results and ten-round final results with host choices and a lightweight final awards section from collected statistics | PBZ-139 | UI-11, SES-07 |
-| PBZ-141 | Build seed library and endless regeneration interfaces | PBZ-140 | UI-11, GEN-03 |
+| PBZ-141 | Build seed library and endless arena configuration interfaces | PBZ-140 | UI-11, GEN-03 |
 | PBZ-142 | Integrate controller navigation, contextual input labels and UI scaling | PBZ-141 | UI-02, UI-03, MOV-14 |
 | PBZ-143 | Implement player outlines/glow and nameplate readability without wallhack presentation | PBZ-142 | UI-06 |
 
@@ -254,9 +255,9 @@ Milestone checkpoint: record completed tasks, focused evidence and any unresolve
 | PBZ-144 | Create original replaceable menu/lobby music and combat tracks | PBZ-143 | UI-09 |
 | PBZ-145 | Create original cinematic, shopping, victory and endless phase music | PBZ-144 | UI-09 |
 | PBZ-146 | Create marker fire, reload, empty resource and refill sounds | PBZ-145 | UI-09, UI-08 |
-| PBZ-147 | Create movement, landing, slide, dodge and portal sounds | PBZ-146 | UI-09 |
-| PBZ-148 | Create hit, headshot, death, ring-out, objective and loot effects | PBZ-147 | UI-05, UI-09 |
-| PBZ-149 | Create energetic original announcer lines and aura transformation audio | PBZ-148 | UI-05, UI-07, UI-09 |
+| PBZ-147 | Create movement, landing, slide, dodge, portal and environmental hazard/traversal sounds | PBZ-146 | UI-09 |
+| PBZ-148 | Create visual and audio effects for hits, headshots, deaths, ring-outs, objective removals and loot collection | PBZ-147 | UI-05, UI-09 |
+| PBZ-149 | Create energetic original announcer lines, aura transformation audio and interface, purchase and countdown sounds | PBZ-148 | UI-05, UI-07, UI-09 |
 | PBZ-150 | Integrate audio event routing, volume settings and high-rate voice limits (sound effects, not VOIP) | PBZ-149 | UI-09, UI-12 |
 | PBZ-151 | Verify phase audio transitions and avoid duplicate events across recovery | PBZ-150 | UI-10, NET-06 |
 
@@ -287,7 +288,7 @@ Milestone checkpoint: record completed tasks, focused evidence and any unresolve
 
 | Task ID | Deliverable | Prior task (planned order) | Focused acceptance references |
 |---|---|---|---|
-| PBZ-164 | Audit implemented features against GAME and exclusions; resolve missing scope | PBZ-163 | BASE-05 |
+| PBZ-164 | Audit implemented features against GAME.md, ART_DIRECTION.md and exclusions (no template visuals in player-facing content); resolve missing scope | PBZ-163 | BASE-05 |
 | PBZ-165 | Run final proportionate integration/regression across combat, movement and equipment | PBZ-164 | CMB-20, MOV-14, EQ-12 |
 | PBZ-166 | Run final session/economy/objective and procedural integration coverage | PBZ-165 | SES-07, SES-08, SES-09, GEN-15, GEN-17, ECO-11 |
 | PBZ-167 | Run final multiplayer recovery/security coverage with feasible clients | PBZ-166 | NET-05, NET-06, NET-07, NET-10, NET-11, NET-12 |
@@ -309,13 +310,13 @@ The inventory references all 144 acceptance IDs defined in TESTING.md (GEN-17 ad
 
 SES-12 is now referenced by PBZ-127; every TESTING.md case is referenced by at least one task.
 
-Reconciled during PBZ-00 initialization: actual MFT v1.1.0 architecture and networking APIs (`docs/features/architecture.md`, `networking.md`), project identity, isolation, export identity and this inventory. Owner decisions of 2026-12-07: the inventory changes in §16 approved; run branch `PBZ-01-PG`; private releases with verified access; EOS credentials copied from MFT's local configuration (CLAUDE.md §4.4); GEN-17 added; GAME.md, PROCEDURAL_GENERATION.md, BALANCE.md and TESTING.md approved with the owner's design decisions (GAME.md §17, `docs/run/PREPARATION.md` §8). Still required before the run: the owner's visual reference materials (supplied separately) and the separate master authorization. Do not silently resolve owner decisions.
+Reconciled during PBZ-00 initialization: actual MFT v1.1.0 architecture and networking APIs (`docs/features/architecture.md`, `networking.md`), project identity, isolation, export identity and this inventory. Owner decisions of 2026-12-07: the inventory changes in §16 approved; run branch `PBZ-01-PG`; private releases with verified access; EOS credentials copied from MFT's local configuration (CLAUDE.md §4.4); GEN-17 added; GAME.md, PROCEDURAL_GENERATION.md, BALANCE.md and TESTING.md approved with the owner's design decisions (GAME.md §17, `docs/run/PREPARATION.md` §8). Owner's final artistic direction (2026-12-07): `ART_DIRECTION.md`; the visual reference package is complete (`concept_art/`, committed by PBZ-001). Still required before the run: the separate master authorization. Do not silently resolve owner decisions.
 
 At delivery, report automated versus human evidence, remaining blockers and exact tested commit. Export and package the complete Windows build; publish only under verified access restrictions. No direct main commits, PR before human approval, or merge without explicit authorization. If an external dependency prevents delivery, report it truthfully rather than claiming completion. The human owner performs final real EOS and subjective playtesting.
 
 ## 16. Inventory reconciliation (revision 2, PBZ-00)
 
-Approved by the owner on 2026-12-07. Denominator 175 → 176. The owner's design decisions of 2026-12-07 reworded PBZ-049, PBZ-110 and PBZ-140 without adding or removing tasks (denominator stays 176). Task IDs keep their original numbers; added tasks take new numbers, so IDs are not in table order.
+Approved by the owner on 2026-12-07. Denominator 175 → 176. The owner's design decisions of 2026-12-07 reworded PBZ-049, PBZ-110 and PBZ-140 without adding or removing tasks. The owner's final artistic direction of the same day added PBZ-180 and reworded art scopes as a documented correction (denominator 176 → 177; revision 3). Task IDs keep their original numbers; added tasks take new numbers, so IDs are not in table order.
 
 | Change | Tasks | Rationale |
 |---|---|---|
@@ -335,6 +336,8 @@ Approved by the owner on 2026-12-07. Denominator 175 → 176. The owner's design
 | Coverage (owner, 2026-12-07) | PBZ-089, PBZ-179, PBZ-166 | New acceptance case GEN-17: slow, failed or timed-out arena generation/loading on a client |
 | Reworded scope (owner design decisions, 2026-12-07) | PBZ-049 | Fall attribution also clears after stable-ground recovery (BALANCE.md §7.1) |
 | Reworded scope (owner design decisions, 2026-12-07) | PBZ-110 | All loot is one-time per round; no loot respawn policy to integrate |
+| Added (owner art direction, 2026-12-07) | PBZ-180 environment art pass, M08 after PBZ-137 | Finished-looking generated arenas were not covered: PBZ-083 (M05) precedes the hazards, traversal elements, loot and objectives of M06, and no M08 task gave them or the biomes finished art. PBZ-138 now follows PBZ-180 so the cinematic shows the finished arenas |
+| Reworded scope (owner art direction, 2026-12-07) | PBZ-001, PBZ-083, PBZ-124, PBZ-133, PBZ-134, PBZ-135, PBZ-138, PBZ-141, PBZ-147, PBZ-148, PBZ-149, PBZ-164 | Name the work the art direction requires inside existing tasks instead of adding tasks: reference package commit, cel-shaded foundation, logo/icon/typography, equipment tier models, full animation set, pod reload, loading screen (GEN-17), endless configuration, environment sounds, visual effects, interface sounds, final art audit |
 | Reworded scope (owner design decisions, 2026-12-07) | PBZ-140 | Lightweight final awards section on the final scoreboard, from statistics already collected; integrated into the existing results task rather than a new task (UI-11) |
 
 ## Acceptance reference index

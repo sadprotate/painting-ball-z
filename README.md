@@ -8,7 +8,7 @@
 | --- | --- |
 | Version | 0.0.1 (network protocol 5) |
 | Stage | Initialized (PBZ-00, 2026-12-07). No gameplay implemented yet; the original MFT demonstration content is still present |
-| Roadmap | 176 tasks in 11 internal milestones (`ROADMAP.md`); 0/176 complete, 0.0% (`docs/run/STATUS.md`) |
+| Roadmap | 177 tasks in 11 internal milestones (`ROADMAP.md`); 0/177 complete, 0.0% (`docs/run/STATUS.md`) |
 | Execution | Waiting for the owner's explicit authorization of the autonomous run (`CLAUDE.md` §12) |
 | EOS | Shares the inherited MFT EOS configuration temporarily (owner decision); the gitignored credentials file was copied from MFT's local configuration with owner authorization; EOS sign-in and lobby checks pass |
 | Repository | `sadprotate/painting-ball-z` (private) |
@@ -49,6 +49,7 @@ Exported builds go to `build/windows/PBZ.exe` (gitignored). Player data lives in
 | [`BALANCE.md`](BALANCE.md) | Initial numerical configuration and tuning policy, subject to confirmed GAME.md rules |
 | [`TESTING.md`](TESTING.md) | Test and acceptance requirements, subject to CLAUDE.md |
 | [`ROADMAP.md`](ROADMAP.md) | Complete ordered task inventory, dependencies and acceptance criteria |
+| [`ART_DIRECTION.md`](ART_DIRECTION.md) | Intended artistic presentation and production guidance, subject to GAME.md; reference index for `concept_art/` |
 | `README.md` | This overview |
 | [`docs/features/`](docs/features/README.md) | Actual implementation knowledge (start with `architecture.md` and `networking.md`) |
 | [`docs/run/`](docs/run/STATUS.md) | Run records: progress ledger (`STATUS.md`), PBZ-00 initialization record (`PREPARATION.md`), later the run brief and playtest checklist |

@@ -217,7 +217,9 @@ func _set_items(option: OptionButton, items: Array[String], selected: int, disab
 
 
 func _refresh_invites(me: String, enabled: bool) -> void:
-	var list := Groups.invites_for(me) if enabled else []
+	var list: Array[Dictionary] = []
+	if enabled:
+		list = Groups.invites_for(me)
 	var key := ""
 	for inv: Dictionary in list:
 		key += "%d:%s;" % [int(inv.party), str(inv.from)]

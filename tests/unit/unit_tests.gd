@@ -1980,3 +1980,116 @@ func test_group_chat() -> void:
 	Session.chat_received.disconnect(listen)
 	Session._reset_session()
 	Groups._reset()
+
+
+## Nameplates (v1.1.0 Task 11): visibility modes, distance look, on-screen size, and a remote
+## player's plate in a scene: shown, hidden by a wall, beyond the distance, while away and by
+## team mode; follows crouching; reuses the roster name.
+func test_nameplates() -> void:
+	check(NameplateConfig.mode_allows("all", true, false) and not NameplateConfig.mode_allows("disabled", false, true), "modes: all, disabled")
+	check(NameplateConfig.mode_allows("teammates", true, true) and not NameplateConfig.mode_allows("teammates", true, false), "mode teammates")
+	check(NameplateConfig.mode_allows("opponents", true, false) and not NameplateConfig.mode_allows("opponents", true, true), "mode opponents")
+	check(NameplateConfig.mode_allows("teammates", false, false) and NameplateConfig.mode_allows("opponents", false, false), "team modes without teams act like all")
+	var cfg := NameplateConfig.new()
+	cfg.max_distance = 20.0
+	check(cfg.distance_look(1.0).alpha == 1.0 and is_equal_approx(cfg.distance_look(20.0).scale, cfg.min_scale), "distance: opaque near, smallest at the limit")
+	check(is_equal_approx(cfg.distance_look(18.0).alpha, 0.5) and cfg.distance_look(21.0).alpha == 0.0, "distance: fades over the last fifth, hidden beyond")
+	cfg.fade = false
+	cfg.distance_scaling = false
+	check(cfg.distance_look(19.0).alpha == 1.0 and cfg.distance_look(19.0).scale == 1.0, "fade and scaling can be off")
+	var base_h := float(ProjectSettings.get_setting("display/window/size/viewport_height", 648))
+	var on_screen := Nameplate.FONT_SIZE * Nameplate.pixel_size_for(16.0, 75.0) / tan(deg_to_rad(37.5)) * 1080.0 * 0.5
+	check(is_equal_approx(on_screen, 16.0 * 1080.0 / base_h), "size: 16 interface pixels at any window height (%.1f px at 1080 p)" % on_screen)
+	check(Nameplate.short_name("x".repeat(40)).length() == TextRules.NAME_MAX_LENGTH and Nameplate.short_name("Ann") == "Ann", "long names are cut")
+	var me := Session.local_user_id()
+	_groups_lobby([me, "p2", "p3"])
+	Groups.teams = {me: 0, "p2": 1, "p3": 0}
+	var root := Node3D.new()
+	add_child(root)
+	var camera := Camera3D.new()
+	root.add_child(camera)
+	camera.make_current()
+	var player := (load("res://game/player/player.tscn") as PackedScene).instantiate() as PlayerCharacter
+	player.setup("p2", false)
+	root.add_child(player)
+	player.global_position = Vector3(0, -1.6, -6)
+	await get_tree().process_frame
+	var plate := player.nameplate
+	check(plate != null and plate.text == Groups.display_name("p2"), "remote player has a nameplate with the roster name")
+	if plate == null:
+		root.queue_free()
+		return
+	plate.update(0.016, true)
+	check(plate.visible and plate.modulate.a > 0.99, "visible in view")
+	check(plate.global_position.y > player.global_position.y + 1.6, "above the head")
+	var standing := plate.global_position.y
+	player.crouch_amount = 1.0
+	for i in 3:
+		await get_tree().process_frame
+	plate.update(0.016, true)
+	check(plate.global_position.y < standing - 0.25, "follows crouching (%.2f → %.2f)" % [standing, plate.global_position.y])
+	player.crouch_amount = 0.0
+	var wall := StaticBody3D.new()
+	wall.collision_layer = 1
+	var shape := CollisionShape3D.new()
+	shape.shape = BoxShape3D.new()
+	(shape.shape as BoxShape3D).size = Vector3(6, 6, 0.2)
+	wall.add_child(shape)
+	root.add_child(wall)
+	wall.global_position = Vector3(0, 0, -3)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	plate.update(0.016, true)
+	check(not plate.visible, "hidden behind a wall")
+	wall.collision_layer = 8
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	plate.update(0.016, true)
+	check(plate.visible, "interactable-only bodies do not hide it")
+	plate.settings = NameplateConfig.from_project()
+	plate.settings.occlusion = false
+	wall.collision_layer = 1
+	await get_tree().physics_frame
+	plate.update(0.016, true)
+	check(plate.visible, "occlusion can be off")
+	plate.settings.occlusion = true
+	wall.free()
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	player.global_position = Vector3(0, -1.6, -40)
+	plate.update(0.016, true)
+	check(not plate.visible, "hidden beyond the maximum distance")
+	player.global_position = Vector3(0, -1.6, -6)
+	Session.roster["p2"].away = true
+	plate.update(0.016, true)
+	check(not plate.visible, "hidden while the player is away")
+	Session.roster["p2"].away = false
+	plate.settings.visibility = "teammates"
+	plate.update(0.016, true)
+	check(not plate.visible, "teammates mode hides an opponent")
+	Groups.teams["p2"] = 0
+	plate.update(0.016, true)
+	check(plate.visible, "teammates mode shows a teammate")
+	plate.settings.visibility = "opponents"
+	plate.update(0.016, true)
+	check(not plate.visible, "opponents mode hides a teammate")
+	Session.roster["p2"].name = "Renamed"
+	Session.roster_changed.emit()
+	check(plate.text == "Renamed", "name follows the roster")
+	player.is_local = true
+	plate.settings.visibility = "all"
+	plate.update(0.016, true)
+	check(not plate.visible, "the local player's own nameplate is hidden in first person")
+	player.is_local = false
+	var off := NameplateConfig.new()
+	off.enabled = false
+	NameplateConfig._current = off
+	var plain := (load("res://game/player/player.tscn") as PackedScene).instantiate() as PlayerCharacter
+	plain.setup("p3", false)
+	root.add_child(plain)
+	check(plain.nameplate == null and plain.find_children("*", "Label3D").is_empty(), "disabled: no nameplate node at all")
+	NameplateConfig._current = null
+	root.queue_free()
+	await get_tree().process_frame
+	Session._reset_session()
+	Groups._reset()

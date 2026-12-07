@@ -18,7 +18,7 @@ Branch: `MFT-1.1.0-PG` (from `main` @ `d825d0a`, tag `v1.0.0`). Developer: PG. T
 - [x] 09 — Lobby interface for parties, teams and colours
 - [x] 10 — Team and party text chat (host-validated routing, channel selection)
 ### Phase C — Nameplates
-- [ ] 11 — Nameplate system (placement, posture, billboard, distance, occlusion, visibility modes, configuration)
+- [x] 11 — Nameplate system (placement, posture, billboard, distance, occlusion, visibility modes, configuration)
 ### Phase D — Display
 - [ ] 12 — Expanded resolutions, desktop resolution detection, fullscreen render resolution, custom window size, monitor changes, fallbacks
 - [ ] 13 — UI compatibility across resolutions and aspect ratios
@@ -36,6 +36,7 @@ Branch: `MFT-1.1.0-PG` (from `main` @ `d825d0a`, tag `v1.0.0`). Developer: PG. T
 - 08: `CharacterRig.set_skin_color` / `nameplate_anchor` / `tint_material`; procedural rig uses per-instance top, bottom and optional skin materials (`skin_color_parts`); `PlayerCharacter.apply_appearance()` follows `Groups.changed` (also late join, reconnection and migration: the model is recoloured whenever the state arrives). Tests: unit `skin_colors` PASS, `player_probe` PASS. Docs: player.md.
 - 09: lobby panel 1100 × 600: roster `Tree` (Player, Team, Colour, Party, Status; feature columns only when enabled), `LobbyGroupsPanel` beside the chat (team and colour selectors, party actions and invitations, host Assign Teams…/Balance Teams), Ready disabled with the reason while `Groups.ready_problem`. Tests: compile probe 145 files PASS; `screenshot_probe --shot-host --shot-groups` (new sample option) inspected: 3 captures (layout corrected twice: the roster was squeezed under the controls and the team selector clipped; final layout has no clipping except long names, which end with "…"). Docs: groups.md "Lobby interface", settings_ui.md "Lobby".
 - 10: chat entries carry `channel`; host validation and member-only delivery; private information lines (`direct`) and team/party lines excluded from the history sent to joiners (a leak of the host's own invitations into that history was prevented by this rule); lobby channel selector, HUD Tab cycling, `/g` `/t` `/p`. `_rpc_chat_request` takes two arguments (protocol 5). Tests: unit `group_chat`, `comm_packet_sizes`, `groups_host` PASS. Docs: communication.md "Text chat channels".
+- 11: `NameplateConfig` + `Nameplate` (`game/player/nameplate/`), procedural rig `nameplate_anchor`, created by `PlayerCharacter`; defaults `vertical_offset` 0.1 m and `text_size` 16 (interface pixels) chosen after the visual check. Found and fixed while testing: `LobbyGroupsPanel._refresh_invites` assigned an untyped array to a typed one when the lobby closed (script error at match start). Tests: unit `nameplates` PASS (one test-only correction: the wall was freed after the following checks), `skin_colors` PASS, `player_probe` PASS, compile probe 147 files PASS; one screenshot (`--shot-other=ahead`) inspected. Docs: player.md "Nameplates".
 
 ## Decisions
 - D-01: Teams, parties and colours live in a separate autoload (`Groups`) with its own RPCs and snapshot section instead of new roster fields: the validated roster wire format (840 B of 1170 B) stays unchanged and the system can be disabled or removed without touching Session's admission and recovery code.

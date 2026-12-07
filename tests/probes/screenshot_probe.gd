@@ -11,6 +11,7 @@
 ##   --shot-players             Player Management with two sample players and a sample vote
 ##   --shot-away                with --shot-players: the second sample player is reconnecting (Batch 04)
 ##   --shot-other=x,y,z,yaw     another (remote-mode) player there with its flashlight on
+##   --shot-other=ahead         another player 5 m ahead, facing the camera (nameplate check)
 ##   --shot-chat                send a message, show a sample received one, open chat with typed text
 ## With --shot-host:
 ##   --shot-groups              three sample players with teams, colours, a party, an invitation and a team message
@@ -60,14 +61,20 @@ func _ready() -> void:
 			me.pitch = deg_to_rad(float(opts.get("--shot-pitch", "0")))
 			await get_tree().create_timer(0.5).timeout
 		if opts.has("--shot-other"):
-			var o := (opts["--shot-other"] as String).split_floats(",")
 			var other := (load("res://game/player/player.tscn") as PackedScene).instantiate() as PlayerCharacter
 			other.setup("shot-other", false)
 			other.display_order = 2
 			get_tree().current_scene.add_child(other)
-			other.global_position = Vector3(o[0], o[1], o[2])
-			other.rotation.y = deg_to_rad(o[3])
-			other.set_flashlight(true)
+			if opts["--shot-other"] == "ahead":
+				other.global_position = me.global_position - me.global_basis.z * 5.0
+				other.rotation.y = me.rotation.y + PI
+			else:
+				var o := (opts["--shot-other"] as String).split_floats(",")
+				other.global_position = Vector3(o[0], o[1], o[2])
+				other.rotation.y = deg_to_rad(o[3])
+				other.set_flashlight(true)
+			if other.nameplate:
+				other.nameplate.text = "Sample Player"
 		for id in str(opts.get("--shot-use", "")).split(";", false):
 			for entity in WorldSync.entities:
 				if str(entity.get("net_id")) == id:

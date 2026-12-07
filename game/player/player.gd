@@ -10,7 +10,8 @@ extends CharacterBody3D
 ##
 ## Visuals come from a replaceable CharacterRig (PlayerConfig.rig_scene). Gameplay parameters:
 ## PlayerConfig (game/player/default_player_config.tres). Camera preferences: CameraConfig and
-## Settings. Skin colour: Groups (apply_appearance). See docs/features/player.md.
+## Settings. Skin colour: Groups (apply_appearance). Nameplate: Nameplate (other players; the local
+## player only in third person when configured). See docs/features/player.md.
 
 signal footstep(foot: int, gait: int)
 signal jumped
@@ -36,6 +37,8 @@ var stamina: Stamina
 var interactor: PlayerInteractor
 var rig: CharacterRig
 var camera_rig: PlayerCamera
+## Name above the character (null when nameplates are disabled, player.md "Nameplates").
+var nameplate: Nameplate
 
 # Replicated movement state (owner-simulated, host-validated).
 var pitch := 0.0
@@ -109,6 +112,12 @@ func _ready() -> void:
 	add_child(rig)
 	apply_appearance()
 	Groups.changed.connect(apply_appearance)
+	var plates := NameplateConfig.current()
+	if plates.active() and (not is_local or plates.show_local_third_person):
+		nameplate = Nameplate.new()
+		nameplate.name = "Nameplate"
+		nameplate.player = self
+		add_child(nameplate)
 	var sounds := PlayerSounds.new()
 	sounds.name = "Sounds"
 	sounds.player = self

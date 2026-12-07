@@ -90,6 +90,14 @@ func set_tint(index: int) -> void:
 		tint_material(_top, Color(g, g, g))
 
 
+## Just above the skull, following crouching and leaning; horizontally centred on the character
+## so the nameplate does not swing with the head (CharacterRig.nameplate_anchor).
+func nameplate_anchor() -> Vector3:
+	if _head == null:
+		return super()
+	return Vector3(global_position.x, _head.global_position.y + head_radius * 2.1, global_position.z)
+
+
 func set_skin_color(color: Variant) -> void:
 	_skin_color = color if color is Color else null
 	if _top == null:

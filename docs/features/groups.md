@@ -1,6 +1,8 @@
 # Parties, teams and player skin colours (v1.1.0)
 
-Reusable, game-neutral group infrastructure: lobby parties, teams and the colour of each player's character model. Team mechanics (scoring, friendly fire, objectives, team abilities, team spawning rules, victory or defeat) are never part of MFT; games add them on top of the queries below. Voice never depends on these groups (communication.md). The interface shows all of it as grayscale text; colour appears only on the character model (CLAUDE.md §5).
+**Painting Ball Z (PBZ-00 note):** inherited and unchanged so far. Painting Ball Z will let the host choose Team or FFA per lobby instead of the `teams/enabled` project setting (PBZ-177), allow team switching through the Tab scoreboard during a match instead of lobby-only changes (PBZ-073), and use team colours for players and paint (PBZ-028). Parties are kept unless the owner decides otherwise (GAME.md §17).
+
+Reusable, game-neutral group infrastructure: lobby parties, teams and the colour of each player's character model. Team mechanics (scoring, friendly fire, objectives, team abilities, team spawning rules, victory or defeat) are never part of MFT; games add them on top of the queries below. Voice never depends on these groups (communication.md). The interface shows all of it as grayscale text; colour appears only on the character model (MFT template rule, archived `docs/archive/mft-1.1.0/CLAUDE.md` §5; Painting Ball Z replaces the grayscale interface, PBZ-124 onwards).
 
 ## Components
 

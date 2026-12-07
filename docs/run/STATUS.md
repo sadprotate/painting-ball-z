@@ -1,0 +1,290 @@
+# Painting Ball Z — Run status (authoritative progress record)
+
+Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). Update it after every task and before any controlled interruption. Git, ROADMAP.md and this file are the complete task-tracking system; no external issue tracker is used.
+
+## Run identity
+
+| Item | Value |
+| --- | --- |
+| Run | **Not started.** Waiting for the owner's explicit authorization of the complete run |
+| Authorization reference | None yet. At run start the master brief is saved verbatim in `docs/run/PROMPT.md` |
+| Run branch | `PBZ-01-PG` (approved by the owner, 2026-12-07); created from clean synchronized `main` only when the master authorization is given |
+| Baseline | MFT v1.1.0, tag `v1.1.0`, commit `52fa40c8089f4ad6f9e54eff139c0285d5ea635a`, protocol 5; plus the PBZ-00 initialization (branch `PBZ-00-PG`, merged into `main` by the owner-authorized pull request of 2026-12-07) |
+| Roadmap revision | 2 (PBZ-00 reconciliation); inventory changes in ROADMAP.md §16 approved by the owner on 2026-12-07 |
+| Total authorized tasks | 176 (approved inventory; the run itself is not yet authorized) |
+| Product | Painting Ball Z 0.0.1, app ID `PBZ`, protocol 5 |
+
+## Progress
+
+`0/176 completed | 0.0% | 0 in progress | 0 blocked | 176 pending | human acceptance: not started`
+
+Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
+
+| Count | Value | Notes |
+| --- | ---: | --- |
+| Total authorized tasks | 176 | |
+| Completed | 0 | |
+| In progress | 0 | |
+| Blocked | 0 | Includes failed tasks |
+| — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
+| Pending (remaining) | 176 | Includes deferred tasks |
+| — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
+| Human validation pending | 0 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Automated test failures open | 0 | |
+| Overall completion | 0.0% | |
+
+| Item | Value |
+| --- | --- |
+| Current milestone | None (run not started) |
+| Current task | None |
+| Last completed task | None |
+| Next eligible task | PBZ-001, after authorization |
+| Latest checkpoint commit | PBZ-00 initialization merged into `main` (pre-run; not part of the run) |
+| Delivery status | Not started (no build, no release) |
+
+## Milestones
+
+| Milestone | Scope | Tasks | Completed | Progress |
+| --- | --- | ---: | ---: | ---: |
+| M01 | Foundation and run bootstrap | 12 | 0 | 0.0% |
+| M02 | Movement and player representation | 15 | 0 | 0.0% |
+| M03 | Weapons and combat primitives | 23 | 0 | 0.0% |
+| M04 | Session lifecycle and economy | 23 | 0 | 0.0% |
+| M05 | Procedural generation foundation | 20 | 0 | 0.0% |
+| M06 | Hazards, portals and objectives | 19 | 0 | 0.0% |
+| M07 | Multiplayer recovery and integration | 12 | 0 | 0.0% |
+| M08 | Presentation, art and interface | 20 | 0 | 0.0% |
+| M09 | Audio and effects | 8 | 0 | 0.0% |
+| M10 | Developer tools and performance | 12 | 0 | 0.0% |
+| M11 | Final integration and delivery | 12 | 0 | 0.0% |
+| **Total** | | **176** | **0** | **0.0%** |
+
+## Task ledger
+
+States: `pending`, `in progress`, `completed`, `blocked` (reason required; `failed` when automated acceptance failed). Evidence = command and result or document reference; Commit = task commit, or "no change" with the reason. Task order is execution order; IDs are stable identifiers (ROADMAP.md §2).
+
+| ID | Milestone | Prior task | Acceptance | State | Evidence | Commit | Manual checks |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| PBZ-001 | M01 | Owner authorization + PBZ-00 baseline | BASE-01, BASE-02, BASE-03 | pending | — | — | — |
+| PBZ-003 | M01 | PBZ-001 | BASE-01 | pending | — | — | — |
+| PBZ-005 | M01 | PBZ-003 | BASE-03, NET-15 | pending | — | — | — |
+| PBZ-006 | M01 | PBZ-005 | BASE-04, NET-01 | pending | — | — | — |
+| PBZ-008 | M01 | PBZ-006 | NET-02, NET-03 | pending | — | — | — |
+| PBZ-009 | M01 | PBZ-008 | BASE-05, NET-13 | pending | — | — | — |
+| PBZ-010 | M01 | PBZ-009 | BASE-05 | pending | — | — | — |
+| PBZ-011 | M01 | PBZ-010 | MOV-12, EQ-11 | pending | — | — | — |
+| PBZ-012 | M01 | PBZ-011 | NET-03, NET-05 | pending | — | — | — |
+| PBZ-177 | M01 | PBZ-012 | SES-01, NET-01 | pending | — | — | — |
+| PBZ-013 | M01 | PBZ-177 | DEV-04 | pending | — | — | — |
+| PBZ-176 | M01 | PBZ-013 | MOV-07, MOV-09, EQ-07 | pending | — | — | — |
+| PBZ-014 | M02 | PBZ-176 | MOV-01 | pending | — | — | — |
+| PBZ-015 | M02 | PBZ-014 | MOV-02, MOV-14 | pending | — | — | — |
+| PBZ-016 | M02 | PBZ-015 | MOV-03, MOV-04 | pending | — | — | — |
+| PBZ-017 | M02 | PBZ-016 | MOV-05 | pending | — | — | — |
+| PBZ-018 | M02 | PBZ-017 | MOV-06 | pending | — | — | — |
+| PBZ-019 | M02 | PBZ-018 | MOV-07 | pending | — | — | — |
+| PBZ-020 | M02 | PBZ-019 | MOV-08 | pending | — | — | — |
+| PBZ-021 | M02 | PBZ-020 | MOV-09 | pending | — | — | — |
+| PBZ-022 | M02 | PBZ-021 | MOV-10 | pending | — | — | — |
+| PBZ-023 | M02 | PBZ-022 | MOV-11 | pending | — | — | — |
+| PBZ-024 | M02 | PBZ-023 | MOV-12 | pending | — | — | — |
+| PBZ-025 | M02 | PBZ-024 | MOV-13 | pending | — | — | — |
+| PBZ-026 | M02 | PBZ-025 | NET-10, NET-12 | pending | — | — | — |
+| PBZ-027 | M02 | PBZ-026 | CMB-09, UI-06 | pending | — | — | — |
+| PBZ-028 | M02 | PBZ-027 | UI-06 | pending | — | — | — |
+| PBZ-029 | M03 | PBZ-028 | EQ-01 | pending | — | — | — |
+| PBZ-030 | M03 | PBZ-029 | EQ-02 | pending | — | — | — |
+| PBZ-031 | M03 | PBZ-030 | EQ-02, EQ-03 | pending | — | — | — |
+| PBZ-032 | M03 | PBZ-031 | EQ-06 | pending | — | — | — |
+| PBZ-033 | M03 | PBZ-032 | EQ-03, EQ-05 | pending | — | — | — |
+| PBZ-034 | M03 | PBZ-033 | EQ-04, EQ-05 | pending | — | — | — |
+| PBZ-035 | M03 | PBZ-034 | EQ-07 | pending | — | — | — |
+| PBZ-036 | M03 | PBZ-035 | EQ-08 | pending | — | — | — |
+| PBZ-037 | M03 | PBZ-036 | EQ-09 | pending | — | — | — |
+| PBZ-178 | M03 | PBZ-037 | CMB-06, CMB-20, NET-12 | pending | — | — | — |
+| PBZ-038 | M03 | PBZ-178 | CMB-08 | pending | — | — | — |
+| PBZ-039 | M03 | PBZ-038 | CMB-09 | pending | — | — | — |
+| PBZ-040 | M03 | PBZ-039 | CMB-06, CMB-20 | pending | — | — | — |
+| PBZ-041 | M03 | PBZ-040 | CMB-01 | pending | — | — | — |
+| PBZ-042 | M03 | PBZ-041 | CMB-02, CMB-03 | pending | — | — | — |
+| PBZ-043 | M03 | PBZ-042 | CMB-04, CMB-05 | pending | — | — | — |
+| PBZ-044 | M03 | PBZ-043 | CMB-07 | pending | — | — | — |
+| PBZ-045 | M03 | PBZ-044 | CMB-10, CMB-11 | pending | — | — | — |
+| PBZ-046 | M03 | PBZ-045 | CMB-12 | pending | — | — | — |
+| PBZ-047 | M03 | PBZ-046 | CMB-13 | pending | — | — | — |
+| PBZ-048 | M03 | PBZ-047 | CMB-14 | pending | — | — | — |
+| PBZ-049 | M03 | PBZ-048 | CMB-15, CMB-16, CMB-17 | pending | — | — | — |
+| PBZ-050 | M03 | PBZ-049 | CMB-19, SCORE-01 | pending | — | — | — |
+| PBZ-051 | M04 | PBZ-050 | SES-01, SES-02 | pending | — | — | — |
+| PBZ-179 | M04 | PBZ-051 | SES-02, GEN-15, GEN-17, NET-06 | pending | — | — | — |
+| PBZ-052 | M04 | PBZ-179 | SES-01, EQ-01 | pending | — | — | — |
+| PBZ-053 | M04 | PBZ-052 | SES-04 | pending | — | — | — |
+| PBZ-054 | M04 | PBZ-053 | EQ-10, SES-04 | pending | — | — | — |
+| PBZ-055 | M04 | PBZ-054 | SES-05, SES-06 | pending | — | — | — |
+| PBZ-056 | M04 | PBZ-055 | SCORE-01, SES-02 | pending | — | — | — |
+| PBZ-057 | M04 | PBZ-056 | SCORE-01, UI-05 | pending | — | — | — |
+| PBZ-058 | M04 | PBZ-057 | SCORE-02, SCORE-03, SCORE-04 | pending | — | — | — |
+| PBZ-059 | M04 | PBZ-058 | SES-03, CMB-19 | pending | — | — | — |
+| PBZ-060 | M04 | PBZ-059 | ECO-01, ECO-02 | pending | — | — | — |
+| PBZ-061 | M04 | PBZ-060 | ECO-07 | pending | — | — | — |
+| PBZ-062 | M04 | PBZ-061 | ECO-03, ECO-04, ECO-05 | pending | — | — | — |
+| PBZ-063 | M04 | PBZ-062 | ECO-10, EQ-11 | pending | — | — | — |
+| PBZ-064 | M04 | PBZ-063 | ECO-09, MOV-12 | pending | — | — | — |
+| PBZ-065 | M04 | PBZ-064 | EQ-10, ECO-09 | pending | — | — | — |
+| PBZ-066 | M04 | PBZ-065 | ECO-07, ECO-10 | pending | — | — | — |
+| PBZ-067 | M04 | PBZ-066 | ECO-08 | pending | — | — | — |
+| PBZ-068 | M04 | PBZ-067 | SES-07 | pending | — | — | — |
+| PBZ-069 | M04 | PBZ-068 | SES-08 | pending | — | — | — |
+| PBZ-070 | M04 | PBZ-069 | SES-09, ECO-12 | pending | — | — | — |
+| PBZ-072 | M04 | PBZ-070 | SES-11, ECO-12 | pending | — | — | — |
+| PBZ-073 | M04 | PBZ-072 | NET-08, NET-09, ECO-06 | pending | — | — | — |
+| PBZ-074 | M05 | PBZ-073 | GEN-01, GEN-03 | pending | — | — | — |
+| PBZ-075 | M05 | PBZ-074 | GEN-01 | pending | — | — | — |
+| PBZ-076 | M05 | PBZ-075 | GEN-04 | pending | — | — | — |
+| PBZ-077 | M05 | PBZ-076 | GEN-02, GEN-06 | pending | — | — | — |
+| PBZ-078 | M05 | PBZ-077 | GEN-06 | pending | — | — | — |
+| PBZ-079 | M05 | PBZ-078 | GEN-06 | pending | — | — | — |
+| PBZ-080 | M05 | PBZ-079 | GEN-06, GEN-11 | pending | — | — | — |
+| PBZ-081 | M05 | PBZ-080 | GEN-06, GEN-11 | pending | — | — | — |
+| PBZ-082 | M05 | PBZ-081 | GEN-06 | pending | — | — | — |
+| PBZ-083 | M05 | PBZ-082 | GEN-06 | pending | — | — | — |
+| PBZ-084 | M05 | PBZ-083 | GEN-05, CMB-16 | pending | — | — | — |
+| PBZ-085 | M05 | PBZ-084 | GEN-05, EQ-07 | pending | — | — | — |
+| PBZ-086 | M05 | PBZ-085 | GEN-05, GEN-11 | pending | — | — | — |
+| PBZ-087 | M05 | PBZ-086 | GEN-04 | pending | — | — | — |
+| PBZ-088 | M05 | PBZ-087 | GEN-15 | pending | — | — | — |
+| PBZ-089 | M05 | PBZ-088 | GEN-01, GEN-14, GEN-17 | pending | — | — | — |
+| PBZ-090 | M05 | PBZ-089 | GEN-03 | pending | — | — | — |
+| PBZ-091 | M05 | PBZ-090 | GEN-03 | pending | — | — | — |
+| PBZ-092 | M05 | PBZ-091 | GEN-03, GEN-15 | pending | — | — | — |
+| PBZ-071 | M05 | PBZ-092 | SES-10 | pending | — | — | — |
+| PBZ-093 | M06 | PBZ-071 | GEN-07, MOV-10 | pending | — | — | — |
+| PBZ-094 | M06 | PBZ-093 | GEN-08, MOV-10 | pending | — | — | — |
+| PBZ-095 | M06 | PBZ-094 | GEN-08, MOV-10 | pending | — | — | — |
+| PBZ-096 | M06 | PBZ-095 | GEN-08, MOV-10 | pending | — | — | — |
+| PBZ-097 | M06 | PBZ-096 | GEN-09 | pending | — | — | — |
+| PBZ-098 | M06 | PBZ-097 | GEN-09 | pending | — | — | — |
+| PBZ-099 | M06 | PBZ-098 | CMB-15, GEN-08 | pending | — | — | — |
+| PBZ-100 | M06 | PBZ-099 | GEN-10 | pending | — | — | — |
+| PBZ-101 | M06 | PBZ-100 | GEN-10 | pending | — | — | — |
+| PBZ-102 | M06 | PBZ-101 | GEN-10, CMB-14 | pending | — | — | — |
+| PBZ-103 | M06 | PBZ-102 | GEN-10, PERF-02 | pending | — | — | — |
+| PBZ-104 | M06 | PBZ-103 | GEN-05, GEN-10 | pending | — | — | — |
+| PBZ-105 | M06 | PBZ-104 | GEN-12, OBJ-01 | pending | — | — | — |
+| PBZ-106 | M06 | PBZ-105 | OBJ-02, OBJ-03 | pending | — | — | — |
+| PBZ-107 | M06 | PBZ-106 | OBJ-04 | pending | — | — | — |
+| PBZ-108 | M06 | PBZ-107 | CMB-18 | pending | — | — | — |
+| PBZ-109 | M06 | PBZ-108 | GEN-11, ECO-02 | pending | — | — | — |
+| PBZ-110 | M06 | PBZ-109 | ECO-07, GEN-11 | pending | — | — | — |
+| PBZ-111 | M06 | PBZ-110 | GEN-14, GEN-15 | pending | — | — | — |
+| PBZ-112 | M07 | PBZ-111 | NET-03, NET-06 | pending | — | — | — |
+| PBZ-113 | M07 | PBZ-112 | NET-03, ECO-11 | pending | — | — | — |
+| PBZ-114 | M07 | PBZ-113 | GEN-14, NET-06 | pending | — | — | — |
+| PBZ-115 | M07 | PBZ-114 | NET-06, NET-07 | pending | — | — | — |
+| PBZ-116 | M07 | PBZ-115 | NET-04 | pending | — | — | — |
+| PBZ-117 | M07 | PBZ-116 | NET-05, NET-06, NET-07 | pending | — | — | — |
+| PBZ-118 | M07 | PBZ-117 | NET-11 | pending | — | — | — |
+| PBZ-119 | M07 | PBZ-118 | NET-12, CMB-20 | pending | — | — | — |
+| PBZ-120 | M07 | PBZ-119 | ECO-11, CMB-19 | pending | — | — | — |
+| PBZ-121 | M07 | PBZ-120 | NET-09 | pending | — | — | — |
+| PBZ-122 | M07 | PBZ-121 | NET-14, SES-11 | pending | — | — | — |
+| PBZ-123 | M07 | PBZ-122 | NET-13 | pending | — | — | — |
+| PBZ-124 | M08 | PBZ-123 | UI-01 | pending | — | — | — |
+| PBZ-125 | M08 | PBZ-124 | UI-01, UI-10 | pending | — | — | — |
+| PBZ-126 | M08 | PBZ-125 | UI-01, UI-03 | pending | — | — | — |
+| PBZ-127 | M08 | PBZ-126 | UI-01, UI-12, SES-12 | pending | — | — | — |
+| PBZ-128 | M08 | PBZ-127 | UI-01, NET-08 | pending | — | — | — |
+| PBZ-129 | M08 | PBZ-128 | UI-01, ECO-08 | pending | — | — | — |
+| PBZ-130 | M08 | PBZ-129 | UI-04 | pending | — | — | — |
+| PBZ-131 | M08 | PBZ-130 | UI-05 | pending | — | — | — |
+| PBZ-132 | M08 | PBZ-131 | UI-07 | pending | — | — | — |
+| PBZ-133 | M08 | PBZ-132 | UI-06 | pending | — | — | — |
+| PBZ-134 | M08 | PBZ-133 | UI-06, UI-08 | pending | — | — | — |
+| PBZ-135 | M08 | PBZ-134 | UI-08, EQ-04 | pending | — | — | — |
+| PBZ-136 | M08 | PBZ-135 | UI-08, EQ-08 | pending | — | — | — |
+| PBZ-137 | M08 | PBZ-136 | GEN-16, PERF-03 | pending | — | — | — |
+| PBZ-138 | M08 | PBZ-137 | GEN-13 | pending | — | — | — |
+| PBZ-139 | M08 | PBZ-138 | SES-04, SES-05 | pending | — | — | — |
+| PBZ-140 | M08 | PBZ-139 | UI-11, SES-07 | pending | — | — | — |
+| PBZ-141 | M08 | PBZ-140 | UI-11, GEN-03 | pending | — | — | — |
+| PBZ-142 | M08 | PBZ-141 | UI-02, UI-03, MOV-14 | pending | — | — | — |
+| PBZ-143 | M08 | PBZ-142 | UI-06 | pending | — | — | — |
+| PBZ-144 | M09 | PBZ-143 | UI-09 | pending | — | — | — |
+| PBZ-145 | M09 | PBZ-144 | UI-09 | pending | — | — | — |
+| PBZ-146 | M09 | PBZ-145 | UI-09, UI-08 | pending | — | — | — |
+| PBZ-147 | M09 | PBZ-146 | UI-09 | pending | — | — | — |
+| PBZ-148 | M09 | PBZ-147 | UI-05, UI-09 | pending | — | — | — |
+| PBZ-149 | M09 | PBZ-148 | UI-05, UI-07, UI-09 | pending | — | — | — |
+| PBZ-150 | M09 | PBZ-149 | UI-09, UI-12 | pending | — | — | — |
+| PBZ-151 | M09 | PBZ-150 | UI-10, NET-06 | pending | — | — | — |
+| PBZ-152 | M10 | PBZ-151 | DEV-01 | pending | — | — | — |
+| PBZ-153 | M10 | PBZ-152 | DEV-02 | pending | — | — | — |
+| PBZ-154 | M10 | PBZ-153 | DEV-03, GEN-05 | pending | — | — | — |
+| PBZ-155 | M10 | PBZ-154 | DEV-03 | pending | — | — | — |
+| PBZ-156 | M10 | PBZ-155 | DEV-03, DEV-04 | pending | — | — | — |
+| PBZ-157 | M10 | PBZ-156 | PERF-07, GEN-01, GEN-04 | pending | — | — | — |
+| PBZ-158 | M10 | PBZ-157 | PERF-01, EQ-12, GEN-16 | pending | — | — | — |
+| PBZ-159 | M10 | PBZ-158 | PERF-02, PERF-03 | pending | — | — | — |
+| PBZ-160 | M10 | PBZ-159 | PERF-04 | pending | — | — | — |
+| PBZ-161 | M10 | PBZ-160 | PERF-05, MOV-12 | pending | — | — | — |
+| PBZ-162 | M10 | PBZ-161 | ECO-01, PERF-07 | pending | — | — | — |
+| PBZ-163 | M10 | PBZ-162 | PERF-06 | pending | — | — | — |
+| PBZ-164 | M11 | PBZ-163 | BASE-05 | pending | — | — | — |
+| PBZ-165 | M11 | PBZ-164 | CMB-20, MOV-14, EQ-12 | pending | — | — | — |
+| PBZ-166 | M11 | PBZ-165 | SES-07, SES-08, SES-09, GEN-15, GEN-17, ECO-11 | pending | — | — | — |
+| PBZ-167 | M11 | PBZ-166 | NET-05, NET-06, NET-07, NET-10, NET-11, NET-12 | pending | — | — | — |
+| PBZ-168 | M11 | PBZ-167 | UI-01, UI-12, PERF-04 | pending | — | — | — |
+| PBZ-169 | M11 | PBZ-168 | BASE-04 | pending | — | — | — |
+| PBZ-170 | M11 | PBZ-169 | NET-16, REL-05 | pending | — | — | — |
+| PBZ-171 | M11 | PBZ-170 | REL-01 | pending | — | — | — |
+| PBZ-172 | M11 | PBZ-171 | REL-02, NET-16 | pending | — | — | — |
+| PBZ-173 | M11 | PBZ-172 | REL-03 | pending | — | — | — |
+| PBZ-174 | M11 | PBZ-173 | REL-04 | pending | — | — | — |
+| PBZ-175 | M11 | PBZ-174 | REL-04, REL-05 | pending | — | — | — |
+
+Retired IDs (completed by PBZ-00 before the run, outside the denominator): PBZ-002 (inherited inventory, architecture/networking reconciliation), PBZ-004 (product identity), PBZ-007 (export identity). Evidence: `docs/run/PREPARATION.md`.
+
+## Scope changes
+
+| Date | Old → new denominator | Change | Reason | Authorization |
+| --- | --- | --- | --- | --- |
+| 2026-12-07 | 175 → 176 | Retired PBZ-002, PBZ-004, PBZ-007; added PBZ-176 to PBZ-179; moved PBZ-071 after PBZ-092; reworded scopes (ROADMAP.md §16) | PBZ-00 reconciliation with the verified MFT v1.1.0 architecture | Approved by the owner, 2026-12-07 ("Approve revision 2") |
+
+## Focused test results
+
+None in the run yet. PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Validation".
+
+## Technical decisions
+
+Run decisions are recorded here with their task ID; feature-level detail goes into the feature documents. Pre-run decisions taken by PBZ-00 without explicit owner guidance: `docs/run/PREPARATION.md` "Decisions".
+
+## Outstanding questions
+
+The PBZ-00 owner questions were answered on 2026-12-07 (`docs/run/PREPARATION.md` §6). Remaining provisional design defaults for the owner's review before authorization: `docs/run/PREPARATION.md` §7. Nonblocking questions raised during the run are added here and the run continues.
+
+## Known issues, blockers and external dependencies
+
+| Item | Affects | Status |
+| --- | --- | --- |
+| `config/eos_credentials.cfg` (shared inherited EOS configuration by owner decision) | PBZ-005, real-EOS checks (NET-15, NET-16), signed-in exports (PBZ-171 to PBZ-173) | Resolved 2026-12-07: copied from MFT's local configuration with owner authorization, gitignored, never printed or committed; real-EOS sign-in and the single-identity lobby probe pass |
+| Real EOS with two or more identities (second Windows account or second PC) | NET-15 (real part), NET-16 | Open, external: HUMAN TEST REQUIRED at delivery unless the owner provides a second account or PC during the run |
+| Run branch name | Run start | Resolved 2026-12-07: `PBZ-01-PG` |
+| `PBZ-00-PG` merged into `main` | PBZ-001 (clean synchronized `main`) | Resolved 2026-12-07: owner-authorized pull request |
+| Release access policy | PBZ-174 | Resolved 2026-12-07: repository and releases private; verify the repository's actual access before publishing (nothing assumed from other projects); the owner distributes builds |
+| Visual reference materials and logo direction | PBZ-124 onwards | Open, owner: added before the run authorization; no artistic implementation before then |
+| Review of the remaining GAME.md §17 defaults (`docs/run/PREPARATION.md` §7) and approval of the reconciled specification documents | Run start (CLAUDE.md §12) | Open, owner |
+| Master authorization of the complete run | Run start | Open, owner |
+| Real players and second PC for human playtests | Human acceptance | Owner, after delivery |
+
+## Human validation pending
+
+None from the run yet. Inherited MFT checks that are still not passed (real EOS with three to eight players, physical monitors and DPI, group host migration and others) are listed in `docs/run/PREPARATION.md` and are never reported as passed.
+
+## Resumption instructions
+
+After context compaction, interruption or a new session:
+1. Read `CLAUDE.md`, then `docs/run/PROMPT.md` (once it exists) and this file; then only the ROADMAP.md entries and feature documents relevant to the next task.
+2. Run `git status`, `git branch --show-current` and `git log --oneline -15`; confirm the run branch and that its last commits match the ledger.
+3. Reconcile: a task whose code exists without its commit, tests or ledger entry is still in progress; verify what actually exists before continuing. Never redo completed tasks or repeat passed checks, never open a replacement branch, never overwrite uncommitted changes.
+4. Continue with the next eligible task in table order. Authorization continues until the run is complete, revoked or explicitly paused; a resumed session needs no new authorization.
+5. If the owner paused the run, record the checkpoint here and do not resume without permission.

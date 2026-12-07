@@ -8,8 +8,9 @@
   # (add -Revision 2 for build\<Game>-v<version>-Batch06-Windows-r2.zip):
   powershell -ExecutionPolicy Bypass -File tools\export_windows.ps1 -Godot "C:\path\Godot_..._console.exe" -Zip -ZipSuffix Batch06
 .NOTES
-  Output: build\windows\ (<Game>.exe, <Game>.pck, EOS runtime DLLs), where <Game> is the game name
-  (project.godot application/config/name) without characters Windows forbids in file names. Copy the
+  Output: build\windows\ (<Game>.exe, <Game>.pck, EOS runtime DLLs), where <Game> is
+  product/executable_name (PBZ for Painting Ball Z) or, when that is empty, the game name
+  (application/config/name), without characters Windows forbids in file names. Copy the
   whole folder to another PC. The real config\eos_credentials.cfg is packed into <Game>.pck; the
   export stops if it is missing or still has placeholders (use -AllowMissingCredentials only for
   offline UI test builds). Values are never printed. Requires the Godot 4.7.2 mono export templates,
@@ -60,8 +61,11 @@ function Get-ProjectValue([string]$key) {
 $gameName = Get-ProjectValue "config/name"
 $version = Get-ProjectValue "config/version"
 $studio = Get-ProjectValue "studio_name"
-# Executable and package names follow the game name (Batch 06 Task 47): no file to edit on a rename.
-$exeBase = ($gameName -replace '[\\/:*?"<>|]', '').Trim().TrimEnd('.')
+# Executable and package names follow product/executable_name (PBZ: PBZ.exe), else the game name
+# (MFT Batch 06 Task 47): no file to edit on a rename. Same rule as Product.executable_name().
+$exeName = Get-ProjectValue "executable_name"
+if ($exeName.Trim() -eq "") { $exeName = $gameName }
+$exeBase = ($exeName -replace '[\\/:*?"<>|]', '').Trim().TrimEnd('.')
 if ($exeBase -eq "") { $exeBase = "Game" }
 if ($Output -eq "") { $Output = "build\windows\$exeBase.exe" }
 $parts = @($version.Split(".") | ForEach-Object { [int]($_ -replace "[^0-9]", "0") })

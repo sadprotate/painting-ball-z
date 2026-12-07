@@ -83,7 +83,7 @@ Extend the validated star architecture; do not replace it.
 - Host selection: eligible = connected, synchronized, not excluded; average client↔client latency is
   unavailable in the star topology, so the documented deterministic fallback (lowest join order,
   then user ID) is used. This is a deliberate deviation from the "best measured latency" wording
-  (CLAUDE.md §5), recorded in Batch 04 STATUS.md Decisions.
+  (MFT's CLAUDE.md §5, archived), recorded in MFT Batch 04 STATUS.md Decisions (`docs/archive/mft-1.1.0/batch04/`).
 - Split-brain: a host that loses EOS lobby membership or sees another member promoted steps down at
   once; a new host serves only after the arbiter names it. A network partition where EOS still
   considers the old host owner is treated as the client's own interruption (reconnect, not migrate).
@@ -347,7 +347,7 @@ unsent work is lost. Players see "Recovering session..." and then "X is now the 
   cancel), cancellation (Leave while reconnecting), failure (state machine deadlines, unit),
   session termination (End Session without migration).
 - EOS two-identity behaviour (promotion speed, P2P on new epochs, RTC continuity): HUMAN TEST
-  REQUIRED (docs/batch04/PLAYTEST.md). ENet and single-identity EOS results do not establish
+  REQUIRED (docs/archive/mft-1.1.0/batch04/PLAYTEST.md). ENet and single-identity EOS results do not establish
   production EOS host migration.
 
 ### Cancellation, failure and cleanup (Tasks 38, 40)
@@ -366,14 +366,14 @@ unsent work is lost. Players see "Recovering session..." and then "X is now the 
 - A player whose own connection is down during a host change may miss it; it returns through the
   lobby owner (EOS) or the deterministic rule (ENet) within the recovery timeout, else fails cleanly.
 - EOS promotion after a crash: about 10 s in the owner's two-PC test (one measurement).
-- Human-tested over real EOS (Batch 04 closure, docs/batch04/PLAYTEST.md "Results"): late join with
+- Human-tested over real EOS (Batch 04 closure, docs/archive/mft-1.1.0/batch04/PLAYTEST.md "Results"): late join with
   state, late-join refusal, voluntary transfer, graceful and crash migration, rejoin after restart,
   reservation expiry, kick exclusion, End Session, voice after recovery. Not human-tested (Batch 06):
   reconnection after a temporary interruption without restarting (F8/Wi-Fi), reconnection with late
   joining disabled, three or more players.
-- Human (Batch 06 final validation, owner, real EOS, desktop + laptop, 2026-12-05, build 0.0.6): voluntary transfer laptop → desktop, play resumed after about 1–2 s; the desktop (host) ended in Task Manager → recovery screen on the laptop, takeover, play resumed after about 10 s; the desktop restarted MFT, the main menu offered the reserved session and it rejoined within 3 minutes as a regular player while the laptop stayed host; ball, doors, lights and two-way voice preserved: PASS. Still not human-tested (deferred after MFT 1.0.0, docs/batch06/PLAYTEST.md): reconnection without restarting (F8/Wi-Fi), late joining disabled, three or more players, joining during a takeover (O-13).
+- Human (Batch 06 final validation, owner, real EOS, desktop + laptop, 2026-12-05, build 0.0.6): voluntary transfer laptop → desktop, play resumed after about 1–2 s; the desktop (host) ended in Task Manager → recovery screen on the laptop, takeover, play resumed after about 10 s; the desktop restarted MFT, the main menu offered the reserved session and it rejoined within 3 minutes as a regular player while the laptop stayed host; ball, doors, lights and two-way voice preserved: PASS. Still not human-tested (deferred after MFT 1.0.0, docs/archive/mft-1.1.0/batch06/PLAYTEST.md): reconnection without restarting (F8/Wi-Fi), late joining disabled, three or more players, joining during a takeover (O-13).
 
-## Batch 06 corrections (docs/batch06/BUG_REGISTER.md)
+## Batch 06 corrections (docs/archive/mft-1.1.0/batch06/BUG_REGISTER.md)
 - Handover (R01/R03/R08): `_hand_over` runs only in LOBBY/ACTIVE; after a cancelled handover the host re-checks every roster peer (`Session.recheck_peers`), because disconnects are not handled while it runs; `Session.leave` during a handover waits for `handover_ended`, then leaves. The promotion path (`_on_lobby_owner_changed`) starts recovery only when `Session._recoverable()`.
 - Unexpected loss (R04): a PC that EOS promoted awaits `promote_member` for the deterministic successor; only a failed promotion makes it take over.
 - Reservations after a crash (R02): `StateSync.last_session_msec` records when the last session snapshot arrived; `_take_over` passes it as `received_msec` and the restore subtracts that age.

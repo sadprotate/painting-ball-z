@@ -1,20 +1,24 @@
-# Feature documentation index
+# Feature documentation index (Painting Ball Z)
 
-Read only the categories relevant to the current task (CLAUDE.md §3).
+Actual implementation knowledge: what exists in this repository, how it works and how it was tested. Intended behaviour is in the root `GAME.md`; planned work in `ROADMAP.md`; run progress in `docs/run/STATUS.md`. Read only the categories relevant to the current task (CLAUDE.md §3). Most categories are inherited from MFT v1.1.0 and describe MFT behaviour that Painting Ball Z has not changed yet; each one names the roadmap tasks that will change it. MFT's original versions are archived in `docs/archive/mft-1.1.0/features/`.
 
 | File | Purpose |
 | --- | --- |
-| [template_guide.md](template_guide.md) | Start here for a new game: getting MFT 1.1.0 (tag `v1.1.0`), quick start, what to keep, how to extend each system, group configuration recipes, MFT versions and maintenance |
-| [architecture.md](architecture.md) | Module layout and asset locations, responsibilities, maps and demonstration content, product configuration (identity, app ID, data folder, versioning), template maintenance principles, instance profiles, Windows export |
-| [player.md](player.md) | Player character scene, movement, stamina, rig/animation replacement, skin colours on the model, nameplates (v1.1.0), first-person body, cameras, flashlight, player state sync and validation, spawns, out-of-bounds recovery |
+| [architecture.md](architecture.md) | Start here. Painting Ball Z status (inherited / needs adaptation / planned / to verify), how new systems integrate, module layout, responsibilities, maps and demonstration content to remove, product configuration (identity, app ID, data folder, version and protocol policy), instance profiles, Windows export |
+| [networking.md](networking.md) | Painting Ball Z network summary, temporary shared EOS configuration and application isolation, no late join, voice removal plan, planned network extensions; inherited EOS integration (EOSG), credentials, initialization, identity, lobbies, P2P transport |
+| [template_guide.md](template_guide.md) | How MFT is meant to be extended (extension points, configuration recipes); Painting Ball Z's own creation steps and their status |
+| [player.md](player.md) | Player character scene, movement, stamina, rig/animation replacement, skin colours, nameplates, first-person body, cameras, flashlight, player state sync and validation, spawns, out-of-bounds recovery |
 | [interactions.md](interactions.md) | Interaction system, networked entities, prop ownership and beach ball, doors, light switches/fixtures, interior darkness zones, surfaces, shadows, readable signs |
-| [controls.md](controls.md) | Action registry, default keyboard/controller bindings, rebinding and conflicts, prompts, controllers (analog, deadzones, hot-plug), Hold/Toggle, input gating, sensitivity and inversion |
-| [networking.md](networking.md) | EOS integration (EOSG), credentials, configuring another game's EOS project, initialization, authentication/identity, provider abstraction, P2P transport |
-| [communication.md](communication.md) | Text chat (global, team and party channels since v1.1.0), voice architecture (EOS RTC manual audio), microphone, transmission modes, lobby/proximity voice, speaking intensity, remote voice routing, devices, recorder |
-| [administration.md](administration.md) | Player Stats & Management (Tab), per-player volume/mute UI, host global mute, kick and session exclusion, vote kick, restart match, return to lobby, end session |
-| [groups.md](groups.md) | v1.1.0: parties, teams and player skin colours (configuration, rules, sync, recovery, lobby interface, queries for games) |
+| [controls.md](controls.md) | Action registry, default keyboard/controller bindings, rebinding and conflicts, prompts, controllers, Hold/Toggle, input gating, sensitivity and inversion |
+| [communication.md](communication.md) | Text chat (global, team and party channels), voice architecture (to be removed from the game by PBZ-009), microphone, voice routing, devices, recorder |
+| [administration.md](administration.md) | Player Stats & Management (Tab), host global mute, kick and session exclusion, vote kick, restart match, return to lobby, end session |
+| [groups.md](groups.md) | Parties, teams and player skin colours (configuration, rules, sync, recovery, lobby interface, queries for games) |
 | [sessions.md](sessions.md) | Session states, host authority, join handshake, roster, ready/start, chat, ping, leave/failure handling |
-| [recovery.md](recovery.md) | Batch 04: recovery architecture, state registry and snapshots, late joining, reservations and reconnection, host transfer and migration, freeze, recovery UI and limits |
+| [recovery.md](recovery.md) | Recovery architecture, state registry and snapshots, late joining, reservations and reconnection, host transfer and migration, freeze, recovery UI and limits |
 | [audio.md](audio.md) | Audio buses, volumes, audio manager, sound library, positional audio, movement sounds, gameplay noise, generated placeholder assets and replacement |
-| [settings_ui.md](settings_ui.md) | Theme and components, screens and navigation, lobby, dialogs, escape menu, settings window and registry (categories, video and resolutions, graphics), identity and developer defaults, input rules, exit |
-| [testing_diagnostics.md](testing_diagnostics.md) | Diagnostics overlay, logging, multi-instance testing, automated test commands and results, test map layout |
+| [settings_ui.md](settings_ui.md) | Theme and components, screens and navigation, lobby, dialogs, escape menu, settings window and registry, identity and developer defaults, input rules, exit |
+| [testing_diagnostics.md](testing_diagnostics.md) | Diagnostics overlay (F3), development tools (F7–F9), logging, multi-instance testing, automated test commands and results, test map layout |
+
+Painting Ball Z categories are added when their systems are implemented, not as empty placeholders (CLAUDE.md §3): `combat.md`, `movement.md`, `equipment.md`, `progression.md`, `generation.md`, `objectives.md`, `match.md`, `presentation.md`.
+
+Inherited records in these files that cite MFT batches and tasks ("Batch 04 Task 39", "B06-E05") refer to `docs/archive/mft-1.1.0/`; they are history, not Painting Ball Z task IDs (`PBZ-NNN`).

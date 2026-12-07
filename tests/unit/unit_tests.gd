@@ -1159,6 +1159,29 @@ func test_admission_rules() -> void:
 
 ## Tasks 15-16, 9: reservations on the host (no network needed), the session section and the
 ## away flag on the wire.
+## PBZ-00 initialization: Painting Ball Z application isolation. PBZ temporarily shares the
+## inherited MFT EOS product (networking.md "Shared EOS configuration"), so the app ID alone keeps
+## PBZ, MFT (app ID "MFT", protocol 5) and O.N.L.Y. ("ONLY", protocol 7) sessions apart: lobby
+## bucket, code-derived lobby IDs, join handshake and recovery snapshots.
+func test_pbz_application_isolation() -> void:
+	check(Product.app_id() == "PBZ", "PBZ application ID")
+	check(LobbyCode.lobby_id_for("7K2QP9") == "PBZ7K2QP9", "code lookups use the PBZ lobby-ID prefix")
+	check(not LobbyCode.lobby_id_for("7K2QP9").begins_with("MFT") and not LobbyCode.lobby_id_for("7K2QP9").begins_with("ONLY"),
+		"a PBZ code lookup can never resolve an MFT or O.N.L.Y. lobby ID")
+	var ctx := {excluded = {}, pending = [], roster = {host = {user_id = "host", away = false}}, state = "lobby",
+		late_join = false, capacity = 8, peer_id = 5, restoring = false}
+	var own := {game = "PBZ", protocol = Product.protocol_version(), app_version = Product.version(), user_id = "u2"}
+	check(Session.admission(own, "", ctx).reason == "", "PBZ client admitted")
+	var mft := {game = "MFT", protocol = 5, app_version = "1.1.0", user_id = "u2"}
+	check(Session.admission(mft, "", ctx).reason.contains("different game"), "MFT 1.1.0 client refused despite the same protocol")
+	var only := {game = "ONLY", protocol = 7, app_version = "0.0.1", user_id = "u2"}
+	check(Session.admission(only, "", ctx).reason.contains("different game"), "O.N.L.Y. client refused")
+	var env := SnapshotTransfer.make_envelope({}, {epoch = 0, seq = 1})
+	check(SnapshotTransfer.envelope_problem(env) == "", "own snapshot accepted")
+	env.game = "MFT"
+	check(SnapshotTransfer.envelope_problem(env).contains("another game"), "MFT snapshot rejected")
+
+
 func test_reservations_and_session_state() -> void:
 	Session._reset_session()
 	Session.is_host = true

@@ -74,6 +74,7 @@ func _process(delta: float) -> void:
 		"Local peer ID: %s" % (str(Session.local_peer_id()) if Session.local_peer_id() != 0 else "-"),
 		"Host: %s" % ("%s (%s)" % [host.name, host.user_id] if not host.is_empty() else "-"),
 		"Ping and packet loss per player: %s" % _ping_text(),
+		VideoSettings.diagnostics_text(),
 	])
 	if Session.is_in_session() or Session.recovery.phase != RecoveryState.Phase.NONE:
 		lines.append(Session.recovery_node.diagnostics_text())

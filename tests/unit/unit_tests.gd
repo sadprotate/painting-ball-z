@@ -2093,3 +2093,53 @@ func test_nameplates() -> void:
 	await get_tree().process_frame
 	Session._reset_session()
 	Groups._reset()
+
+
+## Display resolutions (v1.1.0 Task 12): generated window sizes and fullscreen resolutions for
+## monitors this PC does not have (1440p, 4K, 8K, ultrawide, super-ultrawide, 3:2), labels,
+## fallbacks and the 3D render factor.
+func test_display_resolutions() -> void:
+	var has := func(list: Array, items: Array) -> bool: return items.all(func(i: String) -> bool: return list.has(i))
+	var none_above := func(list: Array, desktop: Vector2i) -> bool:
+		return list.all(func(t: String) -> bool:
+			var s := VideoSettings.parse_resolution(t)
+			return s.x <= desktop.x and s.y <= desktop.y)
+	var cases := {
+		Vector2i(1920, 1080): ["1280x720", "1600x900", "1920x1080"],
+		Vector2i(2560, 1440): ["1920x1080", "2560x1440", "2560x1080", "1600x1200"],
+		Vector2i(3840, 2160): ["2560x1440", "3840x2160", "3440x1440", "3840x1600", "3840x1080"],
+		Vector2i(7680, 4320): ["7680x4320", "5120x2880", "5120x2160", "5120x1440", "7680x2160"],
+		Vector2i(3440, 1440): ["3440x1440", "2560x1080", "1920x1080"],
+		Vector2i(3840, 1600): ["3840x1600", "3440x1440", "2560x1080"],
+		Vector2i(5120, 2160): ["5120x2160", "3840x1600", "3840x2160"],
+		Vector2i(5120, 1440): ["5120x1440", "3840x1080", "2560x1440"],
+		Vector2i(2880, 1920): ["2880x1920", "2160x1440", "1440x960"],
+	}
+	for desktop: Vector2i in cases:
+		var list := VideoSettings.resolution_choices_for(desktop)
+		check(has.call(list, cases[desktop]) and none_above.call(list, desktop), "window sizes for %s (%d offered)" % [desktop, list.size()])
+	var sorted := VideoSettings.resolution_choices_for(Vector2i(2560, 1440))
+	check(sorted[0] == "1152x648" and sorted[-1] == "2560x1440", "window sizes: smallest first, the monitor size last")
+	check(VideoSettings.resolution_choices_for(Vector2i(1920, 1080), ["1500x900"]).has("1500x900"), "a saved custom size is offered")
+	check(not VideoSettings.resolution_choices_for(Vector2i(1920, 1080), ["2560x1440"]).has("2560x1440"), "a saved size larger than the monitor is not")
+	var full := VideoSettings.fullscreen_choices_for(Vector2i(2560, 1440))
+	check(full[0] == "native" and full.has("1920x1080") and full.has("1280x720") and not full.has("1280x1024") and not full.has("2560x1440"),
+		"fullscreen 1440p: native, then smaller 16:9 sizes")
+	var wide := VideoSettings.fullscreen_choices_for(Vector2i(3440, 1440))
+	check(wide.has("2560x1080") and not wide.has("1920x1080"), "fullscreen ultrawide: only ultrawide sizes")
+	var superwide := VideoSettings.fullscreen_choices_for(Vector2i(5120, 1440))
+	check(superwide.has("3840x1080") and superwide.has("2560x720"), "fullscreen super-ultrawide: 32:9 sizes and fractions")
+	check(VideoSettings.fullscreen_choices_for(Vector2i.ZERO) == ["native"], "fullscreen: native only when the monitor is unknown")
+	check(VideoSettings.fit_window_size(Vector2i(3840, 2160), Vector2i(1920, 1080)) == Vector2i(1920, 1080), "fallback: 4K window on a 1080p monitor → 1920 × 1080")
+	check(VideoSettings.fit_window_size(Vector2i(3440, 1440), Vector2i(1920, 1080)) == Vector2i(1920, 1080), "fallback: no matching shape → largest that fits")
+	check(VideoSettings.fit_window_size(Vector2i(1280, 720), Vector2i(1920, 1080)) == Vector2i(1280, 720), "fallback: fitting sizes unchanged")
+	check(is_equal_approx(VideoSettings.fullscreen_factor_for("1920x1080", Vector2i(2560, 1440)), 0.75), "render factor 1080p on 1440p = 75 %")
+	check(VideoSettings.fullscreen_factor_for("native", Vector2i(2560, 1440)) == 1.0 and VideoSettings.fullscreen_factor_for("3840x2160", Vector2i(2560, 1440)) == 1.0,
+		"render factor: native, and a size larger than the monitor → 100 %")
+	check(VideoSettings.aspect_name(Vector2i(3440, 1440)) == "21:9" and VideoSettings.aspect_name(Vector2i(5120, 1440)) == "32:9"
+		and VideoSettings.aspect_name(Vector2i(2560, 1600)) == "16:10" and VideoSettings.aspect_name(Vector2i(1366, 768)) == "16:9"
+		and VideoSettings.aspect_name(Vector2i(1000, 999)) == "", "aspect ratio names")
+	check(VideoSettings.parse_resolution("7680x4320") == Vector2i(7680, 4320) and VideoSettings.parse_resolution("639x360") == Vector2i.ZERO, "limits")
+	check(Settings.set_setting("video/fullscreen_resolution", "bogus") == "native" and Settings.set_setting("video/fullscreen_resolution", "1920x1080") == "1920x1080",
+		"fullscreen resolution validated")
+	Settings.set_setting("video/fullscreen_resolution", "native")

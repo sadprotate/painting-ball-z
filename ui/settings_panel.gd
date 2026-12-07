@@ -39,6 +39,8 @@ var _scroll: ScrollContainer
 var _page: VBoxContainer
 var _title: Label
 var _feedback: Label
+var _monitor_check := 0.0
+var _monitors := ""  # VideoSettings.monitors_signature() last seen on the Video page
 var _feedback_left := 0.0
 var _feedback_error := false
 var _rows: Dictionary = {}  # setting id -> {row, control, value_label, help}
@@ -285,23 +287,34 @@ func _on_setting_changed(id: String, value: Variant) -> void:
 			(entry.control as HSlider).set_value_no_signal(float(value) * float(def.get("display_scale", 1.0)))
 			(entry.value_label as Label).text = _format(def, value)
 	if id.begins_with("video/"):
-		for other in ["video/resolution", "video/monitor"]:
-			if other != id and _rows.has(other):
-				_fill_options(other, _rows[other].control)
+		_refill_video(id)
 	_update_dynamic()
 
 
-## Enabled states (e.g. Resolution only in Windowed) and notes that depend on other values.
+## Monitor and resolution lists depend on the monitor, the display mode and the connected
+## monitors (VideoSettings); refilled after a video change or a monitor change.
+func _refill_video(except_id := "") -> void:
+	for other in ["video/resolution", "video/fullscreen_resolution", "video/monitor"]:
+		if other != except_id and _rows.has(other):
+			_fill_options(other, _rows[other].control)
+
+
+## Enabled states, rows shown only in some cases (definition key "shown", e.g. the Resolution row
+## of the current display mode) and notes that depend on other values.
 func _update_dynamic() -> void:
 	for id: String in _rows:
 		var def := Settings.definition(id)
 		var entry: Dictionary = _rows[id]
+		var shown := bool(def.shown.call()) if def.has("shown") else true
+		if def.has("shown"):
+			(entry.row as Control).visible = shown
 		if def.has("enabled") and entry.control is BaseButton:
 			(entry.control as BaseButton).disabled = not bool(def.enabled.call())
 		if def.has("help_dynamic") and entry.help:
 			var text := str(def.help_dynamic.call())
 			(entry.help as Label).text = text if text != "" else str(def.get("help", ""))
-			(entry.help as Label).visible = (entry.help as Label).text != ""
+		if entry.help:
+			(entry.help as Label).visible = shown and (entry.help as Label).text != ""
 
 
 func _on_visibility_changed() -> void:
@@ -502,6 +515,16 @@ func _process(delta: float) -> void:
 		_feedback_left -= delta
 		if _feedback_left <= 0.0:
 			show_feedback("", false)
+	if _rows.has("video/monitor") or _rows.has("video/resolution"):
+		_monitor_check -= delta
+		if _monitor_check <= 0.0:
+			_monitor_check = 2.0
+			var signature := VideoSettings.monitors_signature()
+			if signature != _monitors:
+				if _monitors != "":
+					_refill_video()
+					_update_dynamic()
+				_monitors = signature
 	if _meter == null or not is_instance_valid(_meter):
 		return
 	_tx_label.text = Voice.transmission_status()

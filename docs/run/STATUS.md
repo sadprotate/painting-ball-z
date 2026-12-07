@@ -6,47 +6,49 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 | Item | Value |
 | --- | --- |
-| Run | **Not started.** Waiting for the owner's explicit authorization of the complete run |
-| Authorization reference | None yet. At run start the master brief is saved verbatim in `docs/run/PROMPT.md` |
-| Run branch | `PBZ-01-PG` (approved by the owner, 2026-12-07); created from clean synchronized `main` only when the master authorization is given |
-| Baseline | MFT v1.1.0, tag `v1.1.0`, commit `52fa40c8089f4ad6f9e54eff139c0285d5ea635a`, protocol 5; plus the PBZ-00 initialization (branch `PBZ-00-PG`, merged into `main` by the owner-authorized pull request of 2026-12-07) |
-| Roadmap revision | 3: revision 2 (approved by the owner on 2026-12-07) plus the documented art-direction corrections of the same day (ROADMAP.md §16) |
-| Total authorized tasks | 177 (approved inventory with PBZ-180 from the owner's art direction; the run itself is not yet authorized) |
+| Run | **Autonomous Run 01 — in progress** (started 2026-12-07) |
+| Authorization reference | Owner's master authorization for Autonomous Run 01 (2026-12-07), saved verbatim in `docs/run/PROMPT.md` |
+| Run branch | `PBZ-01-PG`, created 2026-12-07 from clean synchronized `main` at `f4b4fd0` |
+| Baseline | MFT v1.1.0, tag `v1.1.0`, commit `52fa40c8089f4ad6f9e54eff139c0285d5ea635a`, protocol 5; plus the PBZ-00 initialization (merged into `main`: PRs #1–#3, last merge `f4b4fd0`) |
+| Roadmap revision | 3 (ROADMAP.md §16) |
+| Total authorized tasks | 177 |
 | Product | Painting Ball Z 0.0.1, app ID `PBZ`, protocol 5 |
+| Visual reference package | `concept_art/`: eight images, complete (owner, 2026-12-07); committed by PBZ-001 with `concept_art/.gdignore` (never imported or exported) |
+| Ledger tool | `python tools/run_ledger.py set <ID> <state> --evidence ...` then `fill-commits` after the task commit; it recomputes every counter below from the ledger |
 
 ## Progress
 
-`0/177 completed | 0.0% | 0 in progress | 0 blocked | 177 pending | human acceptance: not started`
+`1/177 completed | 0.6% | 0 in progress | 0 blocked | 176 pending | human validation pending: 0 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 0 | |
+| Completed | 1 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 177 | Includes deferred tasks |
+| Pending (remaining) | 176 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
 | Human validation pending | 0 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 0.0% | |
+| Overall completion | 0.6% | |
 
 | Item | Value |
 | --- | --- |
-| Current milestone | None (run not started) |
-| Current task | None |
-| Last completed task | None |
-| Next eligible task | PBZ-001, after authorization |
-| Latest checkpoint commit | PBZ-00 initialization merged into `main` (pre-run; not part of the run) |
-| Delivery status | Not started (no build, no release) |
+| Current milestone | M01 |
+| Current task | PBZ-003 |
+| Last completed task | PBZ-001 |
+| Next eligible task | PBZ-003 |
+| Latest checkpoint commit | Run branch `PBZ-01-PG` at `f4b4fd0` (pre-run baseline) |
+| Delivery status | Not started (no playtest build, no release) |
 
 ## Milestones
 
 | Milestone | Scope | Tasks | Completed | Progress |
 | --- | --- | ---: | ---: | ---: |
-| M01 | Foundation and run bootstrap | 12 | 0 | 0.0% |
+| M01 | Foundation and run bootstrap | 12 | 1 | 8.3% |
 | M02 | Movement and player representation | 15 | 0 | 0.0% |
 | M03 | Weapons and combat primitives | 23 | 0 | 0.0% |
 | M04 | Session lifecycle and economy | 23 | 0 | 0.0% |
@@ -57,7 +59,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **0** | **0.0%** |
+| **Total** | | **177** | **1** | **0.6%** |
 
 ## Task ledger
 
@@ -65,7 +67,7 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 
 | ID | Milestone | Prior task | Acceptance | State | Evidence | Commit | Manual checks |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| PBZ-001 | M01 | Owner authorization + PBZ-00 baseline | BASE-01, BASE-02, BASE-03 | pending | — | — | — |
+| PBZ-001 | M01 | Owner authorization + PBZ-00 baseline | BASE-01, BASE-02, BASE-03 | completed | BASE-01: branch from synced main f4b4fd0, MFT 52fa40c ancestor; BASE-02/03: core_config_test PASS, unit pbz_application_isolation PASS; export_windows.ps1 Export OK + DLL check PASS, PBZ.exe smoke exit 0, no concept_art in PBZ.pck; concept_art/ + .gdignore committed | (this commit) | — |
 | PBZ-003 | M01 | PBZ-001 | BASE-01 | pending | — | — | — |
 | PBZ-005 | M01 | PBZ-003 | BASE-03, NET-15 | pending | — | — | — |
 | PBZ-006 | M01 | PBZ-005 | BASE-04, NET-01 | pending | — | — | — |
@@ -255,7 +257,15 @@ Retired IDs (completed by PBZ-00 before the run, outside the denominator): PBZ-0
 
 ## Focused test results
 
-None in the run yet. PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Validation".
+PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Validation". `<godot>` = Godot 4.7.2 mono console.
+
+| Task | Case | Command | Result |
+| --- | --- | --- | --- |
+| PBZ-001 | BASE-01 | `git fetch`; `main` = `origin/main` = `f4b4fd0`; `git merge-base --is-ancestor 52fa40c HEAD` | PASS |
+| PBZ-001 | BASE-03 | `<godot> --headless --path . -s res://tests/core_config_test.gd` | PASS |
+| PBZ-001 | BASE-03 | unit `--only=pbz_application_isolation` | PASS (1 test, 0 failures) |
+| PBZ-001 | BASE-01/REL-01 | `tools\export_windows.ps1 -Godot <godot>` (signed-in build, credentials never printed) | PASS: Export OK, every dependency available on clean Windows; `PBZ.pck` contains no `concept_art` entry |
+| PBZ-001 | REL-02 | `build\windows\PBZ.exe --headless -- --profile=dev7 --smoke-exit=3` | PASS: exit 0, "Starting Painting Ball Z 0.0.1 · protocol 5" |
 
 ## Technical decisions
 
@@ -274,10 +284,10 @@ The PBZ-00 owner questions were answered on 2026-12-07 (`docs/run/PREPARATION.md
 | Run branch name | Run start | Resolved 2026-12-07: `PBZ-01-PG` |
 | `PBZ-00-PG` merged into `main` | PBZ-001 (clean synchronized `main`) | Resolved 2026-12-07: owner-authorized pull request |
 | Release access policy | PBZ-174 | Resolved 2026-12-07: repository and releases private; verify the repository's actual access before publishing (nothing assumed from other projects); the owner distributes builds |
-| Visual reference materials and logo direction | PBZ-001, PBZ-124 onwards | Resolved 2026-12-07: complete package of eight images in `concept_art/` (untracked until the run starts; PBZ-001 commits it with a `.gdignore`); artistic direction in `ART_DIRECTION.md` |
+| Visual reference materials and logo direction | PBZ-001, PBZ-124 onwards | Resolved 2026-12-07: complete package of eight images in `concept_art/`, committed by PBZ-001 with `concept_art/.gdignore` (verified absent from the export); artistic direction in `ART_DIRECTION.md` |
 | Announcer voice source and fonts (ART_DIRECTION.md §15) | PBZ-124, PBZ-149 | Nonblocking: defaults recorded (stylized Windows voices for private builds; script-drawn display typeface and Godot's default font); the owner may choose otherwise |
 | Review of the remaining GAME.md §17 defaults and approval of the reconciled specification documents | Run start (CLAUDE.md §12) | Resolved 2026-12-07: recommendations approved with three modifications (no end-of-round team-switch restriction, portal self-hits treated like friendly fire, lightweight final awards); GAME.md, PROCEDURAL_GENERATION.md, BALANCE.md and TESTING.md approved (`docs/run/PREPARATION.md` §8) |
-| Master authorization of the complete run | Run start | Open, owner |
+| Master authorization of the complete run | Run start | Resolved 2026-12-07: master authorization for Autonomous Run 01 (`docs/run/PROMPT.md`) |
 | Real players and second PC for human playtests | Human acceptance | Owner, after delivery |
 
 ## Human validation pending

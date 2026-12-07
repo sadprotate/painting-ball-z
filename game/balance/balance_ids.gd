@@ -1,0 +1,99 @@
+class_name BalanceIds
+extends RefCounted
+## Stable identifiers of balance entries (BALANCE.md; docs/features/progression.md "Balance
+## configuration"). The numeric codes travel in network messages, snapshots and records: never
+## renumber or reuse a code, only append new ones. Display text never identifies an entry.
+
+## Purchasable upgrades and equipment (BALANCE.md §5, §6).
+enum Upgrade {
+	NONE = 0,
+	MOVE_SPEED = 1,
+	KNOCKBACK = 2,
+	RESISTANCE = 3,
+	JUMP_HEIGHT = 4,
+	JUMP_CHARGES = 5,
+	DODGE_CHARGES = 6,
+	DODGE_DISTANCE = 7,
+	DODGE_COOLDOWN = 8,
+	AIR_CONTROL = 9,
+	SLIDE_ACCELERATION = 10,
+	RELOAD_SPEED = 11,
+	MARKER_TIER = 20,
+	HOPPER_CAPACITY = 21,
+	ELECTRIC_FEED = 22,
+	GAS_CAPACITY = 23,
+	COMPRESSED_AIR = 24,
+	BARREL_TIER = 25,
+}
+
+## Authoritative score events (BALANCE.md §7).
+enum ScoreEvent {
+	NONE = 0,
+	HIT = 1,
+	HEADSHOT_BONUS = 2,
+	DOUBLE_HIT = 3,
+	TRIPLE_HIT = 4,
+	DOUBLE_HEADSHOT = 5,
+	DIRECT_ELIMINATION = 6,
+	ENVIRONMENTAL_ELIMINATION = 7,
+	OBJECTIVE_REMOVAL = 8,
+	DOUBLE_KILL = 9,
+	TRIPLE_KILL = 10,
+	SHUTDOWN = 11,
+	OBJECTIVE_SECOND = 12,
+}
+
+## Money sources (BALANCE.md §10).
+enum Reward {
+	NONE = 0,
+	PARTICIPATION = 1,
+	WINNER = 2,
+	FIGHTER = 3,
+	LOOT_LOOSE = 4,
+	LOOT_CHEST = 5,
+	LOOT_STASH = 6,
+	LOOT_TREASURE = 7,
+}
+
+## Aura tiers in ascending order (BALANCE.md §8; there is deliberately no Super Strong Man 2).
+enum AuraTier {
+	NORMAL = 0,
+	IMPRESSIVE = 1,
+	FANTASTIC = 2,
+	MAJESTIC = 3,
+	UNSTOPPABLE = 4,
+	SUPER_STRONG_MAN = 5,
+	SUPER_STRONG_MAN_3 = 6,
+	SUPER_GOD_MAN = 7,
+}
+
+## Objective layouts chosen per arena (BALANCE.md §9).
+enum ObjectiveMode {
+	NONE = 0,
+	SINGLE = 1,
+	SEQUENTIAL = 2,
+	MULTIPLE = 3,
+}
+
+## Purchase refusal reasons (shop requests, EQ-11). Codes are stable; text comes from reason_text().
+enum Refusal {
+	OK = 0,
+	UNKNOWN_UPGRADE = 1,
+	INVALID_LEVEL = 2,
+	MAXED = 3,
+	UNREPRESENTABLE = 4,
+	SATURATED = 5,
+	UNAFFORDABLE = 6,
+}
+
+
+static func reason_text(reason: Refusal) -> String:
+	match reason:
+		Refusal.OK: return ""
+		Refusal.UNKNOWN_UPGRADE: return "Unknown upgrade."
+		Refusal.INVALID_LEVEL: return "Invalid upgrade level."
+		Refusal.MAXED: return "Already at the highest level."
+		Refusal.UNREPRESENTABLE: return "This upgrade can no longer be priced."
+		Refusal.SATURATED: return "This upgrade has reached its technical limit."
+		Refusal.UNAFFORDABLE: return "Not enough money."
+	return "Purchase refused."

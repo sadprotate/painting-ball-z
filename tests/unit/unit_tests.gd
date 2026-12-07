@@ -1103,7 +1103,7 @@ func test_host_selector() -> void:
 ## Tasks 06-07, 17, 21: host admission rules (late join, capacity with reservations, identity,
 ## exclusion, rejoin, retryable refusals).
 func test_admission_rules() -> void:
-	var hello := {game = Product.app_id(), protocol = Product.protocol_version(), app_version = Product.version(), user_id = "u2"}
+	var hello := {game = Product.app_id(), protocol = Product.protocol_version(), app_version = Product.version(), balance = Balance.fingerprint(), user_id = "u2"}
 	var roster := {host = {user_id = "host", away = false}}
 	var ctx := {excluded = {}, pending = [], roster = roster, state = "lobby", late_join = false, capacity = 3, peer_id = 5, restoring = false}
 	var admit := func(h: Dictionary, c: Dictionary, transport := "") -> Dictionary: return Session.admission(h, transport, c)
@@ -1160,7 +1160,7 @@ func test_admission_rules() -> void:
 func test_pbz_no_late_join() -> void:
 	check(not Product.late_join_allowed(), "late joining is disabled by product configuration")
 	check(not Product.default_late_join(), "the Host Game default cannot enable late joining")
-	var hello := {game = Product.app_id(), protocol = Product.protocol_version(), app_version = Product.version(), user_id = "new"}
+	var hello := {game = Product.app_id(), protocol = Product.protocol_version(), app_version = Product.version(), balance = Balance.fingerprint(), user_id = "new"}
 	var roster := {host = {user_id = "host", away = false}, back = {user_id = "back", away = true}}
 	for phase: String in ["active", "starting", "loading"]:
 		var ctx := {excluded = {}, pending = [], roster = roster, state = phase, late_join = Product.late_join_allowed(),
@@ -1171,6 +1171,147 @@ func test_pbz_no_late_join() -> void:
 		back.user_id = "back"
 		r = Session.admission(back, "", ctx)
 		check(r.reason == "" and r.rejoin if phase == "active" else true, "reserved player returns while %s" % phase)
+
+
+## PBZ-011: the default balance configuration is valid and keeps the owner's fixed rules
+## (BALANCE.md "Fixed" rows, GAME.md §17).
+func test_balance_fixed_rules() -> void:
+	var cfg := BalanceConfig.new()
+	check(cfg.validate().is_empty(), "built-in balance valid: %s" % str(cfg.validate()))
+	var file := load(Balance.DEFAULT_PATH) as BalanceConfig
+	check(file != null and file.validate().is_empty(), "default_balance.tres loads and is valid")
+	check(file != null and file.fingerprint() == cfg.fingerprint(), "the resource file adds no hidden overrides")
+	check(Balance.active().fingerprint() == Balance.fingerprint() and Balance.fingerprint().length() == 12, "active balance fingerprint")
+	check(cfg.min_players == 2 and cfg.maps_per_cycle == 10 and is_equal_approx(cfg.round_seconds, 180.0)
+		and is_equal_approx(cfg.overview_seconds, 20.0) and is_equal_approx(cfg.shop_max_seconds, 90.0), "fixed session timing")
+	check(is_equal_approx(cfg.respawn_seconds, 3.0) and is_equal_approx(cfg.protection_seconds, 3.0), "fixed respawn and protection")
+	check(cfg.hits_to_eliminate == 5 and cfg.headshots_to_eliminate == 3, "five hits or three headshots")
+	check(is_equal_approx(cfg.marker_rate_at(0), 1.0) and is_equal_approx(cfg.marker_rate_at(99), 20.0), "marker 1/s to 20/s")
+	check(cfg.hopper_capacities == PackedInt32Array([50, 100, 200]) and cfg.hopper_reload_seconds == PackedFloat64Array([1.0, 1.5, 2.0]),
+		"hopper capacities and fixed reload durations")
+	check(cfg.jump_charges_at(99) == 3 and cfg.dodge_charges_at(99) == 3 and cfg.jump_charges_at(0) == 1, "charges 1 to 3")
+	check(cfg.aura_tier_names.size() == 8 and not ("Super Strong Man 2!" in cfg.aura_tier_names)
+		and cfg.aura_tier_name(BalanceIds.AuraTier.SUPER_GOD_MAN) == "Super God Man!", "aura tiers without Super Strong Man 2")
+
+
+## PBZ-011: derived values and prices follow the BALANCE.md formulas and examples.
+func test_balance_formulas() -> void:
+	var cfg := BalanceConfig.new()
+	var prices: Array[int] = []
+	var total := 0
+	for level in 6:
+		var p := cfg.next_price(BalanceIds.Upgrade.MOVE_SPEED, level)
+		prices.append(p)
+		total += p
+	check(prices == [100, 150, 225, 338, 507, 760] and total == 2080, "uncapped price sequence %s (total %d)" % [prices, total])
+	check(cfg.next_price(BalanceIds.Upgrade.JUMP_CHARGES, 0) == 180 and cfg.next_price(BalanceIds.Upgrade.JUMP_CHARGES, 1) == 320
+		and cfg.next_price(BalanceIds.Upgrade.JUMP_CHARGES, 2) == -1, "sequential charge tiers, maxed after two")
+	check(cfg.next_price(BalanceIds.Upgrade.MARKER_TIER, 5) == 1080 and cfg.next_price(BalanceIds.Upgrade.MARKER_TIER, 6) == -1, "marker tier prices")
+	check(cfg.next_price(BalanceIds.Upgrade.JUMP_HEIGHT, 3) == ceili(110.0 * pow(1.5, 3.0)), "finite stat uses the level formula")
+	var table := [[0, 0, 1.0], [4, 0, 2.0], [0, 4, 0.5], [4, 4, 1.0], [8, 4, 1.5]]
+	for row: Array in table:
+		check(is_equal_approx(cfg.impact_delta_v(row[0], row[1]), 5.0 * float(row[2])), "impact A%d R%d" % [row[0], row[1]])
+	check(absf(cfg.dodge_cooldown_at(4) - 1.044) < 0.001 and is_equal_approx(cfg.dodge_cooldown_at(0), 2.0), "dodge cooldown 2.0 × 0.85^L")
+	check(absf(cfg.reload_seconds_at(0, 4) - 0.556) < 0.001 and absf(cfg.reload_seconds_at(1, 4) - 0.833) < 0.001
+		and absf(cfg.reload_seconds_at(2, 4) - 1.111) < 0.001, "reload level 4: 0.56/0.83/1.11 s")
+	check(is_equal_approx(cfg.move_speed_at(1), 8.64) and is_equal_approx(cfg.jump_speed_at(4), 8.0 * sqrt(1.6)), "speed and jump formulas")
+	check(is_equal_approx(cfg.fire_rate(6, false), 5.0) and is_equal_approx(cfg.fire_rate(6, true), 20.0)
+		and is_equal_approx(cfg.fire_rate(1, true), 3.0), "effective rate = min(marker, feed)")
+	check(cfg.aura_tier_for(4) == BalanceIds.AuraTier.NORMAL and cfg.aura_tier_for(5) == BalanceIds.AuraTier.IMPRESSIVE
+		and cfg.aura_tier_for(109) == BalanceIds.AuraTier.SUPER_STRONG_MAN_3 and cfg.aura_tier_for(100000) == BalanceIds.AuraTier.SUPER_GOD_MAN,
+		"aura thresholds")
+	check(cfg.bounty_for(BalanceIds.AuraTier.SUPER_GOD_MAN) == 50 and cfg.score_for(BalanceIds.ScoreEvent.ENVIRONMENTAL_ELIMINATION) == 20,
+		"bounty and score lookups")
+	check(cfg.fighter_reward(799) == 39 and cfg.fighter_reward(100000) == 40 and cfg.fighter_reward(-5) == 0, "fighter income cap")
+	check(cfg.loot_budget(2, 0.5) == 140 and cfg.loot_budget(8, 0.5) == 320 and cfg.loot_budget(8, 0.0) == 240
+		and cfg.loot_budget(8, 1.0) == 400, "loot budget 80 + 30n ± 25 %")
+
+
+## PBZ-011 (MOV-12, EQ-11 foundations): extreme levels stay finite, unrepresentable prices and
+## saturated statistics are refused without charge, invalid requests are refused.
+func test_balance_extremes_and_refusals() -> void:
+	var cfg := BalanceConfig.new()
+	var R := BalanceIds.Refusal
+	for level: int in [50, 1000, 1 << 40, 9223372036854775807]:
+		check(is_finite(cfg.move_speed_at(level)) and is_finite(cfg.impact_delta_v(level, level)) and cfg.resistance_factor(level) > 0.0
+			and is_finite(cfg.safe_impact_delta_v(level, 0)) and cfg.safe_impact_delta_v(level, 0) <= cfg.max_impact_delta_v,
+			"level %d: finite derived values, resistance never immunity" % level)
+		check(cfg.next_price(BalanceIds.Upgrade.MOVE_SPEED, level) == -1, "level %d: price unrepresentable" % level)
+		check(cfg.purchase_refusal(BalanceIds.Upgrade.MOVE_SPEED, level, 1 << 62) in [R.UNREPRESENTABLE, R.SATURATED], "level %d refused" % level)
+	check(is_finite(cfg.dodge_cooldown_at(1 << 40)) and cfg.dodge_cooldown_at(1 << 40) > 0.0, "finite stats clamp to their maximum level")
+	check(BalanceConfig.formula_price(100, 1.5, -1, 1000) == -1 and BalanceConfig.formula_price(100, NAN, 1, 1000000) == -1
+		and BalanceConfig.formula_price(100, 0.5, 1, 1000000) == -1, "invalid price inputs")
+	check(BalanceConfig.formula_price(100, 1.5, 20, cfg.money_limit) == ceili(100.0 * pow(1.5, 20.0)), "large representable price exact")
+	var last_ok := 0
+	while cfg.next_price(BalanceIds.Upgrade.KNOCKBACK, last_ok) >= 0:
+		last_ok += 1
+	check(last_ok > 30 and last_ok < 60, "knockback priced up to level %d (money limit, not a purchase cap)" % last_ok)
+	# With the default envelope the money limit is reached first (level ~38 vs ~143); a low envelope
+	# exercises the saturation refusal.
+	var high := BalanceConfig.new()
+	high.max_safe_speed = 12.0
+	var sat_level := 0
+	while not high.saturated(BalanceIds.Upgrade.MOVE_SPEED, sat_level + 1):
+		sat_level += 1
+	check(high.move_speed_at(sat_level) <= high.max_safe_speed and high.purchase_refusal(BalanceIds.Upgrade.MOVE_SPEED, sat_level, 1 << 62) == R.SATURATED,
+		"speed saturates the safety envelope at level %d and is refused without charge" % sat_level)
+	var v := cfg.safe_velocity(Vector3(1000.0, 0.0, 0.0))
+	check(is_equal_approx(v.length(), cfg.max_safe_speed) and cfg.safe_velocity(Vector3(NAN, 0.0, 0.0)) == Vector3.ZERO
+		and cfg.safe_velocity(Vector3(3.0, 4.0, 0.0)) == Vector3(3.0, 4.0, 0.0), "velocity envelope")
+	check(cfg.purchase_refusal(999, 0, 1000) == R.UNKNOWN_UPGRADE and cfg.purchase_refusal(BalanceIds.Upgrade.NONE, 0, 1000) == R.UNKNOWN_UPGRADE,
+		"unknown upgrade refused")
+	check(cfg.purchase_refusal(BalanceIds.Upgrade.MOVE_SPEED, -1, 1000) == R.INVALID_LEVEL, "negative level refused")
+	check(cfg.purchase_refusal(BalanceIds.Upgrade.DODGE_CHARGES, 2, 100000) == R.MAXED, "maxed tier refused")
+	check(cfg.purchase_refusal(BalanceIds.Upgrade.MOVE_SPEED, 0, 99) == R.UNAFFORDABLE and cfg.purchase_refusal(BalanceIds.Upgrade.MOVE_SPEED, 0, 100) == R.OK,
+		"affordability boundary")
+	check(BalanceIds.reason_text(R.UNAFFORDABLE) != "" and BalanceIds.reason_text(R.OK) == "", "refusal texts")
+
+
+## PBZ-011: validation rejects inconsistent tables, identifiers are unique and stable, and the
+## fingerprint follows every value and refuses mismatched builds at the handshake.
+func test_balance_validation_and_identity() -> void:
+	var bad := {
+		"negative speed": func(c: BalanceConfig) -> void: c.move_speed = -1.0,
+		"nonfinite gravity": func(c: BalanceConfig) -> void: c.gravity = INF,
+		"descending marker": func(c: BalanceConfig) -> void: c.marker_rates = PackedFloat64Array([1.0, 5.0, 3.0, 8.0, 10.0, 15.0, 20.0]),
+		"marker table length": func(c: BalanceConfig) -> void: c.marker_rates = PackedFloat64Array([1.0, 3.0]),
+		"hopper reload length": func(c: BalanceConfig) -> void: c.hopper_reload_seconds = PackedFloat64Array([1.0]),
+		"aura tiers": func(c: BalanceConfig) -> void: c.aura_thresholds = PackedInt32Array([0, 5]),
+		"duplicate upgrade": func(c: BalanceConfig) -> void: c.upgrades.append(c.upgrades[0]),
+		"missing upgrade": func(c: BalanceConfig) -> void: c.upgrades.remove_at(0),
+		"four charges": func(c: BalanceConfig) -> void: c.start_dodge_charges = 2,
+		"zero weights": func(c: BalanceConfig) -> void: c.objective_mode_weights = PackedFloat64Array([0.0, 0.0, 0.0, 0.0]),
+		"envelope below base": func(c: BalanceConfig) -> void: c.max_safe_speed = 5.0,
+		"uncapped tier prices": func(c: BalanceConfig) -> void: c.spec(BalanceIds.Upgrade.MOVE_SPEED).tier_prices = PackedInt32Array([1]),
+	}
+	for label: String in bad:
+		var c := BalanceConfig.new()
+		(bad[label] as Callable).call(c)
+		check(not c.validate().is_empty(), "validation rejects: %s" % label)
+	var keys := {}
+	var cfg := BalanceConfig.new()
+	for s in cfg.upgrades:
+		keys[s.key] = true
+		check(cfg.spec_by_key(s.key) == s and cfg.spec(s.id) == s, "lookup %s" % s.key)
+	check(keys.size() == BalanceIds.Upgrade.size() - 1, "one catalogue entry per upgrade id")
+	check(BalanceIds.Upgrade.MOVE_SPEED == 1 and BalanceIds.Upgrade.BARREL_TIER == 25 and BalanceIds.ScoreEvent.OBJECTIVE_SECOND == 12
+		and BalanceIds.AuraTier.SUPER_GOD_MAN == 7 and BalanceIds.Reward.LOOT_TREASURE == 7, "stable wire codes")
+	var other := BalanceConfig.new()
+	check(other.fingerprint() == cfg.fingerprint(), "fingerprint deterministic")
+	other.score_hit = 2
+	check(other.fingerprint() != cfg.fingerprint(), "fingerprint follows a scalar")
+	other = BalanceConfig.new()
+	other.spec(BalanceIds.Upgrade.BARREL_TIER).tier_prices[0] = 81
+	check(other.fingerprint() != cfg.fingerprint(), "fingerprint follows the catalogue")
+	var ctx := {excluded = {}, pending = [], roster = {host = {user_id = "host", away = false}}, state = "lobby",
+		late_join = false, capacity = 8, peer_id = 5, restoring = false}
+	var hello := {game = Product.app_id(), protocol = Product.protocol_version(), app_version = Product.version(), balance = Balance.fingerprint(), user_id = "u2"}
+	check(Session.admission(hello, "", ctx).reason == "", "same balance admitted")
+	hello.balance = other.fingerprint()
+	check(Session.admission(hello, "", ctx).reason.contains("gameplay values"), "different balance refused")
+	hello.erase("balance")
+	check(Session.admission(hello, "", ctx).reason.contains("gameplay values"), "missing balance refused")
+	check(Session._hello().get("balance", "") == Balance.fingerprint(), "the client hello carries the fingerprint")
 
 
 ## Tasks 15-16, 9: reservations on the host (no network needed), the session section and the
@@ -1186,7 +1327,7 @@ func test_pbz_application_isolation() -> void:
 		"a PBZ code lookup can never resolve an MFT or O.N.L.Y. lobby ID")
 	var ctx := {excluded = {}, pending = [], roster = {host = {user_id = "host", away = false}}, state = "lobby",
 		late_join = false, capacity = 8, peer_id = 5, restoring = false}
-	var own := {game = "PBZ", protocol = Product.protocol_version(), app_version = Product.version(), user_id = "u2"}
+	var own := {game = "PBZ", protocol = Product.protocol_version(), app_version = Product.version(), balance = Balance.fingerprint(), user_id = "u2"}
 	check(Session.admission(own, "", ctx).reason == "", "PBZ client admitted")
 	var mft := {game = "MFT", protocol = 5, app_version = "1.1.0", user_id = "u2"}
 	check(Session.admission(mft, "", ctx).reason.contains("different game"), "MFT 1.1.0 client refused despite the same protocol")

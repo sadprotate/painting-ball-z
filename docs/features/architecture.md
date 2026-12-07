@@ -29,7 +29,7 @@ The four classes below are kept current as roadmap tasks land. "Inherited" means
 | Team mode as a project setting (`teams/enabled`); capacity 1..8 | Host chooses Team/FFA per lobby; capacity 2–8 with a two-player start minimum | PBZ-177 |
 | Team, party and colour changes only in the lobby | Team switching through Tab during a match | PBZ-073 |
 | Host movement plausibility check (speed against walk speed since PBZ-010, teleport budget) | Must accept dodges, knockback, pads, portals, variable gravity and purchased speed | PBZ-026 |
-| `PlayerConfig` movement values (walk 3.5 m/s, jump 5.6, gravity 18; sprint removed by PBZ-010) | BALANCE.md values in the central balance configuration | PBZ-011, PBZ-014 |
+| `PlayerConfig` movement values (walk 3.5 m/s, jump 5.6, gravity 18; sprint removed by PBZ-010) | BALANCE.md values in the central balance configuration: `BalanceConfig` exists (PBZ-011, progression.md); the controller switches to it in PBZ-014 | PBZ-011, PBZ-014 |
 | One map scene per match (`game/match_scene`, `MatchWorld`) | A different arena every round, load barrier between rounds | PBZ-179, PBZ-088 |
 | Development keys F7 (voice setup preview), F8 (client interruption), F9 (host crash) | F4 inspection and F5 developer menu; consolidate F7–F9 | PBZ-153 |
 | Neutral grey MFT theme (`ui/theme/mft_theme.tres`), placeholder sounds | Original anime arcade presentation and audio | PBZ-124 to PBZ-150 |
@@ -69,7 +69,7 @@ Rules for every new system (CLAUDE.md §4.2), using the inherited extension poin
 | `audio/` | Audio manager (`Audio`), sound library resource, voice (`audio/voice/`, disabled in Painting Ball Z by PBZ-009, kept internally), acoustics (`audio/acoustics/`) | No |
 | `assets/audio/` | Generated placeholder sounds: `ui/`, `music/`, `player/`, `interactions/`, `environment/`. Demo-only: `interactions/ball_*` | No |
 | `ui/` | Theme, screens, dialogs, overlays, HUD (no networking calls except through `Session`/`Online`/`Admin`/`Voice`) | No |
-| `game/` | Reusable gameplay systems: player character, rig, camera, interaction, networked objects, surfaces, appearance, gameplay noise, `MatchWorld` | No |
+| `game/` | Reusable gameplay systems: player character, rig, camera, interaction, networked objects, surfaces, appearance, gameplay noise, `MatchWorld`; Painting Ball Z systems such as `game/balance/` (central balance configuration, PBZ-011) | No |
 | `world/` | Map content only: Painting Ball Z arenas (from PBZ-176; absent until then). The inherited demonstration map is a test fixture in `tests/fixtures/test_map/` (PBZ-010). Removing a map never removes `game/` systems | No |
 | `tests/` | Automated checks: `unit/`, `probes/`, `e2e/` (ENet pairs and groups), `run_regression.sh`, `perf_run.ps1`, `core_config_test.gd` (testing_diagnostics.md). Not exported | No |
 | `tools/` | Developer scripts, not exported: `export_windows.ps1` (export + package), `check_dll_dependencies.py`, `launch_instances.ps1`, `import_eos_credentials.py`, `generate_audio.py` + `build_audio_library.gd` (placeholder sounds), `build_test_map.gd` (fixture map generator, writes `tests/fixtures/test_map/`) | No |

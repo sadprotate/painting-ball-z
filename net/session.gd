@@ -831,7 +831,7 @@ func _reset_session() -> void:
 func _hello() -> Dictionary:
 	var hello := {
 		game = Product.app_id(), app_version = Product.version(),
-		protocol = Product.protocol_version(), user_id = local_user_id(), name = Settings.get_player_name(),
+		protocol = Product.protocol_version(), balance = Balance.fingerprint(), user_id = local_user_id(), name = Settings.get_player_name(),
 		epoch = epoch, rejoin = _rejoin_hint or recovery.is_active(), match_id = match_id, chat = chat_history.size(),
 	}
 	var me := WorldSync.local_player()
@@ -931,6 +931,8 @@ static func admission(hello: Dictionary, transport_user_id: String, ctx: Diction
 	if int(hello.get("protocol", -1)) != Product.protocol_version():
 		return _refusal("Incompatible version: the host runs %s (network protocol %d); you run %s (protocol %d). Use the same game version." % [
 			Product.version(), Product.protocol_version(), TextRules.sanitize_chat(str(hello.get("app_version", "?")), VERSION_LABEL_MAX), int(hello.get("protocol", -1))])
+	if str(hello.get("balance", "")) != Balance.fingerprint():  # PBZ-011: same gameplay configuration
+		return _refusal("Incompatible game data: the host runs %s with different gameplay values. Use the same game build." % Product.version())
 	var claimed := str(hello.get("user_id", ""))
 	if claimed == "" or (transport_user_id != "" and transport_user_id != claimed):
 		return _refusal("Your identity could not be verified.")

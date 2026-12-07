@@ -38,7 +38,7 @@ What application-level isolation separates, and what stays shared:
 | --- | --- | --- |
 | Public lobby browser | Yes | EOS lobby `bucket_id` = `Product.app_id()` (`PBZ`); searches filter by that bucket (`net/eos/eos_provider.gd`). MFT's bucket is `MFT` |
 | Join by code | Yes | Lobby ID = alphanumeric app ID + code (`LobbyCode.lobby_id_for`: `PBZ7K2QP9`). The same code typed into MFT looks up `MFT7K2QP9` |
-| Join handshake | Yes | `Session` admission refuses a hello whose `game` differs: "This lobby belongs to a different game."; protocol must match too |
+| Join handshake | Yes | `Session` admission refuses a hello whose `game` differs: "This lobby belongs to a different game."; protocol must match too, and the balance fingerprint (PBZ-011, progression.md) |
 | Recovery snapshots | Yes | `SnapshotTransfer.envelope_problem` rejects envelopes of another game ("snapshot of another game") or protocol |
 | Local data | Yes | `%APPDATA%\Sad Dev\PBZ`: settings, EOS cache directory, rejoin record, logs, ENet lobby records |
 | EOS player identity (PUID) | **No** | The EOS SDK keeps the Device ID credential in Windows Credential Manager per Windows user and EOS product (`eos-sdk:<ProductId>:1`), so the same Windows user has the same PUID in MFT and Painting Ball Z |

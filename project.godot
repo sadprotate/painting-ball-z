@@ -76,6 +76,7 @@ project/assembly_name="PBZ"
 
 [game]
 
+balance_config="res://game/balance/default_balance.tres"
 controller_enabled=true
 match_scene="res://tests/fixtures/test_map/test_map.tscn"
 player_config="res://game/player/default_player_config.tres"

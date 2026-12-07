@@ -4086,3 +4086,116 @@ func test_projectile_hits() -> void:
 	var balance := BalanceConfig.new()
 	balance.projectile_radius = -0.01
 	check(balance.validate().has("projectile_radius must be between 0 and 0.1 m"), "projectile hits: invalid projectile radius refused")
+
+
+## PBZ-040 (CMB-06, CMB-20): the firing-order ledger releases results strictly in firing order, each
+## exactly once, whatever order they arrive in (randomized); a later close hit waits for an earlier
+## long shot; duplicates and unknown numbers release nothing; beyond CAPACITY the oldest shot is
+## named for a forced miss.
+func test_shot_ledger() -> void:
+	var ledger := ShotLedger.new()
+	for seq in [1, 2, 3]:
+		ledger.add(seq)
+	var early := ledger.resolve(2, {kind = ProjectileFlight.Kind.HEAD})  # the close shot lands first
+	var dup := ledger.resolve(2, {kind = ProjectileFlight.Kind.WORLD})
+	var unknown := ledger.resolve(9, {kind = ProjectileFlight.Kind.WORLD})
+	var released := ledger.resolve(1, {kind = ProjectileFlight.Kind.EXPIRED})  # the long shot expires later
+	check(early.is_empty() and dup.is_empty() and unknown.is_empty() and released.size() == 2 and int(released[0][0]) == 1
+		and int(released[1][0]) == 2 and int(released[1][1].kind) == ProjectileFlight.Kind.HEAD and ledger.size() == 1,
+		"shot ledger: a later close hit waits for the earlier long shot; duplicates and unknown shots release nothing")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 40
+	var ok := true
+	for trial in 50:
+		var l := ShotLedger.new()
+		var n := rng.randi_range(1, 120)
+		var order: Array[int] = []
+		for seq in range(1, n + 1):
+			l.add(seq)
+			order.append(seq)
+		for i in range(order.size() - 1, 0, -1):
+			var j := rng.randi_range(0, i)
+			var swap := order[i]
+			order[i] = order[j]
+			order[j] = swap
+		var out: Array[int] = []
+		for seq in order:
+			for pair: Array in l.resolve(seq, {kind = seq % 5}):
+				out.append(int(pair[0]))
+				ok = ok and int(pair[1].kind) == int(pair[0]) % 5
+			l.resolve(seq, {kind = 0})  # repeated delivery
+		ok = ok and out == range(1, n + 1) and l.size() == 0
+	check(ok, "shot ledger: any arrival order releases every shot once, in firing order (50 random trials)")
+	var full := ShotLedger.new()
+	var named: Array[int] = []
+	for seq in range(1, ShotLedger.CAPACITY + 3):
+		var oldest := full.add(seq)
+		if oldest >= 0:
+			named.append(oldest)
+			full.resolve(oldest, {kind = ProjectileFlight.Kind.EXPIRED, forced = true})
+	check(named == [1, 2] and full.size() == ShotLedger.CAPACITY and full.add(5) == -1, "shot ledger: bounded, the oldest shot named for a forced miss, repeated numbers ignored")
+	full.clear()
+	check(full.size() == 0 and full.resolve(10, {kind = 0}).is_empty(), "shot ledger: cleared with the round")
+
+
+## PBZ-040: terminal result records round-trip; 60 fit below the EOS limit; inconsistent records
+## (player hit without a player, miss naming one, unknown kind, unusable point) are refused.
+func test_result_codec() -> void:
+	var hit := ResultCodec.decode(ResultCodec.encode(3, 70000, ProjectileFlight.Kind.HEAD, 5, 0, Vector3(1.5, 2.25, -3), false, false))
+	var miss := ResultCodec.decode(ResultCodec.encode(260, 7, ProjectileFlight.Kind.WORLD, -1, -1, Vector3(4, 0, 4), true, true))
+	check(int(hit.order) == 3 and int(hit.seq) == 70000 & 0xFFFF and int(hit.kind) == ProjectileFlight.Kind.HEAD and int(hit.target_order) == 5
+		and int(hit.index) == 0 and (hit.point as Vector3) == Vector3(1.5, 2.25, -3) and not hit.forced and not hit.muzzle
+		and int(miss.order) == 4 and int(miss.target_order) == -1 and int(miss.index) == -1 and miss.forced and miss.muzzle,
+		"result codec: hits and misses round-trip (%s / %s)" % [str(hit), str(miss)])
+	var packet := PackedByteArray()
+	for i in ResultCodec.MAX_PER_PACKET:
+		packet.append_array(ResultCodec.encode(i % 8, i, ProjectileFlight.Kind.BODY, (i + 1) % 8, 1, Vector3(i, 1, -i)))
+	var over := packet.duplicate()
+	over.append_array(ResultCodec.encode(0, 0, 0, -1, -1, Vector3.ZERO))
+	var bad := packet.duplicate()
+	bad.encode_u8(ResultCodec.RECORD_SIZE * 2 + 4, ResultCodec.NO_TARGET)  # a body hit without a player
+	var no_target_hit := ResultCodec.encode(1, 1, ProjectileFlight.Kind.BODY, -1, 1, Vector3.ZERO)
+	var miss_with_target := ResultCodec.encode(1, 1, ProjectileFlight.Kind.OUT, 2, -1, Vector3.ZERO)
+	var bad_kind := ResultCodec.encode(1, 1, 9, -1, -1, Vector3.ZERO)
+	var bad_point := ResultCodec.encode(1, 1, ProjectileFlight.Kind.WORLD, -1, -1, Vector3.ZERO)
+	bad_point.encode_float(6, NAN)
+	check(ResultCodec.decode_batch(packet).size() == ResultCodec.MAX_PER_PACKET and var_to_bytes(packet).size() + 16 <= EOS_PACKET_LIMIT
+		and ResultCodec.decode_batch(over).is_empty() and ResultCodec.decode_batch(packet.slice(0, 20)).is_empty()
+		and ResultCodec.decode_batch(bad).size() == ResultCodec.MAX_PER_PACKET - 1 and ResultCodec.decode(no_target_hit).is_empty()
+		and ResultCodec.decode(miss_with_target).is_empty() and ResultCodec.decode(bad_kind).is_empty() and ResultCodec.decode(bad_point).is_empty(),
+		"result codec: %d records = %d bytes (RPC argument %d B), oversized/partial packets and inconsistent records refused" % [
+		ResultCodec.MAX_PER_PACKET, packet.size(), var_to_bytes(packet).size()])
+
+
+## PBZ-040: a terminal result ends its ball by "user/seq16" key, and a broadcast arriving after the
+## result never draws that shot; keys are remembered within a bound.
+func test_paintball_results() -> void:
+	var view := PaintballView.new()
+	var g := Ballistics.gravity(Balance.active(), 1.0)
+	view.add_ball(1000.0, Vector3.ZERO, Vector3(0, 0, -24), g, Vector3.ZERO, Color.RED, "a/1")
+	view.add_ball(1000.0, Vector3.ZERO, Vector3(0, 0, -24), g, Vector3.ZERO, Color.RED, "a/2")
+	var ended := view.end_ball("a/1")
+	var early := view.end_ball("b/7")  # the result came first
+	view.add_ball(1000.0, Vector3.ZERO, Vector3(0, 0, -24), g, Vector3.ZERO, Color.RED, "b/7")
+	check(ended and not early and view.count() == 1 and view.ended_by_result == 1 and not view.end_ball(""),
+		"paintball results: a result ends its ball; a late broadcast of an ended shot is not drawn")
+	for i in PaintballView.MAX_ENDED_KEYS + 1:
+		view.end_ball("c/%d" % i)
+	view.add_ball(1000.0, Vector3.ZERO, Vector3(0, 0, -24), g, Vector3.ZERO, Color.RED, "c/0")
+	check(view.count() == 2 and view._ended.size() == PaintballView.MAX_ENDED_KEYS, "paintball results: remembered keys bounded (oldest forgotten)")
+	# A stamp unwrapped without a host clock (about -9.2e18 ms) would never advance: refused, and the
+	# step and the host flight end such times instead of looping.
+	view.add_ball(-9.2e18, Vector3.ZERO, Vector3(0, 0, -24), g, Vector3.ZERO, Color.RED, "d/1")
+	view._stamp.append(9.0e18)
+	view._t.append(9.0e18)
+	view._origin.append(Vector3.ZERO)
+	view._velocity.append(Vector3(0, 0, -24))
+	view._gravity.append(g)
+	view._offset.append(Vector3.ZERO)
+	view._color.append(Color.RED)
+	view._key.append("d/2")
+	view.step(null, 9.0e18 + 5000.0)  # the two ordinary balls end at their lifetime, the huge one at once
+	var flight := ProjectileFlight.launch("x", 1, 9.0e18, Vector3.ZERO, Vector3(0, 0, -24), g, 8.0)
+	check(view.count() == 0 and int(flight.advance(null, 9.0e18 + 5000.0, null).get("kind", -1)) == ProjectileFlight.Kind.EXPIRED,
+		"paintball results: unusable huge times refused or ended, never looped")
+	view.free()

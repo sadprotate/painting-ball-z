@@ -89,6 +89,8 @@ func advance(space: PhysicsDirectSpaceState3D, to_ms: float, world: MatchWorld, 
 	var end := minf(to_ms, end_time())
 	while t < end:
 		var t1 := minf(end, t + MAX_STEP_MS)
+		if not t1 > t:
+			return _result(Kind.EXPIRED, position_at(t), Vector3.ZERO, t)  # no progress (unusable times)
 		var a := position_at(t)
 		var b := position_at(t1)
 		var wall := {}

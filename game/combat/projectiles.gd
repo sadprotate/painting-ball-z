@@ -24,6 +24,12 @@ extends Node
 ## `rewind_ms(shooter)` earlier, ball radius `projectile_radius`): BODY or HEAD with the target;
 ## a shot whose origin no recent eye of the shooter can see ends at once on that wall
 ## (`muzzle_blocked`).
+## PBZ-040 (CMB-06, CMB-20): one terminal result per accepted shot. The host keeps a ShotLedger per
+## shooter and announces results in firing order (`shot_resolved`: a later close hit waits for an
+## earlier long shot; at most ShotLedger.CAPACITY held, beyond it the oldest shot is voided as a
+## forced miss), and sends every result as an 18-byte ResultCodec record (`_rpc_results`, reliable,
+## batched per physics frame): hits to everyone, misses only to the shooter. Every peer announces
+## them with `shot_result` (presentation: the ball ends; hit feedback later).
 ## Nothing here is recoverable state: records, flights, histories and balls are transient
 ## (projectiles in flight at a host migration are voided, combat.md); everything resets with the
 ## match world and the host.
@@ -35,6 +41,13 @@ signal remote_shot(user_id: String, shot: Dictionary)
 ## normal, time (host ms), collider (world hits), target and part (player hits), muzzle (true when
 ## the shot started behind geometry)}.
 signal flight_ended(user_id: String, seq: int, result: Dictionary)
+## Host, PBZ-040: the same results per shooter in firing order (sequence order of acceptance), each
+## exactly once; the input of accuracy chains (PBZ-041). Forced misses carry `forced = true`.
+signal shot_resolved(user_id: String, seq: int, result: Dictionary)
+## Every peer, PBZ-040: a terminal result for presentation: {kind, target (user id or ""), index
+## (hit volume or -1), point, forced, muzzle}; seq is the low 16 bits. Peers receive every hit and
+## their own misses; the host announces all.
+signal shot_result(user_id: String, seq: int, result: Dictionary)
 
 ## Host: projectiles in flight at most (8 players × 20 shots/s × 8 s lifetime = 1280; the oldest
 ## ends as expired beyond it).
@@ -46,7 +59,9 @@ const LOCAL_MUZZLE := Vector3(0.14, -0.13, -0.45)
 ## packets refused (malformed), largest packet in bytes, records of unknown shooters.
 var stats := {records_sent = 0, packets_sent = 0, bytes_sent = 0, records_received = 0, packets_received = 0,
 	bad_packets = 0, largest_packet = 0, unknown_shooter = 0, flights_started = 0, flights_overflow = 0,
-	ended_world = 0, ended_out = 0, ended_expired = 0, ended_body = 0, ended_head = 0, muzzle_blocked = 0}
+	ended_world = 0, ended_out = 0, ended_expired = 0, ended_body = 0, ended_head = 0, muzzle_blocked = 0,
+	resolved = 0, ledger_overflow = 0, results_sent = 0, result_packets = 0, results_received = 0, bad_results = 0,
+	no_clock = 0}
 ## Host: user id -> PoseHistory.
 ## PBZ-039: recent one-way delays of each client's fire requests, user id -> [[host ms received,
 ## host ms received - stamp], ...] (at most FIRE_DELAY_SAMPLES, FIRE_DELAY_WINDOW_MS old).
@@ -56,6 +71,9 @@ const FIRE_DELAY_WINDOW_MS := 3000.0
 var histories: Dictionary = {}
 
 var _out := PackedByteArray()  # host: records waiting for the next packets
+var _ledgers: Dictionary = {}  # host: user id -> ShotLedger
+var _hits_out := PackedByteArray()  # host: hit results for every peer (this physics frame)
+var _misses_out: Dictionary = {}  # host: user id -> miss results for that shooter only
 var _send_accum := 0.0
 var _flights: Array[ProjectileFlight] = []  # host, oldest first
 var _view: PaintballView
@@ -66,6 +84,7 @@ func _ready() -> void:
 	Markers.shot_fired.connect(_on_shot_fired)
 	Markers.local_shot.connect(_on_local_shot)
 	remote_shot.connect(_on_remote_shot)
+	shot_result.connect(_on_shot_result)
 	Session.state_changed.connect(_on_state)
 	Session.host_changed.connect(func(_user: String) -> void: _reset())
 
@@ -75,6 +94,9 @@ func _reset() -> void:
 	histories.clear()
 	fire_delays.clear()
 	_flights.clear()
+	_ledgers.clear()
+	_hits_out.clear()
+	_misses_out.clear()
 	if is_instance_valid(_view):
 		_view.clear()
 
@@ -120,7 +142,13 @@ func describe() -> String:
 	return "shots sent %d in %d packets (largest %d B), received %d in %d, refused %d · %d in flight (world %d, body %d, head %d, out %d, expired %d, muzzle %d) · %d balls drawn" % [
 		stats.records_sent, stats.packets_sent, stats.largest_packet, stats.records_received, stats.packets_received, stats.bad_packets,
 		_flights.size(), stats.ended_world, stats.ended_body, stats.ended_head, stats.ended_out, stats.ended_expired, stats.muzzle_blocked,
-		visual_count()]
+		visual_count()] + " · results sent %d in %d, received %d, resolved in order %d, ledger overflow %d" % [stats.results_sent,
+		stats.result_packets, stats.results_received, stats.resolved, stats.ledger_overflow]
+
+
+## Host, PBZ-040: shots of `user` held in its ledger (in flight, or ended and waiting for an earlier one).
+func pending_shots(user: String) -> int:
+	return (_ledgers[user] as ShotLedger).size() if _ledgers.has(user) else 0
 
 
 ## Host: projectiles still in flight.
@@ -159,7 +187,7 @@ func _gravity() -> Vector3:
 
 # --- Visuals (every peer) ---------------------------------------------------------------------
 
-func _on_local_shot(_seq: int, shot: Dictionary) -> void:
+func _on_local_shot(seq: int, shot: Dictionary) -> void:
 	var v := view()
 	var player := WorldSync.local_player()
 	if v == null or player == null:
@@ -168,7 +196,7 @@ func _on_local_shot(_seq: int, shot: Dictionary) -> void:
 	var speed := loadout.launch_speed() if loadout != null else Balance.active().barrel_speed_at(0)
 	var aim := player.crosshair_transform()
 	v.add_ball(float(shot.stamp), shot.origin, Ballistics.launch_velocity(shot.direction, speed), _gravity(),
-		aim.basis * LOCAL_MUZZLE, paint_color(player.user_id))
+		aim.basis * LOCAL_MUZZLE, paint_color(player.user_id), "%s/%d" % [player.user_id, seq & 0xFFFF])
 
 
 func _on_remote_shot(user: String, shot: Dictionary) -> void:
@@ -181,7 +209,12 @@ func _on_remote_shot(user: String, shot: Dictionary) -> void:
 		# The leading hand holds the barrel (StickmanHitboxes glove_l); the muzzle is just ahead of it.
 		var pose := shooter.hit_pose()
 		offset = pose.a[7] + (shot.direction as Vector3) * 0.15 - (shot.origin as Vector3)
-	v.add_ball(float(shot.stamp), shot.origin, shot.velocity, _gravity(), offset, paint_color(user))
+	v.add_ball(float(shot.stamp), shot.origin, shot.velocity, _gravity(), offset, paint_color(user), "%s/%d" % [user, int(shot.seq) & 0xFFFF])
+
+
+func _on_shot_result(user: String, seq: int, _result: Dictionary) -> void:
+	if is_instance_valid(_view):
+		_view.end_ball("%s/%d" % [user, seq & 0xFFFF])
 
 
 # --- Host -------------------------------------------------------------------------------------
@@ -190,8 +223,21 @@ func _on_shot_fired(user: String, shot: Dictionary) -> void:
 	if not Session.is_host:
 		return
 	var loadout := shot.loadout as Loadout
+	var seq := int(shot.seq)
 	if user != Session.local_user_id():
 		_note_fire_delay(user, float(shot.time))
+	# Presentation first (broadcast record, the host's ball), so an immediate result can end it.
+	_out.append_array(ShotCodec.encode(_order(user), seq, int(shot.time), shot.origin, shot.direction,
+		loadout.barrel_tier if loadout != null else 0))
+	if user != Session.local_user_id():
+		remote_shot.emit(user, {seq = seq & 0xFFFF, stamp = int(shot.time), origin = shot.origin,
+			direction = shot.direction, barrel = loadout.barrel_tier if loadout != null else 0, velocity = shot.velocity})
+	if not _ledgers.has(user):
+		_ledgers[user] = ShotLedger.new()
+	var oldest := (_ledgers[user] as ShotLedger).add(seq)
+	if oldest >= 0:
+		stats.ledger_overflow += 1
+		_void_flight(user, oldest)
 	var flight := ProjectileFlight.launch(user, int(shot.seq), float(shot.time), shot.origin, shot.velocity, _gravity(),
 		Balance.active().projectile_lifetime, rewind_ms(user), Balance.active().projectile_radius)
 	stats.flights_started += 1
@@ -205,15 +251,27 @@ func _on_shot_fired(user: String, shot: Dictionary) -> void:
 	else:
 		_flights.append(flight)
 	if _flights.size() > MAX_FLIGHTS:
-		var oldest := _flights.pop_front() as ProjectileFlight
+		var first := _flights.pop_front() as ProjectileFlight
 		stats.flights_overflow += 1
-		_end_flight(oldest, {kind = ProjectileFlight.Kind.EXPIRED, point = oldest.position_at(oldest.t), normal = Vector3.ZERO, time = oldest.t})
-	var order := int(Session.roster.get(user, {}).get("order", 0))
-	_out.append_array(ShotCodec.encode(order, int(shot.seq), int(shot.time), shot.origin, shot.direction,
-		loadout.barrel_tier if loadout != null else 0))
-	if user != Session.local_user_id():
-		remote_shot.emit(user, {seq = int(shot.seq) & 0xFFFF, stamp = int(shot.time), origin = shot.origin,
-			direction = shot.direction, barrel = loadout.barrel_tier if loadout != null else 0, velocity = shot.velocity})
+		_end_flight(first, {kind = ProjectileFlight.Kind.EXPIRED, point = first.position_at(first.t), normal = Vector3.ZERO, time = first.t})
+
+
+## Host: the ledger overflowed: the shot `seq` of `user` ends at once as a forced miss (its flight,
+## if still flying, is voided).
+func _void_flight(user: String, seq: int) -> void:
+	for i in _flights.size():
+		var flight := _flights[i]
+		if flight.user == user and flight.seq == seq:
+			_flights.remove_at(i)
+			_end_flight(flight, {kind = ProjectileFlight.Kind.EXPIRED, point = flight.position_at(flight.t), normal = Vector3.ZERO,
+				time = flight.t, forced = true})
+			return
+	_finish(user, seq, {kind = ProjectileFlight.Kind.EXPIRED, point = Vector3.ZERO, normal = Vector3.ZERO, time = Session.host_msec(),
+		forced = true})
+
+
+func _order(user: String) -> int:
+	return int(Session.roster.get(user, {}).get("order", 0))
 
 
 func _physics_process(delta: float) -> void:
@@ -221,6 +279,7 @@ func _physics_process(delta: float) -> void:
 		return
 	_record_poses()
 	_advance_flights()
+	_flush_results()
 	_send_accum += delta
 	var interval := 1.0 / maxf(1.0, float(ProjectSettings.get_setting("game/shot_send_rate", 30.0)))
 	if _send_accum >= interval:
@@ -266,13 +325,54 @@ func _advance_flights() -> void:
 
 
 func _end_flight(flight: ProjectileFlight, result: Dictionary) -> void:
-	match int(result.kind):
+	_finish(flight.user, flight.seq, result)
+
+
+## Host: the one terminal result of shot `seq` of `user`: statistics, `flight_ended`, the ledger
+## (`shot_resolved` in firing order), the result records and the host's own presentation.
+func _finish(user: String, seq: int, result: Dictionary) -> void:
+	var kind := int(result.kind)
+	match kind:
 		ProjectileFlight.Kind.WORLD: stats.ended_world += 1
 		ProjectileFlight.Kind.OUT: stats.ended_out += 1
 		ProjectileFlight.Kind.EXPIRED: stats.ended_expired += 1
 		ProjectileFlight.Kind.HEAD: stats.ended_head += 1
 		_: stats.ended_body += 1
-	flight_ended.emit(flight.user, flight.seq, result)
+	flight_ended.emit(user, seq, result)
+	if _ledgers.has(user):
+		for released: Array in (_ledgers[user] as ShotLedger).resolve(seq, result):
+			stats.resolved += 1
+			shot_resolved.emit(user, int(released[0]), released[1])
+	var target := str(result.get("target", ""))
+	var point: Vector3 = result.get("point", Vector3.ZERO)
+	var forced := bool(result.get("forced", false))
+	var muzzle := bool(result.get("muzzle", false))
+	var index := int(result.get("index", -1))
+	var record := ResultCodec.encode(_order(user), seq, kind, _order(target) if target != "" else -1, index, point, forced, muzzle)
+	if target != "":
+		_hits_out.append_array(record)
+	elif user != Session.local_user_id():
+		var queued: PackedByteArray = _misses_out.get(user, PackedByteArray())  # a copy: stored back below
+		queued.append_array(record)
+		_misses_out[user] = queued
+	shot_result.emit(user, seq & 0xFFFF, {kind = kind, target = target, index = index, point = point, forced = forced, muzzle = muzzle})
+
+
+## Host: this frame's results to every client (reliable): every hit, and each client's own misses.
+func _flush_results() -> void:
+	if _hits_out.is_empty() and _misses_out.is_empty():
+		return
+	var chunk := ResultCodec.RECORD_SIZE * ResultCodec.MAX_PER_PACKET
+	for peer in multiplayer.get_peers():
+		var data := _hits_out.duplicate()
+		data.append_array(_misses_out.get(Session.user_for_peer(peer), PackedByteArray()))
+		for at in range(0, data.size(), chunk):
+			var packet := data.slice(at, mini(at + chunk, data.size()))
+			stats.results_sent += packet.size() / ResultCodec.RECORD_SIZE
+			stats.result_packets += 1
+			WorldSync.send_gameplay(func() -> void: _rpc_results.rpc_id(peer, packet), true)
+	_hits_out.clear()
+	_misses_out.clear()
 
 
 func _record_poses() -> void:
@@ -321,8 +421,12 @@ func _rpc_shots(packet: Variant) -> void:
 		stats.bad_packets += 1
 		return
 	stats.packets_received += 1
+	var host_now := Session.host_msec()
+	if not is_finite(host_now):
+		stats.no_clock += 1  # joined moments ago: no host time to place the balls in yet (cosmetic)
+		return
 	var me := Session.local_user_id()
-	var now := roundi(Session.host_msec())
+	var now := roundi(host_now)
 	var balance := Balance.active()
 	for record: Dictionary in records:
 		stats.records_received += 1
@@ -336,6 +440,28 @@ func _rpc_shots(packet: Variant) -> void:
 		remote_shot.emit(user, {seq = int(record.seq), stamp = ShotCodec.unwrap(int(record.stamp), now), origin = record.origin,
 			direction = record.direction, barrel = barrel,
 			velocity = Ballistics.launch_velocity(record.direction, balance.barrel_speed_at(barrel))})
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_results(packet: Variant) -> void:
+	if Session.is_host or Session.state != Session.State.ACTIVE:
+		return
+	if not packet is PackedByteArray:
+		stats.bad_results += 1
+		return
+	var records := ResultCodec.decode_batch(packet)
+	if records.is_empty():
+		stats.bad_results += 1
+		return
+	for record: Dictionary in records:
+		stats.results_received += 1
+		var user := _user_for_order(int(record.order))
+		var target := _user_for_order(int(record.target_order)) if int(record.target_order) >= 0 else ""
+		if user == "" or (int(record.target_order) >= 0 and target == ""):
+			stats.unknown_shooter += 1
+			continue
+		shot_result.emit(user, int(record.seq), {kind = int(record.kind), target = target, index = int(record.index),
+			point = record.point, forced = record.forced, muzzle = record.muzzle})
 
 
 func _user_for_order(order: int) -> String:

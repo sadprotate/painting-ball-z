@@ -3860,6 +3860,11 @@ const HITS_CLIENT_POS := Vector3(5, 0, 36)
 ## leads can only work on those, reversals during the flight miss by design. Pass: at least 10
 ## steady shots and 90 % of them on target (`--e2e-steady-min`, default 0.9), 50 % of all shots.
 ## No other outcome than a world contact or a hit on the intended target; one result per shot.
+## PBZ-040 (CMB-06, CMB-20): before the phases the host fires a lob over the client, then a direct
+## head shot: the head shot's flight ends first, but the ledger releases the lob first. Throughout,
+## every shooter's results are released once each in firing order and the ledger ends empty without
+## overflow; the client reports the results it received: every own result (hits and misses), every
+## hit on it, no other player's misses, every ball ended.
 func _host_hits() -> bool:
 	if not await _host_until_active(): return false
 	var me := WorldSync.local_player()
@@ -3874,6 +3879,12 @@ func _host_hits() -> bool:
 	var seen := {}
 	var fired := {}  # "user/seq" -> {stamp, origin}
 	var duplicates := [0]
+	var totals := {client_shots = 0, client_hits = 0, hits_on_client = 0}
+	var released := {}  # shooter -> sequence numbers in release order
+	Projectiles.shot_resolved.connect(func(user: String, seq: int, _result: Dictionary) -> void:
+		if not released.has(user):
+			released[user] = []
+		(released[user] as Array).append(seq))
 	Markers.shot_fired.connect(func(user: String, shot: Dictionary) -> void:
 		fired["%s/%d" % [user, int(shot.seq)]] = {stamp = float(shot.time), origin = shot.origin, velocity = shot.velocity})
 	var rewinds := {}  # shooter -> rewinds (ms) that would have hit the steady misses (diagnostics)
@@ -3882,6 +3893,11 @@ func _host_hits() -> bool:
 		if seen.has(key):
 			duplicates[0] += 1
 		seen[key] = true
+		if user == client:
+			totals.client_shots += 1
+			totals.client_hits += 1 if result.has("target") else 0
+		elif str(result.get("target", "")) == client:
+			totals.hits_on_client += 1
 		if not results.has(user):
 			results[user] = []
 			steady[user] = []
@@ -3908,6 +3924,7 @@ func _host_hits() -> bool:
 			HITS_HOST_POS + Vector3.UP * head, HITS_CLIENT_POS + Vector3.UP * head, PlayerCharacter.WORLD_LAYER)).is_empty(), 1): return false
 	_mark("hits_placed")
 	await _mark_wait("hits_ready", 20)
+	if not await _hits_order(me, proxy, head): return false
 	var phases := [["host head", mine, head, false], ["host torso", mine, 0.95, false], ["client head", client, 0.0, false],
 		["host leads", mine, head, true], ["client leads", client, 0.0, true]]
 	for phase: Array in phases:
@@ -3962,7 +3979,81 @@ func _host_hits() -> bool:
 			_log("results %s" % str(shots))
 			return false
 	_mark("hits_done")
-	return await _step("hits: one result per shot", func() -> bool: return duplicates[0] == 0 and Projectiles.flights_in_air() == 0, 2)
+	if not await _step("hits: one result per shot", func() -> bool: return duplicates[0] == 0 and Projectiles.flights_in_air() == 0, 2): return false
+	var in_order := true
+	for user: String in released:
+		var seqs: Array = released[user]
+		for i in range(1, seqs.size()):
+			in_order = in_order and int(seqs[i]) > int(seqs[i - 1])
+	var all_released: bool = released.get(mine, []).size() + released.get(client, []).size() == seen.size()
+	_log("hits: released in firing order %s, %d of %d results, pending %d/%d, overflow %d" % [str(in_order), released.get(mine, []).size()
+		+ released.get(client, []).size(), seen.size(), Projectiles.pending_shots(mine), Projectiles.pending_shots(client), Projectiles.stats.ledger_overflow])
+	if not await _step("hits: every result released once, in firing order; ledgers empty", func() -> bool:
+			return in_order and all_released and Projectiles.pending_shots(mine) == 0 and Projectiles.pending_shots(client) == 0 \
+			and int(Projectiles.stats.ledger_overflow) == 0, 1): return false
+	var report := (await _mark_wait("hits_results", 20)).strip_edges().split("|")
+	var expected := [totals.client_shots, totals.client_hits, totals.hits_on_client, 0, 0]
+	_log("hits: client received %s (own results, own hits, hits on it, others' misses, balls left), expected %s" % [str(report), str(expected)])
+	return await _step("hits: the client received its own results, every hit on it and no other misses; balls ended", func() -> bool:
+			return report.size() == 6 and int(report[0]) == expected[0] and int(report[1]) == expected[1] and int(report[2]) == expected[2] \
+			and int(report[3]) == 0 and int(report[5]) == 0, 1)
+
+
+## PBZ-040 (CMB-06): a lob over the client (30 degrees up, out of the arena after about 1 s), then a
+## direct head shot: the head shot's flight ends first, the ledger releases the lob first.
+func _hits_order(me: PlayerCharacter, proxy: PlayerCharacter, head: float) -> bool:
+	var ends: Array[int] = []
+	var releases: Array[int] = []
+	var on_end := func(user: String, seq: int, _result: Dictionary) -> void:
+		if user == me.user_id:
+			ends.append(seq)
+	var on_release := func(user: String, seq: int, _result: Dictionary) -> void:
+		if user == me.user_id:
+			releases.append(seq)
+	Projectiles.flight_ended.connect(on_end)
+	Projectiles.shot_resolved.connect(on_release)
+	var lob := await _fire_once(me, func() -> void:
+		me.rotation.y = -PI / 2.0
+		me.pitch = deg_to_rad(30.0))
+	var direct := await _fire_once(me, func() -> void: _aim_ballistic(me, proxy.global_position + Vector3.UP * head))
+	var done := await _step("hits order: both shots ended and released", func() -> bool:
+			return ends.has(lob) and ends.has(direct) and releases.has(lob) and releases.has(direct), 4)
+	Projectiles.flight_ended.disconnect(on_end)
+	Projectiles.shot_resolved.disconnect(on_release)
+	_log("hits order: lob %d, direct %d; flights ended %s, released %s" % [lob, direct, str(ends), str(releases)])
+	return done and await _step("hits order: the direct hit ended first, the lob released first", func() -> bool:
+			return ends.find(direct) < ends.find(lob) and releases.find(lob) < releases.find(direct), 1)
+
+
+## Aims for 0.25 s with `aim` (called every physics frame), then fires exactly one shot; returns its
+## sequence number (-1 when none was fired within 1 s).
+func _fire_once(me: PlayerCharacter, aim: Callable) -> int:
+	var until := Time.get_ticks_msec() + 250
+	while Time.get_ticks_msec() < until:
+		aim.call()
+		await get_tree().physics_frame
+	var before := Markers.local_fired
+	var deadline := Time.get_ticks_msec() + 1000
+	me.input.fire = true
+	while Markers.local_fired == before and Time.get_ticks_msec() < deadline:
+		aim.call()
+		await get_tree().physics_frame
+	me.input.fire = false
+	return Markers._seq if Markers.local_fired > before else -1
+
+
+## Points the crosshair so a ball at the loadout's speed (closed form, arena gravity) passes
+## through `point` (the low arc); returns the flight time in seconds.
+func _aim_ballistic(me: PlayerCharacter, point: Vector3) -> float:
+	var speed := me.loadout.launch_speed()
+	var g := Ballistics.gravity(Balance.active(), WorldSync.world.gravity_multiplier_value()).length()
+	var d := point - me.crosshair_transform().origin
+	var x := Vector2(d.x, d.z).length()
+	var disc := speed * speed * speed * speed - g * (g * x * x + 2.0 * d.y * speed * speed)
+	var angle := atan2(speed * speed - sqrt(maxf(0.0, disc)), g * x)
+	me.rotation.y = atan2(-d.x, -d.z)
+	me.pitch = angle
+	return x / (speed * cos(angle))
 
 
 func _client_hits() -> bool:
@@ -3975,6 +4066,16 @@ func _client_hits() -> bool:
 		if user != Session.local_user_id():
 			host = user
 	var proxy := WorldSync.players[host] as PlayerCharacter
+	var mine := Session.local_user_id()
+	var got := {own = 0, own_hits = 0, on_me = 0, others_misses = 0}
+	Projectiles.shot_result.connect(func(user: String, _seq: int, result: Dictionary) -> void:
+		if user == mine:
+			got.own += 1
+			got.own_hits += 1 if str(result.target) != "" else 0
+		elif str(result.target) == mine:
+			got.on_me += 1
+		elif str(result.target) == "":
+			got.others_misses += 1)
 	if not await _step("hits: placed, host seen, build replicated", func() -> bool:
 			return me.global_position.distance_to(HITS_CLIENT_POS) < 0.3 and proxy.global_position.distance_to(HITS_HOST_POS) < 0.3 \
 			and is_equal_approx(me.loadout.launch_speed(), 60.0) and is_equal_approx(me.loadout.fire_rate(), 5.0), 10): return false
@@ -3993,6 +4094,9 @@ func _client_hits() -> bool:
 	await _duel_fire(me, proxy, head, 6.0)
 	_mark("hits_fired_client_leads")
 	await _mark_wait("hits_done", 60)
+	await get_tree().create_timer(1.5).timeout  # the last reliable results arrive
+	_mark("hits_results", "%d|%d|%d|%d|%d|%d" % [got.own, got.own_hits, got.on_me, got.others_misses, Projectiles.view().ended_by_result
+		if Projectiles.view() != null else 0, Projectiles.visual_count()])
 	return true
 
 

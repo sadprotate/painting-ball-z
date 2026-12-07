@@ -48,7 +48,8 @@ extends GameSystem
 ## host starts every player's ShotClock afresh (the owners keep their sequence numbers, and no
 ## accepted shot is ever sent twice, so nothing repeats).
 
-## Host: an accepted shot: {seq, time (host ms), origin, direction (unit), loadout (Loadout)}.
+## Host: an accepted shot: {seq, time (host ms), origin, direction (unit), loadout (Loadout), velocity
+## (launch velocity, PBZ-037)}.
 signal shot_fired(user_id: String, shot: Dictionary)
 ## Host: a refused shot (ShotClock.Refusal).
 signal shot_refused(user_id: String, seq: int, reason: int)
@@ -459,7 +460,10 @@ func host_fire(user: String, peer: int, seq: int, stamp: int, origin: Vector3, d
 		_ack_due[user] = Time.get_ticks_msec() + ACK_INTERVAL_MSEC
 	clock.accept(seq, float(stamp))
 	shots[user] = int(shots.get(user, 0)) + 1
-	shot_fired.emit(user, {seq = seq, time = stamp, origin = origin, direction = direction.normalized(), loadout = loadout})
+	# PBZ-037: the launch velocity comes from the host's copy of the build (the barrel's speed along
+	# the exact aim); the request carries no speed.
+	shot_fired.emit(user, {seq = seq, time = stamp, origin = origin, direction = direction.normalized(), loadout = loadout,
+		velocity = Ballistics.launch_velocity(direction, loadout.launch_speed())})
 	return ShotClock.Refusal.OK
 
 

@@ -3036,6 +3036,8 @@ func _fire_phases() -> Array:
 		["electric", fast, 2.0, false, 0],
 		# PBZ-036 (EQ-08): the same marker on compressed air: no vapour.
 		["air", fast.merged({BalanceIds.Upgrade.COMPRESSED_AIR: 1}), 2.0, false, 0],
+		# PBZ-037 (EQ-09): the extreme-range barrel: every shot launched at its speed (60 m/s).
+		["barrel", fast.merged({BalanceIds.Upgrade.BARREL_TIER: 4}), 1.0, false, 0],
 		["tap", {}, 2.6, true, 0],
 		# PBZ-031 (EQ-03): holding longer than the hopper lasts fires exactly its capacity (with a
 		# tank at least as large).
@@ -3413,14 +3415,15 @@ func _vapor_ok(label: String, phase: Array, report: String) -> bool:
 	return ok
 
 
-## PBZ-036 (EQ-08): no spread: a player standing still with an unchanged aim fires every shot of a
-## phase in exactly the same direction (the vapour never alters the aim).
-func _no_spread(label: String, dirs: Array) -> bool:
-	var ok := not dirs.is_empty()
-	for d: Vector3 in dirs:
-		ok = ok and d.is_equal_approx(dirs[0] as Vector3)
+## PBZ-036 (EQ-08), PBZ-037 (EQ-09): no spread: a player standing still with an unchanged aim fires
+## every shot of a phase with exactly the same launch velocity (the vapour never alters the aim), at
+## the speed of the player's barrel on the host.
+func _no_spread(label: String, velocities: Array, speed: float) -> bool:
+	var ok := not velocities.is_empty() and is_equal_approx((velocities[0] as Vector3).length(), speed)
+	for v: Vector3 in velocities:
+		ok = ok and v.is_equal_approx(velocities[0] as Vector3)
 	if not ok:
-		_log("%s: shot directions differ %s" % [label, str(dirs.slice(0, 5))])
+		_log("%s: launch velocities differ or not %.1f m/s %s" % [label, speed, str(velocities.slice(0, 5))])
 	return ok
 
 
@@ -3455,14 +3458,14 @@ func _host_fire() -> bool:
 			client = user
 	var stamps := {}
 	var refused := {}
-	var dirs := {}  # PBZ-036: user -> accepted shot directions of the phase
+	var dirs := {}  # PBZ-036/PBZ-037: user -> launch velocities of the phase's accepted shots
 	Markers.shot_fired.connect(func(user: String, shot: Dictionary) -> void:
 		if not stamps.has(user):
 			stamps[user] = []
 		(stamps[user] as Array).append(int(shot.time))
 		if not dirs.has(user):
 			dirs[user] = []
-		(dirs[user] as Array).append(shot.direction))
+		(dirs[user] as Array).append(shot.velocity))
 	Markers.shot_refused.connect(func(user: String, _seq: int, reason: int) -> void:
 		if not refused.has(user):
 			refused[user] = []
@@ -3490,7 +3493,9 @@ func _host_fire() -> bool:
 		if not _fire_ok("%s client" % name, stamps.get(client, []), report, interval, bool(phase[3]), exact): return false
 		if not _fire_ok("%s host" % name, stamps.get(mine, []), own, interval, bool(phase[3]), exact): return false
 		if not _vapor_ok("%s client" % name, phase, report) or not _vapor_ok("%s host" % name, phase, own): return false
-		if not _no_spread("%s client" % name, dirs.get(client, [])) or not _no_spread("%s host" % name, dirs.get(mine, [])): return false
+		var speed := Loadout.from_levels(phase[1]).launch_speed()
+		if not _no_spread("%s client" % name, dirs.get(client, []), speed) or not _no_spread("%s host" % name, dirs.get(mine, []), speed): return false
+		_log("%s: launch speed %.1f m/s, effective range %.1f m" % [name, speed, Loadout.from_levels(phase[1]).effective_range()])
 		var left := _ammo_left(phase)
 		if exact > 0 and not await _step("%s: %s left on the host" % [name, str(left)], func() -> bool:
 				return Markers.ammo_of(client).to_wire().slice(0, 5) == left and Markers.ammo_of(mine).to_wire().slice(0, 5) == left and Markers.local_ammo.to_wire().slice(0, 5) == left, 2): return false

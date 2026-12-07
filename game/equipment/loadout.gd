@@ -93,6 +93,14 @@ func launch_speed() -> float:
 	return _balance.barrel_speed_at(barrel_tier)
 
 
+## PBZ-037 (EQ-09): effective range of this barrel (m): how far a level shot from
+## `range_reference_height` flies over level ground in an arena with this gravity multiplier
+## (Ballistics; bounded by the projectile lifetime). Longer barrels reach farther.
+func effective_range(arena_multiplier: float = 1.0) -> float:
+	return Ballistics.ground_range(Ballistics.launch_velocity(Vector3.FORWARD, launch_speed()), Ballistics.gravity(_balance, arena_multiplier),
+		_balance.range_reference_height, _balance.projectile_lifetime)
+
+
 ## CO2 makes the vapour puff that obscures the shooter's view; compressed air does not.
 func makes_vapor() -> bool:
 	return not compressed_air
@@ -114,10 +122,10 @@ func propellant_name() -> String:
 	return PROPELLANT_NAMES[1 if compressed_air else 0]
 
 
-## One line for diagnostics, e.g. "Starter marker 1/s, Gravity-fed hopper 50 (5/s), CO2 50, Stock barrel 24 m/s".
+## One line for diagnostics, e.g. "Starter marker 1/s, Gravity-fed hopper 50 (5/s), CO2 50, Stock barrel 24 m/s (12 m range)".
 func describe() -> String:
-	return "%s marker %s/s, %s hopper %d (%s/s), %s %d, %s barrel %s m/s" % [marker_name(), str(marker_rate()), feed_name(),
-		hopper_capacity(), str(feed_rate()), propellant_name(), gas_capacity(), barrel_name(), str(launch_speed())]
+	return "%s marker %s/s, %s hopper %d (%s/s), %s %d, %s barrel %s m/s (%d m range)" % [marker_name(), str(marker_rate()), feed_name(),
+		hopper_capacity(), str(feed_rate()), propellant_name(), gas_capacity(), barrel_name(), str(launch_speed()), roundi(effective_range())]
 
 
 ## Levels that reproduce this loadout (round trip for tests and the developer menu).

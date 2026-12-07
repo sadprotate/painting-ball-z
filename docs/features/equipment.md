@@ -1,6 +1,6 @@
 # Equipment
 
-Actual implementation. Intended rules: GAME.md §7 (equipment and resource model) and BALANCE.md §5; acceptance EQ-01 to EQ-12 (TESTING.md). Upgrade levels are stored per player by `Builds` (progression.md "Player builds"); this document describes what the equipment derived from them does. Barrels are added by PBZ-037; projectiles by PBZ-178/PBZ-038 (combat.md).
+Actual implementation. Intended rules: GAME.md §7 (equipment and resource model) and BALANCE.md §5; acceptance EQ-01 to EQ-12 (TESTING.md). Upgrade levels are stored per player by `Builds` (progression.md "Player builds"); this document describes what the equipment derived from them does. Projectiles are added by PBZ-178/PBZ-038 (combat.md).
 
 ## Loadout (PBZ-029)
 
@@ -16,14 +16,14 @@ Actual implementation. Intended rules: GAME.md §7 (equipment and resource model
 | `electric_feed` | `ELECTRIC_FEED` | 0/1 | `feed_rate()` gravity 5/s or electric (`electric_feed_rate`), `feed_name()` |
 | `gas_tier` | `GAS_CAPACITY` | 0 … 2 | `gas_capacity()` 50/100/200 shots |
 | `compressed_air` | `COMPRESSED_AIR` | 0/1 | `makes_vapor()` (CO2 makes the vapour puff, compressed air does not), `propellant_name()` |
-| `barrel_tier` | `BARREL_TIER` | 0 … 4 | `launch_speed()` m/s, `barrel_name()` |
+| `barrel_tier` | `BARREL_TIER` | 0 … 4 | `launch_speed()` m/s, `effective_range(arena gravity multiplier)` m (PBZ-037), `barrel_name()` |
 | `reload_level` | `RELOAD_SPEED` | 0 … the entry's maximum (4) | `reload_seconds()` = `reload_seconds_at(hopper tier, level)` |
 
 **Effective rate (BALANCE.md §5.1, EQ-02):** `fire_rate()` = `BalanceConfig.fire_rate(marker tier, electric)` = the slower of marker and feed; `shot_interval()` = 1 / rate; `feed_limited()` is true when the hopper is the bottleneck (the shop shows it, GAME.md §7). Example: a 20/s marker on the gravity hopper fires 5/s.
 
 **Robustness:** each tier is clamped to its table, so a level above the table (for example a corrupted value) gives the top tier and negative, nonfinite or non-numeric levels count as 0. `Builds.sanitize` already enforces the same limits before levels are stored or replicated, so this is a second line of defence for direct callers.
 
-**Text:** `describe()` gives one line for diagnostics ("Starter marker 1/s, Gravity-fed hopper 50 (5/s), CO2 50, Stock barrel 24 m/s"); the presentation names (`MARKER_NAMES`, `BARREL_NAMES`, `FEED_NAMES`, `PROPELLANT_NAMES`) are display text for the shop and HUD, never identifiers. `to_levels()` reproduces the levels (round trip for tests and the developer menu).
+**Text:** `describe()` gives one line for diagnostics ("Starter marker 1/s, Gravity-fed hopper 50 (5/s), CO2 50, Stock barrel 24 m/s (12 m range)"); the presentation names (`MARKER_NAMES`, `BARREL_NAMES`, `FEED_NAMES`, `PROPELLANT_NAMES`) are display text for the shop and HUD, never identifiers. `to_levels()` reproduces the levels (round trip for tests and the developer menu).
 
 **Player:** `PlayerCharacter.loadout` is refreshed with the movement statistics by `refresh_build()` whenever `Builds.changed` names the player (on every peer), so equipment and movement always follow the same build.
 
@@ -144,3 +144,15 @@ Actual implementation. Intended rules: GAME.md §7 (equipment and resource model
 **Tests:** unit `test_vapor_cloud` (configured from the balance; one puff peaks at 0.3 and is gone after 0.35 s; 1/5/20 shots/s peaks 0.3 / between / the bound; 1000 emits keep 32 puffs and the bound; compressed air keeps capacity, rate and velocity and emits nothing, CO2 emits; converting to compressed air on the host keeps the tank size and the current ammunition): unit 94/0. ENet `host_fire:client_fire`: every fire phase reports the peak vapour seen each frame; holding 20 shots/s on CO2 reaches the bound, the new `air` phase (the same 20/s marker on compressed air) stays at 0, 1 shot/s peaks at one puff; every phase's accepted shot directions per player are identical (no spread while standing still). Screenshot probe `--shot-match --shot-fire[=air]` (visual check of the placeholder).
 
 **Decisions:** PBZ-036 — the vapour is a local presentation model fed per shot (no replication, nothing to recover), pooled with a hard bound; the first-person obstruction is a HUD placeholder until the art task PBZ-136 replaces it; converting to compressed air keeps the current ammunition (capacity unchanged, BALANCE.md: conversion preserves capacity).
+
+## Barrel: launch speed and range (PBZ-037)
+
+**Rules (GAME.md §7, BALANCE.md §5.4, EQ-09):** the barrel tier (Stock, Extended, Long, Advanced, Extreme-range; `BalanceConfig.barrel_speeds` 24/30/38/48/60 m/s) sets the paintball's launch speed and therefore its effective range, as a deliberate game mechanic. It never adds or removes randomness: the launch velocity is the exact aim direction times the speed (no spread, no recoil, no accuracy upgrades). The flight itself is `Ballistics` (combat.md "Ballistic flight").
+
+**Effective range:** `Loadout.effective_range(arena_multiplier = 1.0)` = horizontal distance of a level shot from `range_reference_height` (1.5 m) over level ground, bounded by `projectile_lifetime`: 12 / 15 / 19 / 24 / 30 m at normal gravity (BALANCE.md example), longer in low gravity, shorter in high gravity; aimed arcs reach farther. Shown in `Loadout.describe()` (F3 `Firing:` via the build line) and available to the shop (PBZ-05x) as the barrel's range figure.
+
+**Authority:** the host's accepted shot (`Markers.shot_fired`) carries `velocity` = `Ballistics.launch_velocity(direction, loadout.launch_speed())` from the host's copy of the shooter's build; the fire request carries no speed, so a client cannot choose its own. Visible barrel length per tier is part of the equipment models (PBZ-133).
+
+**Tests:** unit `test_ballistics` (barrel speeds 24 to 60 m/s along the exact aim, identical every time; invalid direction or speed gives no velocity; closed form = numerical flight; level shot from 1.5 m: 0.5 s, 12 to 30 m; range strictly increasing with the tier at every arena gravity multiplier and −10° to 30°; no gravity: the lifetime ends the flight; loadout effective range and describe): unit 95/0 (first run FAIL: the numerical comparison integrated 2400 single-precision steps and drifted past the 1 mm tolerance; 240 steps and 5 mm/1 mm tolerances, then PASS). ENet `host_fire:client_fire` `barrel` phase (extreme-range barrel at 20/s): every accepted shot of both players launched at 60 m/s with identical velocity; every other phase at its barrel's speed (24 m/s).
+
+**Decisions:** PBZ-037 — one closed-form ballistic model (constant gravity, no drag) shared by authority and presentation, so every peer computes the same flight for the same shot and the range is predictable for the player; the effective range figure is a level shot from 1.5 m (BALANCE.md's example), not an aimed maximum.

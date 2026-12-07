@@ -3844,3 +3844,66 @@ func test_vapor_cloud() -> void:
 	Markers._reset_state()
 	Builds.reset()
 	Session._reset_session()
+
+
+## PBZ-037 (EQ-09): barrel tiers at equal aim and gravity: launch speed per tier along the exact aim
+## (no spread), the closed-form flight matches a fine numerical integration, BALANCE.md's level-shot
+## examples (12 m stock, 30 m extreme from 1.5 m), range strictly increasing with the tier at every
+## tested elevation and arena gravity, the lifetime bound, invalid input.
+func test_ballistics() -> void:
+	var b := Balance.active()
+	var g := Ballistics.gravity(b, 1.0)
+	check(g == Vector3(0, -b.projectile_gravity, 0) and Ballistics.gravity(b, 2.5).is_equal_approx(g * 2.5) and Ballistics.gravity(b, NAN) == g
+		and Ballistics.gravity(b, -1.0) == g, "ballistics: gravity = projectile gravity x arena multiplier (invalid multipliers count as 1)")
+	var aim := Vector3(0.3, 0.1, -1.0)
+	var speeds: Array[float] = []
+	var exact := true
+	for tier in b.barrel_speeds.size():
+		var l := Loadout.from_levels({BalanceIds.Upgrade.BARREL_TIER: tier})
+		var v := Ballistics.launch_velocity(aim, l.launch_speed())
+		speeds.append(v.length())
+		exact = exact and is_equal_approx(v.length(), b.barrel_speeds[tier]) and v.normalized().is_equal_approx(aim.normalized())
+		for k in 20:
+			exact = exact and Ballistics.launch_velocity(aim, l.launch_speed()) == v
+	check(exact and speeds == [24.0, 30.0, 38.0, 48.0, 60.0], "ballistics: launch speed per barrel tier along the exact aim, identical every time %s" % str(speeds))
+	check(Ballistics.launch_velocity(Vector3.ZERO, 24.0) == Vector3.ZERO and Ballistics.launch_velocity(Vector3(NAN, 0, 1), 24.0) == Vector3.ZERO
+		and Ballistics.launch_velocity(Vector3.FORWARD, INF) == Vector3.ZERO and Ballistics.launch_velocity(Vector3.FORWARD, -5.0) == Vector3.ZERO,
+		"ballistics: no velocity for an invalid direction or speed")
+	var v0 := Vector3(5.0, 8.0, -20.0)
+	var p := Vector3(1, 2, 3)
+	var vel := v0
+	var step := 1.0 / 240.0
+	for i in 240:
+		vel += g * step * 0.5
+		p += vel * step
+		vel += g * step * 0.5
+	var closed := Ballistics.position_at(Vector3(1, 2, 3), v0, g, 1.0)
+	check(p.distance_to(closed) < 5e-3 and vel.distance_to(Ballistics.velocity_at(v0, g, 1.0)) < 1e-3,
+		"ballistics: closed form = numerical flight after 1 s (%s vs %s)" % [str(closed), str(p)])
+	var ranges: Array[float] = []
+	for tier in b.barrel_speeds.size():
+		var level := Ballistics.launch_velocity(Vector3.FORWARD, b.barrel_speeds[tier])
+		ranges.append(snappedf(Ballistics.ground_range(level, g, 1.5, b.projectile_lifetime), 0.001))
+	check(is_equal_approx(Ballistics.time_to_drop(Vector3(0, 0, -24), g, 1.5), 0.5) and ranges == [12.0, 15.0, 19.0, 24.0, 30.0],
+		"ballistics: a level shot from 1.5 m lands after 0.5 s, 12 m (stock) to 30 m (extreme) away %s" % str(ranges))
+	var increasing := true
+	for gravity_factor: float in b.gravity_multipliers:
+		var gv := Ballistics.gravity(b, gravity_factor)
+		for elevation: float in [-10.0, 0.0, 10.0, 30.0]:
+			var dir := Vector3.FORWARD.rotated(Vector3.RIGHT, deg_to_rad(elevation))
+			var last := -1.0
+			for tier in b.barrel_speeds.size():
+				var r := Ballistics.ground_range(Ballistics.launch_velocity(dir, b.barrel_speeds[tier]), gv, 1.5, b.projectile_lifetime)
+				increasing = increasing and is_finite(r) and r > last
+				last = r
+	check(increasing, "ballistics: at equal aim and gravity the range grows strictly with the barrel tier (every arena gravity, -10 to 30 degrees)")
+	var level60 := Ballistics.launch_velocity(Vector3.FORWARD, 60.0)
+	check(is_equal_approx(Ballistics.ground_range(level60, Vector3.ZERO, 1.5, b.projectile_lifetime), 60.0 * b.projectile_lifetime)
+		and Ballistics.time_to_drop(Vector3(0, 1, -60), Vector3.ZERO, 1.5) == INF
+		and is_equal_approx(Ballistics.time_to_drop(Vector3(0, -3, 0), Vector3.ZERO, 1.5), 0.5),
+		"ballistics: without gravity the lifetime ends the flight")
+	var starter := Loadout.starting()
+	var extreme := Loadout.from_levels({BalanceIds.Upgrade.BARREL_TIER: 4})
+	check(is_equal_approx(starter.effective_range(), 12.0) and is_equal_approx(extreme.effective_range(), 30.0)
+		and extreme.effective_range(0.5) > extreme.effective_range() and starter.describe().contains("(12 m range)"),
+		"ballistics: loadout effective range (level shot from range_reference_height) %s" % starter.describe())

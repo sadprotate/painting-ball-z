@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`35/177 completed | 19.8% | 0 in progress | 0 blocked | 142 pending | human validation pending: 22 tasks`
+`36/177 completed | 20.3% | 0 in progress | 0 blocked | 141 pending | human validation pending: 23 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 35 | |
+| Completed | 36 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 142 | Includes deferred tasks |
+| Pending (remaining) | 141 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 22 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 23 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 19.8% | |
+| Overall completion | 20.3% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M01 |
-| Current task | PBZ-037 |
-| Last completed task | PBZ-036 |
-| Next eligible task | PBZ-037 |
+| Current task | PBZ-178 |
+| Last completed task | PBZ-037 |
+| Next eligible task | PBZ-178 |
 | Latest checkpoint commit | `571fb82` (M01 checkpoint, Milestones "M01") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -50,7 +50,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | --- | --- | ---: | ---: | ---: |
 | M01 | Foundation and run bootstrap | 12 | 12 | 100.0% |
 | M02 | Movement and player representation | 15 | 15 | 100.0% |
-| M03 | Weapons and combat primitives | 23 | 8 | 34.8% |
+| M03 | Weapons and combat primitives | 23 | 9 | 39.1% |
 | M04 | Session lifecycle and economy | 23 | 0 | 0.0% |
 | M05 | Procedural generation foundation | 20 | 0 | 0.0% |
 | M06 | Hazards, portals and objectives | 19 | 0 | 0.0% |
@@ -59,7 +59,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **35** | **19.8%** |
+| **Total** | | **177** | **36** | **20.3%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -106,8 +106,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-033 | M03 | PBZ-032 | EQ-03, EQ-05 | completed | EQ-03/EQ-05: reload (R / controller Y, Combat) with unlimited reserve; durations 1/1.5/2 s by hopper, shortened by Reload Speed; one reload at a time (repeat presses and full hopper ignored), firing continues during it, gas untouched, refill cancels; completion applied lazily at event stamps on owner and host; host checks reload requests (sequence, clock window, back-dating bounded by RTT + margin); recovery carries time left. Unit 90/0; ENet fire pair reload phase PASS plain and impaired; migration PASS | `a655308` | Reload feel and pod animation (human playtest, presentation in art tasks) |
 | PBZ-034 | M03 | PBZ-033 | EQ-04, EQ-05 | completed | EQ-04/EQ-05: one accounting function (Markers.apply_event) for host authority, owner prediction (on a copy, kept only for sent events) and replay; refill is a cut in host time (in-flight earlier events refused BEFORE_REFILL, left out of replay); firing, reloading and movement combine freely. Unit 92/0 incl. 200-session interleaving fuzz and refill cut; ENet fire pair (move/dodge/jump during reload, refill race) PASS plain and impaired; migration PASS | `5dbb424` | None |
 | PBZ-035 | M03 | PBZ-034 | EQ-07 | completed | EQ-07: touching the own spawn refill zone restores gas to full at once (no key/wait), hopper and reload untouched; owner-detected, host-validated gas event in the ammunition log (zone + tolerance, NOT_IN_ZONE), applied in sequence order; full tank sends nothing (idempotent), topped up while inside; MatchWorld zone queries. Unit 93/0; arena_probe 37/0; ENet fire pair gas zone PASS plain and impaired; migration PASS | `b23b82c` | Refill feel at spawn (human playtest) |
-| PBZ-036 | M03 | PBZ-035 | EQ-08 | completed | EQ-08: CO2 shots emit pooled, bounded vapour puffs (VaporCloud, presentation only, aim never reads it); compressed air emits none and the conversion keeps capacity and current ammunition; placeholder first-person cloud (PBZ-136 final); F3 propellant/vapour. Unit 94/0; ENet fire pair (air phase, vapour peaks, no spread) PASS plain and impaired; screenshot reviewed | (this commit) | Vapour obstruction feel (human playtest) |
-| PBZ-037 | M03 | PBZ-036 | EQ-09 | pending | — | — | — |
+| PBZ-036 | M03 | PBZ-035 | EQ-08 | completed | EQ-08: CO2 shots emit pooled, bounded vapour puffs (VaporCloud, presentation only, aim never reads it); compressed air emits none and the conversion keeps capacity and current ammunition; placeholder first-person cloud (PBZ-136 final); F3 propellant/vapour. Unit 94/0; ENet fire pair (air phase, vapour peaks, no spread) PASS plain and impaired; screenshot reviewed | `8bd8757` | Vapour obstruction feel (human playtest) |
+| PBZ-037 | M03 | PBZ-036 | EQ-09 | completed | EQ-09: barrel tiers set launch speed 24-60 m/s along the exact aim (no spread) and effective range 12-30 m through one closed-form Ballistics model (constant gravity x arena multiplier); host derives the shot velocity from its build copy. Unit 95/0 (monotonic range per tier at all gravities/elevations, BALANCE.md examples); ENet fire pair barrel phase 60 m/s identical velocities PASS plain and impaired | (this commit) | Visible barrel length per tier (PBZ-133); range feel (human playtest) |
 | PBZ-178 | M03 | PBZ-037 | CMB-06, CMB-20, NET-12 | pending | — | — | — |
 | PBZ-038 | M03 | PBZ-178 | CMB-08 | pending | — | — | — |
 | PBZ-039 | M03 | PBZ-038 | CMB-09 | pending | — | — | — |
@@ -307,6 +307,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-034 | EQ-04, EQ-05 | unit `test_ammo_interleavings` (200 seeded sessions x 300 steps; first run FAIL: run 3 step 280 prediction corrected, the owner applied a reload completion for an unsent event -> predict on a copy; then PASS), `test_refill_cut`; unit 92/0, compile 190/0; ENet fire pair: fire during the second reload while walking 5.1-5.3 m, dodging and jumping; refill race 40 shots, all accepted or BEFORE_REFILL, no correction, host = client; PASS plain and impaired (one in-flight shot refused BEFORE_REFILL); migration group PASS; e2e cleanup: a stray duplicated comment line from PBZ-033 removed | PASS |
 | PBZ-035 | EQ-07 | unit `test_gas_refill` (full at once, hopper/reload untouched, full tank sends nothing, sequence order, before a respawn, replay = host, not in play refused); unit 93/0, compile 190/0; `arena_probe` 37/0 (refill zone queries for all 8 spawns); ENet fire pair: players leave their spawn zones first, gas zone phase: entry refills at once (gas 200, hopper 30 kept), re-entry with full tank no refill, firing inside topped up (7 refills), host = owner [15,50,195,200], refills accepted = made, no refusal/correction; PASS plain and impaired; migration group PASS | PASS |
 | PBZ-036 | EQ-08 | unit `test_vapor_cloud` (first run FAIL: the test sampled exactly at 10.0 + 0.35 s, where floating-point age is just under the duration -> sample 1 ms later; then PASS: one puff 0.3 gone after 0.35 s, 1/5/20 per s pooled up to the bound, 32-puff bound, compressed air keeps capacity/rate/velocity and emits nothing, conversion on the host keeps the ammunition); unit 94/0, compile 191/0; ENet fire pair with the new `air` phase: vapour peak 0.300 at 1/s, 0.43 at 5/s, 1.000 at 20/s CO2, 0.000 at 20/s compressed air (host and client), identical accepted shot directions per player and phase (no spread); PASS plain and impaired (80 ± 30 ms, 5 % loss); screenshot `--shot-match --shot-fire`: placeholder vapour obstructs the lower right, crosshair clear | PASS |
+| PBZ-037 | EQ-09 | unit `test_ballistics` (first run FAIL: the closed-form check integrated 2400 single-precision steps and drifted past 1 mm -> 240 steps, 5 mm/1 mm; then PASS: per-tier speeds 24-60 m/s along the exact aim, level shot from 1.5 m 0.5 s and 12/15/19/24/30 m, range strictly increasing with the tier for all arena gravities and -10 to 30 degrees, lifetime bound, invalid input, loadout effective range); unit 95/0, compile 192/0; ENet fire pair `barrel` phase: every accepted shot of both players at 60 m/s with identical velocity, other phases 24 m/s; PASS plain and impaired | PASS |
 
 ## Technical decisions
 
@@ -349,6 +350,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-034 | One accounting function (`Markers.apply_event`) for host, owner prediction and replay; the owner predicts on a copy and keeps it only for sent events; a refill is a cut in host time: earlier-stamped events refused BEFORE_REFILL and left out of the replay |
 | PBZ-035 | Gas refill is an owner-detected, host-validated event of the ammunition log (zone grown by the shot-origin tolerance on the host), not a host-side cut; touching keeps the tank topped up while inside (at most every 100 ms); only the player's own spawn zone; zones queried geometrically from map content (`refill_zone` group, `spawn_slot`) |
 | PBZ-036 | CO2 vapour is a local presentation model (`VaporCloud`) fed once per shot, pooled and bounded (`co2_puff_intensity` 0.3, `co2_cloud_max` 1.0), never read by aim or authority and not replicated; first-person obstruction is a HUD placeholder until PBZ-136; converting to compressed air keeps the current ammunition (capacity unchanged) |
+| PBZ-037 | One closed-form ballistic model (`Ballistics`: constant gravity × arena multiplier, no drag) for authority and presentation; the host derives the launch velocity from its copy of the build (requests carry no speed); effective range = level shot from `range_reference_height` 1.5 m over level ground; visible barrel length per tier belongs to the equipment models (PBZ-133) |
 
 ## Outstanding questions
 

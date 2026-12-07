@@ -106,6 +106,9 @@ extends Resource
 ## Projectile gravity at arena multiplier 1.0 (multiplied by the arena's gravity multiplier).
 @export_range(0.0, 100.0, 0.1, "suffix:m/s²") var projectile_gravity := 12.0
 @export_range(0.5, 60.0, 0.5, "suffix:s") var projectile_lifetime := 8.0
+## PBZ-037: muzzle height of the level shot over level ground that defines a barrel's effective range
+## (Loadout.effective_range(); BALANCE.md §5.4 example: 1.5 m, so 12 m stock to 30 m extreme-range).
+@export_range(0.1, 10.0, 0.05, "suffix:m") var range_reference_height := 1.5
 
 @export_group("Upgrades")
 ## Multiplier of the level price formula ceil(base_price × multiplier^level).

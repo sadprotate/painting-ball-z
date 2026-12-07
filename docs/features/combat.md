@@ -17,3 +17,16 @@ Actual implementation. Intended rules: GAME.md §4 (projectiles, consecutive-hit
 **Tests:** unit `test_stickman_hitboxes` (head is the largest volume, volumes span 0 to the standing height, head-sphere edge ±1 cm, hit point/normal/fraction, torso from behind, thin upper arm from the side with a paintball radius, hands in front of the torso first, 16.7 m step through a shin, miss between the legs and over the head, first volume along the path, start inside, crouch lowers the head by the drop and leans the torso at full length, arms follow the pitch up to the limit, yaw and position apply, same state → same pose, invalid input); `player_probe` "visible stickman matches its hit volumes" (head 0.003 m, hands 0.008 m, ankles 0.001 m standing; aiming up 0.8 rad raises the gloves 0.98 → 1.23 m with the visible hand 0.007 m away; crouched head 0.83 m, 0.004 m away); `character_shot.tscn --tp` capture reviewed (graybox stickman readable: large masked head, thin limbs, gloves and boots).
 
 **Decisions:** PBZ-027 — head 0.64 m across rather than the character sheet's literal ~0.8 m (still clearly the largest target and the sheet's silhouette, while headshots stay a skill reward); analytic volumes posed from replicated state instead of physics areas on animated bones (deterministic on every peer, rewindable, no physics-server transform lag for proxies moved on render frames, no tunnelling); the marker is excluded from hit volumes so a barrel around a corner does not expose the player (FPS convention; GAME.md names no marker hits); the visible placeholder is built from the same proportions now instead of waiting for PBZ-133, so hitboxes follow the visible shapes throughout the run.
+
+## Ballistic flight (PBZ-037)
+
+**Model (GAME.md §4, BALANCE.md §5.4, EQ-09, CMB-08):** `Ballistics` (`game/combat/ballistics.gd`, static functions) is the paintball's flight for the host's authoritative simulation and every peer's visible projectile (PBZ-178/PBZ-038 build on it):
+- `launch_velocity(direction, speed)`: the normalized aim direction times the barrel's launch speed; `Vector3.ZERO` for a zero or nonfinite direction or speed. Never perturbed: no spread, no recoil.
+- `gravity(balance, arena_multiplier)`: `Vector3.DOWN × projectile_gravity` (12 m/s²) × the arena's gravity multiplier (`MatchWorld.gravity_multiplier_value()`; an invalid multiplier counts as 1).
+- `position_at(origin, velocity, gravity, t)` = origin + v·t + ½·g·t² and `velocity_at(velocity, gravity, t)`: exact closed form, independent of the frame rate; no drag.
+- `time_to_drop(velocity, gravity, drop)`: time until the ball is `drop` metres below its start on the way down (INF when it never gets there); `ground_range(velocity, gravity, drop, lifetime)`: horizontal distance flown until then or until the lifetime ends.
+The flight ends after `projectile_lifetime` (8 s) as a miss (PBZ-038). Equipment effects of the barrel: equipment.md "Barrel".
+
+**Tests:** unit `test_ballistics` (equipment.md "Barrel": closed form against a numerical flight, BALANCE.md range examples, monotonic ranges per tier, lifetime bound, invalid input).
+
+**Decisions:** PBZ-037 — closed-form constant-gravity flight without drag: deterministic on every peer, cheap to evaluate at any time (rewinding, late presentation) and exactly matching the documented ranges.

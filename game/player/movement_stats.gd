@@ -22,6 +22,8 @@ var dodge_charges := 1
 var dodge_cooldown := 2.0
 var dodge_min_interval := 0.12
 var dodge_burst_seconds := 0.2
+## PBZ-024: ground-braking pause after an external impulse (knockback).
+var knockback_burst_seconds := 0.25
 ## Crouch slide (PBZ-019): downhill acceleration = slope_factor × gravity × sin(slope) on floors of
 ## at least slide_min_slope_degrees (purchased Slide Acceleration raises slope_factor).
 var slope_factor := 1.0
@@ -68,6 +70,7 @@ static func resolve(balance: BalanceConfig, upgrade_levels: Dictionary = {}, gra
 	s.bunny_hop_retention = balance.bunny_hop_retention
 	s.bunny_hop_window = balance.bunny_hop_window_seconds
 	s.dodge_burst_seconds = balance.dodge_burst_seconds
+	s.knockback_burst_seconds = balance.knockback_burst_seconds
 	s.ice_traction = balance.ice_friction_factor
 	s.water_factor = balance.water_movement_factor
 	s.water_drag = balance.water_drag

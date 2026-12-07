@@ -21,10 +21,13 @@ signal landed(strength: float)
 ## PBZ-015: one dodge press with its world-space horizontal direction (unit length, from the
 ## movement input relative to the view yaw; forward when idle). PBZ-016 turns it into a dodge.
 signal dodge_requested(direction: Vector3)
-## PBZ-016: a dodge happened (local: accepted; remote proxies: replicated counter changed).
 ## PBZ-022: a launch pad replaced the local character's velocity (presentation hook).
 signal launched(velocity: Vector3)
+## PBZ-016: a dodge happened (local: accepted; remote proxies: replicated counter changed).
 signal dodged(direction: Vector3)
+## PBZ-024: an external impulse (knockback, boost) changed the local character's velocity by
+## delta_v; clamped when the safety envelope limited it (presentation and diagnostics hook).
+signal impulsed(delta_v: Vector3, clamped: bool)
 
 enum Gait { IDLE, WALK, CROUCH }
 
@@ -140,6 +143,13 @@ var _net_action := -1
 var _net_dodge := -1
 var _dodge_gap := 0.0  # seconds left of the minimum interval between dodges
 var _dodge_burst := 0.0  # seconds left during which ordinary braking leaves the burst alone
+## PBZ-024 (GAME.md §4.3, MOV-12): host impulse sequence last applied (player-state byte 37, the
+## host's credit acknowledgement; 0 after a teleport). safety_clamps counts velocities the safety
+## envelope limited in this character's own simulation (diagnostics).
+var impulse_ack := 0
+var safety_clamps := 0
+var _impulse_burst := 0.0  # seconds left of the knockback ground-braking pause
+var _clamp_logged_msec := -100000
 
 @onready var head: Node3D = $Head
 @onready var _collision: CollisionShape3D = $Collision
@@ -477,12 +487,12 @@ func _move(delta: float) -> void:
 		horizontal = steer(horizontal, wish, speed, stats.ground_acceleration * traction, delta) + downhill * delta
 	elif is_on_floor() and bunny_hop_left > 0.0:
 		horizontal = steer(horizontal, wish, speed, stats.ground_acceleration * traction, delta).limit_length(maxf(_bunny_hop_speed, speed))
-	elif is_on_floor() and _dodge_burst <= 0.0:
+	elif is_on_floor() and _dodge_burst <= 0.0 and _impulse_burst <= 0.0:
 		var accel := stats.ground_acceleration if moving_input else stats.ground_braking
 		horizontal = horizontal.move_toward(wish * speed, accel * traction * delta)
 	else:
-		# PBZ-018: in the air (and during a dodge burst on the ground) input steers without braking
-		# or creating speed: momentum is kept, opposing input slows it (knockback recovery).
+		# PBZ-018: in the air (and during a dodge or knockback burst on the ground) input steers
+		# without braking or creating speed: momentum is kept, opposing input slows it (recovery).
 		var steer_accel := stats.air_acceleration * medium if not is_on_floor() else stats.ground_acceleration * traction
 		horizontal = steer(horizontal, wish, speed, steer_accel, delta)
 	if in_water:
@@ -493,6 +503,7 @@ func _move(delta: float) -> void:
 	# PBZ-022: wind and fans push horizontally everywhere (ground control brakes it back).
 	horizontal += Vector3(env.force.x, 0.0, env.force.z) * delta
 	_dodge_burst = maxf(0.0, _dodge_burst - delta)
+	_impulse_burst = maxf(0.0, _impulse_burst - delta)
 	bunny_hop_left = maxf(0.0, bunny_hop_left - delta) if is_on_floor() else 0.0
 	velocity.x = horizontal.x
 	velocity.z = horizontal.z
@@ -520,7 +531,8 @@ func _move(delta: float) -> void:
 		# re-crouches in the air, so slide-jump-land chains keep their momentum.
 		if crouched:
 			_set_crouched(false)
-		velocity.y = stats.jump_speed
+		# PBZ-024: like an air jump, never slows a faster rise (knockback upward within coyote time).
+		velocity.y = maxf(velocity.y, stats.jump_speed)
 		_ground_jump_ready = false
 		jumped_now = true
 	elif _jump_buffer > 0.0 and _coyote <= 0.0 and air_jumps_left > 0:
@@ -554,6 +566,7 @@ func _move(delta: float) -> void:
 		bunny_hop_left = 0.0
 		launched.emit(velocity)
 	_pad_latch = env.pad
+	_enforce_safety_envelope()
 
 	var fall_speed := -velocity.y
 	var was_on_floor := is_on_floor()
@@ -602,6 +615,45 @@ func try_dodge(direction: Vector3) -> bool:
 	rig.play_action(&"dodge")
 	dodged.emit(dir)
 	return true
+
+
+## PBZ-024 (GAME.md §4.3, BALANCE.md §4, MOV-12): an external velocity change (knockback, boosts)
+## added to the current velocity. delta_v is limited to max_impact_delta_v and the result to the
+## safety envelope (diagnostic when either clamps); a nonfinite delta_v is ignored. A horizontal
+## push pauses ground braking for knockback_burst_seconds (input still steers, so the player keeps
+## agency); an upward one lifts off the ground. Returns the velocity change actually applied.
+func apply_impulse(delta_v: Vector3) -> Vector3:
+	if not delta_v.is_finite():
+		AppLog.warn("movement", "Ignored a nonfinite impulse.")
+		return Vector3.ZERO
+	var b := Balance.active()
+	var dv := delta_v.limit_length(b.max_impact_delta_v)
+	var wanted := velocity + dv
+	var before := velocity
+	velocity = b.safe_velocity(wanted)
+	var clamped := not dv.is_equal_approx(delta_v) or not velocity.is_equal_approx(wanted)
+	if clamped:
+		safety_clamps += 1
+		AppLog.warn("movement", "Impulse limited by the safety envelope (%.1f m/s requested, speed %.1f m/s)." % [delta_v.length(), velocity.length()])
+	if Vector2(dv.x, dv.z).length() > 0.01:
+		_impulse_burst = stats.knockback_burst_seconds
+		bunny_hop_left = 0.0  # the knockback burst governs the ground speed now
+	impulsed.emit(velocity - before, clamped)
+	return velocity - before
+
+
+## PBZ-024: the owner simulation never moves faster than BalanceConfig.max_safe_speed (falls
+## included) and never with a nonfinite velocity; a clamp is counted and logged at most once a second.
+func _enforce_safety_envelope() -> void:
+	var safe := Balance.active().safe_velocity(velocity)
+	if safe == velocity:
+		return
+	velocity = safe
+	safety_clamps += 1
+	var now := Time.get_ticks_msec()
+	if now - _clamp_logged_msec > 1000:
+		_clamp_logged_msec = now
+		AppLog.warn("movement", "Velocity limited to the safety envelope (%.1f m/s)." % safe.length())
 
 
 ## Sequential recovery: one charge per cooldown until full (progress kept across charges).
@@ -817,6 +869,8 @@ func teleport(pos: Vector3, yaw: float) -> void:
 	rotation.y = yaw
 	_prev_yaw = yaw
 	velocity = Vector3.ZERO
+	impulse_ack = 0  # PBZ-024: the host restarts its impulse sequence with every teleport
+	_impulse_burst = 0.0
 	_coyote = 0.0
 	_jump_buffer = 0.0
 	if crouched and can_stand():

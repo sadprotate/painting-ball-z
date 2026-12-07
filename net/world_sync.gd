@@ -22,7 +22,7 @@ signal player_recovered(user_id: String, reason: String)
 var world: MatchWorld
 var players: Dictionary = {}  # user_id -> PlayerCharacter
 var stats := {states_sent = 0, states_received = 0, relays_sent = 0, corrections = 0, recoveries = 0,
-	interactions = 0, refused = 0, prop_packets = 0}
+	interactions = 0, refused = 0, prop_packets = 0, impulses = 0, impulse_clamps = 0}
 ## World entities by wire index (sorted by net_id).
 var entities: Array[Node] = []
 
@@ -52,6 +52,10 @@ const PAD_REACH := 3.0
 ## PBZ-023: a rider follows its carrier's interpolated proxy, so it trails the carrier's latest state
 ## by about the interpolation delay plus latency; the carrier match allows that much motion.
 const CARRY_LAG_SEC := 0.3
+## PBZ-024: unacknowledged impulses kept per player (further ones merge into the newest entry) and
+## how long an entry waits for its acknowledgement before it is dropped.
+const MAX_PENDING_IMPULSES := 64
+const IMPULSE_PENDING_SEC := 3.0
 ## Host: interaction, entity-action and release requests per player (token bucket; B06-W11). Each
 ## accepted request is broadcast to every player, so a flooding client was amplified.
 const REQUEST_RATE := 10.0  # per second
@@ -226,7 +230,7 @@ func _local_state(me: PlayerCharacter) -> Dictionary:
 		t = Time.get_ticks_msec(), pos = me.global_position, vel = me.velocity, yaw = me.rotation.y,
 		pitch = me.pitch, flags = flags, jump = me.jump_count, dodge = me.dodge_count,
 		land = me.land_count, land_strength = me.land_strength, action_seq = me.action_seq,
-		action = me.action_name,
+		action = me.action_name, impulse = me.impulse_ack,
 	}
 
 
@@ -282,10 +286,14 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats, user_id: Str
 		rec.rt = Time.get_ticks_msec()
 		rec.credit = 0.0
 		rec.dodge_seen = int(s.get("dodge", 0))
-		rec.hspeed = minf(Vector2((s.vel as Vector3).x, (s.vel as Vector3).z).length(), maxf(float(rec.get("hspeed", 0.0)), move.move_speed))
+		# PBZ-024: an impulse sent after the teleport may already be acknowledged here.
+		var first_kick := credit_impulses(rec, int(s.get("impulse", 0)), Time.get_ticks_msec())
+		if first_kick.x > 0.0:
+			rec.grace = DODGE_GRACE_SEC + move.knockback_burst_seconds
+		rec.hspeed = minf(Vector2((s.vel as Vector3).x, (s.vel as Vector3).z).length(), maxf(float(rec.get("hspeed", 0.0)), move.move_speed) + first_kick.x)
 		rec.flags = int(s.flags)
-		rec.vcap = move.jump_speed
-		s.vel = Vector3((s.vel as Vector3).x, minf((s.vel as Vector3).y, move.jump_speed * 1.5), (s.vel as Vector3).z)
+		rec.vcap = move.jump_speed + first_kick.y
+		s.vel = Vector3((s.vel as Vector3).x, minf((s.vel as Vector3).y, float(rec.vcap) * 1.5), (s.vel as Vector3).z)
 		var start: Vector3 = rec.pos
 		return "" if pos.distance_to(start) < 3.0 else "started %.1f m away from the expected position" % pos.distance_to(start)
 	# B06-W02: the client's clock may not claim more time than passed on the host (plus a small
@@ -308,6 +316,11 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats, user_id: Str
 		rec.grace = DODGE_GRACE_SEC + move.dodge_burst_seconds
 	else:
 		rec.grace = maxf(0.0, float(rec.get("grace", 0.0)) - dt)
+	# PBZ-024: impulses the host sent and this state acknowledges raise the horizontal limit and the
+	# rise envelope once by their size; a horizontal push also waives the braking floor for its burst.
+	var kick := credit_impulses(rec, int(s.get("impulse", 0)), now)
+	if kick.x > 0.0:
+		rec.grace = maxf(float(rec.grace), DODGE_GRACE_SEC + move.knockback_burst_seconds)
 	var flags := int(s.flags)
 	# PBZ-021: the braking floor waits for the bunny-hop window (plus GROUND_GRACE_SEC) after a
 	# landing, so a timely hop keeps its speed on the host too.
@@ -327,10 +340,10 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats, user_id: Str
 	# PBZ-019: a crouched character on a slope may gain the slope's acceleration (host ray).
 	var slope_gain := move.slope_acceleration(floor_info.normal).length() * dt * 1.2 if crouching else 0.0
 	var limit := horizontal_speed_limit(float(rec.get("hspeed", 0.0)), on_ground, crouching,
-		paid, float(rec.grace) > 0.0, dt, move, brake_scale) + slope_gain + wind_gain
+		paid, float(rec.grace) > 0.0, dt, move, brake_scale) + slope_gain + wind_gain + kick.x
 	# PBZ-022 rise envelope: the fastest upward speed possible since the previous state, falling
 	# with gravity (less any upward airflow) and never below the jump speed.
-	var vcap_before := maxf(move.jump_speed, float(rec.get("vcap", 0.0)))
+	var vcap_before := maxf(move.jump_speed, float(rec.get("vcap", 0.0))) + kick.y
 	var vcap := maxf(move.jump_speed, vcap_before - (move.gravity - lift) * dt)
 	var vel: Vector3 = s.vel
 	var claimed := Vector2(vel.x, vel.z)
@@ -414,6 +427,80 @@ func _pad_launch_near(space: PhysicsDirectSpaceState3D, a: Vector3, b: Vector3) 
 	return best
 
 
+## PBZ-024: credit {x: horizontal, y: upward} (m/s) of the pending impulses a state acknowledges
+## with `ack`: every entry up to the one with that sequence, oldest first, each once; nothing when
+## the acknowledgement did not change or names no pending entry. Entries waiting longer than
+## IMPULSE_PENDING_SEC are dropped (an owner that never acknowledges gets no credit).
+static func credit_impulses(rec: Dictionary, ack: int, now_msec: int) -> Vector2:
+	var pending: Array = rec.get("impulses", [])
+	var credit := Vector2.ZERO
+	if ack != int(rec.get("impulse_seen", 0)):
+		var upto := -1
+		for i in pending.size():
+			if int(pending[i].seq) == ack:
+				upto = i
+		for i in upto + 1:
+			credit += pending[i].credit as Vector2
+		pending = pending.slice(upto + 1)
+	while not pending.is_empty() and now_msec - int(pending[0].msec) > int(IMPULSE_PENDING_SEC * 1000.0):
+		pending.pop_front()
+	rec.impulses = pending
+	rec.impulse_seen = ack
+	return credit
+
+
+## PBZ-024 (GAME.md §4.3, MOV-12), host: applies an external velocity change (knockback, boost) to
+## a player; returns the change sent (limited to max_impact_delta_v, with a diagnostic when it
+## clamps; zero when refused: nonfinite, negligible, unknown or disconnected player). The host's own
+## character applies it at once. A client's owner gets a reliable message with the next impulse
+## sequence and applies it in its own simulation; its states acknowledge the sequence and the host
+## credits the impulse to its movement check then (credit_impulses). Combat (PBZ-045) supplies
+## BalanceConfig.impact_velocity(); spawn protection and team rules are decided by the caller.
+func apply_impulse(user_id: String, delta_v: Vector3) -> Vector3:
+	var player: PlayerCharacter = players.get(user_id)
+	if not Session.is_host or world == null or player == null:
+		return Vector3.ZERO
+	if not delta_v.is_finite():
+		AppLog.warn("sync", "Refused a nonfinite impulse for %s." % _name(user_id))
+		return Vector3.ZERO
+	var dv := delta_v.limit_length(Balance.active().max_impact_delta_v)
+	if dv.length() < delta_v.length() - 0.001:
+		stats.impulse_clamps += 1
+		AppLog.warn("sync", "Impulse for %s limited to %.1f m/s (%.1f m/s requested)." % [_name(user_id), dv.length(), delta_v.length()])
+	if dv.length_squared() < 0.000001:
+		return Vector3.ZERO
+	if user_id == Session.local_user_id():
+		stats.impulses += 1
+		return player.apply_impulse(dv)
+	var rec: Dictionary = _records.get(user_id, {})
+	var peer := Session.peer_for_user(user_id)
+	if rec.is_empty() or peer <= 0:
+		return Vector3.ZERO  # reserved (disconnected) player: nobody simulates it
+	stats.impulses += 1
+	var credit := Vector2(Vector2(dv.x, dv.z).length(), maxf(0.0, dv.y))
+	var pending: Array = rec.impulses
+	var entry: Dictionary
+	if pending.size() >= MAX_PENDING_IMPULSES:
+		entry = pending.back()  # same sequence again: acknowledged together
+		entry.credit = (entry.credit as Vector2) + credit
+		entry.msec = Time.get_ticks_msec()
+	else:
+		rec.impulse_seq = int(rec.impulse_seq) % 255 + 1  # 1..255; 0 means none since the teleport
+		entry = {seq = rec.impulse_seq, credit = credit, msec = Time.get_ticks_msec()}
+		pending.append(entry)
+	_rpc_impulse.rpc_id(peer, int(entry.seq), dv)
+	return dv
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_impulse(seq: int, delta_v: Vector3) -> void:
+	var me := local_player()
+	if me == null:
+		return
+	me.apply_impulse(delta_v)  # limits it again (defence in depth)
+	me.impulse_ack = seq & 0xFF
+
+
 ## PBZ-016: the host mirrors the owner's dodge charges (same balance values: sequential recovery
 ## as a fractional pool, one charge per cooldown). Each new dodge on the counter (at most three per
 ## state) spends one charge; returns how many the host paid. An unpaid dodge raises nothing, so its
@@ -456,7 +543,8 @@ static func horizontal_speed_limit(previous: float, on_ground: bool, crouched: b
 
 func _new_record(player: PlayerCharacter) -> Dictionary:
 	return {tp = 0, seq = 0, has_seq = false, t = 0, pos = player.global_position, budget = 0.0,
-		dodge_pool = -1.0, dodge_seen = -1, hspeed = 0.0, flags = 0, grace = 0.0, ground_time = 0.0, vcap = 0.0}
+		dodge_pool = -1.0, dodge_seen = -1, hspeed = 0.0, flags = 0, grace = 0.0, ground_time = 0.0, vcap = 0.0,
+		impulses = [], impulse_seq = 0, impulse_seen = 0}
 
 
 ## Host: moves a player (validation correction or recovery). The owner applies it and
@@ -470,6 +558,11 @@ func teleport_player(user_id: String, pos: Vector3, yaw: float, reason: String =
 	rec.pos = pos
 	rec.has_seq = false
 	rec.budget = 0.0
+	# PBZ-024: the owner restarts its acknowledgement at the teleport (ordered after any earlier
+	# impulse message), so the impulse sequence restarts here too.
+	rec.impulses = []
+	rec.impulse_seq = 0
+	rec.impulse_seen = 0
 	_relay.erase(user_id)
 	if user_id == Session.local_user_id():
 		_apply_teleport(rec.tp, pos, yaw, reason)

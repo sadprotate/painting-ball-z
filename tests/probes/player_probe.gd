@@ -120,6 +120,7 @@ func _run() -> void:
 	await _environment_checks()
 	await _gravity_checks()
 	await _contact_checks()
+	await _impulse_checks()
 
 	# Crouch: speed, height, blocked standing under the low ceiling, stand after leaving.
 	await _place(Vector3(40, 0.05, 0))
@@ -789,6 +790,112 @@ func _contact_checks() -> void:
 
 ## PBZ-022 (MOV-10): jump apex and air time follow v² / 2g and 2v / g at gravity × 0.1, 1 and 2.5,
 ## landing is detected in each band; gravity returns to 1 afterwards.
+## PBZ-024 (GAME.md §4.3, MOV-12): external impulses push along their 3D direction with agency
+## kept; extreme impulses and speeds stay inside the safety envelope (diagnostic counted) and do not
+## pass through thin walls or floors; nonfinite impulses are ignored.
+func _impulse_checks() -> void:
+	player.refresh_movement_stats()
+	var b := Balance.active()
+	var events: Array = []
+	var on_impulse := func(dv: Vector3, clamped: bool) -> void: events.append([dv, clamped])
+	player.impulsed.connect(on_impulse)
+	# Grounded push: the knockback burst carries it, then ordinary braking.
+	await _place(Vector3(-25, 0.05, -60))
+	var x0 := player.global_position.x
+	var applied := player.apply_impulse(Vector3(5, 0, 0))
+	_check(applied.is_equal_approx(Vector3(5, 0, 0)) and is_equal_approx(player.velocity.x, 5.0) and events.size() == 1 and not events[0][1],
+		"impulse adds its velocity change", str(player.velocity))
+	await _frames(int(FPS * 1.0))
+	var pushed := player.global_position.x - x0
+	var expected := 5.0 * player.stats.knockback_burst_seconds + 25.0 / (2.0 * player.stats.ground_braking)
+	_check(player.grounded and absf(pushed - expected) < 0.25 and player.horizontal_speed() < 0.05,
+		"grounded knockback travels through its burst", "%.2f m (expected about %.2f)" % [pushed, expected])
+	# Agency: opposing input recovers during the burst.
+	await _place(Vector3(-25, 0.05, -64))
+	player.apply_impulse(Vector3(5, 0, 0))
+	player.input.move = Vector2(-1, 0)
+	await _frames(int(FPS * 0.3))
+	player.input.move = Vector2.ZERO
+	_check(player.velocity.x < -2.0, "input recovers from knockback", "%.2f m/s along the push after 0.3 s" % player.velocity.x)
+	await _frames(30)
+	# Upward impulse lifts off the ground (v² / 2g).
+	await _place(Vector3(-30, 0.05, -60))
+	var y0 := player.global_position.y
+	player.apply_impulse(Vector3(0, 10, 0))
+	var apex := y0
+	await _frames(2)
+	for i in int(FPS * 3.0):
+		await get_tree().physics_frame
+		apex = maxf(apex, player.global_position.y)
+		if player.grounded:
+			break
+	var h := 100.0 / (2.0 * player.stats.gravity)
+	_check(absf(apex - y0 - h) < h * 0.03 + 0.05 and player.grounded, "upward knockback height", "%.2f m (expected %.2f)" % [apex - y0, h])
+	# A push with a downward part on the ground keeps the player on the floor and moves it.
+	await _place(Vector3(-30, 0.05, -64))
+	player.apply_impulse(Vector3(3, -4, 0))
+	await _frames(int(FPS * 0.5))
+	_check(player.grounded and absf(player.global_position.y - 0.0) < 0.05 and player.global_position.x > -29.5,
+		"downward knockback stays on the floor", "y %.3f, x %.2f" % [player.global_position.y, player.global_position.x])
+	# In the air the push is kept as momentum until landing (air control does not brake it).
+	await _place(Vector3(-35, 0.05, -60))
+	player.input.press("jump")
+	await _frames(int(FPS * 0.3))
+	player.apply_impulse(Vector3(0, 0, -6))
+	var air_speed := 0.0
+	for i in int(FPS * 2.0):
+		await get_tree().physics_frame
+		if player.grounded:
+			break
+		air_speed = player.horizontal_speed()
+	_check(absf(air_speed - 6.0) < 0.05, "air knockback kept until landing", "%.2f m/s just before landing" % air_speed)
+	await _frames(60)
+	# Extreme impulses: limited to max_impact_delta_v, then to max_safe_speed (diagnostics), and a
+	# 10 cm wall still stops the character.
+	await _place(Vector3(-25, 0.05, -70))
+	events.clear()
+	var clamps := player.safety_clamps
+	var first := player.apply_impulse(Vector3(1e9, 0, 0))
+	var second := player.apply_impulse(Vector3(b.max_impact_delta_v, 0, 0))
+	_check(is_equal_approx(first.length(), b.max_impact_delta_v) and is_equal_approx(player.velocity.length(), b.max_safe_speed)
+		and events.size() == 2 and events[0][1] and events[1][1] and player.safety_clamps == clamps + 2,
+		"extreme impulses clamped with diagnostics", "Δv %.1f then %.1f, speed %.1f m/s" % [first.length(), second.length(), player.velocity.length()])
+	await _frames(int(FPS * 1.0))
+	_check(player.global_position.is_finite() and player.global_position.x < -15.05 and player.global_position.y > -0.05,
+		"100 m/s into a 10 cm wall does not pass through", str(player.global_position))
+	# Straight down at the limit onto a 10 cm slab.
+	await _place(Vector3(-30, 3.1, -90))
+	await _frames(10)
+	player.apply_impulse(Vector3(0, -1e9, 0))
+	player.apply_impulse(Vector3(0, -1e9, 0))
+	_check(is_equal_approx(player.velocity.y, -b.max_safe_speed), "downward impulse limited", "%.1f m/s" % player.velocity.y)
+	await _frames(20)
+	_check(player.grounded and player.global_position.y > 3.0, "100 m/s down onto a 10 cm slab does not pass through", "y %.3f" % player.global_position.y)
+	# Nonfinite impulse ignored; a velocity beyond the envelope is limited by the simulation itself.
+	var before := player.velocity
+	_check(player.apply_impulse(Vector3(NAN, 0, 1)) == Vector3.ZERO and player.velocity == before, "nonfinite impulse ignored", str(player.velocity))
+	await _place(Vector3(-35, 0.05, -80))
+	clamps = player.safety_clamps
+	player.velocity = Vector3(0, 0, 500)
+	await _frames(1)
+	_check(player.velocity.length() <= b.max_safe_speed + 0.001 and player.safety_clamps > clamps, "simulation limits an excessive velocity", "%.1f m/s" % player.velocity.length())
+	await _frames(int(FPS * 1.5))
+	# Absurd purchased speed: finite, at most the safe speed.
+	await _place(Vector3(-35, 0.05, -60))
+	player.refresh_movement_stats({BalanceIds.Upgrade.MOVE_SPEED: 2000000000})
+	player.input.move = Vector2(0, 1)
+	var top := 0.0
+	for i in 10:
+		await get_tree().physics_frame
+		top = maxf(top, player.horizontal_speed())
+	player.input.move = Vector2.ZERO
+	_check(player.global_position.is_finite() and top <= b.max_safe_speed + 0.001 and top > 50.0 and player.grounded,
+		"absurd speed level stays finite and inside the envelope", "%.1f m/s (gait %s m/s)" % [top, str(player.stats.move_speed)])
+	player.refresh_movement_stats()
+	await _frames(int(FPS * 1.5))
+	player.impulsed.disconnect(on_impulse)
+
+
 func _gravity_checks() -> void:
 	for m: float in [0.1, 1.0, 2.5]:
 		player.refresh_movement_stats({}, m)
@@ -932,6 +1039,10 @@ func _build_course() -> void:
 	pad.direction = Vector3(0, 1, -0.5)
 	pad.speed = 18.0
 	_area(pad, Vector3(3, 1.2, 3), Vector3(78, 0.6, -30))
+	# PBZ-024 safety-envelope fixtures (south-west, clear of the hop diagonal): a 10 cm wall and a
+	# 10 cm floor slab hit at the safe speed limit.
+	_box(Vector3(0.1, 4, 10), Vector3(-15, 2, -70))
+	_box(Vector3(6, 0.1, 6), Vector3(-30, 3, -90))
 
 
 func _area(area: Area3D, size: Vector3, center: Vector3) -> void:

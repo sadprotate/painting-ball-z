@@ -73,6 +73,9 @@ extends Resource
 @export_group("Knockback")
 ## Velocity change of one impact at level 0, along the projectile's velocity at impact (§4).
 @export_range(0.0, 100.0, 0.1, "suffix:m/s") var base_impact_delta_v := 5.0
+## Seconds after an external impulse during which ground braking leaves the horizontal velocity
+## alone (input still steers), so a grounded player is actually pushed (PBZ-024; like the dodge burst).
+@export_range(0.0, 1.0, 0.01, "suffix:s") var knockback_burst_seconds := 0.25
 
 @export_group("Safety envelope")
 ## Technical limits (MOV-12): not purchase caps. A velocity beyond max_safe_speed is scaled down
@@ -319,6 +322,14 @@ func impact_delta_v(attacker_level: int, defender_level: int) -> float:
 func safe_impact_delta_v(attacker_level: int, defender_level: int) -> float:
 	var v := impact_delta_v(attacker_level, defender_level)
 	return clampf(v, 0.0, max_impact_delta_v) if is_finite(v) else 0.0
+
+
+## PBZ-024: the velocity change of one impact: the normalized actual incoming direction (3D, never
+## replaced by camera facing) × safe_impact_delta_v. Zero for an invalid direction.
+func impact_velocity(direction: Vector3, attacker_level: int, defender_level: int) -> Vector3:
+	if not direction.is_finite() or direction.length_squared() < 0.000001:
+		return Vector3.ZERO
+	return direction.normalized() * safe_impact_delta_v(attacker_level, defender_level)
 
 
 ## Jump launch speed: jump_speed × sqrt(1 + effect × level) (height grows by effect per level).

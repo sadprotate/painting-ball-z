@@ -72,7 +72,7 @@ Design rules: host-authoritative, requests validated by sender identity, compact
 | Deterministic generation, signature | Every peer builds the arena from the descriptor and reports its signature; mismatch → bounded fallback (layout through `SnapshotTransfer`) or graceful failure | Arena identity in the envelope `map` field | PBZ-075–089, PBZ-179 |
 | World state (moving/breaking platforms, hazards, portals) | Host-owned phase clocks; deterministic motion from shared time where possible, otherwise `net_entity` states | `entities` section, phase times | PBZ-097, PBZ-098, PBZ-114 |
 | Projectiles | Client fire request (sequence, time, aim); host validates cadence/resources and simulates authoritatively; clients draw visual projectiles from fire events; host sends terminal results (hit/miss, body/head, target) | Pending-shot ledger or documented safe resolution | PBZ-178, PBZ-038–040; combat.md |
-| Knockback | Host decides the impulse from a confirmed hit; reliable message to the victim's owner, who applies it; plausibility check allows it | Velocity is in the player state | PBZ-024, PBZ-045, PBZ-026 |
+| Knockback | Host decides the impulse from a confirmed hit; `WorldSync.apply_impulse` → reliable `_rpc_impulse(seq, Δv)` to the victim's owner, who applies it and acknowledges the sequence in player-state byte 37; the host credits it once to its movement check (movement.md PBZ-024) | Velocity is in the player state; pending impulses are transient (sequence restarts with every teleport/restore) | PBZ-024 (done), PBZ-045, PBZ-026 |
 | Movement and collision | Owner-simulated `CharacterBody3D`, host plausibility check extended for dodges, jumps, pads, portals, gravity, purchased speed | `players` section | PBZ-014–026; movement.md |
 | Scoring, accuracy chains, attribution | Host only, from authoritative shot results and deaths; unique event IDs | Ledger section | PBZ-041–050, PBZ-056 |
 | Auras and bounties | Host derives tier from scoring; broadcast tier changes; cosmetic only | In the scoring section | PBZ-058 |
@@ -204,7 +204,7 @@ Limitations (verified Batch 01): the EOS SDK stores the Device ID credential in 
 
 ## Gameplay traffic (Batch 02)
 `WorldSync` (`net/world_sync.gd`) uses the same SceneMultiplayer peer as `Session`:
-- Players: `_rpc_state` (client→host, unreliable, 37 bytes), `_rpc_states` (host→clients, unreliable, 37 bytes × players), `_rpc_teleport` (host→owner, reliable). Details: player.md "Network synchronization".
+- Players: `_rpc_state` (client→host, unreliable, 38 bytes since PBZ-024), `_rpc_states` (host→clients, unreliable, 38 bytes × players), `_rpc_teleport` and `_rpc_impulse` (PBZ-024: sequence + Δv) (host→owner, reliable, ordered with each other). Details: player.md "Network synchronization", movement.md PBZ-024.
 - World entities: `_rpc_interact` and `_rpc_release` (client→host requests, reliable), `_rpc_entity_state` (host→clients, reliable, small dictionaries), `_rpc_props` (host→clients, unreliable, 37-byte prop records, ≤ 28 per packet = 1036 bytes). Details: interactions.md.
 - Every gameplay packet stays below the 1170-byte EOS limit (unit tests measure them). The world snapshot (sessions.md) is larger (1.5 KB for the test map with one player) and is not sent in Batch 02; Batch 04 must chunk it.
 

@@ -93,7 +93,7 @@ func test_roster_fits_eos_packet() -> void:
 func test_player_state_codec() -> void:
 	var s := {order = 5, seq = 65535, tp = 3, t = 123456789, pos = Vector3(12.5, -3.25, 40.125),
 		vel = Vector3(5.5, -9.0, 0.25), yaw = 5.0, pitch = -1.2, flags = 13,
-		jump = 7, dodge = 4, land = 255, land_strength = 0.8, action_seq = 9, action = &"throw"}
+		jump = 7, dodge = 4, land = 255, land_strength = 0.8, action_seq = 9, action = &"throw", impulse = 201}
 	var bytes := PlayerStateCodec.encode(s)
 	check(bytes.size() == PlayerStateCodec.SIZE, "codec size %d" % bytes.size())
 	var d := PlayerStateCodec.decode(bytes)
@@ -103,6 +103,7 @@ func test_player_state_codec() -> void:
 	check(absf(angle_difference(d.yaw, s.yaw)) < 0.001 and absf(d.pitch - s.pitch) < 0.001, "codec angles")
 	check(d.flags == 13 and d.dodge == 4 and d.jump == 7 and d.land == 255, "codec flags/counters (byte 31 dodge count, PBZ-016)")
 	check(d.action == &"throw" and d.action_seq == 9, "codec action")
+	check(d.impulse == 201, "codec impulse acknowledgement (byte 37, PBZ-024)")
 	var relay := PackedByteArray()
 	for i in 8:
 		relay.append_array(bytes)
@@ -1574,6 +1575,55 @@ func test_slide_acceleration() -> void:
 	check(m.slope_acceleration(Vector3(NAN, 1, 0)) == Vector3.ZERO and m.slope_acceleration(Vector3(0, -1, 0)) == Vector3.ZERO, "slide: invalid normals ignored")
 	var up := MovementStats.resolve(b, {BalanceIds.Upgrade.SLIDE_ACCELERATION: 4}, 0.5)
 	check(is_equal_approx(up.slope_acceleration(n30).length(), 9.0 * 1.4 * 0.5), "slide: purchased factor and arena gravity scale it")
+
+
+## PBZ-024 (GAME.md §4.3, BALANCE.md §4, MOV-12): impact velocity along the actual direction with
+## the outgoing/resistance formula, finite and inside the safety envelope at any purchase level.
+func test_impulse_bounds() -> void:
+	var b := Balance.active()
+	var dir := Vector3(3, -1, 4)
+	var v := b.impact_velocity(dir, 0, 0)
+	check(v.normalized().is_equal_approx(dir.normalized()) and is_equal_approx(v.length(), b.base_impact_delta_v), "impulse: base along the 3D direction (downward part kept)")
+	check(is_equal_approx(b.impact_velocity(dir, 4, 0).length(), 2.0 * b.base_impact_delta_v)
+		and is_equal_approx(b.impact_velocity(dir, 0, 4).length(), 0.5 * b.base_impact_delta_v)
+		and is_equal_approx(b.impact_velocity(dir, 8, 4).length(), 1.5 * b.base_impact_delta_v), "impulse: BALANCE.md §4 table")
+	check(b.impact_velocity(Vector3.ZERO, 0, 0) == Vector3.ZERO and b.impact_velocity(Vector3(NAN, 0, 1), 0, 0) == Vector3.ZERO
+		and b.impact_velocity(Vector3(INF, 0, 0), 3, 0) == Vector3.ZERO, "impulse: invalid direction gives none")
+	for levels: Array in [[1000000, 0], [2000000000, 0], [0, 2000000000], [2000000000, 2000000000], [-5, -5]]:
+		var x := b.impact_velocity(Vector3.UP, int(levels[0]), int(levels[1]))
+		check(x.is_finite() and x.length() <= b.max_impact_delta_v + 0.001 and x.length() >= 0.0,
+			"impulse: finite and inside the envelope at levels %s (%s m/s)" % [str(levels), str(x.length())])
+	check(b.impact_velocity(Vector3.UP, 0, 2000000000).length() > 0.0, "impulse: resistance never reaches immunity")
+	check(b.safe_velocity(Vector3(1e30, 0, 0)).length() <= b.max_safe_speed + 0.001 and b.safe_velocity(Vector3(NAN, 1, 1)) == Vector3.ZERO,
+		"impulse: velocity envelope scales huge and zeroes nonfinite")
+	var m := MovementStats.resolve(b, {BalanceIds.Upgrade.MOVE_SPEED: 2000000000, BalanceIds.Upgrade.AIR_CONTROL: 2000000000})
+	check(is_finite(m.move_speed) and is_finite(m.air_acceleration) and is_finite(m.ground_braking) and is_finite(m.crouch_speed),
+		"impulse: movement values stay finite at absurd levels (%s m/s)" % str(m.move_speed))
+	check(is_equal_approx(m.knockback_burst_seconds, b.knockback_burst_seconds), "impulse: burst from the balance")
+
+
+## PBZ-024: the host credits an impulse once, when a state acknowledges its sequence; an unchanged
+## or unknown acknowledgement credits nothing; stale entries expire; the speed envelope takes it.
+func test_impulse_credit() -> void:
+	var rec := {impulses = [], impulse_seq = 0, impulse_seen = 0}
+	var pending: Array = rec.impulses
+	pending.append({seq = 1, credit = Vector2(5, 0), msec = 1000})
+	pending.append({seq = 2, credit = Vector2(3, 4), msec = 1010})
+	pending.append({seq = 3, credit = Vector2(1, 0), msec = 1020})
+	check(WorldSync.credit_impulses(rec, 0, 1100) == Vector2.ZERO and (rec.impulses as Array).size() == 3, "credit: unchanged acknowledgement credits nothing")
+	check(WorldSync.credit_impulses(rec, 2, 1100) == Vector2(8, 4) and (rec.impulses as Array).size() == 1, "credit: acknowledged entries credited in order")
+	check(WorldSync.credit_impulses(rec, 2, 1150) == Vector2.ZERO, "credit: each impulse once")
+	check(WorldSync.credit_impulses(rec, 77, 1160) == Vector2.ZERO and (rec.impulses as Array).size() == 1, "credit: unknown sequence credits nothing")
+	check(WorldSync.credit_impulses(rec, 3, 1170) == Vector2(1, 0) and (rec.impulses as Array).is_empty(), "credit: later acknowledgement")
+	rec.impulses = [{seq = 255, credit = Vector2(2, 0), msec = 2000}, {seq = 1, credit = Vector2(2, 1), msec = 2001}]
+	check(WorldSync.credit_impulses(rec, 1, 2100) == Vector2(4, 1), "credit: sequence wrap 255 -> 1")
+	rec.impulses = [{seq = 2, credit = Vector2(9, 9), msec = 0}]
+	WorldSync.credit_impulses(rec, 1, int(WorldSync.IMPULSE_PENDING_SEC * 1000.0) + 10)
+	check((rec.impulses as Array).is_empty(), "credit: an unacknowledged entry expires")
+	var move := MovementStats.resolve(Balance.active())
+	var gait := move.move_speed
+	var limit := WorldSync.horizontal_speed_limit(gait, false, false, 0, false, 0.05, move) + 5.0
+	check(is_equal_approx(limit, gait + WorldSync.SPEED_TOLERANCE + 5.0), "credit: knockback raises the envelope by its horizontal size")
 
 
 ## PBZ-023 (MOV-11): the host's carrier match: a rider on a head (with slack for a moving carrier),

@@ -393,6 +393,30 @@ func _host_play() -> bool:
 		return Vector2(off.x, off.z).length() < 0.7 and absf(off.y - me.body_height()) < 0.2 and WorldSync.stats.corrections == corrections_before, 3): return false
 	_log("rider offset %s after a walk with a dodge" % str(proxy.global_position - me.global_position))
 	_mark("host_carried")
+	# PBZ-024: knockback through the host's impulse interface: the owner applies each impulse and
+	# acknowledges its sequence, the host credits it (no correction), also at 20 impulses per second.
+	await _wait_mark("client_knock_ready")
+	var knock_corrections: int = WorldSync.stats.corrections
+	var impulses_before: int = WorldSync.stats.impulses
+	WorldSync.teleport_player(proxy.user_id, spawn, proxy.rotation.y)
+	await get_tree().create_timer(1.0).timeout
+	var knock_from := proxy.global_position
+	var knock_peak := knock_from.y
+	WorldSync.apply_impulse(proxy.user_id, Vector3(4, 7, 0))
+	for i in 10:
+		await get_tree().create_timer(0.05).timeout
+		WorldSync.apply_impulse(proxy.user_id, Vector3(0, 0, 5.0 if i % 2 == 0 else -5.0))
+		knock_peak = maxf(knock_peak, proxy.global_position.y)
+	for i in int(2.0 * Engine.physics_ticks_per_second):
+		await get_tree().physics_frame
+		knock_peak = maxf(knock_peak, proxy.global_position.y)
+	var knock_rec: Dictionary = WorldSync._records.get(proxy.user_id, {})
+	_log("knockback: rose %.2f m, moved %.2f m, impulses %d, pending %d, corrections %d -> %d" % [knock_peak - knock_from.y,
+		Vector2(proxy.global_position.x - knock_from.x, proxy.global_position.z - knock_from.z).length(), WorldSync.stats.impulses - impulses_before,
+		(knock_rec.get("impulses", []) as Array).size(), knock_corrections, WorldSync.stats.corrections])
+	if not await _step("client knocked back without correction", func() -> bool:
+		return WorldSync.stats.corrections == knock_corrections and WorldSync.stats.impulses - impulses_before == 11 			and (knock_rec.get("impulses", [1]) as Array).is_empty() and knock_peak - knock_from.y > 1.0 			and Vector2(proxy.global_position.x - knock_from.x, proxy.global_position.z - knock_from.z).length() > 1.5, 3): return false
+	_mark("host_knocked")
 	# 6. Out-of-bounds recovery returns the client to its spawn for everyone.
 	await _wait_mark("client_fell")
 	if not await _step("host recovered client", func() -> bool: return WorldSync.stats.recoveries >= 1, 5): return false
@@ -514,6 +538,16 @@ func _client_play() -> bool:
 	if not await _step("rode along without correction", func() -> bool:
 		var off := me.global_position - host_proxy.global_position
 		return WorldSync._local_tp == placed_tp and me.riding == host_proxy and Vector2(off.x, off.z).length() < 0.7, 3): return false
+	# PBZ-024: the host moves this character to its spawn and knocks it back eleven times.
+	var knocks := [0]
+	me.impulsed.connect(func(_dv: Vector3, _clamped: bool) -> void: knocks[0] += 1)
+	var knock_tp := WorldSync._local_tp
+	_mark("client_knock_ready")
+	if not await _step("moved for the knockback test", func() -> bool: return WorldSync._local_tp != knock_tp, 5): return false
+	var knocked_tp := WorldSync._local_tp
+	await _wait_mark("host_knocked")
+	if not await _step("knocked back without correction", func() -> bool:
+		return knocks[0] == 11 and me.impulse_ack == 11 and WorldSync._local_tp == knocked_tp, 3): return false
 	me.global_position = Vector3(me.global_position.x, -20.0, me.global_position.z)
 	_mark("client_fell")
 	if not await _step("recovered to spawn", func() -> bool: return me.global_position.distance_to(spawn) < 0.3 and me.velocity.length() < 0.5, 5): return false

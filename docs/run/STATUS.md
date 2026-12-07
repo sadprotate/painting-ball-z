@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`20/177 completed | 11.3% | 0 in progress | 0 blocked | 157 pending | human validation pending: 11 tasks`
+`21/177 completed | 11.9% | 0 in progress | 0 blocked | 156 pending | human validation pending: 12 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 20 | |
+| Completed | 21 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 157 | Includes deferred tasks |
+| Pending (remaining) | 156 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 11 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 12 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 11.3% | |
+| Overall completion | 11.9% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M01 |
-| Current task | PBZ-022 |
-| Last completed task | PBZ-021 |
-| Next eligible task | PBZ-022 |
+| Current task | PBZ-023 |
+| Last completed task | PBZ-022 |
+| Next eligible task | PBZ-023 |
 | Latest checkpoint commit | `571fb82` (M01 checkpoint, Milestones "M01") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -49,7 +49,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | Milestone | Scope | Tasks | Completed | Progress |
 | --- | --- | ---: | ---: | ---: |
 | M01 | Foundation and run bootstrap | 12 | 12 | 100.0% |
-| M02 | Movement and player representation | 15 | 8 | 53.3% |
+| M02 | Movement and player representation | 15 | 9 | 60.0% |
 | M03 | Weapons and combat primitives | 23 | 0 | 0.0% |
 | M04 | Session lifecycle and economy | 23 | 0 | 0.0% |
 | M05 | Procedural generation foundation | 20 | 0 | 0.0% |
@@ -59,7 +59,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **20** | **11.3%** |
+| **Total** | | **177** | **21** | **11.9%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -89,8 +89,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-018 | M02 | PBZ-017 | MOV-06 | completed | MOV-06: air steering (Quake-style projection, no air braking, no speed creation above max(previous, gait)), dodge burst steers instead of locking, jumps and dodges combine in the air; host horizontal speed envelope (paid dodges raise it, ground braking floor, safety cap) replaces the gait-only distance budget (PBZ-026 core brought forward). Unit test_air_control/test_dodge_charges; player probe 0 failures; arena probe 31/0; ENet play pairs with/without app (air dodge 7.75 m accepted, forced dodges and speed hack corrected), automation and capacity groups | `f89a45c` | Air control and knockback-recovery feel (human playtest) |
 | PBZ-019 | M02 | PBZ-018 | MOV-07 | completed | MOV-07: crouched on >= 8° downhill floor (not moving uphill) accelerates by slope_factor x gravity x sin(slope), steering without braking; host allows the slope gain only where its own floor ray sees a slope. Unit test_slide_acceleration, 70/0; player probe 0 failures (30° 11.10 vs 11.17 m/s, 15° 4.66 m/s after 1 s, 5° none, standing no slide, uphill crouch gait); arena probe 32/0 (host floor ray); ENet play pair | `d21c9fa` | Slide feel on generated terrain (human playtest) |
 | PBZ-020 | M02 | PBZ-019 | MOV-08 | completed | MOV-08: crouch held + speed above crouch gait keeps momentum indefinitely on flat ground (no slide friction), slopes accelerate/decelerate, air keeps it, a jump keeps a held/toggled crouch, release returns to ordinary braking. Player probe 0 failures (11.70 -> 11.70 m/s over 1.5 s; release 0.00 after 0.5 s; slide-jump-air dodge-land chain 16.53 kept); unit 70/0; ENet play pair | `5fb8ea4` | Slide chain feel, Toggle crouch through jumps (human playtest) |
-| PBZ-021 | M02 | PBZ-020 | MOV-09 | completed | MOV-09: landing faster than the gait outside crouch retention opens a 0.12 s window (no braking, speed capped at 0.95 x landing speed); timely or buffered jumps keep 95 % per hop, never gain, hopping from the gait stays at the gait, late jumps brake. Host braking floor waits for window + 0.1 s. Unit 71/0; player probe 0 failures; arena 32/0; ENet play pair | (this commit) | Hop timing feel and window length (human playtest) |
-| PBZ-022 | M02 | PBZ-021 | MOV-10 | pending | — | — | — |
+| PBZ-021 | M02 | PBZ-020 | MOV-09 | completed | MOV-09: landing faster than the gait outside crouch retention opens a 0.12 s window (no braking, speed capped at 0.95 x landing speed); timely or buffered jumps keep 95 % per hop, never gain, hopping from the gait stays at the gait, late jumps brake. Host braking floor waits for window + 0.1 s. Unit 71/0; player probe 0 failures; arena 32/0; ENet play pair | `9118f8d` | Hop timing feel and window length (human playtest) |
+| PBZ-022 | M02 | PBZ-021 | MOV-10 | completed | MOV-10: MatchWorld gravity multiplier (limited to the balance table) applied to players; ice surface (slippery, 0.18 traction), WaterVolume (0.65 gait/accel/braking, drag, sink limit, swim jump), ForceVolume wind/fan (3-10 m/s2), LaunchPad (12-22 m/s, min lift); host samples the same environment (braking floor scale, airflow gain, rise envelope, pad search). Player probe 0 failures incl. gravity x0.1/1/2.5; arena probe 36/0; unit 72/0; ENet play pair (pad flight, no correction); ENet automation group 4/4 | (this commit) | Ice/water/wind/fan/pad feel and readability (human playtest) |
 | PBZ-023 | M02 | PBZ-022 | MOV-11 | pending | — | — | — |
 | PBZ-024 | M02 | PBZ-023 | MOV-12 | pending | — | — | — |
 | PBZ-025 | M02 | PBZ-024 | MOV-13 | pending | — | — | — |
@@ -290,6 +290,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-019 | MOV-07 (downhill part) | unit `test_slide_acceleration` (70/0 full); `player_probe` with new 5°/15° lanes: standing on 30° does not slide, crouched slide down 30° 11.10 m/s at the bottom (expected 11.17), 15° 4.66 m/s after 1 s (expected 4.66), 5° none, crouch-walking uphill not a slide; `arena_probe` 32/0 (host floor ray on flat floor and every slope); ENet `host_play:client_play` | PASS (headless/ENet) |
 | PBZ-020 | MOV-07 (flat part), MOV-08 | `player_probe`: slide momentum kept on flat ground with crouch held (11.70 → 11.70 m/s over 1.5 s), release ends retention (0.00 m/s after 0.5 s), slide → jump (crouch held) → air dodge → land crouched keeps 16.53 m/s over 0.5 s, release after the chain brakes; unit 70/0; ENet `host_play:client_play` | PASS (headless/ENet) |
 | PBZ-021 | MOV-09 | unit `test_bunny_hop`; `player_probe`: timely hops keep 95 % per hop (15.92 → 12.96 m/s over five hops), twelve hops holding forward decay 5 % per hop (17.00 → 9.19), hopping from the gait stays at 8.00 m/s, a late jump after the window has braked (0.00 m/s); unit 71/0; arena probe 32/0; ENet `host_play:client_play` PASS | PASS (headless/ENet) |
+| PBZ-022 | MOV-10 | unit `test_environment_interfaces`; `player_probe`: ice stop 2.67 m from 8 m/s (expected 2.74, concrete 0.49), water gait 5.20 m/s, crouched dodge in water 8.45 → 4.41 after 0.5 s (expected 4.41), three swim jumps, sink limited to 4.00 m/s, wind 7.33 m/s after 0.92 s airborne (standing 0.13), fan apex 4.07 m (expected 4.00), one pad launch, landing −14.49 m (expected −14.40), gravity × 0.1/1/2.5 apex 17.85/1.85/0.78 m and air time 8.92/0.92/0.38 s; `arena_probe` 36/0 (graybox features, sampling, host pad search, pad walk-on); unit 72/0; ENet `host_play:client_play` PASS (pad flight 6.6 m, no correction); ENet automation group 4/4 PASS | PASS (headless/ENet) |
 
 ## Technical decisions
 
@@ -317,6 +318,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-019 | Slide = crouch held + floor ≥ 8° + not moving uphill; slope gravity added to the horizontal speed (floor_constant_speed makes it the along-surface speed); host grants slope gain only where its own floor ray finds the slope | GAME.md §6.2, BALANCE.md §3.1 |
 | PBZ-020 | Crouch momentum = crouch held and speed above the crouch gait + 0.25 m/s → steering without friction (no decay factor, BALANCE.md §3.1); a ground jump no longer ends a toggled crouch (inherited `end_toggle` removed) so chains work in both crouch modes | GAME.md §6.2, BALANCE.md §3.1, controls.md |
 | PBZ-021 | Bunny-hop retention = 0.12 s landing window (new provisional `bunny_hop_window_seconds`) capping speed at 0.95 × landing speed without braking; the host braking floor waits for the window + 0.1 s grace (`WorldSync.braking_applies`) | GAME.md §6.2, BALANCE.md §3.1, movement.md |
+| PBZ-022 | Environment = static map content queried by the moving character (layer 5 point query; host samples previous and claimed positions); ice scales acceleration and braking; water scales gait/accelerations/braking, drains extra speed (new provisional `water_drag` 3 /s), limits sinking (new `water_sink_speed` 4 m/s) and allows swim jumps; airflow vertical only in the air or above gravity; pads replace velocity and always lift (≥ 0.25); host rise envelope `vcap` and pad search only for out-of-envelope states; arena gravity limited to the balance table; player side of PBZ-093–096 brought forward | GAME.md §9, BALANCE.md §3.2, movement.md |
 
 ## Outstanding questions
 

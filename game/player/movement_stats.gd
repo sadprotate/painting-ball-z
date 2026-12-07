@@ -29,6 +29,12 @@ var slide_min_slope_degrees := 8.0
 ## Bunny hop (PBZ-021): share of the landing speed kept by a jump within the window after landing.
 var bunny_hop_retention := 0.95
 var bunny_hop_window := 0.12
+## Environment (PBZ-022): ground traction factor on slippery surfaces (ice), factor on gait,
+## accelerations and braking in water, water drag on excess speed (1/s), water fall limit (m/s).
+var ice_traction := 0.18
+var water_factor := 0.65
+var water_drag := 3.0
+var water_sink_speed := 4.0
 var gravity_multiplier := 1.0
 ## Purchased levels used (BalanceIds.Upgrade code -> level); absent = 0.
 var levels: Dictionary = {}
@@ -62,6 +68,10 @@ static func resolve(balance: BalanceConfig, upgrade_levels: Dictionary = {}, gra
 	s.bunny_hop_retention = balance.bunny_hop_retention
 	s.bunny_hop_window = balance.bunny_hop_window_seconds
 	s.dodge_burst_seconds = balance.dodge_burst_seconds
+	s.ice_traction = balance.ice_friction_factor
+	s.water_factor = balance.water_movement_factor
+	s.water_drag = balance.water_drag
+	s.water_sink_speed = balance.water_sink_speed
 	return s
 
 

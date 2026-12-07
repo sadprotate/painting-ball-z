@@ -8,7 +8,8 @@ extends SceneTree
 ##
 ## Coordinates: +X east, -Z north, floor top at y = 0. Feature metadata read by tests:
 ## `slope_deg` (ramps), `height_m` (height blocks), `gap_before_m` (gap platforms),
-## `spawn_slot` (refill zones), group "refill_zone".
+## `spawn_slot` (refill zones), group "refill_zone", `feature` (PBZ-022 environment features:
+## ice, water, wind, fan, launch_pad).
 
 const OUT := "res://world/graybox/"
 const SHADER := "res://world/graybox/graybox_grid.gdshader"
@@ -36,6 +37,7 @@ func _initialize() -> void:
 	root.add_child(_heights())
 	root.add_child(_gaps())
 	root.add_child(_bhop_lane())
+	root.add_child(_environment_features())
 	_spawns(root)
 	_save(root, OUT + "graybox_arena.tscn")
 	print("GRAYBOX arena written to %sgraybox_arena.tscn" % OUT)
@@ -138,6 +140,75 @@ func _bhop_lane() -> Node3D:
 	return group
 
 
+## South-east (PBZ-022, MOV-10): one of each environmental movement feature, clear of the spawn
+## exits and the bunny-hop lane: an ice rink (surface "ice"), a 1.4 m water pool, an eastward wind
+## zone, an upward fan column and a launch pad that lifts toward the west.
+func _environment_features() -> Node3D:
+	var group := _group("EnvironmentFeatures")
+	var ice := _box(group, "IceRink", Vector3(8, 0.2, 8), Vector3(16, -0.09, 18), "ice", false)
+	ice.set_meta(&"surface", &"ice")
+	ice.set_meta(&"feature", &"ice")
+	_label(group, "IceLabel", Vector3(16, 1.6, 13.5), "ICE")
+	var water := _volume(group, "WaterPool", "res://game/environment/water_volume.gd", Vector3(8, 1.4, 8), Vector3(28, 0.7, 18), "water")
+	water.set_meta(&"feature", &"water")
+	_label(group, "WaterLabel", Vector3(28, 2.0, 13.5), "WATER")
+	var wind := _volume(group, "WindZone", "res://game/environment/force_volume.gd", Vector3(8, 6, 8), Vector3(16, 3, 29), "airflow")
+	wind.set("kind", 0)
+	wind.set("direction", Vector3.RIGHT)
+	wind.set("strength", 8.0)
+	wind.set_meta(&"feature", &"wind")
+	_label(group, "WindLabel", Vector3(16, 6.6, 29), "WIND → 8 m/s²")
+	var fan := _volume(group, "FanColumn", "res://game/environment/force_volume.gd", Vector3(4, 8, 4), Vector3(28, 4, 29), "airflow")
+	fan.set("kind", 1)
+	fan.set("direction", Vector3.UP)
+	fan.set("strength", 10.0)
+	fan.set_meta(&"feature", &"fan")
+	_label(group, "FanLabel", Vector3(28, 8.6, 29), "FAN ↑ 10 m/s²")
+	var pad := _volume(group, "LaunchPad", "res://game/environment/launch_pad.gd", Vector3(3, 1.2, 3), Vector3(40, 0.6, 29), "")
+	pad.set("direction", Vector3(-0.3, 1.0, 0.0))
+	pad.set("speed", 16.0)
+	pad.set_meta(&"feature", &"launch_pad")
+	var plate := MeshInstance3D.new()
+	plate.name = "LaunchPadPlate"
+	var plate_mesh := BoxMesh.new()
+	plate_mesh.size = Vector3(3, 0.04, 3)
+	plate.mesh = plate_mesh
+	plate.material_override = _mats["launch"]
+	plate.position = Vector3(40, 0.02, 29)
+	group.add_child(plate)
+	_label(group, "PadLabel", Vector3(40, 2.0, 29), "LAUNCH PAD")
+	return group
+
+
+## Environment area (PBZ-022) with `script`, a box trigger of `size` centred at `center` and, unless
+## `mat` is empty, a matching translucent box mesh.
+func _volume(parent: Node, volume_name: String, script_path: String, size: Vector3, center: Vector3, mat: String) -> Area3D:
+	var area := Area3D.new()
+	area.name = volume_name
+	area.set_script(load(script_path))
+	area.position = center
+	area.collision_layer = 16  # environment (MovementEnvironment.LAYER)
+	area.collision_mask = 0
+	area.monitoring = false
+	var shape := CollisionShape3D.new()
+	shape.name = "Shape"
+	var box := BoxShape3D.new()
+	box.size = size
+	shape.shape = box
+	area.add_child(shape)
+	if mat != "":
+		var mesh := MeshInstance3D.new()
+		mesh.name = "Mesh"
+		var box_mesh := BoxMesh.new()
+		box_mesh.size = size
+		mesh.mesh = box_mesh
+		mesh.material_override = _mats[mat]
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		area.add_child(mesh)
+	parent.add_child(area)
+	return area
+
+
 ## Eight fixed spawn slots, alternating west (A) and east (B) so two players start apart; each faces
 ## the centre and has a refill zone (gas, EQ-07) and a pad marking its footprint.
 func _spawns(root: Node3D) -> void:
@@ -222,6 +293,7 @@ func _make_materials() -> void:
 		platform = [Color(0.86, 0.55, 0.25), Color(0.60, 0.36, 0.14)],
 		cover = [Color(0.76, 0.76, 0.72), Color(0.52, 0.52, 0.50)],
 		gap = [Color(0.82, 0.36, 0.32), Color(0.56, 0.22, 0.20)],
+		ice = [Color(0.78, 0.92, 0.98), Color(0.55, 0.76, 0.88)],
 	}
 	for key: String in grid:
 		var mat := ShaderMaterial.new()
@@ -238,6 +310,20 @@ func _make_materials() -> void:
 	lane.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	lane.albedo_color = Color(1.0, 0.85, 0.2)
 	_save_material(lane, "lane")
+	var water := StandardMaterial3D.new()
+	water.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	water.albedo_color = Color(0.15, 0.45, 0.85, 0.45)
+	water.roughness = 0.1
+	_save_material(water, "water")
+	var airflow := StandardMaterial3D.new()
+	airflow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	airflow.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	airflow.albedo_color = Color(0.9, 0.95, 1.0, 0.12)
+	_save_material(airflow, "airflow")
+	var launch := StandardMaterial3D.new()
+	launch.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	launch.albedo_color = Color(1.0, 0.45, 0.1)
+	_save_material(launch, "launch")
 
 
 func _save_material(mat: Material, key: String) -> void:

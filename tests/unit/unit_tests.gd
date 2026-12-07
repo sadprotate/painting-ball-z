@@ -1576,6 +1576,55 @@ func test_slide_acceleration() -> void:
 	check(is_equal_approx(up.slope_acceleration(n30).length(), 9.0 * 1.4 * 0.5), "slide: purchased factor and arena gravity scale it")
 
 
+## PBZ-022 (MOV-10): environment interfaces clamp generator input to the balance ranges and stay
+## finite; arena gravity is limited to the approved table; ice and water scale the host braking floor.
+func test_environment_interfaces() -> void:
+	var b := Balance.active()
+	var fan := ForceVolume.new()
+	add_child(fan)
+	fan.rotation.y = PI / 2.0  # local -Z becomes world -X
+	fan.direction = Vector3.FORWARD
+	fan.strength = 50.0
+	check(fan.acceleration().is_equal_approx(Vector3(-b.fan_acceleration_range.y, 0, 0)), "env: fan strength clamped, direction rotated (%s)" % str(fan.acceleration()))
+	fan.strength = 1.0
+	check(is_equal_approx(fan.acceleration().length(), b.fan_acceleration_range.x), "env: weak fan raised to the minimum")
+	fan.strength = NAN
+	var nan_force := fan.acceleration()
+	fan.strength = 5.0
+	fan.direction = Vector3.ZERO
+	check(nan_force == Vector3.ZERO and fan.acceleration() == Vector3.ZERO, "env: invalid fan gives no force")
+	fan.queue_free()
+	var pad := LaunchPad.new()
+	add_child(pad)
+	pad.speed = 100.0
+	pad.direction = Vector3(0, 1, -1)
+	check(pad.launch_velocity().is_equal_approx(Vector3(0, 1, -1).normalized() * b.launch_pad_speed_range.y), "env: pad speed clamped to the maximum")
+	pad.speed = 2.0
+	pad.direction = Vector3.RIGHT
+	var flat := pad.launch_velocity()
+	check(is_equal_approx(flat.length(), b.launch_pad_speed_range.x) and is_equal_approx(flat.y, b.launch_pad_speed_range.x * LaunchPad.MIN_LIFT) and flat.x > 0.0,
+		"env: flat pad lifts off at the minimum speed (%s)" % str(flat))
+	pad.speed = NAN
+	pad.direction = Vector3(NAN, 0, 0)
+	check(pad.launch_velocity().is_finite() and is_equal_approx(pad.launch_velocity().y, b.launch_pad_speed_range.x), "env: invalid pad launches straight up")
+	pad.queue_free()
+	var m := MovementStats.resolve(b)
+	check(is_equal_approx(m.ice_traction, 0.18) and is_equal_approx(m.water_factor, 0.65) and is_equal_approx(m.water_drag, b.water_drag)
+		and is_equal_approx(m.water_sink_speed, b.water_sink_speed), "env: BALANCE.md ice and water values")
+	var arena := MatchWorld.new()
+	var values: Array[float] = []
+	for g: float in [0.01, 0.1, 1.5, 2.5, 10.0, NAN, -1.0, 0.0]:
+		arena.gravity_multiplier = g
+		values.append(arena.gravity_multiplier_value())
+	arena.free()
+	check(values == [0.1, 0.1, 1.5, 2.5, 2.5, 1.0, 1.0, 1.0], "env: arena gravity limited to the table range (%s)" % str(values))
+	var normal := WorldSync.horizontal_speed_limit(16.0, true, false, 0, false, 0.1, m)
+	var icy := WorldSync.horizontal_speed_limit(16.0, true, false, 0, false, 0.1, m, m.ice_traction)
+	check(is_equal_approx(normal, 16.0 - 0.5 * 65.0 * 0.1 + WorldSync.SPEED_TOLERANCE)
+		and is_equal_approx(icy, 16.0 - 0.5 * 65.0 * 0.18 * 0.1 + WorldSync.SPEED_TOLERANCE), "env: host braking floor scaled on ice (%.3f / %.3f)" % [normal, icy])
+	check(SurfaceLibrary.get_default().find(&"ice").slippery and not SurfaceLibrary.get_default().find(&"concrete").slippery, "env: ice surface registered")
+
+
 ## PBZ-021 (MOV-09): bunny-hop values from the balance configuration; the host's braking floor waits
 ## for the hop window plus grace after a landing.
 func test_bunny_hop() -> void:

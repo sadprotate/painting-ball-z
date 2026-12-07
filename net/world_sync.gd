@@ -46,6 +46,9 @@ const MIN_BRAKING_SHARE := 0.5
 const DODGE_GRACE_SEC := 0.35
 ## PBZ-021: seconds of ground contact beyond the bunny-hop window before the braking floor applies.
 const GROUND_GRACE_SEC := 0.1
+## PBZ-022: metres around the previous and the claimed position searched for a launch pad when a
+## state exceeds the speed envelope (states arrive a few frames apart).
+const PAD_REACH := 3.0
 ## Host: interaction, entity-action and release requests per player (token bucket; B06-W11). Each
 ## accepted request is broadcast to every player, so a flooding client was amplified.
 const REQUEST_RATE := 10.0  # per second
@@ -248,7 +251,8 @@ func _rpc_state(bytes: PackedByteArray) -> void:
 	var v: Vector3 = s.vel
 	# PBZ-018: the horizontal part is limited to the speed envelope in _validate.
 	var hv := Vector2(v.x, v.z).limit_length(Balance.active().max_safe_speed)
-	s.vel = Vector3(hv.x, clampf(v.y, -MAX_FALL_SPEED, move.jump_speed * 1.5), hv.y)
+	# PBZ-022: the upward limit is the rise envelope (jumps, pads, fans), applied in _validate.
+	s.vel = Vector3(hv.x, clampf(v.y, -MAX_FALL_SPEED, Balance.active().max_safe_speed), hv.y)
 	var problem := _validate(rec, s, move)
 	if problem != "":
 		stats.corrections += 1
@@ -277,6 +281,8 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats) -> String:
 		rec.dodge_seen = int(s.get("dodge", 0))
 		rec.hspeed = minf(Vector2((s.vel as Vector3).x, (s.vel as Vector3).z).length(), maxf(float(rec.get("hspeed", 0.0)), move.move_speed))
 		rec.flags = int(s.flags)
+		rec.vcap = move.jump_speed
+		s.vel = Vector3((s.vel as Vector3).x, minf((s.vel as Vector3).y, move.jump_speed * 1.5), (s.vel as Vector3).z)
 		var start: Vector3 = rec.pos
 		return "" if pos.distance_to(start) < 3.0 else "started %.1f m away from the expected position" % pos.distance_to(start)
 	# B06-W02: the client's clock may not claim more time than passed on the host (plus a small
@@ -305,21 +311,44 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats) -> String:
 	rec.ground_time = float(rec.get("ground_time", 0.0)) + dt if flags & PlayerStateCodec.FLAG_GROUNDED != 0 else 0.0
 	var on_ground := braking_applies(float(rec.ground_time), move)
 	var crouching := flags & PlayerStateCodec.FLAG_CROUCH != 0
+	# PBZ-022: the host's own view of the environment at the previous and the claimed position:
+	# floor surface (ice) and normal from one ray, water and airflow from the environment layer.
+	var space := _space()
+	var floor_info := {}
+	var on_ice := MovementEnvironment.surface_below(space, pos, PlayerCharacter.WORLD_LAYER, [], floor_info).slippery
+	var env_now := MovementEnvironment.sample(space, pos)
+	var env_before := MovementEnvironment.sample(space, previous)
+	var brake_scale := (move.ice_traction if on_ice else 1.0) * (move.water_factor if env_now.water or env_before.water else 1.0)
+	var wind_gain := maxf(Vector2(env_now.force.x, env_now.force.z).length(), Vector2(env_before.force.x, env_before.force.z).length()) * dt * 1.2
+	var lift := maxf(0.0, maxf(env_now.force.y, env_before.force.y))
 	# PBZ-019: a crouched character on a slope may gain the slope's acceleration (host ray).
-	var slope_gain := move.slope_acceleration(_floor_normal_at(pos)).length() * dt * 1.2 if crouching else 0.0
+	var slope_gain := move.slope_acceleration(floor_info.normal).length() * dt * 1.2 if crouching else 0.0
 	var limit := horizontal_speed_limit(float(rec.get("hspeed", 0.0)), on_ground, crouching,
-		paid, float(rec.grace) > 0.0, dt, move) + slope_gain
+		paid, float(rec.grace) > 0.0, dt, move, brake_scale) + slope_gain + wind_gain
+	# PBZ-022 rise envelope: the fastest upward speed possible since the previous state, falling
+	# with gravity (less any upward airflow) and never below the jump speed.
+	var vcap_before := maxf(move.jump_speed, float(rec.get("vcap", 0.0)))
+	var vcap := maxf(move.jump_speed, vcap_before - (move.gravity - lift) * dt)
 	var vel: Vector3 = s.vel
 	var claimed := Vector2(vel.x, vel.z)
+	var rise := pos.y - previous.y
+	var rise_allowance := maxf(vcap_before, vcap) * dt + cfg.step_height + 0.15
+	if claimed.length() > limit or vel.y > vcap * 1.5 or rise > rise_allowance:
+		# PBZ-022: a launch pad near either position replaces the velocity with its launch.
+		var launch := _pad_launch_near(space, previous, pos)
+		if launch != Vector3.ZERO:
+			limit = maxf(limit, Vector2(launch.x, launch.z).length() + SPEED_TOLERANCE)
+			vcap = maxf(vcap, launch.y + SPEED_TOLERANCE)
+			rise_allowance = vcap * dt + cfg.step_height + 0.15
+	rec.vcap = vcap
 	if claimed.length() > limit:
 		claimed = claimed.limit_length(limit)
-		s.vel = Vector3(claimed.x, vel.y, claimed.y)
+	s.vel = Vector3(claimed.x, minf(vel.y, vcap * 1.5), claimed.y)
 	max_speed = maxf(maxf(float(rec.get("hspeed", 0.0)), claimed.length()), max_speed)
 	rec.hspeed = claimed.length()
 	rec.flags = flags
 	var excess := maxf(0.0, horizontal - max_speed * dt * 1.15 - 0.05)
-	var rise := pos.y - previous.y
-	excess += maxf(0.0, rise - (move.jump_speed * dt + cfg.step_height + 0.15))
+	excess += maxf(0.0, rise - rise_allowance)
 	rec.budget = maxf(0.0, float(rec.budget) - dt * 0.5) + excess
 	if excess > 3.0 or rec.budget > 2.0:
 		return "moved %.2f m more than allowed" % (excess if excess > 3.0 else float(rec.budget))
@@ -329,11 +358,23 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats) -> String:
 ## PBZ-019: normal of the world floor under a claimed position (Vector3.UP when none is found):
 ## one short ray on the world layer, so a client cannot claim slope acceleration on flat ground.
 func _floor_normal_at(pos: Vector3) -> Vector3:
-	if world == null or not world.is_inside_tree():
-		return Vector3.UP
-	var query := PhysicsRayQueryParameters3D.create(pos + Vector3.UP * 0.4, pos + Vector3.DOWN * 0.8, PlayerCharacter.WORLD_LAYER)
-	var hit := world.get_world_3d().direct_space_state.intersect_ray(query)
-	return hit.normal if not hit.is_empty() else Vector3.UP
+	var out := {}
+	MovementEnvironment.surface_below(_space(), pos, PlayerCharacter.WORLD_LAYER, [], out)
+	return out.normal
+
+
+func _space() -> PhysicsDirectSpaceState3D:
+	return world.get_world_3d().direct_space_state if world != null and world.is_inside_tree() else null
+
+
+## PBZ-022: the launch velocity of the fastest launch pad within PAD_REACH of `a` or `b`, or zero.
+func _pad_launch_near(space: PhysicsDirectSpaceState3D, a: Vector3, b: Vector3) -> Vector3:
+	var best := Vector3.ZERO
+	for pad: LaunchPad in MovementEnvironment.pads_near(space, a, PAD_REACH) + MovementEnvironment.pads_near(space, b, PAD_REACH):
+		var launch := pad.launch_velocity()
+		if launch.length() > best.length():
+			best = launch
+	return best
 
 
 ## PBZ-016: the host mirrors the owner's dodge charges (same balance values: sequential recovery
@@ -367,17 +408,18 @@ static func braking_applies(ground_time: float, move: MovementStats) -> bool:
 ## kept (air control and crouch momentum never brake it); standing on the ground outside a dodge
 ## burst, speed above the gait must fall at least at MIN_BRAKING_SHARE × braking, so a client cannot
 ## drop friction to keep dodge speed. Never above the balance safety envelope.
+## PBZ-022: brake_scale is the host's traction factor at the claimed position (ice, water).
 static func horizontal_speed_limit(previous: float, on_ground: bool, crouched: bool, paid_dodges: int, in_burst: bool,
-		dt: float, move: MovementStats) -> float:
+		dt: float, move: MovementStats, brake_scale: float = 1.0) -> float:
 	var base := maxf(previous, move.move_speed)
 	if on_ground and not crouched and not in_burst and previous > move.move_speed:
-		base = maxf(move.move_speed, previous - MIN_BRAKING_SHARE * move.ground_braking * dt)
+		base = maxf(move.move_speed, previous - MIN_BRAKING_SHARE * move.ground_braking * brake_scale * dt)
 	return minf(base + paid_dodges * move.dodge_impulse + SPEED_TOLERANCE, Balance.active().max_safe_speed)
 
 
 func _new_record(player: PlayerCharacter) -> Dictionary:
 	return {tp = 0, seq = 0, has_seq = false, t = 0, pos = player.global_position, budget = 0.0,
-		dodge_pool = -1.0, dodge_seen = -1, hspeed = 0.0, flags = 0, grace = 0.0, ground_time = 0.0}
+		dodge_pool = -1.0, dodge_seen = -1, hspeed = 0.0, flags = 0, grace = 0.0, ground_time = 0.0, vcap = 0.0}
 
 
 ## Host: moves a player (validation correction or recovery). The owner applies it and

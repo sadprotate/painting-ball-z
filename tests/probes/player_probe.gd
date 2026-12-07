@@ -117,6 +117,8 @@ func _run() -> void:
 	await _slide_checks()
 	await _momentum_checks()
 	await _bunny_hop_checks()
+	await _environment_checks()
+	await _gravity_checks()
 
 	# Crouch: speed, height, blocked standing under the low ceiling, stand after leaving.
 	await _place(Vector3(40, 0.05, 0))
@@ -571,6 +573,149 @@ func _bunny_hop_checks() -> void:
 	await _frames(30)
 
 
+## PBZ-022 (MOV-10): ice keeps sliding (braking × ice traction), water slows the gait, drains extra
+## speed, limits sinking and allows a swim jump, wind pushes an airborne character, an upward fan
+## lengthens a jump, a launch pad replaces the velocity once and the flight is ballistic.
+func _environment_checks() -> void:
+	player.refresh_movement_stats({}, 1.0)
+	var st := player.stats
+	# Ice: walk onto the rink at the gait, release: stops after v² / (2 × braking × traction).
+	await _place(Vector3(88, 0.05, -18))
+	player.input.move = Vector2(0, 1)
+	await _walk_until(func() -> bool: return player.global_position.z < -26.0, 3.0)
+	var v0 := player.horizontal_speed()
+	var z0 := player.global_position.z
+	player.input.move = Vector2.ZERO
+	await _walk_until(func() -> bool: return player.horizontal_speed() < 0.01, 3.0)
+	var ice_stop := z0 - player.global_position.z
+	var expected := v0 * v0 / (2.0 * st.ground_braking * st.ice_traction)
+	_check(player.on_ice and absf(ice_stop - expected) < 0.35, "ice: long stop (braking × %.2f)" % st.ice_traction,
+		"%.2f m from %.2f m/s (expected %.2f; concrete %.2f)" % [ice_stop, v0, expected, v0 * v0 / (2.0 * st.ground_braking)])
+	# Water (pool x 83..93, z -53..-43): crouched, a dodge's speed drains to the water crouch gait
+	# (no crouch retention in water); walking uses 65 % of the gait; swim jumps repeat.
+	await _place(Vector3(84, 0.05, -48))
+	player.rotation.y = -PI / 2.0  # forward +X, along the pool
+	await _frames(10)
+	player.reset_dodges()
+	player.input.crouch = true
+	await _frames(10)
+	player.input.press("dodge")
+	await _frames(3)
+	var dodge_peak := player.horizontal_speed()
+	await _frames(30)
+	var crouch_gait := st.crouch_speed * st.water_factor
+	var half_second := player.horizontal_speed()
+	var expected_half := crouch_gait + (dodge_peak - crouch_gait) * exp(-st.water_drag * 0.5)
+	await _frames(int(FPS * 1.0))
+	var drained := player.horizontal_speed()
+	player.input.crouch = false
+	await _frames(20)
+	player.rotation.y = PI / 2.0  # back toward -X
+	player.input.move = Vector2(0, 1)
+	await _frames(36)
+	var water_gait := player.horizontal_speed()
+	player.input.move = Vector2.ZERO
+	_check(player.in_water and absf(water_gait - st.move_speed * st.water_factor) < 0.05 and dodge_peak > crouch_gait + 5.0
+			and absf(half_second - expected_half) < 0.3 and drained < crouch_gait + 0.1,
+		"water: 65 % gait, dodge speed drains", "gait %.2f m/s; crouched dodge %.2f -> %.2f after 0.5 s (expected %.2f) -> %.2f after 1.5 s (water crouch gait %.2f)" % [
+			water_gait, dodge_peak, half_second, expected_half, drained, crouch_gait])
+	await _frames(30)
+	var jumps := player.jump_count
+	for i in 3:
+		await _walk_until(func() -> bool: return player.in_water, 2.0)
+		player.input.press("jump")
+		await _frames(6)
+	_check((player.jump_count - jumps + 256) % 256 == 3, "water: repeated swim jumps", "%d jumps" % ((player.jump_count - jumps + 256) % 256))
+	await _walk_until(func() -> bool: return player.grounded, 3.0)
+	await _place(Vector3(88, 6.0, -48))
+	var slowest := 0.0
+	for i in int(FPS * 3.0):
+		await get_tree().physics_frame
+		if player.in_water:
+			slowest = minf(slowest, player.velocity.y) if slowest < 0.0 or i > 0 else player.velocity.y
+		if player.grounded:
+			break
+	_check(player.grounded and slowest >= -st.water_sink_speed - 0.01, "water: falling in is limited to the sink speed", "%.2f m/s" % slowest)
+	# Wind (+X, 8 m/s²): a jump in place drifts with it; standing barely moves.
+	await _place(Vector3(85, 0.05, -66))
+	await _frames(30)
+	var stand_drift := player.horizontal_speed()
+	player.input.press("jump")
+	await _frames(3)
+	var air_frames := 0
+	while not player.grounded and air_frames < int(FPS * 3.0):
+		await get_tree().physics_frame
+		air_frames += 1
+	var push := player.velocity.x
+	var air_time := (air_frames + 3) / FPS
+	await _frames(1)
+	_check(absf(push - 8.0 * air_time) < 1.0 and stand_drift < 0.3, "wind: pushes an airborne character",
+		"%.2f m/s after %.2f s in the air (expected %.2f); standing %.2f m/s" % [push, air_time, 8.0 * air_time, stand_drift])
+	await _frames(60)
+	# Fan (up, 10 m/s²): a jump rises v² / (2 (g - 10)).
+	await _place(Vector3(78, 0.05, -50))
+	await _frames(20)
+	var y0 := player.global_position.y
+	player.input.press("jump")
+	var apex := y0
+	for i in int(FPS * 4.0):
+		await get_tree().physics_frame
+		apex = maxf(apex, player.global_position.y)
+		if player.grounded and i > 10:
+			break
+	var fan_apex := st.jump_speed * st.jump_speed / (2.0 * (st.gravity - 10.0))
+	_check(absf(apex - y0 - fan_apex) < 0.25, "fan: lifts a jump", "%.2f m (expected %.2f, without fan %.2f)" % [apex - y0, fan_apex, st.jump_height()])
+	await _frames(30)
+	# Launch pad: velocity replaced once, ballistic flight to the predicted landing.
+	var launches: Array[Vector3] = []
+	var on_launch := func(v: Vector3) -> void: launches.append(v)
+	player.launched.connect(on_launch)
+	await _place(Vector3(78, 0.05, -26))
+	player.input.move = Vector2(0, 1)
+	await _walk_until(func() -> bool: return not launches.is_empty(), 3.0)
+	player.input.move = Vector2.ZERO
+	var from := player.global_position
+	var flight := 0
+	while not player.grounded or flight < 10:
+		await get_tree().physics_frame
+		flight += 1
+		if flight > int(FPS * 4.0):
+			break
+	player.launched.disconnect(on_launch)
+	var expected_v := Vector3(0, 1, -0.5).normalized() * 18.0
+	var t := 2.0 * expected_v.y / st.gravity
+	var landed_dz := player.global_position.z - from.z
+	_check(launches.size() == 1 and launches[0].is_equal_approx(expected_v) and absf(landed_dz - expected_v.z * t) < 1.0,
+		"launch pad: one launch, ballistic landing", "%d launches %s, %.2f m (expected %.2f)" % [launches.size(), str(launches), landed_dz, expected_v.z * t])
+	await _frames(30)
+
+
+## PBZ-022 (MOV-10): jump apex and air time follow v² / 2g and 2v / g at gravity × 0.1, 1 and 2.5,
+## landing is detected in each band; gravity returns to 1 afterwards.
+func _gravity_checks() -> void:
+	for m: float in [0.1, 1.0, 2.5]:
+		player.refresh_movement_stats({}, m)
+		var st := player.stats
+		await _place(Vector3(95, 0.05, -85))
+		await _frames(10)
+		var y0 := player.global_position.y
+		player.input.press("jump")
+		var apex := y0
+		var frames := 0
+		await _frames(2)
+		while not player.grounded and frames < int(FPS * 12.0):
+			await get_tree().physics_frame
+			frames += 1
+			apex = maxf(apex, player.global_position.y)
+		var air := (frames + 2) / FPS
+		var h := st.jump_speed * st.jump_speed / (2.0 * st.gravity)
+		var t := 2.0 * st.jump_speed / st.gravity
+		_check(player.grounded and absf(apex - y0 - h) < h * 0.03 + 0.05 and absf(air - t) < 0.1,
+			"gravity × %.1f: jump apex and air time" % m, "%.2f m in %.2f s (expected %.2f m, %.2f s)" % [apex - y0, air, h, t])
+	player.refresh_movement_stats({}, 1.0)
+	await _frames(20)
+
+
 ## PBZ-021: from the south-west corner facing north-east, walk, dodge (optional) and jump, then press jump while
 ## falling (buffered, so it fires on the landing frame) and return the speeds at `hops` + 1 takeoffs
 ## (the first is the dodge jump). With hops = 0 it returns after the dodge jump, in the air.
@@ -666,3 +811,37 @@ func _build_course() -> void:
 		_box(Vector3(2, 0.2, length), Vector3(lane[0], length * 0.5 * sin(r) - 0.1, -2.5 - length * 0.5 * cos(r)), Vector3(angle, 0, 0))
 	_box(Vector3(3, 0.6, 5), Vector3(40, 1.35 + 0.3, -6.0))  # low ceiling, 1.35 m clearance
 	_box(Vector3(4, 3, 0.5), Vector3(50, 1.5, -5.25))  # wall face at z=-5
+	# PBZ-022 environment fixtures (north-east corner, clear of the lanes and the hop diagonal).
+	var ice := StaticBody3D.new()
+	var ice_shape := CollisionShape3D.new()
+	var ice_box := BoxShape3D.new()
+	ice_box.size = Vector3(12, 0.2, 12)
+	ice_shape.shape = ice_box
+	ice.add_child(ice_shape)
+	ice.position = Vector3(88, -0.09, -28)  # top at y = 0.01
+	ice.set_meta(&"surface", &"ice")
+	add_child(ice)
+	_area(WaterVolume.new(), Vector3(10, 1.4, 10), Vector3(88, 0.7, -48))
+	var wind := ForceVolume.new()
+	wind.direction = Vector3.RIGHT
+	wind.strength = 8.0
+	_area(wind, Vector3(10, 8, 10), Vector3(88, 4, -66))
+	var fan := ForceVolume.new()
+	fan.kind = ForceVolume.Kind.FAN
+	fan.direction = Vector3.UP
+	fan.strength = 10.0
+	_area(fan, Vector3(4, 8, 4), Vector3(78, 4, -50))
+	var pad := LaunchPad.new()
+	pad.direction = Vector3(0, 1, -0.5)
+	pad.speed = 18.0
+	_area(pad, Vector3(3, 1.2, 3), Vector3(78, 0.6, -30))
+
+
+func _area(area: Area3D, size: Vector3, center: Vector3) -> void:
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = size
+	shape.shape = box
+	area.add_child(shape)
+	area.position = center
+	add_child(area)

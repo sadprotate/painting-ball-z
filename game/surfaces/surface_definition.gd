@@ -15,3 +15,7 @@ extends Resource
 @export_group("Gameplay")
 ## Multiplies gameplay noise loudness for movement on this surface (GameNoise).
 @export var noise_multiplier := 1.0
+@export_group("Movement")
+## PBZ-022 (GAME.md §9.2 "Ice: reduced friction"): ground acceleration and braking on this surface
+## use BalanceConfig.ice_friction_factor (the factor itself is a balance value, not stored here).
+@export var slippery := false

@@ -358,6 +358,10 @@ func _host_play() -> bool:
 	me.input.move = Vector2.ZERO
 	await get_tree().create_timer(0.8).timeout
 	_mark("host_stopped", var_to_str(me.global_position))
+	# PBZ-022: the client's launch-pad flight is accepted by the host's environment allowance.
+	var launched_at: Vector3 = str_to_var(await _wait_mark("client_launched"))
+	if not await _step("client pad launch accepted without correction", func() -> bool:
+		return WorldSync.stats.corrections == 0 and proxy.global_position.distance_to(launched_at) < 0.1, 5): return false
 	# 4. PBZ-016: a dodge paid by the host's mirror of the charges is accepted and replicated;
 	# dodges beyond the purchased charges (forced on the client) are corrected.
 	var proxy_dodges := proxy.dodge_count
@@ -430,6 +434,27 @@ func _client_play() -> bool:
 	if not await _step("host proxy matches host position", func() -> bool: return host_proxy.global_position.distance_to(host_stopped) < 0.05, 5): return false
 	me.input.crouch = false
 	await get_tree().create_timer(0.5).timeout
+	# PBZ-022: walk onto the graybox launch pad; the host must accept the flight (no correction).
+	var pad: LaunchPad = null
+	for node in get_tree().get_nodes_in_group(&"movement_environment"):
+		if node is LaunchPad:
+			pad = node
+	if pad == null: return false
+	var pad_tp := WorldSync._local_tp
+	var to_pad := pad.global_position - me.global_position
+	me.rotation.y = atan2(-to_pad.x, -to_pad.z)
+	var launches := [0]
+	me.launched.connect(func(_v: Vector3) -> void: launches[0] += 1)
+	me.input.move = Vector2(0, 1)
+	if not await _step("walked onto the launch pad", func() -> bool: return launches[0] > 0, 15): return false
+	me.input.move = Vector2.ZERO
+	var peak := [me.global_position.y]
+	if not await _step("pad flight landed", func() -> bool:
+		peak[0] = maxf(peak[0], me.global_position.y)
+		return me.grounded and me.velocity.y <= 0.0 and peak[0] > 4.0, 5): return false
+	await get_tree().create_timer(0.6).timeout
+	if not await _step("pad flight not corrected (peak %.1f m)" % peak[0], func() -> bool: return WorldSync._local_tp == pad_tp and launches[0] == 1, 2): return false
+	_mark("client_launched", var_to_str(me.global_position))
 	# PBZ-018: an air dodge keeps its momentum until landing (no air braking); the host's speed
 	# envelope accepts it. Then the charge recovers on both sides.
 	var tp_before := WorldSync._local_tp

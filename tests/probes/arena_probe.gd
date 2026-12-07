@@ -98,6 +98,51 @@ func _run() -> void:
 			host_ok = host_ok and absf(rad_to_deg(acos(clampf(normal.y, -1.0, 1.0))) - float(body.get_meta(&"slope_deg"))) < 0.5
 	WorldSync.world = previous_world
 	_check(host_ok, "host floor ray measures flat floor and every slope", "")
+	# PBZ-022: one of each environment feature, sampled the way the owner and the host sample them.
+	var features := {}
+	for node in map.find_children("*", "", true, false):
+		if node.has_meta(&"feature"):
+			features[node.get_meta(&"feature")] = node
+	var kinds_ok := features.size() == 5 and features.get(&"ice") is StaticBody3D and features.get(&"water") is WaterVolume 		and features.get(&"wind") is ForceVolume and features.get(&"fan") is ForceVolume and features.get(&"launch_pad") is LaunchPad
+	_check(kinds_ok, "five environment features (ice, water, wind, fan, launch pad)", str(features.keys()))
+	if kinds_ok:
+		var feet := func(n: Node3D) -> Vector3: return Vector3(n.global_position.x, 0.0, n.global_position.z)
+		var on_ice := MovementEnvironment.surface_below(space, feet.call(features.ice), PlayerCharacter.WORLD_LAYER).slippery
+		var water := MovementEnvironment.sample(space, feet.call(features.water))
+		var wind := MovementEnvironment.sample(space, feet.call(features.wind))
+		var fan := MovementEnvironment.sample(space, feet.call(features.fan))
+		var pad := MovementEnvironment.sample(space, feet.call(features.launch_pad))
+		var dry := MovementEnvironment.sample(space, Vector3(0, 0, 30))
+		var dry_ice := MovementEnvironment.surface_below(space, Vector3(0, 0, 30), PlayerCharacter.WORLD_LAYER).slippery
+		_check(on_ice and water.water and wind.force.is_equal_approx(Vector3(8, 0, 0)) and fan.force.is_equal_approx(Vector3(0, 10, 0))
+				and pad.pad == features.launch_pad and not dry.water and dry.force == Vector3.ZERO and dry.pad == null and not dry_ice,
+			"environment sampled at each feature", "ice %s, water %s, wind %s, fan %s, pad %s" % [on_ice, water.water, wind.force, fan.force, pad.pad != null])
+		var pad_at: Vector3 = feet.call(features.launch_pad)
+		WorldSync.world = map
+		var launch := WorldSync._pad_launch_near(space, pad_at + Vector3(0, 2.0, 0), pad_at + Vector3(-0.5, 3.0, 0))
+		var far := WorldSync._pad_launch_near(space, Vector3(0, 0, 30), Vector3(0, 0, 30))
+		WorldSync.world = previous_world
+		_check(launch.is_equal_approx((features.launch_pad as LaunchPad).launch_velocity()) and far == Vector3.ZERO,
+			"host finds the launch pad near a launch", "%s" % str(launch))
+		# Walking onto the pad launches the character once; it lands inside the arena.
+		var launches := [0]
+		var on_launch := func(_v: Vector3) -> void: launches[0] += 1
+		player.launched.connect(on_launch)
+		player.teleport(pad_at + Vector3(0, 0.05, -5.0), PI)  # facing +Z, toward the pad
+		await _frames(5)
+		player.input.move = Vector2(0, 1)
+		for f in 120:
+			await get_tree().physics_frame
+			if launches[0] > 0:
+				break
+		player.input.move = Vector2.ZERO
+		for f in 240:
+			await get_tree().physics_frame
+			if player.grounded and f > 10:
+				break
+		player.launched.disconnect(on_launch)
+		_check(launches[0] == 1 and player.grounded and not map.is_out_of_bounds(player.global_position) and player.global_position.distance_to(pad_at) > 4.0,
+			"walking onto the launch pad launches once and lands in the arena", "%d launches, landed at %s" % [launches[0], str(player.global_position)])
 	var heights := bodies.filter(func(b: StaticBody3D) -> bool: return b.has_meta(&"height_m"))
 	var heights_ok := heights.size() == 6
 	for b: StaticBody3D in heights:

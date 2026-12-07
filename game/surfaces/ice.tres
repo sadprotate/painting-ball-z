@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="SurfaceDefinition" format=3]
+
+[ext_resource type="Script" path="res://game/surfaces/surface_definition.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"ice"
+display_name = "Ice"
+footstep_sound = &"step_concrete"
+landing_sound = &"land_concrete"
+impact_sound = &"impact_concrete"
+footstep_volume_db = -2.0
+slippery = true

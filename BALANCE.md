@@ -57,6 +57,8 @@ The initial numbers below are a coherent prototype, not measured facts. Preserve
 | Bunny-hop window | 0.12 s after landing | A jump within it is an eligible hop; later, ordinary braking applies (implementation value added by PBZ-021, provisional) |
 | Ice friction factor | 0.18 × normal braking | Reduced traction |
 | Water movement factor | 0.65 × ordinary movement | Distinct traversal feel |
+| Water drag | 3 /s on speed above the water gait | Momentum carried into water fades within about a second (implementation value added by PBZ-022, provisional) |
+| Water sink speed | 4 m/s maximum fall speed in water | Readable entry and exit; the ground jump works in water so deep water never traps (implementation value added by PBZ-022, provisional) |
 
 Use normalized movement direction including diagonals. Controller analog movement and dodge selection must remain consistent with keyboard equivalents. Idle dodge direction is forward relative to view (owner-approved, 2026-12-07). Jump and dodge each start with one charge and have independent maxima of three. Landing restores jump charges; it does not refill dodge charges. Sequential dodge recovery regenerates one charge every configured interval until full; show progress for the next charge. Additional jumps use the purchased vertical jump speed and do not refill other charges. No automatic dodge on key hold unless an explicitly rebindable input convention demands it; initial default is one dodge per press.
 

@@ -234,6 +234,7 @@ invite_timeout_sec=60.0
 3d_physics/layer_2="player"
 3d_physics/layer_3="prop"
 3d_physics/layer_4="interactable"
+3d_physics/layer_5="environment"
 
 [product]
 

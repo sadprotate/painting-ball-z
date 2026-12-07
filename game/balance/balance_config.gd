@@ -55,6 +55,10 @@ extends Resource
 @export_range(0.0, 1.0, 0.01, "suffix:s") var bunny_hop_window_seconds := 0.12
 @export_range(0.0, 1.0, 0.01) var ice_friction_factor := 0.18
 @export_range(0.0, 1.0, 0.01) var water_movement_factor := 0.65
+## PBZ-022: in water, horizontal speed above the water gait decays by this rate (1/s, exponential)
+## and falls are limited to water_sink_speed.
+@export_range(0.0, 50.0, 0.1, "suffix:/s") var water_drag := 3.0
+@export_range(0.5, 50.0, 0.1, "suffix:m/s") var water_sink_speed := 4.0
 
 @export_group("Gravity and environment")
 ## Arena gravity multipliers and their selection weights in percent (BALANCE.md §3.2).

@@ -22,6 +22,8 @@ signal landed(strength: float)
 ## movement input relative to the view yaw; forward when idle). PBZ-016 turns it into a dodge.
 signal dodge_requested(direction: Vector3)
 ## PBZ-016: a dodge happened (local: accepted; remote proxies: replicated counter changed).
+## PBZ-022: a launch pad replaced the local character's velocity (presentation hook).
+signal launched(velocity: Vector3)
 signal dodged(direction: Vector3)
 
 enum Gait { IDLE, WALK, CROUCH }
@@ -87,6 +89,13 @@ var sliding := false
 ## grows (air control cannot raise speed above the gait).
 var bunny_hop_left := 0.0
 var _bunny_hop_speed := 0.0
+## PBZ-022 (GAME.md §9.2, MOV-10): environment of the last simulated frame (local character):
+## standing on a slippery surface (ice: ground acceleration and braking × ice_traction), inside
+## water (gait, accelerations and braking × water_factor, drag above the water gait, limited sink
+## speed, the ground jump works as a swim stroke). Wind/fan forces and launch pads act on velocity.
+var on_ice := false
+var in_water := false
+var _pad_latch: LaunchPad = null
 ## Global position the last reach action aimed at (local only).
 var action_point := Vector3.ZERO
 
@@ -265,8 +274,10 @@ func get_hold_point(object_radius: float = 0.0) -> Vector3:
 
 ## Applies new movement values (purchased levels, arena gravity multiplier; PBZ-014). The host
 ## calls it for every character it validates; owners for their own simulation.
-func refresh_movement_stats(levels: Dictionary = {}, gravity_multiplier: float = 1.0) -> void:
-	stats = MovementStats.resolve(Balance.active(), levels, gravity_multiplier)
+## An omitted (NAN) gravity_multiplier keeps the current arena gravity (PBZ-022: MatchWorld sets it).
+func refresh_movement_stats(levels: Dictionary = {}, gravity_multiplier: float = NAN) -> void:
+	var gravity_mult := gravity_multiplier if not is_nan(gravity_multiplier) else stats.gravity_multiplier
+	stats = MovementStats.resolve(Balance.active(), levels, gravity_mult)
 	dodge_charges = mini(dodge_charges, stats.dodge_charges)  # a new round refills (reset_dodges)
 
 
@@ -357,31 +368,46 @@ func _move(delta: float) -> void:
 	wish.y = 0.0
 	var moving_input := wish.length() > 0.1
 	var horizontal := Vector3(velocity.x, 0.0, velocity.z)
-	var speed := stats.gait_speed(crouched)
+	# PBZ-022: surface traction (ice) and water scale the gait and the ground/air control.
+	var space := get_world_3d().direct_space_state
+	var env := MovementEnvironment.sample(space, global_position)
+	in_water = env.water
+	on_ice = is_on_floor() and MovementEnvironment.surface_below(space, global_position, WORLD_LAYER, [get_rid()]).slippery
+	var medium := stats.water_factor if in_water else 1.0
+	var traction := (stats.ice_traction if on_ice else 1.0) * medium
+	var speed := stats.gait_speed(crouched) * medium
 	var downhill := Vector3.ZERO
 	var crouch_held := crouched and input.crouch
 	if is_on_floor() and crouch_held:
 		downhill = stats.slope_acceleration(get_floor_normal())
-	sliding = is_on_floor() and crouch_held and (horizontal.length() > stats.crouch_speed + SLIDE_SPEED_MARGIN
+	# The threshold is the current crouch gait (PBZ-022: in water 65 % of it).
+	sliding = is_on_floor() and crouch_held and (horizontal.length() > speed + SLIDE_SPEED_MARGIN
 		or downhill != Vector3.ZERO and horizontal.dot(downhill) >= -0.01)
 	if sliding:
-		horizontal = steer(horizontal, wish, speed, stats.ground_acceleration, delta) + downhill * delta
+		horizontal = steer(horizontal, wish, speed, stats.ground_acceleration * traction, delta) + downhill * delta
 	elif is_on_floor() and bunny_hop_left > 0.0:
-		horizontal = steer(horizontal, wish, speed, stats.ground_acceleration, delta).limit_length(maxf(_bunny_hop_speed, speed))
+		horizontal = steer(horizontal, wish, speed, stats.ground_acceleration * traction, delta).limit_length(maxf(_bunny_hop_speed, speed))
 	elif is_on_floor() and _dodge_burst <= 0.0:
 		var accel := stats.ground_acceleration if moving_input else stats.ground_braking
-		horizontal = horizontal.move_toward(wish * speed, accel * delta)
+		horizontal = horizontal.move_toward(wish * speed, accel * traction * delta)
 	else:
 		# PBZ-018: in the air (and during a dodge burst on the ground) input steers without braking
 		# or creating speed: momentum is kept, opposing input slows it (knockback recovery).
-		var steer_accel := stats.air_acceleration if not is_on_floor() else stats.ground_acceleration
+		var steer_accel := stats.air_acceleration * medium if not is_on_floor() else stats.ground_acceleration * traction
 		horizontal = steer(horizontal, wish, speed, steer_accel, delta)
+	if in_water:
+		# PBZ-022: speed above the water gait fades (water drag), whatever produced it.
+		var excess := horizontal.length() - speed
+		if excess > 0.0:
+			horizontal = horizontal.limit_length(speed + excess * exp(-stats.water_drag * delta))
+	# PBZ-022: wind and fans push horizontally everywhere (ground control brakes it back).
+	horizontal += Vector3(env.force.x, 0.0, env.force.z) * delta
 	_dodge_burst = maxf(0.0, _dodge_burst - delta)
 	bunny_hop_left = maxf(0.0, bunny_hop_left - delta) if is_on_floor() else 0.0
 	velocity.x = horizontal.x
 	velocity.z = horizontal.z
 
-	if is_on_floor():
+	if is_on_floor() or in_water:  # PBZ-022: water supports a jump (swim stroke), so it never traps
 		_coyote = config.coyote_time
 		_ground_jump_ready = true
 		air_jumps_left = stats.jump_charges - 1
@@ -421,6 +447,20 @@ func _move(delta: float) -> void:
 		jumped.emit()
 	if not is_on_floor() and not jumped_now:
 		velocity.y -= stats.gravity * delta
+	# PBZ-022: vertical airflow acts in the air, or lifts off the ground when stronger than gravity.
+	if env.force.y != 0.0 and (not is_on_floor() or env.force.y > stats.gravity):
+		velocity.y += env.force.y * delta
+	if in_water:
+		velocity.y = maxf(velocity.y, -stats.water_sink_speed)
+	# PBZ-022: a launch pad replaces the velocity once per entry (no ground jump after it).
+	if env.pad != null and env.pad != _pad_latch:
+		velocity = env.pad.launch_velocity()
+		_coyote = 0.0
+		_ground_jump_ready = false
+		_jump_buffer = 0.0
+		bunny_hop_left = 0.0
+		launched.emit(velocity)
+	_pad_latch = env.pad
 
 	var fall_speed := -velocity.y
 	var was_on_floor := is_on_floor()

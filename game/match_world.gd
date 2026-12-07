@@ -14,6 +14,11 @@ extends Node3D
 @export var playable_bounds := AABB(Vector3(-60, -15, -60), Vector3(120, 60, 120))
 ## A recovery spawn counts as occupied when another player stands within this distance.
 @export var spawn_clearance := 1.2
+## PBZ-022 (GAME.md §9.1, BALANCE.md §3.2): this arena's gravity as a multiple of the balance base
+## gravity, constant for the round; players (and paintballs, M03) use gravity_multiplier_value().
+## Generated arenas set it from the seed (M05); every peer builds the same arena, so every peer
+## derives the same value.
+@export var gravity_multiplier := 1.0
 
 var players_root: Node3D
 var spawn_points: Array[Node3D] = []
@@ -89,6 +94,20 @@ func late_join_spawn_index(user_id: String) -> int:
 	return start
 
 
+## PBZ-022: the arena gravity multiplier, limited to the balance table's range (an invalid value
+## counts as 1.0), so near-zero or extreme gravity outside the approved bands never reaches physics.
+func gravity_multiplier_value() -> float:
+	var table := Balance.active().gravity_multipliers
+	if not is_finite(gravity_multiplier) or gravity_multiplier <= 0.0 or table.is_empty():
+		return 1.0
+	var low := table[0]
+	var high := table[0]
+	for m in table:
+		low = minf(low, m)
+		high = maxf(high, m)
+	return clampf(gravity_multiplier, low, high)
+
+
 func is_out_of_bounds(pos: Vector3) -> bool:
 	return not playable_bounds.has_point(pos)
 
@@ -125,4 +144,5 @@ func _spawn_player(entry: Dictionary) -> void:
 	var yaw := at.basis.get_euler().y
 	player.transform = players_root.global_transform.affine_inverse() * Transform3D(Basis(Vector3.UP, yaw), at.origin)
 	players_root.add_child(player)
+	player.refresh_movement_stats(player.stats.levels, gravity_multiplier_value())
 	WorldSync.register_player(player)

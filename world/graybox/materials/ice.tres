@@ -1,0 +1,13 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://world/graybox/graybox_grid.gdshader" id="1_vof0n"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_vof0n")
+shader_parameter/base_color = Color(0.78, 0.92, 0.98, 1)
+shader_parameter/line_color = Color(0.55, 0.76, 0.88, 1)
+shader_parameter/minor_spacing = null
+shader_parameter/major_spacing = null
+shader_parameter/line_width = null
+shader_parameter/roughness_value = null

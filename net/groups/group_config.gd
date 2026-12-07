@@ -9,6 +9,10 @@ const MAX_TEAMS := 10
 const COLOR_MODES := ["selectable", "automatic", "shades", "uniform"]
 const NAME_MAX := 24
 
+## Per-session override of teams/enabled chosen by the lobby host (PBZ-177, MatchSetup Team/FFA):
+## -1 = the project setting, 0 = off (free-for-all), 1 = on. Reset when the session ends.
+static var session_teams_enabled := -1
+
 var teams_enabled := true
 var team_count := 2
 var team_names: PackedStringArray = []
@@ -36,7 +40,7 @@ var allow_duplicate_colors := false
 static func from_project() -> GroupConfig:
 	var c := GroupConfig.new()
 	var palette := SkinPalette.configured()
-	c.teams_enabled = bool(ProjectSettings.get_setting("teams/enabled", true))
+	c.teams_enabled = bool(ProjectSettings.get_setting("teams/enabled", true)) if session_teams_enabled < 0 else session_teams_enabled == 1
 	c.team_count = clampi(int(ProjectSettings.get_setting("teams/count", 2)), 1, MAX_TEAMS)
 	var names := PackedStringArray(ProjectSettings.get_setting("teams/names", PackedStringArray()))
 	var caps := PackedInt32Array(ProjectSettings.get_setting("teams/capacities", PackedInt32Array()))

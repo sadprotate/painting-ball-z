@@ -20,6 +20,7 @@ func _ready() -> void:
 	await _wait(1.5)
 	Session.set_ready(true)
 	await _wait(0.3)
+	MatchSetup.solo_cli = true  # PBZ-177: this probe starts alone (development-only solo start)
 	Session.start_match()
 	var deadline := Time.get_ticks_msec() + 15000
 	while Session.state != Session.State.ACTIVE and Time.get_ticks_msec() < deadline:

@@ -704,6 +704,19 @@ func _on_host_changed(_user_id: String) -> void:
 		_changed()
 
 
+## Host: rebuilds the configuration (e.g. after the lobby switched between teams and free-for-all,
+## PBZ-177), places players under the new rules and sends configuration and state to every client.
+func host_reapply_config() -> void:
+	if not Session.is_host:
+		return
+	config = GroupConfig.from_project()
+	_known.clear()  # every player is placed again under the new rules (a team when teams are on)
+	_host_reconcile()
+	if Session.is_in_session() and Session.link_up():
+		Session._rpc_clients(_rpc_config, config.to_wire())
+	_changed()
+
+
 func _reset() -> void:
 	var had := not (teams.is_empty() and colors.is_empty() and parties.is_empty() and invites.is_empty())
 	teams.clear()

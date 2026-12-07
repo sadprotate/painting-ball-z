@@ -1,7 +1,9 @@
 extends Control
 ## Lobby: name, code (masked until revealed, copyable: LobbyCodeField), roster table (player, team,
 ## colour name, party, ready/ping), team/colour/party controls (LobbyGroupsPanel, v1.1.0), text chat
-## with its channel (global/team/party), Ready/Unready, host-only Start, Settings, Leave.
+## with its channel (global/team/party), Ready/Unready, host-only Start, Settings, Leave. PBZ-177:
+## the match options row (Teams/Free-for-all, shared team income, map rotation; host-editable in
+## the lobby, read-only for others; MatchSetup).
 ## Permissions are enforced by Session and Groups on the host; hiding controls is cosmetic only.
 ## Everything is grayscale text: skin colours are shown by name only (groups.md).
 
@@ -23,6 +25,10 @@ var _start_hint: Label
 var _connection: Label
 var _voice: Label
 var _voice_repair: Button
+var _mode: OptionButton
+var _shared: CheckBox
+var _solo: CheckBox
+var _match_info: Label
 
 
 func _ready() -> void:
@@ -37,6 +43,7 @@ func _ready() -> void:
 	box.add_child(header)
 	box.add_child(UIKit.label("%s lobby · %s" % ["Public" if Session.lobby.get("public", true) else "Private",
 		"joining a match in progress allowed" if Session.lobby.get("late_join", false) else "no joining once the match starts"], &"DimLabel"))
+	box.add_child(_build_match_options())
 	var columns := UIKit.hbox(14)
 	UIKit.expand(columns, true)
 	box.add_child(columns)
@@ -105,6 +112,7 @@ func _ready() -> void:
 	Voice.speaking_changed.connect(func(_u: String, _on: bool) -> void: _refresh())
 	Voice.changed.connect(_refresh)
 	Groups.changed.connect(_refresh)
+	MatchSetup.state_changed.connect(_refresh)
 	for entry in Session.chat_history:
 		_append_chat(entry, false)
 	_refresh()
@@ -148,11 +156,14 @@ func _refresh() -> void:
 		# voice self-test, whose result dialog offers it).
 		if repair != "" and Voice.transport.state == VoiceTransport.State.FAILED and not VoiceSelfTest.requested():
 			VoiceRepair.offer(App.instance.dialog_layer(), self)
+	_refresh_match_options()
 	_start_button.disabled = not Session.can_start()
 	if ready_problem != "" and not _local_ready():
 		_start_hint.text = ready_problem
 	elif Session.is_host:
 		var start_problem := Groups.start_problem()
+		if start_problem == "":
+			start_problem = Session.game_start_problem()
 		_start_hint.text = "Start when everyone, including you, is ready." if not Session.all_ready() \
 			else (start_problem if start_problem != "" else "Everyone is ready.")
 	else:
@@ -257,6 +268,72 @@ func _send_chat() -> void:
 	if parsed.text != "":
 		Session.send_chat(parsed.text, parsed.channel)
 	_chat_input.clear()
+
+
+## PBZ-177: Teams/Free-for-all, shared team income (team play only), rotation and the developer
+## solo start. Only the current host sees the controls (they follow a host transfer); everyone
+## sees the summary.
+func _build_match_options() -> Control:
+	var row := UIKit.hbox(12)
+	row.add_child(UIKit.label("Match"))
+	_mode = OptionButton.new()
+	for m: int in MatchOptions.Mode.values():
+		_mode.add_item(MatchOptions.MODE_LABELS[m], m)
+	_mode.tooltip_text = "Team play or every player for themselves."
+	_mode.item_selected.connect(func(_i: int) -> void: _apply_match_options())
+	row.add_child(_mode)
+	_shared = CheckBox.new()
+	_shared.text = "Shared team income"
+	_shared.tooltip_text = "Loot and fighter income are split among current teammates; every wallet stays personal."
+	_shared.toggled.connect(func(_on: bool) -> void: _apply_match_options())
+	row.add_child(_shared)
+	if MatchSetup.developer_mode():
+		_solo = CheckBox.new()
+		_solo.text = "Solo start (developer)"
+		_solo.tooltip_text = "Development only: start with fewer than %d players." % MatchSetup.min_players()
+		_solo.toggled.connect(func(_on: bool) -> void: _apply_match_options())
+		row.add_child(_solo)
+	_match_info = UIKit.expand(UIKit.label("", &"DimLabel")) as Label
+	_match_info.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	row.add_child(_match_info)
+	return row
+
+
+func _apply_match_options() -> void:
+	if not Session.is_host:
+		return
+	var o := MatchSetup.options.duplicate_options()
+	o.mode = _mode.get_selected_id() as MatchOptions.Mode
+	o.shared_income = _shared.button_pressed
+	if _solo != null:
+		o.dev_solo = _solo.button_pressed
+	var error := MatchSetup.host_set_options(o)
+	if error != "":
+		_start_hint.text = error
+		Audio.play_ui(&"error")
+	else:
+		Audio.play_ui(&"select")
+	_refresh()
+
+
+func _refresh_match_options() -> void:
+	var o := MatchSetup.options
+	for control: Control in [_mode, _shared, _solo]:
+		if control != null:
+			control.visible = Session.is_host
+	_start_button.visible = Session.is_host
+	if Session.is_host:
+		_mode.select(_mode.get_item_index(int(o.mode)))
+		_mode.disabled = MatchSetup.locked()
+		_shared.set_pressed_no_signal(o.shared_income)
+		_shared.disabled = MatchSetup.locked() or not o.teams()
+		if _solo != null:
+			_solo.set_pressed_no_signal(o.dev_solo)
+			_solo.disabled = MatchSetup.locked()
+		_match_info.text = "Map rotation: %s" % MatchOptions.ROTATION_LABELS[o.rotation]
+	else:
+		_match_info.text = MatchSetup.describe()
+	_match_info.tooltip_text = MatchSetup.describe()
 
 
 func _start() -> void:

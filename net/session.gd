@@ -95,6 +95,9 @@ var _syncing: Dictionary = {}  # host: peer_id -> user_id waiting for its late-j
 var _join_retry := false  # client: the host's last refusal said "try again shortly"
 var _rejoin_hint := false  # client: joining with a rejoin record (a reserved place is expected)
 var _ending := false  # host: End Session in progress (never migrates)
+## Game rules that can refuse a match start (PBZ-177): callables returning "" or the refusal shown
+## to the host. Game systems append theirs in _ready (MatchSetup: minimum players).
+var start_checks: Array[Callable] = []
 var _session_dirty := false
 var _lobby_sent: Dictionary = {}
 var _lobby_retry_msec := 0
@@ -276,7 +279,17 @@ func all_ready() -> bool:
 
 
 func can_start() -> bool:
-	return is_host and state == State.LOBBY and all_ready() and Groups.start_problem() == ""
+	return is_host and state == State.LOBBY and all_ready() and Groups.start_problem() == "" and game_start_problem() == ""
+
+
+## The first refusal of the game's start checks (start_checks), "" when none refuses.
+func game_start_problem() -> String:
+	for check in start_checks:
+		if check.is_valid():
+			var problem := str(check.call())
+			if problem != "":
+				return problem
+	return ""
 
 
 ## Host: makes a player unready (Groups: a team change needs a new Ready).
@@ -352,6 +365,7 @@ func host_lobby(options: Dictionary) -> void:
 	var opts := options.duplicate()
 	opts.host_name = Settings.get_player_name()
 	opts.late_join = bool(opts.get("late_join", false)) and Product.late_join_allowed()  # PBZ-008
+	opts.capacity = clampi(int(opts.get("capacity", Product.max_players())), Balance.active().min_players, Product.max_players())  # PBZ-177: 2–8
 	AppLog.info("session", "Creating %s lobby '%s' (capacity %d)." % [
 		"public" if opts.get("public", true) else "private", opts.get("name", ""), opts.get("capacity", 0)])
 	var created := await Online.provider.create_lobby(opts)
@@ -1293,6 +1307,9 @@ func start_match() -> String:
 	var groups_problem := Groups.start_problem()
 	if groups_problem != "":
 		return groups_problem
+	var game_problem := game_start_problem()
+	if game_problem != "":
+		return game_problem
 	Groups.prepare_start()  # automatic team balancing, when enabled (groups.md)
 	_launch_match()
 	return ""

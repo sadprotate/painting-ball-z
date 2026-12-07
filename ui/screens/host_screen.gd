@@ -1,5 +1,6 @@
 extends Control
-## Host Game: lobby name, visibility, capacity (1..product/max_players). Painting Ball Z never lets
+## Host Game: lobby name, visibility, capacity (BalanceConfig.min_players..product/max_players, 2–8;
+## PBZ-177; team play, income and rotation are chosen in the lobby). Painting Ball Z never lets
 ## new players join a running match (PBZ-008); reconnection into a reserved place always works.
 
 var _name: LineEdit
@@ -22,9 +23,9 @@ func _ready() -> void:
 	_visibility.select(0 if Product.default_lobby_public() else 1)
 	box.add_child(_visibility)
 	var cap_row := UIKit.hbox()
-	cap_row.add_child(UIKit.expand(UIKit.label("Player capacity (1–%d)" % Product.max_players())))
+	cap_row.add_child(UIKit.expand(UIKit.label("Player capacity (%d–%d)" % [Balance.active().min_players, Product.max_players()])))
 	_capacity = SpinBox.new()
-	_capacity.min_value = 1
+	_capacity.min_value = Balance.active().min_players
 	_capacity.max_value = Product.max_players()
 	_capacity.value = Product.max_players()
 	cap_row.add_child(_capacity)

@@ -120,7 +120,17 @@ func _host() -> bool:
 	if not await _step("neutral creation message without code", func() -> bool:
 			return Session.chat_history.any(func(e: Dictionary) -> bool: return e.text == expected) \
 					and not Session.chat_history.any(func(e: Dictionary) -> bool: return Session.lobby_code() in str(e.text)), 5): return false
+	# PBZ-177: a lone host cannot start (two-player minimum; no solo override in this run).
+	Session.set_ready(true)
+	if not await _step("lone host start refused", func() -> bool: return Session.start_match().contains("players are needed"), 5): return false
 	if not await _step("client in roster", func() -> bool: return Session.roster.size() == 2, 90): return false
+	# PBZ-177: the host switches the lobby to free-for-all; teams disappear for everyone.
+	var ffa := MatchOptions.new()
+	ffa.mode = MatchOptions.Mode.FFA
+	ffa.shared_income = true
+	if MatchSetup.host_set_options(ffa) != "": return false
+	if not await _step("FFA set, teams off, shared income normalized", func() -> bool:
+			return not MatchSetup.options.teams() and not MatchSetup.options.shared_income and not Groups.config.teams_enabled and not Session.roster[Session.local_user_id()].ready, 5): return false
 	if not await _step("chat from client", func() -> bool: return "hello from client" in _chat, 20): return false
 	Session.send_chat("hello from host")
 	Session.set_ready(true)
@@ -129,6 +139,8 @@ func _host() -> bool:
 		_log("start_match refused")
 		return false
 	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 30): return false
+	if not await _step("match options locked during the match", func() -> bool:
+			return MatchSetup.host_set_options(MatchOptions.new()) == MatchSetup.LOCKED and not MatchSetup.options.teams(), 1): return false
 	if not await _step("ping measured", func() -> bool: return not Session.pings.is_empty(), 10): return false
 	_log("pings %s" % str(Session.pings))
 	# Round 6: packet loss of the heartbeat probes and the F3 top line (round trip, host side). Only the
@@ -163,8 +175,13 @@ func _client() -> bool:
 	if Session.start_match() == "":
 		_log("client was allowed to start the match")
 		return false
+	# PBZ-177: the host's free-for-all choice reaches the client; the client cannot change it.
+	if not await _step("FFA options replicated, teams off", func() -> bool:
+			return not MatchSetup.options.teams() and not MatchSetup.options.shared_income and not Groups.config.teams_enabled, 20): return false
+	if not await _step("client cannot change match options", func() -> bool: return MatchSetup.host_set_options(MatchOptions.new()).contains("host"), 1): return false
 	Session.set_ready(true)
 	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 40): return false
+	if not await _step("client sees the options locked", func() -> bool: return MatchSetup.locked() and not MatchSetup.options.teams(), 1): return false
 	if not await _step("developer keys only with --dev-tools", func() -> bool: return DevTools.requested() or _dev_tools_node() == null, 1): return false
 	# Round 6: host → client probe loss and the F3 top line (client side).
 	if not await _step("packet loss measured", func() -> bool: return Session.packet_loss() >= 0.0, 10): return false
@@ -2162,6 +2179,10 @@ func _host_migrate() -> bool:
 	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
 	Session.host_lobby({name = "E2E migration", public = false, capacity = 4, late_join = false})
 	if not await _step("lobby created", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+	# PBZ-177: the lobby's match options travel through the transfer and the migration.
+	var shared := MatchOptions.new()
+	shared.shared_income = true
+	if MatchSetup.host_set_options(shared) != "": return false
 	_mark("id_host", Session.local_user_id())
 	_write_code()
 	var succ := (await _mark_wait("id_client_succ_migrate", 90)).strip_edges()
@@ -2202,6 +2223,8 @@ func _host_migrate() -> bool:
 	var ids2 := (await _mark_wait("ids2", 5)).strip_edges()
 	if not await _step("identifiers kept through the migration (round begun by the lost host)", func() -> bool:
 			return GameState.ids.signature(false) == ids2 and GameState.ids.event_serial > GameState.EVENT_GAP_AFTER_TAKEOVER, 5): return false
+	if not await _step("match options kept through the migration", func() -> bool:
+			return MatchSetup.options.shared_income and MatchSetup.options.teams() and Groups.config.teams_enabled and MatchSetup.locked(), 5): return false
 	if not await _step("ball still held by the follower", func() -> bool: return ball.holder == follow, 5): return false
 	if not await _step("door state kept", func() -> bool: return bool(_first_door().get_state().open) == door_open, 5): return false
 	if not await _step("crashed host was reserved", func() -> bool: return seen.reserved, 5): return false
@@ -2225,6 +2248,8 @@ func _client_succ_migrate() -> bool:
 	var ids := (await _mark_wait("ids", 5)).split("|")
 	if not await _step("identifiers carried over by the transfer", func() -> bool: return GameState.ids.signature(false) == ids[0] \
 			and GameState.ids.event_serial > int(ids[1]), 5): return false
+	if not await _step("match options carried over by the transfer", func() -> bool:
+			return MatchSetup.options.shared_income and MatchSetup.options.teams() and Groups.config.teams_enabled, 5): return false
 	await _mark_wait("follow_ids_ok", 30)  # the follower checks the transferred identifiers first
 	GameState.host_begin_round()
 	_mark("ids2", GameState.ids.signature(false))
@@ -2254,6 +2279,7 @@ func _client_follow_migrate() -> bool:
 			and str(Session.host_entry().get("user_id", "")) == original and not Session.recovery.is_active() and Session.link_up(), 120): return false
 	var ids2 := (await _mark_wait("ids2", 5)).strip_edges()
 	if not await _step("identifiers after the migration", func() -> bool: return GameState.ids.signature(false) == ids2, 10): return false
+	if not await _step("match options after the migration", func() -> bool: return MatchSetup.options.shared_income and MatchSetup.options.teams(), 5): return false
 	if not await _step("nameplates after migration (crashed host's hidden while reserved)", func() -> bool: return _nameplates_ok() \
 			and (not WorldSync.players.has(succ) or not Session.is_away(succ) or not WorldSync.players[succ].nameplate.should_show()), 10): return false
 	if Product.voice_enabled() and not await _step("voice channel connected to the new host", func() -> bool: return Voice.transport != null \

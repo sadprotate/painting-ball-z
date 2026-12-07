@@ -95,6 +95,7 @@ func _run_client() -> void:
 
 func _start_and_measure_match() -> void:
 	var t0 := Time.get_ticks_msec()
+	MatchSetup.solo_cli = true  # PBZ-177: this probe starts alone (development-only solo start)
 	Session.start_match()
 	while Session.state != Session.State.ACTIVE:
 		if Time.get_ticks_msec() - t0 > 60000:

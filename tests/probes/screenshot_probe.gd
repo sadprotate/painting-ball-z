@@ -49,6 +49,7 @@ func _ready() -> void:
 		await get_tree().create_timer(1.5).timeout
 		Session.set_ready(true)
 		await get_tree().create_timer(0.5).timeout
+		MatchSetup.solo_cli = true  # PBZ-177: this probe starts alone (development-only solo start)
 		Session.start_match()
 		while Session.state != Session.State.ACTIVE:
 			await get_tree().process_frame

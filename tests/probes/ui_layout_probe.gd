@@ -85,6 +85,7 @@ func _screens(size_label: String) -> void:
 	Groups._host_reconcile()
 	Session.set_ready(true)
 	await _wait(0.2)
+	MatchSetup.solo_cli = true  # PBZ-177: this probe starts alone (development-only solo start)
 	Session.start_match()
 	await _until(func() -> bool: return Session.state == Session.State.ACTIVE, 30.0)
 	await _wait(1.0)

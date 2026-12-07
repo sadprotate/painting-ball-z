@@ -1404,6 +1404,99 @@ func test_wire_validators() -> void:
 	check(Wire.int_or(7, 0, 5, -1) == -1 and Wire.int_or(4, 0, 5, -1) == 4, "int_or")
 
 
+## PBZ-177: host lobby match configuration on the wire (hostile values refused, FFA normalization).
+func test_match_options_wire() -> void:
+	var o := MatchOptions.new()
+	check(o.teams() and not o.shared_income and not o.dev_solo and MatchOptions.validate(o.to_wire()) == "", "defaults: teams, individual income")
+	o.mode = MatchOptions.Mode.FFA
+	o.shared_income = true
+	var n := o.normalized()
+	check(not n.teams() and not n.shared_income and o.shared_income, "FFA drops shared income without changing the original")
+	var back := MatchOptions.from_wire(n.to_wire())
+	check(back != null and back.equals(n) and not back.equals(o) and not back.equals(null), "round trip")
+	for bad: Variant in [null, [], {}, {m = 2, si = false, ro = 0, ds = false}, {m = 0.0, si = false, ro = 0, ds = false},
+			{m = 0, si = 1, ro = 0, ds = false}, {m = 0, si = false, ro = 9, ds = false}, {m = 0, si = false, ro = 0, ds = "yes"},
+			{m = -1, si = false, ro = 0, ds = false}]:
+		check(MatchOptions.validate(bad) != "" and MatchOptions.from_wire(bad) == null, "hostile options refused: %s" % str(bad))
+	check(var_to_bytes(o.to_wire()).size() < EOS_PACKET_LIMIT - RPC_HEADROOM, "options fit one EOS packet")
+	check(o.describe().begins_with("Free-for-all") and MatchOptions.new().describe().contains("individual income"), "readable description")
+
+
+## PBZ-177: the host owns the options; two-player start minimum with the development-only solo
+## override; options lock during the match; Team/FFA switches the session's group configuration.
+func test_match_setup_host() -> void:
+	_groups_lobby(["host"])
+	MatchSetup._reset_state()
+	MatchSetup.developer_mode_override = 0
+	var cli := MatchSetup.solo_cli
+	MatchSetup.solo_cli = true
+	check(StateSync.registry.has(MatchSetup.SECTION), "match_setup section registered")
+	var order := StateSync.registry.order()
+	check(order.find(MatchSetup.SECTION) > order.find("groups"), "match setup restores after the groups section")
+	check(MatchSetup.start_problem().contains("2 players") and Session.game_start_problem() != "", "release: one player cannot start")
+	var solo := MatchSetup.options.duplicate_options()
+	solo.dev_solo = true
+	check(MatchSetup.host_set_options(solo) == "" and MatchSetup.start_problem() != "", "release: the solo option has no effect")
+	MatchSetup.developer_mode_override = 1
+	check(MatchSetup.start_problem() == "", "developer mode: solo start allowed")
+	MatchSetup.host_set_options(MatchOptions.new())
+	check(MatchSetup.start_problem() == "" and MatchSetup.solo_allowed(), "developer mode: --solo-start allows it too")
+	MatchSetup.solo_cli = false
+	check(MatchSetup.start_problem() != "", "developer mode without solo: refused")
+	Session._add_roster_entry("p2", 2, "Pat", false)
+	Groups._host_reconcile()
+	check(MatchSetup.start_problem() == "", "two players may start")
+	Session.roster.p2.away = true
+	check(MatchSetup.start_problem() != "", "an away player does not count")
+	Session.roster.p2.away = false
+	# Changing the rules unreadies everyone; FFA turns teams off for this session only.
+	Session.roster.host.ready = true
+	Session.roster.p2.ready = true
+	var ffa := MatchOptions.new()
+	ffa.mode = MatchOptions.Mode.FFA
+	ffa.shared_income = true
+	check(MatchSetup.host_set_options(ffa) == "" and not MatchSetup.options.teams() and not MatchSetup.options.shared_income, "host sets FFA (normalized)")
+	check(not Session.roster.host.ready and not Session.roster.p2.ready, "changing the options unreadies everyone")
+	check(not Groups.config.teams_enabled and Groups.team_of("p2") == -1 and Groups.start_problem() == "", "FFA: no teams needed")
+	check(GroupConfig.from_project().teams_enabled == false, "the session override drives new group configurations")
+	check(MatchSetup.host_set_options(null) != "", "missing options refused")
+	var shared := MatchOptions.new()
+	shared.shared_income = true
+	check(MatchSetup.host_set_options(shared) == "" and Groups.config.teams_enabled and Groups.team_of("p2") >= 0 and MatchSetup.options.shared_income,
+		"back to teams with shared income: players are placed again")
+	# Section capture/restore and locking.
+	var saved: Variant = MatchSetup._capture_section({})
+	Session.state = Session.State.ACTIVE
+	check(MatchSetup.locked() and MatchSetup.host_set_options(ffa) == MatchSetup.LOCKED and MatchSetup.options.teams(), "options locked during the match")
+	MatchSetup.options = MatchOptions.new()
+	MatchSetup._restore_section(saved, {as_host = false})
+	check(not MatchSetup.options.shared_income, "a client ignores snapshot copies")
+	MatchSetup._restore_section(saved, {as_host = true})
+	check(MatchSetup.options.shared_income and MatchSetup.options.teams(), "a new host adopts the options")
+	MatchSetup._restore_section({m = 7}, {as_host = true})
+	check(MatchSetup.options.shared_income, "malformed snapshot sections are ignored")
+	# Clients: replication and refusal.
+	Session.state = Session.State.LOBBY
+	Session.is_host = false
+	check(MatchSetup.host_set_options(MatchOptions.new()).contains("host"), "clients cannot change the options")
+	MatchSetup._replicate_state(ffa.normalized().to_wire())
+	check(not MatchSetup.options.teams() and GroupConfig.session_teams_enabled == 0, "a client applies the host's options")
+	MatchSetup._replicate_state({m = "x"})
+	check(not MatchSetup.options.teams(), "a client ignores malformed replication")
+	MatchSetup._replicate_state({m = 0, si = true, ro = 0, ds = false})
+	check(MatchSetup.options.teams() and MatchSetup.options.shared_income, "a client normalizes and applies")
+	MatchSetup._replicate_state({m = 1, si = true, ro = 0, ds = false})
+	check(not MatchSetup.options.shared_income, "a client normalizes FFA shared income away")
+	# Session end resets everything.
+	MatchSetup.solo_cli = cli
+	MatchSetup.developer_mode_override = -1
+	Session._reset_session()
+	Session.state = Session.State.MAIN_MENU
+	MatchSetup._on_session_state(Session.State.MAIN_MENU)
+	Groups._reset()
+	check(MatchSetup.options.teams() and GroupConfig.session_teams_enabled == -1 and GroupConfig.from_project().teams_enabled, "session end resets the options")
+
+
 ## Tasks 15-16, 9: reservations on the host (no network needed), the session section and the
 ## away flag on the wire.
 ## PBZ-00 initialization: Painting Ball Z application isolation. PBZ temporarily shares the

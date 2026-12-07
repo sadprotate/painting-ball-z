@@ -18,6 +18,9 @@ extends CharacterBody3D
 signal footstep(foot: int, gait: int)
 signal jumped
 signal landed(strength: float)
+## PBZ-015: one dodge press with its world-space horizontal direction (unit length, from the
+## movement input relative to the view yaw; forward when idle). PBZ-016 turns it into a dodge.
+signal dodge_requested(direction: Vector3)
 
 enum Gait { IDLE, WALK, CROUCH }
 
@@ -331,6 +334,8 @@ func _move(delta: float) -> void:
 		_coyote = config.coyote_time
 	else:
 		_coyote -= delta
+	if input.consume("dodge"):
+		dodge_requested.emit(dodge_world_direction(global_basis, input.dodge_direction()))
 	if input.consume("jump"):
 		_jump_buffer = config.jump_buffer_time
 	else:
@@ -363,6 +368,17 @@ func _move(delta: float) -> void:
 		var strength := clampf((fall_speed - 1.5) / 10.0, 0.05, 1.0)
 		register_landing(strength)
 	update_gait(delta, horizontal_speed())
+
+
+## World-space horizontal unit direction of a dodge given in the character's frame (x = right,
+## y = forward) under the character's yaw basis (pure, for tests).
+static func dodge_world_direction(yaw_basis: Basis, local_dir: Vector2) -> Vector3:
+	var dir := yaw_basis * Vector3(local_dir.x, 0.0, -local_dir.y)
+	dir.y = 0.0
+	if dir.length_squared() < 0.000001:
+		dir = -yaw_basis.z
+		dir.y = 0.0
+	return dir.normalized() if dir.length_squared() > 0.000001 else Vector3.FORWARD
 
 
 ## Climbs a step (stairs, kerbs) up to step_height: when a wall-like obstacle blocks the motion

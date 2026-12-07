@@ -18,30 +18,30 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`13/177 completed | 7.3% | 0 in progress | 0 blocked | 164 pending | human validation pending: 4 tasks`
+`14/177 completed | 7.9% | 0 in progress | 0 blocked | 163 pending | human validation pending: 5 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 13 | |
+| Completed | 14 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 164 | Includes deferred tasks |
+| Pending (remaining) | 163 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 4 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 5 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 7.3% | |
+| Overall completion | 7.9% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M01 |
-| Current task | PBZ-015 |
-| Last completed task | PBZ-014 |
-| Next eligible task | PBZ-015 |
-| Latest checkpoint commit | M01 checkpoint commit (Milestones: "M01") |
+| Current task | PBZ-016 |
+| Last completed task | PBZ-015 |
+| Next eligible task | PBZ-016 |
+| Latest checkpoint commit | `571fb82` (M01 checkpoint, Milestones "M01") |
 | Delivery status | Not started (no playtest build, no release) |
 
 ## Milestones
@@ -49,7 +49,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | Milestone | Scope | Tasks | Completed | Progress |
 | --- | --- | ---: | ---: | ---: |
 | M01 | Foundation and run bootstrap | 12 | 12 | 100.0% |
-| M02 | Movement and player representation | 15 | 1 | 6.7% |
+| M02 | Movement and player representation | 15 | 2 | 13.3% |
 | M03 | Weapons and combat primitives | 23 | 0 | 0.0% |
 | M04 | Session lifecycle and economy | 23 | 0 | 0.0% |
 | M05 | Procedural generation foundation | 20 | 0 | 0.0% |
@@ -59,7 +59,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **13** | **7.3%** |
+| **Total** | | **177** | **14** | **7.9%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -83,7 +83,7 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-013 | M01 | PBZ-177 | DEV-04 | completed | DEV-04: AutoDriver (seeded pure patterns through scripted PlayerInput on real headless client instances) and TestTarget (passive body/head shapes, deterministic motion, hit records), development-gated, not exported, isolated from shipped code; unit 63/0, compile 160/0; ENet host_auto + 3 automated clients PASS | `f20bbfb` | — |
 | PBZ-176 | M01 | PBZ-013 | MOV-07, MOV-09, EQ-07 | completed | Graybox arena (world/graybox, builder tools/build_graybox_arena.gd) as game/match_scene: slopes 10-40°, 20° slide to 6 m deck, heights 0.5-4 m, gaps 2-6 m, bhop lane, 8 fixed spawn slots with refill zones; arena_probe 31/31; ENet play pairs (app and headless) and automation group on the arena; test-map roles via dev-only override; export contains the arena, smoke PASS | `7dfb4f5` | Arena feel and readability (human playtest) |
 | PBZ-014 | M02 | PBZ-176 | MOV-01 | completed | MOV-01 values from BalanceConfig via MovementStats (levels, gravity multiplier, hostile inputs ignored); player probe 0 failures (walk/diagonal 8.00 m/s, half stick 4.00, full speed 0.150 s, jump 1.85 m, crouch 5.00, course); unit 64/0, compile 170/0; ENet play pairs with and without app PASS (host speed-hack correction at 8 m/s) | `738783a` | Movement feel at 8 m/s (human playtest) |
-| PBZ-015 | M02 | PBZ-014 | MOV-02, MOV-14 | pending | — | — | — |
+| PBZ-015 | M02 | PBZ-014 | MOV-02, MOV-14 | completed | MOV-02/MOV-14: dodge action Shift (either) + LB, registered (Movement, rebindable, no conflicts); PlayerInput one activation per press, blocked while gameplay input is blocked; direction = normalized move (8 keyboard directions, stick angle) or forward when idle; PlayerCharacter emits dodge_requested(world dir, view-yaw horizontal); unit test_dodge_input PASS, unit 66/0, player probe dodge request PASS, compile 170/0 | (this commit) | Controller dodge on LB and Shift dodge feel (human playtest) |
 | PBZ-016 | M02 | PBZ-015 | MOV-03, MOV-04 | pending | — | — | — |
 | PBZ-017 | M02 | PBZ-016 | MOV-05 | pending | — | — | — |
 | PBZ-018 | M02 | PBZ-017 | MOV-06 | pending | — | — | — |
@@ -283,6 +283,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-013 | DEV-04 (automated clients and targets) | unit (63, `test_automation_fixtures`: pattern determinism and bounds, release-build refusal, scripted-input driving, target motion/velocity/head and body rays, hit records, no shipped script names the fixtures, export excludes `tests/`), compile (160); ENet group `host_auto client_auto×3` (each client's character travels ≥ 3 m in the host's view through the ordinary sync; strafing target matches its pattern; rays find body and head) | PASS (ENet, synthetic clients). First group run: target position one tick behind (`sync_to_physics`) → turned off, rerun PASS. One later run: all three clients reported an ENet connect timeout within the same second as connecting; immediate rerun PASS, not reproduced (watch in the final regression) |
 | PBZ-176 | MOV-07, MOV-09, EQ-07 (arena geometry; behaviour tested by those tasks) | `arena_probe` 31/31 (bounds, 8 spawn slots on ground/clear/facing centre/in refill zone, slopes 10/20/30/40/20/20° measured by rays, heights, gaps 2–6 m, base-movement access from every spawn); ENet `host_play:client_play` with and without the app on the arena (log: `Loading the match scene res://world/graybox/graybox_arena.tscn`), automation group (2 clients), objects/admin pairs and migration group on the test map through the override; windowed `input_gate_probe` 43/43 (test-map signs; its stale push-to-talk/microphone checks from before PBZ-009 now gated on `Product.voice_enabled()`, plus a no-Voice-tab check); `map_probe` 0 failures; unit 63/0, compile 169/0; export to scratch: `PBZ.pck` contains `world/graybox/graybox_arena` and no `tests/` fixtures or `concept_art/`, exported `--smoke-exit` exit 0; one arena screenshot reviewed | PASS (ENet, not EOS). First probe run: walk limit too short at inherited speed (10 s) → 20 s / 10 m centre area; the input-gate probe had 9 stale voice failures since PBZ-009 (never rerun then), fixed here |
 | PBZ-014 | MOV-01 (values, diagonal, analog, look) | `player_probe` (walk and diagonal 8.00 m/s, half stick 4.00 m/s, full speed after 0.150 s vs 0.145 s expected, footsteps ≈ 6.7 in 2 s, jump 1.85 m vs 1.78 m within discrete-step tolerance, single jump, crouch 5.00 m/s, low ceiling, stairs, 30° walkable, 60° not, wall; course walks distance-based), unit `test_movement_stats` (64/0), compile 170/0; ENet `host_play:client_play` with and without the app (host speed-hack correction with the new limits) | PASS (ENet, not EOS). First probe runs: course walks overshot at 8 m/s → distance-based walks; slope check measured while braking → settles 20 frames. Found before the pair: the host check's local `stats` shadowed the sync counters (`stats.corrections`) → renamed `move` |
+| PBZ-015 | MOV-02, MOV-14 (input part) | unit `test_dodge_input` (Shift and LB defaults, Movement group, no conflicting bindings, no sprint action; eight keyboard directions of length 1, stick angle at partial deflection, forward below 0.1 deflection; one activation per press; press ignored while gameplay input is blocked; world direction under view yaw), `player_probe` "dodge request" (right with input, forward when idle), unit 66/0, compile 170/0 | PASS (headless). Active-device switching and rebinding stay covered by the inherited controls tests; human check of LB/Shift feel pending |
 
 ## Technical decisions
 
@@ -303,6 +304,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-013 | Automated clients are real headless instances (own profile and identity) that join through the normal session path and drive only their own character through scripted `PlayerInput` (`AutoDriver`, pure seeded patterns); test targets are passive local `AnimatableBody3D`s with `hit_part` body/head shapes on the player layer, not networked; both live in `tests/fixtures/automation/` (not exported) and refuse without developer mode | TESTING.md DEV-04, GAME.md §16 (no bots) |
 | PBZ-176 | Graybox arena generated by `tools/build_graybox_arena.gd` into `world/graybox/` (exported match scene until PBZ-179, then a fixture); measurable feature metadata (`slope_deg`, `height_m`, `gap_before_m`, `spawn_slot`); spawn slots alternate west/east; entity-heavy e2e roles keep the inherited test map through the development-only `Session.match_scene_override` / `--match-scene=` instead of being ported now | ROADMAP PBZ-176, architecture.md maps section |
 | PBZ-014 | Movement numbers leave `PlayerConfig` for `BalanceConfig`, resolved per character by `MovementStats` (levels, arena gravity multiplier) and used by both the owner's simulation and the host check; a movement-speed upgrade scales crouch speed, acceleration and braking by the same factor (constant responsiveness); footstep lengths 2.4/1.4 m for the faster gait | CLAUDE.md §4.2 (central configuration), BALANCE.md §3/§5 |
+| PBZ-015 | Controller dodge on LB (L3 would fight left-stick steering; LB/RB still page menu categories, which never run during gameplay input); Shift on either side; the dodge direction is horizontal in the view-yaw frame (looking up or down never tilts it); one activation per press, no hold repeat | GAME.md §6/§6.1, BALANCE.md §3 (idle forward, one per press) |
 
 ## Outstanding questions
 

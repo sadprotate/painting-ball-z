@@ -13,6 +13,8 @@ extends RefCounted
 ##   the mode changes, the window loses focus, a controller disconnects or the character is
 ##   placed (spawn, restart, recovery). A crouch input still held when gameplay resumes (e.g. B
 ##   closing a menu) waits for a release, so closing a menu never crouches the character.
+## - jump, dodge, interact: one activation per press (echoes ignored, consume() once); a held
+##   key never repeats. dodge_direction() gives the dodge direction from the movement input.
 ## Tests replace it with a scripted instance (scripted = true) and set the fields directly; press()
 ## also drives the fixture-only actions throw, drop and flashlight, which have no binding in
 ## Painting Ball Z (PBZ-010 retired them with sprint and toggle_view).
@@ -27,7 +29,9 @@ var _crouch_latched := false
 var _held_on_resume: Dictionary = {}  # hold action -> true until released
 var _was_allowed := false
 var _toggle_generation := 0
-const EDGE_ACTIONS: PackedStringArray = ["jump", "interact"]
+const EDGE_ACTIONS: PackedStringArray = ["jump", "dodge", "interact"]
+## Movement input shorter than this counts as no direction for a dodge (forward is used).
+const DODGE_DIRECTION_MIN := 0.1
 const TOGGLE_ACTIONS: PackedStringArray = ["crouch"]
 
 ## Incremented by reset_toggles(); every PlayerInput clears its toggles when it changes.
@@ -112,7 +116,15 @@ func handle_event(event: InputEvent) -> void:
 			_pressed[action] = true
 
 
-## Returns true once per press of the action (jump, interact; fixture-only throw, drop, flashlight).
+## PBZ-015 (GAME.md §6.1): direction of a dodge in the character's frame (x = right, y = forward),
+## always length 1: the current movement input (keyboard combinations give the eight directions, a
+## stick its exact angle), forward when no direction is held (owner decision, 2026-12-07).
+func dodge_direction() -> Vector2:
+	return move.normalized() if move.length() >= DODGE_DIRECTION_MIN else Vector2(0, 1)
+
+
+## Returns true once per press of the action (jump, dodge, interact; fixture-only throw, drop,
+## flashlight).
 func consume(action: String) -> bool:
 	return _pressed.erase(action)
 

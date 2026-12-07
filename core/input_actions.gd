@@ -34,6 +34,7 @@ static var actions: Array[Dictionary] = [
 	{id = &"move_left", label = "Move Left", group = "Movement", hold = true, required = true, stick = "move"},
 	{id = &"move_right", label = "Move Right", group = "Movement", hold = true, required = true, stick = "move"},
 	{id = &"jump", label = "Jump", group = "Movement"},
+	{id = &"dodge", label = "Dodge", group = "Movement"},  # PBZ-015: Shift / LB, direction from the movement input
 	{id = &"crouch", label = "Crouch", group = "Movement", hold = true},
 	{id = &"look_up", label = "Look Up", group = "Camera", hold = true, keyboard = false, stick = "look"},
 	{id = &"look_down", label = "Look Down", group = "Camera", hold = true, keyboard = false, stick = "look"},

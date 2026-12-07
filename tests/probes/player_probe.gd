@@ -95,6 +95,23 @@ func _run() -> void:
 	await _frames(60)
 	_check(player.jump_count == jumps + 2, "no double jump in the air", "count %d" % (player.jump_count - jumps))
 
+	# Dodge request (PBZ-015): one signal per press, direction from the input under the view yaw.
+	var dodges: Array[Vector3] = []
+	var on_dodge := func(dir: Vector3) -> void: dodges.append(dir)
+	player.dodge_requested.connect(on_dodge)
+	player.input.move = Vector2(1, 0)
+	player.input.press("dodge")
+	await _frames(3)
+	player.input.move = Vector2.ZERO
+	player.input.press("dodge")
+	await _frames(3)
+	player.dodge_requested.disconnect(on_dodge)
+	var right := player.global_basis.x
+	var forward := -player.global_basis.z
+	_check(dodges.size() == 2 and dodges[0].is_equal_approx(Vector3(right.x, 0, right.z).normalized())
+		and dodges[1].is_equal_approx(Vector3(forward.x, 0, forward.z).normalized()), "dodge request", str(dodges))
+	await _frames(30)
+
 	# Crouch: speed, height, blocked standing under the low ceiling, stand after leaving.
 	await _place(Vector3(40, 0.05, 0))
 	player.input.crouch = true

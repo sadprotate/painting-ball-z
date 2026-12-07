@@ -1455,6 +1455,47 @@ func test_movement_stats() -> void:
 		check(not retired in PlayerConfig.load_default(), "PlayerConfig no longer defines %s" % retired)
 
 
+## PBZ-015 (MOV-02, MOV-14): Shift / LB dodge binding, direction from the movement input (eight
+## keyboard directions, exact stick angle, forward when idle), world direction under the view yaw,
+## one activation per press, nothing while gameplay input is blocked.
+func test_dodge_input() -> void:
+	check(InputMap.has_action(&"dodge") and InputMap.action_has_event(&"dodge", _key(KEY_SHIFT))
+		and InputActions.controller_binding(&"dodge") == "joybutton:%d" % JOY_BUTTON_LEFT_SHOULDER, "dodge: Shift and LB by default")
+	check(str(InputActions.find(&"dodge").get("group", "")) == "Movement" and not bool(InputActions.find(&"dodge").get("hold", false)),
+		"dodge: listed with Movement, one-shot action")
+	check(InputActions.conflicts(&"dodge", "key:%d" % KEY_SHIFT).is_empty()
+		and InputActions.conflicts(&"dodge", "joybutton:%d" % JOY_BUTTON_LEFT_SHOULDER).is_empty(), "dodge: no conflicting gameplay binding")
+	check(not InputMap.has_action(&"sprint"), "dodge: no sprint action on Shift")
+	var input := PlayerInput.new()
+	input.scripted = true
+	var d := sqrt(0.5)
+	var eight: Array[Vector2] = [Vector2(0, 1), Vector2(d, d), Vector2(1, 0), Vector2(d, -d), Vector2(0, -1),
+		Vector2(-d, -d), Vector2(-1, 0), Vector2(-d, d)]
+	var all_ok := true
+	for move in eight:
+		input.move = move
+		all_ok = all_ok and input.dodge_direction().is_equal_approx(move) and is_equal_approx(input.dodge_direction().length(), 1.0)
+	check(all_ok, "dodge: eight keyboard directions, diagonals not longer")
+	input.move = Vector2(0.3, 0.4)
+	check(input.dodge_direction().is_equal_approx(Vector2(0.6, 0.8)), "dodge: stick angle kept at partial deflection")
+	input.move = Vector2(0.05, 0.0)
+	var idle_small := input.dodge_direction()
+	input.move = Vector2.ZERO
+	check(idle_small == Vector2(0, 1) and input.dodge_direction() == Vector2(0, 1), "dodge: forward when no direction is held")
+	input.press("dodge")
+	check(input.consume("dodge") and not input.consume("dodge"), "dodge: one activation per press")
+	var live := PlayerInput.new()
+	var shift := _key(KEY_SHIFT)
+	live.handle_event(shift)
+	check(not PlayerInput.gameplay_allowed() and not live.consume("dodge"), "dodge: ignored while gameplay input is blocked")
+	var yaw := Basis(Vector3.UP, deg_to_rad(90.0))  # facing -X
+	check(PlayerCharacter.dodge_world_direction(Basis(), Vector2(0, 1)).is_equal_approx(Vector3.FORWARD)
+		and PlayerCharacter.dodge_world_direction(Basis(), Vector2(1, 0)).is_equal_approx(Vector3.RIGHT)
+		and PlayerCharacter.dodge_world_direction(yaw, Vector2(0, 1)).is_equal_approx(Vector3.LEFT)
+		and PlayerCharacter.dodge_world_direction(yaw, Vector2(-1, 0)).is_equal_approx(Vector3.BACK)
+		and is_equal_approx(PlayerCharacter.dodge_world_direction(yaw, Vector2(d, d)).length(), 1.0), "dodge: world direction follows the view yaw")
+
+
 ## PBZ-177: host lobby match configuration on the wire (hostile values refused, FFA normalization).
 func test_match_options_wire() -> void:
 	var o := MatchOptions.new()

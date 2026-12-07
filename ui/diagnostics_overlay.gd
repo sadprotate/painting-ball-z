@@ -3,17 +3,25 @@ extends PanelContainer
 ## Toggleable network diagnostics (action toggle_diagnostics, default F3). Shows only values
 ## that are actually measured; everything else is reported as unavailable. Round 6: the version
 ## line, then "FPS: … | Ping: … | Packet loss: …" (metrics_line) in a larger, brighter font, then
-## the technical lines unchanged.
+## the technical lines in two columns (v1.1.0: session and connection on the left, systems on the
+## right). When the panel would still be taller than the window (wide or small windows, many
+## players), the technical text gets smaller, down to DETAIL_FONT_MIN (ui_layout_probe).
 
 const MAX_WIDTH := 1100.0
 const METRICS_FONT_SIZE := 24
+const DETAIL_FONT_MAX := 15
+const DETAIL_FONT_MIN := 11
+const COLUMN_GAP := 20.0
+const SCREEN_MARGIN := 24.0
 
 ## True while the overlay is visible (the HUD's FPS/Ping indicators hide meanwhile).
 static var shown := false
 
 var _version: Label
 var _metrics: Label
-var _label: Label
+var _label: Label  # session and connection lines
+var _systems: Label  # display, recovery, snapshots, voice, acoustics, administration
+var _detail_font := DETAIL_FONT_MAX
 var _timer := 0.0
 
 
@@ -28,8 +36,15 @@ func _ready() -> void:
 	_metrics = _make_label(Color.WHITE)
 	_metrics.add_theme_font_size_override("font_size", METRICS_FONT_SIZE)
 	_label = _make_label(Color(0.9, 0.9, 0.9))
-	for label in [_version, _metrics, _label]:
+	_systems = _make_label(Color(0.9, 0.9, 0.9))
+	for label in [_version, _metrics]:
 		box.add_child(label)
+	var columns := HBoxContainer.new()
+	columns.add_theme_constant_override("separation", int(COLUMN_GAP))
+	for label in [_label, _systems]:
+		label.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		columns.add_child(label)
+	box.add_child(columns)
 	visible = false
 
 
@@ -55,7 +70,12 @@ func _process(delta: float) -> void:
 	if _timer > 0.0:
 		return
 	_timer = 0.25
-	_label.custom_minimum_size.x = clampf(get_viewport_rect().size.x - 48.0, 200.0, MAX_WIDTH)
+	_fit()
+	var width := clampf(get_viewport_rect().size.x - 2.0 * SCREEN_MARGIN, 200.0, MAX_WIDTH)
+	for label in [_version, _metrics]:
+		label.custom_minimum_size.x = width
+	for label in [_label, _systems]:
+		label.custom_minimum_size.x = (width - COLUMN_GAP) * 0.5
 	_version.text = "%s · %s to hide" % [Product.build_info(), PlayerInput.action_label(&"toggle_diagnostics")]
 	_metrics.text = metrics_line()
 	var provider := Online.provider
@@ -74,18 +94,35 @@ func _process(delta: float) -> void:
 		"Local peer ID: %s" % (str(Session.local_peer_id()) if Session.local_peer_id() != 0 else "-"),
 		"Host: %s" % ("%s (%s)" % [host.name, host.user_id] if not host.is_empty() else "-"),
 		"Ping and packet loss per player: %s" % _ping_text(),
-		VideoSettings.diagnostics_text(),
 	])
+	var systems := PackedStringArray([VideoSettings.diagnostics_text()])
 	if Session.is_in_session() or Session.recovery.phase != RecoveryState.Phase.NONE:
-		lines.append(Session.recovery_node.diagnostics_text())
-		lines.append(StateSync.diagnostics_text())
+		systems.append(Session.recovery_node.diagnostics_text())
+		systems.append(StateSync.diagnostics_text())
 	if DevTools.requested():
-		lines.append(DevTools.diagnostics_text())
+		systems.append(DevTools.diagnostics_text())
 	if Product.voice_enabled():
-		lines.append(Voice.diagnostics_text())
-	lines.append(Acoustics.diagnostics_text())
-	lines.append(Admin.diagnostics_text())
+		systems.append(Voice.diagnostics_text())
+	systems.append(Acoustics.diagnostics_text())
+	systems.append(Admin.diagnostics_text())
 	_label.text = "\n".join(lines)
+	_systems.text = "\n".join(systems)
+	reset_size()
+
+
+## Smaller technical text while the panel is taller than the window; larger again when there is
+## clearly room (hysteresis: no size flicker).
+func _fit() -> void:
+	var room := get_viewport_rect().size.y - 2.0 * SCREEN_MARGIN
+	var font := _detail_font
+	if size.y > room and font > DETAIL_FONT_MIN:
+		font -= 1
+	elif size.y < room - 90.0 and font < DETAIL_FONT_MAX:
+		font += 1
+	if font != _detail_font:
+		_detail_font = font
+		for label in [_label, _systems]:
+			label.add_theme_font_size_override("font_size", font)
 
 
 ## ", 1 reserved: Ann 2:41 left" (reservation times: the host's clock; clients from the last session state).

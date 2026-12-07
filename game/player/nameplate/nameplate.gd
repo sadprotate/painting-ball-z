@@ -88,7 +88,7 @@ func update(delta: float, immediate := false) -> void:
 	if visible:
 		modulate.a = alpha
 		outline_modulate.a = alpha * OUTLINE_ALPHA
-		pixel_size = pixel_size_for(settings.text_size * float(look.scale), camera.fov)
+		pixel_size = pixel_size_for(settings.text_size * float(look.scale), camera.fov, get_viewport().get_visible_rect().size.y)
 
 
 ## Visibility mode, away players, hidden characters and the local first-person view.
@@ -111,10 +111,12 @@ func is_occluded(from: Vector3, anchor: Vector3) -> bool:
 	return true
 
 
-## Label3D pixel size giving `height` interface pixels on screen at any distance (fixed_size) and
-## window size: the window shows the base height (display/window/size/viewport_height) scaled to
-## its own height, and a fixed-size label's height is font_size × pixel_size / tan(fov / 2) of
-## half the screen height.
-static func pixel_size_for(height: float, fov_degrees: float) -> float:
-	var base_height := float(ProjectSettings.get_setting("display/window/size/viewport_height", 648))
-	return height * 2.0 * tan(deg_to_rad(fov_degrees) * 0.5) / (base_height * FONT_SIZE)
+## Label3D pixel size giving `height` interface pixels on screen at any distance (fixed_size),
+## window size and shape: the window shows the interface canvas (canvas_height: 648 at 16:9 and
+## wider, more on narrower windows; the viewport's visible rect) scaled to its own height, and a
+## fixed-size label's height is font_size × pixel_size / tan(fov / 2) of half the screen height.
+## So nameplates keep the same size relative to menu text on every window.
+static func pixel_size_for(height: float, fov_degrees: float, canvas_height := 0.0) -> float:
+	if canvas_height <= 0.0:
+		canvas_height = float(ProjectSettings.get_setting("display/window/size/viewport_height", 648))
+	return height * 2.0 * tan(deg_to_rad(fov_degrees) * 0.5) / (canvas_height * FONT_SIZE)

@@ -7,8 +7,8 @@ Branch: `MFT-1.1.0-PG` (from `main` @ `d825d0a`, tag `v1.0.0`). Developer: PG. T
 ## Tasks
 ### Phase A — Preparation
 - [x] 01 — Records, brief and repository validation (`main` = `origin/main` = `v1.0.0`, clean)
-- [ ] 02 — CLAUDE.md and documentation rule updates (parties, teams, colours, team/party text chat, nameplates)
-- [ ] 03 — Version 1.1.0 and network protocol 5
+- [x] 02 — CLAUDE.md and documentation rule updates (parties, teams, colours, team/party text chat, nameplates)
+- [x] 03 — Version 1.1.0 and network protocol 5
 ### Phase B — Parties, teams and colours
 - [ ] 04 — Group configuration and the skin colour palette
 - [ ] 05 — Groups module: host-authoritative state, sync, state section, join/leave/away handling
@@ -30,6 +30,8 @@ Branch: `MFT-1.1.0-PG` (from `main` @ `d825d0a`, tag `v1.0.0`). Developer: PG. T
 - [ ] 18 — Pull request, review, merge, tag `v1.1.0`, GitHub release, final verification
 
 ## Task notes
+- 02: CLAUDE.md §1, §3 (new `groups.md` category), §5 (interface, names, boundaries, lobbies, player controller, voice and text), §6, §11 updated; contradicting lines in administration.md, communication.md and settings_ui.md revised. Historical `docs/batchNN/` records and the §10 batch history are unchanged.
+- 03: `application/config/version` 1.1.0, `product/network_protocol_version` 5, export preset file/product version 1.1.0.0 (also synced by `tools/export_windows.ps1`). Test: `core_config_test` PASS. Protocol mismatch handling is existing behaviour (browser filter, handshake, snapshot envelope; e2e `badproto`), rerun in the final pass.
 
 ## Decisions
 

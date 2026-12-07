@@ -15,7 +15,7 @@ All automated testing ran on the developer PC (PG, Windows 10, Godot 4.7.2, two 
 | Windowed interface layout `ui_layout_probe` (every screen at 16:9, 16:10, 4:3, 5:4, 21:9, 32:9, 640 × 360) | PASS 140/140 |
 | Real EOS, one identity: `online_probe` (sign-in), `eos_lobby_probe`, `eos_p2p_probe`, `browser_probe`, `voice_solo_probe` | PASS (5/5) |
 | Eight simulated players (local ENet: host + 7 clients + a 9th refused; soak rounds, simultaneous pickup, reservations, vote kick, host loss and takeover) with teams, colours and nameplates active | PASS 9/9 instances: 7 clients joined in 14.8 s, 9th refused; 13 soak rounds, 0 state mismatches; 1 ball holder, 6 competing requests refused; vote kick passed at 4 of 8; successor took over at epoch 1 |
-| Windows export, DLL check, package check, exported exe EOS sign-in | <EXPORT> |
+| Windows export (`tools/export_windows.ps1`), DLL check, exported exe smoke test (`MFT.exe --resolution 640x360 -- --profile=dev7 --smoke-exit=20`) | PASS (Task 17, branch commit `2ba1338`): "every dependency is available on clean Windows"; the exe started as "MFT 1.1.0 · protocol 5", signed in to EOS, exited with code 0; build folder holds only the exe, `MFT.pck` and the six DLLs (no standalone credentials). The release ZIP is exported again from the merged `main` commit (Task 18) |
 
 ## Party, team and colour validation
 | Item | How | Result |

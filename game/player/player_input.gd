@@ -160,12 +160,6 @@ static func stick_turn(stick: Vector2, base_speed_deg: Vector2, delta: float) ->
 		deg_to_rad(base_speed_deg.y) * sensitivity.y * curved.y) * delta
 
 
-## Ends a toggled crouch (jumping up from a crouch).
-func end_toggle(action: String) -> void:
-	if action == "crouch":
-		_crouch_latched = false
-
-
 func clear() -> void:
 	move = Vector2.ZERO
 	crouch = false

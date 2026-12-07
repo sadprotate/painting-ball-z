@@ -32,6 +32,9 @@ const WORLD_LAYER := 1
 const FLASHLIGHT_OFFSET := Vector3(0.06, -0.08, -0.62)
 const FLASHLIGHT_SURFACE_GAP := 0.08
 const PLAYER_LAYER := 2
+## PBZ-020: speed above the crouch gait (m/s) from which a held crouch keeps momentum instead of
+## braking to the crouch gait (so ordinary crouch-walking keeps its responsive stop).
+const SLIDE_SPEED_MARGIN := 0.25
 
 var config: PlayerConfig
 ## Movement values of this character (PBZ-014): BalanceConfig with this player's levels and the
@@ -71,9 +74,11 @@ var dodge_count := 0
 ## time ends, so a single-jump build never jumps in the air.
 var air_jumps_left := 0
 var _ground_jump_ready := true
-## PBZ-019 (GAME.md §6.2, MOV-07): true while crouched (crouch held) on a downhill floor of at
-## least the minimum slide slope and not moving uphill: gravity along the slope accelerates the
-## character and input steers without braking.
+## PBZ-019/PBZ-020 (GAME.md §6.2, MOV-07, MOV-08): true while crouched with crouch held on the
+## ground and either faster than the crouch gait (acquired momentum, kept indefinitely: no slide
+## friction) or on a downhill floor of at least the minimum slide slope and not climbing it. Input
+## steers without braking (steer()), slope gravity accelerates downhill and decelerates uphill.
+## Releasing crouch ends it: ordinary braking resumes. In the air air control keeps momentum.
 var sliding := false
 ## Global position the last reach action aimed at (local only).
 var action_point := Vector3.ZERO
@@ -347,9 +352,11 @@ func _move(delta: float) -> void:
 	var horizontal := Vector3(velocity.x, 0.0, velocity.z)
 	var speed := stats.gait_speed(crouched)
 	var downhill := Vector3.ZERO
-	if is_on_floor() and crouched and input.crouch:
+	var crouch_held := crouched and input.crouch
+	if is_on_floor() and crouch_held:
 		downhill = stats.slope_acceleration(get_floor_normal())
-	sliding = downhill != Vector3.ZERO and horizontal.dot(downhill) >= -0.01
+	sliding = is_on_floor() and crouch_held and (horizontal.length() > stats.crouch_speed + SLIDE_SPEED_MARGIN
+		or downhill != Vector3.ZERO and horizontal.dot(downhill) >= -0.01)
 	if sliding:
 		horizontal = steer(horizontal, wish, speed, stats.ground_acceleration, delta) + downhill * delta
 	elif is_on_floor() and _dodge_burst <= 0.0:
@@ -383,9 +390,10 @@ func _move(delta: float) -> void:
 		_jump_buffer -= delta
 	var jumped_now := false
 	if _jump_buffer > 0.0 and _coyote > 0.0 and _ground_jump_ready and can_stand():
+		# PBZ-020: the jump stands up for the launch but keeps a held or toggled crouch, which
+		# re-crouches in the air, so slide-jump-land chains keep their momentum.
 		if crouched:
 			_set_crouched(false)
-			input.end_toggle("crouch")
 		velocity.y = stats.jump_speed
 		_ground_jump_ready = false
 		jumped_now = true

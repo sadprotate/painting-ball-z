@@ -115,6 +115,7 @@ func _run() -> void:
 	await _jump_checks()
 	await _air_checks()
 	await _slide_checks()
+	await _momentum_checks()
 
 	# Crouch: speed, height, blocked standing under the low ceiling, stand after leaving.
 	await _place(Vector3(40, 0.05, 0))
@@ -472,6 +473,57 @@ func _slide_checks() -> void:
 	player.input.crouch = false
 	_check(climbed > 3.0 and not player.sliding, "crouch-walking uphill is not a slide", "%.2f m in 1.5 s" % climbed)
 	await _frames(60)
+
+
+## PBZ-020 (MOV-08): momentum acquired by a crouch slide is kept on flat ground while crouch is
+## held, survives jump - air dodge - landing chains, and ends when crouch is released.
+func _momentum_checks() -> void:
+	player.refresh_movement_stats()
+	player.reset_dodges()
+	await _place(Vector3(20, 3.85, -9.0))  # top of the 30° lane, downhill = +Z
+	player.rotation.y = PI
+	await _frames(20)
+	player.input.crouch = true
+	await _walk_until(func() -> bool: return player.global_position.z > -1.0, 3.0)
+	await _frames(10)
+	var v0 := player.horizontal_speed()
+	await _frames(int(FPS * 1.5))
+	var v1 := player.horizontal_speed()
+	_check(player.grounded and player.sliding and v0 > player.stats.crouch_speed + 3.0 and absf(v1 - v0) < 0.3,
+		"crouch keeps slide momentum on flat ground", "%.2f -> %.2f m/s over 1.5 s" % [v0, v1])
+	player.input.crouch = false
+	await _frames(int(FPS * 0.5))
+	_check(player.horizontal_speed() < 0.5 and not player.sliding, "releasing crouch ends retention (ordinary braking)", "%.2f m/s" % player.horizontal_speed())
+	await _frames(30)
+	# Chain on the 15° lane (x = 70): slide, jump with crouch held, air dodge, land crouched.
+	var r := deg_to_rad(15.0)
+	await _place(Vector3(70, 6.0 * sin(r) + 0.15, -2.5 - 6.0 * cos(r)))
+	player.rotation.y = PI
+	player.reset_dodges()
+	await _frames(20)
+	player.input.crouch = true
+	await _walk_until(func() -> bool: return player.global_position.z > -1.0, 3.0)
+	var before_jump := player.horizontal_speed()
+	player.input.press("jump")
+	await _frames(8)
+	player.input.press("dodge")
+	await _frames(2)
+	var in_air := not player.grounded and player.crouched
+	for i in 120:
+		await get_tree().physics_frame
+		if player.grounded:
+			break
+	await _frames(15)
+	var landed_speed := player.horizontal_speed()
+	await _frames(int(FPS * 0.5))
+	var kept := player.horizontal_speed()
+	_check(in_air and player.grounded and player.crouched and landed_speed > before_jump + player.stats.dodge_impulse * 0.8 and absf(kept - landed_speed) < 0.3,
+		"slide, jump, air dodge, land crouched: momentum kept", "%.2f before jump, %.2f landed, %.2f after 0.5 s" % [before_jump, landed_speed, kept])
+	player.input.crouch = false
+	await _frames(int(FPS * 0.6))
+	_check(player.horizontal_speed() < 0.5, "release after the chain brakes normally", "%.2f m/s" % player.horizontal_speed())
+	player.reset_dodges()
+	await _frames(30)
 
 
 ## PBZ-014: walks (input already set) until `done` or `timeout_sec`, so course checks depend on

@@ -323,6 +323,10 @@ unsent work is lost. Players see "Recovering session..." and then "X is now the 
   crash → deterministic successor at epoch 2, ball holder and door kept, reservation expiry, End
   Session without migration); pairs `host_leave`/`host_crash` + `client_hostleft` (the other player
   takes over the lobby). All in `tests/run_regression.sh` (groups run with `--reservation-sec=8`).
+  v1.1.0 adds to these roles: the late joiner gets a team and a colour, the reconnected player keeps
+  its team and colour, and nameplates are checked after late join, reconnection, kick, host transfer
+  and migration (one per remote character with its roster name, hidden while reserved, none left
+  over after a kick or after leaving the match: `_nameplates_ok`, `_nameplate_count`).
 - Real EOS, one identity (`tests/probes/eos_lobby_probe.tscn -- --profile=dev1`): lobby owner = host,
   `Session.become_host(1)` re-hosts on the epoch-1 socket, EPOCH/PLAYERS/RESERVED/STATUS/LATEJOIN
   updated and read back by code lookup, public and private: PASS. Its first run found that EOSG

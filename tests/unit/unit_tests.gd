@@ -2029,6 +2029,36 @@ func test_nameplates() -> void:
 	plate.update(0.016, true)
 	check(plate.global_position.y < standing - 0.25, "follows crouching (%.2f → %.2f)" % [standing, plate.global_position.y])
 	player.crouch_amount = 0.0
+	var gray := func(c: Color) -> bool: return is_equal_approx(c.r, c.g) and is_equal_approx(c.g, c.b)
+	check(plate.billboard == BaseMaterial3D.BILLBOARD_ENABLED and plate.fixed_size and gray.call(plate.modulate) \
+		and gray.call(plate.outline_modulate), "camera-facing, fixed on-screen size, grayscale")
+	# Sprinting (animated head bob and lean) and a jump: the plate stays above the head and over the character.
+	var head := (player.rig as ProceduralHumanoidRig)._head
+	for i in 3:
+		await get_tree().process_frame
+	plate.update(0.016, true)  # settle after the instant stand-up above (real stand-ups take 0.14 s)
+	var above := true
+	var margin := INF
+	player.gait = PlayerCharacter.Gait.SPRINT
+	player.velocity = Vector3(0, 0, -6.5)
+	for i in 30:
+		player.gait_phase = fmod(player.gait_phase + 0.05, 1.0)
+		await get_tree().process_frame
+		plate.update(0.016)
+		margin = minf(margin, plate.global_position.y - head.global_position.y)
+		above = above and plate.global_position.y > head.global_position.y + 0.1
+	player.gait = PlayerCharacter.Gait.IDLE
+	player.velocity = Vector3.ZERO
+	check(above, "stays above the head while sprinting (lowest %.2f m above the head joint)" % margin)
+	player.global_position = Vector3(1.5, -0.6, -6)  # sideways and a metre up: a jump
+	for i in 20:
+		await get_tree().process_frame
+		plate.update(0.033)
+	check(is_equal_approx(plate.global_position.x, player.global_position.x) and plate.global_position.y > head.global_position.y + 0.1, \
+		"follows a jump and sideways movement (%.2f above the head)" % (plate.global_position.y - head.global_position.y))
+	player.global_position = Vector3(0, -1.6, -6)
+	await get_tree().process_frame
+	plate.update(0.016, true)
 	var wall := StaticBody3D.new()
 	wall.collision_layer = 1
 	var shape := CollisionShape3D.new()

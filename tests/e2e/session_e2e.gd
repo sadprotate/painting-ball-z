@@ -1057,14 +1057,23 @@ func _host_recover() -> bool:
 	Session.roster_changed.connect(func() -> void:
 		if Session.is_away(early) and Session.reservation_left(early) > 0.0 and WorldSync.players.has(early):
 			seen.reserved = true)
+	if not await _step("late joiner placed on a team with a colour", func() -> bool: return Groups.team_of(late) >= 0 and Groups.color_of(late) >= 0, 5): return false
+	var early_groups := [Groups.team_of(early), Groups.color_of(early)]
 	_mark("late_loaded")
 	if not await _step("early client reserved after its connection dropped (character kept)", func() -> bool: return seen.reserved, 40): return false
+	if Session.is_away(early) and not _nameplates_ok():  # checked only while it is still away
+		_log("away player's nameplate shown or missing")
+		return false
 	if not await _step("reservation announced", func() -> bool: return _chat.any(func(t: String) -> bool: return t.contains("lost connection")), 5): return false
 	if not await _step("early client back and synchronized", func() -> bool: return Session.roster.has(early) and not Session.is_away(early) \
 			and Session.roster[early].loaded, 40): return false
+	if not await _step("nameplates after late join and reconnection", _nameplates_ok, 5): return false
+	if not await _step("team and colour kept through the reconnection", func() -> bool: return [Groups.team_of(early), Groups.color_of(early)] == early_groups \
+			and early_groups[0] >= 0, 5): return false
 	if Session.remove_player(late) != "": return false
 	if not await _step("kicked player removed without reservation", func() -> bool: return not Session.roster.has(late) \
 			and Session.reservation_left(late) < 0.0, 10): return false
+	if not await _step("kicked player's nameplate removed", func() -> bool: return not WorldSync.players.has(late) and _nameplates_ok(), 5): return false
 	await _mark_wait("late_rejoin_refused", 90)
 	if not await _step("excluded player not readmitted", func() -> bool: return not Session.roster.has(late) and Session.excluded.has(late), 2): return false
 	_mark("early_leave")
@@ -1089,6 +1098,7 @@ func _client_recover() -> bool:
 			and Session.state == Session.State.ACTIVE and Session.link_up() and WorldSync.local_player() != null, 40): return false
 	var after := WorldSync.local_player().global_position
 	_log("position before %s after %s, frozen %s" % [before, after, frozen[0]])
+	if not await _step("nameplates after reconnection", _nameplates_ok, 5): return false
 	if not await _step("voice channel connected again", func() -> bool: return Voice.transport != null \
 			and Voice.transport.state == VoiceTransport.State.CONNECTED, 15): return false
 	if not await _step("position kept, gameplay was frozen", func() -> bool: return before.distance_to(after) < 0.5 and frozen[0], 1): return false
@@ -1111,7 +1121,8 @@ func _client_recover() -> bool:
 			return false
 	if not await _step("resources released", func() -> bool: return Online.provider.current_lobby_id() == "" and WorldSync.world == null \
 			and StateSync.pending_count() == 0 and not StateSync.receiving() and Session.roster.is_empty() and Session.epoch == 0 \
-			and (Voice.transport == null or Voice.transport.state == VoiceTransport.State.OFF) and RejoinRecord.load_valid().is_empty(), 5): return false
+			and (Voice.transport == null or Voice.transport.state == VoiceTransport.State.OFF) and RejoinRecord.load_valid().is_empty() \
+			and _nameplate_count() == 0, 5): return false
 	_mark("cancel_done")
 	return true
 
@@ -2141,6 +2152,7 @@ func _client_late_recover() -> bool:
 	var door_open := (await _mark_wait("door", 5)) == "1"
 	if not await _step("door state from the snapshot", func() -> bool: return bool(_first_door().get_state().open) == door_open, 5): return false
 	if not await _step("every character present", func() -> bool: return WorldSync.players.size() == 3, 5): return false
+	if not await _step("nameplates for the late joiner", _nameplates_ok, 5): return false
 	if not await _step("removed by the host", func() -> bool: return Session.state == Session.State.FAILED and Session.last_error.contains("removed"), 90): return false
 	Session.acknowledge_failure()
 	Session.join_by_code(code)
@@ -2224,8 +2236,11 @@ func _client_follow_migrate() -> bool:
 	if not await _step("following the new host", func() -> bool: return Session.epoch == 1 and str(Session.host_entry().get("user_id", "")) == succ \
 			and not Session.recovery.is_active() and Session.link_up(), 60): return false
 	if not await _step("ball still in hand", func() -> bool: return _first_prop().holder == me, 5): return false
+	if not await _step("nameplates after the host transfer", _nameplates_ok, 5): return false
 	if not await _step("with the original host after the crash", func() -> bool: return Session.epoch == 2 \
 			and str(Session.host_entry().get("user_id", "")) == original and not Session.recovery.is_active() and Session.link_up(), 120): return false
+	if not await _step("nameplates after migration (crashed host's hidden while reserved)", func() -> bool: return _nameplates_ok() \
+			and (not WorldSync.players.has(succ) or not Session.is_away(succ) or not WorldSync.players[succ].nameplate.should_show()), 10): return false
 	if not await _step("voice channel connected to the new host", func() -> bool: return Voice.transport != null \
 			and Voice.transport.state == VoiceTransport.State.CONNECTED, 15): return false
 	await _mark_wait("ending", 90)
@@ -2245,6 +2260,25 @@ func _model_color_ok(user_id: String) -> bool:
 	var expected: Variant = Groups.skin_color(user_id)
 	return player != null and player.rig is ProceduralHumanoidRig and expected != null \
 		and CharacterRig.material_color((player.rig as ProceduralHumanoidRig)._top) == expected
+
+
+## v1.1.0: one nameplate per remote character carrying its roster name, none on the own character,
+## none left over from removed characters; away (reserved) players' plates stay hidden.
+func _nameplates_ok() -> bool:
+	var me := Session.local_user_id()
+	for id: String in WorldSync.players:
+		var plate: Nameplate = WorldSync.players[id].nameplate
+		if id == me:
+			if plate != null:
+				return false
+		elif plate == null or plate.text != Nameplate.short_name(Groups.display_name(id)) \
+				or (Session.is_away(id) and plate.should_show()):
+			return false
+	return _nameplate_count() == WorldSync.players.size() - (1 if WorldSync.players.has(me) else 0)
+
+
+func _nameplate_count() -> int:
+	return get_tree().root.find_children("Nameplate", "Label3D", true, false).size()
 
 
 func _groups_kept(host_id: String, b: String, a: String, b_color: int) -> bool:

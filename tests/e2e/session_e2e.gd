@@ -42,9 +42,10 @@ func _ready() -> void:
 	Session.chat_received.connect(func(e: Dictionary) -> void: _chat.append(str(e.text)))
 	# PBZ-176: the graybox arena is the match scene. The map-agnostic gameplay, automation and
 	# movement soak roles use it; every other role keeps the inherited test map, whose doors, props and voice devices
-	# it exercises (development-only override, the same on every instance of a run).
+	# it exercises (development-only override, the same on every instance of a run). PBZ-178: the
+	# shot soak (`_shots`) too.
 	var role_name := str(_args.get("--e2e-role", ""))
-	if not (role_name.ends_with("_play") or role_name.ends_with("_auto") or role_name.ends_with("_move") or role_name.ends_with("_fire")):
+	if not (role_name.ends_with("_play") or role_name.ends_with("_auto") or role_name.ends_with("_move") or role_name.ends_with("_fire") or role_name.ends_with("_shots")):
 		Session.match_scene_override = TEST_MAP
 	if _args.has("--e2e-with-app"):
 		# Full UI and real world loading (App calls Session.report_loaded itself).
@@ -54,7 +55,7 @@ func _ready() -> void:
 			or str(_args.get("--e2e-role", "")).ends_with("_recover") or str(_args.get("--e2e-role", "")).ends_with("_migrate") \
 			or str(_args.get("--e2e-role", "")).ends_with("_cycles") or str(_args.get("--e2e-role", "")).ends_with("_authz") or str(_args.get("--e2e-role", "")).ends_with("_group") or str(_args.get("--e2e-role", "")).ends_with("_adverse") \
 			or str(_args.get("--e2e-role", "")).ends_with("_groups") or str(_args.get("--e2e-role", "")).ends_with("_auto") \
-			or role_name.ends_with("_move") or role_name.ends_with("_fire"):
+			or role_name.ends_with("_move") or role_name.ends_with("_fire") or role_name.ends_with("_shots"):
 		Session.state_changed.connect(_load_world_without_app)
 	else:
 		Session.state_changed.connect(func(s: Session.State) -> void:
@@ -108,6 +109,8 @@ func _ready() -> void:
 		"client_auto": ok = await _client_auto()
 		"host_fire": ok = await _host_fire()
 		"client_fire": ok = await _client_fire()
+		"host_shots": ok = await _host_shots()
+		"client_shots": ok = await _client_shots()
 	_log("RESULT %s %s" % [role, "PASS" if ok else "FAIL"])
 	# Exit like the application does (App.quit_app): leave any session first (bounded), so the
 	# peer, lobby and voice resources are released before the tree goes away (Batch 06 Task 24).
@@ -3670,3 +3673,126 @@ func _step(label: String, condition: Callable, timeout_sec: float) -> bool:
 
 func _log(text: String) -> void:
 	print("E2E[%s] %s" % [_args.get("--e2e-role", "?"), text])
+
+
+# --- PBZ-178: shot broadcast bandwidth (NET-12, CMB-20) -------------------------------------------
+
+## PBZ-178: everyone at 20 shots/s with a 200 hopper and 200 tank (10 s of fire), extreme-range barrel.
+const SHOT_SOAK_LEVELS := {BalanceIds.Upgrade.MARKER_TIER: 6, BalanceIds.Upgrade.ELECTRIC_FEED: 1,
+	BalanceIds.Upgrade.HOPPER_CAPACITY: 2, BalanceIds.Upgrade.GAS_CAPACITY: 2, BalanceIds.Upgrade.BARREL_TIER: 4}
+
+
+## PBZ-178 (NET-12, CMB-20): shot broadcast soak. N clients (`--e2e-clients=N`, up to seven: eight
+## players) and the host hold fire at 20 shots/s for `--e2e-soak-sec` (default 8, at most 9.5: one
+## 200 hopper). The host measures its traffic idle and while everyone fires, and counts accepted
+## shots per player; every client counts the other players' shots it received (Projectiles.remote_shot)
+## and their delivery delay. Pass: every shot accepted; no packet over ShotCodec.MAX_PER_PACKET
+## records; every client received at least 99 % of the others' shots (90 % when `--net-impair` drops
+## packets: the broadcast is unreliable, a lost packet loses only cosmetic balls), no packet refused;
+## records carry the shooter's barrel speed.
+func _host_shots() -> bool:
+	_clear_marks()
+	var n := int(_args.get("--e2e-clients", "7"))
+	var soak := minf(9.5, float(_args.get("--e2e-soak-sec", "8")))
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	Session.host_lobby({name = "E2E shots", public = false, capacity = mini(n + 1, 8)})
+	if not await _step("lobby created", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+	_write_code()
+	if not await _step("%d clients joined" % n, func() -> bool: return Session.roster.size() == n + 1, 180): return false
+	var users: Array[String] = []
+	for k in range(1, n + 1):
+		users.append((await _mark_wait("id_%d" % k, 30)).strip_edges())
+	Session.set_ready(true)
+	if not await _group_start(n + 1): return false
+	for u: String in users + [Session.local_user_id()]:
+		Builds.set_levels(u, SHOT_SOAK_LEVELS)
+		Markers.host_refill(u)
+	if not await _step("builds applied on the host", func() -> bool:
+			return WorldSync.players.values().all(func(p: PlayerCharacter) -> bool: return is_equal_approx(p.loadout.fire_rate(), 20.0)), 5): return false
+	var accepted := {}
+	var refused := [0]
+	Markers.shot_fired.connect(func(user: String, _shot: Dictionary) -> void: accepted[user] = int(accepted.get(user, 0)) + 1)
+	Markers.shot_refused.connect(func(_user: String, _seq: int, _reason: int) -> void: refused[0] += 1)
+	await get_tree().create_timer(1.0).timeout
+	_net_bytes()  # resets the counters
+	var t_idle := Time.get_ticks_msec()
+	await get_tree().create_timer(3.0).timeout
+	var idle := _net_bytes() / ((Time.get_ticks_msec() - t_idle) / 1000.0)
+	var before: Dictionary = Projectiles.stats.duplicate()
+	_mark("shots_go", str(soak))
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var t_fire := Time.get_ticks_msec()
+	me.input.fire = true
+	await get_tree().create_timer(soak).timeout
+	me.input.fire = false
+	await get_tree().create_timer(0.5).timeout  # the clients' last requests and the last broadcasts
+	var firing := _net_bytes() / ((Time.get_ticks_msec() - t_fire) / 1000.0)
+	var sent := {}
+	for key: String in Projectiles.stats:
+		sent[key] = int(Projectiles.stats[key]) - int(before.get(key, 0))
+	_mark("shots_stop")
+	var total := 0
+	for u: String in accepted:
+		total += int(accepted[u])
+	var ok: bool = refused[0] == 0 and accepted.size() == n + 1 and int(sent.records_sent) == total and int(Projectiles.stats.largest_packet) <= ShotCodec.RECORD_SIZE * ShotCodec.MAX_PER_PACKET
+	var impaired := impairment_note() != ""
+	var worst_share := 1.0
+	for k in range(1, n + 1):
+		var report: Dictionary = str_to_var(await _mark_wait("shots_%d" % k, 60))
+		var expected := total - int(accepted.get(users[k - 1], 0))
+		var share := float(report.received) / maxf(1.0, float(expected))
+		worst_share = minf(worst_share, share)
+		_log("client %d: fired %d, accepted %d, received %d of %d others' shots (%.1f %%), delivery delay mean %.0f ms max %.0f ms, speeds %s, sent %.1f kB/s, received %.1f kB/s" % [k,
+			int(report.fired), int(accepted.get(users[k - 1], 0)), int(report.received), expected, share * 100.0, float(report.delay_mean),
+			float(report.delay_max), str(report.speeds), float(report.up) / 1024.0, float(report.down) / 1024.0])
+		ok = ok and int(report.received) <= expected and share >= (0.9 if impaired else 0.99) and report.speeds == [60.0] and int(report.unknown) == 0 \
+			and int(report.bad) == 0
+	_log("shot soak: %d players, %.1f s at 20/s: %d shots accepted (%d refused), broadcast %d records in %d packets (%d B, largest %d B), host sent %.1f kB/s idle -> %.1f kB/s firing, received %.1f -> %.1f kB/s, worst delivery %.1f %%" % [
+		n + 1, soak, total, refused[0], int(sent.records_sent), int(sent.packets_sent), int(sent.bytes_sent), int(Projectiles.stats.largest_packet),
+		idle.x / 1024.0, firing.x / 1024.0, idle.y / 1024.0, firing.y / 1024.0, worst_share * 100.0])
+	if impaired:
+		_log("impairment: %s" % impairment_note())
+	_metric("shots end")
+	_mark("shots_done")
+	return await _step("shot broadcast complete and bounded", func() -> bool: return ok, 1)
+
+
+func _client_shots() -> bool:
+	var idx := _profile_index() - 1
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	var code := await _read_code()
+	if code == "" or Session.join_by_code(code) != "": return false
+	if not await _step("joined lobby", func() -> bool: return Session.state == Session.State.LOBBY, 90): return false
+	_mark("id_%d" % idx, Session.local_user_id())
+	Session.set_ready(true)
+	if not await _step("match running", func() -> bool: return _stable_client(), 90): return false
+	var received := [0]
+	var delays: Array[float] = []
+	var speeds := {}
+	Projectiles.remote_shot.connect(func(_user: String, shot: Dictionary) -> void:
+		received[0] += 1
+		delays.append(Session.host_msec() - float(shot.stamp))
+		speeds[snappedf((shot.velocity as Vector3).length(), 0.1)] = true)
+	var soak := float(await _mark_wait("shots_go", 120))
+	if not await _step("soak build replicated", func() -> bool: return is_equal_approx(WorldSync.local_player().loadout.fire_rate(), 20.0), 10): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	_net_bytes()
+	var t_fire := Time.get_ticks_msec()
+	var fired := Markers.local_fired
+	me.input.fire = true
+	await get_tree().create_timer(soak).timeout
+	me.input.fire = false
+	fired = Markers.local_fired - fired
+	await _mark_wait("shots_stop", 60)
+	await get_tree().create_timer(0.5).timeout
+	var bytes := _net_bytes() / ((Time.get_ticks_msec() - t_fire) / 1000.0)
+	var mean := 0.0
+	for d in delays:
+		mean += d
+	mean /= maxf(1.0, delays.size())
+	_mark("shots_%d" % idx, var_to_str({fired = fired, received = received[0], delay_mean = mean, delay_max = delays.max() if not delays.is_empty() else 0.0,
+		speeds = speeds.keys(), unknown = int(Projectiles.stats.unknown_shooter), bad = int(Projectiles.stats.bad_packets), up = bytes.x, down = bytes.y}))
+	await _mark_wait("shots_done", 120)
+	return true

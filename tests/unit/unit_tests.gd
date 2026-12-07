@@ -3907,3 +3907,95 @@ func test_ballistics() -> void:
 	check(is_equal_approx(starter.effective_range(), 12.0) and is_equal_approx(extreme.effective_range(), 30.0)
 		and extreme.effective_range(0.5) > extreme.effective_range() and starter.describe().contains("(12 m range)"),
 		"ballistics: loadout effective range (level shot from range_reference_height) %s" % starter.describe())
+
+
+## PBZ-178: the shot broadcast record: round trip, octahedral direction error, stamp unwrapping,
+## batches up to MAX_PER_PACKET within the EOS packet limit, malformed packets and records refused.
+func test_shot_codec() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 178
+	var worst := 0.0
+	var exact := true
+	for i in 1000:
+		var dir := Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1))
+		if i < 6:
+			dir = [Vector3.UP, Vector3.DOWN, Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK][i]
+		if dir.length_squared() < 1e-6:
+			continue
+		var origin := Vector3(rng.randf_range(-300, 300), rng.randf_range(-50, 100), rng.randf_range(-300, 300))
+		var seq := rng.randi_range(0, 200000)
+		var stamp := rng.randi_range(0, 1 << 40)
+		var r := ShotCodec.decode(ShotCodec.encode(i % 8, seq, stamp, origin, dir, i % 5))
+		exact = exact and not r.is_empty() and r.order == i % 8 and r.barrel == i % 5 and r.seq == seq & 0xFFFF and r.stamp == stamp & 0xFFFFFFFF \
+			and (r.origin as Vector3) == origin and ShotCodec.unwrap(int(r.stamp), stamp + rng.randi_range(-100000, 100000)) == stamp
+		worst = maxf(worst, rad_to_deg((r.direction as Vector3).angle_to(dir.normalized())) if not r.is_empty() else 180.0)
+	check(exact and worst < 0.01, "shot codec: 1000 records round trip, stamps unwrap, direction error %.5f degrees" % worst)
+	check(ShotCodec.unwrap(5, (1 << 32) - 10) == (1 << 32) + 5 and ShotCodec.unwrap((1 << 32) - 3, (1 << 32) + 4) == (1 << 32) - 3,
+		"shot codec: stamps unwrap across the 32-bit boundary")
+	check((ShotCodec.decode(ShotCodec.encode(0, 1, 2, Vector3.ZERO, Vector3.ZERO, 0)).direction as Vector3) == Vector3.FORWARD
+		and ShotCodec.decode(ShotCodec.encode(0, 1, 2, Vector3(NAN, 0, 0), Vector3.FORWARD, 0)).is_empty()
+		and ShotCodec.decode(PackedByteArray([1, 2, 3])).is_empty(), "shot codec: zero direction is straight ahead, unusable records refused")
+	var packet := PackedByteArray()
+	for i in ShotCodec.MAX_PER_PACKET:
+		packet.append_array(ShotCodec.encode(i % 8, i, 1000 + i, Vector3(i, 1, -i), Vector3(0.1, 0, -1), 4))
+	var batch := ShotCodec.decode_batch(packet)
+	var over := packet.duplicate()
+	over.append_array(ShotCodec.encode(0, 0, 0, Vector3.ZERO, Vector3.FORWARD, 0))
+	var bad := packet.duplicate()
+	bad.encode_float(ShotCodec.RECORD_SIZE * 3 + 8, INF)
+	check(batch.size() == ShotCodec.MAX_PER_PACKET and int(batch[44].seq) == 44 and var_to_bytes(packet).size() + 16 <= 1170
+		and ShotCodec.decode_batch(over).is_empty() and ShotCodec.decode_batch(packet.slice(0, 30)).is_empty()
+		and ShotCodec.decode_batch(PackedByteArray()).is_empty() and ShotCodec.decode_batch(bad).size() == ShotCodec.MAX_PER_PACKET - 1,
+		"shot codec: %d records = %d bytes (RPC argument %d B, limit 1170), oversized and partial packets refused, a bad record skipped" % [
+		batch.size(), packet.size(), var_to_bytes(packet).size()])
+
+
+## PBZ-178: host pose history (bounded, interpolated, restart on a new clock) and the
+## lag-compensation prototype: a target crossing at 8 m/s, a shooter with 100 ms round trip who leads
+## the target as drawn on its screen (100 ms interpolation + 50 ms) hits with the rewind (body and
+## head) and misses without it; the shooter is never its own target; the rewind estimate and cap.
+func test_lag_compensation() -> void:
+	var config := PlayerConfig.load_default()
+	var history := PoseHistory.new()
+	for i in 200:
+		history.record(i * 10.0, Vector3(i * 0.1, 0, 0), 0.0, 0.0, 0.0)
+	history.record(5.0, Vector3.ONE, 0.0, 0.0, 0.0)
+	history.record(1990.0, Vector3(NAN, 0, 0), 0.0, 0.0, 0.0)
+	check(history.size() == PoseHistory.CAPACITY and is_equal_approx(history.newest_time(), 1990.0)
+		and (history.sample(1985.0).pos as Vector3).is_equal_approx(Vector3(19.85, 0, 0)) and (history.sample(0.0).pos as Vector3) == Vector3(11.0, 0, 0)
+		and (history.sample(5000.0).pos as Vector3) == Vector3(19.9, 0, 0), "pose history: bounded, interpolated, clamped, stale and unusable samples ignored")
+	history.record(100.0 - 6000.0 + 1990.0 - 100.0, Vector3.ZERO, 0.0, 0.0, 0.0)
+	check(history.size() == 1, "pose history: a much older time (new host clock) restarts it")
+	var target := PoseHistory.new()
+	var shooter := PoseHistory.new()
+	for i in 121:
+		var t := i * 1000.0 / 60.0
+		target.record(t, Vector3(8.0 * t * 0.001, 0, -20), 0.0, 0.0, 0.0)
+		shooter.record(t, Vector3(0, 0, 0), PI, 0.0, 0.0)
+	var histories := {"target": target, "shooter": shooter}
+	var g := Ballistics.gravity(Balance.active(), 1.0)
+	var origin := Vector3(0, 1.6, 0)
+	var fire := 600.0
+	var flight := 0.35
+	var rewind := 150.0
+	var results := {}
+	for aim_height: float in [1.0, 1.55]:
+		var seen := Vector3(8.0 * (fire + flight * 1000.0 - rewind) * 0.001, aim_height, -20)  # where the shooter's screen shows it on arrival
+		var v := (seen - origin - g * (0.5 * flight * flight)) / flight
+		for r: float in [rewind, 0.0]:
+			var hit := {}
+			var t0 := fire
+			while hit.is_empty() and t0 < fire + 600.0:
+				hit = PoseHistory.sweep(histories, config, "shooter", origin, v, g, fire, t0, t0 + 1000.0 / 60.0, r, 0.0085)
+				t0 += 1000.0 / 60.0
+			results["%.2f/%d" % [aim_height, r]] = "" if hit.is_empty() else "%s %s" % [hit.user, StickmanHitboxes.NAMES[int(hit.index)]]
+	check(str(results["1.00/150"]).begins_with("target torso") and str(results["1.55/150"]) == "target head" and results["1.00/0"] == ""
+		and results["1.55/0"] == "", "lag compensation: lead on the shooter's screen hits with the rewind, misses without %s" % str(results))
+	var point_blank := PoseHistory.sweep({"shooter": shooter}, config, "shooter", Vector3(0, 1.0, 0.5), Vector3(0, 0, -60), Vector3.ZERO, 0, 0, 50, 0)
+	check(point_blank.is_empty(), "lag compensation: the shooter never hits itself through the history")
+	Session.pings["rewind-a"] = 100
+	Session.pings["rewind-b"] = 1000
+	check(is_equal_approx(Projectiles.rewind_ms("rewind-a"), 150.0) and is_equal_approx(Projectiles.rewind_ms("rewind-b"), 250.0)
+		and is_equal_approx(Projectiles.rewind_ms(Session.local_user_id()), 100.0), "lag compensation: rewind = 100 ms + half the round trip, capped at 250 ms")
+	Session.pings.erase("rewind-a")
+	Session.pings.erase("rewind-b")

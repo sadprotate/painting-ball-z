@@ -72,6 +72,9 @@ if [ "$P" = "enet" ]; then
 	# variant is in docs/features/testing_diagnostics.md.
 	E2E_TIMEOUT=420 group movement host_move client_move,client_move,client_move --e2e-clients=3 --e2e-soak-sec=30 --net-impair=80,30,0.05
 	pair firing_impaired host_fire:client_fire --net-impair=80,30,0.05
+	# PBZ-178 (NET-12, CMB-20): shot broadcast with four players at 20 shots/s under the same impairment;
+	# the eight-player variant is in docs/features/testing_diagnostics.md.
+	E2E_TIMEOUT=300 group shots host_shots client_shots,client_shots,client_shots --e2e-clients=3 --e2e-soak-sec=8 --net-impair=80,30,0.05
 fi
 # ENet only: an ENet join waits for its connect timeout, so it can be cancelled; EOS rejects the
 # unknown code in under a second (Batch 06 Task 08).

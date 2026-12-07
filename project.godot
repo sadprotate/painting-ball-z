@@ -51,6 +51,7 @@ WorldSync="*res://net/world_sync.gd"
 Groups="*res://net/groups/groups.gd"
 Builds="*res://game/progression/builds.gd"
 Markers="*res://game/equipment/markers.gd"
+Projectiles="*res://game/combat/projectiles.gd"
 GameState="*res://game/state/game_state.gd"
 MatchSetup="*res://game/match/match_setup.gd"
 GameNoise="*res://game/noise/game_noise.gd"
@@ -86,6 +87,7 @@ match_scene="res://world/graybox/graybox_arena.tscn"
 player_config="res://game/player/default_player_config.tres"
 player_send_rate=20.0
 prop_send_rate=20.0
+shot_send_rate=30.0
 interpolation_delay_ms=100
 
 [gui]
@@ -200,6 +202,7 @@ shot_max_age_ms=1000.0
 shot_max_lead_ms=150.0
 shot_origin_tolerance_m=2.0
 reload_age_margin_ms=250.0
+lag_comp_max_ms=250.0
 reservation_sec=180.0
 reconnect_enabled=true
 recovery_timeout_sec=120.0

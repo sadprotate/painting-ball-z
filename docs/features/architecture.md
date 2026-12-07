@@ -37,7 +37,7 @@ The four classes below are kept current as roadmap tasks land. "Inherited" means
 **3. Planned (not implemented; see ROADMAP.md):** balance configuration, dodge/jump charges, sliding and bunny hopping, markers/hopper/gas/reload, ballistic projectiles and hit registration, five-hit and three-headshot elimination, knockback and resistance, environmental attribution, round/cycle phase machine, respawn and protection, scoring, auras and bounties, wallets, shared income, upgrades and shop, continuation and endless, procedural arenas with hazards, gravity, portals, objectives and loot, seed library, cinematic, HUD and presentation, original audio, F4/F5 tools, performance work, final delivery.
 
 **4. Limitations still to verify:**
-- Real-EOS behaviour of this build: no `config/eos_credentials.cfg` exists in this repository (owner decision pending; networking.md "Painting Ball Z EOS configuration"). All PBZ-00 network checks used local ENet or none.
+- Real-EOS behaviour beyond one identity: sign-in and the single-identity lobby probe pass under the Painting Ball Z identity (networking.md "Painting Ball Z EOS configuration"); two-PC sessions, cross-game invisibility against a running MFT and multi-player EOS behaviour are not tested.
 - Inherited human tests MFT deferred (real EOS with three to eight players, physical monitors and DPI, group host migration and others; `docs/run/PREPARATION.md`). They are not passed.
 - Whether `CharacterBody3D` with Jolt stays stable at the very high speeds that uncapped upgrades and launch pads allow (PBZ-161).
 - Projectile hit registration against owner-simulated, interpolated players (PBZ-178).
@@ -179,7 +179,7 @@ Lock: `<profile dir>/instance.lock` holds `pid unix_time`, rewritten every 2 s; 
 
 ## Windows export
 
-Prerequisites: Godot 4.7.2 **mono** export templates, Python 3, the Microsoft Visual C++ 2015-2022 x64 runtime on the exporting PC, and a filled `config/eos_credentials.cfg` (absent in this repository for now; `-AllowMissingCredentials` builds an offline UI test build that cannot sign in).
+Prerequisites: Godot 4.7.2 **mono** export templates, Python 3, the Microsoft Visual C++ 2015-2022 x64 runtime on the exporting PC, and a filled `config/eos_credentials.cfg` (gitignored; copied from MFT's local configuration by owner authorization; `-AllowMissingCredentials` builds an offline UI test build that cannot sign in).
 
 `powershell -ExecutionPolicy Bypass -File tools\export_windows.ps1 -Godot "<godot>" [-AllowMissingCredentials] [-Zip -ZipSuffix <suffix> [-Revision N]]`
 1. Validates the five credential values (never printed); stops if any is missing unless `-AllowMissingCredentials`.

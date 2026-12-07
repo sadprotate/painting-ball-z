@@ -273,7 +273,7 @@ Tab scoreboard displays names, team/color, score, kills, ring-outs, headshots, r
 
 ## 15. Audio and effects
 
-Opus is responsible for creating original sound, music and effects. Energetic anime-inspired rock/electronic music; distinct tracks or variations for menu, lobby, cinematic, combat, shopping, victory/results and endless if practical. Use existing replaceable audio library architecture. Original energetic announcer with exaggerated streak, elimination and aura calls; no direct reproduction of franchise audio or impersonation requirement. Ordinary calls preferably local, major aura calls potentially global; prevent overlapping announcements from becoming unintelligible. Audio settings inherited from MFT remain functional. No voice communication.
+Opus is responsible for creating original sound, music and effects. Energetic anime-inspired rock/electronic music; distinct tracks or variations for menu, lobby, cinematic, combat, shopping, victory/results and endless if practical. Use existing replaceable audio library architecture. Original energetic announcer with exaggerated streak, elimination and aura calls; no direct reproduction of franchise audio or impersonation requirement. **Owner decision (2026-12-07):** original synthetic announcer voices are acceptable; the delivery is energetic, exaggerated and anime-inspired; assets stay original and replaceable through the audio library. Ordinary calls preferably local, major aura calls potentially global; prevent overlapping announcements from becoming unintelligible. Audio settings inherited from MFT remain functional. No voice communication.
 
 Provide satisfying original arcade sounds/effects for shots, impacts, headshots, elimination, objective removals, ring-outs, gas exhaustion/refill, hopper reload, jump/dodge/slide, portals, hazards, loot pickup, purchases, UI navigation, countdown, round end and power transformations. CO2 vapor, reload occlusion, paint decals, speed effects, portal rendering and auras are integral visual features. Audio and visual feedback are not a substitute for authoritative simulation. If genuine audio assets cannot be generated with available tools, use original replaceable procedural/placeholder audio and explicitly report limitations; do not claim unavailable assets were produced.
 
@@ -306,14 +306,14 @@ The following are not unresolved fundamental concepts; they are details that mus
 | Seed compatibility | Store generation version/configuration; choose deterministic compatibility behavior for different roster sizes |
 | Endless regeneration | Host can choose new seeds while retaining builds, proposed convenience |
 | Numeric balance | Scoring weights, rewards, upgrade costs, force, velocities, gravity bounds, movement speeds, cooldowns, capacities beyond confirmed values, map generation weights and effect budgets centralized and tuneable |
-| Parties | Inherited MFT parties (lobby groups that stay together for team assignment) are kept unless the owner removes them; not mentioned elsewhere in this design |
-| Technical details | Verified by PBZ-00: tag `v1.1.0`, commit `52fa40c`, protocol 5, app ID `PBZ`, data folder `Sad Dev/PBZ`; APIs in `docs/features/`. EOS: shared inherited configuration (owner decision, temporary) with application-level isolation; real-EOS checks wait for the credentials file |
+| Parties | **Owner decision (2026-12-07):** keep the inherited MFT parties (lobby groups that stay together for team assignment); adapt them where Painting Ball Z rules require during the run |
+| Technical details | Verified by PBZ-00: tag `v1.1.0`, commit `52fa40c`, protocol 5, app ID `PBZ`, data folder `Sad Dev/PBZ`; APIs in `docs/features/`. EOS: shared inherited configuration (owner decision, temporary) with application-level isolation; credentials copied with owner authorization, real-EOS sign-in and single-identity lobby checks pass (2026-12-07) |
 
 No new major mechanic should be added merely to fill the roadmap. Owner can review these defaults before the master authorization. Routine tuning may be delegated to Opus, with decisions recorded. Avoid allowing unresolved optional details to prevent independent implementation work.
 
 ## 18. Implementation status
 
-As of PBZ-00 initialization (2026-12-07): the Painting Ball Z repository exists, created from the released MFT v1.1.0, with its own product identity and these design documents integrated. No Painting Ball Z gameplay is implemented; the roadmap run has not started (`docs/run/STATUS.md`). Concept artwork and reference imagery exist in the design conversation; they are not yet in the repository.
+As of PBZ-00 initialization (2026-12-07): the Painting Ball Z repository exists, created from the released MFT v1.1.0, with its own product identity and these design documents integrated. No Painting Ball Z gameplay is implemented; the roadmap run has not started (`docs/run/STATUS.md`). Concept artwork and reference imagery exist in the design conversation; the owner will add visual reference materials to the repository before authorizing the run, and no artistic implementation starts before then.
 
 | System | Status |
 |---|---|

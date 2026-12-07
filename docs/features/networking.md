@@ -7,7 +7,7 @@ Actual networking of Painting Ball Z (PBZ). Everything below "Selected integrati
 | Topic | Current behaviour (inherited, verified in MFT) | Painting Ball Z change (task) |
 | --- | --- | --- |
 | Provider | `NetworkProvider` → `EOSProvider` (EOSG 2.3.1, EOS SDK 1.19.1.2); `LocalENetProvider` with `--provider=enet` for development only | Unchanged |
-| EOS configuration | Five values in gitignored `config/eos_credentials.cfg`, packed into the .pck at export | **Shared with MFT temporarily (owner decision)**; file absent in this repository (below) |
+| EOS configuration | Five values in gitignored `config/eos_credentials.cfg`, packed into the .pck at export | **Shared with MFT temporarily (owner decision)**; file copied from MFT's local configuration with owner authorization (below) |
 | Application isolation | `product/app_id` = `PBZ`: lobby bucket, lobby-ID prefix, handshake and snapshot `game` checks; data folder `Sad Dev/PBZ` | Done by PBZ-00 (below) |
 | Lobbies | Public (bucket search, browser) and private (code only); host-chosen name, capacity, late-join option; attributes NAME, HOSTNAME, CODE, APPVER, PROTOCOL, STATUS, LATEJOIN, PUBLIC, EPOCH, PLAYERS, RESERVED | Host match configuration: Team/FFA, capacity 2–8, start minimum 2, shared income, rotation (PBZ-177); no late-join option (PBZ-008) |
 | Lobby codes | Six characters (`online/lobby_code_length`), masked while typing/pasting, Show/Copy Code (sessions.md, settings_ui.md) | Unchanged; reskinned (PBZ-126) |
@@ -29,8 +29,8 @@ Actual networking of Painting Ball Z (PBZ). Everything below "Selected integrati
 **Owner decision (2026-12-07):** Painting Ball Z keeps the EOS configuration inherited from MFT — the same EOS product, sandbox, deployment and game-client credential — instead of a dedicated product. This is intentional and temporary. Never create a new EOS product, sandbox or deployment, change the credentials, client ID, client secret or client policies, modify anything in the Epic Developer Portal or the original MFT EOS configuration, or print, log or commit credential values (CLAUDE.md §4.4).
 
 Current state of this repository:
-- `config/eos_credentials.cfg` does **not** exist (a `git clone` never contains it; it is gitignored). Painting Ball Z therefore cannot sign in to EOS yet: the game shows the inherited readable "credentials not found" error, and `tools/export_windows.ps1` refuses to export without `-AllowMissingCredentials`.
-- PBZ-00 did not read, copy or fingerprint MFT's local credentials file. Providing the file (for example by the owner copying MFT's local `config/eos_credentials.cfg`, or running `python tools/import_eos_credentials.py <file>`) is the owner's decision; once present, PBZ-005 records a non-secret fingerprint and the real-EOS probes run.
+- `config/eos_credentials.cfg` exists locally and is gitignored (`.gitignore` rule `/config/eos_credentials.cfg`; `git check-ignore` confirmed; never committed). With the owner's authorization (2026-12-07) it was copied unchanged from MFT's local `config/eos_credentials.cfg` (byte comparison only; the values were never displayed, logged or committed). MFT's file was not modified (timestamp unchanged). A `git clone` never contains the file; a new checkout needs it copied again by the owner's rule.
+- PBZ-005 records a non-secret fingerprint at run start. Exports now pack the file into `PBZ.pck` (`tools/export_windows.ps1` validates it without printing values).
 
 What application-level isolation separates, and what stays shared:
 | Layer | Separated? | How |
@@ -46,7 +46,7 @@ What application-level isolation separates, and what stays shared:
 
 Consequences: running MFT and Painting Ball Z at the same time on one Windows account means one PUID signed in twice to the same product (the same situation as two MFT profiles on one account, which MFT handled; not tested across the two games). Moving to a dedicated EOS product later is possible only on explicit owner instruction; it would give every player a new PUID (reservations and saved per-player data keyed by PUID would not carry over).
 
-Verification (PBZ-00): automated, without EOS — `core_config_test` (identity, data folder, lobby prefix) PASS; unit `test_pbz_application_isolation` (PBZ hello admitted, MFT protocol-5 hello and O.N.L.Y. protocol-7 hello refused, MFT snapshot envelope rejected) PASS. Real EOS (sign-in, bucket separation, code lookup, two-PC session): NOT RUN, needs the credentials file (NET-15, NET-16).
+Verification (PBZ-00): automated, without EOS — `core_config_test` (identity, data folder, lobby prefix) PASS; unit `test_pbz_application_isolation` (PBZ hello admitted, MFT protocol-5 hello and O.N.L.Y. protocol-7 hello refused, MFT snapshot envelope rejected) PASS. Real EOS, one identity, Painting Ball Z identity (2026-12-07, profile dev1): `online_probe` READY (device-ID sign-in) PASS; `eos_lobby_probe` PASS, 20 checks: public and private lobbies created with the `PBZ` lobby-ID prefix and attributes (protocol 5), public lobby listed by the bucket search (bucket = `PBZ`), code resolved by ID search, private lobby absent from search and found by ID, ownership, re-hosting on the epoch-1 socket, recovery attributes, clean leave. NOT RUN: invisibility of Painting Ball Z lobbies from a running MFT on real EOS (it would require launching MFT, which stays untouched; the bucket and prefix separation is verified in code and unit tests), two-PC sessions and multiple identities (NET-15 real part, NET-16).
 
 ## No new joins into an active game (PBZ-008)
 
@@ -140,7 +140,7 @@ Path comes from project setting `online/eos_credentials_path`. `net/eos/eos_conf
 
 **Replacing credentials / using another EOS product:** copy the example to `config/eos_credentials.cfg` (or run `python tools/import_eos_credentials.py <file>`), fill in the five values from the Developer Portal (Product Settings > SDK Download & Credentials). No networking source changes.
 
-MFT status (inherited record): real game-client credentials have been configured in MFT's own folder on PG's PC since the MFT Batch 01 playtest. Painting Ball Z status: no credentials file yet ("Painting Ball Z EOS configuration" above).
+MFT status (inherited record): real game-client credentials have been configured in MFT's own folder on PG's PC since the MFT Batch 01 playtest. Painting Ball Z status: the same values, copied with owner authorization ("Painting Ball Z EOS configuration" above).
 
 ## Configuring another game's EOS project (inherited MFT guidance)
 **Painting Ball Z exception:** MFT's guidance below says a derived game uses its own EOS product. By owner decision Painting Ball Z temporarily shares MFT's EOS configuration instead ("Painting Ball Z EOS configuration" above); the steps below apply if the owner later instructs a dedicated product. A game derived from MFT normally uses **its own** EOS product, sandbox, deployment and client; no networking source changes are needed. Every EOS project value is in one file, `config/eos_credentials.cfg`, plus the identity values in project.godot. Never ship MFT's credentials in another game and never point a separately named game at MFT's deployment. Batch 06 review: the MFT configuration was not changed, no credential was rotated, no EOS project was created and the owner's Epic account was not touched.

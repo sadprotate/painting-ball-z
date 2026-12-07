@@ -118,7 +118,7 @@ Milestone checkpoint: record completed tasks, focused evidence and any unresolve
 | Task ID | Deliverable | Prior task (planned order) | Focused acceptance references |
 |---|---|---|---|
 | PBZ-051 | Implement host-owned phase machine with round/cycle identities and timers | PBZ-050 | SES-01, SES-02 |
-| PBZ-179 | Implement the per-round arena lifecycle: replace or reset the arena between rounds without leaving the match, peer load barrier with timeout, arena identity in snapshots and WorldSync entity re-registration | PBZ-051 | SES-02, GEN-15, NET-06 |
+| PBZ-179 | Implement the per-round arena lifecycle: replace or reset the arena between rounds without leaving the match, peer load barrier with timeout, arena identity in snapshots and WorldSync entity re-registration | PBZ-051 | SES-02, GEN-15, GEN-17, NET-06 |
 | PBZ-052 | Implement initial ready-to-battle flow without initial shopping | PBZ-179 | SES-01, EQ-01 |
 | PBZ-053 | Implement death and three-second respawn countdown at fixed spawn | PBZ-052 | SES-04 |
 | PBZ-054 | Implement full resource refill and life reset on respawn | PBZ-053 | EQ-10, SES-04 |
@@ -163,7 +163,7 @@ Milestone checkpoint: record completed tasks, focused evidence and any unresolve
 | PBZ-086 | Implement reachability validation and optional advanced parkour route tagging | PBZ-085 | GEN-05, GEN-11 |
 | PBZ-087 | Implement candidate rejection, bounded fallback and useful diagnostics | PBZ-086 | GEN-04 |
 | PBZ-088 | Implement arena instantiation and teardown using descriptor | PBZ-087 | GEN-15 |
-| PBZ-089 | Implement host-selected descriptor replication and signature mismatch handling | PBZ-088 | GEN-01, GEN-14 |
+| PBZ-089 | Implement host-selected descriptor replication and signature mismatch handling | PBZ-088 | GEN-01, GEN-14, GEN-17 |
 | PBZ-090 | Implement persistent local seed library schema, version compatibility and migration | PBZ-089 | GEN-03 |
 | PBZ-091 | Implement copy/import/save/rename/favorite/delete seed operations | PBZ-090 | GEN-03 |
 | PBZ-092 | Implement random/custom/mixed rotations and compatible roster handling | PBZ-091 | GEN-03, GEN-15 |
@@ -289,7 +289,7 @@ Milestone checkpoint: record completed tasks, focused evidence and any unresolve
 |---|---|---|---|
 | PBZ-164 | Audit implemented features against GAME and exclusions; resolve missing scope | PBZ-163 | BASE-05 |
 | PBZ-165 | Run final proportionate integration/regression across combat, movement and equipment | PBZ-164 | CMB-20, MOV-14, EQ-12 |
-| PBZ-166 | Run final session/economy/objective and procedural integration coverage | PBZ-165 | SES-07, SES-08, SES-09, GEN-15, ECO-11 |
+| PBZ-166 | Run final session/economy/objective and procedural integration coverage | PBZ-165 | SES-07, SES-08, SES-09, GEN-15, GEN-17, ECO-11 |
 | PBZ-167 | Run final multiplayer recovery/security coverage with feasible clients | PBZ-166 | NET-05, NET-06, NET-07, NET-10, NET-11, NET-12 |
 | PBZ-168 | Run final UI/audio/settings and resource stability checks | PBZ-167 | UI-01, UI-12, PERF-04 |
 | PBZ-169 | Resolve regression defects and retest affected functionality; record remaining blockers | PBZ-168 | BASE-04 |
@@ -305,11 +305,11 @@ Milestone checkpoint: record completed tasks, focused evidence and any unresolve
 
 ## 15. Coverage and final gate
 
-The inventory references all 143 acceptance IDs defined in TESTING.md. The referenced acceptance descriptions are authoritative; final regression selects meaningful combined tests rather than duplicating every check.
+The inventory references all 144 acceptance IDs defined in TESTING.md (GEN-17 added by the owner on 2026-12-07). The referenced acceptance descriptions are authoritative; final regression selects meaningful combined tests rather than duplicating every check.
 
 SES-12 is now referenced by PBZ-127; every TESTING.md case is referenced by at least one task.
 
-Reconciled during PBZ-00 initialization: actual MFT v1.1.0 architecture and networking APIs (`docs/features/architecture.md`, `networking.md`), project identity, isolation, export identity and this inventory. The inventory changes in §16 were approved by the owner on 2026-12-07. Still required before authorization: the run branch name, the release access policy, the EOS credentials decision (CLAUDE.md §4.4) and the remaining GAME.md §17 defaults. Do not silently resolve owner decisions.
+Reconciled during PBZ-00 initialization: actual MFT v1.1.0 architecture and networking APIs (`docs/features/architecture.md`, `networking.md`), project identity, isolation, export identity and this inventory. Owner decisions of 2026-12-07: the inventory changes in §16 approved; run branch `PBZ-01-PG`; private releases with verified access; EOS credentials copied from MFT's local configuration (CLAUDE.md §4.4); GEN-17 added. Still required before authorization: the owner's visual reference materials, review of the remaining GAME.md §17 defaults (`docs/run/PREPARATION.md` §7) and the separate master authorization. Do not silently resolve owner decisions.
 
 At delivery, report automated versus human evidence, remaining blockers and exact tested commit. Export and package the complete Windows build; publish only under verified access restrictions. No direct main commits, PR before human approval, or merge without explicit authorization. If an external dependency prevents delivery, report it truthfully rather than claiming completion. The human owner performs final real EOS and subjective playtesting.
 
@@ -332,6 +332,7 @@ Approved by the owner on 2026-12-07. Denominator 175 → 176. Task IDs keep thei
 | Reworded scope | PBZ-073 | Inherited team changes are lobby-only |
 | Reworded scope | PBZ-153 | Consolidate the inherited F7/F8/F9 development keys into F5 instead of adding more function keys |
 | Coverage | PBZ-127 | SES-12 was unreferenced |
+| Coverage (owner, 2026-12-07) | PBZ-089, PBZ-179, PBZ-166 | New acceptance case GEN-17: slow, failed or timed-out arena generation/loading on a client |
 
 ## Acceptance reference index
 
@@ -426,6 +427,7 @@ The following short labels assist navigation; consult the complete case and expe
 | GEN-14 | Reconnect/migration mid-map |
 | GEN-15 | Repeated rounds/custom rotations/endless regenerate |
 | GEN-16 | Paint impacts under load |
+| GEN-17 | Slow, failed or timed-out arena generation, loading or validation on a client |
 | SES-01 | Ready all players in lobby |
 | SES-02 | Run a complete timed round |
 | SES-03 | Tie at round/cycle boundary |

@@ -10,7 +10,7 @@
 | Stage | Initialized (PBZ-00, 2026-12-07). No gameplay implemented yet; the original MFT demonstration content is still present |
 | Roadmap | 176 tasks in 11 internal milestones (`ROADMAP.md`); 0/176 complete, 0.0% (`docs/run/STATUS.md`) |
 | Execution | Waiting for the owner's explicit authorization of the autonomous run (`CLAUDE.md` §12) |
-| EOS | Shares the inherited MFT EOS configuration temporarily (owner decision); credentials file not provided yet, so the game cannot sign in to EOS |
+| EOS | Shares the inherited MFT EOS configuration temporarily (owner decision); the gitignored credentials file was copied from MFT's local configuration with owner authorization; EOS sign-in and lobby checks pass |
 | Repository | `sadprotate/painting-ball-z` (private) |
 
 ## Provenance

@@ -8,8 +8,8 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 | --- | --- |
 | Run | **Not started.** Waiting for the owner's explicit authorization of the complete run |
 | Authorization reference | None yet. At run start the master brief is saved verbatim in `docs/run/PROMPT.md` |
-| Run branch | Proposed `PBZ-01-PG`, created from clean synchronized `main` (owner confirms name and initials) |
-| Baseline | MFT v1.1.0, tag `v1.1.0`, commit `52fa40c8089f4ad6f9e54eff139c0285d5ea635a`, protocol 5; plus the PBZ-00 initialization (branch `PBZ-00-PG`, to be merged into `main` with owner authorization before the run) |
+| Run branch | `PBZ-01-PG` (approved by the owner, 2026-12-07); created from clean synchronized `main` only when the master authorization is given |
+| Baseline | MFT v1.1.0, tag `v1.1.0`, commit `52fa40c8089f4ad6f9e54eff139c0285d5ea635a`, protocol 5; plus the PBZ-00 initialization (branch `PBZ-00-PG`, merged into `main` by the owner-authorized pull request of 2026-12-07) |
 | Roadmap revision | 2 (PBZ-00 reconciliation); inventory changes in ROADMAP.md §16 approved by the owner on 2026-12-07 |
 | Total authorized tasks | 176 (approved inventory; the run itself is not yet authorized) |
 | Product | Painting Ball Z 0.0.1, app ID `PBZ`, protocol 5 |
@@ -39,7 +39,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | Current task | None |
 | Last completed task | None |
 | Next eligible task | PBZ-001, after authorization |
-| Latest checkpoint commit | PBZ-00 initialization, branch `PBZ-00-PG` (pre-run; not part of the run) |
+| Latest checkpoint commit | PBZ-00 initialization merged into `main` (pre-run; not part of the run) |
 | Delivery status | Not started (no build, no release) |
 
 ## Milestones
@@ -116,7 +116,7 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-049 | M03 | PBZ-048 | CMB-15, CMB-16, CMB-17 | pending | — | — | — |
 | PBZ-050 | M03 | PBZ-049 | CMB-19, SCORE-01 | pending | — | — | — |
 | PBZ-051 | M04 | PBZ-050 | SES-01, SES-02 | pending | — | — | — |
-| PBZ-179 | M04 | PBZ-051 | SES-02, GEN-15, NET-06 | pending | — | — | — |
+| PBZ-179 | M04 | PBZ-051 | SES-02, GEN-15, GEN-17, NET-06 | pending | — | — | — |
 | PBZ-052 | M04 | PBZ-179 | SES-01, EQ-01 | pending | — | — | — |
 | PBZ-053 | M04 | PBZ-052 | SES-04 | pending | — | — | — |
 | PBZ-054 | M04 | PBZ-053 | EQ-10, SES-04 | pending | — | — | — |
@@ -153,7 +153,7 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-086 | M05 | PBZ-085 | GEN-05, GEN-11 | pending | — | — | — |
 | PBZ-087 | M05 | PBZ-086 | GEN-04 | pending | — | — | — |
 | PBZ-088 | M05 | PBZ-087 | GEN-15 | pending | — | — | — |
-| PBZ-089 | M05 | PBZ-088 | GEN-01, GEN-14 | pending | — | — | — |
+| PBZ-089 | M05 | PBZ-088 | GEN-01, GEN-14, GEN-17 | pending | — | — | — |
 | PBZ-090 | M05 | PBZ-089 | GEN-03 | pending | — | — | — |
 | PBZ-091 | M05 | PBZ-090 | GEN-03 | pending | — | — | — |
 | PBZ-092 | M05 | PBZ-091 | GEN-03, GEN-15 | pending | — | — | — |
@@ -231,7 +231,7 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-163 | M10 | PBZ-162 | PERF-06 | pending | — | — | — |
 | PBZ-164 | M11 | PBZ-163 | BASE-05 | pending | — | — | — |
 | PBZ-165 | M11 | PBZ-164 | CMB-20, MOV-14, EQ-12 | pending | — | — | — |
-| PBZ-166 | M11 | PBZ-165 | SES-07, SES-08, SES-09, GEN-15, ECO-11 | pending | — | — | — |
+| PBZ-166 | M11 | PBZ-165 | SES-07, SES-08, SES-09, GEN-15, GEN-17, ECO-11 | pending | — | — | — |
 | PBZ-167 | M11 | PBZ-166 | NET-05, NET-06, NET-07, NET-10, NET-11, NET-12 | pending | — | — | — |
 | PBZ-168 | M11 | PBZ-167 | UI-01, UI-12, PERF-04 | pending | — | — | — |
 | PBZ-169 | M11 | PBZ-168 | BASE-04 | pending | — | — | — |
@@ -260,17 +260,20 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 
 ## Outstanding questions
 
-Open owner questions from PBZ-00: `docs/run/PREPARATION.md` "Questions for the owner". Nonblocking questions raised during the run are added here and the run continues.
+The PBZ-00 owner questions were answered on 2026-12-07 (`docs/run/PREPARATION.md` §6). Remaining provisional design defaults for the owner's review before authorization: `docs/run/PREPARATION.md` §7. Nonblocking questions raised during the run are added here and the run continues.
 
 ## Known issues, blockers and external dependencies
 
 | Item | Affects | Status |
 | --- | --- | --- |
-| `config/eos_credentials.cfg` absent (shared inherited EOS configuration by owner decision; owner provides the file) | PBZ-005, real-EOS checks (NET-15, NET-16), signed-in exports (PBZ-171 to PBZ-173) | Open, external |
-| Run branch name (proposed `PBZ-01-PG`) | Run start | Open (roadmap revision 2 approved 2026-12-07) |
-| `PBZ-00-PG` merged into `main` (owner authorization) | PBZ-001 (clean synchronized `main`) | Open |
-| Release access policy (who may download a private prerelease) | PBZ-174 | Open, owner |
-| Concept art and logo direction not in the repository | PBZ-124 onwards | Open, owner |
+| `config/eos_credentials.cfg` (shared inherited EOS configuration by owner decision) | PBZ-005, real-EOS checks (NET-15, NET-16), signed-in exports (PBZ-171 to PBZ-173) | Resolved 2026-12-07: copied from MFT's local configuration with owner authorization, gitignored, never printed or committed; real-EOS sign-in and the single-identity lobby probe pass |
+| Real EOS with two or more identities (second Windows account or second PC) | NET-15 (real part), NET-16 | Open, external: HUMAN TEST REQUIRED at delivery unless the owner provides a second account or PC during the run |
+| Run branch name | Run start | Resolved 2026-12-07: `PBZ-01-PG` |
+| `PBZ-00-PG` merged into `main` | PBZ-001 (clean synchronized `main`) | Resolved 2026-12-07: owner-authorized pull request |
+| Release access policy | PBZ-174 | Resolved 2026-12-07: repository and releases private; verify the repository's actual access before publishing (nothing assumed from other projects); the owner distributes builds |
+| Visual reference materials and logo direction | PBZ-124 onwards | Open, owner: added before the run authorization; no artistic implementation before then |
+| Review of the remaining GAME.md §17 defaults (`docs/run/PREPARATION.md` §7) and approval of the reconciled specification documents | Run start (CLAUDE.md §12) | Open, owner |
+| Master authorization of the complete run | Run start | Open, owner |
 | Real players and second PC for human playtests | Human acceptance | Owner, after delivery |
 
 ## Human validation pending

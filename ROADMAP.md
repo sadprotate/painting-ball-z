@@ -107,7 +107,7 @@ Milestone checkpoint: record completed tasks, focused evidence and any unresolve
 | PBZ-046 | Apply scalable outgoing force and diminishing resistance from configuration | PBZ-045 | CMB-12 |
 | PBZ-047 | Implement friendly knockback only, no direct elimination or reward | PBZ-046 | CMB-13 |
 | PBZ-048 | Implement self-hit knockback and no self-credit | PBZ-047 | CMB-14 |
-| PBZ-049 | Implement enemy environmental attribution without short fall timeout | PBZ-048 | CMB-15, CMB-16, CMB-17 |
+| PBZ-049 | Implement enemy environmental attribution without short fall timeout, cleared after stable-ground recovery | PBZ-048 | CMB-15, CMB-16, CMB-17 |
 | PBZ-050 | Implement combat scoring event interface with unique event identifiers | PBZ-049 | CMB-19, SCORE-01 |
 
 Milestone checkpoint: record completed tasks, focused evidence and any unresolved dependencies; perform only necessary cross-system checks and continue automatically.
@@ -193,7 +193,7 @@ Milestone checkpoint: record completed tasks, focused evidence and any unresolve
 | PBZ-107 | Implement moving/sequential objective activation and timing | PBZ-106 | OBJ-04 |
 | PBZ-108 | Implement enemy objective removal attribution and anti-duplicate boundaries | PBZ-107 | CMB-18 |
 | PBZ-109 | Implement obvious/hidden/parkour loot generation and automatic pickup | PBZ-108 | GEN-11, ECO-02 |
-| PBZ-110 | Integrate configured loot respawn policy and once-only rewards | PBZ-109 | ECO-07, GEN-11 |
+| PBZ-110 | Integrate once-per-round loot collection (no loot respawn) and once-only rewards | PBZ-109 | ECO-07, GEN-11 |
 | PBZ-111 | Integrate full arena generation, hazards, objectives and combat lifecycle | PBZ-110 | GEN-14, GEN-15 |
 
 Milestone checkpoint: record completed tasks, focused evidence and any unresolved dependencies; perform only necessary cross-system checks and continue automatically.
@@ -239,7 +239,7 @@ Milestone checkpoint: record completed tasks, focused evidence and any unresolve
 | PBZ-137 | Implement visible projectile trails and optimized paint decals with fade/cleanup | PBZ-136 | GEN-16, PERF-03 |
 | PBZ-138 | Implement 20-second 360-degree cinematic, map characteristics and seed controls | PBZ-137 | GEN-13 |
 | PBZ-139 | Implement blinking spawn countdown and protection cues | PBZ-138 | SES-04, SES-05 |
-| PBZ-140 | Build round results and ten-round final results with host choices | PBZ-139 | UI-11, SES-07 |
+| PBZ-140 | Build round results and ten-round final results with host choices and a lightweight final awards section from collected statistics | PBZ-139 | UI-11, SES-07 |
 | PBZ-141 | Build seed library and endless regeneration interfaces | PBZ-140 | UI-11, GEN-03 |
 | PBZ-142 | Integrate controller navigation, contextual input labels and UI scaling | PBZ-141 | UI-02, UI-03, MOV-14 |
 | PBZ-143 | Implement player outlines/glow and nameplate readability without wallhack presentation | PBZ-142 | UI-06 |
@@ -309,13 +309,13 @@ The inventory references all 144 acceptance IDs defined in TESTING.md (GEN-17 ad
 
 SES-12 is now referenced by PBZ-127; every TESTING.md case is referenced by at least one task.
 
-Reconciled during PBZ-00 initialization: actual MFT v1.1.0 architecture and networking APIs (`docs/features/architecture.md`, `networking.md`), project identity, isolation, export identity and this inventory. Owner decisions of 2026-12-07: the inventory changes in §16 approved; run branch `PBZ-01-PG`; private releases with verified access; EOS credentials copied from MFT's local configuration (CLAUDE.md §4.4); GEN-17 added. Still required before authorization: the owner's visual reference materials, review of the remaining GAME.md §17 defaults (`docs/run/PREPARATION.md` §7) and the separate master authorization. Do not silently resolve owner decisions.
+Reconciled during PBZ-00 initialization: actual MFT v1.1.0 architecture and networking APIs (`docs/features/architecture.md`, `networking.md`), project identity, isolation, export identity and this inventory. Owner decisions of 2026-12-07: the inventory changes in §16 approved; run branch `PBZ-01-PG`; private releases with verified access; EOS credentials copied from MFT's local configuration (CLAUDE.md §4.4); GEN-17 added; GAME.md, PROCEDURAL_GENERATION.md, BALANCE.md and TESTING.md approved with the owner's design decisions (GAME.md §17, `docs/run/PREPARATION.md` §8). Still required before the run: the owner's visual reference materials (supplied separately) and the separate master authorization. Do not silently resolve owner decisions.
 
 At delivery, report automated versus human evidence, remaining blockers and exact tested commit. Export and package the complete Windows build; publish only under verified access restrictions. No direct main commits, PR before human approval, or merge without explicit authorization. If an external dependency prevents delivery, report it truthfully rather than claiming completion. The human owner performs final real EOS and subjective playtesting.
 
 ## 16. Inventory reconciliation (revision 2, PBZ-00)
 
-Approved by the owner on 2026-12-07. Denominator 175 → 176. Task IDs keep their original numbers; added tasks take new numbers, so IDs are not in table order.
+Approved by the owner on 2026-12-07. Denominator 175 → 176. The owner's design decisions of 2026-12-07 reworded PBZ-049, PBZ-110 and PBZ-140 without adding or removing tasks (denominator stays 176). Task IDs keep their original numbers; added tasks take new numbers, so IDs are not in table order.
 
 | Change | Tasks | Rationale |
 |---|---|---|
@@ -333,6 +333,9 @@ Approved by the owner on 2026-12-07. Denominator 175 → 176. Task IDs keep thei
 | Reworded scope | PBZ-153 | Consolidate the inherited F7/F8/F9 development keys into F5 instead of adding more function keys |
 | Coverage | PBZ-127 | SES-12 was unreferenced |
 | Coverage (owner, 2026-12-07) | PBZ-089, PBZ-179, PBZ-166 | New acceptance case GEN-17: slow, failed or timed-out arena generation/loading on a client |
+| Reworded scope (owner design decisions, 2026-12-07) | PBZ-049 | Fall attribution also clears after stable-ground recovery (BALANCE.md §7.1) |
+| Reworded scope (owner design decisions, 2026-12-07) | PBZ-110 | All loot is one-time per round; no loot respawn policy to integrate |
+| Reworded scope (owner design decisions, 2026-12-07) | PBZ-140 | Lightweight final awards section on the final scoreboard, from statistics already collected; integrated into the existing results task rather than a new task (UI-11) |
 
 ## Acceptance reference index
 
@@ -466,7 +469,7 @@ The following short labels assist navigation; consult the complete case and expe
 | UI-08 | Reload and CO2 effects |
 | UI-09 | Audio library and phase music |
 | UI-10 | Menu transitions and repeated session phases |
-| UI-11 | Seed and results interfaces |
+| UI-11 | Seed, results and final awards interfaces |
 | UI-12 | Settings persistence and graphics quality |
 | PERF-01 | Eight active clients, max configured firing rate |
 | PERF-02 | Portal-heavy map, multiple visible surfaces |

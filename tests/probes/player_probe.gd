@@ -114,6 +114,7 @@ func _run() -> void:
 	await _dodge_checks()
 	await _jump_checks()
 	await _air_checks()
+	await _slide_checks()
 
 	# Crouch: speed, height, blocked standing under the low ceiling, stand after leaving.
 	await _place(Vector3(40, 0.05, 0))
@@ -420,6 +421,59 @@ func _air_checks() -> void:
 	await _frames(60)
 
 
+## PBZ-019 (MOV-07): crouched on a downhill slope the character accelerates with gravity along
+## the slope; standing it stays; below the minimum slide slope nothing happens; crouch-walking uphill
+## is the ordinary crouch gait.
+func _slide_checks() -> void:
+	player.refresh_movement_stats()
+	var st := player.stats
+	# 30° lane at x = 20 rises 4 m toward -Z from z = -2.5 to z = -9.43.
+	await _place(Vector3(20, 3.85, -9.0))
+	player.rotation.y = PI  # facing +Z, downhill
+	await _frames(30)
+	_check(player.grounded and player.horizontal_speed() < 0.2, "standing on a 30° slope does not slide", "%.2f m/s" % player.horizontal_speed())
+	player.input.crouch = true
+	var slid := false
+	for i in int(FPS * 3.0):
+		await get_tree().physics_frame
+		if player.global_position.z > -3.0:
+			slid = true
+			break
+	var bottom := player.horizontal_speed()
+	var expected := sqrt(2.0 * st.slope_factor * st.gravity * sin(deg_to_rad(30.0)) * (6.0 / cos(deg_to_rad(30.0))))
+	_check(slid and absf(bottom - expected) < 1.5,
+		"crouched slide down 30° accelerates", "%.2f m/s at the bottom (expected about %.2f)" % [bottom, expected])
+	player.input.crouch = false
+	await _frames(60)
+	# 15° lane (x = 70): slower acceleration; 5° lane (x = 60): below the 8° minimum, no slide.
+	for lane in [[70.0, 15.0], [60.0, 5.0]]:
+		var r := deg_to_rad(float(lane[1]))
+		var z := -2.5 - 6.0 * cos(r)
+		await _place(Vector3(float(lane[0]), 6.0 * sin(r) + 0.15, z))
+		player.rotation.y = PI
+		await _frames(30)
+		player.input.crouch = true
+		await _frames(int(FPS * 1.0))
+		var v := player.horizontal_speed()
+		var a := st.slope_factor * st.gravity * sin(r) if float(lane[1]) >= st.slide_min_slope_degrees else 0.0
+		_check(absf(v - a * 1.0) < 0.6, "crouched on %d° slope: %.1f m/s² slide" % [int(lane[1]), a], "%.2f m/s after 1 s (expected %.2f)" % [v, a])
+		player.input.crouch = false
+		await _frames(60)
+	# Crouch-walking uphill on 30° uses the crouch gait (no slide pushing back).
+	await _place(Vector3(20, 0.05, -1.0))
+	player.rotation.y = 0.0
+	await _frames(20)
+	player.input.crouch = true
+	player.input.move = Vector2(0, 1)
+	var z0 := player.global_position.z
+	await _frames(int(FPS * 1.5))
+	var climbed := z0 - player.global_position.z
+	player.input.move = Vector2.ZERO
+	player.input.crouch = false
+	_check(climbed > 3.0 and not player.sliding, "crouch-walking uphill is not a slide", "%.2f m in 1.5 s" % climbed)
+	await _frames(60)
+
+
 ## PBZ-014: walks (input already set) until `done` or `timeout_sec`, so course checks depend on
 ## distances, not on the walking speed of the balance configuration.
 func _walk_until(done: Callable, timeout_sec: float) -> void:
@@ -467,7 +521,7 @@ func _build_course() -> void:
 		var top := (i + 1) * 0.2
 		_box(Vector3(2, top, 0.35), Vector3(10, top * 0.5, -3.0 - 0.175 - i * 0.35))
 	_box(Vector3(2, 1.0, 3), Vector3(10, 0.5, -3.0 - 5 * 0.35 - 1.5))
-	for lane in [[20.0, 30.0], [30.0, 60.0]]:  # slopes
+	for lane in [[20.0, 30.0], [30.0, 60.0], [60.0, 5.0], [70.0, 15.0]]:  # slopes (PBZ-019: 5° and 15° slide lanes)
 		var angle: float = lane[1]
 		var length := 8.0
 		var r := deg_to_rad(angle)

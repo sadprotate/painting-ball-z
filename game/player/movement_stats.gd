@@ -22,6 +22,10 @@ var dodge_charges := 1
 var dodge_cooldown := 2.0
 var dodge_min_interval := 0.12
 var dodge_burst_seconds := 0.2
+## Crouch slide (PBZ-019): downhill acceleration = slope_factor × gravity × sin(slope) on floors of
+## at least slide_min_slope_degrees (purchased Slide Acceleration raises slope_factor).
+var slope_factor := 1.0
+var slide_min_slope_degrees := 8.0
 var gravity_multiplier := 1.0
 ## Purchased levels used (BalanceIds.Upgrade code -> level); absent = 0.
 var levels: Dictionary = {}
@@ -50,6 +54,8 @@ static func resolve(balance: BalanceConfig, upgrade_levels: Dictionary = {}, gra
 	s.dodge_charges = balance.dodge_charges_at(s.level(BalanceIds.Upgrade.DODGE_CHARGES))
 	s.dodge_cooldown = balance.dodge_cooldown_at(s.level(BalanceIds.Upgrade.DODGE_COOLDOWN))
 	s.dodge_min_interval = balance.dodge_min_interval
+	s.slope_factor = balance.slope_factor_at(s.level(BalanceIds.Upgrade.SLIDE_ACCELERATION))
+	s.slide_min_slope_degrees = balance.slide_min_slope_degrees
 	s.dodge_burst_seconds = balance.dodge_burst_seconds
 	return s
 
@@ -61,6 +67,19 @@ func level(id: int) -> int:
 ## Top ground speed of the current gait.
 func gait_speed(crouched: bool) -> float:
 	return crouch_speed if crouched else move_speed
+
+
+## PBZ-019: horizontal downhill acceleration on a floor with this normal (zero below the minimum
+## slope). With floor_constant_speed the horizontal speed is the speed along the surface, so the
+## along-slope gravity component g·sin(θ) is applied to it directly, pointing down the fall line.
+func slope_acceleration(floor_normal: Vector3) -> Vector3:
+	if not floor_normal.is_finite() or floor_normal.length_squared() < 0.000001:
+		return Vector3.ZERO
+	var n := floor_normal.normalized()
+	var downhill := Vector3(n.x, 0.0, n.z)  # |n_xz| = sin(slope angle)
+	if n.y <= 0.0 or downhill.length() < sin(deg_to_rad(slide_min_slope_degrees)) - 0.0001:
+		return Vector3.ZERO
+	return downhill * (slope_factor * gravity)
 
 
 ## Height of a standing jump without other forces (v² / 2g).

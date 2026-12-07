@@ -87,6 +87,17 @@ func _run() -> void:
 			_check(absf(measured - float(body.get_meta(&"slope_deg"))) < 0.5, "slope %s: %s°" % [body.name, body.get_meta(&"slope_deg")], "measured %.2f°" % measured)
 			slopes += 1
 	_check(slopes >= 6, "slopes of 10° to 40°, slide and access ramps", "%d" % slopes)
+	# PBZ-019: the host's floor ray (slide allowance) sees the same slopes and flat floor.
+	var previous_world := WorldSync.world
+	WorldSync.world = map
+	var host_ok := WorldSync._floor_normal_at(Vector3(0, 0.0, 30.0)).is_equal_approx(Vector3.UP)
+	for body: StaticBody3D in bodies:
+		if body.has_meta(&"slope_deg"):
+			var top := space.intersect_ray(PhysicsRayQueryParameters3D.create(body.global_position + Vector3.UP * 5.0, body.global_position + Vector3.DOWN * 5.0, 1))
+			var normal := WorldSync._floor_normal_at(top.position if not top.is_empty() else body.global_position)
+			host_ok = host_ok and absf(rad_to_deg(acos(clampf(normal.y, -1.0, 1.0))) - float(body.get_meta(&"slope_deg"))) < 0.5
+	WorldSync.world = previous_world
+	_check(host_ok, "host floor ray measures flat floor and every slope", "")
 	var heights := bodies.filter(func(b: StaticBody3D) -> bool: return b.has_meta(&"height_m"))
 	var heights_ok := heights.size() == 6
 	for b: StaticBody3D in heights:

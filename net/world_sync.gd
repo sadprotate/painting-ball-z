@@ -299,8 +299,11 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats) -> String:
 		rec.grace = maxf(0.0, float(rec.get("grace", 0.0)) - dt)
 	var flags := int(s.flags)
 	var on_ground := flags & PlayerStateCodec.FLAG_GROUNDED != 0 and int(rec.get("flags", 0)) & PlayerStateCodec.FLAG_GROUNDED != 0
-	var limit := horizontal_speed_limit(float(rec.get("hspeed", 0.0)), on_ground, flags & PlayerStateCodec.FLAG_CROUCH != 0,
-		paid, float(rec.grace) > 0.0, dt, move)
+	var crouching := flags & PlayerStateCodec.FLAG_CROUCH != 0
+	# PBZ-019: a crouched character on a slope may gain the slope's acceleration (host ray).
+	var slope_gain := move.slope_acceleration(_floor_normal_at(pos)).length() * dt * 1.2 if crouching else 0.0
+	var limit := horizontal_speed_limit(float(rec.get("hspeed", 0.0)), on_ground, crouching,
+		paid, float(rec.grace) > 0.0, dt, move) + slope_gain
 	var vel: Vector3 = s.vel
 	var claimed := Vector2(vel.x, vel.z)
 	if claimed.length() > limit:
@@ -316,6 +319,16 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats) -> String:
 	if excess > 3.0 or rec.budget > 2.0:
 		return "moved %.2f m more than allowed" % (excess if excess > 3.0 else float(rec.budget))
 	return ""
+
+
+## PBZ-019: normal of the world floor under a claimed position (Vector3.UP when none is found):
+## one short ray on the world layer, so a client cannot claim slope acceleration on flat ground.
+func _floor_normal_at(pos: Vector3) -> Vector3:
+	if world == null or not world.is_inside_tree():
+		return Vector3.UP
+	var query := PhysicsRayQueryParameters3D.create(pos + Vector3.UP * 0.4, pos + Vector3.DOWN * 0.8, PlayerCharacter.WORLD_LAYER)
+	var hit := world.get_world_3d().direct_space_state.intersect_ray(query)
+	return hit.normal if not hit.is_empty() else Vector3.UP
 
 
 ## PBZ-016: the host mirrors the owner's dodge charges (same balance values: sequential recovery

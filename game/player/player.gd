@@ -71,6 +71,10 @@ var dodge_count := 0
 ## time ends, so a single-jump build never jumps in the air.
 var air_jumps_left := 0
 var _ground_jump_ready := true
+## PBZ-019 (GAME.md §6.2, MOV-07): true while crouched (crouch held) on a downhill floor of at
+## least the minimum slide slope and not moving uphill: gravity along the slope accelerates the
+## character and input steers without braking.
+var sliding := false
 ## Global position the last reach action aimed at (local only).
 var action_point := Vector3.ZERO
 
@@ -342,7 +346,13 @@ func _move(delta: float) -> void:
 	var moving_input := wish.length() > 0.1
 	var horizontal := Vector3(velocity.x, 0.0, velocity.z)
 	var speed := stats.gait_speed(crouched)
-	if is_on_floor() and _dodge_burst <= 0.0:
+	var downhill := Vector3.ZERO
+	if is_on_floor() and crouched and input.crouch:
+		downhill = stats.slope_acceleration(get_floor_normal())
+	sliding = downhill != Vector3.ZERO and horizontal.dot(downhill) >= -0.01
+	if sliding:
+		horizontal = steer(horizontal, wish, speed, stats.ground_acceleration, delta) + downhill * delta
+	elif is_on_floor() and _dodge_burst <= 0.0:
 		var accel := stats.ground_acceleration if moving_input else stats.ground_braking
 		horizontal = horizontal.move_toward(wish * speed, accel * delta)
 	else:

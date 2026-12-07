@@ -1560,6 +1560,22 @@ func test_air_control() -> void:
 	check(WorldSync.horizontal_speed_limit(1.0e9, false, false, 3, false, 0.05, m) <= Balance.active().max_safe_speed, "envelope: never above the safety envelope")
 
 
+## PBZ-019 (MOV-07): slope acceleration = factor × gravity × sin(slope) down the fall line, only
+## from the minimum slide slope; Slide Acceleration levels and arena gravity scale it.
+func test_slide_acceleration() -> void:
+	var b := Balance.active()
+	var m := MovementStats.resolve(b)
+	var n30 := Vector3(0, cos(deg_to_rad(30.0)), sin(deg_to_rad(30.0)))  # rises toward -Z: downhill +Z
+	var a := m.slope_acceleration(n30)
+	check(a.is_equal_approx(Vector3(0, 0, 9.0)), "slide: 30° gives 9 m/s² downhill (%s)" % str(a))
+	check(m.slope_acceleration(Vector3.UP) == Vector3.ZERO and m.slope_acceleration(Vector3(0, cos(deg_to_rad(7.0)), sin(deg_to_rad(7.0)))) == Vector3.ZERO,
+		"slide: none on flat ground or below 8°")
+	check(m.slope_acceleration(Vector3(0, cos(deg_to_rad(8.0)), sin(deg_to_rad(8.0)))).length() > 0.0, "slide: from 8°")
+	check(m.slope_acceleration(Vector3(NAN, 1, 0)) == Vector3.ZERO and m.slope_acceleration(Vector3(0, -1, 0)) == Vector3.ZERO, "slide: invalid normals ignored")
+	var up := MovementStats.resolve(b, {BalanceIds.Upgrade.SLIDE_ACCELERATION: 4}, 0.5)
+	check(is_equal_approx(up.slope_acceleration(n30).length(), 9.0 * 1.4 * 0.5), "slide: purchased factor and arena gravity scale it")
+
+
 ## PBZ-017 (MOV-05): jump charges per purchased Extra Jump level, sequential tiers, at most three.
 func test_jump_charges() -> void:
 	var b := Balance.active()

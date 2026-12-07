@@ -97,6 +97,10 @@ extends Resource
 ## Gas capacity in shots per capacity tier.
 @export var gas_capacities: PackedInt32Array = [50, 100, 200]
 @export_range(0.0, 5.0, 0.01, "suffix:s") var co2_puff_seconds := 0.35
+## PBZ-036: one CO2 puff's obstruction at emission (fades to 0 over co2_puff_seconds) and the bound
+## of the pooled cloud (VaporCloud): 1, 5 and 20 shots/s peak near 0.3, 0.43 and the bound.
+@export_range(0.0, 1.0, 0.01) var co2_puff_intensity := 0.3
+@export_range(0.0, 1.0, 0.01) var co2_cloud_max := 1.0
 ## Launch speed per barrel tier (Stock, Extended, Long, Advanced, Extreme-range).
 @export var barrel_speeds: PackedFloat64Array = [24.0, 30.0, 38.0, 48.0, 60.0]
 ## Projectile gravity at arena multiplier 1.0 (multiplied by the arena's gravity multiplier).
@@ -490,6 +494,8 @@ func validate() -> PackedStringArray:
 		errors.append("money_limit out of range")
 	if decal_fade_end_seconds < decal_hold_seconds:
 		errors.append("decal fade ends before the hold")
+	if co2_puff_seconds <= 0.0 or co2_puff_intensity > 1.0 or co2_cloud_max > 1.0:
+		errors.append("CO2 puff duration must be positive, puff and cloud intensities at most 1")
 	_check_table(errors, "gravity", gravity_multipliers.size(), gravity_weights.size())
 	_check_weights(errors, "gravity_weights", gravity_weights)
 	if not gravity_multipliers.has(1.0):

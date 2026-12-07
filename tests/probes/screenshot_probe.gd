@@ -13,6 +13,7 @@
 ##   --shot-other=x,y,z,yaw     another (remote-mode) player there with its flashlight on
 ##   --shot-other=ahead         another player 5 m ahead, facing the camera (nameplate check)
 ##   --shot-chat                send a message, show a sample received one, open chat with typed text
+##   --shot-fire[=air]          hold fire at 20 shots/s during the capture: CO2 vapour (PBZ-036), or none with =air
 ## With --shot-host:
 ##   --shot-groups              three sample players with teams, colours, a party, an invitation and a team message
 ## Any state (main menu, --shot-host lobby or --shot-match):
@@ -123,6 +124,13 @@ func _ready() -> void:
 			chat.open()
 			chat._field.text = "Typing a reply"
 			chat._field.caret_column = chat._field.text.length()
+		if opts.has("--shot-fire"):  # PBZ-036: rapid fire, so the capture shows the pooled vapour
+			var levels := {BalanceIds.Upgrade.MARKER_TIER: 6, BalanceIds.Upgrade.ELECTRIC_FEED: 1}
+			if str(opts["--shot-fire"]) == "air":
+				levels[BalanceIds.Upgrade.COMPRESSED_AIR] = 1
+			Builds.set_levels(Session.local_user_id(), levels)
+			me.input.scripted = true
+			me.input.fire = true
 		await get_tree().create_timer(1.5).timeout
 	if opts.has("--shot-settings"):
 		App.instance.open_settings()

@@ -3783,3 +3783,64 @@ func test_gas_refill() -> void:
 	check(Markers.host_refill_gas("ghost", 2, 1, 1000) == ShotClock.Refusal.NOT_PLAYING, "gas refill: a player not in play is refused")
 	Markers._reset_state()
 	Session._reset_session()
+
+
+## PBZ-036 (EQ-08): CO2 vapour: one puff peaks and fades within co2_puff_seconds, overlapping puffs
+## pool up to the bound (rapid fire obscures more), live puffs are bounded; compressed air emits
+## nothing and the conversion keeps the capacities and the current ammunition; aiming never reads it.
+func test_vapor_cloud() -> void:
+	var b := Balance.active()
+	var cloud := VaporCloud.from_balance(b)
+	check(is_equal_approx(cloud.duration, b.co2_puff_seconds) and is_equal_approx(cloud.puff_weight, b.co2_puff_intensity)
+		and is_equal_approx(cloud.max_intensity, b.co2_cloud_max), "vapour: configured from the balance")
+	check(cloud.intensity(10.0) == 0.0, "vapour: clear before any shot")
+	cloud.emit(10.0)
+	check(is_equal_approx(cloud.intensity(10.0), b.co2_puff_intensity) and cloud.intensity(10.0 + b.co2_puff_seconds * 0.5) < b.co2_puff_intensity
+		and cloud.intensity(10.001 + b.co2_puff_seconds) == 0.0 and cloud.live_puffs(10.001 + b.co2_puff_seconds) == 0,
+		"vapour: one puff peaks at emission and is gone after co2_puff_seconds")
+	var peaks := {}
+	for rate: float in [1.0, 5.0, 20.0]:
+		var c := VaporCloud.from_balance(b)
+		var peak := 0.0
+		for i in int(rate * 3.0):
+			var t := 100.0 + i / rate
+			c.emit(t)
+			peak = maxf(peak, c.intensity(t))
+		peaks[rate] = peak
+	check(is_equal_approx(peaks[1.0], b.co2_puff_intensity) and peaks[5.0] > peaks[1.0] and peaks[5.0] < b.co2_cloud_max
+		and is_equal_approx(peaks[20.0], b.co2_cloud_max), "vapour: rapid fire pools up to the bound (1/5/20 per s: %s)" % str(peaks))
+	var flood := VaporCloud.from_balance(b)
+	for i in 1000:
+		flood.emit(200.0)
+	check(flood.live_puffs(200.0) == VaporCloud.MAX_PUFFS and is_equal_approx(flood.intensity(200.0), b.co2_cloud_max),
+		"vapour: live puffs bounded, intensity bounded")
+	flood.clear()
+	check(flood.intensity(200.0) == 0.0, "vapour: cleared")
+	var co2 := Loadout.from_levels({BalanceIds.Upgrade.GAS_CAPACITY: 1})
+	var air := Loadout.from_levels({BalanceIds.Upgrade.GAS_CAPACITY: 1, BalanceIds.Upgrade.COMPRESSED_AIR: 1})
+	check(co2.makes_vapor() and not air.makes_vapor() and air.gas_capacity() == co2.gas_capacity() and air.hopper_capacity() == co2.hopper_capacity()
+		and air.propellant_name() == "Compressed air" and is_equal_approx(air.shot_interval(), co2.shot_interval())
+		and is_equal_approx(air.launch_speed(), co2.launch_speed()), "vapour: compressed air keeps capacity, rate and velocity, emits no vapour")
+	var stick := PlayerCharacter.new()
+	stick.loadout = air
+	stick.emit_vapor()
+	check(stick.vapor_intensity() == 0.0, "vapour: a compressed-air shot emits nothing")
+	stick.loadout = co2
+	stick.emit_vapor()
+	check(stick.vapor_intensity() > 0.0, "vapour: a CO2 shot emits a puff")
+	stick.free()
+	Session._reset_session()
+	Builds.reset()
+	Markers._reset_state()
+	Session.is_host = true
+	Builds.set_levels("p1", {BalanceIds.Upgrade.GAS_CAPACITY: 1})
+	var ammo := Markers.ammo_of("p1")
+	for i in 30:
+		ammo.spend()
+	var before := ammo.to_wire()
+	check(Builds.set_levels("p1", {BalanceIds.Upgrade.GAS_CAPACITY: 1, BalanceIds.Upgrade.COMPRESSED_AIR: 1})
+		and not Builds.loadout("p1").makes_vapor() and Markers.ammo_of("p1").to_wire() == before,
+		"vapour: converting to compressed air keeps the tank size and the current ammunition (%s)" % str(Markers.ammo_of("p1").to_wire()))
+	Markers._reset_state()
+	Builds.reset()
+	Session._reset_session()

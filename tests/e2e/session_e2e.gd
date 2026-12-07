@@ -3034,6 +3034,8 @@ func _fire_phases() -> Array:
 		["start", {}, 3.0, false, 0],
 		["gravity", {BalanceIds.Upgrade.MARKER_TIER: 6}, 2.0, false, 0],
 		["electric", fast, 2.0, false, 0],
+		# PBZ-036 (EQ-08): the same marker on compressed air: no vapour.
+		["air", fast.merged({BalanceIds.Upgrade.COMPRESSED_AIR: 1}), 2.0, false, 0],
 		["tap", {}, 2.6, true, 0],
 		# PBZ-031 (EQ-03): holding longer than the hopper lasts fires exactly its capacity (with a
 		# tank at least as large).
@@ -3047,24 +3049,36 @@ func _fire_phases() -> Array:
 
 
 ## Holds (or taps) fire for `seconds` after the previous shot is at least `rest` seconds old;
-## returns "<shots fired>|<window in host ms>".
+## returns "<shots fired>|<window in host ms>|<peak CO2 vapour intensity>" (PBZ-036).
 func _fire_for(me: PlayerCharacter, seconds: float, tap: bool) -> String:
 	me.input.scripted = true
 	await get_tree().create_timer(1.1).timeout  # previous shot at least one interval old (1 s at the slowest)
 	var before := Markers.local_fired
 	var t0 := Session.host_msec()
 	var until := Time.get_ticks_msec() + int(seconds * 1000.0)
+	var peak := 0.0
 	if tap:
 		while Time.get_ticks_msec() < until:
 			me.input.fire = true
-			await get_tree().create_timer(0.1).timeout
+			var held := await _vapor_peak(me, 0.1)
 			me.input.fire = false
-			await get_tree().create_timer(0.15).timeout
+			var rest := await _vapor_peak(me, 0.15)
+			peak = maxf(peak, maxf(held, rest))
 	else:
 		me.input.fire = true
-		await get_tree().create_timer(seconds).timeout
+		peak = await _vapor_peak(me, seconds)
 	me.input.fire = false
-	return "%d|%d" % [Markers.local_fired - before, roundi(Session.host_msec() - t0)]
+	return "%d|%d|%.3f" % [Markers.local_fired - before, roundi(Session.host_msec() - t0), peak]
+
+
+## PBZ-036: waits `seconds` and returns the highest vapour intensity seen meanwhile (every frame).
+func _vapor_peak(me: PlayerCharacter, seconds: float) -> float:
+	var peak := 0.0
+	var until := Time.get_ticks_msec() + int(seconds * 1000.0)
+	while Time.get_ticks_msec() < until:
+		await get_tree().process_frame
+		peak = maxf(peak, me.vapor_intensity())
+	return peak
 
 
 ## PBZ-031 to PBZ-033: [paint, capacity, gas, gas capacity, no reload] after firing a phase's exact
@@ -3381,6 +3395,35 @@ func _host_refill_race(mine: String, client: String, stamps: Dictionary, refused
 		and host_wire.slice(0, 5) == PackedInt64Array([50 - after, 50, 200 - after, 200, MarkerAmmo.NO_RELOAD]) and not refused.has(mine)
 
 
+## PBZ-036 (EQ-08): the peak CO2 vapour of one phase's report ("fired|window|peak"): none on
+## compressed air, the bound reached when holding 20 shots/s on CO2, one puff at most at 1 shot/s.
+func _vapor_ok(label: String, phase: Array, report: String) -> bool:
+	var parts := report.split("|")
+	var peak := float(parts[2]) if parts.size() > 2 else -1.0
+	var l := Loadout.from_levels(phase[1])
+	var b := Balance.active()
+	var ok := peak > 0.0
+	if not l.makes_vapor():
+		ok = peak == 0.0
+	elif l.fire_rate() >= 20.0 and not bool(phase[3]):
+		ok = peak >= b.co2_cloud_max - 0.01
+	elif l.fire_rate() <= 1.0:
+		ok = peak > 0.0 and peak <= b.co2_puff_intensity + 0.001
+	_log("%s: %s, vapour peak %.3f %s" % [label, l.propellant_name(), peak, "ok" if ok else "WRONG"])
+	return ok
+
+
+## PBZ-036 (EQ-08): no spread: a player standing still with an unchanged aim fires every shot of a
+## phase in exactly the same direction (the vapour never alters the aim).
+func _no_spread(label: String, dirs: Array) -> bool:
+	var ok := not dirs.is_empty()
+	for d: Vector3 in dirs:
+		ok = ok and d.is_equal_approx(dirs[0] as Vector3)
+	if not ok:
+		_log("%s: shot directions differ %s" % [label, str(dirs.slice(0, 5))])
+	return ok
+
+
 ## Host: the accepted stamps of one player in one phase match what the player fired: every shot
 ## accepted, consecutive stamps exactly one interval apart (holding) or at least one (tapping), and
 ## no more shots than holding allows in the window.
@@ -3412,10 +3455,14 @@ func _host_fire() -> bool:
 			client = user
 	var stamps := {}
 	var refused := {}
+	var dirs := {}  # PBZ-036: user -> accepted shot directions of the phase
 	Markers.shot_fired.connect(func(user: String, shot: Dictionary) -> void:
 		if not stamps.has(user):
 			stamps[user] = []
-		(stamps[user] as Array).append(int(shot.time)))
+		(stamps[user] as Array).append(int(shot.time))
+		if not dirs.has(user):
+			dirs[user] = []
+		(dirs[user] as Array).append(shot.direction))
 	Markers.shot_refused.connect(func(user: String, _seq: int, reason: int) -> void:
 		if not refused.has(user):
 			refused[user] = []
@@ -3429,6 +3476,7 @@ func _host_fire() -> bool:
 		Markers.host_refill(mine)
 		stamps.clear()
 		refused.clear()
+		dirs.clear()
 		_mark("fire_" + name)
 		var own := await _fire_for(me, float(phase[2]), bool(phase[3]))
 		var report := (await _mark_wait("fired_" + name, 40)).strip_edges()
@@ -3441,6 +3489,8 @@ func _host_fire() -> bool:
 				and not refused.has(mine), 3): return false
 		if not _fire_ok("%s client" % name, stamps.get(client, []), report, interval, bool(phase[3]), exact): return false
 		if not _fire_ok("%s host" % name, stamps.get(mine, []), own, interval, bool(phase[3]), exact): return false
+		if not _vapor_ok("%s client" % name, phase, report) or not _vapor_ok("%s host" % name, phase, own): return false
+		if not _no_spread("%s client" % name, dirs.get(client, [])) or not _no_spread("%s host" % name, dirs.get(mine, [])): return false
 		var left := _ammo_left(phase)
 		if exact > 0 and not await _step("%s: %s left on the host" % [name, str(left)], func() -> bool:
 				return Markers.ammo_of(client).to_wire().slice(0, 5) == left and Markers.ammo_of(mine).to_wire().slice(0, 5) == left and Markers.local_ammo.to_wire().slice(0, 5) == left, 2): return false

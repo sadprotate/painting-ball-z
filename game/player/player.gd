@@ -28,6 +28,8 @@ signal dodged(direction: Vector3)
 ## PBZ-024: an external impulse (knockback, boost) changed the local character's velocity by
 ## delta_v; clamped when the safety envelope limited it (presentation and diagnostics hook).
 signal impulsed(delta_v: Vector3, clamped: bool)
+## PBZ-036: this player's marker emitted a CO2 puff (presentation).
+signal vapor_puff
 
 enum Gait { IDLE, WALK, CROUCH }
 
@@ -70,6 +72,10 @@ var crouched := false
 var loadout: Loadout
 ## PBZ-030: automatic trigger of the local player (shots go to the host through Markers).
 var trigger := MarkerTrigger.new()
+## PBZ-036 (EQ-08): CO2 vapour of this player's marker (VaporCloud, presentation only; the aim never
+## reads it). Fed by emit_vapor(): the local player's own shots now; shots of other players once
+## they replicate (PBZ-178).
+var vapor := VaporCloud.from_balance(Balance.active())
 var grounded := true
 var flashlight_on := false
 ## Event counters: a change tells remote peers that a jump/landing/action happened.
@@ -299,9 +305,23 @@ func _update_trigger() -> void:
 	for stamp: float in trigger.update(Session.host_msec() if held else NAN, held, interval):
 		if not Markers.fire_local(self, stamp):
 			break  # PBZ-031: the hopper is empty
+		emit_vapor()
 	if input.consume("reload"):
 		Markers.reload_local(self)
 	Markers.touch_refill(self)  # PBZ-035: the spawn refill zone restores the gas tank
+
+
+## PBZ-036 (GAME.md §7, EQ-08): one shot's propellant effect: a CO2 marker emits a vapour puff
+## (VaporCloud pools and bounds them), compressed air nothing. Presentation only.
+func emit_vapor() -> void:
+	if loadout != null and loadout.makes_vapor():
+		vapor.emit(Time.get_ticks_msec() * 0.001)
+		vapor_puff.emit()
+
+
+## PBZ-036: the current vapour intensity (0 = clear view, up to co2_cloud_max).
+func vapor_intensity() -> float:
+	return vapor.intensity(Time.get_ticks_msec() * 0.001)
 
 
 # --- Queries --------------------------------------------------------------------------------

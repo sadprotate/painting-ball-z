@@ -6,11 +6,15 @@ extends Control
 ## It never shows health, damage, ammunition, inventory, score, objectives or nameplates, and no
 ## automatic control tutorial (permanent template rule, round 3 UI-001: games add their own).
 ## Crosshair and prompt hide while a menu, dialog or text field owns the input.
+## PBZ-036: a placeholder CO2 vapour obstruction (soft white cloud on the muzzle side, lower right)
+## follows the local player's VaporCloud; the final cloud is PBZ-136. It never hides the crosshair
+## and never affects aiming.
 
 const NOTICE_SECONDS := 4.0
 const INDICATOR_REFRESH_SEC := 0.25
 
 var _crosshair: _Crosshair
+var _vapor: _Vapor
 var _prompt: Label
 var _notice: Label
 var chat: ChatPanel
@@ -23,6 +27,10 @@ var _indicator_timer := 0.0
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_vapor = _Vapor.new()
+	_vapor.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_vapor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_vapor)
 	_crosshair = _Crosshair.new()
 	_crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	add_child(_crosshair)
@@ -58,6 +66,7 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	var player := WorldSync.local_player()
+	_vapor.set_intensity(player.vapor_intensity() if player != null else 0.0)
 	var input_active := App.instance != null and App.instance.gameplay_input_allowed()
 	_crosshair.visible = input_active and player != null and bool(Settings.get_setting("gameplay/show_crosshair"))
 	_indicator_timer -= delta
@@ -147,3 +156,27 @@ func _voice_text() -> String:
 	var status := Voice.local_status()
 	return status if status in ["Muted by the host", "Microphone problem"] else ""
 
+
+## PBZ-036: placeholder first-person CO2 vapour: overlapping translucent discs on the muzzle side,
+## opacity following the pooled intensity (drawn only while above zero).
+class _Vapor:
+	extends Control
+
+	const MAX_ALPHA := 0.85
+	var intensity := 0.0
+
+	func set_intensity(value: float) -> void:
+		if not is_equal_approx(value, intensity):
+			intensity = value
+			queue_redraw()
+
+	func _draw() -> void:
+		if intensity <= 0.001:
+			return
+		var view := size
+		var centre := Vector2(view.x * 0.76, view.y * 0.8)
+		var radius := view.y * 0.34
+		for ring in 6:
+			var t := float(ring) / 6.0
+			var alpha := intensity * MAX_ALPHA * (1.0 - t) * 0.32
+			draw_circle(centre + Vector2(-radius * 0.35 * t, -radius * 0.2 * t), radius * (1.0 - t * 0.55), Color(0.94, 0.96, 1.0, alpha))

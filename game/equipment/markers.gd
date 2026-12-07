@@ -688,7 +688,11 @@ func describe() -> String:
 	var accepted := 0
 	for user: String in shots:
 		accepted += int(shots[user])
-	return "%s · %d fired, %d refused%s · %d pending, %d corrections · clock %s%s" % [
-		local_now().describe(Session.host_msec()) if local_ammo != null else "hopper full", local_fired, local_refusals,
+	var player := WorldSync.local_player()
+	var propellant := ""
+	if player != null and player.loadout != null:
+		propellant = " · %s, vapour %.2f" % [player.loadout.propellant_name(), player.vapor_intensity()]
+	return "%s%s · %d fired, %d refused%s · %d pending, %d corrections · clock %s%s" % [
+		local_now().describe(Session.host_msec()) if local_ammo != null else "hopper full", propellant, local_fired, local_refusals,
 		(" (last: %s)" % ShotClock.refusal_text(last_refusal)) if last_refusal >= 0 else "", _pending.size(), local_corrections, clock,
 		(" · accepted from everyone %d" % accepted) if Session.is_host else ""]

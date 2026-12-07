@@ -3999,3 +3999,38 @@ func test_lag_compensation() -> void:
 		and is_equal_approx(Projectiles.rewind_ms(Session.local_user_id()), 100.0), "lag compensation: rewind = 100 ms + half the round trip, capped at 250 ms")
 	Session.pings.erase("rewind-a")
 	Session.pings.erase("rewind-b")
+
+
+## PBZ-038: the visible paintball follows the host's closed-form flight, starts at the muzzle and
+## converges onto the true path within CONVERGE_SEC; balls are bounded (oldest dropped), refuse
+## unusable input, end at the lifetime, and the paint colour falls back to the default.
+func test_paintball_view() -> void:
+	var view := PaintballView.new()
+	var g := Ballistics.gravity(Balance.active(), 1.0)
+	var origin := Vector3(0, 1.6, 0)
+	var velocity := Vector3(0, 0, -24)
+	var offset := Vector3(0.14, -0.13, -0.45)
+	view.add_ball(1000.0, origin, velocity, g, offset, Color.RED)
+	var true_at := func(ms: float) -> Vector3: return Ballistics.position_at(origin, velocity, g, (ms - 1000.0) * 0.001)
+	check(view.count() == 1 and view.ball_position(0, 1000.0).is_equal_approx(origin + offset)
+		and view.ball_position(0, 1050.0).is_equal_approx(true_at.call(1050.0) + offset * 0.5)
+		and view.ball_position(0, 1100.0).is_equal_approx(true_at.call(1100.0)) and view.ball_position(0, 1500.0).is_equal_approx(true_at.call(1500.0)),
+		"paintball view: starts at the muzzle, converges onto the flight within 100 ms")
+	view.add_ball(1000.0, Vector3(NAN, 0, 0), velocity, g, offset, Color.RED)
+	view.add_ball(1000.0, origin, Vector3.ZERO, g, offset, Color.RED)
+	view.add_ball(INF, origin, velocity, g, offset, Color.RED)
+	view.add_ball(1000.0, origin, velocity, g, Vector3(5, 0, 0), Color.RED)
+	check(view.count() == 2 and view.ball_position(1, 1000.0).is_equal_approx(origin), "paintball view: unusable balls refused, implausible muzzle offsets ignored")
+	for i in PaintballView.MAX_BALLS:
+		view.add_ball(2000.0 + i, origin, velocity, g, Vector3.ZERO, Color.BLUE)
+	check(view.count() == PaintballView.MAX_BALLS and view.ball_position(0, 2000.0).is_equal_approx(origin)
+		and is_equal_approx(view._stamp[0], 2000.0), "paintball view: bounded, the oldest balls dropped first")
+	view.lifetime_ms = 8000.0
+	view.step(null, 2000.0 + 8000.0 + 100.0)
+	check(view.count() == PaintballView.MAX_BALLS - 101, "paintball view: balls end at the lifetime")
+	view.update_instances(3000.0)
+	check(view.multimesh.visible_instance_count == view.count() and (DisplayServer.get_name() == "headless" or view.multimesh.get_instance_color(0) == Color.BLUE), "paintball view: instances follow the balls %d/%d %s" % [view.multimesh.visible_instance_count, view.count(), view.multimesh.get_instance_color(0)])
+	view.clear()
+	check(view.count() == 0 and view.multimesh.visible_instance_count == 0, "paintball view: clear")
+	view.free()
+	check(Projectiles.paint_color("nobody-here") == PaintballView.PAINT_DEFAULT, "paintball view: default paint colour without a team or player colour")

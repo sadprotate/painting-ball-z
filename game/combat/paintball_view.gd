@@ -1,0 +1,136 @@
+class_name PaintballView
+extends MultiMeshInstance3D
+## PBZ-038 (GAME.md §4.1, CMB-08, combat.md "Projectile simulation"), every peer: the visible paintballs.
+## One MultiMesh draws every ball in flight in its shooter's colour (team colour, FFA player colour,
+## Groups.skin_color; PAINT_DEFAULT without colours). A ball follows the same closed-form flight as
+## the host's projectile (Ballistics, host time), so all peers show it at the same place; it starts
+## at the muzzle and converges onto the true path within CONVERGE_SEC (the shot leaves along the
+## crosshair from the eye, the marker is below and to the right). Balls end locally at world
+## geometry (swept rays on physics frames), outside the arena or after the lifetime; hits on players
+## end them from the host's results (PBZ-040). Presentation only; bounded to MAX_BALLS (the oldest
+## ball is dropped first). Placeholder look until the effects pass (PBZ-135).
+
+const MAX_BALLS := 768
+const VISUAL_RADIUS := 0.025  # a real paintball is 0.0086 m: enlarged to stay readable at range
+const CONVERGE_SEC := 0.1
+const MAX_STEP_MS := 1000.0 / 30.0
+const PAINT_DEFAULT := Color(1.0, 0.82, 0.18)
+
+## Balls added and ended at world geometry since the view was made (tests, diagnostics).
+var added := 0
+var ended_on_world := 0
+var lifetime_ms := 8000.0
+var world: MatchWorld
+
+var _stamp := PackedFloat64Array()
+var _t := PackedFloat64Array()  # host ms checked for collisions so far
+var _origin := PackedVector3Array()
+var _velocity := PackedVector3Array()
+var _gravity := PackedVector3Array()
+var _offset := PackedVector3Array()
+var _color := PackedColorArray()
+
+
+func _init() -> void:
+	name = "Paintballs"
+	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var sphere := SphereMesh.new()
+	sphere.radius = VISUAL_RADIUS
+	sphere.height = VISUAL_RADIUS * 2.0
+	sphere.radial_segments = 10
+	sphere.rings = 5
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.vertex_color_use_as_albedo = true
+	sphere.material = material
+	multimesh = MultiMesh.new()
+	multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	multimesh.use_colors = true
+	multimesh.mesh = sphere
+	multimesh.instance_count = MAX_BALLS
+	multimesh.visible_instance_count = 0
+
+
+func count() -> int:
+	return _stamp.size()
+
+
+## Adds a ball launched at host time `stamp` (ms); `muzzle_offset` = muzzle − origin at launch.
+func add_ball(stamp: float, origin: Vector3, velocity: Vector3, gravity: Vector3, muzzle_offset: Vector3, color: Color) -> void:
+	if not origin.is_finite() or not velocity.is_finite() or velocity == Vector3.ZERO or not is_finite(stamp):
+		return
+	if _stamp.size() >= MAX_BALLS:
+		_remove(0)
+	_stamp.append(stamp)
+	_t.append(stamp)
+	_origin.append(origin)
+	_velocity.append(velocity)
+	_gravity.append(gravity)
+	_offset.append(muzzle_offset if muzzle_offset.is_finite() and muzzle_offset.length() < 2.0 else Vector3.ZERO)
+	_color.append(color)
+	added += 1
+
+
+## Where ball `i` is drawn at host time `now_ms` (muzzle offset fading out over CONVERGE_SEC).
+func ball_position(i: int, now_ms: float) -> Vector3:
+	var age := maxf(0.0, (now_ms - _stamp[i]) * 0.001)
+	var fade := maxf(0.0, 1.0 - age / CONVERGE_SEC)
+	return Ballistics.position_at(_origin[i], _velocity[i], _gravity[i], age) + _offset[i] * fade
+
+
+## Collision and expiry up to host time `now_ms` (physics frames).
+func step(space: PhysicsDirectSpaceState3D, now_ms: float) -> void:
+	for i in range(_stamp.size() - 1, -1, -1):
+		var end := minf(now_ms, _stamp[i] + lifetime_ms)
+		var done := false
+		while _t[i] < end and not done:
+			var t1 := minf(end, _t[i] + MAX_STEP_MS)
+			var a := Ballistics.position_at(_origin[i], _velocity[i], _gravity[i], (_t[i] - _stamp[i]) * 0.001)
+			var b := Ballistics.position_at(_origin[i], _velocity[i], _gravity[i], (t1 - _stamp[i]) * 0.001)
+			if space != null and not space.intersect_ray(PhysicsRayQueryParameters3D.create(a, b, PlayerCharacter.WORLD_LAYER)).is_empty():
+				ended_on_world += 1
+				done = true
+			elif world != null and world.classify(b) != MatchWorld.Zone.INSIDE:
+				done = true
+			_t[i] = t1
+		if done or _t[i] >= _stamp[i] + lifetime_ms:
+			_remove(i)
+
+
+## Moves the instances to host time `now_ms` (render frames).
+func update_instances(now_ms: float) -> void:
+	var n := _stamp.size()
+	for i in n:
+		multimesh.set_instance_transform(i, Transform3D(Basis(), ball_position(i, now_ms)))
+		multimesh.set_instance_color(i, _color[i])
+	multimesh.visible_instance_count = n
+
+
+func clear() -> void:
+	_stamp.clear()
+	_t.clear()
+	_origin.clear()
+	_velocity.clear()
+	_gravity.clear()
+	_offset.clear()
+	_color.clear()
+	multimesh.visible_instance_count = 0
+
+
+func _physics_process(_delta: float) -> void:
+	if is_inside_tree():
+		step(get_world_3d().direct_space_state, Session.host_msec())
+
+
+func _process(_delta: float) -> void:
+	update_instances(Session.host_msec())
+
+
+func _remove(i: int) -> void:
+	_stamp.remove_at(i)
+	_t.remove_at(i)
+	_origin.remove_at(i)
+	_velocity.remove_at(i)
+	_gravity.remove_at(i)
+	_offset.remove_at(i)
+	_color.remove_at(i)

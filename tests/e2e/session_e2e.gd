@@ -3462,7 +3462,17 @@ func _host_fire() -> bool:
 	var stamps := {}
 	var refused := {}
 	var dirs := {}  # PBZ-036/PBZ-037: user -> launch velocities of the phase's accepted shots
+	# PBZ-038: every accepted shot flies as one host projectile with exactly one terminal result.
+	var accepted := [0]
+	var ended := {}  # "user/seq" -> results
+	var started_before := int(Projectiles.stats.flights_started)
+	Projectiles.flight_ended.connect(func(user: String, seq: int, result: Dictionary) -> void:
+		var key := "%s/%d" % [user, seq]
+		ended[key] = int(ended.get(key, 0)) + 1
+		var kind := int(result.kind)
+		ended[ProjectileFlight.KIND_NAMES[kind]] = int(ended.get(ProjectileFlight.KIND_NAMES[kind], 0)) + 1)
 	Markers.shot_fired.connect(func(user: String, shot: Dictionary) -> void:
+		accepted[0] += 1
 		if not stamps.has(user):
 			stamps[user] = []
 		(stamps[user] as Array).append(int(shot.time))
@@ -3522,8 +3532,24 @@ func _host_fire() -> bool:
 			and (stamps.get(client, []) as Array).size() == 2, 10):
 		_log("refused %s, accepted %s" % [str(refused.get(client, [])), str(stamps.get(client, []))])
 		return false
+	# PBZ-038: all projectiles land within the lifetime; one result per accepted shot, never two.
+	if not await _step("projectiles: every flight ended", func() -> bool: return Projectiles.flights_in_air() == 0, Balance.active().projectile_lifetime + 2.0): return false
+	var once := true
+	var results := 0
+	for key: String in ended:
+		if "/" in key:
+			results += 1
+			once = once and int(ended[key]) == 1
+	_log("projectiles: %d accepted, %d started, ended %s; %s" % [accepted[0], int(Projectiles.stats.flights_started) - started_before,
+		str(ended.keys().filter(func(k: String) -> bool: return not "/" in k).map(func(k: String) -> String: return "%s %d" % [k, ended[k]])), Projectiles.describe()])
+	if not await _step("projectiles: one flight and one terminal result per accepted shot", func() -> bool:
+			return accepted[0] > 0 and int(Projectiles.stats.flights_started) - started_before == accepted[0] and results == accepted[0] and once \
+			and int(Projectiles.stats.flights_overflow) == 0 and int(ended.get("world", 0)) > 0, 1): return false
+	if not await _step("projectiles: the host's balls drawn and gone", func() -> bool:
+			return Projectiles.view() != null and Projectiles.view().added >= accepted[0] and Projectiles.visual_count() == 0, 3): return false
 	_mark("fire_done")
-	await _mark_wait("client_fire_done", 30)
+	var landed := (await _mark_wait("client_fire_done", 30)).strip_edges()
+	_log("client balls: %s" % landed)
 	return await _step("accepted shots counted", func() -> bool: return int(Markers.shots.get(client, 0)) > 0 and int(Markers.shots.get(mine, 0)) > 0, 2)
 
 
@@ -3536,6 +3562,9 @@ func _client_fire() -> bool:
 	if not await _leave_refill_zone(me): return false
 	var refusals: Array = []
 	Markers.local_refused.connect(func(_seq: int, reason: int) -> void: refusals.append(reason))
+	var drawn := [0, 0]  # PBZ-038: own shots, other players' shots
+	Markers.local_shot.connect(func(_seq: int, _shot: Dictionary) -> void: drawn[0] += 1)
+	Projectiles.remote_shot.connect(func(_user: String, _shot: Dictionary) -> void: drawn[1] += 1)
 	for phase: Array in _fire_phases():
 		var name := str(phase[0])
 		await _mark_wait("fire_" + name, 60)
@@ -3596,7 +3625,13 @@ func _client_fire() -> bool:
 	_mark("cheat_sent")
 	if not await _step("refusals reported to the shooter", func() -> bool: return refusals.size() == 9, 10): return false
 	await _mark_wait("fire_done", 30)
-	_mark("client_fire_done")
+	# PBZ-038: this client drew its own balls and the host's (from the shot broadcast), and every
+	# ball ended (world, arena bounds or lifetime).
+	var view := Projectiles.view()
+	if not await _step("projectiles: own and remote balls drawn and gone", func() -> bool:
+			return view != null and drawn[0] > 0 and drawn[1] > 0 and view.added == drawn[0] + drawn[1] \
+			and view.ended_on_world > 0 and Projectiles.visual_count() == 0, Balance.active().projectile_lifetime + 2.0): return false
+	_mark("client_fire_done", "%d drawn (%d own, %d remote), %d ended on the world" % [view.added, drawn[0], drawn[1], view.ended_on_world])
 	return true
 
 

@@ -5,6 +5,11 @@
 ## geometry, facing the centre, alternating sides, one refill zone each), feature metadata (slope
 ## angles measured by rays, height blocks, gap widths), and accessibility: from every spawn the
 ## character walks forward with base movement into the central combat area.
+## PBZ-038: host projectile flights (ProjectileFlight) against the arena: a level shot into the east
+## wall hits on the gravity arc, level shots land 12 m (stock) and 30 m (extreme-range) away, a 60 m/s
+## shot does not tunnel, a high shot over the wall leaves the arena, a vertical shot expires at the
+## lifetime, an origin inside a wall ends there, and a late request caught up at once ends exactly
+## where frame-by-frame stepping does.
 ## Exit 0 = all checks passed.
 extends Node3D
 
@@ -90,6 +95,7 @@ func _run() -> void:
 				and map.in_refill_zone(i, ahead, 2.0) and map.in_refill_zone(i + map.spawn_points.size(), feet)) and zone_detail == "":
 			zone_detail = "spawn %d" % (i + 1)
 	_check(zone_detail == "" and not map.in_refill_zone(0, Vector3(NAN, 0, 0)), "refill zone queries: own spawn inside, other spawns and 3 m ahead outside, margin, wrapping", zone_detail)
+	_projectile_checks(space)
 	# Features: slopes measured by rays, heights and gaps from the metadata.
 	var slopes := 0
 	for body: StaticBody3D in bodies:
@@ -206,3 +212,66 @@ func _check(ok: bool, label: String, detail: String) -> void:
 func _frames(count: int) -> void:
 	for i in count:
 		await get_tree().physics_frame
+
+
+## PBZ-038: flights stepped like the host does (one physics frame per step) unless `at_once`.
+func _fly(space: PhysicsDirectSpaceState3D, from: Vector3, velocity: Vector3, at_once: bool = false) -> Dictionary:
+	var g := Ballistics.gravity(Balance.active(), map.gravity_multiplier_value())
+	var flight := ProjectileFlight.launch("probe", 1, 1000.0, from, velocity, g, Balance.active().projectile_lifetime)
+	if at_once:
+		return flight.advance(space, 1000.0 + 12000.0, map)
+	var now := 1000.0
+	for i in 800:
+		now += 1000.0 / 60.0
+		var result := flight.advance(space, now, map)
+		if not result.is_empty():
+			return result
+	return {}
+
+
+func _projectile_checks(space: PhysicsDirectSpaceState3D) -> void:
+	var g := Balance.active().projectile_gravity * map.gravity_multiplier_value()
+	# A lane toward the east wall clear of features at the heights a level shot passes through.
+	var face := INF
+	var lane := INF
+	for z: float in [0.0, 6.0, -6.0, 12.0, -12.0, 18.0, -18.0, 24.0, -24.0, 30.0, -30.0, 36.0, -36.0]:
+		var hits: Array[float] = []
+		for y: float in [0.1, 0.4, 0.8, 1.2, 1.6]:
+			var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(0, y, z), Vector3(60, y, z), 1))
+			hits.append((hit.position as Vector3).x if not hit.is_empty() else INF)
+		if hits.min() > 40.0 and hits.max() - hits.min() < 0.01:
+			face = hits.min()
+			lane = z
+			break
+	_check(is_finite(face), "projectiles: a clear lane to the east wall", "face x %.2f, lane z %.1f" % [face, lane])
+	if not is_finite(face):
+		return
+	var x0 := face - 10.0
+	var wall := _fly(space, Vector3(x0, 1.5, lane), Vector3(24, 0, 0))
+	var t_hit := ((wall.get("point", Vector3.ZERO) as Vector3).x - x0) / 24.0
+	_check(int(wall.get("kind", -1)) == ProjectileFlight.Kind.WORLD and absf((wall.point as Vector3).x - face) < 0.01
+		and absf((wall.point as Vector3).y - (1.5 - 0.5 * g * t_hit * t_hit)) < 0.01 and (wall.normal as Vector3).is_equal_approx(Vector3.LEFT)
+		and absf(float(wall.time) - (1000.0 + t_hit * 1000.0)) < 1.0, "projectiles: level shot into a wall 10 m away hits on the gravity arc",
+		"%s" % str(wall))
+	var stock := _fly(space, Vector3(face - 35.0, 1.5, lane), Vector3(24, 0, 0))
+	var extreme := _fly(space, Vector3(face - 35.0, 1.5, lane), Vector3(60, 0, 0))
+	var stock_range := (stock.get("point", Vector3.ZERO) as Vector3).x - (face - 35.0)
+	var extreme_range := (extreme.get("point", Vector3.ZERO) as Vector3).x - (face - 35.0)
+	_check(int(stock.get("kind", -1)) == ProjectileFlight.Kind.WORLD and absf(stock_range - 12.0) < 0.02 and (stock.normal as Vector3).is_equal_approx(Vector3.UP)
+		and int(extreme.get("kind", -1)) == ProjectileFlight.Kind.WORLD and absf(extreme_range - 30.0) < 0.02,
+		"projectiles: level shots from 1.5 m land 12 m (stock) and 30 m (extreme-range) away", "%.3f m, %.3f m" % [stock_range, extreme_range])
+	var fast := _fly(space, Vector3(face - 3.0, 1.0, lane), Vector3(60, 0, 0))
+	_check(int(fast.get("kind", -1)) == ProjectileFlight.Kind.WORLD and absf((fast.point as Vector3).x - face) < 0.01,
+		"projectiles: a 60 m/s ball (1 m per physics frame) stops at the wall face", "%s" % str(fast.get("point")))
+	var high := _fly(space, Vector3(0, 30, lane), Vector3(60, 0, 0))
+	_check(int(high.get("kind", -1)) == ProjectileFlight.Kind.OUT and (high.point as Vector3).x > map.playable_bounds.end.x,
+		"projectiles: a shot over the wall leaves the arena (a miss)", "%s" % str(high))
+	var up := _fly(space, Vector3(0, 30, lane), Vector3(0, 60, 0))
+	_check(int(up.get("kind", -1)) == ProjectileFlight.Kind.EXPIRED and is_equal_approx(float(up.time), 1000.0 + Balance.active().projectile_lifetime * 1000.0),
+		"projectiles: a vertical shot expires at the lifetime", "%s" % str(up))
+	var inside := _fly(space, Vector3(face + 0.1, 1.0, lane), Vector3(-24, 0, 0))
+	_check(int(inside.get("kind", -1)) == ProjectileFlight.Kind.WORLD and is_equal_approx(float(inside.time), 1000.0),
+		"projectiles: an origin inside a wall ends there at once", "%s" % str(inside))
+	var late := _fly(space, Vector3(x0, 1.5, lane), Vector3(24, 0, 0), true)
+	_check(int(late.get("kind", -1)) == ProjectileFlight.Kind.WORLD and (late.point as Vector3).distance_to(wall.point) < 0.001
+		and absf(float(late.time) - float(wall.time)) < 0.1, "projectiles: a late request caught up at once ends where stepping does", "%s" % str(late.get("point")))

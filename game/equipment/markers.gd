@@ -54,7 +54,8 @@ signal shot_fired(user_id: String, shot: Dictionary)
 ## Host: a refused shot (ShotClock.Refusal).
 signal shot_refused(user_id: String, seq: int, reason: int)
 ## Owner: this peer's player fired (presentation: sound, animation; the host may still refuse it).
-signal local_shot(seq: int)
+## PBZ-038: shot = {stamp (host ms), origin, direction (unit), loadout}: what the owner sent.
+signal local_shot(seq: int, shot: Dictionary)
 ## Owner: the host refused one of this peer's shots.
 signal local_refused(seq: int, reason: int)
 ## Host: a player's reload started (completes at host msec end_msec unless refilled first).
@@ -229,11 +230,13 @@ func fire_local(player: PlayerCharacter, stamp_msec: float) -> bool:
 	_seq += 1
 	local_fired += 1
 	_log_event(_seq, EVENT_SHOT, stamp, 0)
-	var aim := player.aim_transform()
+	# PBZ-038 (CMB-08): along the crosshair: the camera's view axis from the camera (the eye's
+	# aim without a camera); the host checks the origin against the eye with its tolerance.
+	var aim := player.crosshair_transform()
 	var origin := aim.origin
 	var direction := (-aim.basis.z).normalized()
 	var seq := _seq
-	local_shot.emit(seq)
+	local_shot.emit(seq, {stamp = stamp, origin = origin, direction = direction, loadout = player.loadout})
 	if Session.is_host:
 		var reason := host_fire(player.user_id, Session.local_peer_id(), seq, stamp, origin, direction)
 		if reason != ShotClock.Refusal.OK:

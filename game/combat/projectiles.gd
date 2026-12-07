@@ -16,26 +16,45 @@ extends Node
 ##     player now). `rewind_ms(shooter)` = the shooter's view delay (interpolation delay + half its
 ##     round trip, capped by `[online] lag_comp_max_ms`); PoseHistory.sweep() tests a flight step
 ##     against the targets as the shooter saw them.
-## Nothing here is recoverable state: records and histories are transient (projectiles in flight
-## at a host migration are voided, combat.md); everything resets with the match world and the host.
+## PBZ-038 (CMB-08): the host simulates every accepted shot as a ProjectileFlight (world collision,
+## arena bounds, lifetime; one terminal result, `flight_ended`), at most MAX_FLIGHTS at once; every
+## peer draws the balls in a PaintballView under the match world: its own shots at once from the
+## prediction (`Markers.local_shot`), other players' from `remote_shot`.
+## Nothing here is recoverable state: records, flights, histories and balls are transient
+## (projectiles in flight at a host migration are voided, combat.md); everything resets with the
+## match world and the host.
 
 ## Every peer: an accepted shot of another player: {seq (16 bits), stamp (host ms), origin,
 ## direction (unit), barrel, velocity}.
 signal remote_shot(user_id: String, shot: Dictionary)
+## Host: a projectile ended (once per accepted shot): result {kind (ProjectileFlight.Kind), point,
+## normal, time (host ms), collider (world hits)}.
+signal flight_ended(user_id: String, seq: int, result: Dictionary)
+
+## Host: projectiles in flight at most (8 players × 20 shots/s × 8 s lifetime = 1280; the oldest
+## ends as expired beyond it).
+const MAX_FLIGHTS := 2048
+## Visual muzzle of the local first-person view, in camera space (right, down, forward).
+const LOCAL_MUZZLE := Vector3(0.14, -0.13, -0.45)
 
 ## Diagnostics and tests: records/packets/bytes the host sent, records/packets this peer received,
 ## packets refused (malformed), largest packet in bytes, records of unknown shooters.
 var stats := {records_sent = 0, packets_sent = 0, bytes_sent = 0, records_received = 0, packets_received = 0,
-	bad_packets = 0, largest_packet = 0, unknown_shooter = 0}
+	bad_packets = 0, largest_packet = 0, unknown_shooter = 0, flights_started = 0, flights_overflow = 0,
+	ended_world = 0, ended_out = 0, ended_expired = 0, ended_players = 0}
 ## Host: user id -> PoseHistory.
 var histories: Dictionary = {}
 
 var _out := PackedByteArray()  # host: records waiting for the next packets
 var _send_accum := 0.0
+var _flights: Array[ProjectileFlight] = []  # host, oldest first
+var _view: PaintballView
 
 
 func _ready() -> void:
 	Markers.shot_fired.connect(_on_shot_fired)
+	Markers.local_shot.connect(_on_local_shot)
+	remote_shot.connect(_on_remote_shot)
 	Session.state_changed.connect(_on_state)
 	Session.host_changed.connect(func(_user: String) -> void: _reset())
 
@@ -43,6 +62,9 @@ func _ready() -> void:
 func _reset() -> void:
 	_out.clear()
 	histories.clear()
+	_flights.clear()
+	if is_instance_valid(_view):
+		_view.clear()
 
 
 func _on_state(state: Session.State) -> void:
@@ -60,8 +82,70 @@ func rewind_ms(shooter: String) -> float:
 
 
 func describe() -> String:
-	return "shots sent %d in %d packets (largest %d B), received %d in %d, refused %d" % [stats.records_sent,
-		stats.packets_sent, stats.largest_packet, stats.records_received, stats.packets_received, stats.bad_packets]
+	return "shots sent %d in %d packets (largest %d B), received %d in %d, refused %d · %d in flight (world %d, out %d, expired %d) · %d balls drawn" % [
+		stats.records_sent, stats.packets_sent, stats.largest_packet, stats.records_received, stats.packets_received, stats.bad_packets,
+		_flights.size(), stats.ended_world, stats.ended_out, stats.ended_expired, visual_count()]
+
+
+## Host: projectiles still in flight.
+func flights_in_air() -> int:
+	return _flights.size()
+
+
+## Balls drawn on this peer.
+func visual_count() -> int:
+	return _view.count() if is_instance_valid(_view) else 0
+
+
+## This peer's PaintballView in the current match world (made on first use), or null.
+func view() -> PaintballView:
+	if is_instance_valid(_view) and _view.is_inside_tree():
+		return _view
+	var world := WorldSync.world
+	if world == null or not world.is_inside_tree():
+		return null
+	_view = PaintballView.new()
+	_view.world = world
+	_view.lifetime_ms = Balance.active().projectile_lifetime * 1000.0
+	world.add_child(_view)
+	return _view
+
+
+## Paint colour of a player's balls: the team colour, the FFA player colour, else the default.
+static func paint_color(user: String) -> Color:
+	var color: Variant = Groups.skin_color(user)
+	return color if color is Color else PaintballView.PAINT_DEFAULT
+
+
+func _gravity() -> Vector3:
+	return Ballistics.gravity(Balance.active(), WorldSync.world.gravity_multiplier_value() if WorldSync.world != null else 1.0)
+
+
+# --- Visuals (every peer) ---------------------------------------------------------------------
+
+func _on_local_shot(_seq: int, shot: Dictionary) -> void:
+	var v := view()
+	var player := WorldSync.local_player()
+	if v == null or player == null:
+		return
+	var loadout := shot.loadout as Loadout
+	var speed := loadout.launch_speed() if loadout != null else Balance.active().barrel_speed_at(0)
+	var aim := player.crosshair_transform()
+	v.add_ball(float(shot.stamp), shot.origin, Ballistics.launch_velocity(shot.direction, speed), _gravity(),
+		aim.basis * LOCAL_MUZZLE, paint_color(player.user_id))
+
+
+func _on_remote_shot(user: String, shot: Dictionary) -> void:
+	var v := view()
+	if v == null:
+		return
+	var offset := Vector3.ZERO
+	var shooter := WorldSync.players.get(user) as PlayerCharacter
+	if shooter != null:
+		# The leading hand holds the barrel (StickmanHitboxes glove_l); the muzzle is just ahead of it.
+		var pose := shooter.hit_pose()
+		offset = pose.a[7] + (shot.direction as Vector3) * 0.15 - (shot.origin as Vector3)
+	v.add_ball(float(shot.stamp), shot.origin, shot.velocity, _gravity(), offset, paint_color(user))
 
 
 # --- Host -------------------------------------------------------------------------------------
@@ -70,6 +154,13 @@ func _on_shot_fired(user: String, shot: Dictionary) -> void:
 	if not Session.is_host:
 		return
 	var loadout := shot.loadout as Loadout
+	_flights.append(ProjectileFlight.launch(user, int(shot.seq), float(shot.time), shot.origin, shot.velocity, _gravity(),
+		Balance.active().projectile_lifetime))
+	stats.flights_started += 1
+	if _flights.size() > MAX_FLIGHTS:
+		var oldest := _flights.pop_front() as ProjectileFlight
+		stats.flights_overflow += 1
+		_end_flight(oldest, {kind = ProjectileFlight.Kind.EXPIRED, point = oldest.position_at(oldest.t), normal = Vector3.ZERO, time = oldest.t})
 	var order := int(Session.roster.get(user, {}).get("order", 0))
 	_out.append_array(ShotCodec.encode(order, int(shot.seq), int(shot.time), shot.origin, shot.direction,
 		loadout.barrel_tier if loadout != null else 0))
@@ -82,11 +173,36 @@ func _physics_process(delta: float) -> void:
 	if not Session.is_host or Session.state != Session.State.ACTIVE or WorldSync.world == null:
 		return
 	_record_poses()
+	_advance_flights()
 	_send_accum += delta
 	var interval := 1.0 / maxf(1.0, float(ProjectSettings.get_setting("game/shot_send_rate", 30.0)))
 	if _send_accum >= interval:
 		_send_accum = fmod(_send_accum, interval)
 		_flush()
+
+
+func _advance_flights() -> void:
+	if _flights.is_empty():
+		return
+	var space := WorldSync.world.get_world_3d().direct_space_state
+	var now := Session.host_msec()
+	var still: Array[ProjectileFlight] = []
+	for flight in _flights:
+		var result := flight.advance(space, now, WorldSync.world)
+		if result.is_empty():
+			still.append(flight)
+		else:
+			_end_flight(flight, result)
+	_flights = still
+
+
+func _end_flight(flight: ProjectileFlight, result: Dictionary) -> void:
+	match int(result.kind):
+		ProjectileFlight.Kind.WORLD: stats.ended_world += 1
+		ProjectileFlight.Kind.OUT: stats.ended_out += 1
+		ProjectileFlight.Kind.EXPIRED: stats.ended_expired += 1
+		_: stats.ended_players += 1
+	flight_ended.emit(flight.user, flight.seq, result)
 
 
 func _record_poses() -> void:

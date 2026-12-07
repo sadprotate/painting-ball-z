@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`37/177 completed | 20.9% | 0 in progress | 0 blocked | 140 pending | human validation pending: 24 tasks`
+`38/177 completed | 21.5% | 0 in progress | 0 blocked | 139 pending | human validation pending: 25 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 37 | |
+| Completed | 38 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 140 | Includes deferred tasks |
+| Pending (remaining) | 139 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 24 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 25 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 20.9% | |
+| Overall completion | 21.5% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M01 |
-| Current task | PBZ-038 |
-| Last completed task | PBZ-178 |
-| Next eligible task | PBZ-038 |
+| Current task | PBZ-039 |
+| Last completed task | PBZ-038 |
+| Next eligible task | PBZ-039 |
 | Latest checkpoint commit | `571fb82` (M01 checkpoint, Milestones "M01") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -50,7 +50,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | --- | --- | ---: | ---: | ---: |
 | M01 | Foundation and run bootstrap | 12 | 12 | 100.0% |
 | M02 | Movement and player representation | 15 | 15 | 100.0% |
-| M03 | Weapons and combat primitives | 23 | 10 | 43.5% |
+| M03 | Weapons and combat primitives | 23 | 11 | 47.8% |
 | M04 | Session lifecycle and economy | 23 | 0 | 0.0% |
 | M05 | Procedural generation foundation | 20 | 0 | 0.0% |
 | M06 | Hazards, portals and objectives | 19 | 0 | 0.0% |
@@ -59,7 +59,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **37** | **20.9%** |
+| **Total** | | **177** | **38** | **21.5%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -108,8 +108,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-035 | M03 | PBZ-034 | EQ-07 | completed | EQ-07: touching the own spawn refill zone restores gas to full at once (no key/wait), hopper and reload untouched; owner-detected, host-validated gas event in the ammunition log (zone + tolerance, NOT_IN_ZONE), applied in sequence order; full tank sends nothing (idempotent), topped up while inside; MatchWorld zone queries. Unit 93/0; arena_probe 37/0; ENet fire pair gas zone PASS plain and impaired; migration PASS | `b23b82c` | Refill feel at spawn (human playtest) |
 | PBZ-036 | M03 | PBZ-035 | EQ-08 | completed | EQ-08: CO2 shots emit pooled, bounded vapour puffs (VaporCloud, presentation only, aim never reads it); compressed air emits none and the conversion keeps capacity and current ammunition; placeholder first-person cloud (PBZ-136 final); F3 propellant/vapour. Unit 94/0; ENet fire pair (air phase, vapour peaks, no spread) PASS plain and impaired; screenshot reviewed | `8bd8757` | Vapour obstruction feel (human playtest) |
 | PBZ-037 | M03 | PBZ-036 | EQ-09 | completed | EQ-09: barrel tiers set launch speed 24-60 m/s along the exact aim (no spread) and effective range 12-30 m through one closed-form Ballistics model (constant gravity x arena multiplier); host derives the shot velocity from its build copy. Unit 95/0 (monotonic range per tier at all gravities/elevations, BALANCE.md examples); ENet fire pair barrel phase 60 m/s identical velocities PASS plain and impaired | `01f5a7d` | Visible barrel length per tier (PBZ-133); range feel (human playtest) |
-| PBZ-178 | M03 | PBZ-037 | CMB-06, CMB-20, NET-12 | completed | CMB-06/CMB-20/NET-12: model decided and recorded in combat.md (host-authoritative projectiles, rewind lag compensation capped 250 ms, unreliable 30 Hz 24-byte shot broadcast, reliable results, in-flight voided at migration, budget). Prototype: ShotCodec, Projectiles autoload (broadcast, remote_shot, pose history), PoseHistory.sweep. Unit 97/0; 8-player 20/s soak PASS 100 % delivery, host 41->72 kB/s; 4-player impaired PASS 95 %; fire pair PASS | (this commit) | Real EOS relay throughput and lag-compensation fairness with real players (human playtest) |
-| PBZ-038 | M03 | PBZ-178 | CMB-08 | pending | — | — | — |
+| PBZ-178 | M03 | PBZ-037 | CMB-06, CMB-20, NET-12 | completed | CMB-06/CMB-20/NET-12: model decided and recorded in combat.md (host-authoritative projectiles, rewind lag compensation capped 250 ms, unreliable 30 Hz 24-byte shot broadcast, reliable results, in-flight voided at migration, budget). Prototype: ShotCodec, Projectiles autoload (broadcast, remote_shot, pose history), PoseHistory.sweep. Unit 97/0; 8-player 20/s soak PASS 100 % delivery, host 41->72 kB/s; 4-player impaired PASS 95 %; fire pair PASS | `0a02b8c` | Real EOS relay throughput and lag-compensation fairness with real players (human playtest) |
+| PBZ-038 | M03 | PBZ-178 | CMB-08 | completed | CMB-08: host ProjectileFlight per accepted shot (closed-form steps <= 1/60 s, swept world rays, OUT/EXPIRED, one terminal result, flight_ended); shots along the crosshair; PaintballView draws own (prediction) and remote (broadcast) balls converging from the muzzle in 0.1 s. Arena probe 45/0, unit 98/0; ENet fire pair PASS plain and impaired (every accepted shot one flight, one result; client balls own + remote drawn and gone); screenshot reviewed | (this commit) | Projectile look and feel, visibility at range (human playtest) |
 | PBZ-039 | M03 | PBZ-038 | CMB-09 | pending | — | — | — |
 | PBZ-040 | M03 | PBZ-039 | CMB-06, CMB-20 | pending | — | — | — |
 | PBZ-041 | M03 | PBZ-040 | CMB-01 | pending | — | — | — |
@@ -309,6 +309,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-036 | EQ-08 | unit `test_vapor_cloud` (first run FAIL: the test sampled exactly at 10.0 + 0.35 s, where floating-point age is just under the duration -> sample 1 ms later; then PASS: one puff 0.3 gone after 0.35 s, 1/5/20 per s pooled up to the bound, 32-puff bound, compressed air keeps capacity/rate/velocity and emits nothing, conversion on the host keeps the ammunition); unit 94/0, compile 191/0; ENet fire pair with the new `air` phase: vapour peak 0.300 at 1/s, 0.43 at 5/s, 1.000 at 20/s CO2, 0.000 at 20/s compressed air (host and client), identical accepted shot directions per player and phase (no spread); PASS plain and impaired (80 ± 30 ms, 5 % loss); screenshot `--shot-match --shot-fire`: placeholder vapour obstructs the lower right, crosshair clear | PASS |
 | PBZ-037 | EQ-09 | unit `test_ballistics` (first run FAIL: the closed-form check integrated 2400 single-precision steps and drifted past 1 mm -> 240 steps, 5 mm/1 mm; then PASS: per-tier speeds 24-60 m/s along the exact aim, level shot from 1.5 m 0.5 s and 12/15/19/24/30 m, range strictly increasing with the tier for all arena gravities and -10 to 30 degrees, lifetime bound, invalid input, loadout effective range); unit 95/0, compile 192/0; ENet fire pair `barrel` phase: every accepted shot of both players at 60 m/s with identical velocity, other phases 24 m/s; PASS plain and impaired | PASS |
 | PBZ-178 | CMB-06, CMB-20, NET-12 | unit `test_shot_codec` (1000 records, octahedral error < 0.01 deg; 100 000-direction probe worst 0.0037 deg; 45 records = 1088 B RPC argument < 1170) and `test_lag_compensation` (8 m/s crossing target, 100 ms ping shooter: torso/head hit with 150 ms rewind, miss without; cap 250 ms); unit 97/0, compile 195/0; shot soak 2 players (first runs FAIL: roles not registered for the arena, then an expected barrel speed of 60 with a 24 m/s build; fixed) PASS; 8 players 20/s 8 s: first run FAIL at the 100 % delivery threshold (one client lost one whole unreliable packet, 99.6 %) -> threshold 99 % (cosmetic channel), rerun PASS 1280/1280 to every client, delay mean 34-36 ms, host 41 -> 72 kB/s; a rerun attempt hit a parse error from a shell-edit backslash (fixed with the Edit tool, regression script CR removed); 4 players impaired 80/30/5 % PASS 94.6-95.2 %, delay mean ~185 ms; ENet fire pair PASS | PASS |
+| PBZ-038 | CMB-08 | arena probe 45/0 (8 new: wall hit on the gravity arc within 1 cm/1 ms, level ranges 12.000/30.000 m, 60 m/s ball stops at the wall face, OUT over the wall, EXPIRED at exactly 8 s, origin inside a wall ends at the stamp, late catch-up = stepping within 1 mm); unit `test_paintball_view` (first run FAIL: headless MultiMesh keeps no instance colours -> colour check only with a renderer; then PASS), unit 98/0, compile 197/0; ENet fire pair PASS: 1496 accepted = 1496 flights, one result each, all on world geometry, client drew 767 own + 727 remote balls, all gone; impaired (80 +- 30 ms, 5 % loss) PASS: 1495 flights, client drew 767 own + 697 remote; screenshot `--shot-match --shot-fire=air`: stream converges on the crosshair line and arcs down; newest ball oversized -> radius 0.035 -> 0.025 m | PASS |
 
 ## Technical decisions
 
@@ -353,6 +354,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-036 | CO2 vapour is a local presentation model (`VaporCloud`) fed once per shot, pooled and bounded (`co2_puff_intensity` 0.3, `co2_cloud_max` 1.0), never read by aim or authority and not replicated; first-person obstruction is a HUD placeholder until PBZ-136; converting to compressed air keeps the current ammunition (capacity unchanged) |
 | PBZ-037 | One closed-form ballistic model (`Ballistics`: constant gravity × arena multiplier, no drag) for authority and presentation; the host derives the launch velocity from its copy of the build (requests carry no speed); effective range = level shot from `range_reference_height` 1.5 m over level ground; visible barrel length per tier belongs to the equipment models (PBZ-133) |
 | PBZ-178 | Networked projectile model (combat.md): host-authoritative projectiles from validated fire requests; lag compensation by rewinding targets to the shooter's view delay (interpolation delay + half RTT, capped 250 ms) through a host pose history of what proxies show; accepted shots broadcast as 24-byte records, unreliable, 30 Hz batches, speed from the barrel tier; terminal results reliable, hits to all, misses to the shooter; in-flight projectiles voided at migration; budget ~0.9 Mbit/s host upload worst case with eight players at 20/s (real EOS relay throughput HUMAN TEST REQUIRED) |
+| PBZ-038 | Shots leave the eye along the crosshair (`crosshair_transform`) and the visible ball converges from the muzzle onto the authoritative flight over 0.1 s (exact aim, believable launch point; flying from the muzzle would miss what the crosshair covers at short range); host flights in steps of at most 1/60 s regardless of frame rate (late requests caught up exactly, no tunnelling); visual balls one MultiMesh, 1/30 s collision steps, radius 0.025 m (real 0.0086 m) for readability; placeholder look until PBZ-135 |
 
 ## Outstanding questions
 

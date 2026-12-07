@@ -18,6 +18,8 @@ The client sends `{game, app_version, protocol, user_id, name, epoch, rejoin, ma
 `Session.roster`: user_id → `{user_id, peer_id, name, ready, host, loaded, muted, order, spawn, away}` (`muted` = host global voice mute; `away` = disconnected with a reserved place, recovery.md), broadcast whole (≤ 8 entries) on every change. Keyed by stable identity. Queries: `connected_count()`, `reserved_count()`, `connected_roster()`, `is_away(id)`, `reservation_left(id)`.
 Wire format (Batch 02): `Session.encode_roster()` sends one array per player `[user_id, peer_id, name, flags(ready=1|host=2|loaded=4|muted=8|away=16), order, spawn]`; `decode_roster_entry()` validates and re-sanitizes names. Reason: EOS packets are capped at 1170 bytes without fragmentation; eight dictionary entries measured 1928 bytes (would fail on EOS with about five or more players), the array format 840 bytes. Unit test `test_roster_fits_eos_packet`.
 
+v1.1.0 (groups.md): `_host_set_ready(user, true)` is refused with a notice while `Groups.ready_problem(user)` (a team is needed); `start_match()`/`can_start()` also require `Groups.start_problem() == ""` and run `Groups.prepare_start()` (balancing) before `_launch_match()`. `clear_ready(user_id)` (host; a team change) and `info(user_id, text)` (host; a private system line, e.g. party invitations) are public helpers. The roster wire format is unchanged; team, colour and party travel in the separate Groups state.
+
 ## States (`Session.State`)
 MAIN_MENU, DISCOVERY (browser), CREATING, JOINING, LOBBY, STARTING (host only, brief), LOADING, ACTIVE, LEAVING, FAILED (`last_error` + `last_error_title` for the dialog: "Connection problem", "Removed from session", "Session ended"; `retry()` when `has_retry()`, `acknowledge_failure()` → MAIN_MENU).
 

@@ -1674,3 +1674,216 @@ func test_hud_indicators() -> void:
 	Settings.set_setting("gameplay/show_ping", false)
 	check(MatchHud.indicator_text().begins_with("FPS: ") and not MatchHud.indicator_text().contains("Ping"), "hud: FPS alone")
 	Settings.reset_category("gameplay")
+
+
+# --- v1.1.0: parties, teams and skin colours (docs/features/groups.md) ---------------------------
+
+func _group_config(team_count: int, caps: Array) -> GroupConfig:
+	var cfg := GroupConfig.from_project()
+	cfg.teams_enabled = true
+	cfg.team_count = team_count
+	cfg.team_names = PackedStringArray()
+	cfg.team_capacities = PackedInt32Array()
+	cfg.team_colors = PackedInt32Array()
+	for t in team_count:
+		cfg.team_names.append("Team %d" % (t + 1))
+		cfg.team_capacities.append(int(caps[t]))
+		cfg.team_colors.append([1, 0, 2, 3][t % 4])
+	cfg.auto_balance = false
+	cfg.auto_assign = true
+	cfg.manual_selection = true
+	cfg.host_assignment = true
+	cfg.color_override = false
+	cfg.parties_enabled = true
+	cfg.party_max_size = 3
+	cfg.color_mode = "selectable"
+	cfg.allow_duplicate_colors = false
+	return cfg
+
+
+## Pure rules: capacity, balance, party-aware automatic teams, balancing that keeps parties
+## together, colours (free, duplicates, team override, neutral modes), leadership order.
+func test_group_rules() -> void:
+	var cfg := _group_config(2, [2, 2])
+	var players := ["a", "b", "c", "d", "e"]
+	var teams := {}
+	for user in ["a", "b", "c", "d"]:
+		teams[user] = GroupRules.auto_team(cfg, teams, players, {}, user, 8)
+	check(teams.a == 0 and teams.b == 1 and teams.c == 0 and teams.d == 1, "auto team: smallest team, lowest index first %s" % str(teams))
+	check(GroupRules.auto_team(cfg, teams, players, {}, "e", 8) == -1, "auto team: -1 when every team is full")
+	check(GroupRules.team_change_problem(cfg, teams, players, "e", 0, 8).contains("full"), "full team refused")
+	check(GroupRules.team_change_problem(cfg, teams, players, "a", 5, 8) != "", "unknown team refused")
+	check(GroupRules.team_capacity(cfg, 0, 3) == 2 and GroupRules.team_capacity(_group_config(1, [0]), 0, 3) == 3, "capacity 0 = lobby capacity")
+	cfg = _group_config(2, [4, 4])
+	cfg.auto_balance = true
+	teams = {a = 0, b = 0, c = 1}
+	players = ["a", "b", "c", "d"]
+	check(GroupRules.team_change_problem(cfg, teams, players, "d", 0, 8).contains("balanced"), "balance: joining the bigger team refused")
+	check(GroupRules.team_change_problem(cfg, teams, players, "d", 1, 8) == "", "balance: joining the smaller team allowed")
+	var parties := {1: {leader = "a", members = ["a", "d"]}}
+	cfg.auto_balance = false
+	check(GroupRules.party_team(cfg, teams, players, parties, "d", 8) == 0, "party team: the party's team")
+	check(GroupRules.auto_team(cfg, teams, players, parties, "d", 8) == 0, "auto team keeps the party together")
+	cfg.auto_balance = true
+	teams = {a = 0, b = 0, c = 0, d = 0}
+	parties = {1: {leader = "a", members = ["a", "b"]}}
+	var result := GroupRules.balanced(cfg, teams, players, parties, 8)
+	check(result.a == result.b and GroupRules.spread(GroupRules.sizes_after(cfg, result, players, "", -1)) == 0, "balanced: 2/2 with the party together %s" % str(result))
+	teams = {a = 0, b = 0, c = 0}
+	parties = {1: {leader = "a", members = ["a", "b", "c"]}}
+	result = GroupRules.balanced(cfg, teams, ["a", "b", "c"], parties, 8)
+	check(GroupRules.spread(GroupRules.sizes_after(cfg, result, ["a", "b", "c"], "", -1)) == 1 and result.a == 0, "balanced: a party is split only when nothing else evens the teams")
+	result = GroupRules.balanced(cfg, {a = 0}, ["a", "b", "c"], {}, 8)
+	check(int(result.b) >= 0 and int(result.c) >= 0, "balanced: places players without a team")
+	var colors := {a = 0}
+	check(GroupRules.free_color(cfg, colors, ["a", "b"], "b", 10) == 1, "free colour: first unused")
+	check(GroupRules.free_color(cfg, colors, ["a", "b"], "b", 10, 0) == 1, "free colour: a used preference is skipped")
+	check(GroupRules.free_color(cfg, colors, ["a", "b"], "b", 10, 4) == 4, "free colour: preference kept")
+	check(GroupRules.color_problem(cfg, colors, ["a", "b"], "b", 0, 10) != "", "duplicate colour refused")
+	cfg.allow_duplicate_colors = true
+	check(GroupRules.color_problem(cfg, colors, ["a", "b"], "b", 0, 10) == "", "duplicate colour allowed when configured")
+	check(GroupRules.color_problem(cfg, colors, ["a"], "a", 10, 10) != "", "colour outside the palette refused")
+	check(GroupRules.effective_color(cfg, {a = 1}, {a = 4}, "a") == 4, "effective colour: own colour")
+	cfg.color_override = true
+	check(GroupRules.effective_color(cfg, {a = 1}, {a = 4}, "a") == cfg.team_colors[1], "effective colour: team colour overrides")
+	check(GroupRules.effective_color(cfg, {}, {a = 4}, "a") == 4, "effective colour: no team keeps the own colour")
+	cfg.color_override = false
+	cfg.color_mode = "shades"
+	check(GroupRules.effective_color(cfg, {}, {a = 4}, "a") == -1, "shades/uniform: neutral appearance")
+	check(GroupRules.next_leader(["a", "b", "c"], "a", func(u: String) -> bool: return u == "c") == "c", "next leader: earliest connected member")
+	check(GroupRules.next_leader(["a", "b"], "a", func(_u: String) -> bool: return false) == "b", "next leader: earliest member when nobody is connected")
+	check(GroupRules.free_party_id({1: {}, 2: {}}) == 3, "party ids")
+	check(SkinPalette.configured().size() == 10 and SkinPalette.configured().color_name(1) == "Blue"
+		and SkinPalette.configured().index_of("black") == 9, "default palette: ten named colours")
+
+
+func _groups_lobby(users: Array) -> void:
+	Session._reset_session()
+	Groups._reset()
+	Session.is_host = true
+	Session.state = Session.State.LOBBY
+	Session.lobby = {code = "ABCDEF", capacity = 8, late_join = true, name = "T", public = true}
+	Session._next_order = 0
+	var peer := 1
+	for user: String in users:
+		Session._add_roster_entry(user, peer, user.capitalize(), peer == 1)
+		peer += 1
+	Groups.config = _group_config(2, [4, 4])
+	Groups._host_reconcile()
+
+
+## Host flows: automatic teams and colours, team requests with capacity and ready reset, colour
+## requests, parties (create, invite rules, accept/decline, capacity, removal, leader on away),
+## chat recipients, lobby-only changes, late joiners, start check, snapshot section round trip.
+func test_groups_host() -> void:
+	_groups_lobby(["host", "p2", "p3", "p4"])
+	var g := Groups
+	check(g.team_of("host") == 0 and g.team_of("p2") == 1 and g.team_of("p3") == 0 and g.team_of("p4") == 1, "join: automatic teams")
+	var used := {}
+	for u in ["host", "p2", "p3", "p4"]:
+		used[g.color_of(u)] = true
+	check(used.size() == 4 and not used.has(-1), "join: distinct colours")
+	Session.roster.p2.ready = true
+	check(g._host_request("p2", Groups.Op.SET_TEAM, 0, null) == "" and g.team_of("p2") == 0 and not Session.roster.p2.ready, "team change accepted and unreadies")
+	g.config.team_capacities = PackedInt32Array([3, 3])
+	check(g._host_request("p4", Groups.Op.SET_TEAM, 0, null).contains("full"), "full team refused")
+	check(g._host_request("p4", Groups.Op.SET_TEAM, "0", null) != "" and g._host_request("p4", Groups.Op.SET_TEAM, 9, null) != "", "malformed team values refused")
+	g.config.manual_selection = false
+	check(g._host_request("p4", Groups.Op.SET_TEAM, 1, null) != "", "manual selection off")
+	g.config.manual_selection = true
+	var taken := g.color_of("host")
+	check(g._host_request("p2", Groups.Op.SET_COLOR, taken, null) != "", "colour of another player refused")
+	var free := GroupRules.free_color(g.config, g.colors, g.players(), "p2", 10, 9)
+	check(g._host_request("p2", Groups.Op.SET_COLOR, free, null) == "" and g.color_of("p2") == free, "free colour accepted")
+	g.config.color_override = true
+	check(g._host_request("p2", Groups.Op.SET_COLOR, 8, null).contains("team"), "team colour override blocks own colours")
+	check(g.skin_color_index("p2") == g.config.team_colors[g.team_of("p2")] and g.color_label("p2").contains("team colour"), "override shows the team colour")
+	g.config.color_override = false
+	# Parties
+	check(g._host_request("host", Groups.Op.CREATE_PARTY, null, null) == "" and g.is_party_leader("host"), "create party")
+	check(g._host_request("host", Groups.Op.CREATE_PARTY, null, null) != "", "one party at a time")
+	check(g._host_request("host", Groups.Op.INVITE, "host", null) != "", "cannot invite yourself")
+	check(g._host_request("host", Groups.Op.INVITE, "p4", null) == "" and g.invites_for("p4").size() == 1, "invite sent")
+	check(g._host_request("host", Groups.Op.INVITE, "p4", null).contains("already"), "duplicate invite refused")
+	g.config.auto_assign = true
+	check(g._host_request("p4", Groups.Op.RESPOND, g.party_of("host"), true) == "" and g.party_of("p4") == g.party_of("host"), "invite accepted")
+	check(g.team_of("p4") == g.team_of("host") or not GroupRules.team_has_space(g.config, g.teams, g.players(), g.team_of("host"), 8, "p4"), "accepting joins the party's team when it has room")
+	check(g._host_request("p4", Groups.Op.INVITE, "p2", null).contains("leader"), "only the leader invites")
+	check(g._host_request("host", Groups.Op.INVITE, "p3", null) == "", "third member invited")
+	check(g._host_request("host", Groups.Op.INVITE, "p2", null).contains("full"), "party capacity counts open invitations")
+	check(g._host_request("p3", Groups.Op.RESPOND, g.party_of("host"), false) == "" and g.party_of("p3") == 0 and g.invites.is_empty(), "invite declined")
+	check(g._host_request("p3", Groups.Op.RESPOND, g.party_of("host"), true) != "", "a declined invite cannot be accepted")
+	check(g._host_request("p4", Groups.Op.REMOVE_MEMBER, "host", null) != "", "members cannot remove others")
+	check(g._host_request("host", Groups.Op.REMOVE_MEMBER, "p4", null) == "" and g.party_of("p4") == 0, "leader removes a member")
+	check(g._host_request("p3", Groups.Op.INVITE, "p4", null) == "" and g.is_party_leader("p3"), "inviting without a party creates one")
+	var p3_party := g.party_of("p3")
+	g._host_request("p4", Groups.Op.RESPOND, p3_party, true)
+	Session._reserve(Session.roster.p3)
+	g._host_reconcile()
+	check(g.party_leader(p3_party) == "p4" and g.party_of("p3") == p3_party, "leader away: leadership passes, membership stays")
+	check(g.team_of("p3") >= 0 and g.color_of("p3") >= 0, "reserved player keeps team and colour")
+	# Chat channels
+	var team_mates := g.chat_recipients("host", "team")
+	check(team_mates.has("host") and team_mates.all(func(u: String) -> bool: return g.team_of(u) == g.team_of("host")), "team chat: teammates only")
+	check(g.chat_recipients("p4", "party") == ["p4"], "party chat: connected members only (p3 is away)")
+	check(g.chat_problem("p2", "party") != "" and g.chat_channels("p2") == ["global", "team"], "no party, no party channel")
+	g.config.team_chat = false
+	check(g.chat_problem("host", "team") != "", "team chat disabled by configuration")
+	g.config.team_chat = true
+	# Snapshot round trip
+	var section: Variant = g._capture_section({})
+	check(Groups.validate_section(section) == "", "section valid")
+	var before := [g.teams.duplicate(), g.colors.duplicate(), str(g.parties)]
+	g.teams.clear()
+	g.colors.clear()
+	g.parties.clear()
+	g._restore_section(section, {as_host = true})
+	check(g.teams == before[0] and g.colors == before[1] and str(g.parties) == before[2], "a new host restores teams, colours and parties")
+	# Departure, lobby-only changes, late joiners, start check
+	Session.roster.erase("p3")
+	g._host_reconcile()
+	check(not g.teams.has("p3") and g.party_members(p3_party) == ["p4"], "departed player removed from tables")
+	Session.state = Session.State.ACTIVE
+	check(g._host_request("p2", Groups.Op.SET_TEAM, 1, null) == Groups.LOBBY_ONLY, "changes only in the lobby")
+	g.config.auto_assign = false
+	Session._add_roster_entry("late", 9, "Late", false)
+	g._host_reconcile()
+	check(g.team_of("late") >= 0, "late joiner in a running match gets a team")
+	Session.state = Session.State.LOBBY
+	Session._add_roster_entry("new", 10, "New", false)
+	g._host_reconcile()
+	check(g.team_of("new") == -1 and g.ready_problem("new") != "" and g.start_problem() != "", "manual-only lobby: a team is needed to be ready and to start")
+	Session._host_set_ready("new", true)
+	check(not Session.roster.new.ready, "ready refused without a team")
+	Session._reset_session()
+	Groups._reset()
+	check(Groups.teams.is_empty() and Groups.parties.is_empty(), "reset")
+
+
+## The groups state packet stays far below the 1170-byte EOS packet with eight players, four
+## parties and the maximum of open invitations; malformed packets are rejected.
+func test_group_packets() -> void:
+	_groups_lobby(["0123456789abcdef0123456789abcd00", "0123456789abcdef0123456789abcd01", "0123456789abcdef0123456789abcd02",
+		"0123456789abcdef0123456789abcd03", "0123456789abcdef0123456789abcd04", "0123456789abcdef0123456789abcd05",
+		"0123456789abcdef0123456789abcd06", "0123456789abcdef0123456789abcd07"])
+	var ids := Groups.players()
+	for i in 4:
+		Groups.parties[i + 1] = {leader = ids[i * 2], members = [ids[i * 2], ids[i * 2 + 1]]}
+	for i in Groups.MAX_INVITES:
+		Groups.invites.append({party = (i % 4) + 1, target = ids[(i + 3) % 8], from = ids[(i % 4) * 2], expires_msec = Time.get_ticks_msec() + 30000})
+	var packet := Groups.encode_state()
+	var size := var_to_bytes(packet).size()
+	check(size + RPC_HEADROOM <= 700, "groups state %d bytes" % size)
+	check(var_to_bytes(Groups.config.to_wire()).size() + RPC_HEADROOM <= EOS_PACKET_LIMIT, "groups config fits one packet")
+	var st := Groups.decode_state(packet)
+	check(st.teams == Groups.teams and st.colors == Groups.colors and st.parties.size() == 4 and st.invites.size() == Groups.MAX_INVITES, "state round trip")
+	check(str(st.parties[1].leader) == ids[0] and (st.parties[1].members as Array).has(ids[1]), "party leader and members on the wire")
+	check(Groups.decode_state({u = ["a"], p = PackedInt32Array(), g = PackedByteArray(), i = PackedByteArray()}).is_empty(), "size mismatch rejected")
+	check(Groups.decode_state({u = [1], p = PackedInt32Array([0]), g = PackedByteArray(), i = PackedByteArray()}).is_empty(), "non-string id rejected")
+	check(Groups.decode_state("x").is_empty(), "non-dictionary rejected")
+	var cfg := GroupConfig.from_wire(Groups.config.to_wire())
+	check(cfg != null and cfg.team_count == Groups.config.team_count and cfg.team_names == Groups.config.team_names, "config round trip")
+	check(GroupConfig.from_wire({tc = 99, tn = ["x".repeat(80)], tcap = [99], tcol = [99]}).team_count == GroupConfig.MAX_TEAMS, "config values clamped")
+	print("  groups state %d bytes for 8 players, 4 parties, %d invitations" % [size, Groups.MAX_INVITES])
+	Session._reset_session()
+	Groups._reset()

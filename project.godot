@@ -27,6 +27,12 @@ vote_kick_min_players=3
 vote_kick_duration_sec=30.0
 vote_kick_cooldown_sec=60.0
 
+[appearance]
+
+color_mode="selectable"
+allow_duplicate_colors=false
+palette="res://game/appearance/default_skin_palette.tres"
+
 [audio]
 
 driver/enable_input=true
@@ -42,6 +48,7 @@ Online="*res://net/online.gd"
 StateSync="*res://net/state/state_sync.gd"
 Session="*res://net/session.gd"
 WorldSync="*res://net/world_sync.gd"
+Groups="*res://net/groups/groups.gd"
 GameNoise="*res://game/noise/game_noise.gd"
 Audio="*res://audio/audio_manager.gd"
 Acoustics="*res://audio/acoustics/acoustics.gd"
@@ -220,6 +227,26 @@ chat_burst_window_sec=5.0
 
 hidden=PackedStringArray()
 
+[nameplates]
+
+enabled=true
+visibility="all"
+max_distance=25.0
+vertical_offset=0.25
+text_size=20
+distance_scaling=true
+min_scale=0.65
+fade=true
+occlusion=true
+show_local_third_person=false
+
+[parties]
+
+enabled=true
+max_size=4
+text_chat=true
+invite_timeout_sec=60.0
+
 [physics]
 
 3d/physics_engine="Jolt Physics"
@@ -241,6 +268,20 @@ max_players=8
 logo=""
 menu_background=""
 menu_background_color=Color(0.1, 0.1, 0.1, 1)
+
+[teams]
+
+enabled=true
+count=2
+names=PackedStringArray("Team 1", "Team 2", "Team 3", "Team 4", "Team 5", "Team 6", "Team 7", "Team 8", "Team 9", "Team 10")
+capacities=PackedInt32Array(4, 4, 4, 4, 4, 4, 4, 4, 4, 4)
+colors=PackedStringArray("Blue", "Red", "Green", "Yellow", "Orange", "Purple", "Pink", "Cyan", "White", "Black")
+manual_selection=true
+auto_assign=true
+auto_balance=false
+host_assignment=true
+color_override=false
+text_chat=true
 
 [rendering]
 

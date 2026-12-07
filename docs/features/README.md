@@ -12,6 +12,7 @@ Read only the categories relevant to the current task (CLAUDE.md §3).
 | [networking.md](networking.md) | EOS integration (EOSG), credentials, configuring another game's EOS project, initialization, authentication/identity, provider abstraction, P2P transport |
 | [communication.md](communication.md) | Text chat, voice architecture (EOS RTC manual audio), microphone, transmission modes, lobby/proximity voice, speaking intensity, remote voice routing, devices, recorder |
 | [administration.md](administration.md) | Player Stats & Management (Tab), per-player volume/mute UI, host global mute, kick and session exclusion, vote kick, restart match, return to lobby, end session |
+| [groups.md](groups.md) | v1.1.0: parties, teams and player skin colours (configuration, rules, sync, recovery, queries for games) |
 | [sessions.md](sessions.md) | Session states, host authority, join handshake, roster, ready/start, chat, ping, leave/failure handling |
 | [recovery.md](recovery.md) | Batch 04: recovery architecture, state registry and snapshots, late joining, reservations and reconnection, host transfer and migration, freeze, recovery UI and limits |
 | [audio.md](audio.md) | Audio buses, volumes, audio manager, sound library, positional audio, movement sounds, gameplay noise, generated placeholder assets and replacement |

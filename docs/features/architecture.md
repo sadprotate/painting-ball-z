@@ -19,7 +19,7 @@
 | `config/` | `eos_credentials.example.cfg` (in Git); the real `eos_credentials.cfg` is gitignored and packed only into exports (networking.md) | — |
 | `docs/` | `features/`: permanent template documentation (start with template_guide.md); `batchNN/`: historical batch records (brief, status, playtests, bug register). CLAUDE.md is the permanent development instruction file | — |
 
-Autoload order (project.godot `[autoload]`): `EOSGRuntime` (EOSG runtime, ticks the SDK) → `Profile` → `Settings` → `InputDevices` (Batch 05: applies saved bindings, controllers) → `Online` → `StateSync` (Batch 04, before `Session`, which registers its state section and listens to it) → `Session` (child node `Recovery` = `SessionRecovery`) → `WorldSync` → `GameNoise` → `Audio` → `Acoustics` → `Voice` → `Admin`.
+Autoload order (project.godot `[autoload]`): `EOSGRuntime` (EOSG runtime, ticks the SDK) → `Profile` → `Settings` → `InputDevices` (Batch 05: applies saved bindings, controllers) → `Online` → `StateSync` (Batch 04, before `Session`, which registers its state section and listens to it) → `Session` (child node `Recovery` = `SessionRecovery`) → `WorldSync` → `Groups` (v1.1.0: parties, teams, skin colours; groups.md) → `GameNoise` → `Audio` → `Acoustics` → `Voice` → `Admin`.
 
 Identity rules: the authenticated provider ID (EOS Product User ID) is the stable player identity; display names (`Settings`), transient multiplayer peer IDs and host authority are separate fields and never used as identity. Session state is kept in plain dictionaries keyed by stable ID; Batch 04 serializes it through the state registry for late join, reconnection and host migration (recovery.md). Recovery configuration: `[online]` keys `reservation_sec`, `reconnect_enabled`, `recovery_timeout_sec`, `reconnect_attempt_timeout_sec`, `late_join_sync_timeout_sec`, `migration_rejoin_sec`, `freeze_timeout_sec`, `host_transfer_reply_sec`, `handover_timeout_sec`, `sign_in_attempts`.
 
@@ -36,6 +36,7 @@ Identity rules: the authenticated provider ID (EOS Product User ID) is the stabl
 | Interaction infrastructure, doors, switches, lights, signs, voice devices, recorder | `game/interaction/`, `game/objects/`, `game/lighting/` |
 | Voice communication | `Voice` (`audio/voice/`), transports in `net/eos/eos_voice_transport.gd` and `net/local/peer_voice_transport.gd` |
 | Audio buses, sound library, propagation | `Audio` (`audio/audio_manager.gd`), `Acoustics` (`audio/acoustics/`) |
+| Parties, teams, player skin colours (v1.1.0) | `Groups` (`net/groups/`), `SkinPalette` (`game/appearance/`); Session asks `Groups` for ready/start checks and chat channels |
 | Administration (management panel rules, votes) | `Admin` (`net/admin/`); host match controls live in `Session` |
 | Settings, input actions, devices, video/graphics | `Settings`, `InputActions`, `InputDevices`, `VideoSettings`, `GraphicsSettings` (`core/`) |
 | UI components and theme | `ui/` (`UIKit`, `ModalDialog`, screens, settings pages) |

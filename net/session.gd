@@ -276,7 +276,14 @@ func all_ready() -> bool:
 
 
 func can_start() -> bool:
-	return is_host and state == State.LOBBY and all_ready()
+	return is_host and state == State.LOBBY and all_ready() and Groups.start_problem() == ""
+
+
+## Host: makes a player unready (Groups: a team change needs a new Ready).
+func clear_ready(user_id: String) -> void:
+	if is_host and roster.has(user_id) and roster[user_id].ready:
+		roster[user_id].ready = false
+		_broadcast_roster()
 
 
 func connection_status_text() -> String:
@@ -1263,6 +1270,9 @@ func _rpc_set_ready(value: Variant) -> void:
 
 
 func _host_set_ready(user_id: String, value: bool) -> void:
+	if value and Groups.ready_problem(user_id) != "":
+		notice(user_id, Groups.ready_problem(user_id))  # v1.1.0: a team is needed first (groups.md)
+		return
 	if roster.has(user_id) and roster[user_id].ready != value:
 		roster[user_id].ready = value
 		_broadcast_roster()
@@ -1277,6 +1287,10 @@ func start_match() -> String:
 		return "The match cannot start right now."
 	if not all_ready():
 		return "Everyone, including the host, must be ready."
+	var groups_problem := Groups.start_problem()
+	if groups_problem != "":
+		return groups_problem
+	Groups.prepare_start()  # automatic team balancing, when enabled (groups.md)
 	_launch_match()
 	return ""
 
@@ -1458,6 +1472,18 @@ func local_notice(text: String) -> void:
 func notice(user_id: String, text: String) -> void:
 	if is_host and is_in_session():
 		_notice(user_id, text)
+
+
+## Host: a private information line to one player (shown like a system line, not as an error;
+## party invitations and replies, groups.md).
+func info(user_id: String, text: String) -> void:
+	if not is_host or not is_in_session():
+		return
+	var entry := {kind = "system", user_id = "", name = "", text = text}
+	if user_id == local_user_id():
+		_receive_chat(entry)
+	elif roster.has(user_id) and int(roster[user_id].peer_id) > 1 and link_up():
+		_rpc_chat.rpc_id(roster[user_id].peer_id, entry)
 
 
 func _begin_loading(id: int) -> void:

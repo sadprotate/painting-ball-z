@@ -1,0 +1,60 @@
+# Parties, teams and player skin colours (v1.1.0)
+
+Reusable, game-neutral group infrastructure: lobby parties, teams and the colour of each player's character model. Team mechanics (scoring, friendly fire, objectives, team abilities, team spawning rules, victory or defeat) are never part of MFT; games add them on top of the queries below. Voice never depends on these groups (communication.md). The interface shows all of it as grayscale text; colour appears only on the character model (CLAUDE.md §5).
+
+## Components
+
+| Path | Class / autoload | Role |
+| --- | --- | --- |
+| `net/groups/groups.gd` | autoload `Groups` (after `WorldSync`) | Host-authoritative state, requests, sync, snapshot section, queries |
+| `net/groups/group_rules.gd` | `GroupRules` (static) | Pure rules on plain dictionaries: capacity, balance, automatic and party-aware teams, balancing, colours, leadership order |
+| `net/groups/group_config.gd` | `GroupConfig` | Configuration from project settings; wire form sent by the host |
+| `game/appearance/skin_palette.gd` | `SkinPalette` (Resource) | Colour names and colours; `default_skin_palette.tres` = the ten defaults |
+
+## Configuration (project settings; Project Settings > Advanced)
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `teams/enabled` | true | Team system on/off. Off: no team rows, no team chat, nameplate team modes fall back to all players |
+| `teams/count` | 2 | Number of teams, 1–10 |
+| `teams/names` | Team 1 … Team 10 | Names (first `count` used; empty = "Team N"; max 24 printable characters) |
+| `teams/capacities` | 4 each | Places per team; 0 = only the lobby capacity limits it |
+| `teams/colors` | Blue, Red, Green, … | Team skin colour by palette name (used with `color_override`) |
+| `teams/manual_selection` | true | Players pick their team in the lobby |
+| `teams/auto_assign` | true | Joining players get a team automatically (party-aware); accepting a party invitation moves the player to the party's team when it has room |
+| `teams/auto_balance` | false | Manual changes may not make teams uneven (sizes may differ by one); the host balances at match start |
+| `teams/host_assignment` | true | The host can move players between teams and balance them |
+| `teams/color_override` | false | Team colour replaces the player's own colour |
+| `teams/text_chat` | true | Team text chat channel |
+| `parties/enabled` | true | Party system on/off |
+| `parties/max_size` | 4 | Members per party, 2–8 (open invitations count) |
+| `parties/text_chat` | true | Party text chat channel |
+| `parties/invite_timeout_sec` | 60 | An unanswered invitation expires (10–255 s) |
+| `appearance/color_mode` | selectable | `selectable` (players choose), `automatic` (host assigns distinct colours), `shades` (original MFT neutral grays by join order), `uniform` (everyone the same neutral gray: anonymous look) |
+| `appearance/allow_duplicate_colors` | false | Several players may use one colour |
+| `appearance/palette` | `res://game/appearance/default_skin_palette.tres` | `SkinPalette` (≤ 10 colours; same order in every build of a game, indices travel on the network) |
+
+The host sends its configuration to each client (`_rpc_config`), so every peer shows and pre-checks the host's rules; only the host enforces them.
+
+## Rules
+- **Authority:** clients call `Groups.request_team/request_color/create_party/invite/respond_invite/leave_party/remove_from_party`; one RPC (`_rpc_request(op, a, b)`) reaches the host, which maps the sender's peer to its roster identity (`Session.user_for_peer`), checks types and values, and answers refusals with a private chat notice. Host only: `assign_team`, `balance_teams`. Every change happens only in the lobby (`Groups.LOBBY_ONLY`).
+- **Teams:** a full team (configured capacity, never above the lobby capacity) is refused; with balancing a move that would make sizes differ by more than one (and not reduce the difference) is refused. A team change makes the player unready (`Session.clear_ready`). Ready needs a team (`Groups.ready_problem`); the start needs every connected player on a team unless balancing places them (`Groups.start_problem`), then `Groups.prepare_start()` balances when `auto_balance` is on. Reserved players keep their team. Return to lobby keeps teams (ready resets as before). A late joiner in a running match always gets an automatic team (smallest with room); with no room it has none (logged).
+- **Automatic team** (`GroupRules.auto_team`): the team most of the player's party is on when it has room and balance allows (`party_team`), else the smallest team with room (lowest index first).
+- **Balancing** (`GroupRules.balanced`): places players without a team, then moves the latest joiners from the largest to the smallest team until sizes differ by at most one; a solo player moves first, then a whole party smaller than the gap, and a party is split only when nothing else evens the teams.
+- **Parties:** create (one party per player), invite (leader only; inviting without a party creates one; the target must be connected; members + open invitations ≤ `max_size`; at most 16 open invitations in the session), accept (leaves a previous party) or decline, leave, leader removes a member. Leadership passes to the earliest connected member when the leader leaves, is removed or disconnects (reserved); the reserved player stays a member and is no longer leader when it returns. An empty party ends. Invitations end when they expire, when their target or inviter disconnects or leaves, or when the party ends. Parties exist only within the session; they are not stored.
+- **Colours:** joining players get their saved preference (host) or the first colour nobody uses; clients ask for their saved preference once per session (`[player] skin_color` in the local settings, by name). With duplicates disallowed a used colour is refused. With the team override, the team's colour is shown and own colour requests are refused while the player has a team. `shades`/`uniform` keep the neutral appearance.
+- **Effective colour** (`Groups.skin_color(user_id)` → Color or null): team colour (override and a team) → own colour (`selectable`/`automatic`) → null (neutral).
+
+## Synchronization and recovery
+- Live state: `_rpc_state` with the whole state after every change (deferred to once per frame) and to each new peer with the configuration. Format (`Groups.encode_state`): user ids once in join order, one int per player (team+1, colour+1, party id), parties as [id, leader index] bytes, invitations as [target index, party id, inviter index, seconds left] bytes: 512 bytes for eight players, four parties and 16 invitations (unit `test_group_packets`). `decode_state` rejects mismatched sizes, non-string ids, unknown indices.
+- Snapshot section `groups` (session scope, depends on `session`): teams, colours, parties with leaders and member order, invitations with time left. Captured by the host for the replicated session snapshot (`Session.mark_session_dirty` on every change); restored only by a new host (transfer or migration), whose `_host_reconcile` then drops players no longer in the roster, passes on leadership of reserved leaders and resends everything (`_on_host_changed`). Clients always take the newer `_rpc_state`.
+- Reconnection: a reserved player keeps its tables; nothing is resent except the normal state to its new peer.
+
+## Queries for games
+`team_of(user)`, `team_name(t)`, `team_members(t)`, `team_capacity(t)`, `are_teammates(a, b)`, `party_of(user)`, `party_leader(id)`, `party_members(id)`, `is_party_leader(user)`, `invites_for(user)`, `color_of(user)`, `skin_color_index(user)`, `skin_color(user)`, `color_label(user)`, `chat_channels(user)`; signal `changed`. Example (a game's friendly-fire rule, not in MFT): `if Groups.are_teammates(attacker, target): return`.
+
+## Tests
+- Unit `test_group_rules` (pure rules), `test_groups_host` (host flows incl. capacity, ready reset, colour rules, every party rule, leadership on away, chat recipients, lobby-only, late joiner, start check, section round trip), `test_group_packets` (512 B state, config, malformed packets): PASS (v1.1.0 Task 07).
+
+## History
+- v1.1.0 Tasks 04–07: configuration, palette, `GroupRules`, `Groups` autoload, parties, teams, Session ready/start hooks (`Session.clear_ready`, `Session.info`).

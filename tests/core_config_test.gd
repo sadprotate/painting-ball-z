@@ -6,10 +6,20 @@ var _failures := 0
 
 
 func _init() -> void:
-	_check("game name", Product.game_name() == "MFT")
-	_check("internal app id separate from the display name (Batch 06 Task 48)", Product.app_id() == "MFT")
+	# Painting Ball Z identity (PBZ-00 initialization; architecture.md "Product configuration").
+	_check("game name", Product.game_name() == "Painting Ball Z")
+	_check("internal app id separate from the display name (MFT Batch 06 Task 48)", Product.app_id() == "PBZ")
+	_check("studio", Product.studio_name() == "Sad Dev")
+	_check("initial game version", Product.version() == "0.0.1" and Product.numeric_version() == "0.0.1.0")
+	_check("template origin recorded", Product.template_origin() == "MFT 1.1.0")
+	_check("executable name", Product.executable_name() == "PBZ")
+	_check("inherited network protocol kept", Product.protocol_version() == 5)
 	_check("data namespace fixed, independent of the display name", bool(ProjectSettings.get_setting("application/config/use_custom_user_dir", false))
-		and OS.get_user_data_dir().replace("\\", "/").ends_with("Godot/app_userdata/MFT"))
+		and OS.get_user_data_dir().replace("\\", "/").ends_with("Sad Dev/PBZ"))
+	_check("data namespace not MFT's or O.N.L.Y.'s", not OS.get_user_data_dir().replace("\\", "/").ends_with("app_userdata/MFT")
+		and not OS.get_user_data_dir().replace("\\", "/").ends_with("Sad Dev/ONLY"))
+	_check("lobby ID prefix is the PBZ app id", LobbyCode.lobby_id_for("7K2QP9") == "PBZ7K2QP9")
+	_check("window title", Product.title() == "Painting Ball Z 0.0.1")
 	_check("version set", Product.version() != "" and Product.version() != "0.0.0")
 	_check("numeric version 4 parts", Product.numeric_version().split(".").size() == 4)
 	_check("protocol >= 1", Product.protocol_version() >= 1)

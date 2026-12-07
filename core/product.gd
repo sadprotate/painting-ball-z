@@ -8,7 +8,8 @@ extends RefCounted
 ##   application/config/name      display name (window title, menus, EOS product name, export)
 ##   application/config/custom_user_dir_name  local data folder (settings, EOS identity, logs)
 ##   product/app_id               internal application ID (lobby search, joining, snapshots)
-##   product/template_origin      template provenance, e.g. "MFT 1.0.0" (diagnostics only)
+##   product/executable_name      file name of the exported exe, .pck and package (export only)
+##   product/template_origin      template provenance, e.g. "MFT 1.1.0" (diagnostics only)
 ##   application/config/version   game/application version (menus, diagnostics, export)
 ##   application/config/icon      application icon (window, taskbar, exported executable)
 ##   product/*                    studio name, network protocol version, player limits, logo,
@@ -22,16 +23,26 @@ const HARD_MAX_PLAYERS := 8
 
 
 static func game_name() -> String:
-	return str(ProjectSettings.get_setting("application/config/name", "MFT"))
+	return str(ProjectSettings.get_setting("application/config/name", "Painting Ball Z"))
 
 
 ## Internal application identifier (product/app_id): what makes two builds the same game for
 ## lobby search, joining and snapshots (EOS lobby bucket, handshake, provider lobby IDs). Separate
-## from the display name, so renaming the game changes nothing players depend on. A new game
-## sets its own value once; MFT keeps "MFT" (architecture.md "Identity").
+## from the display name, so renaming the game changes nothing players depend on. Painting Ball Z
+## uses "PBZ" (MFT uses "MFT", O.N.L.Y. "ONLY"; architecture.md "Product configuration").
 static func app_id() -> String:
 	var value := str(ProjectSettings.get_setting("product/app_id", "")).strip_edges()
 	return value if value != "" else game_name()
+
+
+## File name (without extension) of the exported executable, .pck and Windows package
+## (product/executable_name, e.g. "PBZ" -> PBZ.exe). Empty = the game name without characters
+## Windows forbids in file names. tools/export_windows.ps1 applies the same rule.
+static func executable_name() -> String:
+	var value := str(ProjectSettings.get_setting("product/executable_name", "")).strip_edges()
+	if value == "":
+		value = game_name()
+	return RegEx.create_from_string("[\\\\/:*?\"<>|]").sub(value, "", true).strip_edges().rstrip(".")
 
 
 static func version() -> String:

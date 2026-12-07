@@ -22,7 +22,7 @@ The four classes below are kept current as roadmap tasks land. "Inherited" means
 | Inherited | Painting Ball Z requirement | Task |
 | --- | --- | --- |
 | Late join (`online/default_late_join=true`, Host dialog option) | Done (PBZ-008): `online/late_join_allowed=false`, option removed; reconnection stays | PBZ-008 |
-| Voice chat (`Voice`, voice devices, intercoms, radios, recorder, push-to-talk, voice settings) | Removed from the game; text chat and moderation stay | PBZ-009 |
+| Voice chat (`Voice`, voice devices, intercoms, radios, recorder, push-to-talk, voice settings) | Done (PBZ-009): `communication/voice_enabled=false`, no RTC room/transport/microphone, `push_to_talk` removed, Voice settings hidden, voice UI hidden; text chat and moderation stay (communication.md). Demo voice devices and recorder go with PBZ-010 | PBZ-009 |
 | Third-person view (`game/third_person_enabled=true`), sprint and stamina | Removed | PBZ-010 |
 | Demonstration map `world/test_map/` (beach ball, doors, switches, lights, signs, flashlight, sound station) | Isolated as test fixtures; replaced by a graybox arena, then generated arenas | PBZ-010, PBZ-176 |
 | Input actions `sprint` (Left Shift), `throw` (left mouse), `drop`, `flashlight`, `toggle_view`, `push_to_talk` | Shift = dodge, left mouse = fire; new `fire`, `reload`, `dodge` actions with controller defaults | PBZ-009, PBZ-010, PBZ-015, PBZ-030, PBZ-033 |
@@ -66,7 +66,7 @@ Rules for every new system (CLAUDE.md §4.2), using the inherited extension poin
 | `net/state/`, `net/recovery/` | State registry and snapshot transfer (`StateSync`), recovery state machine, session recovery, host selection, rejoin record (recovery.md) | No |
 | `net/groups/`, `net/admin/` | Parties, teams and colours (`Groups`); administration and votes (`Admin`) | No |
 | `addons/epic-online-services-godot/` | Third-party EOSG GDExtension (patched, see networking.md) | Yes |
-| `audio/` | Audio manager (`Audio`), sound library resource, voice (`audio/voice/`, to be removed from the game by PBZ-009), acoustics (`audio/acoustics/`) | No |
+| `audio/` | Audio manager (`Audio`), sound library resource, voice (`audio/voice/`, disabled in Painting Ball Z by PBZ-009, kept internally), acoustics (`audio/acoustics/`) | No |
 | `assets/audio/` | Generated placeholder sounds: `ui/`, `music/`, `player/`, `interactions/`, `environment/`. Demo-only: `interactions/ball_*` | No |
 | `ui/` | Theme, screens, dialogs, overlays, HUD (no networking calls except through `Session`/`Online`/`Admin`/`Voice`) | No |
 | `game/` | Reusable gameplay systems: player character, rig, camera, stamina, interaction, networked objects, surfaces, appearance, gameplay noise, `MatchWorld` | No |
@@ -93,7 +93,7 @@ Identity rules: the authenticated provider ID (EOS Product User ID) is the stabl
 | World synchronization, interaction requests, prop ownership | `WorldSync` (`net/world_sync.gd`), `NetProp` (`game/objects/net_prop.gd`) |
 | Character controller, camera, stamina, rig, nameplate | `game/player/` |
 | Interaction infrastructure, doors, switches, lights, signs, voice devices, recorder | `game/interaction/`, `game/objects/`, `game/lighting/` |
-| Voice communication (to be removed from the game, PBZ-009) | `Voice` (`audio/voice/`), transports in `net/eos/eos_voice_transport.gd` and `net/local/peer_voice_transport.gd` |
+| Voice communication (disabled by PBZ-009, internal only) | `Voice` (`audio/voice/`), transports in `net/eos/eos_voice_transport.gd` and `net/local/peer_voice_transport.gd` |
 | Audio buses, sound library, propagation | `Audio` (`audio/audio_manager.gd`), `Acoustics` (`audio/acoustics/`) |
 | Parties, teams, player skin colours | `Groups` (`net/groups/`), `SkinPalette` (`game/appearance/`); Session asks `Groups` for ready/start checks and chat channels |
 | Administration (management panel rules, votes) | `Admin` (`net/admin/`); host match controls live in `Session` |

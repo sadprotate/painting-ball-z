@@ -50,9 +50,13 @@ func _ready() -> void:
 	_close_button = UIKit.button("Close", close, &"back")
 	header.add_child(_close_button)
 	box.add_child(header)
-	box.add_child(UIKit.label("Ping: round trip to the host, measured by the host. Volume and mute apply only to what you hear.", &"DimLabel", true))
+	var voice_on := Product.voice_enabled()  # Painting Ball Z: off (PBZ-009), no voice columns
+	box.add_child(UIKit.label("Ping: round trip to the host, measured by the host." + (" Volume and mute apply only to what you hear." if voice_on else ""), &"DimLabel", true))
 	var columns := UIKit.hbox(8)
-	for column: Array in [["Player", NAME_WIDTH], ["Ping", PING_WIDTH], ["Voice", VOICE_WIDTH], ["Your volume", VOLUME_WIDTH + 52]]:
+	var headings: Array = [["Player", NAME_WIDTH], ["Ping", PING_WIDTH]]
+	if voice_on:
+		headings.append_array([["Voice", VOICE_WIDTH], ["Your volume", VOLUME_WIDTH + 52]])
+	for column: Array in headings:
 		var l := UIKit.label(column[0], &"DimLabel")
 		l.custom_minimum_size.x = column[1]
 		columns.add_child(l)
@@ -125,12 +129,14 @@ func _rebuild() -> void:
 		var ping := UIKit.label("", &"DimLabel")
 		ping.custom_minimum_size.x = PING_WIDTH
 		row.add_child(ping)
-		var voice := UIKit.label("", &"DimLabel")
-		voice.custom_minimum_size.x = VOICE_WIDTH
-		voice.clip_text = true
-		row.add_child(voice)
-		var widgets := {ping = ping, voice = voice}
-		if user_id != me:
+		var widgets := {ping = ping}
+		if Product.voice_enabled():
+			var voice := UIKit.label("", &"DimLabel")
+			voice.custom_minimum_size.x = VOICE_WIDTH
+			voice.clip_text = true
+			row.add_child(voice)
+			widgets.voice = voice
+		if user_id != me and Product.voice_enabled():
 			var prefs := Voice.player_prefs(user_id)
 			var slider := HSlider.new()
 			slider.min_value = 0
@@ -149,6 +155,7 @@ func _rebuild() -> void:
 			var mute := UIKit.button("", func() -> void: Voice.set_player_muted(user_id, not Voice.player_prefs(user_id).muted))
 			row.add_child(mute)
 			widgets.mute = mute
+		if user_id != me:
 			if not entry.host and Admin.vote_kick_enabled():
 				var vote := UIKit.button("Vote Kick", _vote_kick.bind(user_id))
 				row.add_child(vote)
@@ -160,14 +167,15 @@ func _rebuild() -> void:
 				host_menu.flat = false
 				host_menu.focus_mode = Control.FOCUS_ALL  # B06-U07
 				var popup := host_menu.get_popup()
-				popup.add_item("Mute for All", HostAction.GLOBAL_MUTE)
+				if Product.voice_enabled():
+					popup.add_item("Mute for All", HostAction.GLOBAL_MUTE)
 				popup.add_item("Make Host", HostAction.MAKE_HOST)
 				popup.add_separator()
 				popup.add_item("Kick", HostAction.KICK)
 				popup.id_pressed.connect(_host_action.bind(user_id))
 				row.add_child(host_menu)
 				widgets.host_menu = host_menu
-		else:
+		elif Product.voice_enabled():
 			var none := UIKit.label("—", &"DimLabel")
 			none.custom_minimum_size.x = VOLUME_WIDTH + 52
 			row.add_child(none)
@@ -190,12 +198,14 @@ func _update() -> void:
 			continue
 		var widgets: Dictionary = _rows[user_id]
 		(widgets.ping as Label).text = _ping_text(entry)
-		(widgets.voice as Label).text = _voice_text(user_id)
+		if widgets.has("voice"):
+			(widgets.voice as Label).text = _voice_text(user_id)
 		if widgets.has("mute"):
 			(widgets.mute as Button).text = "Unmute" if Voice.player_prefs(user_id).muted else "Mute"
 		if widgets.has("host_menu"):
 			var popup := (widgets.host_menu as MenuButton).get_popup()
-			popup.set_item_text(popup.get_item_index(HostAction.GLOBAL_MUTE), "Unmute for All" if entry.get("muted", false) else "Mute for All")
+			if popup.get_item_index(HostAction.GLOBAL_MUTE) >= 0:
+				popup.set_item_text(popup.get_item_index(HostAction.GLOBAL_MUTE), "Unmute for All" if entry.get("muted", false) else "Mute for All")
 			var unavailable: bool = Session.is_away(user_id) or Session.recovery.is_active() \
 					or Session.recovery_node.pending_offer_to() != "" \
 					or (Session.state == Session.State.ACTIVE and not entry.get("loaded", false))

@@ -45,7 +45,6 @@ static var actions: Array[Dictionary] = [
 	{id = &"drop", label = "Drop", group = "Actions"},
 	{id = &"throw", label = "Throw", group = "Actions"},
 	{id = &"flashlight", label = "Flashlight", group = "Actions"},
-	{id = &"push_to_talk", label = "Push-to-Talk", group = "Communication", context = Context.VOICE, hold = true},
 	{id = &"chat_open", label = "Text Chat", group = "Communication"},
 	{id = &"player_management", label = "Player Stats & Management", group = "Interface"},
 	{id = &"toggle_diagnostics", label = "Diagnostics", group = "Interface", context = Context.GLOBAL},

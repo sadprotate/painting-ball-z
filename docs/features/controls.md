@@ -1,6 +1,6 @@
 # Controls and input
 
-**Painting Ball Z (PBZ-00 note):** inherited bindings, unchanged so far. Conflicts with Painting Ball Z: `sprint` uses Left Shift (Painting Ball Z dodge) and `throw` uses the left mouse button (Painting Ball Z fire). PBZ-009 and PBZ-010 retire `push_to_talk`, `sprint`, `toggle_view`, `throw`, `drop` and `flashlight`; PBZ-015, PBZ-030 and PBZ-033 add `dodge`, `fire` and `reload` with controller defaults. Tab stays the scoreboard plus management.
+**Painting Ball Z (PBZ-00 note):** inherited bindings. Conflicts with Painting Ball Z: `sprint` uses Left Shift (Painting Ball Z dodge) and `throw` uses the left mouse button (Painting Ball Z fire). PBZ-009 removed `push_to_talk` (action, `[input]` entry, registry row and its LB default; `Voice` ignores input without it); PBZ-010 retires `sprint`, `toggle_view`, `throw`, `drop` and `flashlight`; PBZ-015, PBZ-030 and PBZ-033 add `dodge`, `fire` and `reload` with controller defaults. Tab stays the scoreboard plus management.
 
 ## Action registry (Batch 05 Task 30)
 Gameplay code reads only Input Map action names, never physical keys or buttons. Default bindings live in project.godot `[input]` (Project Settings > Input Map): keyboard/mouse events (WASD etc. as physical key codes, layout-independent) and one controller event per action (Xbox layout). `core/input_actions.gd` (`InputActions`, static) adds what the Input Map cannot express, per action: label, menu group, context (`GAMEPLAY`, `VOICE`, `GLOBAL`, `MENU`), whether it is listed on the Keybinds/Controller pages, rebindable, `required` (must keep a binding), `locked` (keyboard code that always stays: Escape for the menu), `hold` (held actions refuse the mouse wheel) and `stick` (analog actions using the stick deadzones). Development-only keys (DevTools F7–F9) are not actions and are never listed.
@@ -17,7 +17,6 @@ Gameplay code reads only Input Map action names, never physical keys or buttons.
 | `drop` | G | Y | drop held object |
 | `throw` | Left mouse | RT | throw held object |
 | `flashlight` | F | D-pad Up | flashlight |
-| `push_to_talk` | T | LB | push-to-talk (context VOICE) |
 | `chat_open` | Enter | D-pad Left | opens text chat |
 | `player_management` | Tab | View | Player Stats & Management |
 | `toggle_diagnostics` | F3 | D-pad Down | F3 overlay (context GLOBAL) |

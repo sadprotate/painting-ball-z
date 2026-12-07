@@ -8,9 +8,11 @@
 ## Objects pair (Batch 02): host_objects + client_objects check ball pickup, a refused competing
 ## pickup, throw with snapshot convergence and impact sounds/noise, door reach validation and
 ## sync, light switch, flashlight replication and release of a held ball when its holder leaves.
-## Recovery group (Batch 04): host_recover + client_recover + client_late_recover check late
-## joining with the authoritative state, an unexpected disconnect with reservation and
-## reconnection, a kick that excludes in a joinable running match, and an intentional leave.
+## Recovery group (Batch 04; Painting Ball Z PBZ-009 for PBZ-008): host_recover + client_recover +
+## client_cancel_recover check an unexpected disconnect with reservation and reconnection, Leave
+## during a reconnection (main menu at once, resources released; without a rejoin record the player
+## is a new joiner and is refused), an intentional leave that releases the place at once, and that
+## nobody can join the running match (no late joining).
 ## Groups (v1.1.0): host_groups + client_party_groups + client_solo_groups check automatic teams,
 ## a full team refused, colours (a used colour refused by the host, a free one applied everywhere),
 ## a party invitation and acceptance moving the member to the party's team, a non-leader invite
@@ -72,7 +74,7 @@ func _ready() -> void:
 		"client_target": ok = await _client_target()
 		"host_recover": ok = await _host_recover()
 		"client_recover": ok = await _client_recover()
-		"client_late_recover": ok = await _client_late_recover()
+		"client_cancel_recover": ok = await _client_cancel_recover()
 		"host_migrate": ok = await _host_migrate()
 		"client_succ_migrate": ok = await _client_succ_migrate()
 		"client_follow_migrate": ok = await _client_follow_migrate()
@@ -741,16 +743,20 @@ func _host_admin() -> bool:
 	if not await _step("host unaffected by client attempts", func() -> bool:
 			return Session.state == Session.State.LOBBY and Session.roster.size() == 2 and not Admin.vote_active() and not Session.roster[client].muted, 3): return false
 	# 2. Global mute in the lobby: the muted client's voice is not played; unmute restores it.
-	if Admin.set_global_mute(client, true) != "": return false
-	_mark("muted")
-	await _wait_mark("client_spoke_muted")
-	if not await _step("muted client not heard", func() -> bool: return not Voice.is_speaking(client) and not Voice.speakers.has(client), 2): return false
-	if Admin.set_global_mute(client, false) != "": return false
-	_mark("unmuted")
-	await _wait_mark("client_speaking_unmuted")
-	if not await _step("unmuted client heard", func() -> bool: return Voice.speakers.has(client) and Voice.is_speaking(client), 3): return false
-	await _wait_mark("client_spoke_unmuted")
-	Admin.set_global_mute(client, true)  # must survive restart and return to lobby
+	# Painting Ball Z (PBZ-009): voice is retired, so the voice moderation steps run only with
+	# communication/voice_enabled on; kick, restart, return to lobby and end session always run.
+	var voice := Product.voice_enabled()
+	if voice:
+		if Admin.set_global_mute(client, true) != "": return false
+		_mark("muted")
+		await _wait_mark("client_spoke_muted")
+		if not await _step("muted client not heard", func() -> bool: return not Voice.is_speaking(client) and not Voice.speakers.has(client), 2): return false
+		if Admin.set_global_mute(client, false) != "": return false
+		_mark("unmuted")
+		await _wait_mark("client_speaking_unmuted")
+		if not await _step("unmuted client heard", func() -> bool: return Voice.speakers.has(client) and Voice.is_speaking(client), 3): return false
+		await _wait_mark("client_spoke_unmuted")
+		Admin.set_global_mute(client, true)  # must survive restart and return to lobby
 	# 3. Match, then a full restart.
 	Session.set_ready(true)
 	if not await _step("all ready", func() -> bool: return Session.all_ready(), 20): return false
@@ -782,14 +788,14 @@ func _host_admin() -> bool:
 	if not await _step("fresh world after restart", func() -> bool:
 			return not door.is_open and ball.global_position.distance_to(ball_start) < 0.5 and Vector2(me.global_position.x - spawn.x, me.global_position.z - spawn.z).length() < 1.0 \
 				and me.stamina.ratio() > 0.99, 5): return false
-	if not await _step("mute and voice channel kept", func() -> bool: return Session.roster[client].muted and Voice.transport.is_connected_to_channel(), 3): return false
+	if voice and not await _step("mute and voice channel kept", func() -> bool: return Session.roster[client].muted and Voice.transport.is_connected_to_channel(), 3): return false
 	_mark("restarted")
 	await _wait_mark("client_checked_restart")
 	# 4. Return everyone to the lobby, then play again.
 	if Admin.return_to_lobby() != "": return false
 	if not await _step("back in the lobby", func() -> bool:
 			return Session.state == Session.State.LOBBY and WorldSync.world == null and not Session.all_ready() and Session.lobby_code() == code, 5): return false
-	if not await _step("mute kept in the lobby", func() -> bool: return Session.roster[client].muted and Voice.transport.is_connected_to_channel(), 3): return false
+	if voice and not await _step("mute kept in the lobby", func() -> bool: return Session.roster[client].muted and Voice.transport.is_connected_to_channel(), 3): return false
 	await _wait_mark("client_checked_lobby")
 	Session.set_ready(true)
 	if not await _step("all ready again", func() -> bool: return Session.all_ready(), 20): return false
@@ -799,7 +805,7 @@ func _host_admin() -> bool:
 	# 5. Kick: removal, cleanup, exclusion.
 	if Admin.kick(client) != "": return false
 	if not await _step("client removed", func() -> bool:
-			return Session.roster.size() == 1 and WorldSync.players.size() == 1 and Session.excluded.has(client) and not Voice.speakers.has(client), 5): return false
+			return Session.roster.size() == 1 and WorldSync.players.size() == 1 and Session.excluded.has(client) and not (voice and Voice.speakers.has(client)), 5): return false
 	if not await _step("removal message", func() -> bool: return _chat.any(func(t: String) -> bool: return t.contains("was removed by the host")), 3): return false
 	_mark("kicked")
 	await _wait_mark("client_rejoin_refused")
@@ -822,7 +828,8 @@ func _client_admin() -> bool:
 	var code := await _read_code()
 	if code == "" or Session.join_by_code(code) != "": return false
 	if not await _step("joined lobby", func() -> bool: return Session.state == Session.State.LOBBY, 60): return false
-	if not await _step("voice channel connected", func() -> bool: return Voice.transport.is_connected_to_channel(), 10): return false
+	var voice := Product.voice_enabled()  # PBZ-009: voice steps only with voice enabled
+	if voice and not await _step("voice channel connected", func() -> bool: return Voice.transport.is_connected_to_channel(), 10): return false
 	var host := str(Session.host_entry().user_id)
 	var refusals := [Admin.kick(host), Admin.set_global_mute(host, true), Admin.restart_match(), Admin.return_to_lobby(),
 		Admin.end_session(), Admin.start_vote_kick(host)]
@@ -831,18 +838,20 @@ func _client_admin() -> bool:
 	Admin._rpc_vote_start.rpc_id(1, host)  # bypasses the local check: the host must refuse it
 	if not await _step("host refuses a vote against the host", func() -> bool: return _chat.any(func(t: String) -> bool: return t.contains("The host cannot be vote-kicked")), 5): return false
 	_mark("client_tried_host_actions")
-	await _wait_mark("muted")
-	if not await _step("told it is muted", func() -> bool:
-			return Voice.local_status() == "Muted by the host" and not Voice.mic.is_requested(&"session") and _chat.any(func(t: String) -> bool: return t.contains("The host muted your voice")), 5): return false
-	await _speak(0.6, 0.0563)
-	if Voice.transmitting: return false
-	_mark("client_spoke_muted")
-	await _wait_mark("unmuted")
-	if not await _step("unmuted", func() -> bool: return Voice.local_status() != "Muted by the host" and Voice.mic.is_requested(&"session"), 5): return false
-	await _speak(0.5, 0.0563)
-	_mark("client_speaking_unmuted")
-	await _speak(1.0, 0.0563)
-	_mark("client_spoke_unmuted")
+	if voice:
+		await _wait_mark("muted")
+		if not await _step("told it is muted", func() -> bool:
+				return Voice.local_status() == "Muted by the host" and not Voice.mic.is_requested(&"session") and _chat.any(func(t: String) -> bool: return t.contains("The host muted your voice")), 5): return false
+		await _speak(0.6, 0.0563)
+		if Voice.transmitting: return false
+		_mark("client_spoke_muted")
+		await _wait_mark("unmuted")
+		if not await _step("unmuted", func() -> bool: return Voice.local_status() != "Muted by the host" and Voice.mic.is_requested(&"session"), 5): return false
+		await _speak(0.5, 0.0563)
+		_mark("client_speaking_unmuted")
+		await _speak(1.0, 0.0563)
+		_mark("client_spoke_unmuted")
+	elif not await _step("no microphone without voice", func() -> bool: return Voice.transport == null and not Voice.mic.is_requested(&"session"), 3): return false
 	Session.set_ready(true)
 	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 40): return false
 	if not await _step("both characters spawned", func() -> bool: return WorldSync.players.size() == 2 and WorldSync.local_player() != null, 10): return false
@@ -854,7 +863,7 @@ func _client_admin() -> bool:
 			return Session.state == Session.State.ACTIVE and Session.match_id != old_match and WorldSync.players.size() == 2 and WorldSync.local_player() != null, 40): return false
 	await get_tree().create_timer(0.5).timeout
 	if not await _step("fresh world on the client", func() -> bool:
-			return not (_entity_named(door_name) as Door).is_open and Voice.local_status() == "Muted by the host" and Voice.transport.is_connected_to_channel(), 5): return false
+			return not (_entity_named(door_name) as Door).is_open and (not voice or (Voice.local_status() == "Muted by the host" and Voice.transport.is_connected_to_channel())), 5): return false
 	_mark("client_checked_restart")
 	if not await _step("returned to the lobby", func() -> bool:
 			return Session.state == Session.State.LOBBY and WorldSync.world == null and WorldSync.local_player() == null \
@@ -865,12 +874,12 @@ func _client_admin() -> bool:
 	_mark("client_in_second_match")
 	if not await _step("removed by the host", func() -> bool:
 			return Session.state == Session.State.FAILED and Session.last_error_title == "Removed from session" and Session.last_error.contains("by the host"), 20): return false
-	if not await _step("voice and microphone released", func() -> bool: return Voice.transport.state == VoiceTransport.State.OFF and not Voice.mic.is_requested(&"session") and WorldSync.world == null, 5): return false
+	if not await _step("voice and microphone released", func() -> bool: return (not voice or Voice.transport.state == VoiceTransport.State.OFF) and not Voice.mic.is_requested(&"session") and WorldSync.world == null, 5): return false
 	Session.acknowledge_failure()
 	await _wait_mark("kicked")
 	if Session.join_by_code(code) != "": return false
-	# Late joining is off here, so the lobby check already refuses (Batch 04); exclusion in a
-	# joinable running match is covered by the recovery group (client_late_recover).
+	# Late joining is off (PBZ-008), so the lobby check already refuses; the host's exclusion check
+	# itself is covered by the admission unit tests (test_admission_rules).
 	if not await _step("rejoin refused", func() -> bool: return Session.state == Session.State.FAILED \
 			and (Session.last_error.contains("cannot rejoin") or Session.last_error.contains("late joining")), 60): return false
 	Session.acknowledge_failure()
@@ -1035,31 +1044,24 @@ func _join_and_ready(id_mark: String) -> bool:
 func _host_recover() -> bool:
 	_clear_marks()
 	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
-	Session.host_lobby({name = "E2E recovery", public = true, capacity = 4, late_join = true})
+	Session.host_lobby({name = "E2E recovery", public = true, capacity = 4, late_join = false})
 	if not await _step("lobby created", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
 	_write_code()
 	var early := (await _mark_wait("id_client_recover", 90)).strip_edges()
-	if not await _step("early client in roster", func() -> bool: return Session.roster.has(early), 60): return false
+	var second := (await _mark_wait("id_client_cancel_recover", 90)).strip_edges()
+	if not await _step("both clients in roster", func() -> bool: return Session.roster.has(early) and Session.roster.has(second), 60): return false
 	Session.set_ready(true)
 	if not await _step("all ready", func() -> bool: return Session.all_ready(), 30): return false
 	if Session.start_match() != "": return false
-	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE and WorldSync.players.size() == 2, 30): return false
-	var door_open := _toggle_first_door()  # changed before the late joiner arrives
-	_mark("door", "1" if door_open else "0")
-	_mark("match_started")
-	var late := (await _mark_wait("id_client_late_recover", 90)).strip_edges()
-	if not await _step("late joiner synchronized", func() -> bool: return Session.roster.has(late) and Session.roster[late].loaded \
-			and WorldSync.players.has(late), 60): return false
-	if not await _step("late joiner at a free spawn", func() -> bool:
-			var at: Vector3 = WorldSync.players[late].global_position
-			return at.distance_to(WorldSync.players[early].global_position) > 1.0 and at.distance_to(WorldSync.local_player().global_position) > 1.0, 5): return false
-	var seen := {reserved = false}
+	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE and WorldSync.players.size() == 3, 30): return false
+	var seen := {reserved = false, second_reserved = false}
 	Session.roster_changed.connect(func() -> void:
 		if Session.is_away(early) and Session.reservation_left(early) > 0.0 and WorldSync.players.has(early):
-			seen.reserved = true)
-	if not await _step("late joiner placed on a team with a colour", func() -> bool: return Groups.team_of(late) >= 0 and Groups.color_of(late) >= 0, 5): return false
+			seen.reserved = true
+		if Session.is_away(second) and Session.reservation_left(second) > 0.0 and WorldSync.players.has(second):
+			seen.second_reserved = true)
 	var early_groups := [Groups.team_of(early), Groups.color_of(early)]
-	_mark("late_loaded")
+	_mark("match_started")
 	if not await _step("early client reserved after its connection dropped (character kept)", func() -> bool: return seen.reserved, 40): return false
 	if Session.is_away(early) and not _nameplates_ok():  # checked only while it is still away
 		_log("away player's nameplate shown or missing")
@@ -1067,26 +1069,29 @@ func _host_recover() -> bool:
 	if not await _step("reservation announced", func() -> bool: return _chat.any(func(t: String) -> bool: return t.contains("lost connection")), 5): return false
 	if not await _step("early client back and synchronized", func() -> bool: return Session.roster.has(early) and not Session.is_away(early) \
 			and Session.roster[early].loaded, 40): return false
-	if not await _step("nameplates after late join and reconnection", _nameplates_ok, 5): return false
+	if not await _step("nameplates after reconnection", _nameplates_ok, 5): return false
 	if not await _step("team and colour kept through the reconnection", func() -> bool: return [Groups.team_of(early), Groups.color_of(early)] == early_groups \
 			and early_groups[0] >= 0, 5): return false
-	if Session.remove_player(late) != "": return false
-	if not await _step("kicked player removed without reservation", func() -> bool: return not Session.roster.has(late) \
-			and Session.reservation_left(late) < 0.0, 10): return false
-	if not await _step("kicked player's nameplate removed", func() -> bool: return not WorldSync.players.has(late) and _nameplates_ok(), 5): return false
-	await _mark_wait("late_rejoin_refused", 90)
-	if not await _step("excluded player not readmitted", func() -> bool: return not Session.roster.has(late) and Session.excluded.has(late), 2): return false
+	# Leave while reconnecting (second client): the host only sees the lost connection, so the place
+	# stays reserved until it expires; the player, now a new joiner, is refused (no late joining).
+	_mark("cancel_test")
+	if not await _step("place reserved after Leave during the reconnection", func() -> bool: return seen.second_reserved, 40): return false
+	await _mark_wait("cancel_done", 120)
+	if not await _step("refused player not readmitted", func() -> bool: return Session.is_away(second) and WorldSync.players.size() == 3, 2): return false
 	_mark("early_leave")
 	if not await _step("intentional leave releases the place at once", func() -> bool: return not Session.roster.has(early) \
-			and _chat.any(func(t: String) -> bool: return t.ends_with(" left.")), 20): return false
-	await _mark_wait("cancel_done", 120)  # the early client rejoins, drops and cancels its reconnection
+			and not WorldSync.players.has(early) and _chat.any(func(t: String) -> bool: return t.ends_with(" left.")), 20): return false
+	await _mark_wait("left_rejoin_refused", 90)
+	if not await _step("player who left not readmitted to the running match", func() -> bool: return not Session.roster.has(early) \
+			and not WorldSync.players.has(early), 2): return false
 	await Session.leave()
 	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
 
 
 func _client_recover() -> bool:
 	if not await _join_and_ready("id_client_recover"): return false
-	await _mark_wait("late_loaded", 150)
+	var code := await _read_code()
+	await _mark_wait("match_started", 150)
 	var before := WorldSync.local_player().global_position
 	var frozen := [false]
 	Session.recovery.phase_changed.connect(func(_p: RecoveryState.Phase, _q: RecoveryState.Phase) -> void:
@@ -1099,32 +1104,20 @@ func _client_recover() -> bool:
 	var after := WorldSync.local_player().global_position
 	_log("position before %s after %s, frozen %s" % [before, after, frozen[0]])
 	if not await _step("nameplates after reconnection", _nameplates_ok, 5): return false
-	if not await _step("voice channel connected again", func() -> bool: return Voice.transport != null \
-			and Voice.transport.state == VoiceTransport.State.CONNECTED, 15): return false
+	if Product.voice_enabled() and not await _step("voice channel connected again", func() -> bool: return Voice.transport != null \
+			and Voice.transport.state == VoiceTransport.State.CONNECTED, 15): return false  # PBZ-009: voice retired
 	if not await _step("position kept, gameplay was frozen", func() -> bool: return before.distance_to(after) < 0.5 and frozen[0], 1): return false
 	await _mark_wait("early_leave", 150)
 	await Session.leave()
 	if not await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20): return false
-	# Tasks 38/40: Leave while reconnecting ends at the main menu at once, stays there, cleans up.
-	if Session.join_by_code(await _read_code()) != "": return false
-	if not await _step("joined the running match again", func() -> bool: return Session.state == Session.State.ACTIVE \
-			and not Session.recovery.is_active() and WorldSync.local_player() != null, 60): return false
-	Session.recovery_node.dev_interrupt()
-	if not await _step("reconnecting", func() -> bool: return Session.recovery.is_active(), 5): return false
-	Session.leave()
-	if not await _step("Leave during recovery returns to the main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 10): return false
-	var started := Time.get_ticks_msec()
-	while Time.get_ticks_msec() - started < 4000:
-		await get_tree().process_frame
-		if Session.state != Session.State.MAIN_MENU or Session.recovery.is_active():
-			_log("state changed after cancelling: %s" % Session.State.keys()[Session.state])
-			return false
-	if not await _step("resources released", func() -> bool: return Online.provider.current_lobby_id() == "" and WorldSync.world == null \
-			and StateSync.pending_count() == 0 and not StateSync.receiving() and Session.roster.is_empty() and Session.epoch == 0 \
-			and (Voice.transport == null or Voice.transport.state == VoiceTransport.State.OFF) and RejoinRecord.load_valid().is_empty() \
-			and _nameplate_count() == 0, 5): return false
-	_mark("cancel_done")
-	return true
+	# PBZ-008: after an intentional leave the place is released; joining the running match again is
+	# a new late join and is refused.
+	if Session.join_by_code(code) != "": return false
+	if not await _step("rejoin after leaving refused", func() -> bool: return Session.state == Session.State.FAILED \
+			and Session.last_error.contains("late joining"), 60): return false
+	Session.acknowledge_failure()
+	_mark("left_rejoin_refused")
+	return Session.state == Session.State.MAIN_MENU
 
 
 ## Batch 04 closure: the developer keys through the real input path (app + `--dev-tools`), not only
@@ -1464,7 +1457,8 @@ func _client_group() -> bool:
 		# a lobby that was full is refused by the client-side capacity check first ("The lobby is full").
 		await get_tree().create_timer(3.0).timeout
 		if Session.join_by_code(code) != "": return false
-		if not await _step("rejoin refused", func() -> bool: return Session.state == Session.State.FAILED and Session.last_error.contains("cannot rejoin"), 60): return false
+		# PBZ-008: no late joining, so the lobby check refuses first; otherwise the host's exclusion.
+		if not await _step("rejoin refused", func() -> bool: return Session.state == Session.State.FAILED 				and (Session.last_error.contains("cannot rejoin") or Session.last_error.contains("late joining")), 60): return false
 		Session.acknowledge_failure()
 		RejoinRecord.clear()
 		_mark("target_done")
@@ -2137,29 +2131,32 @@ func _press_key(keycode: Key) -> void:
 	await get_tree().process_frame
 
 
-func _client_late_recover() -> bool:
-	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
-	await _mark_wait("match_started", 150)
+## Tasks 38/40: Leave while reconnecting ends at the main menu at once, stays there, cleans up.
+func _client_cancel_recover() -> bool:
+	if not await _join_and_ready("id_client_cancel_recover"): return false
 	var code := await _read_code()
-	var phases: Array = []
-	Session.recovery.phase_changed.connect(func(p: RecoveryState.Phase, _q: RecoveryState.Phase) -> void: phases.append(RecoveryState.name_of(p)))
-	_mark("id_client_late_recover", Session.local_user_id())
+	await _mark_wait("cancel_test", 150)
+	Session.recovery_node.dev_interrupt()
+	if not await _step("reconnecting", func() -> bool: return Session.recovery.is_active(), 5): return false
+	Session.leave()
+	if not await _step("Leave during recovery returns to the main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 10): return false
+	var started := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - started < 4000:
+		await get_tree().process_frame
+		if Session.state != Session.State.MAIN_MENU or Session.recovery.is_active():
+			_log("state changed after cancelling: %s" % Session.State.keys()[Session.state])
+			return false
+	if not await _step("resources released", func() -> bool: return Online.provider.current_lobby_id() == "" and WorldSync.world == null \
+			and StateSync.pending_count() == 0 and not StateSync.receiving() and Session.roster.is_empty() and Session.epoch == 0 \
+			and (Voice.transport == null or Voice.transport.state == VoiceTransport.State.OFF) and RejoinRecord.load_valid().is_empty() \
+			and _nameplate_count() == 0, 5): return false
+	# Leave cleared the rejoin record: joining again is a new late join, refused (PBZ-008).
 	if Session.join_by_code(code) != "": return false
-	if not await _step("joined the running match", func() -> bool: return Session.state == Session.State.ACTIVE \
-			and not Session.recovery.is_active() and WorldSync.local_player() != null, 60): return false
-	_log("phases %s" % str(phases))
-	if not ("LATE_JOIN" in phases and "SYNCING" in phases): return false
-	var door_open := (await _mark_wait("door", 5)) == "1"
-	if not await _step("door state from the snapshot", func() -> bool: return bool(_first_door().get_state().open) == door_open, 5): return false
-	if not await _step("every character present", func() -> bool: return WorldSync.players.size() == 3, 5): return false
-	if not await _step("nameplates for the late joiner", _nameplates_ok, 5): return false
-	if not await _step("removed by the host", func() -> bool: return Session.state == Session.State.FAILED and Session.last_error.contains("removed"), 90): return false
+	if not await _step("join after Leave refused (no late joining)", func() -> bool: return Session.state == Session.State.FAILED \
+			and Session.last_error.contains("does not allow late joining") and WorldSync.world == null, 60): return false
 	Session.acknowledge_failure()
-	Session.join_by_code(code)
-	if not await _step("rejoin refused", func() -> bool: return Session.state == Session.State.FAILED and Session.last_error.contains("cannot rejoin"), 60): return false
-	Session.acknowledge_failure()
-	_mark("late_rejoin_refused")
-	return true
+	_mark("cancel_done")
+	return Session.state == Session.State.MAIN_MENU
 
 
 func _host_migrate() -> bool:

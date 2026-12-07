@@ -3,6 +3,8 @@
 ## godot --headless --path . res://tests/probes/settings_probe.tscn -- --profile=dev6 --check   (exit 0 = persisted)
 ## Batch 03: also voice settings (mode, gain, threshold, push-to-talk binding, incoming voice
 ## volume, per-player volume and mute) and the runtime microphone capture bus.
+## Painting Ball Z (PBZ-009): voice is retired; with communication/voice_enabled off the probe
+## checks instead that the push-to-talk action no longer exists (the Voice bus stays internal).
 extends Node
 
 const LAYOUT_BUSES: PackedStringArray = ["Master", "Music", "UI", "Effects", "Ambience", "Voice"]
@@ -21,9 +23,10 @@ func _ready() -> void:
 		Voice.set_mode(Voice.Mode.PUSH_TO_TALK)
 		Voice.set_gain_db(gain)
 		Voice.set_threshold_db(threshold)
-		var button := InputEventMouseButton.new()
-		button.button_index = MOUSE_BUTTON_XBUTTON1
-		Voice.set_ptt_event(button)
+		if Product.voice_enabled():
+			var button := InputEventMouseButton.new()
+			button.button_index = MOUSE_BUTTON_XBUTTON1
+			Voice.set_ptt_event(button)
 		Voice.set_player_volume(PROBE_PLAYER, 1.5)
 		Voice.set_player_muted(PROBE_PLAYER, true)
 		print("SETTINGS set: name error='%s' name='%s'" % [error, Settings.get_player_name()])
@@ -39,14 +42,18 @@ func _ready() -> void:
 			and AudioServer.bus_count == LAYOUT_BUSES.size()
 	# Batch 05: push-to-talk is a keybind ([primary, secondary]); the Input Map also holds its
 	# controller binding (LB), so check the stored keyboard binding and that the event is mapped.
-	var ptt := InputActions.keyboard_bindings(&"push_to_talk")
-	var xbutton := InputEventMouseButton.new()
-	xbutton.button_index = MOUSE_BUTTON_XBUTTON1
 	var prefs := Voice.player_prefs(PROBE_PLAYER)
-	var voice_ok := Voice.mode() == Voice.Mode.PUSH_TO_TALK and Voice.consent() == "granted" \
+	var voice_ok := Voice.mode() == Voice.Mode.PUSH_TO_TALK \
 			and is_equal_approx(Voice.gain_db(), gain) and is_equal_approx(Voice.threshold_db(), threshold) \
-			and ptt[0] == "mouse:%d" % MOUSE_BUTTON_XBUTTON1 and ptt[1] == "" and InputMap.action_has_event(&"push_to_talk", xbutton) \
 			and is_equal_approx(float(prefs.volume), 1.5) and bool(prefs.muted)
+	if Product.voice_enabled():
+		var ptt := InputActions.keyboard_bindings(&"push_to_talk")
+		var xbutton := InputEventMouseButton.new()
+		xbutton.button_index = MOUSE_BUTTON_XBUTTON1
+		voice_ok = voice_ok and Voice.consent() == "granted" and ptt[0] == "mouse:%d" % MOUSE_BUTTON_XBUTTON1 \
+				and ptt[1] == "" and InputMap.action_has_event(&"push_to_talk", xbutton)
+	else:
+		voice_ok = voice_ok and not InputMap.has_action(&"push_to_talk")
 	var ok := audio_ok and buses_ok and voice_ok
 	print("SETTINGS check: music=%.2f (%.2f dB) ui_muted=%s name='%s' buses=%d (%s) voice=%s -> %s" % [
 		Audio.get_volume("Music"), music_db, ui_muted, Settings.get_player_name(), AudioServer.bus_count,

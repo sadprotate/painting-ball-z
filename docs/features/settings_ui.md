@@ -1,6 +1,6 @@
 # Settings, UI and navigation
 
-**Painting Ball Z (PBZ-00 note):** settings architecture and navigation are inherited and kept. The Host dialog's late-join option goes (PBZ-008), voice settings go (PBZ-009), third-person settings go (PBZ-010), Team/FFA and match options are added (PBZ-177), and the neutral MFT theme is replaced by the Painting Ball Z presentation (PBZ-124 to PBZ-127). Identity values below are Painting Ball Z's (architecture.md "Product configuration").
+**Painting Ball Z (PBZ-00 note):** settings architecture and navigation are inherited and kept. The Host dialog's late-join option is gone (PBZ-008, a note says new players cannot join a match in progress), the Voice category is hidden (PBZ-009: `[settings_ui] hidden=["voice"]`, eight visible categories, no microphone notice; communication.md), third-person settings go (PBZ-010), Team/FFA and match options are added (PBZ-177), and the neutral MFT theme is replaced by the Painting Ball Z presentation (PBZ-124 to PBZ-127). Identity values below are Painting Ball Z's (architecture.md "Product configuration").
 
 ## Theme and components (Batch 01 Task 11; Batch 05 Task 41)
 One theme: `ui/theme/mft_theme.tres`, applied project-wide by `gui/theme/custom`. Grayscale, square (StyleBoxFlat without corner radius), Godot's default font at size 18, no artwork or animation. It is the single place for fonts, font sizes, text/panel colours, buttons (normal/hover/pressed/disabled/focus), inputs, sliders, check boxes, option lists, separators, tooltips and the focus frame. Type variations: `TitleLabel` (44), `HeaderLabel` (24), `SectionLabel` (20, settings section headings), `DimLabel` (15, gray notes), `FeedbackLabel` (16, inline save confirmation), `HudLabel` (16, outlined text over the 3D view, e.g. FPS/Ping). HSeparator = 1 px line (`separator` StyleBoxLine).
@@ -74,7 +74,7 @@ Ids are `<category>/<key>` unless noted; defaults are in `core/settings_schema.g
 | Video | Display Mode (Windowed / Borderless / Fullscreen), Monitor (more than one connected), Resolution (one row per mode: window size in Windowed, fullscreen resolution in Borderless/Fullscreen), V-Sync, FPS Limit (30/60/120/144/165/240/Unlimited), Render Scale (50–100 %, bilinear, 3D only), Brightness (80–120 %) — see "Video" |
 | Graphics | Quality Preset (Low/Medium/High/Ultra/Custom), Shadow Quality, Anti-Aliasing (Off/FXAA/SMAA/MSAA 2×/4×/TAA), Ambient Occlusion, Bloom — see "Graphics" |
 | Audio | Output Device, Master, Music, Effects, Ambience and Interface volumes, Mute When Unfocused (audio.md) |
-| Voice | Batch 03 voice settings, unchanged behaviour (communication.md); Incoming Voice Volume (`audio/voice_volume`) shown here |
+| Voice | Hidden in Painting Ball Z (PBZ-009); inherited Batch 03 voice settings kept internally (communication.md) |
 | Controls | Mouse Sensitivity: Horizontal / Vertical (0.1–5.0 × `PlayerConfig.mouse_sensitivity`). Camera Input: Invert X-axis / Invert Y-axis (one setting for mouse and controller, first and third person) |
 | Keybinds | keyboard/mouse primary and secondary binding per action (controls.md) |
 | Controller | detected controller; Vibration (hidden); Camera Sensitivity H/V (0.1–3.0); Left/Right Stick Deadzone (5–50 %, defaults 20 % / 15 %); Controller Bindings (controls.md) |

@@ -52,6 +52,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		return
 	match key.keycode:
 		KEY_F7:
+			if not Product.voice_enabled():
+				return  # Painting Ball Z: no voice (PBZ-009); F7 is retired with PBZ-153
 			get_viewport().set_input_as_handled()
 			if App.instance and not VoiceRepair.is_open():
 				AppLog.info("dev", "DEV: voice chat setup preview (%s)." % ("success" if _preview.succeed else "failure"))
@@ -72,4 +74,4 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 
 static func diagnostics_text() -> String:
-	return "Dev tools: ON (F7 voice setup preview, F8 interruption, F9 host crash) · reservation %d s" % int(Session.reservation_sec())
+	return "Dev tools: ON (%sF8 interruption, F9 host crash) · reservation %d s" % ["F7 voice setup preview, " if Product.voice_enabled() else "", int(Session.reservation_sec())]

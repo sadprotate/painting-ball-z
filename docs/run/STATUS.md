@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`5/177 completed | 2.8% | 0 in progress | 0 blocked | 172 pending | human validation pending: 2 tasks`
+`6/177 completed | 3.4% | 0 in progress | 0 blocked | 171 pending | human validation pending: 1 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 5 | |
+| Completed | 6 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 172 | Includes deferred tasks |
+| Pending (remaining) | 171 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 2 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 1 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 2.8% | |
+| Overall completion | 3.4% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M01 |
-| Current task | PBZ-009 |
-| Last completed task | PBZ-008 |
-| Next eligible task | PBZ-009 |
+| Current task | PBZ-010 |
+| Last completed task | PBZ-009 |
+| Next eligible task | PBZ-010 |
 | Latest checkpoint commit | Run branch `PBZ-01-PG` at `f4b4fd0` (pre-run baseline) |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -48,7 +48,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 
 | Milestone | Scope | Tasks | Completed | Progress |
 | --- | --- | ---: | ---: | ---: |
-| M01 | Foundation and run bootstrap | 12 | 5 | 41.7% |
+| M01 | Foundation and run bootstrap | 12 | 6 | 50.0% |
 | M02 | Movement and player representation | 15 | 0 | 0.0% |
 | M03 | Weapons and combat primitives | 23 | 0 | 0.0% |
 | M04 | Session lifecycle and economy | 23 | 0 | 0.0% |
@@ -59,7 +59,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **5** | **2.8%** |
+| **Total** | | **177** | **6** | **3.4%** |
 
 ## Task ledger
 
@@ -71,8 +71,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-003 | M01 | PBZ-001 | BASE-01 | completed | BASE-01: master brief saved verbatim in docs/run/PROMPT.md; run identity, ledger tool and resume checkpoint initialized (177 tasks) | `07c833b` | — |
 | PBZ-005 | M01 | PBZ-003 | BASE-03, NET-15 | completed | BASE-03/NET-15: credentials fingerprint (322 B, sha256 043c37bfdaaa, 5 keys non-empty, gitignored, no history); real-EOS eos_lobby_probe PASS 20 checks (PBZ bucket/prefix); no external account change | `18b481a` | NET-15 real cross-game/multi-identity part: HUMAN TEST REQUIRED at delivery |
 | PBZ-006 | M01 | PBZ-005 | BASE-04, NET-01 | completed | BASE-04/NET-01 (ENet, development provider): compile_probe 147 files 0 failed; unit 52 tests 0 failures; settings set/check PASS; run_pair session_ui (client, with app: menu, host, join, lobby, ready, start, leave) PASS; run_pair gameplay_ui (host_play:client_play) PASS | no change (verification only) | — |
-| PBZ-008 | M01 | PBZ-006 | NET-02, NET-03 | completed | NET-02/NET-03: unit test_pbz_no_late_join + test_admission_rules PASS; compile 147/0; run_pair client --e2e-with-app PASS (ENet) | (this commit) | NET-02 across cinematic/shop/results phases: re-verified in PBZ-116/PBZ-167 |
-| PBZ-009 | M01 | PBZ-008 | BASE-05, NET-13 | pending | — | — | — |
+| PBZ-008 | M01 | PBZ-006 | NET-02, NET-03 | completed | NET-02/NET-03: unit test_pbz_no_late_join + test_admission_rules PASS; compile 147/0; run_pair client --e2e-with-app PASS (ENet); recovery group ported in PBZ-009 (late joins refused) PASS; NET-02 across cinematic/shop/results phases re-verified in PBZ-116/PBZ-167 | `fa128bd` | — |
+| PBZ-009 | M01 | PBZ-008 | BASE-05, NET-13 | completed | BASE-05/NET-13: voice_enabled=false (no RTC room/transport/mic), push_to_talk removed, Voice settings hidden, voice UI/F7/--voice-selftest gated; unit 53/0, compile 147/0, settings probe set/check PASS; ENet admin, recovery (ported), vote, devkeys, gameplay_ui PASS | (this commit) | — |
 | PBZ-010 | M01 | PBZ-009 | BASE-05 | pending | — | — | — |
 | PBZ-011 | M01 | PBZ-010 | MOV-12, EQ-11 | pending | — | — | — |
 | PBZ-012 | M01 | PBZ-011 | NET-03, NET-05 | pending | — | — | — |
@@ -269,6 +269,9 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-005 | NET-15 | `<godot> --headless --path . res://tests/probes/eos_lobby_probe.tscn -- --profile=dev1` (real EOS, one identity) | PASS: 20 checks |
 | PBZ-006 | BASE-04 | compile probe; unit tests; settings probe `--set`/`--check` (dev6) | PASS: 147 files 0 failed; 52 tests 0 failures; settings persisted |
 | PBZ-006 | BASE-04/NET-01 | `bash tests/e2e/run_pair.sh <godot> <dir> client --provider=enet --e2e-with-app`; `... host_play:client_play --provider=enet --e2e-with-app` | PASS (ENet development transport, not EOS) |
+| PBZ-008 | NET-02/NET-03 | unit `--only=pbz_no_late_join`, `--only=admission_rules`; `run_pair.sh ... client --provider=enet --e2e-with-app` | PASS |
+| PBZ-009 | BASE-05/NET-13 | unit (53), compile (147), settings probe `--set`/`--check` dev6 | PASS: 0 failures; push_to_talk absent, settings persisted |
+| PBZ-009 | NET-13/NET-02 | ENet `run_pair.sh` admin, gameplay_ui (`--e2e-with-app`), devkeys (`--dev-tools`); `run_group.sh` vote, recovery (`client_recover,client_cancel_recover --reservation-sec=30`) | PASS (ENet, not EOS); admin client: no voice transport, no microphone request |
 
 ## Technical decisions
 
@@ -278,6 +281,8 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | --- | --- | --- |
 | PBZ-003 | Open-licensed fonts may be downloaded and used; announcer voices must be lawfully redistributable for the private build (otherwise own synthesis); the cleaned supplied logo is the in-game logo | Owner master authorization (`docs/run/PROMPT.md`), superseding the ART_DIRECTION.md §15 defaults |
 | PBZ-003 | Commits normally carry one task; when two tasks change the same code inseparably they share one commit whose subject names both IDs, and the ledger records it | CLAUDE.md §2.3 (task commits), practical granularity |
+| PBZ-009 | Voice is disabled by the inherited switch and kept as internal code (not deleted); no text-chat mute replaces the voice-only host mute; kick, vote kick and chat rate limits are the text moderation | CLAUDE.md §4.3, roadmap PBZ-009 scope, no unapproved systems |
+| PBZ-009 | The recovery e2e group is ported to the no-late-join rule instead of being dropped (late-join role replaced by a Leave-during-reconnection client; reservation 30 s in the regression script) | CLAUDE.md §2.3 (never weaken tests), PBZ-008 rule |
 
 ## Outstanding questions
 

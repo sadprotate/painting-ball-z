@@ -4,6 +4,8 @@
 #   provider: enet (default; development-only local transport) or eos (needs real credentials)
 # Session tests over enet do NOT prove EOS connectivity. Not included (windowed, needs focus):
 # tests/probes/input_gate_probe.tscn and the screenshot probe.
+# Painting Ball Z (PBZ-009): voice is retired (communication/voice_enabled = false), so the inherited
+# voice entries (voice_setup, voice_solo, voice_solo_eos, the voice pair) are no longer run.
 G="$1"; W="$2"; P="${3:-enet}"
 cd "$(dirname "$0")/.." || exit 2
 mkdir -p "$W"
@@ -33,19 +35,16 @@ run eosg_smoke 0 timeout 60 "$G" --headless --path . -s res://tests/eosg_smoke_t
 run core_config 0 timeout 60 "$G" --headless --path . -s res://tests/core_config_test.gd -- --profile=dev7 --provider=none
 run compile_all 0 timeout 90 "$G" --headless --path . res://tests/probes/compile_probe.tscn -- $PA
 run unit 0 timeout 300 "$G" --headless --path . res://tests/unit/unit_tests.tscn -- --profile=dev7 --provider=none
-run voice_setup 0 timeout 120 "$G" --headless --path . res://tests/probes/voice_setup_dialog_probe.tscn -- --profile=dev7 --provider=none
 run player_course 0 timeout 200 "$G" --headless --fixed-fps 60 --path . res://tests/probes/player_probe.tscn -- --profile=dev7 --provider=none
 run test_map 0 timeout 200 "$G" --headless --fixed-fps 60 --path . res://tests/probes/map_probe.tscn -- --profile=dev7 --provider=none
 run acoustics 0 timeout 200 "$G" --headless --fixed-fps 60 --path . res://tests/probes/acoustics_probe.tscn -- --profile=dev7 --provider=none
 run settings_set 0 timeout 60 "$G" --headless --path . res://tests/probes/settings_probe.tscn -- --profile=dev6 $PA --set
 run settings_check 0 timeout 60 "$G" --headless --path . res://tests/probes/settings_probe.tscn -- --profile=dev6 $PA --check
-[ "$P" = "enet" ] && run voice_solo 0 timeout 150 "$G" --headless --path . res://tests/probes/voice_solo_probe.tscn -- --profile=dev1 --provider=enet
 if [ "$P" = "eos" ]; then
 	run online_ready 0 timeout 90 "$G" --headless --path . res://tests/probes/online_probe.tscn -- --profile=dev1
 	run eos_lobbies 0 timeout 200 "$G" --headless --path . res://tests/probes/eos_lobby_probe.tscn -- --profile=dev1
 	run eos_p2p 0 timeout 200 "$G" --headless --path . res://tests/probes/eos_p2p_probe.tscn -- --profile=dev1
 	run lobby_browser 0 timeout 200 "$G" --headless --path . res://tests/probes/browser_probe.tscn -- --profile=dev1
-	run voice_solo_eos 0 timeout 150 "$G" --headless --path . res://tests/probes/voice_solo_probe.tscn -- --profile=dev1
 	echo "Note: two-identity session pairs below fail on one Windows user with EOS (shared PUID)."
 fi
 pair session_ui client --e2e-with-app
@@ -53,13 +52,12 @@ pair session_private client --e2e-private
 pair badproto client_badproto
 pair gameplay_ui host_play:client_play --e2e-with-app
 pair objects host_objects:client_objects
-pair voice host_voice:client_voice
 pair admin host_admin:client_admin
 pair authz host_authz:client_authz
 group vote host_vote client_vote,client_target
 pair host_leave host_leave:client_hostleft
 pair host_crash host_crash:client_hostleft
-group recovery host_recover client_recover,client_late_recover --reservation-sec=8
+group recovery host_recover client_recover,client_cancel_recover --reservation-sec=30
 group migration host_migrate client_succ_migrate,client_follow_migrate --reservation-sec=8
 group groups host_groups client_party_groups,client_solo_groups
 pair devkeys host_devkeys:client_devkeys --e2e-with-app --dev-tools --reservation-sec=8

@@ -75,7 +75,7 @@ func _ready() -> void:
 	_on_session_state(Session.state)
 	if Profile.startup_error != "":
 		ModalDialog.ask(_dialogs, "Profile", Profile.startup_error, ["OK"])
-	if VoiceSelfTest.requested():
+	if Product.voice_enabled() and VoiceSelfTest.requested():  # PBZ-009: no microphone use without voice
 		# Diagnostic (communication.md "Voice self-test"): EOS voice round trip on this PC.
 		var test := VoiceSelfTest.new()
 		test.finished.connect(func(passed: bool, summary: String) -> void:

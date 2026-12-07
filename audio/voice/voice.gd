@@ -181,7 +181,8 @@ func apply_input_device(device: String) -> void:
 ## Push-to-talk binding (primary keyboard/mouse slot): stored with every other binding by
 ## InputActions ([keybinds] push_to_talk); edited in Settings > Keybinds.
 func set_ptt_event(event: InputEvent) -> void:
-	InputActions.set_keyboard_binding(&"push_to_talk", 0, InputActions.event_code(event))
+	if InputMap.has_action(&"push_to_talk"):
+		InputActions.set_keyboard_binding(&"push_to_talk", 0, InputActions.event_code(event))
 	changed.emit()
 
 
@@ -362,6 +363,8 @@ func _release_transmission() -> void:
 # --- Transmission -------------------------------------------------------------------------------
 
 func _input(event: InputEvent) -> void:
+	if not InputMap.has_action(&"push_to_talk"):
+		return  # Painting Ball Z (PBZ-009): voice and push-to-talk are retired
 	if event.is_action_pressed(&"push_to_talk") and not event.is_echo() and ptt_keys_allowed():
 		_ptt_armed = true
 
@@ -373,7 +376,7 @@ func ptt_keys_allowed() -> bool:
 
 
 func _ptt_held() -> bool:
-	if not Input.is_action_pressed(&"push_to_talk") or not ptt_keys_allowed():
+	if not InputMap.has_action(&"push_to_talk") or not Input.is_action_pressed(&"push_to_talk") or not ptt_keys_allowed():
 		_ptt_armed = false
 	return _ptt_armed
 

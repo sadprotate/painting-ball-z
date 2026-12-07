@@ -1,6 +1,24 @@
 # Communication (text chat, voice, remote voice routing)
 
-**Painting Ball Z (PBZ-00 note):** text chat (global, team, party) is kept. Everything about voice in this document (microphone, transmission, lobby and proximity voice, routing, devices, intercoms, radios, recorder, voice certificates) is removed from the game by PBZ-009 (networking.md "Voice removal plan"); until then it is inherited and unchanged.
+## Painting Ball Z: voice retired, text chat kept (PBZ-009)
+
+Painting Ball Z has no voice (CLAUDE.md §4.3, GAME.md). Text chat (global, team, party), its rate limits and its moderation are unchanged. Actual behaviour since PBZ-009:
+
+| Area | Behaviour | Where |
+| --- | --- | --- |
+| Switch | `communication/voice_enabled=false` in project.godot (`Product.voice_enabled()`): no EOS RTC room (`enable_rtc_room` false), no voice transport (`Voice.transport == null`, `Voice.available()` false), so the session microphone is never requested and the microphone notice is never asked | `project.godot`, `audio/voice/voice.gd` `_ready`/`_update_capture`, `ui/app.gd` `_ask_voice_consent` |
+| Push-to-talk | The `push_to_talk` input action no longer exists (removed from `[input]` and from the `InputActions` registry), so it has no keybind row, no controller binding (LB is free) and no prompt; `Voice._input`, `_ptt_held` and `set_ptt_event` return early without it | `core/input_actions.gd`, `project.godot`, `audio/voice/voice.gd` |
+| Settings | The Voice category is hidden (`[settings_ui] hidden=["voice"]`); the settings window has 8 tabs and controller page switching skips it. The `voice/*` values stay registered internally (one source of truth; nothing player-facing reads them) | `ui/settings_panel.gd`, settings_ui.md |
+| Player management (Tab) | Voice level, per-player volume and mute and the host's "Mute for All" are shown only with voice enabled; kick, vote kick and the host menu (restart, return to lobby, end session) stay | `ui/player_management_panel.gd`, administration.md |
+| Lobby | The speaking marker and voice status are hidden (inherited `voice_enabled` checks) | `ui/screens/lobby_screen.gd` |
+| Developer tools | F7 (voice setup preview) is ignored and not listed while voice is disabled; F8/F9 unchanged until PBZ-153 consolidates them into F5. `--voice-selftest` is ignored (no microphone use) | `ui/dev_tools.gd`, `ui/app.gd` |
+| Kept internally | The `Voice`/`Acoustics` autoloads, `MicCapture` (never opened), the Voice audio bus (bus layout unchanged) and the transport code stay as reusable internals; the demo recorder station is test-map content isolated by PBZ-010 | `audio/voice/`, `net/voice/` |
+
+Host-side moderation does not depend on voice: kick, vote kick, restart, return to lobby and End Session are validated on the host as before. `Admin.set_global_mute` (a voice-only flag) is no longer offered in any player-facing UI.
+
+Tests (PBZ-009): unit 53/53 PASS (`test_settings_registry` 7 visible categories, `test_settings_window` 8 tabs and LB/RB paging without Voice); compile 147 files PASS; settings probe set/check PASS (with voice disabled it checks that `push_to_talk` does not exist); ENet pairs/groups PASS: `admin` (voice-mute steps run only with voice enabled; client checks no transport and no microphone request), `gameplay_ui`, `devkeys`, `vote`, `recovery` (ported to the no-late-join rule, see recovery.md). The inherited voice regression entries (`voice_setup`, `voice_solo`, `voice_solo_eos`, voice pair) are no longer run (`tests/run_regression.sh`). Real EOS: no RTC room is created (inherited switch, code path `eos_provider.gd`); not separately re-run with a second identity (HUMAN TEST REQUIRED is not needed for an absent feature; NET-13's "no microphone prompts" is checked by the e2e client).
+
+Everything below documents the inherited MFT voice machinery, kept internally and disabled; it is not Painting Ball Z behaviour.
 
 Text chat (global, team and party channels), microphone capture, voice transmission, lobby and proximity voice, speaking
 intensity, voice noise events, remote voice routing (intercoms, radios) and the solo recording

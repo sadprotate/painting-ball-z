@@ -1404,7 +1404,8 @@ func test_settings_registry() -> void:
 	check(not Settings.is_visible("camera/fov") and Settings.get_setting("camera/fov") == 80, "visibility: a hidden setting keeps its value")
 	Settings.set_hidden("camera/fov", false)
 	Settings.set_hidden("controller", true)
-	check(Settings.visible_categories().size() == 8 and not Settings.is_visible("controller/left_deadzone"), "visibility: a hidden category leaves the menu")
+	# PBZ-009: the Voice category is hidden by settings_ui/hidden, so eight categories are visible; hiding Controller leaves seven.
+	check(Settings.visible_categories().size() == 7 and not Settings.is_visible("controller/left_deadzone"), "visibility: a hidden category leaves the menu")
 	Settings.set_hidden("controller", false)
 	check(not Settings.is_visible("graphics/texture_quality") and not Settings.is_visible("graphics/anisotropic_filtering")
 			and not Settings.is_visible("controller/vibration"), "visibility: extension points hidden in MFT")
@@ -1451,7 +1452,7 @@ func test_settings_window() -> void:
 	panel.closed.connect(func() -> void: closes[0] += 1)
 	add_child(panel)
 	await get_tree().process_frame
-	check(panel._tabs.size() == 9 and panel.current_category == "gameplay", "window: nine tabs, Gameplay first")
+	check(panel._tabs.size() == 8 and not panel._tabs.has("voice") and panel.current_category == "gameplay", "window: eight tabs (no Voice, PBZ-009), Gameplay first")
 	var sizes := {}
 	for c in Settings.categories:
 		panel.show_category(c.id)
@@ -1505,7 +1506,7 @@ func test_settings_window() -> void:
 	check(panel.current_category == "keybinds", "window: RB opens the next category")
 	panel._input(_action(&"ui_category_prev"))
 	panel._input(_action(&"ui_category_prev"))
-	check(panel.current_category == "voice", "window: LB opens the previous category")
+	check(panel.current_category == "audio", "window: LB opens the previous category (Voice hidden, PBZ-009)")
 	panel._input(_action(&"ui_cancel"))
 	check(closes[0] == 1 and panel.is_queued_for_deletion(), "window: Escape/B closes it")
 	await get_tree().process_frame

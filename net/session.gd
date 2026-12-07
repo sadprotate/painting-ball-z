@@ -145,7 +145,23 @@ func is_in_session() -> bool:
 ## Match scene from project setting game/match_scene (any map whose root extends MatchWorld;
 ## architecture.md "Maps"). No built-in fallback: reusable code never depends on the test map. A
 ## missing or unloadable scene ends the match start with "The match scene could not be loaded."
+## Development only (Product.developer_mode()): another match scene than `game/match_scene`, from
+## the user argument --match-scene=res://... or set by tests (PBZ-176: the inherited test map for the
+## e2e roles and probes that use its doors, props and signs). Every instance of a session must use
+## the same scene; release builds ignore it.
+static var match_scene_override := _cli_match_scene()
+
+
+static func _cli_match_scene() -> String:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--match-scene="):
+			return arg.get_slice("=", 1)
+	return ""
+
+
 static func world_scene() -> String:
+	if match_scene_override != "" and Product.developer_mode():
+		return match_scene_override
 	return str(ProjectSettings.get_setting("game/match_scene", ""))
 
 

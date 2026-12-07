@@ -451,6 +451,7 @@ func _load_world() -> void:
 		return
 	_loading_world = true
 	_world_path = Session.world_scene()
+	AppLog.info("app", "Loading the match scene %s." % _world_path)
 	ResourceLoader.load_threaded_request(_world_path)
 
 

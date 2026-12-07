@@ -27,6 +27,9 @@
 ## Exit 0 = every step passed; 1 = a step failed (the failing step is printed).
 extends Node
 
+## The inherited demonstration map (test fixture since PBZ-010), for roles that use its entities.
+const TEST_MAP := "res://tests/fixtures/test_map/test_map.tscn"
+
 var _args := {}
 var _chat: Array[String] = []
 var _world: Node
@@ -37,6 +40,12 @@ func _ready() -> void:
 		if arg.begins_with("--e2e-"):
 			_args[arg.get_slice("=", 0)] = arg.get_slice("=", 1) if arg.contains("=") else "true"
 	Session.chat_received.connect(func(e: Dictionary) -> void: _chat.append(str(e.text)))
+	# PBZ-176: the graybox arena is the match scene. The map-agnostic gameplay and automation roles
+	# use it; every other role keeps the inherited test map, whose doors, props and voice devices
+	# it exercises (development-only override, the same on every instance of a run).
+	var role_name := str(_args.get("--e2e-role", ""))
+	if not (role_name.ends_with("_play") or role_name.ends_with("_auto")):
+		Session.match_scene_override = TEST_MAP
 	if _args.has("--e2e-with-app"):
 		# Full UI and real world loading (App calls Session.report_loaded itself).
 		add_child(load("res://ui/app.tscn").instantiate())
@@ -299,6 +308,7 @@ func _load_world_without_app(state: Session.State) -> void:
 		_world = null
 		await get_tree().process_frame
 	if state == Session.State.LOADING and _world == null and Session.state == Session.State.LOADING:
+		_log("loading match scene %s" % Session.world_scene())
 		_world = (load(Session.world_scene()) as PackedScene).instantiate()
 		add_child(_world)
 		Session.report_loaded.call_deferred()

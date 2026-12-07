@@ -11,7 +11,7 @@ Painting Ball Z followed the quick start below. Status of each step in this repo
 | 4. Identity and data folder | Done: `product/app_id=PBZ`, `Sad Dev/PBZ`, `product/template_origin=MFT 1.1.0`; also the new `product/executable_name=PBZ` (exe and package names) |
 | 5. Own EOS project | **Owner exception:** the inherited MFT EOS configuration is kept temporarily (networking.md "Painting Ball Z EOS configuration"); the gitignored credentials file was copied from MFT's local configuration with owner authorization (2026-12-07) |
 | 6. Restyle | Planned: original anime arcade presentation (PBZ-124 to PBZ-143). Step 6's "keep menus bland" is MFT's own rule and does not apply to Painting Ball Z |
-| 7. Replace the demonstration map | Planned: graybox arena (PBZ-176), then generated arenas per round (PBZ-179, M05) |
+| 7. Replace the demonstration map | Graybox arena done (PBZ-176, `world/graybox/`, generation.md); generated arenas per round planned (PBZ-179, M05) |
 | 8. Remove demonstration content | Planned: PBZ-010 (keep valuable recovery tests by porting them) |
 | 9. Configure the environment | Planned: no late join (PBZ-008), no voice (PBZ-009), Team/FFA per lobby (PBZ-177) |
 | 10–11. Keep infrastructure, register systems | Rule for every task (CLAUDE.md §4) |

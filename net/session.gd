@@ -1642,12 +1642,12 @@ func _host_chat(user_id: String, raw: String, channel: String = "global") -> voi
 	var text := TextRules.sanitize_chat(raw.left(max_length * 4), max_length)
 	if text == "" or not roster.has(user_id) or not CHAT_CHANNELS.has(channel):
 		return
+	if not _chat_allowed(user_id):  # before the channel check: refused channels count too
+		_notice(user_id, "You are sending messages too quickly. Wait a moment.")
+		return
 	var problem := Groups.chat_problem(user_id, channel)
 	if problem != "":
 		_notice(user_id, problem)
-		return
-	if not _chat_allowed(user_id):
-		_notice(user_id, "You are sending messages too quickly. Wait a moment.")
 		return
 	var entry := {kind = "player", user_id = user_id, name = roster[user_id].name, text = text, channel = channel}
 	if channel == "global":

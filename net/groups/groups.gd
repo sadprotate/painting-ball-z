@@ -412,21 +412,23 @@ func _host_invite(user_id: String, target: String) -> String:
 		return "Parties are not used in this game."
 	if target == user_id or not connected(target):
 		return "That player cannot be invited."
-	if party_of(user_id) == 0:
+	var id := party_of(user_id)
+	if id > 0:
+		if party_leader(id) != user_id:
+			return "Only the party leader can invite players."
+		if party_of(target) == id:
+			return "%s is already in your party." % display_name(target)
+		if invited_to(id).has(target):
+			return "%s already has your invitation." % display_name(target)
+		if party_members(id).size() + invited_to(id).size() >= config.party_max_size:
+			return "Your party is full (%d players)." % config.party_max_size
+	if invites.size() >= MAX_INVITES:
+		return "Too many open invitations. Try again shortly."
+	if id == 0:  # inviting without a party creates one (only once nothing else refuses)
 		var problem := _host_create_party(user_id)
 		if problem != "":
 			return problem
-	var id := party_of(user_id)
-	if party_leader(id) != user_id:
-		return "Only the party leader can invite players."
-	if party_of(target) == id:
-		return "%s is already in your party." % display_name(target)
-	if invited_to(id).has(target):
-		return "%s already has your invitation." % display_name(target)
-	if party_members(id).size() + invited_to(id).size() >= config.party_max_size:
-		return "Your party is full (%d players)." % config.party_max_size
-	if invites.size() >= MAX_INVITES:
-		return "Too many open invitations. Try again shortly."
+		id = party_of(user_id)
 	invites.append({party = id, target = target, from = user_id, expires_msec = Time.get_ticks_msec() + int(config.invite_timeout_sec * 1000.0)})
 	Session.info(target, "%s invited you to a party." % display_name(user_id))
 	_changed()
@@ -538,6 +540,8 @@ func _remove_from_party(user_id: String, party_id: int) -> void:
 		return
 	var members: Array = parties[party_id].members
 	members.erase(user_id)
+	# Invitations this member sent end with its membership (groups.md "Rules").
+	_cancel_invites(func(inv: Dictionary) -> bool: return inv.party == party_id and inv.from == user_id)
 	if members.is_empty():
 		parties.erase(party_id)
 		_cancel_invites(func(inv: Dictionary) -> bool: return inv.party == party_id)

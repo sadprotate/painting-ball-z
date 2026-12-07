@@ -74,6 +74,7 @@ All automated testing ran on the developer PC (PG, Windows 10, Godot 4.7.2, two 
 | `ui_layout_probe` (Task 13) | F3 overlay ran past the bottom of the window in a match at 16:9 and wider | Two columns, text shrinks to fit |
 | e2e `groups` (Task 14) | A client saved a colour as its preference even when the host refused it | Saved only once the host's state confirms it |
 | Unit `test_group_recipes` (Task 16) | With teams, parties and individual colours off, the lobby still kept an empty 6 px group panel (cosmetic) | Empty rows and the empty panel hide themselves; UI layout probe 140/140 and the lobby UI session pairs rerun: PASS |
+| Code review of PR #9 (Task 18) | An inviter who left the party kept its open invitations (the invitee could still join); a refused invitation could leave a new one-person party; refused team/party chat lines were answered before the rate limit | Invitations end with the inviter's membership; all refusals checked before a party is created; rate limit first. Unit `test_group_recipes` (two new checks) 51/51, compile 147, ENet `groups`, `voice`, `authz`, `session_ui` (chat burst limit) PASS |
 | Test corrections (not defects) | Nameplate test expected "P2" (roster name is "P 2"); a freed wall still occluded within the same frame; wrong expected smallest size; one e2e check that could not fail | Tests corrected |
 
 No release-blocking defect is known.

@@ -1808,6 +1808,14 @@ func test_group_recipes() -> void:
 	check(g.team_of("p2") < 0 and g.ready_problem("p2") == "" and g.skin_color("p2") is Color, "co-op: no team needed, own colour on the model")
 	check(g._host_request("host", Groups.Op.INVITE, "p2", null) == "" and g._host_request("p2", Groups.Op.RESPOND, g.party_of("host"), true) == "" \
 		and g.party_of("p2") == g.party_of("host") and g.chat_channels("p2") == (["global", "party"] as Array[String]), "co-op: parties and party chat, no team chat")
+	check(g._host_request("host", Groups.Op.INVITE, "p3", null) == "" and g.invites_for("p3").size() == 1 \
+		and g._host_request("host", Groups.Op.LEAVE_PARTY, null, null) == "" and g.invites_for("p3").is_empty(), "an inviter leaving the party ends its invitations")
+	var full_invites: Array[Dictionary] = []
+	for i in Groups.MAX_INVITES:
+		full_invites.append({party = 99, target = "x%d" % i, from = "y", expires_msec = Time.get_ticks_msec() + 60000})
+	g.invites = full_invites
+	check(g._host_request("p3", Groups.Op.INVITE, "p4", null) != "" and g.party_of("p3") == 0, "a refused invitation creates no party")
+	g.invites = [] as Array[Dictionary]
 	# Team-based: team colours on the models and balancing at the start.
 	lobby_with.call(true, true, "selectable")
 	g.config.color_override = true

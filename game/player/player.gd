@@ -342,15 +342,17 @@ func _move(delta: float) -> void:
 	var moving_input := wish.length() > 0.1
 	var horizontal := Vector3(velocity.x, 0.0, velocity.z)
 	var speed := stats.gait_speed(crouched)
-	var accel := stats.air_acceleration
-	if is_on_floor():
-		accel = stats.ground_acceleration if moving_input else stats.ground_braking
-	if _dodge_burst > 0.0:
-		_dodge_burst -= delta  # the dodge travels; ordinary control resumes after the burst
-	else:
+	if is_on_floor() and _dodge_burst <= 0.0:
+		var accel := stats.ground_acceleration if moving_input else stats.ground_braking
 		horizontal = horizontal.move_toward(wish * speed, accel * delta)
-		velocity.x = horizontal.x
-		velocity.z = horizontal.z
+	else:
+		# PBZ-018: in the air (and during a dodge burst on the ground) input steers without braking
+		# or creating speed: momentum is kept, opposing input slows it (knockback recovery).
+		var steer_accel := stats.air_acceleration if not is_on_floor() else stats.ground_acceleration
+		horizontal = steer(horizontal, wish, speed, steer_accel, delta)
+	_dodge_burst = maxf(0.0, _dodge_burst - delta)
+	velocity.x = horizontal.x
+	velocity.z = horizontal.z
 
 	if is_on_floor():
 		_coyote = config.coyote_time
@@ -450,6 +452,22 @@ func _update_dodge_recovery(delta: float) -> void:
 		dodge_charges += 1
 	if dodge_charges >= cap:
 		dodge_recharge = 0.0
+
+
+## PBZ-018 (GAME.md §6.1, MOV-06): aerial steering. Accelerates along the wish direction (length
+## = analog magnitude) until the velocity's component along it reaches the gait speed (Quake-style
+## projection), never above the larger of the previous horizontal speed and that target: input
+## turns and slows momentum but never creates speed above the gait. No input keeps the velocity.
+static func steer(horizontal: Vector3, wish: Vector3, speed: float, accel: float, delta: float) -> Vector3:
+	var wish_len := wish.length()
+	if wish_len < 0.001:
+		return horizontal
+	var dir := wish / wish_len
+	var target := speed * minf(wish_len, 1.0)
+	var add := minf(accel * delta, target - horizontal.dot(dir))
+	if add <= 0.0:
+		return horizontal
+	return (horizontal + dir * add).limit_length(maxf(horizontal.length(), target))
 
 
 ## Jumps available before touching ground again (HUD, tests): the ground jump if still usable

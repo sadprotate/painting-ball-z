@@ -1508,27 +1508,17 @@ func test_dodge_charges() -> void:
 	check(up.dodge_charges == 3 and is_equal_approx(up.dodge_impulse, 9.0 * 1.48) and absf(up.dodge_cooldown - 1.044) < 0.001,
 		"dodge: triple dodge, +48 % impulse, 1.04 s recovery at maximum levels")
 	check(MovementStats.resolve(b, {BalanceIds.Upgrade.DODGE_CHARGES: 9}).dodge_charges == 3, "dodge: never more than three charges")
-	var extra := base.dodge_extra_distance()
-	check(is_finite(extra) and extra > base.dodge_impulse * base.dodge_burst_seconds and extra < 10.0, "dodge: host allowance %.2f m per dodge" % extra)
-	var rec := {dodge_pool = -1.0, dodge_seen = 10, dodge_credit = 0.0}
-	WorldSync._account_dodges(rec, 11, 0.05, base)
-	check(is_equal_approx(float(rec.dodge_credit), extra - 0.05 * WorldSync.DODGE_CREDIT_FADE) and float(rec.dodge_pool) < 0.1,
-		"dodge: host pays a dodge from its full mirror")
-	WorldSync._account_dodges(rec, 12, 0.05, base)
-	check(float(rec.dodge_credit) < extra, "dodge: no credit for a dodge without a charge")
-	rec.dodge_credit = 0.0
+	var rec := {dodge_pool = -1.0, dodge_seen = 10}
+	check(WorldSync._account_dodges(rec, 11, 0.05, base) == 1 and float(rec.dodge_pool) < 0.1, "dodge: host pays a dodge from its full mirror")
+	check(WorldSync._account_dodges(rec, 12, 0.05, base) == 0, "dodge: no payment for a dodge without a charge")
 	WorldSync._account_dodges(rec, 12, base.dodge_cooldown, base)
-	WorldSync._account_dodges(rec, 13, 0.05, base)
-	check(float(rec.dodge_credit) > extra - 0.2, "dodge: one charge recovered after the cooldown")
-	rec = {dodge_pool = 3.0, dodge_seen = 255, dodge_credit = 0.0}
-	WorldSync._account_dodges(rec, 0, 0.05, up)
-	check(float(rec.dodge_pool) < 2.1 and float(rec.dodge_pool) > 1.9, "dodge: counter wraps 255 -> 0 as one dodge")
-	rec = {dodge_pool = 3.0, dodge_seen = 0, dodge_credit = 0.0}
-	WorldSync._account_dodges(rec, 200, 0.05, up)
-	check(float(rec.dodge_pool) >= -0.01 and float(rec.dodge_credit) <= 3.0 * up.dodge_extra_distance(), "dodge: a hostile counter jump pays at most the charges")
-	rec = {dodge_pool = 1.0, dodge_seen = 0, dodge_credit = 50.0}
-	WorldSync._account_dodges(rec, 0, 2.0, base)
-	check(is_equal_approx(float(rec.dodge_credit), 50.0 - 2.0 * WorldSync.DODGE_CREDIT_FADE), "dodge: unused credit fades")
+	check(WorldSync._account_dodges(rec, 13, 0.05, base) == 1, "dodge: one charge recovered after the cooldown")
+	rec = {dodge_pool = 3.0, dodge_seen = 255}
+	check(WorldSync._account_dodges(rec, 0, 0.05, up) == 1 and float(rec.dodge_pool) > 1.9, "dodge: counter wraps 255 -> 0 as one dodge")
+	rec = {dodge_pool = 3.0, dodge_seen = 0}
+	check(WorldSync._account_dodges(rec, 200, 0.05, up) == 3 and float(rec.dodge_pool) >= -0.01, "dodge: a hostile counter jump pays at most the charges")
+	rec = {dodge_pool = 1.0, dodge_seen = -1}
+	check(WorldSync._account_dodges(rec, 40, 0.05, base) == 0, "dodge: no payment before the first state is seen")
 	var pc := PlayerCharacter.new()
 	pc.restore_dodges(7, 99.0)
 	var full_ok := pc.dodge_charges == 1 and pc.dodge_recharge == 0.0
@@ -1537,6 +1527,37 @@ func test_dodge_charges() -> void:
 	pc.restore_dodges(-3, NAN)
 	check(full_ok and partial_ok and pc.dodge_charges == 0 and pc.dodge_recharge == 0.0, "dodge: reconnect restore clamps charges and progress")
 	pc.free()
+
+
+## PBZ-018 (MOV-06): aerial steering keeps momentum, steers and slows it but never creates speed
+## above the gait; the host's horizontal speed envelope follows the same rules (paid dodges raise
+## it, standing on the ground it must brake, in the air or crouched it is kept).
+func test_air_control() -> void:
+	var fast := Vector3(0, 0, -17.0)
+	check(PlayerCharacter.steer(fast, Vector3.ZERO, 8.0, 18.0, 1.0 / 60.0) == fast, "air: no input keeps momentum")
+	var v := Vector3.ZERO
+	for i in 120:
+		v = PlayerCharacter.steer(v, Vector3(0, 0, -1), 8.0, 18.0, 1.0 / 60.0)
+	check(absf(v.length() - 8.0) < 0.01, "air: accelerates up to the gait speed, not beyond (%.2f)" % v.length())
+	var side := fast
+	for i in 60:
+		side = PlayerCharacter.steer(side, Vector3(1, 0, 0), 8.0, 18.0, 1.0 / 60.0)
+	check(side.length() <= 17.0 + 0.001 and side.x > 5.0, "air: steering sideways turns without gaining speed (%.2f m/s, x %.2f)" % [side.length(), side.x])
+	var back := PlayerCharacter.steer(fast, Vector3(0, 0, 1), 8.0, 18.0, 0.5)
+	check(is_equal_approx(back.z, -8.0), "air: opposing input slows momentum (knockback recovery)")
+	var half := PlayerCharacter.steer(Vector3.ZERO, Vector3(0, 0, -0.5), 8.0, 1000.0, 1.0)
+	check(is_equal_approx(half.length(), 4.0), "air: analog magnitude scales the target")
+	var m := MovementStats.resolve(Balance.active())
+	var gait := m.move_speed
+	var tol := WorldSync.SPEED_TOLERANCE
+	check(is_equal_approx(WorldSync.horizontal_speed_limit(0.0, true, false, 0, false, 0.05, m), gait + tol), "envelope: gait speed at rest")
+	check(is_equal_approx(WorldSync.horizontal_speed_limit(gait, false, false, 1, false, 0.05, m), gait + m.dodge_impulse + tol), "envelope: a paid dodge adds its impulse")
+	check(is_equal_approx(WorldSync.horizontal_speed_limit(17.0, false, false, 0, false, 0.05, m), 17.0 + tol), "envelope: momentum kept in the air")
+	check(is_equal_approx(WorldSync.horizontal_speed_limit(17.0, true, true, 0, false, 0.05, m), 17.0 + tol), "envelope: momentum kept while crouched")
+	check(is_equal_approx(WorldSync.horizontal_speed_limit(17.0, true, false, 0, true, 0.05, m), 17.0 + tol), "envelope: no braking demanded during a dodge burst")
+	var braked := WorldSync.horizontal_speed_limit(17.0, true, false, 0, false, 0.05, m)
+	check(is_equal_approx(braked, 17.0 - WorldSync.MIN_BRAKING_SHARE * m.ground_braking * 0.05 + tol), "envelope: standing on the ground, speed above the gait must brake")
+	check(WorldSync.horizontal_speed_limit(1.0e9, false, false, 3, false, 0.05, m) <= Balance.active().max_safe_speed, "envelope: never above the safety envelope")
 
 
 ## PBZ-017 (MOV-05): jump charges per purchased Extra Jump level, sequential tiers, at most three.

@@ -363,7 +363,8 @@ func _host_play() -> bool:
 	var proxy_dodges := proxy.dodge_count
 	var dodged_at: Vector3 = str_to_var(await _wait_mark("client_dodged"))
 	if not await _step("client dodge replicated without correction", func() -> bool:
-		return proxy.dodge_count == (proxy_dodges + 1) % 256 and proxy.global_position.distance_to(dodged_at) < 0.1 				and WorldSync.stats.corrections == 0, 5): return false
+		return proxy.dodge_count == (proxy_dodges + 2) % 256 and proxy.global_position.distance_to(dodged_at) < 0.1 \
+				and WorldSync.stats.corrections == 0, 5): return false
 	await _wait_mark("client_dodge_cheated")
 	if not await _step("host corrected dodges without charges", func() -> bool: return WorldSync.stats.corrections >= 1, 5): return false
 	# 5. Impossible client movement is corrected by the host.
@@ -429,8 +430,18 @@ func _client_play() -> bool:
 	if not await _step("host proxy matches host position", func() -> bool: return host_proxy.global_position.distance_to(host_stopped) < 0.05, 5): return false
 	me.input.crouch = false
 	await get_tree().create_timer(0.5).timeout
-	# PBZ-016: one legitimate dodge (forward), then three dodges forced past the single charge.
+	# PBZ-018: an air dodge keeps its momentum until landing (no air braking); the host's speed
+	# envelope accepts it. Then the charge recovers on both sides.
 	var tp_before := WorldSync._local_tp
+	var air_from := me.global_position
+	me.input.press("jump")
+	await get_tree().create_timer(0.1).timeout
+	me.input.press("dodge")
+	await get_tree().create_timer(1.4).timeout
+	if not await _step("air dodge accepted by the host (%.2f m)" % me.global_position.distance_to(air_from), func() -> bool:
+		return WorldSync._local_tp == tp_before and me.global_position.distance_to(air_from) > 6.0 and me.grounded, 2): return false
+	await get_tree().create_timer(me.stats.dodge_cooldown + 0.4).timeout
+	# PBZ-016: one legitimate dodge (forward), then three dodges forced past the single charge.
 	var dodge_from := me.global_position
 	me.input.press("dodge")
 	await get_tree().create_timer(1.0).timeout

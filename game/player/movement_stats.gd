@@ -63,14 +63,6 @@ func gait_speed(crouched: bool) -> float:
 	return crouch_speed if crouched else move_speed
 
 
-## Extra horizontal distance one dodge can add beyond ordinary movement: the burst at full impulse,
-## then the impulse braked away by the weaker of air and ground deceleration, plus a margin. The
-## host's plausibility check grants it per validated dodge (WorldSync).
-func dodge_extra_distance() -> float:
-	var decel := maxf(1.0, minf(air_acceleration, ground_braking))
-	return dodge_impulse * (dodge_burst_seconds + dodge_impulse / (2.0 * decel)) + 0.5
-
-
 ## Height of a standing jump without other forces (v² / 2g).
 func jump_height() -> float:
 	return jump_speed * jump_speed / (2.0 * gravity)

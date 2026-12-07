@@ -36,9 +36,14 @@ const RETURN_TOLERANCE := 3.0
 const CLOCK_ALLOWANCE_SEC := 0.25
 const MAX_FALL_SPEED := 60.0
 ## PBZ-016 dodge accounting: share of a charge the host's mirror may lack (clock jitter between
-## owner and host), and how fast unused dodge credit fades (m/s).
+## owner and host).
 const DODGE_POOL_TOLERANCE := 0.1
-const DODGE_CREDIT_FADE := 1.0
+## PBZ-018 horizontal speed envelope: slack on a claimed speed (m/s), share of the braking rate a
+## grounded, standing character must at least lose above its gait, and seconds after a paid dodge
+## during which that rule waits (burst plus network jitter).
+const SPEED_TOLERANCE := 0.5
+const MIN_BRAKING_SHARE := 0.5
+const DODGE_GRACE_SEC := 0.35
 ## Host: interaction, entity-action and release requests per player (token bucket; B06-W11). Each
 ## accepted request is broadcast to every player, so a flooding client was amplified.
 const REQUEST_RATE := 10.0  # per second
@@ -239,8 +244,8 @@ func _rpc_state(bytes: PackedByteArray) -> void:
 	# PBZ-014: limits from this player's own movement values (balance, levels, arena gravity).
 	var move := player.stats
 	var v: Vector3 = s.vel
-	# PBZ-016: plus every charge's dodge impulse (finite: at most three charges).
-	var hv := Vector2(v.x, v.z).limit_length(move.move_speed * 1.5 + move.dodge_impulse * move.dodge_charges)
+	# PBZ-018: the horizontal part is limited to the speed envelope in _validate.
+	var hv := Vector2(v.x, v.z).limit_length(Balance.active().max_safe_speed)
 	s.vel = Vector3(hv.x, clampf(v.y, -MAX_FALL_SPEED, move.jump_speed * 1.5), hv.y)
 	var problem := _validate(rec, s, move)
 	if problem != "":
@@ -268,6 +273,8 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats) -> String:
 		rec.rt = Time.get_ticks_msec()
 		rec.credit = 0.0
 		rec.dodge_seen = int(s.get("dodge", 0))
+		rec.hspeed = minf(Vector2((s.vel as Vector3).x, (s.vel as Vector3).z).length(), maxf(float(rec.get("hspeed", 0.0)), move.move_speed))
+		rec.flags = int(s.flags)
 		var start: Vector3 = rec.pos
 		return "" if pos.distance_to(start) < 3.0 else "started %.1f m away from the expected position" % pos.distance_to(start)
 	# B06-W02: the client's clock may not claim more time than passed on the host (plus a small
@@ -280,14 +287,29 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats) -> String:
 	rec.credit = float(rec.credit) - dt
 	var previous: Vector3 = rec.pos
 	var horizontal := Vector2(pos.x - previous.x, pos.z - previous.z).length()
-	# PBZ-010: no sprint or stamina; PBZ-026 extends this budget for dodges, jumps and impulses.
+	# PBZ-010: no sprint or stamina; PBZ-026 extends these checks for jumps, impulses, pads and portals.
 	var max_speed := move.move_speed
+	# PBZ-018 speed envelope: the claimed horizontal speed may only rise above the gait through
+	# dodges the host paid (PBZ-016); standing on the ground it must brake. The distance moved is
+	# checked against the larger of the previous and the new allowed speed.
+	var paid := _account_dodges(rec, int(s.get("dodge", 0)), dt, move)
+	if paid > 0:
+		rec.grace = DODGE_GRACE_SEC + move.dodge_burst_seconds
+	else:
+		rec.grace = maxf(0.0, float(rec.get("grace", 0.0)) - dt)
+	var flags := int(s.flags)
+	var on_ground := flags & PlayerStateCodec.FLAG_GROUNDED != 0 and int(rec.get("flags", 0)) & PlayerStateCodec.FLAG_GROUNDED != 0
+	var limit := horizontal_speed_limit(float(rec.get("hspeed", 0.0)), on_ground, flags & PlayerStateCodec.FLAG_CROUCH != 0,
+		paid, float(rec.grace) > 0.0, dt, move)
+	var vel: Vector3 = s.vel
+	var claimed := Vector2(vel.x, vel.z)
+	if claimed.length() > limit:
+		claimed = claimed.limit_length(limit)
+		s.vel = Vector3(claimed.x, vel.y, claimed.y)
+	max_speed = maxf(maxf(float(rec.get("hspeed", 0.0)), claimed.length()), max_speed)
+	rec.hspeed = claimed.length()
+	rec.flags = flags
 	var excess := maxf(0.0, horizontal - max_speed * dt * 1.15 - 0.05)
-	# PBZ-016: a dodge the host can pay from its mirror of the charges earns its extra distance.
-	_account_dodges(rec, int(s.get("dodge", 0)), dt, move)
-	var covered := minf(excess, float(rec.dodge_credit))
-	rec.dodge_credit = float(rec.dodge_credit) - covered
-	excess -= covered
 	var rise := pos.y - previous.y
 	excess += maxf(0.0, rise - (move.jump_speed * dt + cfg.step_height + 0.15))
 	rec.budget = maxf(0.0, float(rec.budget) - dt * 0.5) + excess
@@ -297,27 +319,41 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats) -> String:
 
 
 ## PBZ-016: the host mirrors the owner's dodge charges (same balance values: sequential recovery
-## as a fractional pool, one charge per cooldown). Each new dodge on the counter spends one charge
-## and adds MovementStats.dodge_extra_distance() of credit, which the movement check uses before
-## the excess budget; a dodge without a charge earns nothing, so its distance counts as excess.
-## Unused credit fades (DODGE_CREDIT_FADE m/s) so it cannot be banked.
-func _account_dodges(rec: Dictionary, count: int, dt: float, move: MovementStats) -> void:
+## as a fractional pool, one charge per cooldown). Each new dodge on the counter (at most three per
+## state) spends one charge; returns how many the host paid. An unpaid dodge raises nothing, so its
+## speed and distance count as excess (horizontal_speed_limit).
+func _account_dodges(rec: Dictionary, count: int, dt: float, move: MovementStats) -> int:
 	var cap := float(move.dodge_charges)
 	var pool := float(rec.dodge_pool)
 	pool = cap if pool < 0.0 else minf(cap, pool + dt / move.dodge_cooldown)
 	var new_dodges := (count - int(rec.dodge_seen)) & 0xFF if int(rec.dodge_seen) >= 0 else 0
+	var paid := 0
 	for i in mini(new_dodges, 3):
 		if pool >= 1.0 - DODGE_POOL_TOLERANCE:
 			pool -= 1.0
-			rec.dodge_credit = float(rec.dodge_credit) + move.dodge_extra_distance()
+			paid += 1
 	rec.dodge_pool = pool
 	rec.dodge_seen = count
-	rec.dodge_credit = maxf(0.0, float(rec.dodge_credit) - dt * DODGE_CREDIT_FADE)
+	return paid
+
+
+## PBZ-018: highest horizontal speed a state may claim (m/s). The previous accepted speed (or the
+## gait, if slower: acceleration reaches it within a few frames) plus the impulse of each dodge the
+## host paid in this interval, plus SPEED_TOLERANCE. In the air and while crouched momentum is
+## kept (air control and crouch momentum never brake it); standing on the ground outside a dodge
+## burst, speed above the gait must fall at least at MIN_BRAKING_SHARE × braking, so a client cannot
+## drop friction to keep dodge speed. Never above the balance safety envelope.
+static func horizontal_speed_limit(previous: float, on_ground: bool, crouched: bool, paid_dodges: int, in_burst: bool,
+		dt: float, move: MovementStats) -> float:
+	var base := maxf(previous, move.move_speed)
+	if on_ground and not crouched and not in_burst and previous > move.move_speed:
+		base = maxf(move.move_speed, previous - MIN_BRAKING_SHARE * move.ground_braking * dt)
+	return minf(base + paid_dodges * move.dodge_impulse + SPEED_TOLERANCE, Balance.active().max_safe_speed)
 
 
 func _new_record(player: PlayerCharacter) -> Dictionary:
 	return {tp = 0, seq = 0, has_seq = false, t = 0, pos = player.global_position, budget = 0.0,
-		dodge_pool = -1.0, dodge_seen = -1, dodge_credit = 0.0}
+		dodge_pool = -1.0, dodge_seen = -1, hspeed = 0.0, flags = 0, grace = 0.0}
 
 
 ## Host: moves a player (validation correction or recovery). The owner applies it and

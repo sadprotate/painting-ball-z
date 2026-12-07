@@ -113,6 +113,7 @@ func _run() -> void:
 	await _frames(30)
 	await _dodge_checks()
 	await _jump_checks()
+	await _air_checks()
 
 	# Crouch: speed, height, blocked standing under the low ceiling, stand after leaving.
 	await _place(Vector3(40, 0.05, 0))
@@ -355,6 +356,68 @@ func _jump_checks() -> void:
 	_check(touching and not refilled, "wall contact does not restore jumps", "wall %s, refilled %s" % [touching, refilled])
 	player.refresh_movement_stats()
 	await _frames(int(FPS * 1.0))
+
+
+## PBZ-018 (MOV-06): momentum kept in the air without input, opposing input slows it, steering
+## turns it, jumps and dodges combine in the air, ground braking resumes after landing.
+func _air_checks() -> void:
+	player.refresh_movement_stats()
+	player.reset_dodges()
+	await _place(Vector3(-25, 0.05, 20))
+	player.rotation.y = 0.0
+	await _frames(20)
+	player.input.move = Vector2(0, 1)
+	await _frames(40)
+	player.input.press("jump")
+	await _frames(2)
+	player.input.move = Vector2.ZERO
+	var launch := player.horizontal_speed()
+	await _frames(30)
+	_check(not player.grounded and absf(player.horizontal_speed() - launch) < 0.05, "air momentum kept without input",
+		"%.2f -> %.2f m/s" % [launch, player.horizontal_speed()])
+	player.input.move = Vector2(0, -1)
+	await _frames(10)
+	player.input.move = Vector2.ZERO
+	var slowed := player.horizontal_speed()
+	_check(slowed < launch - 2.0, "opposing air input slows momentum", "%.2f m/s" % slowed)
+	for i in 120:
+		await get_tree().physics_frame
+		if player.grounded:
+			break
+	await _frames(30)
+	_check(player.grounded and player.horizontal_speed() < 0.1, "ground braking after landing", "%.2f m/s" % player.horizontal_speed())
+	# Combination: jump, dodge, air jump, dodge, steer: every ability works while airborne.
+	player.refresh_movement_stats({BalanceIds.Upgrade.JUMP_CHARGES: 1, BalanceIds.Upgrade.DODGE_CHARGES: 1})
+	player.reset_dodges()
+	await _place(Vector3(-25, 0.05, 20))
+	await _frames(20)
+	var jumps := player.jump_count
+	var dodges := player.dodge_count
+	player.input.press("jump")
+	await _frames(10)
+	player.input.move = Vector2(1, 0)
+	player.input.press("dodge")
+	await _frames(10)
+	player.input.press("jump")
+	await _frames(4)
+	var vy := player.velocity.y
+	player.input.move = Vector2(-1, 0)
+	player.input.press("dodge")
+	await _frames(2)
+	var vx := player.velocity.x
+	player.input.move = Vector2(0, 1)
+	await _frames(10)
+	player.input.move = Vector2.ZERO
+	_check(not player.grounded and player.jump_count == (jumps + 2) % 256 and player.dodge_count == (dodges + 2) % 256 and vy > 5.0
+		and vx < -player.stats.dodge_impulse + 0.5 and player.velocity.z < -0.5, "jump, dodge, air jump, dodge and steer in the air",
+		"jumps +%d dodges +%d vy %.2f vx %.2f vz %.2f" % [player.jump_count - jumps, player.dodge_count - dodges, vy, vx, player.velocity.z])
+	for i in 150:
+		await get_tree().physics_frame
+		if player.grounded:
+			break
+	player.refresh_movement_stats()
+	player.reset_dodges()
+	await _frames(60)
 
 
 ## PBZ-014: walks (input already set) until `done` or `timeout_sec`, so course checks depend on

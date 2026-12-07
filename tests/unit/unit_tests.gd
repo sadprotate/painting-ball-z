@@ -1497,6 +1497,91 @@ func test_match_setup_host() -> void:
 	check(MatchSetup.options.teams() and GroupConfig.session_teams_enabled == -1 and GroupConfig.from_project().teams_enabled, "session end resets the options")
 
 
+## PBZ-013 (DEV-04): automated driving and test targets are deterministic, development-gated test
+## fixtures, isolated from the game (no game, network or interface code refers to them) and
+## excluded from exports.
+func test_automation_fixtures() -> void:
+	# Deterministic commands, bounded input.
+	for pattern in AutoDriver.PATTERNS:
+		var same := true
+		var bounded := true
+		for t in 600:
+			var a := AutoDriver.command_at(pattern, 42, t)
+			same = same and a == AutoDriver.command_at(pattern, 42, t)
+			bounded = bounded and (a.move as Vector2).length() <= 1.0001
+		check(same and bounded, "pattern %s: deterministic, move length <= 1" % pattern)
+	var differs := false
+	for t in 600:
+		differs = differs or AutoDriver.command_at("random", 1, t) != AutoDriver.command_at("random", 2, t)
+	check(differs, "random pattern depends on the seed")
+	check(AutoDriver.command_at("unknown", 1, 5).move == Vector2.ZERO and AutoDriver.command_at("jumps", 0, 48).jump, "unknown pattern idles; jumps jump")
+	# Gating: refused without the developer configuration.
+	AutoDriver.force_release = true
+	var player := (load("res://game/player/player.tscn") as PackedScene).instantiate() as PlayerCharacter
+	player.setup("auto-fixture", true, PlayerConfig.load_default())
+	add_child(player)
+	check(AutoDriver.attach(player, "square") == null and not player.input.scripted, "release: automated driving refused")
+	check(TestTarget.spawn(self, Vector3.ZERO) == null, "release: test targets refused")
+	AutoDriver.force_release = false
+	check(AutoDriver.attach(player, "nonsense") == null, "unknown pattern refused")
+	var driver := AutoDriver.attach(player, "square", 3)
+	check(driver != null and player.input.scripted, "developer: driver attached through scripted input")
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	check(driver.tick >= 1 and player.input.move == AutoDriver.command_at("square", 3, driver.tick - 1).move, "driver feeds the pattern to the input")
+	driver.stop()
+	player.queue_free()
+	# Target: deterministic motion, analytic velocity, head and body shapes on the player layer.
+	var target := TestTarget.spawn(self, Vector3(0, 0, -50), TestTarget.Pattern.STRAFE, 2.0, 4.0)
+	check(target != null and target.collision_layer == 2, "target on the player layer")
+	check(target.position_at(1.0).is_equal_approx(Vector3(2, 0, -50)) and target.position_at(3.0).is_equal_approx(Vector3(-2, 0, -50)), "strafe positions")
+	var v := target.velocity_at(0.0)
+	var numeric := (target.position_at(0.001) - target.position_at(-0.001)) / 0.002
+	check(v.is_equal_approx(numeric) or v.distance_to(numeric) < 0.001, "velocity is the derivative of the position")
+	for i in 20:
+		await get_tree().physics_frame
+	check(target.time > 0.2 and target.position.distance_to(target.position_at(target.time)) < 0.001 and target.position.distance_to(target.origin) > 0.05,
+		"strafing target moves on its clock (time %.3f, at %s, expected %s)" % [target.time, target.position, target.position_at(target.time)])
+	target.pattern = TestTarget.Pattern.STATIC
+	target.time = 0.0
+	target.position = target.origin
+	target.force_update_transform()
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var space := target.get_world_3d().direct_space_state
+	var parts := {}
+	for height: float in [0.8, 1.65, 2.5]:
+		var query := PhysicsRayQueryParameters3D.create(Vector3(0, height, -45), Vector3(0, height, -55), 2)
+		var hit := space.intersect_ray(query)
+		parts[height] = target.part_of_shape(int(hit.shape)) if not hit.is_empty() and hit.collider == target else ""
+	check(parts[0.8] == "body" and parts[1.65] == "head" and parts[2.5] == "", "ray hits body and head shapes by height: %s" % str(parts))
+	target.record_hit("head", Vector3(0, 1.65, -50), Vector3(0, 0, -3), "p1")
+	target.record_hit("body", Vector3(0, 0.8, -50))
+	check(target.hit_count() == 2 and target.hit_count("head") == 1 and target.hits[0].attacker == "p1", "hits recorded by part")
+	target.reset_hits()
+	check(target.hit_count() == 0, "hits reset")
+	target.queue_free()
+	# Isolation: shipped code never refers to the fixtures; the export excludes tests/.
+	var offenders := PackedStringArray()
+	for root in ["res://game", "res://net", "res://ui", "res://core", "res://world"]:
+		if DirAccess.dir_exists_absolute(root):
+			_scan_for_fixture_refs(root, offenders)
+	check(offenders.is_empty(), "no shipped script refers to test fixtures: %s" % str(offenders))
+	var presets := ConfigFile.new()
+	check(presets.load("res://export_presets.cfg") == OK and str(presets.get_value("preset.0", "exclude_filter", "")).contains("tests/*"), "export excludes tests/")
+
+
+func _scan_for_fixture_refs(dir_path: String, offenders: PackedStringArray) -> void:
+	for sub in DirAccess.get_directories_at(dir_path):
+		_scan_for_fixture_refs(dir_path.path_join(sub), offenders)
+	for file in DirAccess.get_files_at(dir_path):
+		if file.ends_with(".gd") or file.ends_with(".tscn"):
+			var text := FileAccess.get_file_as_string(dir_path.path_join(file))
+			for needle in ["AutoDriver", "TestTarget", "tests/fixtures/automation"]:
+				if text.contains(needle):
+					offenders.append("%s (%s)" % [dir_path.path_join(file), needle])
+
+
 ## Tasks 15-16, 9: reservations on the host (no network needed), the session section and the
 ## away flag on the wire.
 ## PBZ-00 initialization: Painting Ball Z application isolation. PBZ temporarily shares the

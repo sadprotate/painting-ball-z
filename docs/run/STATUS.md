@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`10/177 completed | 5.6% | 0 in progress | 0 blocked | 167 pending | human validation pending: 2 tasks`
+`11/177 completed | 6.2% | 0 in progress | 0 blocked | 166 pending | human validation pending: 2 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 10 | |
+| Completed | 11 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 167 | Includes deferred tasks |
+| Pending (remaining) | 166 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
 | Human validation pending | 2 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 5.6% | |
+| Overall completion | 6.2% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M01 |
-| Current task | PBZ-013 |
-| Last completed task | PBZ-177 |
-| Next eligible task | PBZ-013 |
+| Current task | PBZ-176 |
+| Last completed task | PBZ-013 |
+| Next eligible task | PBZ-176 |
 | Latest checkpoint commit | Run branch `PBZ-01-PG` at `f4b4fd0` (pre-run baseline) |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -48,7 +48,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 
 | Milestone | Scope | Tasks | Completed | Progress |
 | --- | --- | ---: | ---: | ---: |
-| M01 | Foundation and run bootstrap | 12 | 10 | 83.3% |
+| M01 | Foundation and run bootstrap | 12 | 11 | 91.7% |
 | M02 | Movement and player representation | 15 | 0 | 0.0% |
 | M03 | Weapons and combat primitives | 23 | 0 | 0.0% |
 | M04 | Session lifecycle and economy | 23 | 0 | 0.0% |
@@ -59,7 +59,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **10** | **5.6%** |
+| **Total** | | **177** | **11** | **6.2%** |
 
 ## Task ledger
 
@@ -76,8 +76,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-010 | M01 | PBZ-009 | BASE-05 | completed | BASE-05: sprint/stamina/third-person/toggle_view/throw/drop/flashlight actions and settings removed, protocol 6; demo map isolated in tests/fixtures (not exported); compile 146/0, unit 53/0, core config, player/map/acoustics probes PASS; ENet objects, gameplay_ui, admin pairs and recovery, capacity, migration groups PASS | `d1141d1` | — |
 | PBZ-011 | M01 | PBZ-010 | MOV-12, EQ-11 | completed | MOV-12/EQ-11 foundation: BalanceConfig (all BALANCE.md values, derived formulas, price formula, purchase refusals, safety envelope, validation), stable BalanceIds, fingerprint in handshake/F3/log; unit 57/0 (4 balance tests), compile 151/0, core config PASS, ENet gameplay pair PASS | `372cd94` | — |
 | PBZ-012 | M01 | PBZ-011 | NET-03, NET-05 | completed | NET-03/NET-05 foundation: GameIds (cycle/round/round serial/lives/event serial, composite keys), GameSystem base (StateSync section, replication, request identity, rate budget), GameState autoload, Wire validators; unit 60/0, compile 155/0; ENet migration group (ids through transfer and crash) and recovery group PASS | `4b19b53` | — |
-| PBZ-177 | M01 | PBZ-012 | SES-01, NET-01 | completed | SES-01/NET-01: MatchOptions (Team/FFA, shared income, rotation, dev solo; validated wire form) and MatchSetup GameSystem (host-only, lobby-only, unready on change, Groups session override, section after groups); 2-player start minimum via Session.start_checks, capacity clamp 2-8, lobby Match row; unit 62/0, compile 157/0; ENet session/gameplay/admin pairs and migration group PASS; ui_layout 133/0 | (this commit) | Lobby controls (mouse/controller), real EOS FFA lobby |
-| PBZ-013 | M01 | PBZ-177 | DEV-04 | pending | — | — | — |
+| PBZ-177 | M01 | PBZ-012 | SES-01, NET-01 | completed | SES-01/NET-01: MatchOptions (Team/FFA, shared income, rotation, dev solo; validated wire form) and MatchSetup GameSystem (host-only, lobby-only, unready on change, Groups session override, section after groups); 2-player start minimum via Session.start_checks, capacity clamp 2-8, lobby Match row; unit 62/0, compile 157/0; ENet session/gameplay/admin pairs and migration group PASS; ui_layout 133/0 | `26d348d` | Lobby controls (mouse/controller), real EOS FFA lobby |
+| PBZ-013 | M01 | PBZ-177 | DEV-04 | completed | DEV-04: AutoDriver (seeded pure patterns through scripted PlayerInput on real headless client instances) and TestTarget (passive body/head shapes, deterministic motion, hit records), development-gated, not exported, isolated from shipped code; unit 63/0, compile 160/0; ENet host_auto + 3 automated clients PASS | (this commit) | — |
 | PBZ-176 | M01 | PBZ-013 | MOV-07, MOV-09, EQ-07 | pending | — | — | — |
 | PBZ-014 | M02 | PBZ-176 | MOV-01 | pending | — | — | — |
 | PBZ-015 | M02 | PBZ-014 | MOV-02, MOV-14 | pending | — | — | — |
@@ -277,6 +277,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-011 | MOV-12/EQ-11 (foundation) | unit (57, incl. `test_balance_fixed_rules`, `_formulas`, `_extremes_and_refusals`, `_validation_and_identity`), compile (151), core config; ENet `host_play:client_play --e2e-with-app` | PASS; full MOV-12 stress (PBZ-026) and EQ-11 shop requests (M04) verified by their tasks |
 | PBZ-012 | NET-03/NET-05 (identifiers) | unit (60, incl. `test_game_ids`, `test_game_state_system`, `test_wire_validators`), compile (155); ENet migration group (transfer, follower replication, successor crash: round/lives/event serial kept, event ids skip ahead) and recovery group | PASS (ENet, not EOS); first migration run failed on a test race (follower checked after the successor's next round), sequenced with a mark, rerun PASS |
 | PBZ-177 | SES-01, NET-01 (lobby match configuration) | unit (62, incl. `test_match_options_wire`, `test_match_setup_host`), compile (157); ENet session pair (lone host refused, FFA set/normalized/replicated, client refused, locked in match), gameplay pair with app, admin pair, migration group (options through transfer and crash migration); windowed `ui_layout_probe` (133 screens, lobby row at every aspect) | PASS (ENet, not EOS); lobby controls with mouse/controller and a real EOS FFA lobby: HUMAN TEST REQUIRED |
+| PBZ-013 | DEV-04 (automated clients and targets) | unit (63, `test_automation_fixtures`: pattern determinism and bounds, release-build refusal, scripted-input driving, target motion/velocity/head and body rays, hit records, no shipped script names the fixtures, export excludes `tests/`), compile (160); ENet group `host_auto client_auto×3` (each client's character travels ≥ 3 m in the host's view through the ordinary sync; strafing target matches its pattern; rays find body and head) | PASS (ENet, synthetic clients). First group run: target position one tick behind (`sync_to_physics`) → turned off, rerun PASS. One later run: all three clients reported an ENet connect timeout within the same second as connecting; immediate rerun PASS, not reproduced (watch in the final regression) |
 
 ## Technical decisions
 
@@ -294,6 +295,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-011 | `BalanceConfig` script defaults are the single source (resource file stores no overrides); fixed owner rules enforced by unit tests, not by `validate()`, so developer tools can shorten phases; safety envelope 100 m/s speed, 60 m/s impact, money limit 10⁹ (provisional until PBZ-026); balance fingerprint added to the join handshake under protocol 6 | BALANCE.md §1, §4, §6; CLAUDE.md §4.2 (central configuration), §7 version policy |
 | PBZ-012 | `GameSystem` base class (section registration, host replication, request identity, rate budget, reset) for every Painting Ball Z system; `GameState` autoload owns round/life/event ids; clients ignore snapshot copies and use replication; a new host skips event ids ahead by 2²⁰ instead of replicating every event | CLAUDE.md §4.2 (networked and recoverable from the first design), ROADMAP §16 reworded PBZ-012 |
 | PBZ-177 | Lobby options in a `GameSystem` (`MatchSetup`, section `match_setup` after `groups`) with no session protocol change; FFA is a per-session override of the inherited Groups `teams/enabled` setting; every option change unreadies all players; solo start only with developer mode on the host (`--solo-start` or the lobby option; probes set `MatchSetup.solo_cli`); shared income stored now, applied by M04 wallets | GAME.md §3, BALANCE.md §2/§10.2, ROADMAP §16 (PBZ-177) |
+| PBZ-013 | Automated clients are real headless instances (own profile and identity) that join through the normal session path and drive only their own character through scripted `PlayerInput` (`AutoDriver`, pure seeded patterns); test targets are passive local `AnimatableBody3D`s with `hit_part` body/head shapes on the player layer, not networked; both live in `tests/fixtures/automation/` (not exported) and refuse without developer mode | TESTING.md DEV-04, GAME.md §16 (no bots) |
 
 ## Outstanding questions
 

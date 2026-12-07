@@ -60,6 +60,7 @@ pair host_crash host_crash:client_hostleft
 group recovery host_recover client_recover,client_cancel_recover --reservation-sec=30
 group migration host_migrate client_succ_migrate,client_follow_migrate --reservation-sec=8
 group groups host_groups client_party_groups,client_solo_groups
+group automation host_auto client_auto,client_auto,client_auto --e2e-clients=3
 pair devkeys host_devkeys:client_devkeys --e2e-with-app --dev-tools --reservation-sec=8
 # Batch 06 Tasks 27-28 (ENet only: local stalls, cuts and simulated participants; not EOS evidence).
 if [ "$P" = "enet" ]; then

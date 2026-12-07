@@ -44,7 +44,7 @@ func _ready() -> void:
 			or str(_args.get("--e2e-role", "")).ends_with("_voice") or str(_args.get("--e2e-role", "")).ends_with("_admin") \
 			or str(_args.get("--e2e-role", "")).ends_with("_recover") or str(_args.get("--e2e-role", "")).ends_with("_migrate") \
 			or str(_args.get("--e2e-role", "")).ends_with("_cycles") or str(_args.get("--e2e-role", "")).ends_with("_authz") or str(_args.get("--e2e-role", "")).ends_with("_group") or str(_args.get("--e2e-role", "")).ends_with("_adverse") \
-			or str(_args.get("--e2e-role", "")).ends_with("_groups"):
+			or str(_args.get("--e2e-role", "")).ends_with("_groups") or str(_args.get("--e2e-role", "")).ends_with("_auto"):
 		Session.state_changed.connect(_load_world_without_app)
 	else:
 		Session.state_changed.connect(func(s: Session.State) -> void:
@@ -92,6 +92,8 @@ func _ready() -> void:
 		"host_groups": ok = await _host_groups()
 		"client_party_groups": ok = await _client_party_groups()
 		"client_solo_groups": ok = await _client_solo_groups()
+		"host_auto": ok = await _host_auto()
+		"client_auto": ok = await _client_auto()
 	_log("RESULT %s %s" % [role, "PASS" if ok else "FAIL"])
 	# Exit like the application does (App.quit_app): leave any session first (bounded), so the
 	# peer, lobby and voice resources are released before the tree goes away (Batch 06 Task 24).
@@ -1006,6 +1008,83 @@ func _client_target() -> bool:
 	Session.acknowledge_failure()
 	_mark("target_rejoin_refused")
 	return true
+
+
+# --- PBZ-013: automated clients and test targets (test fixtures, not bots) ------------------------
+
+## Host: N automated clients (own profiles and identities, --e2e-clients=N) join and ready; the host
+## starts, every client drives its own character (AutoDriver through the scripted input path) and
+## the host must see each client's character travel through the ordinary validated movement sync.
+## Two TestTargets (strafing, static) float above the arena: deterministic motion, head and body
+## shapes found by rays. Then the clients leave.
+func _host_auto() -> bool:
+	_clear_marks()
+	var n := int(_args.get("--e2e-clients", "2"))
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	Session.host_lobby({name = "E2E automation", public = false, capacity = 8, late_join = false})
+	if not await _step("lobby created", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+	_write_code()
+	if not await _step("%d automated clients in the lobby" % n, func() -> bool: return Session.roster.size() == n + 1, 120): return false
+	Session.set_ready(true)
+	if not await _step("all ready", func() -> bool: return Session.all_ready(), 60): return false
+	if Session.start_match() != "": return false
+	if not await _step("match active, every character spawned", func() -> bool: return Session.state == Session.State.ACTIVE 			and WorldSync.players.size() == n + 1, 60): return false
+	var me := Session.local_user_id()
+	var last := {}
+	var travelled := {}
+	for u: String in WorldSync.players:
+		if u != me:
+			last[u] = (WorldSync.players[u] as PlayerCharacter).global_position
+			travelled[u] = 0.0
+	_mark("drive")
+	var above := (WorldSync.players[me] as PlayerCharacter).global_position + Vector3(0, 30, 0)
+	var mover := TestTarget.spawn(WorldSync.world, above + Vector3(0, 0, -6), TestTarget.Pattern.STRAFE, 1.5, 3.0)
+	var still := TestTarget.spawn(WorldSync.world, above + Vector3(8, 0, -6))
+	if mover == null or still == null: return false
+	if not await _step("every automated client's character travelled 3 m (host view)", func() -> bool:
+			for u: String in last:
+				var p := (WorldSync.players[u] as PlayerCharacter).global_position if WorldSync.players.has(u) else last[u] as Vector3
+				travelled[u] = float(travelled[u]) + Vector2(p.x - last[u].x, p.z - last[u].z).length()
+				last[u] = p
+			return travelled.values().all(func(d: float) -> bool: return d >= 3.0), 40): return false
+	_log("travelled %s" % str(travelled))
+	if not await _step("target follows its deterministic pattern", func() -> bool:
+			return mover.time > 0.5 and mover.position.distance_to(mover.position_at(mover.time)) < 0.001 				and mover.position.distance_to(mover.origin) > 0.05, 5):
+		_log("target time %.3f at %s expected %s origin %s in tree %s physics %s" % [mover.time, mover.position, mover.position_at(mover.time),
+			mover.origin, mover.is_inside_tree(), mover.is_physics_processing()])
+		return false
+	await get_tree().physics_frame
+	var space := still.get_world_3d().direct_space_state
+	var base := still.global_position
+	var parts := []
+	for height: float in [0.8, 1.65]:
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(base + Vector3(0, height, 3), base + Vector3(0, height, -3), 2))
+		parts.append(still.part_of_shape(int(hit.shape)) if not hit.is_empty() and hit.collider == still else "")
+	if not await _step("rays find the target's body and head", func() -> bool: return parts == ["body", "head"], 1): return false
+	_mark("auto_done")
+	if not await _step("automated clients left", func() -> bool: return Session.roster.size() == 1, 60): return false
+	mover.queue_free()
+	still.queue_free()
+	await Session.leave()
+	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
+
+
+## Automated client: joins and readies like a player, then drives its own character with an
+## AutoDriver pattern (--e2e-auto=<pattern>, default chosen from the identity) until the host is done.
+func _client_auto() -> bool:
+	if not await _join_and_ready("id_client_auto"): return false
+	await _mark_wait("drive", 60)
+	var seed := hash(Session.local_user_id()) & 0xffff
+	var pattern := str(_args.get("--e2e-auto", AutoDriver.PATTERNS[1 + seed % (AutoDriver.PATTERNS.size() - 1)]))
+	var driver := AutoDriver.attach(WorldSync.local_player(), pattern, seed)
+	if driver == null: return false
+	_log("driving pattern %s seed %d" % [pattern, seed])
+	await _mark_wait("auto_done", 90)
+	var moved := driver.distance
+	driver.stop()
+	if not await _step("own character moved by automated driving (%.1f m)" % moved, func() -> bool: return moved >= 3.0, 1): return false
+	await Session.leave()
+	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
 
 
 # --- Batch 04: recovery and migration groups ----------------------------------------------------

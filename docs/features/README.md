@@ -19,7 +19,7 @@ Actual implementation knowledge: what exists in this repository, how it works an
 | [settings_ui.md](settings_ui.md) | Theme and components, screens and navigation, lobby, dialogs, escape menu, settings window and registry, identity and developer defaults, input rules, exit |
 | [progression.md](progression.md) | Central balance configuration (BalanceConfig: values, stable ids, price formula, purchase check, safety envelope, validation, fingerprint); wallets, shared income and shop as M04 adds them |
 | [match.md](match.md) | Lobby match configuration (Team/FFA, shared income, rotation, 2–8 capacity, two-player start minimum and development-only solo start); match phases, rounds and cycles as M04 adds them |
-| [testing_diagnostics.md](testing_diagnostics.md) | Diagnostics overlay (F3), development tools (F7–F9), logging, multi-instance testing, automated test commands and results, test map layout |
+| [testing_diagnostics.md](testing_diagnostics.md) | Diagnostics overlay (F3), development tools (F7–F9), logging, multi-instance testing, automated clients and test targets (PBZ-013), automated test commands and results, test map layout |
 
 Painting Ball Z categories are added when their systems are implemented, not as empty placeholders (CLAUDE.md §3): `combat.md`, `movement.md`, `equipment.md`, `generation.md`, `objectives.md`, `presentation.md`.
 

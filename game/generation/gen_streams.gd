@@ -12,7 +12,7 @@ extends RefCounted
 ## environmental features, launch pads (PBZ-096) and moving platforms (PBZ-097); an unknown name
 ## is a programming error.
 const NAMES: Array[String] = ["size", "biome", "gravity", "topology", "terrain", "structures",
-	"hazards", "features", "spawns", "pads", "platforms", "objectives", "loot", "decoration"]
+	"hazards", "features", "spawns", "pads", "platforms", "collapses", "objectives", "loot", "decoration"]
 const DOMAIN := "pbz-stream:"
 
 var request := PackedByteArray()

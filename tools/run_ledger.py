@@ -57,8 +57,10 @@ def recount(lines: list[str]) -> list[str]:
     last_completed = "None"
     next_task = "None"
     current = "None"
+    milestone_of: dict[str, str] = {}
     human = 0
     for _, cells in rows:
+        milestone_of[cells[0]] = cells[1]
         state = cells[4]
         count[state] = count.get(state, 0) + 1
         ms = milestones.setdefault(cells[1], [0, 0])
@@ -106,6 +108,10 @@ def recount(lines: list[str]) -> list[str]:
             line = f"| Next eligible task | {next_task} |"
         elif line.startswith("| Current task |"):
             line = f"| Current task | {current if current != 'None' else next_task} |"
+        elif line.startswith("| Current milestone |"):
+            # The milestone of the current task (in progress, else the next eligible one).
+            task = current if current != "None" else next_task
+            line = f"| Current milestone | {milestone_of.get(task, 'None')} |"
         else:
             m = re.match(r"^\| (M\d\d) \| (.+?) \| (\d+) \| (\d+) \| ([\d.]+)% \|$", line)
             if m and m.group(1) in milestones:

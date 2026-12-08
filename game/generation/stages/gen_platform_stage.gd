@@ -142,7 +142,7 @@ func _shuttle(ctx: GenContext, site: Dictionary, grid: GenWalkGrid, reach: GenRe
 	var c := grid.center(grid.layer_cell[layer])
 	var h := grid.layer_height[layer]
 	var near_area := c - d * DOCK_BACK
-	if not edge_toward(grid, layer, d) or not dock_area_ok(grid, layer, near_area) or not _dock_clear(site, listed, spawns, near_area):
+	if not edge_toward(grid, layer, d) or not dock_area_ok(grid, layer, near_area) or not dock_clear(site, listed, spawns, near_area):
 		return {}
 	var half := SIDE * 0.5
 	var near_gap := end_gap(grid, c, h, d)
@@ -160,7 +160,7 @@ func _shuttle(ctx: GenContext, site: Dictionary, grid: GenWalkGrid, reach: GenRe
 		if far < 0:
 			continue
 		var far_area := grid.center(grid.layer_cell[far]) + d * DOCK_BACK
-		if not dock_area_ok(grid, far, far_area) or not _dock_clear(site, listed, spawns, far_area):
+		if not dock_area_ok(grid, far, far_area) or not dock_clear(site, listed, spawns, far_area):
 			continue
 		checks += 1
 		var far_gap := end_gap(grid, grid.center(grid.layer_cell[far]), grid.layer_height[far], -d)
@@ -169,7 +169,7 @@ func _shuttle(ctx: GenContext, site: Dictionary, grid: GenWalkGrid, reach: GenRe
 			continue
 		var from := Vector3(start.x, h, start.y)
 		var to := Vector3(end.x, grid.layer_height[far], end.y)
-		if not _path_away(listed, spawns, from, to) or not path_clear(grid, site["geo"], from, to, ctx):
+		if not path_away(listed, spawns, from, to) or not path_clear(grid, site["geo"], from, to, ctx):
 			continue
 		var speed := rng.range_float(speed_range.x, speed_range.y)
 		var move := PI * from.distance_to(to) / (2.0 * speed)
@@ -322,8 +322,9 @@ static func segments_distance(a: Vector2, b: Vector2, c: Vector2, d: Vector2) ->
 
 
 ## The swept footprint keeps SPAWN_GAP from every spawn and FEATURE_GAP from every feature: beyond
-## its reach, beyond another platform's path, beyond a pad's flight line (pad to landing point).
-static func _path_away(features: Array, spawns: Array, from: Vector3, to: Vector3) -> bool:
+## its reach, beyond another platform's path or a collapse bridge (PBZ-098), beyond a pad's flight
+## line (pad to landing point). Also GenCollapseStage's check for its bridges.
+static func path_away(features: Array, spawns: Array, from: Vector3, to: Vector3) -> bool:
 	var a := Vector2(from.x, from.z)
 	var b := Vector2(to.x, to.z)
 	var own := slab_reach()
@@ -334,9 +335,10 @@ static func _path_away(features: Array, spawns: Array, from: Vector3, to: Vector
 	for feature: Dictionary in features:
 		var c: Vector3 = feature["center"]
 		match str(feature["kind"]):
-			"platform":
-				var fa: Vector3 = feature["from"]
-				var fb: Vector3 = feature["to"]
+			"platform", "collapse":
+				var ends := FeatureKit.sweep_ends(feature)
+				var fa := ends[0]
+				var fb := ends[1]
 				if segments_distance(a, b, Vector2(fa.x, fa.z), Vector2(fb.x, fb.z)) < own * 2.0 + FEATURE_GAP:
 					return false
 			"pad":
@@ -349,18 +351,19 @@ static func _path_away(features: Array, spawns: Array, from: Vector3, to: Vector
 	return true
 
 
-## A dock area at `q` keeps clear of lava, features (beyond their reach; other platforms' paths),
-## pad landing areas and spawns.
-static func _dock_clear(site: Dictionary, features: Array, spawns: Array, q: Vector2) -> bool:
+## A dock area at `q` keeps clear of lava, features (beyond their reach; other platforms' paths and
+## collapse bridges), pad landing areas and spawns. Also GenCollapseStage's check for its docks.
+static func dock_clear(site: Dictionary, features: Array, spawns: Array, q: Vector2) -> bool:
 	for pool: Dictionary in site["hazards"]:
 		if HazardKit.horizontal_distance(pool, q) < LAVA_GAP + DOCK_RADIUS:
 			return false
 	for feature: Dictionary in features:
 		var c: Vector3 = feature["center"]
 		match str(feature["kind"]):
-			"platform":
-				var fa: Vector3 = feature["from"]
-				var fb: Vector3 = feature["to"]
+			"platform", "collapse":
+				var ends := FeatureKit.sweep_ends(feature)
+				var fa := ends[0]
+				var fb := ends[1]
 				if segment_distance(q, Vector2(fa.x, fa.z), Vector2(fb.x, fb.z)) < slab_reach() + FEATURE_GAP + DOCK_RADIUS:
 					return false
 			"pad":

@@ -55,6 +55,7 @@ func _ready() -> void:
 	# PBZ-047: friendly knockback (`_friendly`); PBZ-048: self-hits (`_self`); PBZ-049: environmental attribution (`_falls`);
 	# PBZ-051: match phases (`_phases`); PBZ-179: the arena lifecycle (`_arena`); PBZ-053: respawns (`_respawn`);
 	# PBZ-097: moving platforms across two peers (`_plat_gen`, a generated arena like every `_gen` role);
+	# PBZ-098: breaking bridges across two peers (`_bridge_gen`, the same timings);
 	# PBZ-055: spawn protection (`_protect`); PBZ-073: team switching (`_teamswitch`).
 	var role_name := str(_args.get("--e2e-role", ""))
 	# PBZ-051: every role but the phase and arena duels starts playing at once (developer test
@@ -77,10 +78,13 @@ func _ready() -> void:
 			or role_name.ends_with("_respawn") or role_name.ends_with("_protect") or role_name.ends_with("_teamswitch") or role_name.ends_with("_gen")):
 		Session.match_scene_override = TEST_MAP
 	elif role_name.ends_with("_gen"):
-		MatchPhases.test_timings = (PLAT_TIMINGS if role_name.ends_with("_plat_gen") else GEN_TIMINGS).duplicate()
+		MatchPhases.test_timings = (PLAT_TIMINGS if role_name.ends_with("_plat_gen") or role_name.ends_with("_bridge_gen") else GEN_TIMINGS).duplicate()
 		MatchArena.test_seed = GEN_SEED
 		if role_name.ends_with("_plat_gen"):
 			Balance.active().platform_chance = 1.0  # PBZ-097: on both peers, so their generation profiles agree
+		if role_name.ends_with("_bridge_gen"):
+			Balance.active().collapse_chance = 1.0  # PBZ-098: breaking bridges, on both peers
+			Balance.active().collapse_timer_share = 0.0
 	else:
 		Session.match_scene_override = GRAYBOX_MAP
 	if _args.has("--e2e-with-app"):
@@ -180,6 +184,8 @@ func _ready() -> void:
 		"client_endless_gen": ok = await _client_endless_gen()
 		"host_plat_gen": ok = await _host_plat_gen()
 		"client_plat_gen": ok = await _client_plat_gen()
+		"host_bridge_gen": ok = await _host_bridge_gen()
+		"client_bridge_gen": ok = await _client_bridge_gen()
 		"host_respawn": ok = await _host_respawn()
 		"client_respawn": ok = await _client_respawn()
 		"host_protect": ok = await _host_protect()
@@ -7207,3 +7213,159 @@ func _client_plat_gen() -> bool:
 	if not await _step("plat: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 60): return false
 	_mark("plat_lobby", "back")
 	return _own_ride_ok(own) and _proxy_ride_ok(seen, rider)
+
+
+# --- PBZ-098: breaking bridges across two peers (GEN-09) -----------------------------------------
+
+## Largest difference between a tile change's arena time on a peer and the time the trigger and the
+## record predict (s): the change happens on the first physics frame at or after it, and the
+## client's arena clock follows the host's within its synchronization error.
+const BRIDGE_TIME_MARGIN := 0.15
+
+
+## The first developer seed from GEN_SEED whose two-player arena has a breaking bridge of at least
+## three tiles (bridges forced on, all breaking, on every peer): the same on every peer.
+static func _bridge_seed() -> int:
+	for s in 40:
+		var result := ArenaGenerator.standard().generate(GenDescriptor.create(GEN_SEED + s, 2))
+		if result.ok() and FeatureKit.of_kind(result.definition["features"], "collapse").any(
+				func(f: Dictionary) -> bool: return f["trigger"] == "step" and int(f["tiles"]) >= 3):
+			return GEN_SEED + s
+	return GEN_SEED
+
+
+## The first breaking bridge of the arena this peer holds, or null.
+func _bridge0() -> CollapseBridge:
+	var world := WorldSync.world as GeneratedArena
+	if world == null:
+		return null
+	for bridge in world.collapse_bridges():
+		if str(bridge.record["trigger"]) == "step":
+			return bridge
+	return null
+
+
+## Records every change of `bridge`'s tile `tile` on this peer as [state, arena seconds] in `into`.
+static func _watch_tile(bridge: CollapseBridge, tile: int, into: Array) -> void:
+	bridge.tile_changed.connect(func(i: int, state: int, t: float) -> void:
+		if i == tile:
+			into.append([state, t]))
+
+
+static func _changes_text(changes: Array) -> String:
+	return ",".join(PackedStringArray(changes.map(func(c: Array) -> String: return "%d@%.3f" % [int(c[0]), float(c[1])])))
+
+
+static func _changes_of(text: String) -> Array:
+	var out: Array = []
+	for part in text.strip_edges().split(",", false):
+		var f := part.split("@")
+		if f.size() == 2:
+			out.append([int(f[0]), float(f[1])])
+	return out
+
+
+## A tile's changes on a peer after a trigger at `at` (s): warning, gone at `at + warning`, solid
+## again at `at + warning + reset`, nothing else. The host's warning starts at the trigger; a
+## client's when the trigger arrives (`strict_warning` false), before the tile gives way.
+static func _tile_course_ok(changes: Array, at: float, warning: float, reset: float, strict_warning: bool) -> bool:
+	if changes.size() != 3:
+		return false
+	var states: Array = changes.map(func(c: Array) -> int: return int(c[0]))
+	if states != [FeatureKit.Collapse.WARNING, FeatureKit.Collapse.DOWN, FeatureKit.Collapse.INTACT]:
+		return false
+	var warned := float(changes[0][1])
+	if (absf(warned - at) > BRIDGE_TIME_MARGIN) if strict_warning else (warned < at - BRIDGE_TIME_MARGIN or warned >= float(changes[1][1])):
+		return false
+	return absf(float(changes[1][1]) - (at + warning)) <= BRIDGE_TIME_MARGIN and absf(float(changes[2][1]) - (at + warning + reset)) <= BRIDGE_TIME_MARGIN
+
+
+## PBZ-098 (GEN-09): both peers build the same arena with a breaking bridge. The host places the
+## client on its middle tile: the host triggers that tile alone from the client's reported feet and
+## replicates the trigger time; both peers shake the tile, let it give way at the trigger plus the
+## warning (arena clock) and restore it after the reset; the client's own character falls through
+## and the host accepts the fall (no correction, no recovery) and shows its proxy falling; the host
+## forgets the trigger once the tile stands again, and the client receives that.
+func _host_bridge_gen() -> bool:
+	MatchArena.test_seed = _bridge_seed()
+	if not await _host_until_active(false, false): return false
+	if not await _step("bridge: combat on a generated arena with a breaking bridge", func() -> bool:
+			return (MatchPhases.phase() == PhaseMachine.Phase.COMBAT and _bridge0() != null and WorldSync.players.size() == 2
+				and WorldSync.local_player() != null), 40): return false
+	var bridge := _bridge0()
+	var rec := bridge.record
+	var k := int(rec["tiles"]) / 2
+	var key := Collapses.key_of(bridge.index, k)
+	var tile := FeatureKit.collapse_tile(rec, k)
+	var from: Vector3 = rec["from"]
+	var to: Vector3 = rec["to"]
+	var along := Vector3(to.x - from.x, 0.0, to.z - from.z).normalized()
+	var warning := float(rec["warning"])
+	var reset := float(rec["reset"])
+	var client := _other_user()
+	var proxy: PlayerCharacter = WorldSync.players.get(client)
+	_log("bridge: seed %d, %s %.1f m, %d tiles, warning %.1f s, reset %.1f s, gravity ×%s; the client goes on tile %d" % [MatchArena.test_seed,
+		str(rec["id"]), from.distance_to(to), int(rec["tiles"]), warning, reset,
+		GenSelectionStage.gravity_text((WorldSync.world as GeneratedArena).gravity_multiplier_value()), k])
+	var changes: Array = []
+	_watch_tile(bridge, k, changes)
+	var corrections := int(WorldSync.stats.corrections)
+	var recoveries := int(WorldSync.stats.recoveries)
+	var triggered := int(Collapses.stats.triggered)
+	if (await _mark_wait("bridge_ready", 30)).strip_edges() != "%d;%d" % [bridge.index, k]:
+		_log("bridge: the client watches another bridge or tile")
+		return false
+	WorldSync.teleport_player(client, tile.origin + tile.basis.y * 0.05, atan2(-along.x, -along.z), "bridge test")
+	if not await _step("bridge: the host triggers the tile under the client", func() -> bool: return Collapses.triggers.has(key), 10): return false
+	var at_ms := int(Collapses.triggers[key])
+	var at := float(at_ms) / 1000.0
+	var top := tile.origin.y
+	var proxy_fell := await _step("bridge: the host shows the client's proxy falling through the tile", func() -> bool:
+			return is_instance_valid(proxy) and proxy.global_position.y < top - 1.0, warning + 5.0)
+	var corrected := int(WorldSync.stats.corrections) - corrections
+	var recovered := int(WorldSync.stats.recoveries) - recoveries
+	if not await _step("bridge: the tile stands again and the host forgets its trigger", func() -> bool:
+			return not Collapses.triggers.has(key) and MatchPhases.arena_ms() / 1000.0 >= at + warning + reset + 0.3, warning + reset + 10.0): return false
+	var only := int(Collapses.stats.triggered) - triggered
+	var seen := (await _mark_wait("bridge_seen", 30)).strip_edges().split(";")
+	var client_ms := int(seen[0]) if seen.size() == 3 else -1
+	var client_changes := _changes_of(seen[1]) if seen.size() == 3 else []
+	var client_fell := seen.size() == 3 and seen[2] == "fell"
+	_log("bridge: trigger at %d ms (%d tile(s) triggered); host %s; client %s (trigger %d ms, own character %s); proxy fell %s; %d corrections, %d recoveries" % [
+		at_ms, only, _changes_text(changes), _changes_text(client_changes), client_ms, "fell" if client_fell else "did not fall", proxy_fell, corrected, recovered])
+	var ok := await _step("bridge: one trigger, the same on both peers; the tile gives way and stands again at the same arena times; the client falls through, accepted by the host", func() -> bool:
+			return (only == 1 and client_ms == at_ms and _tile_course_ok(changes, at, warning, reset, true)
+				and _tile_course_ok(client_changes, at, warning, reset, false) and client_fell and proxy_fell and corrected == 0 and recovered == 0), 1)
+	Session.return_to_lobby()
+	ok = await _step("bridge: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 10) and ok
+	ok = ((await _mark_wait("bridge_lobby", 20)).strip_edges() == "back") and ok
+	return ok
+
+
+func _client_bridge_gen() -> bool:
+	if not await _client_until_active(false, false): return false
+	if not await _step("bridge: combat on a generated arena with a breaking bridge", func() -> bool:
+			return (MatchPhases.phase() == PhaseMachine.Phase.COMBAT and _bridge0() != null and WorldSync.players.size() == 2
+				and WorldSync.local_player() != null), 40): return false
+	var bridge := _bridge0()
+	var k := int(bridge.record["tiles"]) / 2
+	var key := Collapses.key_of(bridge.index, k)
+	var top := FeatureKit.collapse_tile(bridge.record, k).origin.y
+	var me := WorldSync.local_player()
+	var changes: Array = []
+	_watch_tile(bridge, k, changes)
+	_mark("bridge_ready", "%d;%d" % [bridge.index, k])
+	if not await _step("bridge: placed on the middle tile by the host", func() -> bool:
+			return me.grounded and bridge.stands_on(k, me.global_position), 30): return false
+	if not await _step("bridge: the host's trigger arrives", func() -> bool: return Collapses.triggers.has(key), 10): return false
+	var at_ms := int(Collapses.triggers[key])
+	var fell := await _step("bridge: the tile gives way under the client's own character", func() -> bool:
+			return is_instance_valid(me) and me.global_position.y < top - 1.0, float(bridge.record["warning"]) + 5.0)
+	if not await _step("bridge: the host's forgetting of the trigger arrives", func() -> bool:
+			return not Collapses.triggers.has(key) and changes.size() >= 3, float(bridge.record["warning"]) + float(bridge.record["reset"]) + 10.0):
+		pass
+	_mark("bridge_seen", "%d;%s;%s" % [at_ms, _changes_text(changes), "fell" if fell else "stood"])
+	_log("bridge: trigger at %d ms; tile %d %s; own character %s" % [at_ms, k, _changes_text(changes), "fell" if fell else "did not fall"])
+	if not await _step("bridge: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 60): return false
+	_mark("bridge_lobby", "back")
+	return fell and not Collapses.triggers.has(key)

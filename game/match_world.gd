@@ -155,6 +155,11 @@ func moving_platforms() -> Array[MovingPlatform]:
 	return []
 
 
+## PBZ-098: every collapse bridge of the map (GeneratedArena), in record order.
+func collapse_bridges() -> Array[CollapseBridge]:
+	return []
+
+
 ## PBZ-035: whether spawn `index` has a gas refill zone.
 func has_refill_zone(index: int) -> bool:
 	return _refill_boxes.has(_spawn_key(index))

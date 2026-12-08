@@ -62,7 +62,7 @@ Actual implementation. Intended rules: GAME.md §§12–13 and PROCEDURAL_GENERA
 - `fork(label)`: a child stream keyed by SHA-256 of `pbz-fork:` + this key + label; never consumes the parent, so per-item streams (a structure, a tile) do not depend on how many values were drawn before.
 - `draws` counts consumed 32-bit values (diagnostics).
 
-**Streams (`GenStreams`):** `for_attempt(descriptor, attempt, fallback)`; a stream's key is the SHA-256 of `pbz-stream:` + request bytes (length-prefixed; `GenDescriptor.request_bytes()`, never the resolution) + attempt (LEB128) + fallback flag + name (length-prefixed UTF-8). Approved names (`NAMES`): size, biome, gravity, topology, terrain, structures, hazards, features, spawns, pads (PBZ-096), platforms (PBZ-097), objectives, loot, decoration; an unknown name is reported as an error. Streams are created on first use; creation order does not matter. Every candidate attempt and the fallback have their own streams (a retry re-rolls everything, reproducibly). `draw_counts()` and `describe()` ("candidate 0 · draws: size 4, loot 4") serve diagnostics (PBZ-087: generation reports).
+**Streams (`GenStreams`):** `for_attempt(descriptor, attempt, fallback)`; a stream's key is the SHA-256 of `pbz-stream:` + request bytes (length-prefixed; `GenDescriptor.request_bytes()`, never the resolution) + attempt (LEB128) + fallback flag + name (length-prefixed UTF-8). Approved names (`NAMES`): size, biome, gravity, topology, terrain, structures, hazards, features, spawns, pads (PBZ-096), platforms (PBZ-097), collapses (PBZ-098), objectives, loot, decoration; an unknown name is reported as an error. Streams are created on first use; creation order does not matter. Every candidate attempt and the fallback have their own streams (a retry re-rolls everything, reproducibly). `draw_counts()` and `describe()` ("candidate 0 · draws: size 4, loot 4") serve diagnostics (PBZ-087: generation reports).
 
 **Stable ordering (`GenOrder`):** `sorted_keys(dictionary)` (by canonical key encoding, whatever the insertion order), `stable_sorted(items, less)` (Godot's `sort_custom` is not stable: ties keep their original position), `vector_less(a, b)` (x, y, z on millimetre-quantized values). Generation code orders collections with them before drawing over them or writing them into an arena definition.
 
@@ -81,7 +81,7 @@ Actual implementation. Intended rules: GAME.md §§12–13 and PROCEDURAL_GENERA
 
 **Code:** `game/generation/arena_generator.gd` (`ArenaGenerator`), `gen_stage.gd` (`GenStage`), `gen_context.gd` (`GenContext`), `gen_result.gd` (`GenResult`); configuration through the generation profile (`BalanceConfig.generation_values()`: `generation_attempts` 8, `generation_work_budget` 1 000 000 work units per candidate).
 
-**Stages:** a `GenStage` (subclass overriding `run(ctx)`, or `GenStage.of(name, callable)`) reads the descriptor and the attempt's named streams (`ctx.rng(name)`), adds plain data to `ctx.definition` and returns "" or a short rejection reason. Stages hold no state; every attempt gets a fresh `GenContext`, so nothing a rejected candidate built leaks into the next. `ArenaGenerator.standard()` lists the stages in dependency order (selection, terrain, structures, features, spawns, objectives, loot, validation); each generation task adds its stage there when implemented (selection since PBZ-077, topology since PBZ-079, hazards since PBZ-084, features since PBZ-094, spawns since PBZ-085, reach since PBZ-086, pads since PBZ-096, platforms since PBZ-097).
+**Stages:** a `GenStage` (subclass overriding `run(ctx)`, or `GenStage.of(name, callable)`) reads the descriptor and the attempt's named streams (`ctx.rng(name)`), adds plain data to `ctx.definition` and returns "" or a short rejection reason. Stages hold no state; every attempt gets a fresh `GenContext`, so nothing a rejected candidate built leaks into the next. `ArenaGenerator.standard()` lists the stages in dependency order (selection, terrain, structures, features, spawns, objectives, loot, validation); each generation task adds its stage there when implemented (selection since PBZ-077, topology since PBZ-079, hazards since PBZ-084, features since PBZ-094, spawns since PBZ-085, reach since PBZ-086, pads since PBZ-096, platforms since PBZ-097, collapses since PBZ-098).
 
 **Order of `generate(request)`:**
 1. Request check (`request_error`): valid encoding, this generator version, the active generation profile (id and digest). A request that cannot be honoured fails at once, without running any stage (a saved seed of another version or profile is the seed library's decision, PBZ-090).
@@ -468,7 +468,7 @@ Shapes and clearances are generator constants (generator version), as for lava.
 - Unit `test_gen_pads`:
   - densities and the speed range are in the generation profile, and out-of-range values and an inverted range are refused;
   - the solver lands on its target within 1 cm for both arcs over five cases, including ×0.5, ×1.5 and ×0.1 gravity, within the range and the lift; unreachable and too-close targets are refused;
-  - pads forced on, 5 arenas per family. Ids, pieces (a step at the record height), speed and lift hold. The quantized launch reaches the target within 5 cm. The flight is clear of the terrain without the pads' pieces. The pad stands on the main region; the landing area is level open ground with a way back. All clearances hold, and generation is deterministic. Totals: 33 pads over 40 arenas, 1 landing off the main region (28 and 2 before PBZ-097's new profile keys changed every seed's arena);
+  - pads forced on, 5 arenas per family. Ids, pieces (a step at the record height), speed and lift hold. The quantized launch reaches the target within 5 cm. The flight is clear of the terrain without the pads' pieces. The pad stands on the main region; the landing area is level open ground with a way back. All clearances hold, and generation is deterministic. Totals: 32 pads over 40 arenas, 3 landing off the main region (33 and 1 at PBZ-097, 28 and 2 at PBZ-096: each task's new profile keys re-roll every seed's arena);
   - chance 0 places none;
   - 8 malformed records are refused;
   - built arena: one `LaunchPad` per record with the record's launch velocity, sampled at the pad and found by the host's pad search, a solid pad at the record height and the landing ring at the target.
@@ -531,7 +531,7 @@ Shapes and clearances are generator constants (generator version), as for lava.
 
 **Measured:**
 - Platforms forced on (`platform_max_units` 3), 10 seeds per family (mixed gravity): 33 platforms in 80 arenas, by family: donut 8, temple 8, islands 7, city 6, open 2, irregular 2, soft and rough mountains 0 (no gaps between docks). A first version without the column-free rule found 39, among them one built inside a city block (found by the platform probe: the rider was pushed out of the stone).
-- Unit test, forced on, 5 arenas per family: 15 platforms, 1 docking off the main region.
+- Unit test, forced on, 5 arenas per family: 18 platforms, 1 docking off the main region (15 before PBZ-098's new profile keys changed every seed's arena).
 - `tools/gen_sweep.gd --seeds=300` (default profile, mixed, PC also running a game): 300 generated, no fallback or failure, 3 rejected candidates (2 topology, 1 spawns); platform stage work 554 units per arena; time per arena mean 482 ms (483 ms at PBZ-096), 95th percentile 1.33 s, worst 3.14 s.
 
 **Tests:**
@@ -542,7 +542,7 @@ Shapes and clearances are generator constants (generator version), as for lava.
   - platforms forced on, 5 arenas per family. Ids, size, length and rise, speed and dwell hold; each end has a dock (a usable open-sky top layer at its height 0.6–1.2 m + half the side beyond it) on the main region, or with a way back at the far end; the record's region; the path is clear (`path_clear` on the walk grid without pad pieces); the spawn and lava clearances hold; generation is deterministic;
   - chance 0 places none;
   - built arena: one solid `MovingPlatform` per record, found by index, at its record's place for the clock it follows, on the world layer, and `carries` accepts feet on the slab and refuses them beside or above it.
-- `test_gen_streams` (14 names).
+- `test_gen_streams` (14 names; 15 since PBZ-098).
 - Probe `platform_probe` (regression `platforms_course`) with a scripted character at ×1 (a city), ×0.5, ×2.5 and ×0.1:
   - placed on the resting platform, it stands on it;
   - carried to the far dock: its offset from the slab drifts at most 0.07 m, it never leaves the slab, and every sampled state passes the host's platform allowance and ride check; a forged ride (an old arena time, a place off the slab) is refused;
@@ -564,6 +564,102 @@ Shapes and clearances are generator constants (generator version), as for lava.
 **Outstanding:**
 - Finished platform look and motion sound (PBZ-180, M09 audio).
 - Feel of platforms in play: HUMAN TEST REQUIRED.
+- Real EOS: HUMAN TEST REQUIRED.
+
+## Breaking and collapsing bridges (PBZ-098)
+
+**Purpose (PROCEDURAL_GENERATION.md §6 "Breaking platforms: predetermined environmental trigger; not damaged by paintballs" and "Collapsing platforms: defined collapse behavior; recovery/reappearance only if configured", §15 "mutable collapse states", GAME.md §9.2, GEN-09):** generated arenas get bridges of stone tiles across a gap between two docks. A breaking ("step") bridge gives way tile by tile under the players who stand on it; a collapsing ("timer") bridge drops whole on a fixed schedule. Every tile shakes for a warning first and stands up again after a reset. Paintballs never damage a tile.
+
+**Code:**
+- `game/generation/stages/gen_collapse_stage.gd` (`GenCollapseStage`, stage `collapses`, stream `collapses`; ninth in `ArenaGenerator.standard()`, after platforms). It reuses the platform stage's docks, end gaps and swept checks; `GenPlatformStage.path_away` and `dock_clear` are public since PBZ-098 and also keep platforms clear of bridges.
+- `FeatureKit`: `collapse`, `collapse_tile`, `collapse_tile_holds`, `collapse_state`, `collapse_over`, `sweep_ends`, `inset_ends`; enum `Collapse` (INTACT, WARNING, DOWN); limits `COLLAPSE_TRIGGERS`, `MAX_COLLAPSE_TILES` (32), `COLLAPSE_LENGTH`, `MAX_COLLAPSE_SLOPE`, `MAX_COLLAPSE_WARNING`, `MAX_COLLAPSE_RESET`, `MAX_COLLAPSE_TIME`, `MIN_COLLAPSE_UP`.
+- `game/environment/collapse_bridge.gd` (`CollapseBridge`, a Node3D with one StaticBody3D per tile, group `collapse_bridges`, signal `tile_changed(tile, state, t)`); `GeneratedArena._bridge_nodes` ("Bridge_<id>" under "Bridges") and `collapse_bridges()` (`MatchWorld` returns none).
+- `game/environment/collapses.gd` (autoload `Collapses`, a `GameSystem`, section `collapses`): the host's triggers of breaking tiles. F3 diagnostics show `Collapses.describe()`.
+- Surface `crumble` (`game/surfaces/crumble.tres`, "Crumbling stone": concrete sounds, `stable` false: combat.md "Environmental attribution").
+- `GenStreams.NAMES` gains `collapses`.
+
+**Configuration** (generation profile, `BalanceConfig` group "Generation", BALANCE.md §9, provisional):
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `collapse_chance` | 0.35 | chance that an arena has collapse bridges at all |
+| `collapse_max_units` | 2 | most bridges in one arena (0–16) |
+| `collapse_timer_share` | 0.4 | share of bridges that collapse on a schedule rather than under players |
+| `collapse_up_range` | 6–14 s | a scheduled bridge's first warning and its stand between collapses (arena clock), drawn per bridge (0.5–600 s) |
+| `collapse_warning_seconds` | 0.8 s | shaking before a tile gives way (0–10 s); in the profile as `collapse_warning` |
+| `collapse_reset_seconds` | 8 s | until a fallen tile stands again (0 = never; 0–120 s); in the profile as `collapse_reset` |
+
+**Placement (`GenCollapseStage`):**
+- **Draws.** Whether there are bridges, then 1 to min(1 + diameter / 40 m, `collapse_max_units`). Each bridge has its own fork (`bridge <n>`). It draws whether the bridge is scheduled (`collapse_timer_share`), then the first warning and the stand of a scheduled one (`collapse_up_range`). It then tries up to 40 near docks, each in the 8 directions from a random first one. A bridge without a route is skipped; the fallback places none.
+- **Docks and ends.** As a platform's (generation.md "Moving platforms": a main-region near dock on an edge, the first far dock 4–32 m along the line, on the main region or with a way back, the same end gaps). The bridge runs from edge to edge, at least 4 m + its width long. It rises at most 0.25 m per horizontal metre (`MAX_SLOPE`), so it is a walkable ramp whose tiles pitch with it.
+- **Tiles.** 3 m wide and 0.4 m thick (a platform's slab). The length is divided into equal tiles of at most 2 m (`TILE_LENGTH`), at most 32 per bridge. One arena has at most 64 breaking tiles (`MAX_STEP_TILES` = `Collapses.MAX_TRIGGERS`: the host's triggers fit one packet).
+- **Clearances.** The bridge must pass the platform stage's path check and clearances, measured on the volume a slab sweeps between centres half a width inside both edges (`FeatureKit.sweep_ends`): free columns, 2.2 m headroom, no usable ground within 2 m below, and clear of spawns, features, other platforms and bridges and pad flight lines.
+- **Record.** {`id` "bridge<k>", `kind` "collapse", `center`, `size` (width, thickness, tile length), `yaw`, `from`, `to` (top centres of the near and far edges), `tiles`, `trigger` ("step" or "timer"), `warning`, `reset`, `first`, `up` (s; 0 for a breaking bridge), `region` (reach region of the far dock)}. Bridges add no terrain pieces and change no region tags: they are optional routes, so a mandatory route never depends on a tile that can give way (PROCEDURAL_GENERATION.md §8).
+
+**States (`FeatureKit.collapse_state`, arena time t):**
+- **Breaking tile, triggered at s:** INTACT before s, WARNING until s + warning, DOWN until s + warning + reset, then INTACT again. Once a trigger has run its course (`collapse_over`) it is forgotten, and the tile can be triggered again. With reset 0 the tile stays down.
+- **Collapsing bridge:** INTACT until `first`, then a repeating cycle of WARNING (warning), DOWN (reset) and INTACT (`up`). With reset 0 it falls once and stays down.
+
+**Runtime:**
+- `CollapseBridge` builds one StaticBody3D per tile ("Tile<i>", world layer, surface `crumble`, material `rock`, metadata `feature_id` and `collapse_tile`) with its box collider and mesh. Each physics frame it updates every tile for the arena clock (`MatchPhases.arena_ms()`, or a test clock): a DOWN tile has no collision layer and a hidden mesh, and a WARNING mesh shakes (5 cm at 17 Hz). `tile_changed` reports each change.
+- A breaking tile's trigger comes from `Collapses.trigger_seconds`, which only answers for the arena this peer holds (`MatchArena.local_serial`). A collapsing bridge needs nothing: every peer computes the same schedule from the record and the arena clock.
+- Paintballs hit an intact tile like any world surface and never change it; they pass through a fallen one.
+- A character on a falling tile simply falls: the host accepts the fall, with no special case (measured below: no correction).
+
+**Triggers (`Collapses`; host-authoritative, PROCEDURAL_GENERATION.md §15):**
+- **Detection.** Each physics frame of live play (combat or endless, not paused, the current arena's world) the host checks every intact breaking tile. A tile is triggered at the arena clock (ms) when a player stands on it: grounded, in play, alive, feet within 0.3 m beyond its sides and 0.3 m above its top. A remote player's grounded flag is the one in its reported state (`PlayerStateCodec`).
+- **Clean-up.** Triggers that have run their course are forgotten.
+- **Replication.** Each change goes to every client reliably (`GameSystem.publish`). The wire form is {`n` change serial, `a` arena serial, `k` tile keys (bridge × 32 + tile), `m` trigger times (arena ms)}, at most 64 triggers (under 700 bytes measured, within the 1170-byte packet).
+- **Validation.** Types, ranges, unique keys and sizes are checked (`Collapses.validate`). A client ignores messages of an older arena or an older change. An arena change starts empty. An arena clock beyond the 32-bit range (an endless arena played for 24 days) triggers nothing.
+- **Recovery (section `collapses`, after `session` and `match_arena`).** Trigger times are arena clock times, and the arena clock holds during a recovery freeze and continues under a new host. A new host therefore breaks and restores every tile at the same moment as before, and nothing is applied twice. It adopts the snapshot when it belongs to the current arena and is at least as new as its own replica.
+
+**Measured:**
+- Bridges forced on (`collapse_max_units` 3), 10 seeds per family (mixed gravity): 24 bridges in 80 arenas, 8 of them scheduled. Bridges appear only where two docks face each other across a gap, as for platforms.
+- Unit test, forced on, 5 arenas per family: 16 bridges (8 scheduled), 154 tiles, none docking off the main region.
+- `tools/gen_sweep.gd --seeds=300` (default profile, mixed gravity): 300 generated, no fallback or failure, 1 rejected candidate (topology). The collapse stage costs 408 work units per arena. Time per arena: mean 328 ms (482 ms at PBZ-097, measured while the PC also ran a game), 95th percentile 737 ms, worst 1.87 s.
+
+**Tests:**
+- Unit `test_gen_collapses`:
+  - profile and validation: the chance, count, timer share, schedule range, warning and reset are in the generation profile, and out-of-range values are refused;
+  - geometry and states: the tile transforms of a 10 m, 5-tile ramp, `collapse_tile_holds`, `sweep_ends`; the step and timer state sequences, and reset 0;
+  - 15 malformed records are refused;
+  - forced generation, 5 arenas per family: ids, size, tile count and length, slope, ends at docks (on the main region or with a way back), the swept path clear, the spawn and lava clearances, the breaking-tile budget; generation is deterministic; at least 5 bridges, some scheduled and some breaking;
+  - chance 0 places none;
+  - built arena: one tile body per tile; the states for a test clock and a test trigger (INTACT, WARNING, DOWN, DOWN, INTACT), with the collision following them (a ray hits an intact tile and misses a fallen one); `crumble` is not stable ground.
+- Unit `test_collapses_state`:
+  - detection: a trigger under standing feet, none twice, forgetting after the reset, a new trigger after that; refusal of NAN, negative and out-of-range clocks;
+  - wire form round trip, and 9 hostile forms refused; 64 triggers serialize to under 700 bytes;
+  - the client and host restore rules (older arena, late change, a new host's adoption, an arena change).
+- `test_gen_streams` (15 names). `test_gen_features` and `test_gen_platforms` treat bridges as neighbours by their swept volume.
+- Probe `collapse_probe` (regression `collapses_course`) with a scripted character, the probe acting as host. Breaking bridges at ×1 and ×0.5:
+  - placed on the middle tile, the character stands on it and the host triggers that tile alone;
+  - it stands through the 0.8 s warning, which is not stable ground;
+  - the tile gives way and the character falls 1 m within 0.33 s (×1) or 0.47 s (×0.5), while the neighbouring tiles stay;
+  - a paintball dropped on an intact tile is a WORLD hit on that tile, which stays intact; one dropped through the fallen tile passes it;
+  - after the reset the tile is solid again, its trigger is forgotten, and the dock is stable ground;
+  - walking across the whole bridge, the character reaches the far dock while every tile it crossed gives way behind it.
+
+  A collapsing bridge at ×1: the character stands through the scheduled warning, nothing is triggered, the whole bridge drops at the scheduled time, and the character falls; the bridge stands again after the reset. 18 checks, 0 failures.
+- ENet pair `host_bridge_gen`/`client_bridge_gen` (regression `bridge_gen`; ENet only also `bridge_gen_impaired`), with breaking bridges forced on both peers. The client is ready before the host places it on the middle tile. Then:
+  - the host triggers that tile alone from the client's reported feet;
+  - both peers hold the same trigger time;
+  - both peers show WARNING, DOWN at the trigger + warning and INTACT at + reset, each within 0.15 s of the prediction;
+  - the client's own character and its proxy on the host fall;
+  - the host makes no correction and no recovery, and it forgets the trigger.
+
+  2 runs, 1 under 80 ± 30 ms lag and 5 % loss, both PASS: seed 4107, a 7.3 m four-tile bridge at ×1; the peers' tile changes agreed within 13 ms.
+
+**Decisions:** PBZ-098:
+- **Bridges between docks, not loose platforms.** A collapse bridge spans the same kind of gap as a moving platform, so the same dock, end-gap and swept-volume checks prove it. An optional route that gives way never strands anyone: both docks keep a way back.
+- **Triggers are the only state.** A scheduled bridge is a function of the arena clock, like a platform. A breaking tile needs one number, its trigger time on the arena clock, decided by the host from players' feet. Times rather than states make recovery exact: a new host restores and breaks tiles at the same moments, never twice.
+- **Feet, not contacts.** The host triggers from each player's position and grounded flag, the same data it validates, rather than physics contacts that remote proxies do not produce.
+- **Shake, not crack.** The warning is a visible shake of the tile (development look until PBZ-180), long enough to step off at walking speed: the probe crosses a whole bridge without falling.
+- **Unstable ground.** Crumbling tiles never count as stable ground for fall attribution (BALANCE.md §7.1), because they can give way under a victim who was pushed onto them.
+- **Densities and timings.** Provisional (BALANCE.md §9).
+
+**Outstanding:**
+- Finished bridge look (tile cracks, debris) and crumbling sounds (PBZ-180, M09 audio).
+- Feel of the warning and the reset in play: HUMAN TEST REQUIRED.
 - Real EOS: HUMAN TEST REQUIRED.
 
 ## Rejections, fallback and diagnostics (PBZ-087)

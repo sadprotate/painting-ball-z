@@ -63,6 +63,8 @@ var hazards: Array = []
 var features: Array = []
 ## PBZ-097: the moving platform bodies in record order (index = MovingPlatform.index).
 var platforms: Array[MovingPlatform] = []
+## PBZ-098: the collapse bridges in record order (index = CollapseBridge.index, the Collapses key).
+var bridges: Array[CollapseBridge] = []
 ## Respawn countdown camera positions by slot (PBZ-085 `view`; the countdown view, PBZ-139).
 var spawn_views := PackedVector3Array()
 ## The generation summary (GenResult.summary()) and the time the nodes took to build (µs).
@@ -97,6 +99,7 @@ func setup(arena_descriptor: GenDescriptor, arena_definition: Dictionary, summar
 	features = definition.get("features", [])
 	add_child(_feature_nodes(features))
 	add_child(_platform_nodes(features, ArenaLook.materials(biome)))
+	add_child(_bridge_nodes(features, ArenaLook.materials(biome)))
 	_spawn_nodes(definition["spawns"])
 	set_meta(&"arena_stats", {pieces = pieces.size(), hazards = hazards.size(), features = features.size(), spawns = spawn_points_count()})
 	build_usec = Time.get_ticks_usec() - started
@@ -250,6 +253,24 @@ func moving_platform(index: int) -> MovingPlatform:
 ## PBZ-097: every moving platform of the arena, in record order.
 func moving_platforms() -> Array[MovingPlatform]:
 	return platforms
+
+
+## PBZ-098: the collapse bridges of the collapse records ("Bridge_<id>" under "Bridges"), in record
+## order.
+func _bridge_nodes(records: Array, materials: Dictionary) -> Node3D:
+	var root := Node3D.new()
+	root.name = "Bridges"
+	bridges.clear()
+	for record: Dictionary in FeatureKit.of_kind(records, "collapse"):
+		var bridge := CollapseBridge.build(record, bridges.size(), materials.get(GenCollapseStage.MATERIAL))
+		bridges.append(bridge)
+		root.add_child(bridge)
+	return root
+
+
+## PBZ-098: every collapse bridge of the arena, in record order.
+func collapse_bridges() -> Array[CollapseBridge]:
+	return bridges
 
 
 ## PBZ-096: the LaunchPad trigger of a pad record ("Pad_<id>": its box, the record's launch as

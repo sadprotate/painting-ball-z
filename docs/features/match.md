@@ -74,7 +74,7 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 
 **HUD and diagnostics:** placeholder top-centre line (`MatchPhases.hud_text()`, until PBZ-148): "Round 3 of 10 · starts in 0:17", "Round 3 of 10 · 2", "Round 3 of 10 · 2:41", "Round 3 of 10 · round over", "Shop · next round in 1:28", "Cycle complete". F3 "Match phase: combat #7 r3 · 141.2 s left · 10 maps" (and "test timings" when in effect). Log lines `[match] Round 1 of 10 begins (…)`, `Phase -> …`, `Round 1 ended (…)`.
 
-**Arena clock (PBZ-097, GEN-09):** `MatchPhases.arena_ms()` is the clock moving platforms follow (generation.md "Moving platforms"), the same on every peer within its host clock estimate:
+**Arena clock (PBZ-097, GEN-09):** `MatchPhases.arena_ms()` is the clock moving platforms and collapse bridges follow (generation.md "Moving platforms", "Breaking and collapsing bridges": schedules and the host's trigger times), the same on every peer within its host clock estimate:
 - COMBAT and ENDLESS: the time the live phase has run (`elapsed_ms()`: the round's length less its time left, or the endless stopwatch), so it holds while a recovery freezes the session and a new host continues it;
 - COUNTDOWN and OVERVIEW count up to 0 at the live start (minus the time left; the overview also minus the countdown's length), continuous unless a phase is cut short;
 - other phases keep the last value (nobody moves then);

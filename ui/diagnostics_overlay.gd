@@ -93,6 +93,7 @@ func _process(delta: float) -> void:
 		"Match phase: %s" % MatchPhases.describe(),
 		"Arena: %s · map %s" % [MatchArena.describe(), WorldSync.map_identity().get_file()],
 		"Respawns: %s" % Respawns.describe(),
+		"Collapses: %s" % Collapses.describe(),
 		"Score: %s" % ScoreLedger.describe(),
 		"Cycle results: %s" % CycleResults.describe(),
 		"Match cleanup: %s" % (MatchCleanup.describe() if Session.state == Session.State.LOBBY else "in a match"),

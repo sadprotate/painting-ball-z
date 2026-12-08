@@ -37,8 +37,20 @@ extends RefCounted
 ##     region "r<k>" of the far dock). Its motion is a pure function of the arena clock
 ##     (MatchPhases.arena_ms, platform_top): seed-derived, no mutable state; the platform itself is
 ##     a MovingPlatform body, not a terrain piece.
+##   - collapse (PBZ-098, GenCollapseStage): a bridge of `tiles` equal tiles on a straight line
+##     across a gap between two docks. `from` and `to` (the top centre of its two ends, at the dock
+##     edges), `center` (its middle), `size` (width along local x, thickness, one tile's length
+##     along the line), `yaw` (local -z along it horizontally; tiles also pitch with its slope),
+##     `trigger` (COLLAPSE_TRIGGERS: "step", a breaking bridge: each tile gives way `warning` s
+##     after a player first stands on it; "timer", a collapsing bridge: the whole bridge on a fixed
+##     schedule, its first warning `first` s into the arena clock, standing `up` s between
+##     collapses), `warning` (s it shakes before giving way), `reset` (s it stays down before it
+##     reappears; 0: never), `first` and `up` (0 for "step"), `region` (the reach region of the far
+##     dock). Its state is collapse_state: a pure function of the arena clock, and for "step" of each
+##     tile's trigger time, the only mutable state, which the host decides and replicates
+##     (Collapses). The tiles are CollapseBridge bodies, not terrain pieces; paintballs never break them.
 
-const KINDS: Array[String] = ["ice", "water", "wind", "fan", "pad", "platform"]
+const KINDS: Array[String] = ["ice", "water", "wind", "fan", "pad", "platform", "collapse"]
 ## Airflow kinds: a ForceVolume box over `center` (FeatureKit.airflow_transform).
 const AIRFLOW: Array[String] = ["wind", "fan"]
 const MAX_FEATURES := 64
@@ -61,6 +73,18 @@ const PLATFORM_PATH := Vector2(0.5, 60.0)
 const PLATFORM_MOVE := Vector2(0.5, 120.0)
 const MAX_PLATFORM_DWELL := 60.0
 const MAX_PLATFORM_SPEED := 20.0
+## PBZ-098 collapse limits: triggers, tiles per bridge, bridge length (m), slope (rise per
+## horizontal metre), warning and reset (s), schedule times (s), a timer bridge's shortest stand (s).
+const COLLAPSE_TRIGGERS: Array[String] = ["step", "timer"]
+const MAX_COLLAPSE_TILES := 32
+const COLLAPSE_LENGTH := Vector2(1.0, 60.0)
+const MAX_COLLAPSE_SLOPE := 0.5
+const MAX_COLLAPSE_WARNING := 10.0
+const MAX_COLLAPSE_RESET := 120.0
+const MAX_COLLAPSE_TIME := 600.0
+const MIN_COLLAPSE_UP := 0.5
+## PBZ-098: collapse_state values: standing, shaking before it gives way, down (no collision).
+enum Collapse { INTACT, WARNING, DOWN }
 
 
 ## An ice sheet record (quantized like terrain pieces).
@@ -104,6 +128,18 @@ static func platform(id: String, from: Vector3, to: Vector3, size: Vector3, yaw:
 		"from": a, "to": b, "move": TerrainKit.q(move), "dwell": TerrainKit.q(dwell), "offset": TerrainKit.q(offset), "region": region}
 
 
+## PBZ-098: a collapse bridge record (quantized like terrain pieces): `from` and `to` are the top
+## centre of its two ends; its tiles share the length equally.
+static func collapse(id: String, trigger: String, from: Vector3, to: Vector3, width: float, thickness: float, tiles: int, warning: float,
+		reset: float, first: float, up: float, region: String) -> Dictionary:
+	var a := TerrainKit.qv(from)
+	var b := TerrainKit.qv(to)
+	return {"id": id, "kind": "collapse", "center": TerrainKit.qv((a + b) * 0.5),
+		"size": TerrainKit.qv(Vector3(width, thickness, a.distance_to(b) / float(maxi(tiles, 1)))),
+		"yaw": TerrainKit.q(atan2(a.x - b.x, a.z - b.z)), "from": a, "to": b, "tiles": tiles, "trigger": trigger,
+		"warning": TerrainKit.q(warning), "reset": TerrainKit.q(reset), "first": TerrainKit.q(first), "up": TerrainKit.q(up), "region": region}
+
+
 ## "" for a valid feature record, otherwise the reason.
 static func feature_error(feature: Variant) -> String:
 	if not feature is Dictionary:
@@ -139,7 +175,7 @@ static func feature_error(feature: Variant) -> String:
 	var s: Vector3 = size
 	var height_limit := MAX_AIR_HEIGHT if kind in AIRFLOW or kind == "pad" else MAX_DEPTH
 	var side_limit := MAX_SIDE
-	if kind == "platform":
+	if kind == "platform" or kind == "collapse":
 		height_limit = MAX_PLATFORM_THICKNESS
 		side_limit = MAX_PLATFORM_SIDE
 	if s.x <= 0.0 or s.z <= 0.0 or s.x > side_limit or s.z > side_limit or s.y <= 0.0 or s.y > height_limit:
@@ -149,6 +185,8 @@ static func feature_error(feature: Variant) -> String:
 		return "feature %s: yaw invalid" % id
 	if kind == "platform":
 		return _platform_error(f, str(id))
+	if kind == "collapse":
+		return _collapse_error(f, str(id))
 	if kind == "pad":
 		var launch: Variant = f.get("launch")
 		var target: Variant = f.get("target")
@@ -201,6 +239,51 @@ static func _platform_error(f: Dictionary, id: String) -> String:
 	return ""
 
 
+## The collapse-specific fields of a collapse record (PBZ-098): ends finite and in range, a known
+## trigger, the tile count and length matching the ends, the slope, timing within the limits (a
+## timer bridge stands at least MIN_COLLAPSE_UP between collapses; a step bridge has no schedule),
+## a region tag.
+static func _collapse_error(f: Dictionary, id: String) -> String:
+	for key: String in ["from", "to"]:
+		var end: Variant = f.get(key)
+		if not end is Vector3 or not (end as Vector3).is_finite():
+			return "feature %s: %s invalid" % [id, key]
+		var e: Vector3 = end
+		if maxf(absf(e.x), maxf(absf(e.y), absf(e.z))) > TerrainKit.MAX_EXTENT:
+			return "feature %s: %s out of range" % [id, key]
+	var trigger: Variant = f.get("trigger")
+	if not trigger is String or trigger not in COLLAPSE_TRIGGERS:
+		return "feature %s: trigger invalid" % id
+	var tiles: Variant = f.get("tiles")
+	if not tiles is int or int(tiles) < 1 or int(tiles) > MAX_COLLAPSE_TILES:
+		return "feature %s: tiles out of range" % id
+	for key: String in ["warning", "reset", "first", "up"]:
+		var value: Variant = f.get(key)
+		if not (value is float or value is int) or not is_finite(float(value)) or float(value) < 0.0:
+			return "feature %s: %s invalid" % [id, key]
+	var a: Vector3 = f["from"]
+	var b: Vector3 = f["to"]
+	var length := a.distance_to(b)
+	var flat := Vector2(b.x - a.x, b.z - a.z).length()
+	if length < COLLAPSE_LENGTH.x or length > COLLAPSE_LENGTH.y or flat < COLLAPSE_LENGTH.x * 0.5:
+		return "feature %s: length out of range" % id
+	if absf(b.y - a.y) > flat * MAX_COLLAPSE_SLOPE:
+		return "feature %s: too steep" % id
+	if absf((f["size"] as Vector3).z * float(tiles) - length) > 0.01 * float(tiles):
+		return "feature %s: tiles do not span it" % id
+	if float(f["warning"]) > MAX_COLLAPSE_WARNING or float(f["reset"]) > MAX_COLLAPSE_RESET:
+		return "feature %s: timing out of range" % id
+	if trigger == "timer":
+		if float(f["first"]) > MAX_COLLAPSE_TIME or float(f["up"]) < MIN_COLLAPSE_UP or float(f["up"]) > MAX_COLLAPSE_TIME:
+			return "feature %s: schedule out of range" % id
+	elif float(f["first"]) != 0.0 or float(f["up"]) != 0.0:
+		return "feature %s: a step bridge has no schedule" % id
+	var region: Variant = f.get("region")
+	if not region is String or (region as String).length() > MAX_ID_LENGTH:
+		return "feature %s: region invalid" % id
+	return ""
+
+
 ## "" for a valid feature list (each record valid, ids unique, at most MAX_FEATURES).
 static func features_error(features: Array) -> String:
 	if features.size() > MAX_FEATURES:
@@ -234,8 +317,8 @@ static func reach(feature: Dictionary, rim := 0.0) -> float:
 		return r
 	var s: Vector3 = feature["size"]
 	var footprint := Vector2(s.x * 0.5 + rim, s.z * 0.5 + rim).length()
-	if str(feature["kind"]) == "platform":
-		# PBZ-097: the whole path from its middle.
+	if str(feature["kind"]) == "platform" or str(feature["kind"]) == "collapse":
+		# PBZ-097: the whole path from its middle (PBZ-098: the whole bridge).
 		var a: Vector3 = feature["from"]
 		var b: Vector3 = feature["to"]
 		return Vector2(b.x - a.x, b.z - a.z).length() * 0.5 + footprint
@@ -288,6 +371,76 @@ static func platform_velocity(feature: Dictionary, t: float) -> Vector3:
 ## PBZ-097: a platform's highest speed (m/s), in the middle of each move.
 static func platform_peak_speed(feature: Dictionary) -> float:
 	return (feature["from"] as Vector3).distance_to(feature["to"]) * PI / (2.0 * float(feature["move"]))
+
+
+## PBZ-097/PBZ-098: the segment a platform-sized slab sweeps to cover a platform's path (its ends)
+## or a collapse bridge (the slab centres half its width inside both ends): the clearance rules of
+## GenPlatformStage measure both kinds by it.
+static func sweep_ends(feature: Dictionary) -> Array[Vector3]:
+	var a: Vector3 = feature["from"]
+	var b: Vector3 = feature["to"]
+	if str(feature["kind"]) == "collapse":
+		return inset_ends(a, b, (feature["size"] as Vector3).x * 0.5)
+	return [a, b]
+
+
+## PBZ-098: the points `inset` metres (horizontally) inside both ends of the line `a`–`b`, on it.
+static func inset_ends(a: Vector3, b: Vector3, inset: float) -> Array[Vector3]:
+	var span := Vector2(b.x - a.x, b.z - a.z).length()
+	var share := clampf(inset / span, 0.0, 0.5) if span > 0.0 else 0.5
+	return [a.lerp(b, share), b.lerp(a, share)]
+
+
+## PBZ-098: the top centre of tile `i` of a collapse bridge, its basis along the bridge (local -z
+## toward `to`, pitched with the slope; +y its top's normal).
+static func collapse_tile(feature: Dictionary, i: int) -> Transform3D:
+	var a: Vector3 = feature["from"]
+	var b: Vector3 = feature["to"]
+	return Transform3D(Basis.looking_at(b - a, Vector3.UP), a.lerp(b, (float(i) + 0.5) / float(feature["tiles"])))
+
+
+## PBZ-098: whether feet at `feet` stand on tile `i` of a collapse bridge: within the tile's length,
+## its width plus `margin` (a body's radius over the side), from 0.15 m below its top to `rise` over it.
+static func collapse_tile_holds(feature: Dictionary, i: int, feet: Vector3, margin: float, rise: float) -> bool:
+	var local := collapse_tile(feature, i).affine_inverse() * feet
+	var size: Vector3 = feature["size"]
+	return absf(local.x) <= size.x * 0.5 + margin and absf(local.z) <= size.z * 0.5 and local.y >= -0.15 and local.y <= rise
+
+
+## PBZ-098: the state (Collapse) of a collapse bridge's tile at arena time `t` (s). A "timer" bridge
+## follows its schedule: intact until `first`, then warning, down for `reset` and standing for `up`,
+## again and again (with reset 0 it stays down after its first collapse). A "step" tile follows its
+## `trigger` time (s; NAN: never triggered): warning from it, then down, then intact again after
+## `reset` (never with reset 0). A trigger in the future (a peer's clock behind the host's) leaves
+## it intact until then.
+static func collapse_state(feature: Dictionary, t: float, trigger := NAN) -> Collapse:
+	var warning := float(feature["warning"])
+	var reset := float(feature["reset"])
+	var since := 0.0
+	if str(feature["trigger"]) == "timer":
+		since = t - float(feature["first"])
+		if since < 0.0:
+			return Collapse.INTACT
+		if reset > 0.0:
+			since = fposmod(since, warning + reset + float(feature["up"]))
+	else:
+		if is_nan(trigger):
+			return Collapse.INTACT
+		since = t - trigger
+		if since < 0.0:
+			return Collapse.INTACT
+	if since < warning:
+		return Collapse.WARNING
+	if reset <= 0.0 or since < warning + reset:
+		return Collapse.DOWN
+	return Collapse.INTACT
+
+
+## PBZ-098: whether a step tile triggered at `trigger` (s) has run its course by arena time `t`:
+## it gave way and stood up again (never with reset 0), so its trigger can be forgotten.
+static func collapse_over(feature: Dictionary, t: float, trigger: float) -> bool:
+	var reset := float(feature["reset"])
+	return reset > 0.0 and t - trigger >= float(feature["warning"]) + reset
 
 
 ## The water volume of a basin record: transform of the box's centre and the box's size.

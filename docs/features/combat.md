@@ -230,7 +230,7 @@ Real EOS and how knockback feels: HUMAN TEST REQUIRED.
 **Implementation (host):**
 - `FallAttribution` (`game/combat/fall_attribution.gd`): victim → {attacker, life, at, stable_since}. Pure bookkeeping on host milliseconds: `hit`, `ground(victim, stable, now)`, `attacker_of(victim, life)`, `forget`, `forget_where`.
 - `Combat._on_impact` calls `record_impact` after every push.
-- `Combat._physics_process` feeds `ground` for each attributed victim from `Combat.on_stable_ground(player)`: the player is grounded (the host's own simulation, or a remote player's reported `FLAG_GROUNDED`) and the surface under its feet is `SurfaceDefinition.stable`. That field is true by default (moving platforms count); collapsing and hazard surfaces set it false (M06).
+- `Combat._physics_process` feeds `ground` for each attributed victim from `Combat.on_stable_ground(player)`: the player is grounded (the host's own simulation, or a remote player's reported `FLAG_GROUNDED`) and the surface under its feet is `SurfaceDefinition.stable`. That field is true by default (moving platforms count). The crumbling stone of collapse bridges sets it false (surface `crumble`, PBZ-098: a tile can give way under a victim pushed onto it; generation.md "Breaking and collapsing bridges"); walkable hazard surfaces will too (M06).
 - `Groups.changed` → `_on_relationships` clears attributions whose attacker is no longer an opponent.
 - `WorldSync.player_eliminated` with an environmental cause (`Combat.ENVIRONMENTAL_CAUSES` = [&"void"]) → `_environmental_death(victim, cause)`, before the chains and the life end:
   - a life that already died is refused (`duplicate_deaths`, one death per life);

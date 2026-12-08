@@ -6802,7 +6802,8 @@ func test_gen_streams() -> void:
 	check(fork_a.next_u32() == fork_b.next_u32() and fork_c.next_u32() != fork_values[0] and parent.draws == 7,
 		"streams: forks depend only on the stream key and label, never consume the parent")
 	check(s0.draw_counts() == {"size": 4, "loot": 4} and s0.describe().contains("candidate 0") and s0.describe().contains("loot 4")
-		and GenStreams.for_attempt(d, 0, true).describe().begins_with("fallback") and GenStreams.NAMES.size() == 14 and GenStreams.NAMES.has("pads") and GenStreams.NAMES.has("platforms"),
+		and GenStreams.for_attempt(d, 0, true).describe().begins_with("fallback") and GenStreams.NAMES.size() == 15 and GenStreams.NAMES.has("pads") and GenStreams.NAMES.has("platforms")
+		and GenStreams.NAMES.has("collapses"),
 		"streams: draw counts and description for diagnostics")
 	# Stable orderings.
 	var keys_a := {"b": 1, 3: 2, "a": 3, Vector3(1, 0, 0): 4}
@@ -9944,6 +9945,11 @@ func test_gen_features() -> void:
 				problems.append("%s seed %d: %s %s" % [family, d.seed_value, GenResult.Status.keys()[result.status], result.error])
 				continue
 			var why := _features_problem(result.definition)
+			# PBZ-098: platforms and bridges among the forced features keep their own swept-volume rules.
+			if why == "":
+				why = _platforms_problem(result.definition, {away = 0, platforms = 0})
+			if why == "":
+				why = _collapses_problem(result.definition, {away = 0, tiles = 0, timers = 0, bridges = 0})
 			if why != "":
 				problems.append("%s seed %d: %s" % [family, d.seed_value, why])
 			var features: Array = result.definition["features"]
@@ -9979,7 +9985,8 @@ func test_gen_features() -> void:
 	ctx.definition = {terrain = [TerrainKit.box(Vector3.ZERO, Vector3(20, 1, 20))], bounds = {center = Vector3.ZERO, size = Vector3(70, 60, 70)},
 		size = {diameter = 20.0}, hazards = []}
 	var fallback_why := GenFeatureStage.new().run(ctx)
-	check(none.ok() and (none.definition["features"] as Array).is_empty() and fallback_why == "" and (ctx.definition["features"] as Array).is_empty()
+	var none_kinds := (none.definition["features"] as Array).filter(func(f: Dictionary) -> bool: return str(f["kind"]) in ["ice", "water", "wind", "fan"])
+	check(none.ok() and none_kinds.is_empty() and fallback_why == "" and (ctx.definition["features"] as Array).is_empty()
 		and (ctx.definition["terrain"] as Array).size() == 1,
 		"features: chance 0 and the fallback place none")
 	# Records: malformed ones are refused, and a definition carrying them is not built.
@@ -10077,8 +10084,10 @@ func _restore_feature_chances(cfg: BalanceConfig, saved: Array) -> void:
 
 
 ## "" when the features of a generated definition keep every PBZ-094 and PBZ-095 rule, otherwise
-## the first broken one. Pads and platforms have their own checks (_pads_problem,
-## _platforms_problem); here they count only as neighbours (PBZ-097: a platform by its swept path).
+## the first broken one. Pads, platforms and collapse bridges have their own checks (_pads_problem,
+## _platforms_problem, _collapses_problem); here they count only as neighbours (PBZ-097/PBZ-098: a
+## platform or a bridge by its swept path), and the level-site rule below does not apply to them
+## (their docks may stand higher than the middle of their path).
 func _features_problem(def: Dictionary) -> String:
 	var features: Array = def["features"]
 	var terrain: Array = def["terrain"]
@@ -10117,9 +10126,10 @@ func _features_problem(def: Dictionary) -> String:
 		for other: Dictionary in features:
 			if other == f:
 				continue
-			if str(other["kind"]) == "platform":
-				var fa: Vector3 = other["from"]
-				var fb: Vector3 = other["to"]
+			if str(other["kind"]) == "platform" or str(other["kind"]) == "collapse":
+				var other_ends := FeatureKit.sweep_ends(other)
+				var fa := other_ends[0]
+				var fb := other_ends[1]
 				if (GenPlatformStage.segment_distance(c2, Vector2(fa.x, fa.z), Vector2(fb.x, fb.z))
 						< reach + GenPlatformStage.slab_reach() + GenPlatformStage.FEATURE_GAP - 0.01):
 					return "%s: too close to the path of %s" % [f["id"], other["id"]]
@@ -10143,6 +10153,8 @@ func _features_problem(def: Dictionary) -> String:
 		own.append_array(GenFeatureStage.feature_pieces(f))
 	var raised := GenHazardStage.obstacles(terrain.filter(func(piece: Dictionary) -> bool: return not own.has(piece)))
 	for f: Dictionary in features:
+		if str(f["kind"]) == "platform" or str(f["kind"]) == "collapse":
+			continue
 		var c: Vector3 = f["center"]
 		if not GenHazardStage.clear_of_obstacles(raised, Vector2(c.x, c.z), GenFeatureStage.site_reach(f) - 0.01, GenFeatureStage.feature_ground(f)):
 			return "%s: a solid piece stands on or over it" % f["id"]
@@ -10531,9 +10543,10 @@ func _platforms_problem(def: Dictionary, stats: Dictionary) -> String:
 			var gap := GenPlatformStage.FEATURE_GAP - 0.01
 			var c: Vector3 = other["center"]
 			match str(other["kind"]):
-				"platform":
-					var fa: Vector3 = other["from"]
-					var fb: Vector3 = other["to"]
+				"platform", "collapse":
+					var other_ends := FeatureKit.sweep_ends(other)
+					var fa := other_ends[0]
+					var fb := other_ends[1]
 					if GenPlatformStage.segments_distance(a, b, Vector2(fa.x, fa.z), Vector2(fb.x, fb.z)) < own * 2.0 + gap:
 						return "%s: its path meets the path of %s" % [id, other["id"]]
 				"pad":
@@ -10563,6 +10576,334 @@ func _dock_layer(grid: GenWalkGrid, end: Vector2, out: Vector2, height: float) -
 		if layer >= 0 and grid.usable[layer] == 1 and grid.open_sky(layer) and absf(grid.layer_height[layer] - height) < 0.01:
 			return layer
 	return -1
+
+
+## PBZ-098 (GEN-09): breaking and collapsing bridges: densities, schedule range, warning and reset
+## are in the generation profile; tile geometry and the state of a tile over time ("step": from its
+## trigger, "timer": the schedule); malformed records are refused; bridges forced on in every family
+## keep their dock, slope, tile, path, timing and clearance rules; the built arena holds one bridge
+## per record whose tiles are solid while intact or shaking and let everything through while down.
+func test_gen_collapses() -> void:
+	var cfg := Balance.active()
+	var values := cfg.generation_values()
+	var bad := cfg.duplicate() as BalanceConfig
+	bad.collapse_chance = 1.5
+	bad.collapse_max_units = 17
+	bad.collapse_timer_share = -0.1
+	bad.collapse_up_range = Vector2(8.0, 4.0)
+	bad.collapse_warning_seconds = 11.0
+	bad.collapse_reset_seconds = 121.0
+	var refused := " | ".join(bad.validate())
+	check(values.get("collapse_chance") == cfg.collapse_chance and values.get("collapse_max_units") == cfg.collapse_max_units
+		and values.get("collapse_timer_share") == cfg.collapse_timer_share and values.get("collapse_up_range") == cfg.collapse_up_range
+		and values.get("collapse_warning") == cfg.collapse_warning_seconds and values.get("collapse_reset") == cfg.collapse_reset_seconds
+		and refused.contains("collapse_chance") and refused.contains("collapse_max_units") and refused.contains("collapse_timer_share")
+		and refused.contains("collapse_up_range") and refused.contains("collapse_warning_seconds") and refused.contains("collapse_reset_seconds"),
+		"collapses: chance, count, timer share, schedule range, warning and reset in the generation profile, out-of-range values refused")
+	# Geometry: a 10 m bridge rising 1 m in 5 tiles.
+	var a := Vector3(0, 2, 0)
+	var b := Vector3(10, 3, 0)
+	var rec := FeatureKit.collapse("bridge0", "step", a, b, 3.0, 0.4, 5, 0.8, 8.0, 0.0, 0.0, "r0")
+	var tile := FeatureKit.collapse_tile(rec, 1)
+	var along := (b - a).normalized()
+	var geometry_ok := (FeatureKit.feature_error(rec) == "" and absf((rec["size"] as Vector3).z * 5.0 - a.distance_to(b)) < 0.01
+		and tile.origin.is_equal_approx(a.lerp(b, 0.3)) and (-tile.basis.z).normalized().is_equal_approx(along) and tile.basis.y.dot(Vector3.UP) > 0.99
+		and FeatureKit.collapse_tile_holds(rec, 1, tile.origin + tile.basis.y * 0.05, 0.3, 0.3)
+		and FeatureKit.collapse_tile_holds(rec, 1, tile.origin + tile.basis.x * 1.7, 0.3, 0.3)
+		and not FeatureKit.collapse_tile_holds(rec, 1, tile.origin + tile.basis.x * 2.0, 0.3, 0.3)
+		and not FeatureKit.collapse_tile_holds(rec, 1, tile.origin + Vector3.UP, 0.3, 0.3)
+		and not FeatureKit.collapse_tile_holds(rec, 1, tile.origin + Vector3.DOWN * 0.5, 0.3, 0.3)
+		and not FeatureKit.collapse_tile_holds(rec, 2, tile.origin, 0.3, 0.3)
+		and FeatureKit.sweep_ends(rec)[0].is_equal_approx(a.lerp(b, 0.15)) and FeatureKit.sweep_ends(rec)[1].is_equal_approx(b.lerp(a, 0.15)))
+	check(geometry_ok, "collapses: tiles share the bridge equally, pitch with its slope; feet stand on one tile within its length and width plus a margin")
+	# State over time.
+	const I := FeatureKit.Collapse.INTACT
+	const W := FeatureKit.Collapse.WARNING
+	const D := FeatureKit.Collapse.DOWN
+	var step_states := [FeatureKit.collapse_state(rec, 50.0), FeatureKit.collapse_state(rec, 9.9, 10.0), FeatureKit.collapse_state(rec, 10.5, 10.0),
+		FeatureKit.collapse_state(rec, 10.9, 10.0), FeatureKit.collapse_state(rec, 18.7, 10.0), FeatureKit.collapse_state(rec, 18.9, 10.0)]
+	var forever := rec.duplicate()
+	forever["reset"] = 0.0
+	var timer := FeatureKit.collapse("bridge1", "timer", a, b, 3.0, 0.4, 5, 0.8, 8.0, 5.0, 6.0, "r0")
+	var timer_states := [FeatureKit.collapse_state(timer, -10.0), FeatureKit.collapse_state(timer, 4.9), FeatureKit.collapse_state(timer, 5.5),
+		FeatureKit.collapse_state(timer, 6.0), FeatureKit.collapse_state(timer, 13.7), FeatureKit.collapse_state(timer, 13.9),
+		FeatureKit.collapse_state(timer, 19.7), FeatureKit.collapse_state(timer, 19.9), FeatureKit.collapse_state(timer, 20.7),
+		FeatureKit.collapse_state(timer, 5.5 + 14.8 * 40.0, 1.0)]
+	var once := timer.duplicate()
+	once["reset"] = 0.0
+	check(step_states == [I, I, W, D, D, I] and FeatureKit.collapse_over(rec, 18.81, 10.0) and not FeatureKit.collapse_over(rec, 18.7, 10.0)
+		and FeatureKit.collapse_state(forever, 1000.0, 10.0) == D and not FeatureKit.collapse_over(forever, 1000.0, 10.0)
+		and timer_states == [I, I, W, D, D, I, I, W, D, W] and FeatureKit.collapse_state(once, 500.0) == D and FeatureKit.collapse_state(once, 5.5) == W,
+		"collapses: a step tile is intact until its trigger, shakes for the warning, is down for the reset, then intact again (down for good with reset 0); a timer bridge follows its schedule %s %s" % [
+			str(step_states), str(timer_states)])
+	# Records: malformed ones are refused.
+	var hostile: Array = []
+	for change: Array in [["trigger", "sometimes"], ["tiles", 0], ["tiles", 40], ["tiles", 5.0], ["warning", -1.0], ["warning", 11.0], ["reset", 121.0],
+			["first", 2.0], ["to", Vector3(10, 9, 0)], ["size", Vector3(3, 0.4, 3)], ["region", 3], ["from", Vector3(NAN, 0, 0)], ["reset", null],
+			["to", Vector3(0.2, 2, 0)]]:
+		var record := rec.duplicate()
+		if change[1] == null:
+			record.erase(change[0])
+		else:
+			record[change[0]] = change[1]
+		hostile.append(record)
+	var short_stand := timer.duplicate()
+	short_stand["up"] = 0.2
+	hostile.append(short_stand)
+	var all_refused := true
+	for record: Dictionary in hostile:
+		all_refused = all_refused and FeatureKit.feature_error(record) != ""
+	check(all_refused and FeatureKit.feature_error(timer) == "",
+		"collapses: %d malformed records refused (trigger, tiles, timing, schedule, slope, tile length, region, ends)" % hostile.size())
+	# Forced on, 5 arenas per family.
+	var saved := [cfg.collapse_chance, cfg.topology_weights, cfg.collapse_max_units]
+	cfg.collapse_chance = 1.0
+	cfg.collapse_max_units = 3
+	var problems: PackedStringArray = []
+	var stats := {bridges = 0, timers = 0, tiles = 0, away = 0}
+	var sample: GenResult = null
+	for index in GenTopologyStage.FAMILY_IDS.size():
+		var family: String = GenTopologyStage.FAMILY_IDS[index]
+		var weights := PackedFloat64Array()
+		weights.resize(GenTopologyStage.FAMILY_IDS.size())
+		weights.fill(0.0)
+		weights[index] = 1.0
+		cfg.topology_weights = weights
+		var gen := ArenaGenerator.standard()
+		for s in 5:
+			var d := GenDescriptor.create(98000 + index * 101 + s * 13, 2 + (index + s) % 7)
+			var result := gen.generate(d)
+			if not result.ok() or result.status == GenResult.Status.FALLBACK:
+				problems.append("%s seed %d: %s %s" % [family, d.seed_value, GenResult.Status.keys()[result.status], result.error])
+				continue
+			var why := _collapses_problem(result.definition, stats)
+			if why != "":
+				problems.append("%s seed %d: %s" % [family, d.seed_value, why])
+			var kinds := FeatureKit.of_kind(result.definition["features"], "collapse").map(func(f: Dictionary) -> String: return str(f["trigger"]))
+			if (sample == null or not FeatureKit.of_kind(sample.definition["features"], "collapse").any(func(f: Dictionary) -> bool: return f["trigger"] == "step")) \
+					and kinds.has("step"):
+				sample = result
+			if s == 0 and str(gen.generate(d).definition) != str(result.definition):
+				problems.append("%s seed %d: not deterministic" % [family, d.seed_value])
+	cfg.topology_weights = saved[1]
+	cfg.collapse_max_units = saved[2]
+	check(problems.is_empty() and sample != null and int(stats["bridges"]) >= 5 and int(stats["timers"]) >= 1 and int(stats["timers"]) < int(stats["bridges"]),
+		"collapses: every family generates with bridges forced on; docks, slope, tiles, paths, timing and clearances hold (%d bridges, %d on a schedule, %d tiles, %d docking off the main region) %s" % [
+			stats["bridges"], stats["timers"], stats["tiles"], stats["away"], "; ".join(problems)])
+	print("  collapses: forced on, 40 arenas: %d bridges (%d on a schedule), %d tiles, %d docking off the main region" % [stats["bridges"], stats["timers"],
+		stats["tiles"], stats["away"]])
+	# None: chance 0.
+	cfg.collapse_chance = 0.0
+	var none := ArenaGenerator.standard().generate(GenDescriptor.create(98005, 4))
+	cfg.collapse_chance = saved[0]
+	check(none.ok() and FeatureKit.of_kind(none.definition["features"], "collapse").is_empty(), "collapses: chance 0 places none")
+	if sample == null:
+		return
+	# Built: one CollapseBridge per record; a step tile triggered at 1 s is solid until 1.8 s, then
+	# down (no collision, hidden, rays pass) until 9.8 s, then solid again.
+	var arena := (load(GeneratedArena.SCENE) as PackedScene).instantiate() as GeneratedArena
+	var setup_why := arena.setup(sample.descriptor, sample.definition, sample.summary())
+	var records := FeatureKit.of_kind(sample.definition["features"], "collapse")
+	var clock := [0.5]
+	var step_index := -1
+	for bridge in arena.collapse_bridges():
+		bridge.clock = func() -> float: return clock[0]
+		bridge.trigger_source = func(i: int) -> float: return 1.0 if i == 0 else NAN
+		if step_index < 0 and bridge.step_triggered():
+			step_index = bridge.index
+	add_child(arena)
+	var space := arena.get_world_3d().direct_space_state
+	var built_ok := setup_why == "" and arena.collapse_bridges().size() == records.size() and step_index >= 0
+	var seen: Array = []
+	for t: float in [0.5, 1.5, 2.0, 9.7, 9.9]:
+		clock[0] = t
+		for i in 3:
+			await get_tree().physics_frame
+		var bridge := arena.collapse_bridges()[step_index]
+		var top := FeatureKit.collapse_tile(bridge.record, 0).origin
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(top + Vector3.UP * 0.5, top + Vector3.DOWN * 0.3))
+		var down := bridge.states[0] == FeatureKit.Collapse.DOWN
+		seen.append([bridge.states[0], bridge.states[1]])
+		built_ok = (built_ok and bridge.tiles.size() == int(bridge.record["tiles"]) and bridge.record == records[step_index]
+			and bridge.tiles[0].collision_layer == (0 if down else PlayerCharacter.WORLD_LAYER) and (hit.is_empty() == down)
+			and (down or hit.collider == bridge.tiles[0]) and bridge.states[1] == FeatureKit.Collapse.INTACT
+			and str(bridge.tiles[0].get_meta(&"surface")) == GenCollapseStage.SURFACE
+			and not SurfaceLibrary.get_default().find(&"crumble").stable)
+	arena.queue_free()
+	await get_tree().process_frame
+	check(built_ok and seen.map(func(s: Array) -> int: return s[0]) == [I, W, D, D, I],
+		"collapses: the built arena holds one CollapseBridge per record (%d); a triggered tile shakes, drops out (no collision, rays pass) and stands up again; its surface is not stable ground %s" % [
+			records.size(), str(seen)])
+
+
+## "" when the collapse bridges of a generated definition keep every PBZ-098 rule, otherwise the
+## first broken one; counts bridges, timers, tiles and far docks off the main region into `stats`.
+func _collapses_problem(def: Dictionary, stats: Dictionary) -> String:
+	var features: Array = def["features"]
+	var records := FeatureKit.of_kind(features, "collapse")
+	if records.is_empty():
+		return ""
+	var problem := FeatureKit.features_error(features)
+	if problem != "":
+		return problem
+	var pad_pieces: Array = FeatureKit.of_kind(features, "pad").map(func(pad: Dictionary) -> Dictionary: return GenPadStage.pad_piece(pad))
+	var before: Array = (def["terrain"] as Array).filter(func(piece: Dictionary) -> bool: return not pad_pieces.has(piece))
+	var grid := GenWalkGrid.build(before, def["hazards"])
+	var reach := GenReach.analyze(grid, grid.main_component(def["main_area"]), Balance.active().reach_movement(), float(def["gravity"]))
+	var cfg := Balance.active()
+	var half := GenCollapseStage.WIDTH * 0.5
+	var step_tiles := 0
+	for k in records.size():
+		var record: Dictionary = records[k]
+		var id := str(record["id"])
+		if id != "bridge%d" % k:
+			return "ids out of order: %s" % id
+		var from: Vector3 = record["from"]
+		var to: Vector3 = record["to"]
+		var flat := Vector2(to.x - from.x, to.z - from.z)
+		var length := from.distance_to(to)
+		var tiles := int(record["tiles"])
+		if (absf((record["size"] as Vector3).x - GenCollapseStage.WIDTH) > 0.001 or absf((record["size"] as Vector3).y - GenCollapseStage.THICKNESS) > 0.001
+				or tiles != ceili(length / GenCollapseStage.TILE_LENGTH - 0.0001) or (record["size"] as Vector3).z > GenCollapseStage.TILE_LENGTH + 0.001):
+			return "%s: %d tiles of %s over %.2f m" % [id, tiles, str(record["size"]), length]
+		if flat.length() < GenPlatformStage.LENGTH.x + GenCollapseStage.WIDTH - 0.01 or absf(to.y - from.y) > flat.length() * GenCollapseStage.MAX_SLOPE + 0.01:
+			return "%s: %.1f m long, %.2f m rise" % [id, flat.length(), to.y - from.y]
+		if (absf(float(record["warning"]) - cfg.collapse_warning_seconds) > 0.001 or absf(float(record["reset"]) - cfg.collapse_reset_seconds) > 0.001):
+			return "%s: warning %.2f s, reset %.2f s" % [id, record["warning"], record["reset"]]
+		if str(record["trigger"]) == "timer":
+			for key: String in ["first", "up"]:
+				if float(record[key]) < cfg.collapse_up_range.x - 0.001 or float(record[key]) > cfg.collapse_up_range.y + 0.001:
+					return "%s: %s %.2f s outside the schedule range" % [id, key, record[key]]
+			stats["timers"] = int(stats["timers"]) + 1
+		else:
+			step_tiles += tiles
+		var d := flat.normalized()
+		var near := _dock_layer(grid, Vector2(from.x, from.z) + d * half, -d, from.y)
+		var far := _dock_layer(grid, Vector2(to.x, to.z) - d * half, d, to.y)
+		if near < 0 or reach.region_of_layer(near) != reach.main_region:
+			return "%s: no main-region dock at its start" % id
+		var region := reach.region_of_layer(far) if far >= 0 else -1
+		if region < 0 or (region != reach.main_region and reach.return_mode[region] > GenReach.SKILLED):
+			return "%s: no far dock with a way back" % id
+		if str(record["region"]) != "r%d" % region:
+			return "%s: region %s, far dock on r%d" % [id, record["region"], region]
+		var ends := FeatureKit.sweep_ends(record)
+		if not GenPlatformStage.path_clear(grid, grid.geometry, ends[0], ends[1]):
+			return "%s: its volume is not clear" % id
+		var a := Vector2(ends[0].x, ends[0].z)
+		var b := Vector2(ends[1].x, ends[1].z)
+		var own := GenPlatformStage.slab_reach()
+		for spawn: Dictionary in def["spawns"]:
+			var at: Vector3 = spawn["position"]
+			if GenPlatformStage.segment_distance(Vector2(at.x, at.z), a, b) < own + GenPlatformStage.SPAWN_GAP - 0.01:
+				return "%s: passes spawn %s" % [id, spawn["id"]]
+		for lava: Dictionary in def["hazards"]:
+			for end: Vector3 in [from, to]:
+				var dock := Vector2(end.x, end.z) + (-d if end == from else d) * GenPlatformStage.MAX_DOCK_GAP
+				if HazardKit.horizontal_distance(lava, dock) < GenPlatformStage.LAVA_GAP - 0.01:
+					return "%s: docks by %s" % [id, lava["id"]]
+		for other: Dictionary in features:
+			if other == record:
+				continue
+			var gap := GenPlatformStage.FEATURE_GAP - 0.01
+			var c: Vector3 = other["center"]
+			match str(other["kind"]):
+				"platform", "collapse":
+					var other_ends := FeatureKit.sweep_ends(other)
+					if GenPlatformStage.segments_distance(a, b, Vector2(other_ends[0].x, other_ends[0].z), Vector2(other_ends[1].x, other_ends[1].z)) < own * 2.0 + gap:
+						return "%s: it meets %s" % [id, other["id"]]
+				"pad":
+					var target: Vector3 = other["target"]
+					if GenPlatformStage.segments_distance(a, b, Vector2(c.x, c.z), Vector2(target.x, target.z)) < own + GenPadStage.LANDING_RADIUS + gap:
+						return "%s: it crosses the flight of %s" % [id, other["id"]]
+				_:
+					if GenPlatformStage.segment_distance(Vector2(c.x, c.z), a, b) < own + GenFeatureStage.feature_reach(other) + gap:
+						return "%s: it passes %s" % [id, other["id"]]
+		stats["away"] = int(stats["away"]) + (1 if region != reach.main_region else 0)
+		stats["tiles"] = int(stats["tiles"]) + tiles
+	if step_tiles > GenCollapseStage.MAX_STEP_TILES:
+		return "%d step tiles" % step_tiles
+	stats["bridges"] = int(stats["bridges"]) + records.size()
+	return ""
+
+
+## PBZ-098 (GEN-09, PROCEDURAL_GENERATION.md §15): the host's collapse triggers. Detection triggers
+## an intact step tile under grounded feet at the arena time, once, ignores scheduled bridges and
+## times outside the 32-bit range, forgets a trigger that ran its course and may trigger the tile
+## again; the wire form round-trips and hostile forms are refused; clients ignore older arenas and
+## late changes; a new host adopts the snapshot of the current arena; triggers of another arena
+## never reach this peer's tiles.
+func test_collapses_state() -> void:
+	var step := FeatureKit.collapse("bridge0", "step", Vector3(0, 2, 0), Vector3(10, 2, 0), 3.0, 0.4, 5, 0.8, 8.0, 0.0, 0.0, "r0")
+	var timer := FeatureKit.collapse("bridge1", "timer", Vector3(0, 2, 20), Vector3(10, 2, 20), 3.0, 0.4, 5, 0.8, 8.0, 5.0, 6.0, "r0")
+	var material := StandardMaterial3D.new()
+	var bridges: Array[CollapseBridge] = [CollapseBridge.build(step, 0, material), CollapseBridge.build(timer, 1, material)]
+	var on_tile2 := FeatureKit.collapse_tile(step, 2).origin + Vector3.UP * 0.02
+	var on_timer := FeatureKit.collapse_tile(timer, 2).origin + Vector3.UP * 0.02
+	var keep := [Collapses.arena, Collapses.serial, Collapses.triggers.duplicate(), Collapses.stats.duplicate()]
+	Collapses._reset_state()
+	var base := MatchArena.local_serial
+	Collapses.arena = base
+	var feet := PackedVector3Array([on_tile2, on_timer, Vector3(50, 0, 50)])
+	var first: bool = Collapses.detect(bridges, feet, 1000.0)
+	var key := Collapses.key_of(0, 2)
+	var again: bool = Collapses.detect(bridges, feet, 1500.0)
+	var held: bool = Collapses.detect(bridges, PackedVector3Array(), 9700.0)
+	var over: bool = Collapses.detect(bridges, PackedVector3Array(), 9850.0)
+	var retrigger: bool = Collapses.detect(bridges, feet, 10000.0)
+	var refused: bool = not Collapses.detect(bridges, feet, NAN) and not Collapses.detect(bridges, feet, -5.0) and not Collapses.detect(bridges, feet, 3.0e9)
+	var detect_ok: bool = (first and Collapses.triggers == {key: 10000} and not again and not held and over and retrigger and refused
+		and Collapses.serial == 3 and Collapses.stats.triggered == 2 and Collapses.stats.forgotten == 1
+		and absf(Collapses.trigger_seconds(0, 2) - 10.0) < 0.0001 and is_nan(Collapses.trigger_seconds(0, 1)) and is_nan(Collapses.trigger_seconds(1, 2)))
+	check(detect_ok, "collapse state: feet on a step tile trigger it once at the arena time; a timer bridge is never triggered; the trigger is forgotten once the tile stood up again, then triggered anew; times outside the range trigger nothing %s" % [
+		str(Collapses.triggers)])
+	# Wire form.
+	var data: Dictionary = Collapses._capture_state()
+	var round_ok: bool = Collapses.validate(data) == "" and data.k == PackedInt32Array([key]) and data.m == PackedInt32Array([10000])
+	var hostile: Array = ["x", {n = -1, a = 0, k = PackedInt32Array(), m = PackedInt32Array()}, {n = 0, a = "0", k = PackedInt32Array(), m = PackedInt32Array()},
+		{n = 0, a = 0, k = [1], m = PackedInt32Array([5])}, {n = 0, a = 0, k = PackedInt32Array([1, 2]), m = PackedInt32Array([5])},
+		{n = 0, a = 0, k = PackedInt32Array([Collapses.KEY_LIMIT]), m = PackedInt32Array([5])}, {n = 0, a = 0, k = PackedInt32Array([3, 3]), m = PackedInt32Array([5, 6])},
+		{n = 0, a = 0, k = PackedInt32Array([3]), m = PackedInt32Array([-5])}]
+	var many_keys := PackedInt32Array()
+	var many_times := PackedInt32Array()
+	for i in Collapses.MAX_TRIGGERS + 1:
+		many_keys.append(i)
+		many_times.append(1000)
+	hostile.append({n = 0, a = 0, k = many_keys, m = many_times})
+	var all_refused := true
+	for form: Variant in hostile:
+		all_refused = all_refused and Collapses.validate(form) != ""
+	var bytes := var_to_bytes({n = 1, a = 1, k = many_keys.slice(0, Collapses.MAX_TRIGGERS), m = many_times.slice(0, Collapses.MAX_TRIGGERS)}).size()
+	check(round_ok and all_refused and bytes < 700, "collapse state: the wire form round-trips, %d hostile forms are refused, the largest is %d bytes (one packet)" % [
+		hostile.size(), bytes])
+	# Clients: newer replaces, late and older arenas are ignored, other arenas never reach the tiles.
+	Collapses._reset_state()
+	Collapses._restore_state({n = 4, a = base, k = PackedInt32Array([key]), m = PackedInt32Array([2000])}, false)
+	var adopted: bool = Collapses.triggers == {key: 2000} and absf(Collapses.trigger_seconds(0, 2) - 2.0) < 0.0001
+	Collapses._restore_state({n = 3, a = base, k = PackedInt32Array(), m = PackedInt32Array()}, false)
+	var late_ignored: bool = Collapses.triggers == {key: 2000} and Collapses.serial == 4
+	Collapses._restore_state({n = 1, a = base + 5, k = PackedInt32Array([key]), m = PackedInt32Array([3000])}, false)
+	var other_arena: bool = Collapses.arena == base + 5 and is_nan(Collapses.trigger_seconds(0, 2))
+	Collapses._restore_state({n = 9, a = base + 4, k = PackedInt32Array(), m = PackedInt32Array()}, false)
+	var older_ignored: bool = Collapses.arena == base + 5 and Collapses.triggers == {key: 3000}
+	# A new host (as_host): adopts the current arena's snapshot when at least as new; another arena's is
+	# dropped.
+	Collapses._reset_state()
+	Collapses._restore_state({n = 2, a = MatchArena.serial, k = PackedInt32Array([key]), m = PackedInt32Array([4000])}, true)
+	var host_adopted: bool = Collapses.triggers == {key: 4000} and Collapses.arena == MatchArena.serial
+	Collapses._restore_state({n = 1, a = MatchArena.serial, k = PackedInt32Array(), m = PackedInt32Array()}, true)
+	var host_kept: bool = Collapses.triggers == {key: 4000}
+	Collapses._restore_state({n = 7, a = MatchArena.serial + 3, k = PackedInt32Array(), m = PackedInt32Array()}, true)
+	var host_other: bool = Collapses.triggers == {key: 4000} and Collapses.serial == 7
+	check(adopted and late_ignored and other_arena and older_ignored and host_adopted and host_kept and host_other,
+		"collapse state: clients adopt newer changes and ignore late ones and older arenas; triggers of another arena never reach this peer's tiles; a new host adopts the current arena's snapshot and drops another's")
+	Collapses._reset_state()
+	Collapses.arena = keep[0]
+	Collapses.serial = keep[1]
+	Collapses.triggers = keep[2]
+	Collapses.stats = keep[3]
+	for bridge in bridges:
+		bridge.free()
 
 
 ## PBZ-093 (GEN-07, MOV-10): every arena selects its gravity multiplier from the weighted table of

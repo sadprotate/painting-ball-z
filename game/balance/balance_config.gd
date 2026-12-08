@@ -69,6 +69,9 @@ extends Resource
 @export var launch_pad_speed_range := Vector2(12.0, 22.0)
 @export var fan_acceleration_range := Vector2(3.0, 10.0)
 @export var moving_platform_speed_range := Vector2(2.0, 5.0)
+## PBZ-098: how long a breaking or collapsing bridge shakes before it gives way, and how long it
+## stays down before it reappears (0: it never does). Part of the generation profile (the records
+## carry them).
 @export_range(0.0, 10.0, 0.1, "suffix:s") var collapse_warning_seconds := 0.8
 @export_range(0.0, 120.0, 0.5, "suffix:s") var collapse_reset_seconds := 8.0
 
@@ -223,6 +226,16 @@ extends Resource
 @export_range(0.0, 1.0, 0.01) var platform_chance := 0.4
 @export_range(0, 16, 1) var platform_max_units := 2
 @export_range(0.0, 10.0, 0.1, "suffix:s") var platform_dwell_seconds := 1.5
+## PBZ-098 (PROCEDURAL_GENERATION.md §6 "Breaking platforms" and "Collapsing platforms", BALANCE.md
+## §9): chance that an arena has collapse bridges at all, the most one arena may have (fewer without
+## two docks across a clear, gentle gap; GenCollapseStage), the share of them that collapse on a
+## fixed schedule rather than under a player's step, and the seconds a scheduled bridge stands
+## before its first collapse and between collapses. Warning and reset: collapse_warning_seconds and
+## collapse_reset_seconds.
+@export_range(0.0, 1.0, 0.01) var collapse_chance := 0.35
+@export_range(0, 16, 1) var collapse_max_units := 2
+@export_range(0.0, 1.0, 0.01) var collapse_timer_share := 0.4
+@export var collapse_up_range := Vector2(6.0, 14.0)
 
 @export_group("Economy")
 @export var participation_reward := 120
@@ -261,6 +274,8 @@ func generation_values() -> Dictionary:
 		force_range = fan_acceleration_range, pad_chance = pad_chance, pad_max_units = pad_max_units,
 		pad_speed_range = launch_pad_speed_range, platform_chance = platform_chance, platform_max_units = platform_max_units,
 		platform_speed_range = moving_platform_speed_range, platform_dwell = platform_dwell_seconds,
+		collapse_chance = collapse_chance, collapse_max_units = collapse_max_units, collapse_timer_share = collapse_timer_share,
+		collapse_up_range = collapse_up_range, collapse_warning = collapse_warning_seconds, collapse_reset = collapse_reset_seconds,
 		gravity_multipliers = gravity_multipliers, gravity_weights = gravity_weights, movement = reach_movement()}
 
 
@@ -689,7 +704,8 @@ func validate() -> PackedStringArray:
 		errors.append("lava_chance must be between 0 and 1")
 	if lava_max_pools < 0 or lava_max_pools > 16:
 		errors.append("lava_max_pools must be between 0 and 16")
-	for chance_key: String in ["ice_chance", "ice_snow_chance", "water_chance", "wind_chance", "fan_chance", "pad_chance", "platform_chance"]:
+	for chance_key: String in ["ice_chance", "ice_snow_chance", "water_chance", "wind_chance", "fan_chance", "pad_chance", "platform_chance",
+			"collapse_chance", "collapse_timer_share"]:
 		var value := float(get(chance_key))
 		if not is_finite(value) or value < 0.0 or value > 1.0:
 			errors.append("%s must be between 0 and 1" % chance_key)
@@ -704,7 +720,16 @@ func validate() -> PackedStringArray:
 		errors.append("moving_platform_speed_range must be finite with 0 < minimum <= maximum <= %d" % int(FeatureKit.MAX_PLATFORM_SPEED))
 	if not is_finite(platform_dwell_seconds) or platform_dwell_seconds < 0.0 or platform_dwell_seconds > 10.0:
 		errors.append("platform_dwell_seconds must be between 0 and 10")
-	for count_key: String in ["ice_max_patches", "water_max_pools", "wind_max_zones", "fan_max_units", "pad_max_units", "platform_max_units"]:
+	if not is_finite(collapse_warning_seconds) or collapse_warning_seconds < 0.0 or collapse_warning_seconds > FeatureKit.MAX_COLLAPSE_WARNING:
+		errors.append("collapse_warning_seconds must be between 0 and %d" % int(FeatureKit.MAX_COLLAPSE_WARNING))
+	if not is_finite(collapse_reset_seconds) or collapse_reset_seconds < 0.0 or collapse_reset_seconds > FeatureKit.MAX_COLLAPSE_RESET:
+		errors.append("collapse_reset_seconds must be between 0 and %d" % int(FeatureKit.MAX_COLLAPSE_RESET))
+	if (not collapse_up_range.is_finite() or collapse_up_range.x < FeatureKit.MIN_COLLAPSE_UP or collapse_up_range.y < collapse_up_range.x
+			or collapse_up_range.y > FeatureKit.MAX_COLLAPSE_TIME):
+		errors.append("collapse_up_range must be finite with %.1f <= minimum <= maximum <= %d" % [FeatureKit.MIN_COLLAPSE_UP,
+			int(FeatureKit.MAX_COLLAPSE_TIME)])
+	for count_key: String in ["ice_max_patches", "water_max_pools", "wind_max_zones", "fan_max_units", "pad_max_units", "platform_max_units",
+			"collapse_max_units"]:
 		var count := int(get(count_key))
 		if count < 0 or count > 16:
 			errors.append("%s must be between 0 and 16" % count_key)

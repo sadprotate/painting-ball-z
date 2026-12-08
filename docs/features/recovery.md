@@ -154,7 +154,10 @@ everything (`SessionRecovery.abort`, phase TERMINATED/reset).
   settled round its state has not paid, once; progression.md "Wallets and round rewards", "Atomic accounting", "Shared team income", "Purchases"), `shop` (SESSION, Shop, PBZ-067: the shop phase's ready set; after `match_phases`; a new host keeps it only for the same shop phase and ends the shop once everyone connected is ready after the freeze; progression.md "Shop phase and ready-up"), `respawns` (SESSION, Respawns, PBZ-053: every
   respawn countdown as time left; after `match_arena`; a new host keeps its own estimate and respawns nobody while frozen;
   match.md "Death and respawn"; PBZ-055: every spawn protection as time left, none ends while frozen, a reconnection
-  never grants one; match.md "Spawn protection"), `players` (WORLD, WorldSync: position,
+  never grants one; match.md "Spawn protection"), `collapses` (SESSION, Collapses, PBZ-098: the arena's breaking-bridge
+  trigger times on the arena clock, with the arena and change serials; after `match_arena`; a new host adopts the capture for
+  the current arena when it is at least as new as its replica, so every tile gives way and stands again at the same moment,
+  never twice; an arena change starts empty; generation.md "Breaking and collapsing bridges"), `players` (WORLD, WorldSync: position,
   rotation, velocity, crouch, flashlight; sprint, stamina and the third-person flag removed by PBZ-010), `entities` (WORLD,
   WorldSync: every `NetEntity.get_state()` — doors, switches, props incl. holder, voice devices). Chat
   history is not part of snapshots; a returning client keeps its own (hello `chat` count), a new one

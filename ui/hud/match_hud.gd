@@ -61,7 +61,6 @@ func _ready() -> void:
 	vote.position.y = 84
 	add_child(vote)
 	WorldSync.player_recovered.connect(_on_player_recovered)
-	WorldSync.player_eliminated.connect(_on_player_eliminated)
 	Combat.eliminated.connect(_on_combat_elimination)
 
 
@@ -115,20 +114,20 @@ func _on_player_recovered(user_id: String, reason: String) -> void:
 		show_notice("Returned to a spawn point (%s)." % reason)
 
 
-## PBZ-025: gameplay elimination (presentation and the kill feed arrive with M06/PBZ-148).
-func _on_player_eliminated(user_id: String, cause: StringName) -> void:
-	if user_id == Session.local_user_id() and cause == &"void":
-		show_notice("You fell into the void.")
-
-
-## PBZ-041: combat eliminations that concern the local player (placeholder text until the kill feed
-## and announcer, PBZ-148).
-func _on_combat_elimination(victim: String, attacker: String, _cause: StringName, _event: int) -> void:
+## PBZ-041/049: gameplay eliminations that concern the local player (placeholder text until the kill
+## feed and announcer, PBZ-148); environmental deaths name the credited opponent, if any.
+func _on_combat_elimination(victim: String, attacker: String, cause: StringName, _event: int) -> void:
 	var me := Session.local_user_id()
+	var environmental := cause in Combat.ENVIRONMENTAL_CAUSES
 	if victim == me:
-		show_notice("Eliminated by %s." % _player_name(attacker))
+		if attacker == "":
+			show_notice("You fell into the void." if cause == &"void" else "You were eliminated.")
+		elif environmental:
+			show_notice("%s knocked you into the void." % _player_name(attacker))
+		else:
+			show_notice("Eliminated by %s." % _player_name(attacker))
 	elif attacker == me:
-		show_notice("You eliminated %s." % _player_name(victim))
+		show_notice(("You knocked %s into the void." if environmental else "You eliminated %s.") % _player_name(victim))
 
 
 func _player_name(user_id: String) -> String:

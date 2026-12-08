@@ -214,6 +214,50 @@ Real EOS: HUMAN TEST REQUIRED.
 
 Real EOS and how knockback feels: HUMAN TEST REQUIRED.
 
+## Environmental attribution (PBZ-049)
+
+**Rule (GAME.md §4.4, BALANCE.md §7.1, CMB-15 to CMB-17; owner policy of 2026-12-07):**
+- A fall out of the arena (and, from M06, a lethal hazard) is a gameplay death of one life. It is credited to the last opposing player whose impact pushed that life, however long the fall takes: there is no short timeout.
+- The attribution is kept until:
+  - the victim dies (any cause) or leaves the match world;
+  - the victim is technically recovered (`WorldSync.player_recovered`, not a death);
+  - a team change makes the attacker the victim's teammate;
+  - the victim has stood continuously for `stable_ground_seconds` (BalanceConfig, 3 s) on stable ground.
+- A fall, portal traversal or further knockback never clears it; one airborne frame restarts the stable time.
+- Only enemy impacts from balls fired during the victim's current life attribute (`Combat.record_impact`). Friendly and self impacts never replace the last opponent, so a friendly or self push alone gives no credit; a stale ball pushes but does not attribute.
+- Death without an eligible opponent is uncredited: no attribution, or the attacker is no longer an opponent or has left the session. No negative score.
+
+**Implementation (host):**
+- `FallAttribution` (`game/combat/fall_attribution.gd`): victim → {attacker, life, at, stable_since}. Pure bookkeeping on host milliseconds: `hit`, `ground(victim, stable, now)`, `attacker_of(victim, life)`, `forget`, `forget_where`.
+- `Combat._on_impact` calls `record_impact` after every push.
+- `Combat._physics_process` feeds `ground` for each attributed victim from `Combat.on_stable_ground(player)`: the player is grounded (the host's own simulation, or a remote player's reported `FLAG_GROUNDED`) and the surface under its feet is `SurfaceDefinition.stable`. That field is true by default (moving platforms count); collapsing and hazard surfaces set it false (M06).
+- `Groups.changed` → `_on_relationships` clears attributions whose attacker is no longer an opponent.
+- `WorldSync.player_eliminated` with an environmental cause (`Combat.ENVIRONMENTAL_CAUSES` = [&"void"]) → `_environmental_death(victim, cause)`, before the chains and the life end:
+  - a life that already died is refused (`duplicate_deaths`, one death per life);
+  - the attacker is credited if still an opponent and in the session (`Session.roster`, reserved players included);
+  - one `GameState` event per death; announced to every peer by `_rpc_eliminated` (the attacker may be "" for an environmental cause); `eliminated(victim, attacker, cause, event)` on every peer.
+- Stats: `attributed`, `attributions_cleared`, `environmental`, `environmental_credited`; F3 "environmental (credited)", "attributions (cleared)".
+- HUD (placeholder until PBZ-148): "X knocked you into the void." / "You fell into the void." / "You knocked X into the void." The former owner-side void notice from `WorldSync.player_eliminated` is gone, so each death gives one notice.
+- Attribution is transient like the chains: reset with the match world and at a host change. A fall in progress during a migration then becomes uncredited, never wrongly credited (documented safe reconciliation; the recovery tasks, M07, verify it).
+- Spawn protection (PBZ-053 onwards) blocks other players' pushes, so a protected player cannot be attributed; a hazard death during protection is uncredited.
+
+**Tests:**
+- Unit `test_fall_attribution`:
+  - a 30 s fall keeps the last opponent, and another life has none;
+  - 2.8 s on the ground, a jump and 2.8 s again: still attributed; cleared after 3 s continuously;
+  - the latest opponent replaces the previous, and a relationship change clears it;
+  - through Combat: an enemy impact attributes, while a later friendly or self impact and a stale ball do not;
+  - a knock-off credited to the opponent, a lone fall (only a teammate pushed) uncredited, unique events, a new life without attribution;
+  - a dead life is not announced twice;
+  - cleared when the attacker becomes a teammate; uncredited when the attacker left.
+- ENet duel `host_falls`/`client_falls` (regression `falls`, ENet only also `falls_impaired`). The client stands on top of the 8 m east perimeter wall (graybox x 48–49), with the void beyond:
+  - knocked off by the host's ball (Knockback 4, fired in the air beside the wall): credited;
+  - pushed along the wall top, then dropped outside 1 s later: still credited;
+  - pushed along the wall top, attribution cleared after 3.01 s standing there, then dropped outside: uncredited.
+  - Each was one void death of one life with its own event; the client received the same three announcements. PASS plain and with 80 ± 30 ms lag and 5 % loss.
+
+Long real falls through generated arenas, hazards and portals: M05/M06 tasks. Human-perceived fairness: HUMAN TEST REQUIRED.
+
 ## Networked projectile model (PBZ-178)
 
 **Decision (GAME.md §4.1, CMB-06, CMB-20, NET-12):** paintballs are host-authoritative projectiles with owner-predicted visuals and bounded, shooter-favoured lag compensation. PBZ-038 to PBZ-040 implement it on the prototype below; deviations must be recorded here.

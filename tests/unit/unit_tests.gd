@@ -4544,3 +4544,84 @@ func test_self_hits() -> void:
 		"self hits: a self-hit interrupts the shooter's chain (two headshots never become three); repeated self-hits never eliminate")
 	Combat._reset()
 	Session.is_host = was_host
+
+
+## PBZ-049 (CMB-15 to CMB-17): the last opposing hitter is kept through a fall of any length, cleared
+## only by 3 s continuously on stable ground (one airborne frame restarts it), a death or a team
+## change; environmental deaths are credited to it once per life, uncredited without an eligible
+## opponent; friendly, self and stale impacts never replace it.
+func test_fall_attribution() -> void:
+	var fa := FallAttribution.new(3.0)
+	fa.hit("v", "a", 1, 1000.0)
+	for i in 1800:  # a 30 s fall, sampled at 60 Hz
+		fa.ground("v", false, 1000.0 + float(i) * 1000.0 / 60.0)
+	check(fa.attacker_of("v", 1) == "a" and fa.attacker_of("v", 2) == "", "fall attribution: a 30 s fall keeps the last opponent (no short timeout); another life has none")
+	var t := 40000.0
+	var cleared := false
+	for i in 170:  # 2.8 s on stable ground, then one airborne frame
+		cleared = fa.ground("v", true, t) or cleared
+		t += 1000.0 / 60.0
+	fa.ground("v", false, t)
+	for i in 170:
+		t += 1000.0 / 60.0
+		cleared = fa.ground("v", true, t) or cleared
+	check(not cleared and fa.attacker_of("v", 1) == "a", "fall attribution: 2.8 s on ground, a jump, 2.8 s again: still attributed (continuous time only)")
+	for i in 20:
+		t += 1000.0 / 60.0
+		cleared = fa.ground("v", true, t) or cleared
+	check(cleared and fa.attacker_of("v", 1) == "", "fall attribution: cleared after 3 s continuously on stable ground")
+	fa.hit("v", "a", 1, t)
+	fa.hit("v", "b", 1, t + 10.0)
+	check(fa.attacker_of("v", 1) == "b" and fa.forget_where(func(_victim: String, attacker: String) -> bool: return attacker == "b") == 1
+		and fa.size() == 0, "fall attribution: the latest opponent replaces the previous; a relationship change clears it")
+	var saved_teams := Groups.teams.duplicate()
+	var saved_enabled := Groups.config.teams_enabled
+	var saved_ids := GameState.ids.capture()
+	var was_host := Session.is_host
+	Groups.config.teams_enabled = true
+	Groups.teams = {fa = 0, fb = 0, fc = 1}
+	Session.is_host = true
+	Combat._reset()
+	for user: String in ["fa", "fb", "fc"]:
+		Session.roster[user] = {name = user}
+		Combat.begin_life(user)
+	var deaths: Array = []
+	var listen := func(victim: String, attacker: String, cause: StringName, event: int) -> void: deaths.append([victim, attacker, cause, event])
+	Combat.eliminated.connect(listen)
+	var now := Session.host_msec()
+	check(Combat.record_impact("fc", "fa", now) and not Combat.record_impact("fb", "fa", now) and not Combat.record_impact("fa", "fa", now)
+		and Combat.attribution.attacker_of("fa", GameState.life_of("fa")) == "fc",
+		"fall attribution: an enemy impact attributes; a later friendly or self impact does not replace it")
+	check(not Combat.record_impact("fc", "fb", float(Combat._life_since["fb"]) - 1.0) and Combat.attribution.attacker_of("fb", GameState.life_of("fb")) == "",
+		"fall attribution: a ball fired before the victim's current life never attributes")
+	Combat.record_impact("fa", "fc", now)
+	var life_fa := GameState.life_of("fa")
+	Combat._on_player_eliminated("fa", &"void")  # fa knocked off by fc
+	Combat._on_player_eliminated("fb", &"void")  # fb fell alone (only a teammate pushed it)
+	var duplicates := int(Combat.stats.duplicate_deaths)
+	check(deaths.size() == 2 and deaths[0][0] == "fa" and deaths[0][1] == "fc" and deaths[0][2] == &"void" and deaths[1][1] == ""
+		and int(deaths[0][3]) > 0 and int(deaths[1][3]) > int(deaths[0][3]) and GameState.life_of("fa") == life_fa + 1
+		and Combat.is_dead("fa", life_fa) and Combat.attribution.attacker_of("fa", life_fa + 1) == "",
+		"fall attribution: fc credited for knocking fa off, fb's lone fall uncredited, unique events, a new life without attribution; got %s" % str(deaths))
+	Combat._mark_dead("fc", GameState.life_of("fc"))
+	Combat._environmental_death("fc", &"void")
+	check(int(Combat.stats.duplicate_deaths) == duplicates + 1, "fall attribution: a life that already died is not announced twice")
+	Combat._reset()
+	Combat.begin_life("fa")
+	Combat.record_impact("fc", "fa", Session.host_msec())
+	Groups.teams = {fa = 0, fb = 0, fc = 0}
+	Combat._on_relationships()
+	var after_switch := Combat.attribution.attacker_of("fa", GameState.life_of("fa"))
+	Groups.teams = {fa = 0, fb = 0, fc = 1}
+	Combat.record_impact("fc", "fa", Session.host_msec())
+	Session.roster.erase("fc")
+	var left := Combat._environmental_death("fa", &"void")
+	check(after_switch == "" and left == "", "fall attribution: cleared when the attacker becomes a teammate; uncredited when the attacker left the session")
+	Combat.eliminated.disconnect(listen)
+	for user: String in ["fa", "fb", "fc"]:
+		Session.roster.erase(user)
+	Combat._reset()
+	GameState.ids.restore(saved_ids)
+	Session.is_host = was_host
+	Groups.teams = saved_teams
+	Groups.config.teams_enabled = saved_enabled

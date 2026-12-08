@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`48/177 completed | 27.1% | 0 in progress | 0 blocked | 129 pending | human validation pending: 35 tasks`
+`49/177 completed | 27.7% | 0 in progress | 0 blocked | 128 pending | human validation pending: 36 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 48 | |
+| Completed | 49 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 129 | Includes deferred tasks |
+| Pending (remaining) | 128 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 35 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 36 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 27.1% | |
+| Overall completion | 27.7% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M01 |
-| Current task | PBZ-049 |
-| Last completed task | PBZ-048 |
-| Next eligible task | PBZ-049 |
+| Current task | PBZ-050 |
+| Last completed task | PBZ-049 |
+| Next eligible task | PBZ-050 |
 | Latest checkpoint commit | `571fb82` (M01 checkpoint, Milestones "M01") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -50,7 +50,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | --- | --- | ---: | ---: | ---: |
 | M01 | Foundation and run bootstrap | 12 | 12 | 100.0% |
 | M02 | Movement and player representation | 15 | 15 | 100.0% |
-| M03 | Weapons and combat primitives | 23 | 21 | 91.3% |
+| M03 | Weapons and combat primitives | 23 | 22 | 95.7% |
 | M04 | Session lifecycle and economy | 23 | 0 | 0.0% |
 | M05 | Procedural generation foundation | 20 | 0 | 0.0% |
 | M06 | Hazards, portals and objectives | 19 | 0 | 0.0% |
@@ -59,7 +59,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **48** | **27.1%** |
+| **Total** | | **177** | **49** | **27.7%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -119,8 +119,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-045 | M03 | PBZ-044 | CMB-10, CMB-11 | completed | CMB-10/CMB-11: every enemy impact pushes the target at once by the constant base impact along the ball's velocity at the contact (3D). Unit 107/0, compile 201/0; ENet knockback duel PASS plain and impaired (sideways x3 identical 5.000 m/s, from above downward, from below upward; client applied exactly the pushes; positions agree; no correction); chain duel and shots group PASS | `3c9b135` | Knockback feel and readability over real EOS (human playtest) |
 | PBZ-046 | M03 | PBZ-045 | CMB-12 | completed | CMB-12: knockback scales with the attacker's Knockback and the target's Resistance levels (Builds) through the BALANCE.md §4 formula, diminishing, never immune, clamped beyond max_impact_delta_v with a diagnostic. Unit 108/0, compile 201/0; ENet knockback duel with level phases PASS plain and impaired (10.000/2.500/5.000/7.500 m/s) | `5249cdb` | Knockback and resistance upgrade feel (human playtest) |
 | PBZ-047 | M03 | PBZ-046 | CMB-13 | completed | CMB-13: teammates' impacts push with the shared formula (upward boosts included) but are FRIENDLY outcomes: no chain, elimination, score or aura. Unit 109/0, compile 201/0; ENet friendly duel PASS plain and impaired (6 body + 4 head + boost + force, 12 pushes exact, no elimination) | `68e0088` | Friendly boosting feel (human playtest) |
-| PBZ-048 | M03 | PBZ-047 | CMB-14 | completed | CMB-14: a ball that comes back to its shooter (armed once clear of its reach) pushes it with the shared formula and is a SELF outcome: chain interrupted, no elimination or reward. Unit 110/0, compile 201/0, arena 50/0; ENet self-hit duel PASS plain and impaired (host and client) | (this commit) | Self-hit feel; portal self-hits after PBZ-102 (human playtest) |
-| PBZ-049 | M03 | PBZ-048 | CMB-15, CMB-16, CMB-17 | pending | — | — | — |
+| PBZ-048 | M03 | PBZ-047 | CMB-14 | completed | CMB-14: a ball that comes back to its shooter (armed once clear of its reach) pushes it with the shared formula and is a SELF outcome: chain interrupted, no elimination or reward. Unit 110/0, compile 201/0, arena 50/0; ENet self-hit duel PASS plain and impaired (host and client) | `243f82b` | Self-hit feel; portal self-hits after PBZ-102 (human playtest) |
+| PBZ-049 | M03 | PBZ-048 | CMB-15, CMB-16, CMB-17 | completed | CMB-15/16/17: environmental deaths credited to the last opposing hitter of the life (no short timeout), cleared by 3 s on stable ground, team change, death or recovery; friendly/self/stale never attribute; uncredited otherwise; one announced event per life. Unit 111/0, compile 202/0; ENet falls duel PASS plain and impaired; play pair PASS | (this commit) | Long falls through generated arenas, hazards and portals (M05/M06); fairness feel (human playtest) |
 | PBZ-050 | M03 | PBZ-049 | CMB-19, SCORE-01 | pending | — | — | — |
 | PBZ-051 | M04 | PBZ-050 | SES-01, SES-02 | pending | — | — | — |
 | PBZ-179 | M04 | PBZ-051 | SES-02, GEN-15, GEN-17, NET-06 | pending | — | — | — |
@@ -320,6 +320,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-046 | CMB-12 | unit `test_knockback_levels` (through Builds levels: BALANCE.md §4 table 100/200/50/100/150 %; Resistance 0-20 diminishing, never immune at 2e9; equal levels give the base, one more Knockback level exceeds it; direction unchanged; Knockback 1000 limited to 60 m/s with a counted diagnostic), unit 108/0, compile 201/0; ENet knockback duel with four level phases PASS first run plain and impaired 80 +- 30 ms, 5 % loss: 4/0 pushed 10.000 m/s, 0/4 2.500, 4/4 5.000, 8/4 7.500, client applied all nine pushes exactly | PASS |
 | PBZ-047 | CMB-13 | unit `test_friendly_knockback` (teammates and enemies pushed alike, shared formula with the shooter's Knockback and the teammate's Resistance, upward included; six friendly hits and four friendly headshots build no chain and eliminate no one; a friendly hit interrupts the shooter's enemy chain), unit 109/0, compile 201/0; ENet friendly duel (teammates placed in the lobby) PASS first run plain and impaired 80 +- 30 ms, 5 % loss: six body hits and four headshots 5.000 m/s each along the ball, upward boost (4.873, +1.118, 0), Knockback 4 10.000 m/s; all twelve friendly hits, no chain, no elimination, client life unchanged, client applied exactly the twelve pushes | PASS |
 | PBZ-048 | CMB-14 | unit `test_self_hits` (straight up falls back on the head after ~4 s; never through its own body: downwards, through its arms, ahead, backing away; arms only beyond the shooter's reach; fired at 85 deg hits its shooter waiting 4 m away; shared formula with its own levels; SELF interrupts the chain, six self-hits never eliminate), unit 110/0, compile 201/0, arena probe 50/0; ENet self-hit duel PASS (second run, after two test-fixture fixes: a captured local and a cadence refusal) plain and impaired 80 +- 30 ms, 5 % loss: host and client balls at 85 deg came back on their shooter's head 8.4 m away, pushed (0.437, -4.981, 0) 5.000 m/s, chain of two interrupted, no elimination, same life, client applied its push exactly | PASS |
+| PBZ-049 | CMB-15, CMB-16, CMB-17 | unit `test_fall_attribution` (30 s fall keeps the opponent; 2.8 s + jump + 2.8 s still attributed, cleared after 3 s continuous; latest opponent replaces; friendly, self and stale impacts never attribute; knock-off credited, lone fall uncredited, unique events, new life clean; dead life not announced twice; team change and departure leave it uncredited), unit 111/0, compile 202/0; ENet falls duel on the 8 m east wall PASS (first run after two parse fixes) plain and impaired 80 +- 30 ms, 5 % loss: knocked off credited, dropped 1 s after a hit credited, attribution cleared 3.01 s after a hit then uncredited; one void death and event per life; the client received the same three announcements; inherited `play` pair (void vs technical recovery) PASS | PASS |
 
 ## Technical decisions
 
@@ -375,6 +376,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-046 | Levels read from host-authoritative Builds at the impact; the formula value beyond max_impact_delta_v is counted and logged at most once a second before the existing envelope limits it |
 | PBZ-047 | Friendly impacts push in arrival order like enemy impacts; the relationship is read at the impact (knockback) and at the firing-order release (chain), so a team switch while a ball flies counts as of that moment |
 | PBZ-048 | Self-hits are not limited to portals: any ball that comes back hits its shooter once armed (a whole step clear of its volumes and beyond its standing height from its eye), tested on the ball's own clock without rewind; BALANCE.md §4 and §7 say 'including one returning through a portal' |
+| PBZ-049 | Every environmental death is announced through Combat (attacker "" when uncredited), replacing the owner-side void notice; attribution needs an enemy ball fired during the victim's current life and a live opponent in the session at the death; technical recovery clears it; transient like the chains (reset at a host change: uncredited, never wrongly credited) |
 
 ## Outstanding questions
 

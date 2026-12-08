@@ -44,11 +44,11 @@ func _ready() -> void:
 	# movement soak roles use it; every other role keeps the inherited test map, whose doors, props and voice devices
 	# it exercises (development-only override, the same on every instance of a run). PBZ-178: the
 	# shot soak (`_shots`) and PBZ-039 duel (`_hits`) too; PBZ-041: the chain duel (`_chains`); PBZ-045: knockback (`_knock`);
-	# PBZ-047: friendly knockback (`_friendly`); PBZ-048: self-hits (`_self`).
+	# PBZ-047: friendly knockback (`_friendly`); PBZ-048: self-hits (`_self`); PBZ-049: environmental attribution (`_falls`).
 	var role_name := str(_args.get("--e2e-role", ""))
 	if not (role_name.ends_with("_play") or role_name.ends_with("_auto") or role_name.ends_with("_move") or role_name.ends_with("_fire") or role_name.ends_with("_shots")
 			or role_name.ends_with("_hits") or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly")
-			or role_name.ends_with("_self")):
+			or role_name.ends_with("_self") or role_name.ends_with("_falls")):
 		Session.match_scene_override = TEST_MAP
 	if _args.has("--e2e-with-app"):
 		# Full UI and real world loading (App calls Session.report_loaded itself).
@@ -59,7 +59,7 @@ func _ready() -> void:
 			or str(_args.get("--e2e-role", "")).ends_with("_cycles") or str(_args.get("--e2e-role", "")).ends_with("_authz") or str(_args.get("--e2e-role", "")).ends_with("_group") or str(_args.get("--e2e-role", "")).ends_with("_adverse") \
 			or str(_args.get("--e2e-role", "")).ends_with("_groups") or str(_args.get("--e2e-role", "")).ends_with("_auto") \
 			or role_name.ends_with("_move") or role_name.ends_with("_fire") or role_name.ends_with("_shots") or role_name.ends_with("_hits") \
-			or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly") or role_name.ends_with("_self"):
+			or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly") or role_name.ends_with("_self") 			or role_name.ends_with("_falls"):
 		Session.state_changed.connect(_load_world_without_app)
 	else:
 		Session.state_changed.connect(func(s: Session.State) -> void:
@@ -123,6 +123,8 @@ func _ready() -> void:
 		"client_friendly": ok = await _client_friendly()
 		"host_self": ok = await _host_self()
 		"client_self": ok = await _client_self()
+		"host_falls": ok = await _host_falls()
+		"client_falls": ok = await _client_falls()
 		"host_shots": ok = await _host_shots()
 		"client_shots": ok = await _client_shots()
 	_log("RESULT %s %s" % [role, "PASS" if ok else "FAIL"])
@@ -4794,4 +4796,113 @@ func _client_self() -> bool:
 	await _mark_wait("self_done", 30)
 	await get_tree().create_timer(0.5).timeout
 	_mark("self_applied", ";".join(applied))
+	return true
+
+
+# --- PBZ-049: environmental attribution (CMB-15 to CMB-17) -----------------------------------------
+
+## The graybox east perimeter wall (x 48..49, top 8 m): the client stands on it, the void beyond.
+const FALLS_EDGE_POS := Vector3(48.7, 8, 0)
+const FALLS_WALL_POS := Vector3(48.5, 8, 4)
+const FALLS_OUT_POS := Vector3(53, 8, 4)
+## [name, host position, host Knockback level, seconds on the wall after the hit before the host
+## drops the client outside (-1: the push itself throws it off), credited]
+const FALLS_PHASES := [["knocked off", Vector3(44, 9, 0), 4, -1.0, true], ["off within the window", Vector3(48.5, 8, -4), 0, 1.0, true],
+	["recovered first", Vector3(48.5, 8, -4), 0, 4.0, false]]
+
+
+## PBZ-049 (GAME.md §4.4, CMB-15 to CMB-17): the client stands on top of the east perimeter wall.
+## (1) The host, in the air beside it, knocks it off into the void: credited to the host. (2) A hit
+## pushes it along the wall top; one second later the host drops it outside: still credited (no
+## short timeout). (3) The same, but it stands on the wall more than the 3 s recovery time first:
+## its attribution clears and the death is uncredited. Every death is one void elimination of one
+## life with its own event; the client receives the same three announcements.
+func _host_falls() -> bool:
+	if not await _host_until_active(): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var mine := Session.local_user_id()
+	var client := ""
+	for user: String in Session.roster:
+		if user != mine:
+			client = user
+	var proxy := WorldSync.players[client] as PlayerCharacter
+	var deaths: Array = []
+	Combat.eliminated.connect(func(victim: String, attacker: String, cause: StringName, event: int) -> void:
+		deaths.append([victim, attacker, String(cause), event]))
+	var hits := [0]
+	Combat.knocked.connect(func(attacker: String, target: String, _dv: Vector3) -> void:
+		if attacker == mine and target == client:
+			hits[0] += 1)
+	Markers.host_refill(mine)
+	var ok := true
+	var expected: Array = []
+	for phase: Array in FALLS_PHASES:
+		var levels := HITS_LEVELS.duplicate()
+		if int(phase[2]) > 0:
+			levels[BalanceIds.Upgrade.KNOCKBACK] = int(phase[2])
+		Builds.set_levels(mine, levels)
+		var spot: Vector3 = FALLS_EDGE_POS if float(phase[3]) < 0.0 else FALLS_WALL_POS
+		WorldSync.teleport_player(client, spot, PI / 2.0)
+		if not await _step("falls %s: the client stands on the wall" % phase[0], func() -> bool:
+				return proxy.global_position.distance_to(spot) < 0.1 and proxy.velocity.length() < 0.05 and proxy.grounded, 5): return false
+		# Then the host: in the air beside the wall (it fires while falling) or on the wall top.
+		WorldSync.teleport_player(mine, phase[1], -PI / 2.0 if float(phase[3]) < 0.0 else 0.0)
+		if float(phase[3]) >= 0.0:
+			await get_tree().create_timer(0.3).timeout
+		if expected.is_empty():
+			_mark("falls_ready")
+		var life := GameState.life_of(client)
+		var voids: int = WorldSync.stats.void_eliminations
+		var before := int(hits[0])
+		var seq := await _fire_once(me, func() -> void: _aim_ballistic(me, proxy.global_position + Vector3.UP * CHAINS_TORSO))
+		if not await _step("falls %s: the host's ball pushed the client" % phase[0], func() -> bool: return seq >= 0 and int(hits[0]) > before, 3): return false
+		var hit_at := Time.get_ticks_msec()
+		if float(phase[3]) >= 0.0:
+			if not await _step("falls %s: the client is attributed to the host" % phase[0], func() -> bool:
+					return Combat.attribution.attacker_of(client, life) == mine, 1): return false
+			if not bool(phase[4]):
+				if not await _step("falls %s: attribution cleared on the wall after the recovery time" % phase[0], func() -> bool:
+						return Combat.attribution.attacker_of(client, life) == "", 8): return false
+				var held := (Time.get_ticks_msec() - hit_at) / 1000.0
+				_log("falls %s: attribution cleared %.2f s after the hit (stable_ground_seconds %.1f)" % [phase[0], held, Balance.active().stable_ground_seconds])
+				ok = await _step("falls %s: not before the recovery time" % phase[0], func() -> bool:
+						return held >= Balance.active().stable_ground_seconds, 1) and ok
+			else:
+				await get_tree().create_timer(float(phase[3])).timeout
+				ok = await _step("falls %s: still attributed %.1f s after the hit" % [phase[0], phase[3]], func() -> bool:
+						return Combat.attribution.attacker_of(client, life) == mine and proxy.grounded, 1) and ok
+			WorldSync.teleport_player(client, FALLS_OUT_POS, PI / 2.0)
+		var credited: String = mine if bool(phase[4]) else ""
+		if not await _step("falls %s: one void death" % phase[0], func() -> bool:
+				return WorldSync.stats.void_eliminations == voids + 1 and deaths.size() == expected.size() + 1, 8): return false
+		var death: Array = deaths[-1]
+		_log("falls %s: %s; %s" % [phase[0], str(death), Combat.describe()])
+		ok = await _step("falls %s: %s, a new life" % [phase[0], "credited to the host" if credited != "" else "uncredited"], func() -> bool:
+				return (death[0] == client and death[1] == credited and death[2] == "void" and int(death[3]) > 0
+					and GameState.life_of(client) == life + 1 and Combat.attribution.attacker_of(client, life + 1) == ""), 2) and ok
+		expected.append("%s:%s" % ["host" if credited != "" else "", death[3]])
+	await get_tree().create_timer(0.5).timeout
+	_mark("falls_done")
+	var seen := (await _mark_wait("falls_seen", 20)).strip_edges()
+	_log("falls: the client saw %s; expected %s" % [seen, ",".join(expected)])
+	return ok and await _step("falls: the client received the same three announcements", func() -> bool:
+			return seen == ",".join(expected) and int(Combat.stats.environmental) == 3 and int(Combat.stats.environmental_credited) == 2, 1)
+
+
+func _client_falls() -> bool:
+	if not await _client_until_active(): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var seen := PackedStringArray()
+	var host := ""
+	for user: String in WorldSync.players:
+		if user != Session.local_user_id():
+			host = user
+	Combat.eliminated.connect(func(victim: String, attacker: String, cause: StringName, event: int) -> void:
+		if victim == Session.local_user_id() and cause == &"void":
+			seen.append("%s:%d" % ["host" if attacker == host else attacker, event]))
+	await _mark_wait("falls_ready", 60)
+	await _mark_wait("falls_done", 90)
+	_mark("falls_seen", ",".join(seen))
 	return true

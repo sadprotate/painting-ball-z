@@ -45,15 +45,29 @@ extends Node
 ## friendly hit: it interrupts the chain, never eliminates, earns nothing. One terminal result per
 ## ball, so one impact. A self-push into a fall or hazard is credited only under the last-opponent
 ## policy (PBZ-049).
+## PBZ-049 (GAME.md §4.4, BALANCE.md §7.1, CMB-15 to CMB-17): environmental deaths (falling out of
+## the arena; lethal hazards later) are gameplay deaths of one life, credited to the last opposing
+## player whose impact pushed that life (FallAttribution): no short timeout, however long the fall.
+## Only enemy impacts from shots fired during the victim's current life attribute; friendly and self
+## impacts never replace the last opponent, so a friendly or self push alone gives no credit. The
+## attribution clears when the victim dies, leaves or is technically recovered, when a team change
+## makes the attacker its teammate, and once the victim has stood continuously for
+## `stable_ground_seconds` on stable ground (grounded on a SurfaceDefinition.stable surface; a fall
+## never clears it). At the death the attacker must still be an opponent in the session; otherwise
+## the death is uncredited. Every environmental death is announced like a combat elimination
+## (`eliminated`, attacker "" when uncredited) with its own event id, at most once per life.
+## Attribution is transient like the chains (reset at a host change: a fall in progress then
+## becomes uncredited, never wrongly credited).
 ## Every peer: `eliminated` announces each combat elimination (the host emits it directly, clients
 ## from `_rpc_eliminated`, reliable).
-## Not yet: environmental attribution (PBZ-049), scoring events (PBZ-050).
+## Not yet: scoring events (PBZ-050).
 ## Chains are transient, like the projectiles they count: they reset with the match world, at any
 ## host change (shots in flight are voided there, so a chain could not continue consistently; a
 ## reset can only lose progress, never create an elimination) and when a session ends.
 
-## Every peer: a combat elimination. cause: &"hits" (five consecutive hits) or &"headshots" (three
-## consecutive headshots).
+## Every peer: a gameplay elimination. cause: &"hits" (five consecutive hits) or &"headshots" (three
+## consecutive headshots) with the attacker; PBZ-049: an environmental cause (&"void") with the
+## credited attacker or "" (uncredited).
 signal eliminated(victim: String, attacker: String, cause: StringName, event: int)
 ## Host, PBZ-045: a player impact pushed `target` by `delta_v` (as sent, after the safety limit);
 ## PBZ-047/048: teammates' and the shooter's own impacts too (Combat.is_enemy tells them apart).
@@ -62,7 +76,9 @@ signal knocked(attacker: String, target: String, delta_v: Vector3)
 ## it was interrupted {target = "", hits = 0, heads = 0, eliminated = false, cause = &"", outcome}.
 signal chain_changed(attacker: String, chain: Dictionary)
 
-const CAUSES: Array[StringName] = [AccuracyChains.CAUSE_HITS, AccuracyChains.CAUSE_HEADSHOTS]
+## PBZ-049: environmental causes (WorldSync.ELIMINATION_REASONS other than combat; hazards add theirs).
+const ENVIRONMENTAL_CAUSES: Array[StringName] = [&"void"]
+const CAUSES: Array[StringName] = [AccuracyChains.CAUSE_HITS, AccuracyChains.CAUSE_HEADSHOTS, &"void"]
 
 ## PBZ-043: what a resolved shot means for its shooter's chain (PBZ-044: STALE, a shot fired at an
 ## earlier life of its target).
@@ -78,7 +94,10 @@ var knockback_enabled := true
 var chains := AccuracyChains.new()
 var stats := {enemy_hits = 0, misses = 0, friendly_hits = 0, self_hits = 0, gone_hits = 0, stale_hits = 0, interrupted = 0,
 	eliminations = 0, duplicate_deaths = 0, lives_begun = 0, chains_ended = 0, announced = 0, received = 0, bad_announcements = 0,
-	knockbacks = 0, friendly_knockbacks = 0, self_knockbacks = 0, knockback_clamps = 0}
+	knockbacks = 0, friendly_knockbacks = 0, self_knockbacks = 0, knockback_clamps = 0,
+	attributed = 0, attributions_cleared = 0, environmental = 0, environmental_credited = 0}
+## PBZ-049, host: the last opposing hitter of each victim's current life.
+var attribution := FallAttribution.new()
 var _clamp_logged_msec := -100000
 var _life_since: Dictionary = {}  # host: user -> host ms at which this host began its current life
 var _dead: Dictionary = {}  # host: GameIds.life_key of eliminated lives -> true, oldest first
@@ -89,7 +108,10 @@ func _ready() -> void:
 	Projectiles.flight_ended.connect(_on_impact)
 	WorldSync.player_eliminated.connect(_on_player_eliminated)
 	WorldSync.player_removed.connect(_end_player)
+	WorldSync.player_removed.connect(func(user: String) -> void: attribution.forget(user))
+	WorldSync.player_recovered.connect(func(user: String, _reason: String) -> void: attribution.forget(user))
 	WorldSync.player_added.connect(_on_player_added)
+	Groups.changed.connect(_on_relationships)
 	Session.state_changed.connect(_on_state)
 	Session.host_changed.connect(func(_user: String) -> void: _reset())
 	_reset()
@@ -97,6 +119,7 @@ func _ready() -> void:
 
 func _reset() -> void:
 	chains = AccuracyChains.new(Balance.active().hits_to_eliminate, Balance.active().headshots_to_eliminate)
+	attribution = FallAttribution.new(Balance.active().stable_ground_seconds)
 	_life_since.clear()
 	_dead.clear()
 
@@ -108,10 +131,11 @@ func _on_state(state: Session.State) -> void:
 
 ## "chains 2 · enemy hits 14, misses 3, friendly 0, self 0 · 2 interrupted · eliminations 2 (...)" for F3 and tests.
 func describe() -> String:
-	return "chains %d · enemy hits %d, misses %d, friendly %d, self %d, stale %d · %d interrupted · eliminations %d, duplicates %d (announced %d, received %d, refused %d) · knockbacks %d (friendly %d, self %d, clamped %d)" % [
+	return "chains %d · enemy hits %d, misses %d, friendly %d, self %d, stale %d · %d interrupted · eliminations %d, environmental %d (credited %d), duplicates %d (announced %d, received %d, refused %d) · knockbacks %d (friendly %d, self %d, clamped %d) · attributions %d (cleared %d)" % [
 		chains.size(), stats.enemy_hits, stats.misses, stats.friendly_hits, stats.self_hits, stats.stale_hits, stats.interrupted,
-		stats.eliminations, stats.duplicate_deaths, stats.announced, stats.received, stats.bad_announcements, stats.knockbacks,
-		stats.friendly_knockbacks, stats.self_knockbacks, stats.knockback_clamps]
+		stats.eliminations, stats.environmental, stats.environmental_credited, stats.duplicate_deaths, stats.announced, stats.received,
+		stats.bad_announcements, stats.knockbacks, stats.friendly_knockbacks, stats.self_knockbacks, stats.knockback_clamps,
+		attribution.size(), stats.attributions_cleared]
 
 
 ## Host: `target` is an opponent of `attacker` (neither itself nor a teammate; FFA: everyone else).
@@ -185,6 +209,46 @@ func _on_impact(user: String, _seq: int, result: Dictionary) -> void:
 			stats.self_knockbacks += 1
 		elif friendly:
 			stats.friendly_knockbacks += 1
+		record_impact(user, target, float(result.get("fired", INF)))
+
+
+## Host, PBZ-049: an impact of `attacker`'s ball (fired at host ms `fired`) pushed `victim`. An enemy
+## impact on the victim's current life becomes its attribution; friendly, self and stale impacts
+## never replace the last opponent. Returns whether it attributed.
+func record_impact(attacker: String, victim: String, fired: float) -> bool:
+	if not Session.is_host or not is_enemy(attacker, victim) or fired < float(_life_since.get(victim, -INF)):
+		return false
+	attribution.hit(victim, attacker, GameState.life_of(victim), Session.host_msec())
+	stats.attributed += 1
+	return true
+
+
+## Host, PBZ-049: attributed victims standing on stable ground for `stable_ground_seconds` are
+## cleared; any other frame (airborne, unstable or hazard surface) restarts their stable time.
+func _physics_process(_delta: float) -> void:
+	if not Session.is_host or attribution.size() == 0:
+		return
+	var now := Session.host_msec()
+	for victim: String in attribution.victims():
+		var player := WorldSync.players.get(victim) as PlayerCharacter
+		if player != null and attribution.ground(victim, on_stable_ground(player), now):
+			stats.attributions_cleared += 1
+
+
+## PBZ-049: the player stands on stable, non-hazard ground (the host's view: its own simulation, or
+## a remote player's reported grounded flag; the surface under its feet).
+static func on_stable_ground(player: PlayerCharacter) -> bool:
+	if player == null or not player.grounded or not player.is_inside_tree():
+		return false
+	return MovementEnvironment.surface_below(player.get_world_3d().direct_space_state, player.global_position,
+		PlayerCharacter.WORLD_LAYER, [player.get_rid()]).stable
+
+
+## Host, PBZ-049: a team change clears attributions whose attacker is no longer an opponent.
+func _on_relationships() -> void:
+	if Session.is_host:
+		stats.attributions_cleared += attribution.forget_where(func(victim: String, attacker: String) -> bool:
+			return not is_enemy(attacker, victim))
 
 
 ## PBZ-045/047/048: whether the impact `result` of a ball of `user` pushes its target: a body or
@@ -267,21 +331,52 @@ func _eliminate(victim: String, attacker: String, cause: StringName, life: int) 
 func _rpc_eliminated(event: int, victim: String, attacker: String, cause: String) -> void:
 	if Session.is_host:
 		return
-	if event <= 0 or not Wire.is_user_id(victim) or not Wire.is_user_id(attacker) or not StringName(cause) in CAUSES:
+	var uncredited := attacker == "" and StringName(cause) in ENVIRONMENTAL_CAUSES
+	if event <= 0 or not Wire.is_user_id(victim) or not (Wire.is_user_id(attacker) or uncredited) or not StringName(cause) in CAUSES:
 		stats.bad_announcements += 1
 		return
 	stats.received += 1
 	eliminated.emit(victim, attacker, StringName(cause), event)
 
 
-## Host: every death (combat or void) ends the player's chains and life; the next life begins at
-## once (PBZ-053 moves it to the respawn after the countdown).
-func _on_player_eliminated(user_id: String, _cause: StringName) -> void:
+## Host: every death (combat or void) ends the player's chains, attribution and life; the next life
+## begins at once (PBZ-053 moves it to the respawn after the countdown). PBZ-049: an environmental
+## death is credited and announced first.
+func _on_player_eliminated(user_id: String, cause: StringName) -> void:
 	if not Session.is_host:
 		return
+	if cause in ENVIRONMENTAL_CAUSES:
+		_environmental_death(user_id, cause)
+	attribution.forget(user_id)
 	_end_player(user_id)
 	_mark_dead(user_id, GameState.life_of(user_id))
 	begin_life(user_id)
+
+
+## Host, PBZ-049: the environmental death of `victim`'s current life (cause in
+## ENVIRONMENTAL_CAUSES): credited to its attribution when the attacker is still an opponent in the
+## session, otherwise uncredited; one event, announced to every peer. A life that already died is
+## refused (one death per life). Returns the credited attacker ("" when uncredited or refused).
+func _environmental_death(victim: String, cause: StringName) -> String:
+	var life := GameState.life_of(victim)
+	if is_dead(victim, life):
+		stats.duplicate_deaths += 1
+		return ""
+	var attacker := attribution.attacker_of(victim, life)
+	if attacker != "" and not (is_enemy(attacker, victim) and Session.roster.has(attacker)):
+		attacker = ""
+	var event := GameState.host_next_event()
+	stats.environmental += 1
+	if attacker != "":
+		stats.environmental_credited += 1
+		AppLog.info("combat", "%s knocked %s out (%s, life %d, event %d)." % [_name(attacker), _name(victim), cause, life, event])
+	else:
+		AppLog.info("combat", "%s died without an opponent's credit (%s, life %d, event %d)." % [_name(victim), cause, life, event])
+	for peer in multiplayer.get_peers():
+		stats.announced += 1
+		WorldSync.send_gameplay(func() -> void: _rpc_eliminated.rpc_id(peer, event, victim, attacker, String(cause)), true)
+	eliminated.emit(victim, attacker, cause, event)
+	return attacker
 
 
 ## Host: a player entering the match world without a life yet begins its first one (a returning

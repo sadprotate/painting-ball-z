@@ -202,7 +202,8 @@ func _answer(id: int, from_level: int, code: int) -> void:
 
 ## The shop accepts purchases: the shop phase of a live, unfrozen match.
 func is_open() -> bool:
-	return Session.state == Session.State.ACTIVE and not Session.is_frozen() and MatchPhases.phase() == PhaseMachine.Phase.SHOP
+	return (Session.state == Session.State.ACTIVE and not Session.is_frozen() and MatchPhases.phase() == PhaseMachine.Phase.SHOP
+		and not MatchPhases.machine.endless)
 
 
 ## Host: `user` buys the next level of `id` from `from_level`. Returns BalanceIds.Refusal.OK, with

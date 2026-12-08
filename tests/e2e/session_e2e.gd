@@ -5523,6 +5523,31 @@ func _host_phases() -> bool:
 				and gross.call(client) == int(expected_money.get(client, -1)) and gross.call(me_user) == int(expected_money.get(me_user, -1))
 				and Economy.audit()), 1) and ok
 	ok = ((await _mark_wait("phases_cycle2", 20)).strip_edges() == "ok") and ok
+	# PBZ-070 (SES-09, ECO-12): the host chooses the endless arena: a new arena, then ENDLESS without
+	# a timer; play goes on (movement, fire, informal score) while nothing is earned, spent, settled
+	# or finalized and the builds stay.
+	var frozen_money := _wallet_signature()
+	var frozen_builds := str(Builds.levels)
+	var finalized_before := CycleResults.describe()
+	var settled_count: int = ScoreLedger.stats.settled
+	var paid_count: int = reward_log.size()
+	var endless := MatchPhases.host_endless()
+	if not await _step("phases: the endless arena", func() -> bool:
+			return endless == "" and MatchPhases.phase() == PhaseMachine.Phase.ENDLESS and WorldSync.local_player() != null, 15): return false
+	var endless_me := WorldSync.local_player()
+	endless_me.input.scripted = true
+	var endless_play: Array = await _push_and_fire(endless_me, 1.0)
+	var informal := _inject_points(me_user, 5)
+	var credit_refused := not Economy.host_credit(me_user, 50)
+	var claim_refused := not Economy.host_claim_loot(me_user, Economy.loot_arena, 0, 10)
+	await get_tree().create_timer(1.5).timeout
+	_log("phases: endless played %.2f m, %d shots; wallets %s; %s" % [float(endless_play[0]), int(endless_play[1]), _wallet_signature(), Economy.describe()])
+	ok = await _step("phases: endless: no timer, play and informal scores go on; nothing earned, spent, settled or finalized (PBZ-070)", func() -> bool:
+			return (is_inf(MatchPhases.left_ms()) and MatchPhases.controls_live() and float(endless_play[0]) > 1.0 and int(endless_play[1]) > 0
+				and informal and ScoreLedger.points(me_user) >= 5 and credit_refused and claim_refused and Economy.frozen() and not Shop.is_open()
+				and _wallet_signature() == frozen_money and str(Builds.levels) == frozen_builds and CycleResults.describe() == finalized_before
+				and int(ScoreLedger.stats.settled) == settled_count and reward_log.size() == paid_count and Economy.audit()), 1) and ok
+	ok = ((await _mark_wait("phases_endless", 20)).strip_edges() == "ok") and ok
 	Session.return_to_lobby()
 	ok = await _step("phases: return to the lobby ends the match", func() -> bool:
 			return Session.state == Session.State.LOBBY and MatchPhases.phase() == PhaseMachine.Phase.NONE, 10) and ok
@@ -5665,6 +5690,22 @@ func _client_phases() -> bool:
 			return CycleResults.finalized == 2 and CycleResults.is_current() and CycleResults.hud_text().contains("Session (2 cycles)"), 3) and ok
 	_log("phases: client second cycle scoreboard: %s" % CycleResults.hud_text().replace("\n", " / "))
 	_mark("phases_cycle2", "ok" if ok else "fail")
+	# PBZ-070: the endless arena: no timer; this client moves and fires; its purchase is refused and
+	# its wallet stays.
+	if not await _step("phases: the endless arena", func() -> bool:
+			return MatchPhases.phase() == PhaseMachine.Phase.ENDLESS and WorldSync.local_player() != null, 30): return false
+	var endless_wallet := Economy.money(me_id)
+	var endless_me := WorldSync.local_player()
+	endless_me.input.scripted = true
+	var endless_play: Array = await _push_and_fire(endless_me, 1.0)
+	var answers_before := answers.size()
+	Shop.request_purchase(BalanceIds.Upgrade.MOVE_SPEED)
+	ok = await _step("phases: endless: no timer, play goes on, a purchase is refused, the wallet frozen (PBZ-070)", func() -> bool:
+			return (is_inf(MatchPhases.left_ms()) and float(endless_play[0]) > 1.0 and int(endless_play[1]) > 0 and answers.size() == answers_before + 1
+				and int(answers[-1][2]) == BalanceIds.Refusal.CLOSED and Economy.money(me_id) == endless_wallet and Economy.frozen()
+				and MatchPhases.hud_text().begins_with("Endless arena") and Economy.hud_text().ends_with("(frozen)")), 3) and ok
+	_log("phases: client endless played %.2f m, %d shots; %s" % [float(endless_play[0]), int(endless_play[1]), Economy.hud_text()])
+	_mark("phases_endless", "ok" if ok else "fail")
 	if not await _step("phases: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY, 30): return false
 	await get_tree().create_timer(0.5).timeout
 	_mark("phases_lobby", PhaseMachine.name_of(MatchPhases.phase()))

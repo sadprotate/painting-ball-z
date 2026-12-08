@@ -42,7 +42,7 @@ var test_timings: Dictionary = timings_from_args(OS.get_cmdline_user_args())
 ## Host: the arena of the current round is ready (MatchArena.barrier_passed since PBZ-179; this
 ## default, the session's all-loaded barrier, holds only before MatchArena is ready); LOADING waits for it.
 var arena_ready: Callable = func() -> bool: return Session.state == Session.State.ACTIVE
-var stats := {transitions = 0, rounds = 0, rounds_ended = 0, pauses = 0, takeovers = 0, shops_ended = 0, continuations = 0}
+var stats := {transitions = 0, rounds = 0, rounds_ended = 0, pauses = 0, takeovers = 0, shops_ended = 0, continuations = 0, endless = 0}
 var _local_end := NAN  # client: the phase's end in this PC's clock (ms), for a takeover
 var _local_pause := false  # client: paused here by its own freeze (display), not by the host
 var _times_local := false  # the machine's times are in this peer's own clock (host)
@@ -145,7 +145,7 @@ func hud_text() -> String:
 		PhaseMachine.Phase.CYCLE_RESULTS:  # PBZ-069: the host's choice (placeholder until the results screen, PBZ-140)
 			return "Cycle complete · %s" % ("choose what follows in the player panel (Tab)" if Session.is_host else "waiting for the host")
 		PhaseMachine.Phase.ENDLESS:
-			return "Endless arena"
+			return "Endless arena · no timer · money and upgrades frozen"
 	return ""
 
 
@@ -158,6 +158,7 @@ func describe() -> String:
 
 func _on_match_state(state: Session.State) -> void:
 	if state == Session.State.LOBBY and machine.phase != PhaseMachine.Phase.NONE:
+		machine.endless = false  # PBZ-070: the endless arena ends with the match
 		if Session.is_host:
 			_host_enter(PhaseMachine.Phase.NONE, Session.host_msec())
 		else:
@@ -165,7 +166,9 @@ func _on_match_state(state: Session.State) -> void:
 			machine.phase = PhaseMachine.Phase.NONE
 			phase_changed.emit(machine.phase, previous)
 	elif state == Session.State.LOADING and Session.is_host:
-		# A match load (start or restart): the first round of a match; a restart begins a new cycle.
+		# A match load (start or restart): the first round of a match; a restart begins a new cycle,
+		# never in endless play (PBZ-070).
+		machine.endless = false
 		_host_begin_round(GameState.ids.round_serial > 0)
 
 
@@ -227,6 +230,24 @@ func host_continue() -> String:
 	stats.continuations += 1
 	AppLog.info("match", "The host continues with another cycle of %d maps (cycle %d)." % [maps_per_cycle(), GameState.ids.cycle + 2])
 	_host_enter(PhaseMachine.Phase.SHOP, Session.host_msec())
+	return ""
+
+
+## Host, PBZ-070 (GAME.md §3 step 10 and "Endless", SES-09, ECO-12): the host's choice at the cycle
+## results: the endless arena with every build as it is. A new arena (LOADING, OVERVIEW, COUNTDOWN)
+## leads to ENDLESS, which has no timer and never ends a round: nothing is settled, paid, finalized
+## or bought (Economy.frozen; no shop), the finalized results stay; combat and respawns go on and
+## scores count informally (a new cycle index, so the finalized cycle's rows are untouched). Only a
+## return to the lobby ends it. Returns "" or why not.
+func host_endless() -> String:
+	if not Session.is_host:
+		return "Only the host can choose what follows."
+	if machine.phase != PhaseMachine.Phase.CYCLE_RESULTS or machine.endless or Session.is_frozen():
+		return "The cycle is not over."
+	stats.endless += 1
+	machine.endless = true
+	AppLog.info("match", "The host starts the endless arena.")
+	_host_begin_round(true, Session.host_msec())
 	return ""
 
 

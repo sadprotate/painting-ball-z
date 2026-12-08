@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`70/177 completed | 39.5% | 0 in progress | 0 blocked | 107 pending | human validation pending: 50 tasks`
+`71/177 completed | 40.1% | 0 in progress | 0 blocked | 106 pending | human validation pending: 50 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 70 | |
+| Completed | 71 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 107 | Includes deferred tasks |
+| Pending (remaining) | 106 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
 | Human validation pending | 50 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 39.5% | |
+| Overall completion | 40.1% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M04 |
-| Current task | PBZ-070 |
-| Last completed task | PBZ-069 |
-| Next eligible task | PBZ-070 |
+| Current task | PBZ-072 |
+| Last completed task | PBZ-070 |
+| Next eligible task | PBZ-072 |
 | Latest checkpoint commit | M03 checkpoint (the commit after `61e33ef`; Milestones "M03") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -51,7 +51,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M01 | Foundation and run bootstrap | 12 | 12 | 100.0% |
 | M02 | Movement and player representation | 15 | 15 | 100.0% |
 | M03 | Weapons and combat primitives | 23 | 23 | 100.0% |
-| M04 | Session lifecycle and economy | 23 | 20 | 87.0% |
+| M04 | Session lifecycle and economy | 23 | 21 | 91.3% |
 | M05 | Procedural generation foundation | 20 | 0 | 0.0% |
 | M06 | Hazards, portals and objectives | 19 | 0 | 0.0% |
 | M07 | Multiplayer recovery and integration | 12 | 0 | 0.0% |
@@ -59,7 +59,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **70** | **39.5%** |
+| **Total** | | **177** | **71** | **40.1%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -142,8 +142,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-066 | M04 | PBZ-065 | ECO-07, ECO-10 | completed | unit test_purchases + economy tests, compile 216/0, ENet spot phases/phases_impaired/migration/recovery/arena 5/5 PASS | `a7e6e2b` | none |
 | PBZ-067 | M04 | PBZ-066 | ECO-08 | completed | unit test_shop_ready + purchases + match_phases, compile 216/0, ENet spot phases/phases_impaired/migration/recovery/arena 5/5 PASS (shop ended early with 19.2 s left) | `05d131c` | none |
 | PBZ-068 | M04 | PBZ-067 | SES-07 | completed | unit test_cycle_results + settlement/ledger/economy tests, compile 217/0, ENet spot phases/phases_impaired/migration/recovery/arena 5/5 PASS | `6edb827` | none |
-| PBZ-069 | M04 | PBZ-068 | SES-08 | completed | unit test_continuation + cycle_results/match_phases/shop_ready, compile 217/0, ENet spot phases/phases_impaired (continuation into a second cycle)/migration/recovery/arena 5/5 PASS | (this commit) | none |
-| PBZ-070 | M04 | PBZ-069 | SES-09, ECO-12 | pending | — | — | — |
+| PBZ-069 | M04 | PBZ-068 | SES-08 | completed | unit test_continuation + cycle_results/match_phases/shop_ready, compile 217/0, ENet spot phases/phases_impaired (continuation into a second cycle)/migration/recovery/arena 5/5 PASS | `4597b67` | none |
+| PBZ-070 | M04 | PBZ-069 | SES-09, ECO-12 | completed | unit test_endless + continuation/purchases/wallet/economy tests, compile 217/0, ENet spot phases/phases_impaired (endless arena after the second cycle)/migration/recovery/arena 5/5 PASS | `b17141e` | none |
 | PBZ-072 | M04 | PBZ-070 | SES-11, ECO-12 | pending | — | — | — |
 | PBZ-073 | M04 | PBZ-072 | NET-08, NET-09, ECO-06 | pending | — | — | — |
 | PBZ-074 | M05 | PBZ-073 | GEN-01, GEN-03 | pending | — | — | — |
@@ -343,6 +343,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-067 | ECO-08 | unit `test_shop_ready` (current shop phase and connected roster players only: stale/future serials, away and unknown players refused; repeats change nothing; ready taken back; away players never hold the shop; the last player not ready disconnecting leaves everyone ready, its return holds the shop; replication; a new host keeps the same shop's set and drops another phase's, starts a missing set at the first request; a new phase clears it; refused and no early end outside the shop; 10 malformed forms refused; 368 bytes) + `test_purchases`, `test_match_phases`; compile 216/0; ENet spot (shop 20 s): phases and phases_impaired (the client's stale ready refused, its ready shown on both peers, the client alone holds the shop at ready 1 of 2, the host's ready ends it at once with 19.2 s left, exactly once), migration, recovery, arena: 5/5 PASS | PASS |
 | PBZ-068 | SES-07 | unit `test_cycle_results` (a complete ten-map free-for-all cycle with mixed results, 4/4/1 map wins and a 0-0-0 draw: nothing finalized before the tenth settlement, then once; record = ledger cycle statistics; the tie on wins to the most cumulative points, placements 1/2/3; a repeated settlement never finalizes again; totals once; a departing player keeps its line; replication; a new host keeps the finalized cycle, one whose replica missed it finalizes it once; exact tie shared with a shared placement; team play over a two-map cycle; a match launch clears everything; endless never finalizes; 16 malformed forms refused; 988 bytes for 8 players and 10 teams) + `test_round_settlement`, `test_score_ledger`, `test_economy_rewards`, `test_shared_income`; compile 217/0; ENet spot: phases and phases_impaired (host and client finalized the two-map cycle once with the ledger's leader by map wins, the client's scoreboard shows the result), migration, recovery, arena: 5/5 PASS | PASS |
 | PBZ-069 | SES-08 | unit `test_continuation` (refused before the cycle's end, in endless play and from a client; a shop between maps does not end the cycle; the host's choice opens a shop with purchases and ready-up whose successor begins a new cycle; the new cycle's scores start at 0 while wallets, builds, the finalized cycle and the totals stay; the second cycle finalized on its own, totals add both, earning resumed) + `test_cycle_results`, `test_match_phases`, `test_shop_ready`; compile 217/0; ENet spot: phases and phases_impaired extended (host continues after the first two-map cycle; the client buys a jump charge in the continuation shop, both ready; the next cycle keeps wallets and builds, the purchase charged once, the first cycle still finalized, scores at 0; two more rounds paid, four in all equal to the expected rewards; second cycle finalized for the host's side; totals two cycles each, shown on the client), migration, recovery, arena: 5/5 PASS | PASS |
+| PBZ-070 | SES-09, ECO-12 | unit `test_endless` (refused outside the cycle results, from a client and a second time, no continuation from it; in ENDLESS play stays live and informal scores count while every credit, debit, transfer, loot claim, purchase and fighter income is refused; a settled round pays nothing and finalizes no cycle; the lobby ends it and unfreezes the economy) + `test_continuation`, `test_purchases`, `test_wallet_accounting`, `test_economy_rewards`; compile 217/0; ENet spot: phases and phases_impaired extended (endless arena after the second cycle: no timer, movement and fire on both peers, the host's credit and loot claim and the client's purchase refused, wallets, builds, finalized results and payouts unchanged) + migration, recovery, arena: 5/5 PASS | PASS |
 
 ## Technical decisions
 
@@ -420,6 +421,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-067 | Ready requests name the shop phase's serial (no request sequence): late or replayed messages never ready the next shop. The host re-checks `everyone_ready()` every frame during the shop (at most eight players), so disconnects, host changes and simultaneous requests end the shop once without separate paths. Ready is a declaration, not a lock: purchases stay open until the shop ends. The Ready button belongs to the shop UI (PBZ-129); until then manual play ends the shop at its timer. |
 | PBZ-068 | Finalized results live in a separate system (CycleResults): the ledger's cycle rows restart with the next cycle while a finalized cycle must survive unchanged. Only the last cycle's full record is kept, plus cumulative session totals, so one bounded message (988 bytes worst case) covers any number of continuations. Names are not stored: a departed player shows as "Departed player". Team tables are LEB128-packed to stay inside the packet budget. Placeholder scoreboard in the HUD score area until the results screens (PBZ-140). |
 | PBZ-069 | The continuation shop is the ordinary SHOP phase entered from the cycle results; whether the next round begins a new cycle follows from the replicated round index (`continues_cycle()`), so no extra flag is replicated or recovered. The choice is host-local (no client request): only the host chooses and the phase change is the replicated result. Placeholder "Next Cycle" button in the host controls of the player panel until the results screen (PBZ-140). |
+| PBZ-070 | The freeze is one check in the economy's single money path (`Economy._transfer`), so no income or spending path can bypass it. Endless play runs in a new cycle index so informal scores never touch the finalized cycle's rows. Seed choice and regeneration of the endless arena wait for the generator (PBZ-071); until then the endless arena is the next arena of the rotation. |
 
 ## Outstanding questions
 

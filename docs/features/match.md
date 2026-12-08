@@ -1,6 +1,6 @@
 # Match lifecycle
 
-Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6, BALANCE.md §2. The lobby's match configuration (PBZ-177), the match phases (PBZ-051), the per-round arena lifecycle (PBZ-179), death and respawn (PBZ-053), the new life's refill and reset (PBZ-054), spawn protection (PBZ-055), the scoring ledgers (PBZ-056) and the power aura and bounty (PBZ-058); the ten-map results, continuation/endless are added by their roadmap tasks (M04).
+Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6, BALANCE.md §2. The lobby's match configuration (PBZ-177), the match phases (PBZ-051), the per-round arena lifecycle (PBZ-179), death and respawn (PBZ-053), the new life's refill and reset (PBZ-054), spawn protection (PBZ-055), the scoring ledgers (PBZ-056), the power aura and bounty (PBZ-058), the round settlement (PBZ-059), the cycle results (PBZ-068), continuation (PBZ-069) and the endless arena (PBZ-070); the return to the lobby and team switching are added by their roadmap tasks (M04).
 
 ## Lobby match configuration (PBZ-177)
 
@@ -52,7 +52,7 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 - A match load (Session LOADING: start or restart) begins a round: `GameState.host_begin_round()` (a restart, or a new match after a return to the lobby, begins a new cycle; the round serial stays monotonic for the session), phase LOADING.
 - LOADING ends when the round's arena is ready (`MatchPhases.arena_ready` = `MatchArena.barrier_passed`): the match load through the inherited all-loaded barrier (Session ACTIVE), every later round when every connected player has loaded its new arena or after `arena_load_timeout_seconds` ("Arena lifecycle (PBZ-179)").
 - OVERVIEW (`overview_seconds`, 20 s; the cinematic itself is PBZ-052/M08) → COUNTDOWN (`start_countdown_seconds`, 3 s) → COMBAT (`round_seconds`, 180 s) → RESULTS (`results_seconds`, 8 s; a new key, Initial value, BALANCE.md §2) → SHOP (`shop_max_seconds`, 90 s; purchases PBZ-066; ends early once every connected player is ready: `host_end_shop()`, PBZ-067, progression.md "Shop phase and ready-up") → LOADING of the next round.
-- After the cycle's last map (`maps_per_cycle`, 10) RESULTS leads to CYCLE_RESULTS, which has no timer and waits for the host's choice: another cycle through a shop (`host_continue()`, PBZ-069, "Continuation"), the endless arena (PBZ-070) or the lobby. An endless arena (PBZ-070, `PhaseMachine.endless`) runs its countdown into ENDLESS, also without a timer.
+- After the cycle's last map (`maps_per_cycle`, 10) RESULTS leads to CYCLE_RESULTS, which has no timer and waits for the host's choice: another cycle through a shop (`host_continue()`, PBZ-069, "Continuation"), the endless arena (`host_endless()`, PBZ-070, "Endless arena") or the lobby. An endless arena (PBZ-070, `PhaseMachine.endless`) runs its countdown into ENDLESS, also without a timer.
 - Each timed phase's successor starts at its exact deadline (`ends_at`), so frame timing never stretches a round and a host hitch catches up (at most 16 transitions per frame, never an endless loop). A zero-length phase ends at once.
 - Leaving COMBAT emits `round_ended(round_id)` (host): the round's authoritative end. Return to the lobby enters NONE.
 - Ten maps from the configuration: 48 min 40 s with results (47 min 20 s without, as BALANCE.md §2 computes), nine shops, then the cycle results (unit test).
@@ -425,6 +425,33 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 **Decisions:** PBZ-069:
 - The continuation shop is the ordinary SHOP phase reached from the cycle results; the next round's cycle follows from the round index (`continues_cycle()`), so no extra flag is replicated or recovered.
 - Host-local choice without a client request: only the host chooses (GAME.md §3), and the phase change itself is the replicated result.
+
+## Endless arena (PBZ-070)
+
+**Purpose (GAME.md §3 step 10 and "Endless", BALANCE.md §2, SES-09, ECO-12):** at the cycle results the host may open an endless arena: a sandbox to try the finished builds, without a timer, without earning or spending, never altering the finalized competition; it lasts until the host returns everyone to the lobby.
+
+**Code:** `MatchPhases.host_endless()` (host; "" or why not), `PhaseMachine.endless`, `stats.endless`; `Economy.frozen()`; the player panel's host button "Endless Arena" (confirmation; enabled at the cycle results; placeholder until the results screen, PBZ-140).
+
+**Rules (host):**
+- Only the host, only in CYCLE_RESULTS of a scored cycle, once (no continuation from endless play, no second endless).
+- The choice begins a new round in a new cycle index (`_host_begin_round(true)`, a new arena): LOADING, OVERVIEW, COUNTDOWN, then ENDLESS (`PhaseMachine.following` with `endless`). ENDLESS has no timer and never ends a round: no settlement, no rewards, no cycle finalization (`CycleResults.is_last_map()` is false in endless play).
+- Play goes on: movement, firing, combat, deaths, respawns, protection and auras work as in combat (`controls_live()`); scores count informally in the ledger's new cycle rows (the finalized cycle's rows and CycleResults are untouched).
+- Frozen economy (`Economy.frozen()`: endless flag and a match phase): every money change is refused in `_transfer` (rewards, loot claims, shared income, purchases, any credit or debit; `stats.frozen`) and no fighter income is collected; the shop never opens (`Shop.is_open()` also checks the flag). Builds stay exactly as bought.
+- The return to the lobby (Session LOBBY) clears the flag on every peer and unfreezes the economy; a match load always clears it (a new match never starts endless); the next match launch resets wallets and builds (PBZ-052, PBZ-060).
+- Seed choice and regeneration without discarding builds come with the generator (PBZ-071, after PBZ-092); until then the endless arena is the next arena of the rotation.
+
+**Authority and recovery:** host-only, local decision; the flag travels in the phase section (`x`) and recovers with it, so a new host keeps the endless arena running without a timer and with the economy frozen.
+
+**Presentation (placeholder):** phase line "Endless arena · no timer · money and upgrades frozen"; money line "Money N (frozen)". Log `[match] The host starts the endless arena.`
+
+**Tests:**
+- Unit `test_endless`: refused outside the cycle results, from a client and a second time, no continuation from it; in ENDLESS play stays live and informal scores count while every credit, debit, transfer, loot claim, purchase and fighter income is refused (wallets, builds, records and the audit unchanged); even a settled round pays nothing and finalizes no cycle; the return to the lobby ends it and unfreezes the economy.
+- ENet phases duel (regression `phases`, `phases_impaired`): after the second cycle the host opens the endless arena; on both peers ENDLESS without a timer, movement and fire, the host's informal score counted, its credit and loot claim refused, the client's purchase refused (CLOSED), wallets, builds, finalized results, settlements and payouts unchanged, the frozen money line shown; the return to the lobby ends it.
+- Endless with real players for a long time (respawns, auras, stability): HUMAN TEST REQUIRED (TESTING.md stage 3).
+
+**Decisions:** PBZ-070:
+- The freeze is one check in the economy's single money path (`_transfer`), so no future income or spending path can bypass it.
+- Endless play uses a new cycle index so informal scores never touch the finalized cycle's rows, and the ledger's existing reset rules apply.
 
 ## Power aura and bounty (PBZ-058)
 

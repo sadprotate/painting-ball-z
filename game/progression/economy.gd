@@ -105,7 +105,7 @@ var purchases: Dictionary = {}
 var serial := 0
 var stats := {rounds = 0, duplicate = 0, paid = 0, participation = 0, winner = 0, fighter = 0, dropped = 0, resets = 0,
 	takeovers = 0, late = 0, transfers = 0, refused = 0, saturated = 0, claims = 0, claims_refused = 0, shared = 0, remainders = 0,
-	purchases = 0, completed = 0}
+	purchases = 0, completed = 0, frozen = 0}
 var _dirty := false
 var _published_msec := -100000
 
@@ -401,6 +401,9 @@ func host_transfer(deltas: Dictionary) -> String:
 
 
 func _transfer(deltas: Dictionary) -> String:
+	if frozen():
+		stats.frozen += 1
+		return "economy frozen (endless arena)"
 	var limit := Balance.active().money_limit
 	var next := {}
 	for user: Variant in deltas:
@@ -427,6 +430,14 @@ func _transfer(deltas: Dictionary) -> String:
 		wallets[user] = balance
 	stats.transfers += 1
 	return ""
+
+
+## PBZ-070 (ECO-12, SES-09): the economy is frozen in the endless arena (from the host's choice to
+## the return to the lobby): every money change is refused (`_transfer`: no reward, loot, shared
+## income, purchase or other credit or debit; `stats.frozen`) and no fighter income is collected.
+## Wallets, purchase records and the audit stay exactly as they were.
+func frozen() -> bool:
+	return MatchPhases.machine.endless and MatchPhases.phase() != PhaseMachine.Phase.NONE
 
 
 ## Host, PBZ-061: credits `amount` (>= 0) to `user` atomically. False when refused.
@@ -552,7 +563,7 @@ func _divide(earner: String, team: int, amount: int, next_cursors: Dictionary) -
 ## Host, PBZ-062: a score event's combat points for its actor's team at that moment (objective
 ## occupancy points are not combat).
 func _on_event_recorded(event: Dictionary, team: int) -> void:
-	if not Session.is_host:
+	if not Session.is_host or frozen():
 		return
 	var points := int(event.get("points", 0))
 	var actor := str(event.get("actor", ""))
@@ -687,6 +698,8 @@ func hud_text() -> String:
 	var me := Session.local_user_id()
 	if me == "" or MatchPhases.phase() == PhaseMachine.Phase.NONE:
 		return ""
+	if frozen():
+		return "Money %d (frozen)" % money(me)
 	if ScoreLedger.is_frozen() and paid_round == ScoreLedger.round_id and reward(me) > 0:
 		return "Money %d (+%d)" % [money(me), reward(me)]
 	return "Money %d" % money(me)

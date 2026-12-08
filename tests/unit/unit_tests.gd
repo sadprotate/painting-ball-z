@@ -5646,6 +5646,85 @@ func test_score_ledger() -> void:
 	Session.is_host = was_host
 
 
+## PBZ-070 (SES-09, ECO-12): the endless arena: only the host's choice at the cycle results, once,
+## with no continuation from it; while it runs the economy is frozen (no credit, debit, transfer,
+## loot, purchase or fighter income; wallets, builds and the audit unchanged), no reward is paid and
+## no cycle finalized, while informal scores still count; the lobby ends it.
+func test_endless() -> void:
+	var P := PhaseMachine.Phase
+	var U := BalanceIds.Upgrade
+	var R := BalanceIds.Refusal
+	var E := BalanceIds.ScoreEvent
+	var saved_ids := GameState.ids.capture()
+	var was_host := Session.is_host
+	var was_state := Session.state
+	var saved_roster := Session.roster.duplicate(true)
+	var saved_enabled := Groups.config.teams_enabled
+	var saved_phase := MatchPhases.machine.phase
+	Session.roster.clear()
+	for user: String in ["ua", "ub"]:
+		Session.roster[user] = {user_id = user, name = "n-" + user, order = 0}
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	Groups.config.teams_enabled = false
+	GameState.ids.reset()
+	GameState.ids.begin_round()
+	ScoreLedger._reset_state()
+	ScoreLedger._host_sync_round()
+	CycleResults._reset_state()
+	Economy._reset_state()
+	Builds.reset()
+	Shop._reset_state()
+	MatchPhases.machine.endless = false
+	Economy.host_credit("ua", 500)
+	var money := Economy.money("ua")
+	MatchPhases.machine.phase = P.SHOP
+	var in_shop := MatchPhases.host_endless()
+	MatchPhases.machine.phase = P.CYCLE_RESULTS
+	Session.is_host = false
+	var as_client := MatchPhases.host_endless()
+	Session.is_host = true
+	MatchPhases.machine.endless = true
+	var twice := MatchPhases.host_endless()
+	var no_continue := MatchPhases.host_continue()
+	check(in_shop != "" and as_client != "" and twice != "" and no_continue != "" and MatchPhases.machine.phase == P.CYCLE_RESULTS,
+		"endless: only the host's choice at the cycle results, once; no continuation from endless play")
+	MatchPhases.machine.phase = P.ENDLESS
+	var frozen_before: int = Economy.stats.frozen
+	var credit := Economy.host_credit("ua", 10)
+	var spend := Economy.host_spend("ua", 10)
+	var transfer := Economy.host_transfer({"ua": -5, "ub": 5})
+	var loot := Economy.host_claim_loot("ua", Economy.loot_arena, 0, 10)
+	var buy := Shop.host_purchase("ua", U.MOVE_SPEED, 0)
+	var paid := Economy.host_purchase("ua", U.MOVE_SPEED, 1, 10)
+	var recorded := ScoreLedger.host_record({id = GameState.host_next_event(), round = GameState.round_id(), kind = E.HIT, actor = "ua", victim = "ub",
+		parts = {E.HIT: 4}, points = 4})
+	check(not credit and not spend and transfer != "" and not loot and buy == R.CLOSED and not paid and Economy.money("ua") == money
+		and Economy.money("ub") == 0 and Builds.levels_of("ua").is_empty() and Economy.fighter_points.is_empty() and Economy.purchases.is_empty()
+		and int(Economy.stats.frozen) - frozen_before >= 4 and Economy.frozen() and Economy.audit() and not Shop.is_open()
+		and recorded and ScoreLedger.points("ua") == 4 and MatchPhases.controls_live() and MatchPhases.machine.is_live(),
+		"endless: play and informal scores go on; every credit, debit, transfer, loot claim, purchase and fighter income is refused")
+	var settled := ScoreLedger.host_settle_round(GameState.round_id())
+	check(settled and Economy.money("ua") == money and Economy.paid_round == 0 and not CycleResults.has_result(),
+		"endless: even a settled round pays nothing and no cycle is finalized")
+	var shown := Economy.hud_text()
+	MatchPhases._on_match_state(Session.State.LOBBY)
+	check((Session.local_user_id() == "" or shown.ends_with("(frozen)")) and not MatchPhases.machine.endless and MatchPhases.phase() == P.NONE and not Economy.frozen()
+		and Economy.host_credit("ua", 1), "endless: the return to the lobby ends it and unfreezes the economy (wallets reset at the next launch)")
+	Shop._reset_state()
+	CycleResults._reset_state()
+	ScoreLedger._reset_state()
+	Economy._reset_state()
+	Builds.reset()
+	GameState.ids.restore(saved_ids)
+	Groups.config.teams_enabled = saved_enabled
+	MatchPhases._reset_state()
+	MatchPhases.machine.phase = saved_phase
+	Session.roster = saved_roster
+	Session.state = was_state
+	Session.is_host = was_host
+
+
 ## PBZ-069 (SES-08): the host's continuation: only the host, only at the cycle results, never in
 ## endless play; a shop first, after which the next round begins a new cycle; the new cycle's scores
 ## start at 0 while wallets, builds, the finalized cycle and the session totals stay.

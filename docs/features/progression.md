@@ -121,6 +121,10 @@ Actual implementation. Intended rules: GAME.md §§9–11 and BALANCE.md. The sh
 - Fighter income is kept per team at event time (bounded buckets) and divided proportionally at the settlement, so a mid-round switch neither carries earnings to the new team nor loses them; the reward cap applies to the earner's total before division.
 - Packed arrays read from a Dictionary are copies: the reward rows are written back explicitly (a first version credited fighter shares without recording them; the unit test caught it).
 
+## Frozen economy in the endless arena (PBZ-070)
+
+In the endless arena (match.md "Endless arena") `Economy.frozen()` is true: `_transfer`, the single path of every money change, refuses everything (`stats.frozen`): no round reward, loot claim, shared income, purchase or other credit or debit; fighter income is not collected and the shop never opens. Wallets, purchase records, builds and the audit stay exactly as they were (ECO-12). The return to the lobby unfreezes it; the next match launch starts everyone at 0. Unit `test_endless`; ENet phases duel (the client's purchase and the host's credit and loot claim refused, wallets unchanged).
+
 ## Shop phase and ready-up (PBZ-067)
 
 **Purpose (GAME.md §3 step 8, §8.3, BALANCE.md §2, ECO-08):** between rounds the shop lasts at most 90 s (`shop_max_seconds`, the MatchPhases SHOP timer); when every eligible connected participant is ready it ends at once; at the timeout the match continues with whatever purchases were completed. No shop before round one, during a round, at the cycle's end or in endless play (the shop accepts only in the SHOP phase, PBZ-066).

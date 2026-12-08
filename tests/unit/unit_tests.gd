@@ -4227,3 +4227,36 @@ func test_accuracy_chains() -> void:
 	check(chains.end_player("e") == 1 and chains.chain_of("e").is_empty(), "accuracy chains: a death ends the player's own chain")
 	check(not Combat.is_enemy("a", "a") and Combat.is_enemy("a", "b") and not Combat.is_enemy("", "b"),
 		"accuracy chains: never an enemy of oneself; everyone else without teams")
+
+
+## PBZ-042 (CMB-02, CMB-03): three consecutive headshots eliminate; a body hit breaks the headshot
+## run but continues the hit chain; a headshot counts as one hit.
+func test_headshot_chains() -> void:
+	var b := Balance.active()
+	var chains := AccuracyChains.new(b.hits_to_eliminate, b.headshots_to_eliminate)
+	var seen := PackedStringArray()
+	for i in 3:
+		var r := chains.enemy_hit("a", "b", true)
+		seen.append("%d/%d%s" % [int(r.hits), int(r.heads), "!" + str(r.cause) if bool(r.eliminated) else ""])
+	check(chains.heads_needed == 3 and ",".join(seen) == "1/1,2/2,3/3!headshots" and chains.chain_of("a").is_empty(),
+		"headshot chains: head, head, head eliminates on the third (each one general hit); got %s" % ",".join(seen))
+	seen.clear()
+	for head in [true, true, false, true, false]:
+		var r := chains.enemy_hit("a", "b", head)
+		seen.append("%d/%d%s" % [int(r.hits), int(r.heads), "!" + str(r.cause) if bool(r.eliminated) else ""])
+	check(",".join(seen) == "1/1,2/2,3/0,4/1,5/0!hits", "headshot chains: head, head, body, head, body counts 1-5 and heads 1,2,0,1,0, eliminated at the fifth; got %s" % ",".join(seen))
+	seen.clear()
+	for head in [true, true, false, true]:
+		chains.enemy_hit("a", "b", head)
+	var both := chains.enemy_hit("a", "b", true)
+	check(int(both.hits) == 5 and int(both.heads) == 2 and str(both.cause) == "hits", "headshot chains: head, head, body, head, head is a five-hit elimination")
+	for head in [false, false, true, true]:
+		chains.enemy_hit("a", "b", head)
+	var at_once := chains.enemy_hit("a", "b", true)
+	check(int(at_once.hits) == 5 and int(at_once.heads) == 3 and str(at_once.cause) == "headshots",
+		"headshot chains: reaching both limits with one hit counts as the headshot elimination")
+	chains.enemy_hit("a", "b", true)
+	chains.enemy_hit("a", "b", true)
+	var switched := chains.enemy_hit("a", "c", true)
+	check(int(switched.hits) == 1 and int(switched.heads) == 1 and not bool(switched.eliminated),
+		"headshot chains: headshots on another enemy start a new chain")

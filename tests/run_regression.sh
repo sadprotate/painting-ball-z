@@ -66,7 +66,7 @@ pair devkeys host_devkeys:client_devkeys --e2e-with-app --dev-tools --reservatio
 pair firing host_fire:client_fire
 # PBZ-039 (CMB-09): duel on the arena lane: head and body classification, leads on strafing targets.
 pair hits host_hits:client_hits
-# PBZ-041 (CMB-01): five consecutive body hits eliminate once, host and client shooters.
+# PBZ-041, PBZ-042 (CMB-01 to CMB-03): five consecutive hits or three consecutive headshots eliminate once, host and client shooters.
 pair chains host_chains:client_chains
 # Batch 06 Tasks 27-28 (ENet only: local stalls, cuts and simulated participants; not EOS evidence).
 if [ "$P" = "enet" ]; then

@@ -4176,19 +4176,28 @@ func _duel_strafe(me: PlayerCharacter, seconds: float) -> void:
 	me.input.move = Vector2.ZERO
 
 
-# --- PBZ-041: accuracy chains and eliminations (CMB-01) ---------------------------------------------
+# --- PBZ-041/042: accuracy chains and eliminations (CMB-01, CMB-02, CMB-03) -------------------------
 
 ## Torso height aimed at in the chain duels (m above the feet).
 const CHAINS_TORSO := 0.95
+## [shooter ("host"/"client"), shots (b = body, h = head), chain after each hit (hits/heads, ! =
+## eliminated), elimination cause].
+const CHAINS_PHASES := [
+	["host", "bbbbb", "1/0,2/0,3/0,4/0,5/0!", "hits"],  # PBZ-041, CMB-01
+	["client", "bbbbb", "1/0,2/0,3/0,4/0,5/0!", "hits"],
+	["host", "hhh", "1/1,2/2,3/3!", "headshots"],  # PBZ-042, CMB-02
+	["client", "hhbhb", "1/1,2/2,3/0,4/1,5/0!", "hits"],  # CMB-03
+]
 
 
-## PBZ-041 (CMB-01): on the duel lane (HITS_* positions and build), the host fires five single shots
-## at the standing client's torso, each after the previous one resolved: the first four leave the
-## client standing (chain 1, 2, 3, 4; no elimination), the fifth eliminates it exactly once (one
-## Combat event, cause hits; the client back at its spawn; the host's chain closed). Then the client
-## fires five at the host the same way (its shots cross the network): the host is eliminated by the
-## fifth only. The client confirms its own elimination (told by the host, back at its spawn) and
-## finally reports every elimination it was told about, which must equal the host's.
+## PBZ-041 (CMB-01), PBZ-042 (CMB-02, CMB-03): on the duel lane (HITS_* positions and build) each
+## phase of CHAINS_PHASES places both players, then the shooter fires single shots at the standing
+## target's torso (b) or head (h), each after the previous one resolved (a client's shots cross the
+## network). The host checks the shooter's chain after every hit and that the target stays on the
+## lane until the last shot, which eliminates it exactly once with the phase's cause (one Combat
+## event; the chain closed; the target at its spawn). After the first phase the client confirms its
+## own elimination (told by the host, back at its spawn); at the end it reports every elimination it
+## was told of, which must equal the host's.
 func _host_chains() -> bool:
 	if not await _host_until_active(): return false
 	var me := WorldSync.local_player()
@@ -4200,7 +4209,7 @@ func _host_chains() -> bool:
 			client = user
 	var kills: Array = []
 	var deaths: Array = []
-	var chain_log := {}  # attacker -> ["1", "2", ..., "5!"] (hits after each enemy hit, ! = eliminated)
+	var chain_log := {}  # attacker -> ["hits/heads", ..., last with "!"]
 	var resolved := {}  # shooter -> resolved shots
 	Combat.eliminated.connect(func(victim: String, attacker: String, cause: StringName, event: int) -> void:
 		kills.append("%s>%s:%s#%d" % [attacker, victim, cause, event]))
@@ -4208,57 +4217,67 @@ func _host_chains() -> bool:
 	Combat.chain_changed.connect(func(attacker: String, chain: Dictionary) -> void:
 		if not chain_log.has(attacker):
 			chain_log[attacker] = []
-		(chain_log[attacker] as Array).append("%d%s" % [int(chain.hits), "!" if bool(chain.eliminated) else ""]))
+		(chain_log[attacker] as Array).append("%d/%d%s" % [int(chain.hits), int(chain.heads), "!" if bool(chain.eliminated) else ""]))
 	Projectiles.shot_resolved.connect(func(user: String, _seq: int, _result: Dictionary) -> void:
 		resolved[user] = int(resolved.get(user, 0)) + 1)
 	for u: String in [mine, client]:
 		Builds.set_levels(u, HITS_LEVELS)
-		Markers.host_refill(u)
-	WorldSync.teleport_player(mine, HITS_HOST_POS, -PI / 2.0)
-	WorldSync.teleport_player(client, HITS_CLIENT_POS, PI / 2.0)
 	var proxy := WorldSync.players[client] as PlayerCharacter
-	if not await _step("chains: both placed on the lane", func() -> bool:
-			return me.global_position.distance_to(HITS_HOST_POS) < 0.3 and proxy.global_position.distance_to(HITS_CLIENT_POS) < 0.3 \
-			and proxy.velocity.length() < 0.1, 5): return false
-	_mark("chains_placed")
-	await _mark_wait("chains_ready", 20)
-	await get_tree().create_timer(0.5).timeout
-	# 1. The host's five body hits.
-	for i in 5:
-		var before := int(resolved.get(mine, 0))
-		var seq := await _fire_once(me, func() -> void: _aim_ballistic(me, proxy.global_position + Vector3.UP * CHAINS_TORSO))
-		if not await _step("chains: host shot %d resolved" % (i + 1), func() -> bool: return seq >= 0 and int(resolved.get(mine, 0)) > before, 3):
+	var config := PlayerConfig.load_default()
+	var head := config.standing_height - config.stickman().head_radius
+	for n in CHAINS_PHASES.size():
+		var phase: Array = CHAINS_PHASES[n]
+		var shooter := mine if phase[0] == "host" else client
+		var target := client if shooter == mine else mine
+		var target_body := proxy if target == client else me
+		var series := str(phase[1])
+		chain_log.erase(shooter)
+		var kills_before := kills.size()
+		Markers.host_refill(mine)
+		Markers.host_refill(client)
+		WorldSync.teleport_player(mine, HITS_HOST_POS, -PI / 2.0)  # facing east
+		WorldSync.teleport_player(client, HITS_CLIENT_POS, PI / 2.0)  # facing west
+		if not await _step("chains %d: both placed on the lane" % (n + 1), func() -> bool:
+				return me.global_position.distance_to(HITS_HOST_POS) < 0.3 and proxy.global_position.distance_to(HITS_CLIENT_POS) < 0.3 \
+				and proxy.velocity.length() < 0.1, 5): return false
+		if n == 0:
+			_mark("chains_placed")
+			await _mark_wait("chains_ready", 20)
+		var target_pos := HITS_CLIENT_POS if target == client else HITS_HOST_POS
+		if shooter == mine:
+			await get_tree().create_timer(0.5).timeout
+			for i in series.length():
+				var before := int(resolved.get(mine, 0))
+				var height := head if series[i] == "h" else CHAINS_TORSO
+				var seq := await _fire_once(me, func() -> void: _aim_ballistic(me, proxy.global_position + Vector3.UP * height))
+				if not await _step("chains %d: host shot %d resolved" % [n + 1, i + 1], func() -> bool:
+						return seq >= 0 and int(resolved.get(mine, 0)) > before, 3): return false
+				if i == series.length() - 2 and not await _step("chains %d: the client still stands before the last shot" % (n + 1), func() -> bool:
+						return kills.size() == kills_before and proxy.global_position.distance_to(HITS_CLIENT_POS) < 0.3, 1): return false
+		else:
+			_mark("chains_fire_%d" % (n + 1), series)
+			if (await _mark_wait("chains_fired_%d" % (n + 1), 30)) == "null": return false
+			await get_tree().create_timer(0.5).timeout
+		var spawn := WorldSync.world.recovery_spawn(target).origin
+		var expect := str(phase[2]).split(",")
+		_log("chains %d: %s %s -> chain %s; eliminations %s" % [n + 1, phase[0], series, str(chain_log.get(shooter, [])), str(kills.slice(kills_before))])
+		if not await _step("chains %d: %s %s: chain %s, one elimination (%s) at the last hit; chain closed; target at its spawn" % [n + 1,
+				phase[0], series, phase[2], phase[3]], func() -> bool:
+				return kills.size() == kills_before + 1 and str(kills[-1]).begins_with("%s>%s:%s#" % [shooter, target, phase[3]]) \
+				and Array(expect) == chain_log.get(shooter, []) and Combat.chains.chain_of(shooter).is_empty() \
+				and deaths.size() == kills.size() and deaths[-1] == "%s:%s" % [target, phase[3]] \
+				and target_body.global_position.distance_to(spawn) < 1.0 and target_body.global_position.distance_to(target_pos) > 3.0, 3):
+			_log("chains: deaths %s, target at %s (spawn %s)" % [str(deaths), str(target_body.global_position), str(spawn)])
 			return false
-		if i == 3 and not await _step("chains: four body hits leave the client standing (chain 1-4, no elimination)", func() -> bool:
-				return kills.is_empty() and chain_log.get(mine, []) == ["1", "2", "3", "4"] and proxy.global_position.distance_to(HITS_CLIENT_POS) < 0.3, 1):
-			_log("chains: %s, kills %s" % [str(chain_log), str(kills)])
-			return false
-	var spawn := WorldSync.world.recovery_spawn(client).origin
-	if not await _step("chains: the fifth hit eliminates the client once; chain closed; client at its spawn", func() -> bool:
-			return kills.size() == 1 and str(kills[0]).begins_with("%s>%s:hits#" % [mine, client]) and chain_log.get(mine, []) == ["1", "2", "3", "4", "5!"] \
-			and Combat.chains.chain_of(mine).is_empty() and deaths == ["%s:hits" % client] and proxy.global_position.distance_to(spawn) < 1.0, 3):
-		_log("chains: %s, kills %s, deaths %s, client %s (spawn %s)" % [str(chain_log), str(kills), str(deaths), str(proxy.global_position), str(spawn)])
-		return false
-	_mark("chains_host_done")
-	await _mark_wait("chains_seen", 20)
-	# 2. The client's five body hits on the host.
-	Markers.host_refill(client)
-	WorldSync.teleport_player(client, HITS_CLIENT_POS, PI / 2.0)
-	if not await _step("chains: client back on the lane", func() -> bool:
-			return proxy.global_position.distance_to(HITS_CLIENT_POS) < 0.3 and proxy.velocity.length() < 0.1, 5): return false
-	_mark("chains_fire_client")
-	if (await _mark_wait("chains_fired_client", 30)) == "null": return false
-	await get_tree().create_timer(0.5).timeout
-	var my_spawn := WorldSync.world.recovery_spawn(mine).origin
-	_log("chains: %s; eliminations %s; %s" % [str(chain_log), str(kills), Combat.describe()])
-	if not await _step("chains: the client's fifth hit eliminates the host once (chain 1-5); host at its spawn", func() -> bool:
-			return kills.size() == 2 and str(kills[1]).begins_with("%s>%s:hits#" % [client, mine]) and chain_log.get(client, []) == ["1", "2", "3", "4", "5!"] \
-			and deaths == ["%s:hits" % client, "%s:hits" % mine] and me.global_position.distance_to(my_spawn) < 1.0, 3): return false
+		if n == 0:
+			_mark("chains_host_done")
+			await _mark_wait("chains_seen", 20)
+	_log("chains: %s" % Combat.describe())
 	_mark("chains_done")
 	var report := (await _mark_wait("chains_report", 20)).split("|")
 	_log("chains: client told of %s" % str(report))
-	return await _step("chains: the client was told of both eliminations, as the host announced them", func() -> bool:
-			return report.size() == 3 and report[0] == ",".join(PackedStringArray(kills)) and report[1] == "%s:hits" % client and report[2] == "0", 1)
+	return await _step("chains: the client was told of every elimination, as the host announced them", func() -> bool:
+			return report.size() == 3 and report[0] == ",".join(PackedStringArray(kills)) and report[2] == "0", 1)
 
 
 func _client_chains() -> bool:
@@ -4292,16 +4311,22 @@ func _client_chains() -> bool:
 		_log("chains: kills %s, deaths %s, at %s" % [str(kills), str(deaths), str(me.global_position)])
 		return false
 	_mark("chains_seen")
-	await _mark_wait("chains_fire_client", 30)
-	if not await _step("chains: back on the lane, host seen there", func() -> bool:
-			return me.global_position.distance_to(HITS_CLIENT_POS) < 0.3 and proxy.global_position.distance_to(HITS_HOST_POS) < 0.3, 5): return false
-	await get_tree().create_timer(0.3).timeout
-	for i in 5:
-		var before: int = own[0]
-		var seq := await _fire_once(me, func() -> void: _aim_ballistic(me, proxy.global_position + Vector3.UP * CHAINS_TORSO))
-		if not await _step("chains: my shot %d resolved" % (i + 1), func() -> bool: return seq >= 0 and own[0] > before, 3): return false
-	_mark("chains_fired_client")
-	await _mark_wait("chains_done", 30)
+	var config := PlayerConfig.load_default()
+	var head := config.standing_height - config.stickman().head_radius
+	for n in CHAINS_PHASES.size():
+		if CHAINS_PHASES[n][0] != "client":
+			continue
+		var series := await _mark_wait("chains_fire_%d" % (n + 1), 60)
+		if not await _step("chains %d: back on the lane, host seen there" % (n + 1), func() -> bool:
+				return me.global_position.distance_to(HITS_CLIENT_POS) < 0.3 and proxy.global_position.distance_to(HITS_HOST_POS) < 0.3, 5): return false
+		await get_tree().create_timer(0.3).timeout
+		for i in series.length():
+			var before: int = own[0]
+			var height := head if series[i] == "h" else CHAINS_TORSO
+			var seq := await _fire_once(me, func() -> void: _aim_ballistic(me, proxy.global_position + Vector3.UP * height))
+			if not await _step("chains %d: my shot %d resolved" % [n + 1, i + 1], func() -> bool: return seq >= 0 and own[0] > before, 3): return false
+		_mark("chains_fired_%d" % (n + 1))
+	await _mark_wait("chains_done", 60)
 	await get_tree().create_timer(0.5).timeout
 	_mark("chains_report", "%s|%s|%d" % [",".join(PackedStringArray(kills)), ",".join(PackedStringArray(deaths)), int(Combat.stats.bad_announcements)])
 	return true

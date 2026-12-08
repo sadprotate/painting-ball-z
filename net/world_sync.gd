@@ -19,7 +19,7 @@ signal player_removed(user_id: String)
 ## Emitted on the host and on the affected player's machine.
 signal player_recovered(user_id: String, reason: String)
 ## PBZ-025 (GAME.md §4.3, MOV-13): a gameplay elimination (cause &"void": fell out of the arena;
-## PBZ-041: &"hits", five consecutive enemy hits, from Combat). Host: for every player; clients: for
+## PBZ-041/042: &"hits" or &"headshots", consecutive enemy hits, from Combat). Host: for every player; clients: for
 ## their own character. Distinct from player_recovered, which is a technical safety net and never a death.
 signal player_eliminated(user_id: String, cause: StringName)
 
@@ -64,7 +64,7 @@ const IMPULSE_PENDING_SEC := 3.0
 ## PBZ-025: teleport reason of a void elimination (clients tell it from technical recovery).
 const VOID_REASON := "void"
 ## PBZ-041: teleport reasons that are gameplay eliminations (the cause); every other reason is recovery.
-const ELIMINATION_REASONS: Array[String] = [VOID_REASON, "hits"]
+const ELIMINATION_REASONS: Array[String] = [VOID_REASON, "hits", "headshots"]
 ## PBZ-025 technical recovery: a body embedded in world geometry this long, or a client sending only
 ## malformed (nonfinite) states this long, returns to a spawn point. EMBED_MARGIN shrinks the
 ## tested capsule (radius, and each end) so standing, slopes, steps, walls and ceilings never count.
@@ -788,7 +788,8 @@ func eliminate_void(user_id: String) -> void:
 	eliminate(user_id, &"void")
 
 
-## Host: a gameplay elimination (cause in ELIMINATION_REASONS: &"void" PBZ-025, &"hits" PBZ-041),
+## Host: a gameplay elimination (cause in ELIMINATION_REASONS: &"void" PBZ-025, &"hits" PBZ-041,
+## &"headshots" PBZ-042),
 ## announced with player_eliminated (the owner gets it with the teleport). Until the death and
 ## respawn rules exist (life resolution PBZ-044, environmental attribution PBZ-049, countdown and
 ## protection PBZ-053) the player returns to its assigned spawn at once; those tasks replace this step.

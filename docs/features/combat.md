@@ -85,23 +85,30 @@ Real EOS delivery: HUMAN TEST REQUIRED.
 - Misses go only to the shooter (others end those balls at world geometry themselves).
 - No round identity until rounds exist (PBZ-051): host-side resets already discard voided rounds.
 
-## Accuracy chains and eliminations (PBZ-041)
+## Accuracy chains and eliminations (PBZ-041, PBZ-042)
 
-**Rule (GAME.md §4.2, BALANCE.md §7, CMB-01):** five consecutive enemy hits on one target eliminate it. Configuration: `BalanceConfig.hits_to_eliminate` (5, fixed rule).
+**Rule (GAME.md §4.2, BALANCE.md §7, CMB-01 to CMB-03):** five consecutive enemy hits on one target eliminate it, and so do three consecutive headshots. Configuration: `BalanceConfig.hits_to_eliminate` (5) and `headshots_to_eliminate` (3), both fixed rules.
+
+**Headshot counter (PBZ-042):**
+- A chain counts hits and consecutive headshots.
+- A head hit advances both counters. A body hit advances the hit counter and resets the headshot counter. A headshot counts as one hit, never two.
+- Reaching `headshots_to_eliminate` eliminates with cause &"headshots"; reaching `hits_to_eliminate` eliminates with cause &"hits". When one hit reaches both limits (for example body, body, head, head, head), the cause is &"headshots".
+- Worked examples (unit test): head, head, body, head gives hits 4 and heads 1; adding a body hit is a five-hit elimination. Head, head, head is a headshot elimination. Head, head, body, head, head is a five-hit elimination with heads 2.
+- Headshot points and bonuses are scoring (PBZ-050).
 
 **Combat (autoload, `game/combat/combat.gd`, host):**
 - It takes every resolved shot from `Projectiles.shot_resolved`, so shots count in firing order per shooter, never in arrival order.
 - A body or head hit counts as an enemy hit when the target is a world player, the shooter is still in the roster, and the target is neither the shooter nor its teammate (`Combat.is_enemy`; FFA: everyone else).
-- Each enemy hit goes to `AccuracyChains.enemy_hit(attacker, target)` (`game/combat/accuracy_chains.gd`, plain data). A hit on the chain's target continues the chain; a hit on another enemy starts a new chain at one. `chain_changed(attacker, {target, hits, eliminated})` reports each change.
-- The `hits_to_eliminate`-th hit eliminates the target and closes the chain, so the shooter's next shot starts from nothing. The elimination:
+- Each enemy hit goes to `AccuracyChains.enemy_hit(attacker, target, head)` (`game/combat/accuracy_chains.gd`, plain data). A hit on the chain's target continues the chain; a hit on another enemy starts a new chain at one. `chain_changed(attacker, {target, hits, heads, eliminated, cause})` reports each change.
+- The eliminating hit closes the chain, so the shooter's next shot starts from nothing. The elimination:
   - takes one `GameState.host_next_event()` id;
-  - calls `WorldSync.eliminate(victim, &"hits")`: counted in `stats.hit_eliminations`, teleport reason "hits", `player_eliminated(victim, &"hits")` on the host and on the victim's machine; until the death state exists (PBZ-044, PBZ-053) the victim returns to its spawn at once, as void falls do;
+  - calls `WorldSync.eliminate(victim, cause)`: counted in `stats.hit_eliminations`, teleport reason "hits" or "headshots", `player_eliminated(victim, cause)` on the host and on the victim's machine; until the death state exists (PBZ-044, PBZ-053) the victim returns to its spawn at once, as void falls do;
   - is announced to every client with `_rpc_eliminated(event, victim, attacker, cause)` (reliable). Clients check the ids and the cause.
 - Every peer emits `eliminated(victim, attacker, cause, event)`. The HUD shows "Eliminated by …" / "You eliminated …" as placeholder text until the kill feed and announcer (PBZ-148).
 - Any elimination of a player (hits or void) and its departure (`WorldSync.player_removed`) end the chains aimed at it and its own (`AccuracyChains.end_player`). A second attacker's unfinished chain therefore cannot carry into the next life.
-- `WorldSync.eliminate_void` now goes through the same `eliminate(user, cause)` path (`ELIMINATION_REASONS`: "void", "hits").
+- `WorldSync.eliminate_void` now goes through the same `eliminate(user, cause)` path (`ELIMINATION_REASONS`: "void", "hits", "headshots").
 
-Misses, friendly and self-hits leave chains untouched until PBZ-043; headshot chains are PBZ-042; life binding and duplicate rejection PBZ-044.
+Misses, friendly and self-hits leave chains untouched until PBZ-043; life binding and duplicate rejection are PBZ-044.
 
 **Recovery:** chains are transient, like the projectiles they count. They reset with the match world, when a session ends and at any host change. Shots in flight are voided at a host change, so a chain could not continue consistently. A reset can only lose progress toward an elimination, never create one. Elimination event ids come from GameState, which is recovered (architecture.md "Authoritative identifiers").
 
@@ -109,10 +116,13 @@ Misses, friendly and self-hits leave chains untouched until PBZ-043; headshot ch
 
 **Tests:**
 - Unit `test_accuracy_chains`: four hits do not eliminate; the fifth eliminates once and closes the chain, and a later hit starts at one; a hit on another enemy starts a new chain at one; a death ends the chains aimed at the player and its own while other chains continue; enemy relation.
-- ENet duel `host_chains`/`client_chains` (regression `chains`, ENet only also `chains_impaired`):
-  - Host shooter: five single shots at the standing client's torso; after four, chain 1-4, no elimination, client on the lane; after the fifth, one elimination with cause hits, the chain closed and the client at its spawn (it confirms: told by the host, back at its spawn).
-  - Client shooter: the same five shots at the host across the network; the fifth eliminates the host.
-  - The client was told of both eliminations exactly as the host announced them.
+- Unit `test_headshot_chains` (PBZ-042): head ×3 counts 1/1, 2/2, 3/3 and eliminates on the third; head, head, body, head, body counts hits 1-5 and heads 1, 2, 0, 1, 0, eliminated at the fifth (cause hits); head, head, body, head, head is a five-hit elimination; both limits at once count as headshots; headshots on another enemy start a new chain.
+- ENet duel `host_chains`/`client_chains` (regression `chains`, ENet only also `chains_impaired`). Each phase places both players on the lane; the shooter fires single shots at the standing target, each after the previous one resolved. The host checks the chain after every hit, that the target stands until the last shot, and one elimination with the expected cause (chain closed, target at its spawn):
+  - host, five body shots: 1/0 … 5/0, cause hits (the client confirms: told by the host, back at its spawn);
+  - client, five body shots across the network: the same, the host eliminated;
+  - host, head ×3: 1/1, 2/2, 3/3, cause headshots (CMB-02);
+  - client, head, head, body, head, body: 1/1, 2/2, 3/0, 4/1, 5/0, cause hits (CMB-03).
+  - The client was told of all four eliminations exactly as the host announced them.
 
 Real EOS: HUMAN TEST REQUIRED.
 

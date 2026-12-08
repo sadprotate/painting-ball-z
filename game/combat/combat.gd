@@ -7,20 +7,23 @@ extends Node
 ## `hits_to_eliminate`-th consecutive hit (BalanceConfig, 5) eliminates the target
 ## (WorldSync.eliminate, cause &"hits"; one GameState event id) and closes the chain. Any death or
 ## departure of a player ends the chains aimed at it and its own.
+## PBZ-042 (CMB-02, CMB-03): chains also count consecutive headshots (a body hit resets that
+## count); `headshots_to_eliminate` (3) eliminate with cause &"headshots".
 ## Every peer: `eliminated` announces each combat elimination (the host emits it directly, clients
 ## from `_rpc_eliminated`, reliable).
-## Not yet: headshot chains (PBZ-042), miss/friendly/self interruption (PBZ-043), life binding and
+## Not yet: miss/friendly/self interruption (PBZ-043), life binding and
 ## duplicate rejection (PBZ-044), knockback (PBZ-045), scoring events (PBZ-050).
 ## Chains are transient, like the projectiles they count: they reset with the match world, at any
 ## host change (shots in flight are voided there, so a chain could not continue consistently; a
 ## reset can only lose progress, never create an elimination) and when a session ends.
 
-## Every peer: a combat elimination. cause: &"hits" (five consecutive hits).
+## Every peer: a combat elimination. cause: &"hits" (five consecutive hits) or &"headshots" (three
+## consecutive headshots).
 signal eliminated(victim: String, attacker: String, cause: StringName, event: int)
-## Host: a shooter's chain changed after an enemy hit {target, hits, eliminated}.
+## Host: a shooter's chain changed after an enemy hit {target, hits, heads, eliminated, cause}.
 signal chain_changed(attacker: String, chain: Dictionary)
 
-const CAUSES: Array[StringName] = [&"hits"]
+const CAUSES: Array[StringName] = [AccuracyChains.CAUSE_HITS, AccuracyChains.CAUSE_HEADSHOTS]
 
 ## Tests and developer tools only (host): false ignores resolved shots, so targets stay put.
 var enabled := true
@@ -38,7 +41,7 @@ func _ready() -> void:
 
 
 func _reset() -> void:
-	chains = AccuracyChains.new(Balance.active().hits_to_eliminate)
+	chains = AccuracyChains.new(Balance.active().hits_to_eliminate, Balance.active().headshots_to_eliminate)
 
 
 func _on_state(state: Session.State) -> void:
@@ -67,10 +70,10 @@ func _on_shot_resolved(user: String, _seq: int, result: Dictionary) -> void:
 	if not WorldSync.players.has(target) or not is_enemy(user, target):
 		return  # friendly and self-hits: PBZ-043
 	stats.enemy_hits += 1
-	var chain := chains.enemy_hit(user, target)
+	var chain := chains.enemy_hit(user, target, kind == ProjectileFlight.Kind.HEAD)
 	chain_changed.emit(user, chain)
 	if chain.eliminated:
-		_eliminate(target, user, &"hits")
+		_eliminate(target, user, chain.cause)
 
 
 func _eliminate(victim: String, attacker: String, cause: StringName) -> void:

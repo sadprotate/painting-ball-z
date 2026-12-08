@@ -42,7 +42,7 @@ var test_timings: Dictionary = timings_from_args(OS.get_cmdline_user_args())
 ## Host: the arena of the current round is ready (MatchArena.barrier_passed since PBZ-179; this
 ## default, the session's all-loaded barrier, holds only before MatchArena is ready); LOADING waits for it.
 var arena_ready: Callable = func() -> bool: return Session.state == Session.State.ACTIVE
-var stats := {transitions = 0, rounds = 0, rounds_ended = 0, pauses = 0, takeovers = 0}
+var stats := {transitions = 0, rounds = 0, rounds_ended = 0, pauses = 0, takeovers = 0, shops_ended = 0}
 var _local_end := NAN  # client: the phase's end in this PC's clock (ms), for a takeover
 var _local_pause := false  # client: paused here by its own freeze (display), not by the host
 var _times_local := false  # the machine's times are in this peer's own clock (host)
@@ -200,6 +200,22 @@ func _host_step(now: float) -> bool:
 		return false
 	else:
 		start = machine.ends_at
+	return _host_advance(start)
+
+
+## Host, PBZ-067 (ECO-08): the shop ends before its timer because every eligible player is ready
+## (Shop decides): the next phase begins now. False outside an unpaused shop phase (a host change in
+## progress holds it; the decision is made again once it ends).
+func host_end_shop() -> bool:
+	if not Session.is_host or machine.phase != PhaseMachine.Phase.SHOP or Session.is_frozen() or machine.is_paused():
+		return false
+	stats.shops_ended += 1
+	AppLog.info("match", "Shop ended early with %.1f s left: every player is ready." % (machine.left_ms(Session.host_msec()) / 1000.0))
+	return _host_advance(Session.host_msec())
+
+
+## Host: the phase after the current one, from host ms `start`.
+func _host_advance(start: float) -> bool:
 	var next := PhaseMachine.following(machine.phase, machine.endless, GameState.ids.round_in_cycle, machine.maps)
 	if next == PhaseMachine.Phase.NONE:
 		return false

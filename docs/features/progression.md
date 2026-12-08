@@ -1,6 +1,6 @@
 # Progression, economy and balance configuration
 
-Actual implementation. Intended rules: GAME.md §§9–11 and BALANCE.md. The shop phase and the remaining progression tasks are added to this document by their roadmap tasks (M04); so far it describes the central balance configuration (PBZ-011), the per-player build store (PBZ-029), the wallets with their round rewards (PBZ-060), their atomic accounting with loot claims (PBZ-061), shared team income (PBZ-062), catalogue limits and exact prices (PBZ-063, PBZ-064), purchased effects (PBZ-065) and purchase requests (PBZ-066).
+Actual implementation. Intended rules: GAME.md §§9–11 and BALANCE.md. The shop phase and the remaining progression tasks are added to this document by their roadmap tasks (M04); so far it describes the central balance configuration (PBZ-011), the per-player build store (PBZ-029), the wallets with their round rewards (PBZ-060), their atomic accounting with loot claims (PBZ-061), shared team income (PBZ-062), catalogue limits and exact prices (PBZ-063, PBZ-064), purchased effects (PBZ-065), purchase requests (PBZ-066) and the shop phase's ready-up (PBZ-067).
 
 ## Balance configuration (PBZ-011)
 
@@ -121,6 +121,33 @@ Actual implementation. Intended rules: GAME.md §§9–11 and BALANCE.md. The sh
 - Fighter income is kept per team at event time (bounded buckets) and divided proportionally at the settlement, so a mid-round switch neither carries earnings to the new team nor loses them; the reward cap applies to the earner's total before division.
 - Packed arrays read from a Dictionary are copies: the reward rows are written back explicitly (a first version credited fighter shares without recording them; the unit test caught it).
 
+## Shop phase and ready-up (PBZ-067)
+
+**Purpose (GAME.md §3 step 8, §8.3, BALANCE.md §2, ECO-08):** between rounds the shop lasts at most 90 s (`shop_max_seconds`, the MatchPhases SHOP timer); when every eligible connected participant is ready it ends at once; at the timeout the match continues with whatever purchases were completed. No shop before round one, during a round, at the cycle's end or in endless play (the shop accepts only in the SHOP phase, PBZ-066).
+
+**Code:** `Shop` (`game/progression/shop.gd`) section `shop`: `request_ready_state(on)` (any peer; sends `_rpc_ready(phase serial, on)` with the shop phase it sees, or decides at once on the host), `host_ready(user, phase_serial, on)` → `BalanceIds.Refusal`, `ready_users` (user → true), `ready_phase` (the shop's MatchPhases serial, 0 = none), `ready_counts()` (ready, eligible), `everyone_ready()`, `is_ready()`, `ready_text()`; `MatchPhases.host_end_shop()` (the next phase begins now; `stats.shops_ended`).
+
+**Rules (host):**
+- Eligible: every connected roster player (`Session.is_away` false). A reserved, disconnected player never holds the shop; a player returning during the shop is not ready until it says so.
+- A request counts only for the current shop phase (its serial) of a live, unfrozen match, from a connected roster player (identity from the transport); a late message from an earlier shop or one arriving after this shop ended readies nothing (`Refusal.CLOSED`, `stats.ready_refused`). Requests are rate limited (4 per second, burst 4) and type-checked; a repeat changes nothing; a player may take its ready back.
+- Every frame while the shop runs the host checks `everyone_ready()`; the first frame it holds, `host_end_shop()` begins the next phase at that moment. A request, the disconnect of the last player not ready, simultaneous requests or the end of a host change all lead to the same check, and the phase can end only once (it is no longer SHOP afterwards). During a host change the shop holds (frozen, timer paused) and the decision is made again once it ends.
+- Ready never locks purchases: a ready player can still buy until the shop ends. A player with no money can ready at once.
+- A new phase clears the set (every peer); the host opens an empty set for each shop.
+
+**Wire and recovery:** section `shop` (session scope, after `session` and `match_phases`): `{p shop phase serial, r PackedStringArray ready users}` (validated: serial in range, at most 16 unique plausible user ids, no set without a shop; 368 bytes with eight players). A new host keeps the set only if it belongs to the restored shop phase; a host without this shop's set starts it at the first request. Reconnecting clients receive it with the other sections.
+
+**Presentation:** placeholder suffix on the phase line during the shop (`ready_text()`, until the shop UI of PBZ-129): "Shop · next round in 1:23 · ready 1 of 3 · not ready"; F3 "Shop: open · ready 1/3 (phase N, N changes, N refused) · …"; log `[shop] <name> is ready (1 of 3).` and `[match] Shop ended early with 71.2 s left: every player is ready.` The Ready action itself is part of the shop panel (PBZ-129); until then, the shop ends at its timer in manual play.
+
+**Tests:**
+- Unit `test_shop_ready`: only connected roster players and the current shop phase count (stale and future serials, an away and an unknown player refused); a repeat changes nothing; taking ready back; every connected player ready, the away one never holding it; the last player not ready disconnecting leaves everyone ready and its return holds the shop again; replication; a new host keeps the same shop's set and drops another phase's; a host without the set starts it at the first request; a new phase clears it; refused and no early end outside the shop; 10 malformed forms refused; 368 bytes.
+- ENet phases duel (regression `phases`, `phases_impaired`, shop 20 s): the client's stale ready (an earlier phase serial) is refused; its ready reaches the host and shows on the client; the client alone holds the shop open (ready 1 of 2); the host's ready ends it at once with more than 10 s left, exactly once, and clears the set; the client's timers show the 20 s shop.
+- Real EOS with more players, a ready player leaving and a shop across a host migration: HUMAN TEST REQUIRED (TESTING.md stage 2, NET-06); PBZ-115 verifies the recovery registration.
+
+**Decisions:** PBZ-067:
+- The ready request names the shop phase's serial instead of a request sequence: late and replayed messages can never ready the next shop.
+- The host polls the condition every frame (at most eight players) rather than reacting to each event, so disconnects, host changes and simultaneous requests need no separate paths.
+- Ready is a declaration, not a lock: purchases stay open until the shop ends; nothing requires readying.
+
 ## Purchases (PBZ-066)
 
 **Purpose (GAME.md §8, BALANCE.md §6, ECO-07, ECO-10, EQ-11):** a player buys the next level of one upgrade between rounds; the host decides, takes exactly the price and raises exactly one level, atomically; nothing else (repeats, skips, excess, closed shop, refunds) ever changes a wallet or a build.
@@ -137,7 +164,7 @@ Actual implementation. Intended rules: GAME.md §§9–11 and BALANCE.md. The sh
 
 **Wire and size:** economy section field `q` PackedInt32Array [user index, upgrade id, level]* (validated: multiple of three, known buyer index once, known upgrade other than NONE, level at least 1). The whole economy section with every record in use (eight players, wallets, rewards, a full claims bitset, four fighter buckets and a purchase record each, ten cursors) is 1080 bytes, inside the 1106-byte budget (1170 minus 64 bytes of RPC headroom); any further field must keep that bound (buckets are empty during the shop, records could be cleared at the next round if room is needed).
 
-**Presentation:** the shop panel (prices, current and next values, ready) is PBZ-067 and PBZ-149; F3 shows "purchases N (completed N)" in the economy line.
+**Presentation:** the shop panel (prices, current and next values, the Ready action) is PBZ-129; F3 shows "purchases N (completed N)" in the economy line.
 
 **Tests:**
 - Unit `test_purchases`: one accepted request takes exactly its price and raises exactly one level; a repeated message and a skipped tier refused without charge (ECO-07); the third jump is the limit, a fourth refused without charge (ECO-10); unaffordable, unknown, NONE, negative and outsider requests change no wallet or build (EQ-11); refused in combat, results, overview, cycle end, without a match, outside a live match and for an away player; the host's own request answers through `purchase_result`; spending counted by the audit; no sell or refund entry; a new host completes a charged purchase its builds missed, once, without charging again; records replicate; 8 malformed forms refused; 1080 bytes.
@@ -146,7 +173,7 @@ Actual implementation. Intended rules: GAME.md §§9–11 and BALANCE.md. The sh
 
 **Decisions:** PBZ-066:
 - No purchase journal or client sequence numbers: the level a request names makes it idempotent (PBZ-063); the only cross-section risk (build message lost with its host) is closed by sending the economy state first and completing recorded purchases on takeover.
-- The shop accepts only in the SHOP phase; the ready-up and timeout of that phase are PBZ-067.
+- The shop accepts only in the SHOP phase; its ready-up and timeout: "Shop phase and ready-up (PBZ-067)".
 
 ## Player builds (PBZ-029)
 

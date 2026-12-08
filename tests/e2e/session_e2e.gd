@@ -5277,7 +5277,8 @@ func _client_falls() -> bool:
 # --- PBZ-051: match phases (SES-01, SES-02) --------------------------------------------------------
 
 ## Short real phases for the duel (seconds) and two maps per cycle (developer test timings).
-const PHASES_TIMINGS := {overview = 3.0, countdown = 1.0, round = 4.0, results = 1.5, shop = 2.0, maps = 2}
+## The shop's 20 s are never reached: everyone readies (PBZ-067).
+const PHASES_TIMINGS := {overview = 3.0, countdown = 1.0, round = 4.0, results = 1.5, shop = 20.0, maps = 2}
 const PHASES_HOST_ORDER := "loading,overview,countdown,combat,results,shop,loading,overview,countdown,combat,results,cycle results"
 ## Without the loading entries: a client may report its second arena loaded before its phase
 ## state arrives (PBZ-179), so it may only see the overview.
@@ -5383,6 +5384,25 @@ func _host_phases() -> bool:
 	# PBZ-059 (test fixture events through the ledger's host entry): a decisive score for the client
 	# in round 1; in round 2 the same score for both, then one after the round's end.
 	var injected := _inject_points(client, 50)
+	# PBZ-067: the client's ready alone holds the shop; the host's, the last one, ends it at once,
+	# long before its timer; the client's stale ready (an earlier phase) was refused.
+	var shops_ended: int = MatchPhases.stats.shops_ended
+	var ready_refused: int = Shop.stats.ready_refused
+	if not await _step("phases: shop", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.SHOP, 10): return false
+	var shop_serial := MatchPhases.machine.serial
+	if not await _step("phases: the client is ready (PBZ-067)", func() -> bool: return Shop.ready_users.has(client), 12): return false
+	await get_tree().create_timer(0.5).timeout
+	var counts := Shop.ready_counts()
+	var ready_line := Shop.ready_text()
+	ok = await _step("phases: one player not ready holds the shop open", func() -> bool:
+			return (MatchPhases.phase() == PhaseMachine.Phase.SHOP and MatchPhases.machine.serial == shop_serial and counts == Vector2i(1, 2)
+				and not Shop.everyone_ready() and ready_line.contains("ready 1 of 2")), 1) and ok
+	var shop_left := MatchPhases.left_ms()
+	var host_ready := Shop.request_ready_state(true)
+	ok = await _step("phases: the last player's ready ends the shop at once, once; the stale ready was refused (PBZ-067)", func() -> bool:
+			return (host_ready == "" and MatchPhases.phase() != PhaseMachine.Phase.SHOP and int(MatchPhases.stats.shops_ended) - shops_ended == 1
+				and shop_left > 10000.0 and int(Shop.stats.ready_refused) - ready_refused == 1 and Shop.ready_users.is_empty()), 1) and ok
+	_log("phases: the shop ended with %.1f s left; %s" % [shop_left / 1000.0, Shop.describe()])
 	if not await _step("phases: round 2 combat", func() -> bool:
 			return GameState.ids.round_in_cycle == 1 and MatchPhases.phase() == PhaseMachine.Phase.COMBAT, 20): return false
 	injected = _inject_points(Session.local_user_id(), 3) and _inject_points(client, 3) and injected
@@ -5425,7 +5445,7 @@ func _host_phases() -> bool:
 	_log("phases: host order %s" % ",".join(names))
 	ok = await _step("phases: order loading, overview, countdown, combat, results, shop, ..., cycle results", func() -> bool:
 			return ",".join(names) == PHASES_HOST_ORDER, 1) and ok
-	var lengths := {overview = 3000.0, countdown = 1000.0, combat = 4000.0, results = 1500.0, shop = 2000.0}
+	var lengths := {overview = 3000.0, countdown = 1000.0, combat = 4000.0, results = 1500.0}  # the shop ended early (PBZ-067)
 	var exact := true
 	var lag := 0.0
 	for i in seen.size() - 1:
@@ -5544,6 +5564,11 @@ func _client_phases() -> bool:
 	ok = await _step("phases: the repeated purchase message is refused without charge", func() -> bool:
 			return answers.size() == 2 and int(answers[1][2]) == BalanceIds.Refusal.NOT_NEXT_LEVEL and Economy.money(me_id) == wallet - price, 1.5) and ok
 	_log("phases: purchase answers %s; wallet %d -> %d" % [str(answers), wallet, Economy.money(me_id)])
+	# PBZ-067: a stale ready (an earlier phase) is refused; this player's ready reaches the host and shows here.
+	Shop._rpc_ready.rpc_id(1, MatchPhases.machine.serial - 1, true)
+	var ready_sent := Shop.request_ready_state(true)
+	ok = await _step("phases: the client's ready reaches the host and shows here (PBZ-067)", func() -> bool:
+			return ready_sent == "" and Shop.is_ready() and Shop.ready_text().contains("you are ready"), 3) and ok
 	if not await _step("phases: round 2 combat", func() -> bool:
 			return GameState.ids.round_in_cycle == 1 and MatchPhases.phase() == PhaseMachine.Phase.COMBAT, 10): return false
 	Shop.request_purchase(BalanceIds.Upgrade.MARKER_TIER)
@@ -5552,7 +5577,7 @@ func _client_phases() -> bool:
 	if not await _step("phases: cycle results", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.CYCLE_RESULTS, 30): return false
 	_log("phases: client order %s; time left at each start %s" % [",".join(seen), str(timers)])
 	var timers_ok: bool = absf(float(timers.get("combat", 0.0)) - 4000.0) < 300.0 and absf(float(timers.get("overview", 0.0)) - 3000.0) < 300.0 \
-		and absf(float(timers.get("shop", 0.0)) - 2000.0) < 300.0 and timers.get("cycle results", 0.0) == INF
+		and absf(float(timers.get("shop", 0.0)) - 20000.0) < 300.0 and timers.get("cycle results", 0.0) == INF
 	ok = ok and timers_ok and GameState.ids.round_in_cycle == 1 and GameState.round_id() == 2 and GameState.ids.cycle == 0
 	_log("phases: settlements received %s" % str(settled_seen))
 	var wallet_deadline := Time.get_ticks_msec() + 3000

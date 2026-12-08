@@ -128,7 +128,7 @@ func _process(delta: float) -> void:
 	_crosshair.queue_redraw()
 	_prompt.text = "[%s]  %s" % [PlayerInput.action_label(&"interact"), prompt] if prompt != "" else ""
 	_voice.text = _voice_text()
-	_phase.text = MatchPhases.hud_text()
+	_phase.text = MatchPhases.hud_text() + Shop.ready_text()
 	_respawn.text = Respawns.hud_text()
 	_protection.text = Respawns.protection_text()
 	_score.text = ScoreLedger.hud_text()

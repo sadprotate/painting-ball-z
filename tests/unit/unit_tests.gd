@@ -6070,6 +6070,96 @@ func _bytes(count: int) -> PackedByteArray:
 	return out
 
 
+## PBZ-067 (ECO-08): the shop's ready set. Requests count for the current shop phase only and from
+## connected roster players; away players never hold the shop; a disconnect re-evaluates; a new
+## phase clears the set; recovery keeps the set of the same shop only.
+func test_shop_ready() -> void:
+	var P := PhaseMachine.Phase
+	var R := BalanceIds.Refusal
+	var was_host := Session.is_host
+	var was_state := Session.state
+	var saved_roster := Session.roster.duplicate(true)
+	var saved_phase := MatchPhases.machine.phase
+	Session.roster.clear()
+	for user: String in ["ua", "ub", "uc"]:
+		Session.roster[user] = {user_id = user, name = "n-" + user, order = 0}
+	Session.roster["uc"].away = true
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	Shop._reset_state()
+	var clock := Session.host_msec()
+	MatchPhases.machine.enter(P.SHOP, GameState.round_id(), 90000, clock)
+	var shop := MatchPhases.machine.serial
+	Shop._on_phase_changed(P.SHOP, P.RESULTS)
+	var opened := Shop.ready_phase == shop and Shop.ready_users.is_empty() and Shop.ready_counts() == Vector2i(0, 2) and not Shop.everyone_ready()
+	var a1 := Shop.host_ready("ua", shop, true)
+	var again := Shop.host_ready("ua", shop, true)
+	var stale := Shop.host_ready("ub", shop - 1, true)
+	var future := Shop.host_ready("ub", shop + 1, true)
+	var away := Shop.host_ready("uc", shop, true)
+	var stranger := Shop.host_ready("zz", shop, true)
+	check(opened and a1 == R.OK and again == R.OK and stale == R.CLOSED and future == R.CLOSED and away == R.CLOSED and stranger == R.CLOSED
+		and Shop.ready_users.keys() == ["ua"] and Shop.ready_counts() == Vector2i(1, 2) and not Shop.everyone_ready() and Shop.is_open(),
+		"shop ready: only connected roster players, for the current shop phase; a repeat changes nothing; one not ready holds the shop")
+	var off := Shop.host_ready("ua", shop, false)
+	var off_state := Shop.ready_users.is_empty() and not Shop.everyone_ready()
+	Shop.host_ready("ua", shop, true)
+	Shop.host_ready("ub", shop, true)
+	check(off == R.OK and off_state and Shop.everyone_ready() and Shop.ready_counts() == Vector2i(2, 2) and Shop.is_open(),
+		"shop ready: a player may take its ready back; every connected player ready ends the shop, the away one never holds it; ready does not close the shop to purchases")
+	Shop.host_ready("ub", shop, false)
+	var held := not Shop.everyone_ready()
+	Session.roster["ub"].away = true
+	var after_leave := Shop.everyone_ready() and Shop.ready_counts() == Vector2i(1, 1)
+	Session.roster["ub"].erase("away")
+	check(held and after_leave and not Shop.everyone_ready(),
+		"shop ready: the last player not ready disconnecting leaves everyone ready; its return holds the shop again")
+	# Recovery: replication, and a takeover of the same shop keep the set; another phase's is dropped.
+	var data: Dictionary = Shop._capture_state()
+	Session.is_host = false
+	Shop._reset_state()
+	Shop._restore_state(data, false)
+	var replicated := Shop.ready_users.keys() == ["ua"] and Shop.ready_phase == shop and Shop.is_ready() == (Session.local_user_id() == "ua")
+	Session.is_host = true
+	Shop._reset_state()
+	Shop._restore_state(data, true)
+	var kept := Shop.ready_users.keys() == ["ua"] and Shop.ready_phase == shop
+	Shop._restore_state(data.merged({p = shop - 1}, true), true)
+	var dropped := Shop.ready_users.is_empty() and Shop.ready_phase == shop
+	check(replicated and kept and dropped, "shop ready: replicated; a new host keeps the set of the same shop and drops another phase's")
+	Shop.ready_phase = 0
+	var healed := Shop.host_ready("ub", shop, true) == R.OK and Shop.ready_phase == shop and Shop.ready_users.keys() == ["ub"]
+	MatchPhases.machine.enter(P.LOADING, GameState.round_id(), PhaseMachine.NO_DEADLINE, clock)
+	Shop._on_phase_changed(P.LOADING, P.SHOP)
+	var cleared := Shop.ready_users.is_empty() and Shop.ready_phase == 0
+	var closed := Shop.host_ready("ua", MatchPhases.machine.serial, true) == R.CLOSED and Shop.ready_text() == "" and not Shop.everyone_ready()
+	check(healed and cleared and closed and not MatchPhases.host_end_shop(),
+		"shop ready: a host without this shop's set starts it at the first request; a new phase clears it; refused outside the shop; no early end outside it")
+	# Wire form: eight ready players fit easily; malformed forms are refused.
+	Shop.ready_phase = shop
+	Shop.ready_users = {}
+	for i in 8:
+		Shop.ready_users["0123456789abcdef0123456789abcde%d" % i] = true
+	var full: Dictionary = Shop._capture_state()
+	var size := var_to_bytes(full).size()
+	var many := PackedStringArray()
+	for i in Shop.MAX_READY + 1:
+		many.append("u%d" % i)
+	var bad: Array = [null, {}, full.merged({p = -1}, true), full.merged({p = "1"}, true), full.merged({r = ["ua"]}, true),
+		full.merged({r = PackedStringArray(["ua", "ua"])}, true), full.merged({r = PackedStringArray([""])}, true),
+		full.merged({r = PackedStringArray(["a b"])}, true), {p = 0, r = PackedStringArray(["ua"])}, full.merged({r = many}, true)]
+	var refused := bad.filter(func(form: Variant) -> bool: return Shop.validate(form) != "").size()
+	print("  shop ready set, 8 players: %d bytes" % size)
+	check(Shop.validate(full) == "" and refused == bad.size() and size + RPC_HEADROOM <= EOS_PACKET_LIMIT,
+		"shop ready: %d of %d malformed forms refused; %d bytes" % [refused, bad.size(), size])
+	Shop._reset_state()
+	MatchPhases._reset_state()
+	MatchPhases.machine.phase = saved_phase
+	Session.roster = saved_roster
+	Session.state = was_state
+	Session.is_host = was_host
+
+
 ## PBZ-066 (ECO-07, ECO-10, EQ-11): purchases are host decisions in the shop phase only; each
 ## accepted request takes exactly its price and raises exactly one level, atomically; repeated,
 ## stale, skipped, unaffordable, excess and closed-shop requests change nothing; no refunds; a new

@@ -14,12 +14,19 @@ extends SceneTree
 ## surface lies in their lethal volume; `--lava-chance=<0..1>` overrides the profile's lava chance
 ## for the preview (the arenas then differ from the standard profile's).
 ## PBZ-085: spawn slots are drawn as cyan squares with a dark centre, in both modes.
+## PBZ-086: `--reach=1` colours each top surface by its route tag instead (GenReach at the arena's
+## gravity, `--gravity=<multiplier>` to override): main region grey, baseline green, skilled yellow,
+## upgrade orange, unreached red; unusable surfaces (steep, no headroom, lethal) dark, regions under
+## GenReach.MIN_CELLS dim.
 
 const BACKGROUND := Color(0.08, 0.1, 0.22)
 const LAVA := Color(1.0, 0.42, 0.05)
 const LAVA_CORE := Color(1.0, 0.82, 0.2)
 const SPAWN := Color(0.15, 0.95, 1.0)
 const SPAWN_CORE := Color(0.05, 0.1, 0.2)
+const TAG_COLOURS: Array[Color] = [Color(0.6, 0.64, 0.7), Color(0.3, 0.85, 0.35), Color(0.97, 0.85, 0.2), Color(1.0, 0.5, 0.15), Color(0.92, 0.18, 0.3)]
+const UNUSABLE := Color(0.22, 0.22, 0.28)
+const SMALL_REGION := Color(0.4, 0.4, 0.46)
 
 
 func _init() -> void:
@@ -57,7 +64,10 @@ func _init() -> void:
 			if not result.ok():
 				print("%s seed %d: %s" % [families[row], first + column, result.error])
 				continue
-			if look == "":
+			if args.has("reach"):
+				var gravity := float(args["gravity"]) if args.has("gravity") else float(result.definition.get("gravity", 1.0))
+				_draw_reach(sheet, result.definition, Vector2i(column * px, row * px), px, gravity)
+			elif look == "":
 				_draw(sheet, result.definition, Vector2i(column * px, row * px), px)
 			else:
 				_draw_look(sheet, result.definition, Vector2i(column * px, row * px), px, str(result.definition["biome"]) if look == "auto" else look)
@@ -184,6 +194,32 @@ func _draw_lava(sheet: Image, def: Dictionary, origin: Vector2i, heights: Dictio
 			var c: Vector3 = pool["center"]
 			var core := Vector2(c.x, c.z).distance_to(w) < HazardKit.radius(pool) * 0.45
 			sheet.set_pixel(origin.x + cell.x, origin.y + cell.y, LAVA_CORE if core and inside else LAVA)
+
+
+## Route tags of one arena's top surfaces (see the header).
+func _draw_reach(sheet: Image, def: Dictionary, origin: Vector2i, px: int, gravity: float) -> void:
+	var terrain: Array = def["terrain"]
+	var grid := GenWalkGrid.build(terrain, def.get("hazards", []))
+	var reach := GenReach.analyze(grid, grid.main_component(def["main_area"]), Balance.active().reach_movement(), gravity)
+	var box := GenGeometry.terrain_aabb(terrain)
+	var span := maxf(box.size.x, box.size.z) * 1.05
+	var centre := box.get_center()
+	var low := box.position.y
+	var high := maxf(box.end.y, low + 0.1)
+	for y in px:
+		for x in px:
+			var w := Vector2(centre.x + (x + 0.5 - px * 0.5) / px * span, centre.z + (y + 0.5 - px * 0.5) / px * span)
+			var cell := grid.cell_at(w)
+			var layer := grid.top_layer(cell) if cell >= 0 else -1
+			if layer < 0:
+				continue
+			var colour := UNUSABLE
+			if grid.usable[layer] == 1:
+				var r := reach.region_of_layer(layer)
+				colour = TAG_COLOURS[reach.tag(r)] if r >= 0 else SMALL_REGION
+			var t := clampf((grid.layer_height[layer] - low) / (high - low), 0.0, 1.0)
+			sheet.set_pixel(origin.x + x, origin.y + y, colour * (0.7 + 0.3 * t))
+	_draw_spawns(sheet, def, origin, px, centre, span)
 
 
 ## Spawn slots: a cyan square (pad) with a dark centre at each slot's position.

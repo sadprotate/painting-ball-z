@@ -62,6 +62,7 @@ func run(ctx: GenContext) -> String:
 	var grid := GenWalkGrid.build(terrain, hazards, ctx)
 	if grid == null:
 		return "work budget exhausted"
+	ctx.cache["walk_grid"] = grid
 	var main_component := grid.main_component(main)
 	if main_component < 0:
 		return "main area not walkable"

@@ -8723,7 +8723,7 @@ func test_gen_hazards() -> void:
 	var again := _terrain_generator().generate(GenDescriptor.create(424242, 6))
 	var with_lava := 0
 	var most := 0
-	for i in 40:
+	for i in 120:  # PBZ-086: 120 arenas (about 11 % get lava by default; 40 left the bound at chance)
 		var result := gen.generate(GenDescriptor.create(31337 + i * 977, 2 + i % 7))
 		if result.ok():
 			var count := (result.definition["hazards"] as Array).size()
@@ -8731,8 +8731,8 @@ func test_gen_hazards() -> void:
 			most = maxi(most, count)
 	check(first.ok() and again.ok() and str(first.definition["hazards"]) == str(again.definition["hazards"]) and first.descriptor.signature == again.descriptor.signature,
 		"hazards: the same request places the same hazards (signature equal)")
-	check(with_lava >= 3 and with_lava <= 28 and most <= saved_pools,
-		"hazards: default density: %d of 40 arenas with lava, at most %d pools (the generator may select none)" % [with_lava, most])
+	check(with_lava >= 4 and with_lava <= 42 and most <= saved_pools,
+		"hazards: default density: %d of 120 arenas with lava, at most %d pools (the generator may select none)" % [with_lava, most])
 	# The fallback places none; the stage refuses an incomplete configuration.
 	var fallback_ctx := GenContext.create(GenDescriptor.create(5, 4), 0, true, 1000000)
 	fallback_ctx.definition = first.definition.duplicate(true)
@@ -9002,3 +9002,155 @@ func _spawn_problems(def: Dictionary, spawns: Array, players: int, world: MatchW
 func _terrain_generator() -> ArenaGenerator:
 	var stage_list: Array[GenStage] = [GenSelectionStage.new(), GenTopologyStage.new(), GenHazardStage.new()]
 	return ArenaGenerator.create(stage_list)
+
+
+
+## PBZ-086 (GEN-05, GEN-11; generation.md "Reachability and route tags"): the movement model's
+## modes, the route graph on a synthetic layout (ledges, a tall block, a spire, islands across
+## gaps, an enclosed courtyard) at three gravities, the reach stage's rejections, and generated
+## arenas of every family.
+func test_gen_reach() -> void:
+	var cfg := Balance.active()
+	var movement := cfg.reach_movement()
+	var R := GenReach
+	# Model: one running jump climbs 0.85 × 1.78 m and clears 5.3 m on the flat at 1× gravity.
+	var normal := R.mode_table(movement, 1.0)
+	var heavy := R.mode_table(movement, 2.5)
+	var light := R.mode_table(movement, 0.1)
+	var modes := [R.easiest(normal, 0.0, 5.0), R.easiest(normal, 0.0, 6.0), R.easiest(normal, 1.4, 1.0), R.easiest(normal, 1.6, 1.0),
+		R.easiest(normal, -10.0, 7.9), R.easiest(normal, 0.0, 8.5), R.easiest(normal, 7.5, 1.0), R.easiest(heavy, 0.65, 0.5),
+		R.easiest(heavy, 0.5, 1.5), R.easiest(heavy, 0.5, 2.0), R.easiest(light, 10.0, 3.0)]
+	check(absf(float((normal[R.BASELINE] as Array)[0]) - 0.85 * 64.0 / 36.0) < 0.001
+		and str(modes) == str([R.BASELINE, R.SKILLED, R.BASELINE, R.UPGRADE, R.BASELINE, R.NONE, R.NONE, R.UPGRADE, R.BASELINE, R.SKILLED, R.BASELINE]),
+		"reach: modes of the movement model (flat 5 m baseline, 6 m with a dodge, 1.4 m ledge baseline, 1.6 m upgrade, long drop baseline, beyond the search radius none, 7.5 m none, 0.65 m at 2.5× upgrade, 0.5 m up over 1.5 m at 2.5× baseline and over 2 m skilled, 10 m at 0.1× baseline): %s" % [modes])
+	check(movement["upgrade_jumps"] == 3 and movement["upgrade_dodges"] == 3 and is_equal_approx(float(movement["upgrade_jump_speed"]), cfg.jump_speed_at(99))
+		and cfg.generation_values()["movement"] == movement, "reach: the purchasable maximum (3 jumps at the highest jump height, 3 dodges) is part of the generation profile")
+	# Synthetic layout: a 20 m floor (main), a 1.2 m block, a 3 m block, a 12 m spire, islands
+	# across 2.5 m and 6 m gaps; optionally a courtyard walled in 3 m high.
+	var terrain: Array = [
+		TerrainKit.box(Vector3(0, -1, 0), Vector3(20, 2, 20)),
+		TerrainKit.box(Vector3(-5, 0.6, -5), Vector3(3, 1.2, 3), 0.0, "stone", "structure"),
+		TerrainKit.box(Vector3(5, 1.5, -5), Vector3(2, 3, 2), 0.0, "stone", "structure"),
+		TerrainKit.box(Vector3(0, 6, -7), Vector3(2, 12, 2), 0.0, "stone", "structure"),
+		TerrainKit.box(Vector3(14.5, -1, 0), Vector3(4, 2, 4)),
+		TerrainKit.box(Vector3(-18, -1, 0), Vector3(4, 2, 4))]
+	var courtyard: Array = terrain.duplicate()
+	for wall: Array in [[Vector3(5, 1.5, 2.75), Vector3(5, 3, 0.5)], [Vector3(5, 1.5, 7.25), Vector3(5, 3, 0.5)], [Vector3(2.75, 1.5, 5), Vector3(0.5, 3, 4)], [Vector3(7.25, 1.5, 5), Vector3(0.5, 3, 4)]]:
+		courtyard.append(TerrainKit.box(wall[0], wall[1], 0.0, "stone", "structure"))
+	var main_area := {"points": [Vector3.ZERO], "radius": 2.0}
+	var spots := {"block": Vector3(-5, 1.2, -5), "tall": Vector3(5, 3, -5), "spire": Vector3(0, 12, -7), "near": Vector3(14.5, 0, 0), "far": Vector3(-18, 0, 0)}
+	var expected := {1.0: {"block": "baseline", "tall": "upgrade", "spire": "none", "near": "baseline", "far": "skilled"},
+		2.5: {"block": "upgrade", "tall": "upgrade", "spire": "none", "near": "skilled", "far": "upgrade"},
+		0.1: {"block": "baseline", "tall": "baseline", "spire": "baseline", "near": "baseline", "far": "baseline"}}
+	var grid := GenWalkGrid.build(terrain, [])
+	for gravity: float in [1.0, 2.5, 0.1]:
+		var reach := R.analyze(grid, grid.main_component(main_area), movement, gravity)
+		var tags := {}
+		var escapes := true
+		for spot: String in spots:
+			var p: Vector3 = spots[spot]
+			var r := reach.region_of_layer(grid.top_layer(grid.cell_at(Vector2(p.x + 0.25, p.z + 0.25))))
+			tags[spot] = R.MODE_NAMES[reach.tag(r)] if r >= 0 else "no region"
+			escapes = escapes and reach.escapable(r)
+		check(str(tags) == str(expected[gravity]) and escapes and reach.region_size.size() == 6 and reach.tag(reach.main_region) == R.WALK,
+			"reach: synthetic layout at %.1f× gravity tagged %s (expected %s), every region escapable, 6 regions" % [gravity, tags, expected[gravity]])
+	var walled := GenWalkGrid.build(courtyard, [])
+	var walled_reach := R.analyze(walled, walled.main_component(main_area), movement, 1.0)
+	var inside := walled_reach.region_of_layer(walled.top_layer(walled.cell_at(Vector2(5.25, 5.25))))
+	check(inside >= 0 and walled_reach.tag(inside) == R.UPGRADE and not walled_reach.escapable(inside) and walled_reach.region_void_edge[inside] == 0
+		and walled_reach.region_void_edge[walled_reach.main_region] == 1,
+		"reach: a courtyard walled in 3 m high is reached over its walls only with upgrades and has no escape (a trap)")
+	var geo := GenGeometry.of(courtyard)
+	check(R._flight_clear(geo, Vector3(0, 0, 0), Vector3(-5, 1.2, -5)) and not R._flight_clear(geo, Vector3(0, 0, 5), Vector3(5, 0, 5)),
+		"reach: a flight path over open floor is clear, through a 3 m wall it is not")
+	# The stage: passes the open layout, rejects the trap, a spawn without a walking exit and a main
+	# area that is only a corner of the arena.
+	var spawn := {"id": "spawn0", "slot": 0, "position": Vector3(-5.25, 0.05, 5.25), "yaw": 0.0, "refill": {"center": Vector3(-5.25, 1.2, 5.25), "size": Vector3(4, 3, 4)}, "view": Vector3(-5.25, 3, 9)}
+	var stage_run := func(pieces: Array, area: Dictionary, spawn_list: Array, gravity: float) -> Array:
+		var ctx := GenContext.create(GenDescriptor.create(1, 2), 0, false, 10000000)
+		ctx.values = {"movement": movement}
+		ctx.definition = {"terrain": pieces, "hazards": [], "main_area": area, "spawns": spawn_list, "gravity": gravity}
+		ctx.stage = "reach"
+		return [GenReachStage.new().run(ctx), ctx.definition.get("reach", {})]
+	var passed: Array = stage_run.call(terrain, main_area, [spawn], 1.0)
+	var record: Dictionary = passed[1]
+	var listed: Array = record.get("regions", [])
+	var shares: Dictionary = record.get("shares", {})
+	check(passed[0] == "" and float(record.get("gravity", 0.0)) == 1.0 and listed.size() == 6 and str(listed[0]["id"]) == "r0" and str(listed[0]["tag"]) == "walk"
+		and float(shares.get("main", 0.0)) > 0.8 and float(shares["main"]) <= float(shares["baseline"]) and float(shares["baseline"]) <= float(shares["skilled"])
+		and float(shares["skilled"]) <= float(shares["upgrade"]) and float(shares["upgrade"]) < 1.0,
+		"reach: the stage passes the open layout and writes its record (%s: %s)" % [passed[0], record])
+	var trapped: Array = stage_run.call(courtyard, main_area, [spawn], 1.0)
+	var heavy_run: Array = stage_run.call(terrain, main_area, [spawn], 2.5)
+	var lifted := spawn.duplicate(true)
+	lifted["position"] = Vector3(-5.25, 1.25, -5.25)
+	lifted["refill"]["center"] = Vector3(-5.25, 2.4, -5.25)
+	var stranded: Array = stage_run.call(terrain, main_area, [spawn, lifted], 1.0)
+	var island_spawn := spawn.duplicate(true)
+	island_spawn["position"] = Vector3(14.25, 0.05, 0.25)
+	island_spawn["refill"]["center"] = Vector3(14.25, 1.2, 0.25)
+	var cornered: Array = stage_run.call(terrain, {"points": [Vector3(14.5, 0, 0)], "radius": 1.0}, [island_spawn], 1.0)
+	check(str(trapped[0]).begins_with("trap region") and heavy_run[0] == "" and float((heavy_run[1] as Dictionary)["gravity"]) == 2.5
+		and str(stranded[0]).contains("no walking exit") and str(cornered[0]).begins_with("main region only"),
+		"reach: the stage rejects a trap, a spawn without a walking exit and a cornered main area, and reads the arena gravity (%s | %s | %s)" % [trapped[0], stranded[0], cornered[0]])
+	# Generated arenas: every family passes with its record; the record rebuilt from the definition
+	# alone is identical (no hidden state); no trap; every spawn on the main region.
+	var saved := cfg.topology_weights
+	var problems: PackedStringArray = []
+	var report: PackedStringArray = []
+	var heavy_traps := 0
+	for family: String in GenTopologyStage.FAMILY_IDS:
+		var weights := PackedFloat64Array()
+		weights.resize(GenTopologyStage.FAMILY_IDS.size())
+		weights.fill(0.0)
+		weights[GenTopologyStage.FAMILY_IDS.find(family)] = 1.0
+		cfg.topology_weights = weights
+		var gen := ArenaGenerator.standard()
+		var tag_counts := [0, 0, 0, 0, 0]
+		for i in 4:
+			var result := gen.generate(GenDescriptor.create(4400 + i * 6151, 2 + (i * 5) % 7))
+			if not result.ok():
+				problems.append("%s seed %d: %s" % [family, i, result.error])
+				continue
+			var def := result.definition
+			var rec: Dictionary = def.get("reach", {})
+			var again := GenReachStage.new()
+			var ctx := GenContext.create(GenDescriptor.create(1, 2), 0, false, 100000000)
+			ctx.values = {"movement": movement}
+			ctx.definition = {"terrain": def["terrain"], "hazards": def["hazards"], "main_area": def["main_area"], "spawns": def["spawns"]}
+			ctx.stage = "reach"
+			var why := again.run(ctx)
+			if why != "" or str(ctx.definition.get("reach")) != str(rec):
+				problems.append("%s seed %d: record not reproduced (%s)" % [family, i, why])
+				continue
+			var reach: GenReach = ctx.cache["reach"]
+			var rec_shares: Dictionary = rec["shares"]
+			if float(rec_shares["main"]) < GenReachStage.MIN_MAIN_SHARE or float(rec["gravity"]) != 1.0:
+				problems.append("%s seed %d: main share %s" % [family, i, rec_shares["main"]])
+			var last := -1
+			for entry: Dictionary in rec["regions"]:
+				var r := int(str(entry["id"]).substr(1))
+				var at: Vector3 = entry["point"]
+				var layer := -1
+				var cell := reach.grid.cell_at(Vector2(at.x, at.z))
+				for l in range(reach.grid.cell_start[cell], reach.grid.cell_start[cell + 1]):
+					if absf(reach.grid.layer_height[l] - at.y) < 0.01:
+						layer = l
+				if r <= last or int(entry["cells"]) < GenReachStage.TAG_CELLS or R.MODE_NAMES.find(str(entry["tag"])) < 0 or layer < 0 or reach.region_of_layer(layer) != r:
+					problems.append("%s seed %d: region entry %s" % [family, i, entry])
+				last = r
+				tag_counts[R.MODE_NAMES.find(str(entry["tag"]))] += 1
+			for r in reach.region_size.size():
+				if not reach.escapable(r) and reach.region_size[r] >= GenReachStage.TRAP_CELLS:
+					problems.append("%s seed %d: trap region %d" % [family, i, r])
+			for s: Dictionary in def["spawns"]:
+				if GenReachStage.spawn_error(reach.grid, reach, s) != "":
+					problems.append("%s seed %d: %s" % [family, i, GenReachStage.spawn_error(reach.grid, reach, s)])
+			var heavy_reach := R.analyze(reach.grid, reach.region_component[reach.main_region], movement, 2.5)
+			for r in heavy_reach.region_size.size():
+				if not heavy_reach.escapable(r) and heavy_reach.region_size[r] >= GenReachStage.TRAP_CELLS:
+					heavy_traps += 1
+		report.append("%s %s" % [family, tag_counts])
+	cfg.topology_weights = saved
+	check(problems.is_empty(), "reach: generated arenas of every family pass with a reproducible record, no trap, spawns on the main region (listed region tags walk/baseline/skilled/upgrade/none: %s; traps at 2.5× gravity, which PBZ-093 validates: %d)%s"
+		% [", ".join(report), heavy_traps, "" if problems.is_empty() else ": " + "; ".join(problems.slice(0, 6))])

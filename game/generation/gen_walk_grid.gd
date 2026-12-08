@@ -34,6 +34,9 @@ const FACE_Y := 0.05
 const STEP_BELOW := 0.002
 ## Faces within this distance of a solid's bottom touch it (contact counts as inside).
 const TOUCH := 0.001
+## layer_edge bits.
+const EDGE := 1
+const VOID := 2
 
 var origin := Vector2.ZERO  ## world x/z of cell (0, 0)'s centre
 var nx := 0
@@ -47,6 +50,11 @@ var layer_ceiling := PackedFloat32Array()
 var usable := PackedByteArray()
 var component := PackedInt32Array()
 var component_sizes := PackedInt32Array()
+## PBZ-086: per layer EDGE when a 4-neighbour column holds no layer joined to it (the layer borders
+## a drop, a wall, a gap or the void) | VOID when a 4-neighbour column is empty or off the grid;
+## per component the mean x/z of its layers.
+var layer_edge := PackedByteArray()
+var component_center := PackedVector2Array()
 var geometry: GenGeometry
 
 
@@ -226,8 +234,9 @@ func main_component(main_area: Dictionary) -> int:
 	return best
 
 
-## Breadth-first labelling of usable layers joined through their columns' 4-neighbourhood
-## (joined() inlined: this is the grid's hot loop).
+## Breadth-first labelling of usable layers joined through their columns' 4-neighbourhood, with
+## each usable layer's edge bits and each component's mean x/z (joined() inlined: this is the
+## grid's hot loop).
 func _label_components(ctx: GenContext) -> bool:
 	var queue := PackedInt32Array()
 	var labels := component
@@ -236,7 +245,12 @@ func _label_components(ctx: GenContext) -> bool:
 	var heights := layer_height
 	var ceilings := layer_ceiling
 	var flags := usable
+	var edges := PackedByteArray()
+	edges.resize(flags.size())
+	edges.fill(0)
 	var sizes := PackedInt32Array()
+	var centers := PackedVector2Array()
+	var total := nx * nz
 	for start in flags.size():
 		if flags[start] == 0 or labels[start] >= 0:
 			continue
@@ -245,27 +259,43 @@ func _label_components(ctx: GenContext) -> bool:
 		queue.append(start)
 		labels[start] = label
 		var head := 0
+		var sum_x := 0
+		var sum_z := 0
 		while head < queue.size():
 			var a := queue[head]
 			head += 1
 			if ctx != null and head % 256 == 0 and not ctx.work(256):
 				return false
 			var cell := cells[a]
-			var ix := cell % nx
+			var iz := int(float(cell) / nx)
+			var ix := cell - iz * nx
+			sum_x += ix
+			sum_z += iz
 			var ha := heights[a]
 			var ca := ceilings[a]
+			var bits := 0
 			for n in 4:
 				var j := cell + 1 if n == 0 else (cell - 1 if n == 1 else (cell + nx if n == 2 else cell - nx))
-				if (n == 0 and ix == nx - 1) or (n == 1 and ix == 0) or j < 0 or j >= nx * nz:
+				if (n == 0 and ix == nx - 1) or (n == 1 and ix == 0) or j < 0 or j >= total or starts[j + 1] == starts[j]:
+					bits |= EDGE | VOID
 					continue
+				var linked := false
 				for b in range(starts[j], starts[j + 1]):
-					if labels[b] >= 0 or flags[b] == 0:
+					if flags[b] == 0:
 						continue
 					var hb := heights[b]
 					if absf(ha - hb) <= RISE and minf(ca, ceilings[b]) - maxf(ha, hb) >= HEADROOM:
-						labels[b] = label
-						queue.append(b)
+						linked = true
+						if labels[b] < 0:
+							labels[b] = label
+							queue.append(b)
+				if not linked:
+					bits |= EDGE
+			edges[a] = bits
 		sizes.append(queue.size())
+		centers.append(origin + Vector2(float(sum_x), float(sum_z)) * CELL / float(queue.size()))
 	component = labels
 	component_sizes = sizes
+	component_center = centers
+	layer_edge = edges
 	return true

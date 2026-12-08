@@ -23,6 +23,9 @@ var work_budget := 0
 var stage_work := {}
 ## Short deterministic notes stages leave for diagnostics (never part of the definition).
 var notes: PackedStringArray = []
+## PBZ-086: derived data of this candidate that later stages reuse (the walk grid, the route
+## graph), never part of the definition; a fresh context per attempt, so nothing leaks.
+var cache := {}
 
 
 static func create(for_descriptor: GenDescriptor, attempt_index: int, is_fallback: bool, budget: int) -> GenContext:

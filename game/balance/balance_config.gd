@@ -226,7 +226,18 @@ func generation_values() -> Dictionary:
 	return {attempts = generation_attempts, work_budget = generation_work_budget,
 		size_weights = [size_weights_2, size_weights_3_4, size_weights_5_6, size_weights_7_8],
 		size_diameters = size_diameters, size_diameter_step = size_diameter_step, biome_weights = biome_weights,
-		topology_weights = topology_weights, lava_chance = lava_chance, lava_max_pools = lava_max_pools}
+		topology_weights = topology_weights, lava_chance = lava_chance, lava_max_pools = lava_max_pools,
+		movement = reach_movement()}
+
+
+## PBZ-086: the movement the reachability model assumes (GenReach): base gait, gravity, jump and
+## dodge, and the purchasable maximum (every jump and dodge charge at the highest jump height and
+## the longest dodge). Part of the generation profile: route validation decides which candidate passes.
+func reach_movement() -> Dictionary:
+	const TOP := 1000  # beyond every capped level: the capped upgrades' maximum
+	return {move_speed = move_speed, gravity = gravity, jump_speed = jump_speed, dodge_impulse = dodge_impulse,
+		upgrade_jumps = jump_charges_at(TOP), upgrade_jump_speed = jump_speed_at(TOP),
+		upgrade_dodges = dodge_charges_at(TOP), upgrade_dodge_impulse = dodge_impulse_at(TOP)}
 
 
 func _init() -> void:

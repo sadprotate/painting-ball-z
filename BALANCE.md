@@ -237,6 +237,8 @@ Initial selection weights, conditional on compatible geometry: no objectives 35%
 
 Initial lethal-surface density (PBZ-084, provisional): an arena has lava with chance 0.35, then at most 4 pools (fewer where the terrain has no suitable flat ground), together at most 10% of the arena's disc (`lava_chance`, `lava_max_pools`; generation.md "Hazards and the void boundary"). Tune with playtests; the generator may select none.
 
+Route validation (PBZ-086) assumes the movement values of §3 and the purchasable maxima of §5 (`BalanceConfig.reach_movement()`, part of the generation profile): retuning them changes which arenas pass and the profile digest of saved seeds. Its safety margins are generator constants (generation.md "Reachability and route tags").
+
 Reuse the proposed size weights in PROCEDURAL_GENERATION.md §4.1, not an independent duplicate configuration. Initial effective traversal diameters: small 35–55 m, medium 55–85 m, large 85–125 m, huge 125–180 m, adapted for vertical/interior/floating topology. These are trial ranges, not hard geometric dimensions. Validate encounter frequency and refill travel time rather than simply enlarging bounds. Sunny only. No special world modifiers, bots, weather or paintball destruction.
 
 ## 10. Economy and reward model

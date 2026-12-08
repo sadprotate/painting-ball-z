@@ -119,6 +119,7 @@ func _run() -> void:
 	await _bunny_hop_checks()
 	await _environment_checks()
 	await _gravity_checks()
+	await _reach_checks()
 	await _contact_checks()
 	await _impulse_checks()
 	await _embedding_checks()
@@ -1002,6 +1003,51 @@ func _gravity_checks() -> void:
 			"gravity × %.1f: jump apex and air time" % m, "%.2f m in %.2f s (expected %.2f m, %.2f s)" % [apex - y0, air, h, t])
 	player.refresh_movement_stats({}, 1.0)
 	await _frames(20)
+
+
+## PBZ-086: the generator's reach model (GenReach) is conservative against the real character: at
+## 1× and 2.5× gravity a running jump clears the model's baseline gap and lands on its baseline
+## ledge at the model's distance, and a jump with an air dodge clears its skilled gap. Lanes east
+## of the course (x 110 and beyond, over the void), one per check.
+func _reach_checks() -> void:
+	var movement := Balance.active().reach_movement()
+	var lane := 0
+	for m: float in [1.0, 2.5]:
+		var table := GenReach.mode_table(movement, m)
+		var ledge := float((table[GenReach.BASELINE] as Array)[0])
+		for spec: Array in [[GenReach.BASELINE, 0.0, "baseline gap"], [GenReach.SKILLED, 0.0, "skilled gap"], [GenReach.BASELINE, ledge, "baseline ledge"]]:
+			var mode: int = spec[0]
+			var rise: float = spec[1]
+			var gap := GenReach.reach_of(table, mode, rise)
+			var z := 10.0 + lane * 8.0
+			lane += 1
+			_box(Vector3(20, 1, 4), Vector3(120, -0.5, z))  # takeoff: x 110..130, top 0
+			_box(Vector3(12, 1, 4), Vector3(130.0 + gap + 6.0, rise - 0.5, z))  # landing: from 130 + gap, top at the rise
+			player.refresh_movement_stats({}, m)
+			player.reset_dodges()
+			await _place(Vector3(112, 0.05, z))
+			player.rotation.y = -PI / 2.0  # forward +X
+			player.input.move = Vector2(0, 1)
+			await _walk_until(func() -> bool: return player.global_position.x >= 129.7, 5.0)
+			player.input.press("jump")
+			if mode == GenReach.SKILLED:
+				await _frames(3)
+				player.input.press("dodge")
+			var landed := false
+			for i in int(FPS * 4.0):
+				await get_tree().physics_frame
+				if player.global_position.y < rise - 3.0:
+					break
+				if player.grounded and player.global_position.x > 130.5:
+					landed = true
+					break
+			var at := player.global_position
+			player.input.move = Vector2.ZERO
+			_check(landed and at.x > 130.0 + gap and absf(at.y - rise) < 0.1, "reach model × %.1f: %s %.2f m%s" % [m, spec[2], gap, " up %.2f m" % rise if rise > 0.0 else ""],
+				"landed at x %.2f y %.2f (edge 130 + %.2f)" % [at.x, at.y, gap])
+	player.refresh_movement_stats({}, 1.0)
+	player.reset_dodges()
+	await _frames(10)
 
 
 ## PBZ-021: from the south-west corner facing north-east, walk, dodge (optional) and jump, then press jump while

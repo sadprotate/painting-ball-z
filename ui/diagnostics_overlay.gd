@@ -92,6 +92,7 @@ func _process(delta: float) -> void:
 		"Match options: %s%s" % [MatchSetup.describe(), " (solo start allowed)" if MatchSetup.solo_allowed() else ""],
 		"Match phase: %s" % MatchPhases.describe(),
 		"Arena: %s · map %s" % [MatchArena.describe(), WorldSync.map_identity().get_file()],
+		"Portals: %s" % PortalViews.describe_current(),
 		"Respawns: %s" % Respawns.describe(),
 		"Collapses: %s" % Collapses.describe(),
 		"Score: %s" % ScoreLedger.describe(),

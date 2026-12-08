@@ -7669,7 +7669,8 @@ func _watch_proxy(body: PlayerCharacter, mark_name: String, timeout_sec: float) 
 ## host walks through it: the client's proxy of the host steps across once and settles where the
 ## host stopped; (C) PBZ-102 (CMB-14): the host, 6 m in front of the portal, shoots the client
 ## standing 4 m in front of its exit through the opening: the host's flight passes the portal and
-## hits the client, pushing it away from the exit (along the ball's turned motion). With
+## hits the client, pushing it away from the exit (along the ball's turned motion); PBZ-103: there
+## the host's camera has a live view through the portal from its eye carried through the link. With
 ## --net-impair the same holds under latency, jitter and loss.
 func _host_portal_gen() -> bool:
 	MatchArena.test_seed = _portal_seed()
@@ -7741,6 +7742,19 @@ func _host_portal_gen() -> bool:
 	WorldSync.teleport_player(mine, net.frames[0] * Vector3(0.0, 0.05, 6.0), yaw)
 	if not await _step("portal: the host stands in front of the portal", func() -> bool:
 			return me.grounded and me.velocity.length() < 0.5, 5): return false
+	# PBZ-103: the host's own camera gets a live view through the portal from its eye carried through
+	# the link; the camera skips the self layer and holds the live flag.
+	var views := WorldSync.world.get_node("Portals") as PortalViews
+	var cam := get_viewport().get_camera_3d()
+	var viewed := await _step("portal (view): the host sees through the portal: a live view from its eye carried through the link", func() -> bool:
+			var through := views.view_camera(0)
+			var expected := PortalViews.window_view(net, 0, cam.get_camera_transform().origin, 1.0)
+			return (views.is_live(0) and through != null and not expected.is_empty()
+				and through.transform.origin.distance_to((expected.transform as Transform3D).origin) < 0.05
+				and through.transform.basis.is_equal_approx((expected.transform as Transform3D).basis)
+				and (cam.cull_mask & PlayerCamera.SELF_LAYER) == 0 and (cam.cull_mask & PortalViews.LIVE_LAYER) != 0), 3)
+	_log("portal (view): %s" % views.describe())
+	ok = viewed and ok
 	# The client's torso as seen through the portal: its place carried back through the link.
 	var unfolded := net.frames[0] * Vector3(0.0, CHAINS_TORSO + 0.15, -4.0)
 	var shots_before := int(hits[0])

@@ -14,17 +14,29 @@ extends RefCounted
 ## Brightness multiplies the map's authored colour adjustment (black stays black).
 ## Outlines (PBZ-083): the stylized outline pass (OutlinePass) follows `graphics/outlines` itself:
 ## Low uses depth edges only, Medium and above add normal creases.
+## Portal views (PBZ-103): PortalViews reads `graphics/portal_views` every frame (portal_views()).
 
 const DEFAULT_PRESET := "medium"
 const PRESETS := {
 	low = {"graphics/shadow_quality": "low", "graphics/anti_aliasing": "off", "graphics/ambient_occlusion": "off", "graphics/bloom": false,
-		"graphics/outlines": "low"},
+		"graphics/outlines": "low", "graphics/portal_views": "low"},
 	medium = {"graphics/shadow_quality": "medium", "graphics/anti_aliasing": "off", "graphics/ambient_occlusion": "off", "graphics/bloom": false,
-		"graphics/outlines": "high"},
+		"graphics/outlines": "high", "graphics/portal_views": "medium"},
 	high = {"graphics/shadow_quality": "high", "graphics/anti_aliasing": "msaa2", "graphics/ambient_occlusion": "medium", "graphics/bloom": true,
-		"graphics/outlines": "high"},
+		"graphics/outlines": "high", "graphics/portal_views": "high"},
 	ultra = {"graphics/shadow_quality": "ultra", "graphics/anti_aliasing": "msaa4", "graphics/ambient_occlusion": "high", "graphics/bloom": true,
-		"graphics/outlines": "high"},
+		"graphics/outlines": "high", "graphics/portal_views": "high"},
+}
+## PBZ-103 (PROCEDURAL_GENERATION.md §7 "Cap recursive render depth, visible portal camera count and
+## render resolution through graphics settings", PERF-02; generation.md "Portal views"): live views
+## through portals per level: views rendered at once (0: the portals' coloured surfaces only), the
+## render height cap (px) and the share of the opening's height on screen rendered. Views never
+## recurse at any level (a portal seen in a view shows its surface).
+const PORTAL_VIEWS := {
+	off = {views = 0, height = 0, scale = 0.0},
+	low = {views = 1, height = 384, scale = 0.5},
+	medium = {views = 2, height = 768, scale = 0.75},
+	high = {views = 4, height = 1080, scale = 1.0},
 }
 const SHADOWS := {
 	low = {directional = 1024, positional = 1024, filter = RenderingServer.SHADOW_QUALITY_HARD},
@@ -86,6 +98,16 @@ static func sync_preset() -> void:
 		_selecting = false
 
 
+## PBZ-103: the portal view values of the current `graphics/portal_views` level, with `level`.
+static func portal_views() -> Dictionary:
+	var key := str(Settings.get_setting("graphics/portal_views"))
+	if not PORTAL_VIEWS.has(key):
+		key = "medium"
+	var values: Dictionary = (PORTAL_VIEWS[key] as Dictionary).duplicate()
+	values.level = key
+	return values
+
+
 static func shadow_quality() -> String:
 	var value := str(Settings.get_setting("graphics/shadow_quality"))
 	return value if SHADOWS.has(value) else "medium"
@@ -111,9 +133,9 @@ static func apply(viewport: Viewport = null) -> void:
 
 static func apply_all() -> void:
 	apply()
-	AppLog.info("graphics", "Graphics: preset %s, shadows %s, AA %s, AO %s, bloom %s." % [Settings.get_setting("graphics/preset"),
+	AppLog.info("graphics", "Graphics: preset %s, shadows %s, AA %s, AO %s, bloom %s, portal views %s." % [Settings.get_setting("graphics/preset"),
 		shadow_quality(), Settings.get_setting("graphics/anti_aliasing"), Settings.get_setting("graphics/ambient_occlusion"),
-		"on" if Settings.get_setting("graphics/bloom") else "off"])
+		"on" if Settings.get_setting("graphics/bloom") else "off", portal_views().level])
 
 
 ## The environment of the 3D world being shown (the match map's WorldEnvironment), or null.

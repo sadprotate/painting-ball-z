@@ -720,7 +720,7 @@ Shapes and clearances are generator constants (generator version), as for lava.
   - PBZ-104 brings portals and frames into the reach model (portal transitions, spawn paths).
 - **Mountains.** The mountain families have practically no level ground of that size, so they get no portals (like moving platforms and bridges). Portal-heavy layouts are PBZ-104.
 
-**Arena:** `GeneratedArena.setup` builds `portals` (`PortalNetwork.of(features)`). Each opening gets a translucent membrane in its group's colour, visible from the front only ("Portal_<id>", unshaded, no shadow, meta `feature_id`). This is a development look until the portal views of PBZ-103. The frames are terrain (collision and look). Teardown frees everything with the arena.
+**Arena:** `GeneratedArena.setup` builds `portals` (`PortalNetwork.of(features)`) and its `PortalViews` ("Portals"): each pocket is lined with a surface ("Portal_<id>", meta `feature_id`) showing the view through the portal or its group's colour ("Portal views (PBZ-103)" below). The frames are terrain (collision and look). Teardown frees everything with the arena.
 
 **Measured:**
 - Unit test, portals forced on (`portal_max_groups` 3, `portal_ring_share` 0.5), 5 arenas per family: 21 groups (10 rings), 52 portals, 2 off the main region; none on the mountain families.
@@ -749,9 +749,76 @@ Shapes and clearances are generator constants (generator version), as for lava.
 
 **Outstanding:**
 - Traversal of players (PBZ-101, movement.md "Portal traversal") and paintballs (PBZ-102, combat.md "Portals"): implemented.
-- Views through portals and the final look of frames and surfaces (PBZ-103, PBZ-180).
+- Views through portals: implemented (PBZ-103, "Portal views"); the final look of frames and surfaces: PBZ-180.
 - Portal-heavy layouts, possibly with plinths on slopes, and spawn paths through portals (PBZ-104).
 - Readability of the frames in play: HUMAN TEST REQUIRED.
+
+## Portal views (PBZ-103)
+
+**Purpose (GAME.md §9.2 "Players can see through portals ... Avoid ... excessive recursive rendering", PROCEDURAL_GENERATION.md §7 "Render the destination with appropriately transformed camera orientation; preserve visibility/readability and avoid rendering unlimited recursive views" and "Cap recursive render depth, visible portal camera count and render resolution through graphics settings. Lower quality may simplify presentation but cannot change authoritative gameplay paths or collision", GEN-10, PERF-02):** what a player sees in a portal's opening is the world beyond its exit, at a bounded cost chosen in the graphics settings.
+
+**Code:** `game/arena/portal_views.gd` (`PortalViews`, the "Portals" node of `GeneratedArena`), `game/arena/portal_surface.gdshader`; `GraphicsSettings.PORTAL_VIEWS` and `portal_views()`; setting `graphics/portal_views` (settings_ui.md "Graphics"); `PlayerCamera.SELF_LAYER` (player.md); F3 `Portals:` line (`PortalViews.describe_current()`).
+
+**Surfaces:** every pocket is lined with an inward box ("Portal_<id>", inset `INSET` 1 cm from the frame, no shadow, meta `feature_id`). Its shader carries each fragment's view ray to the opening plane, so whatever part of the lining a ray meets, it shows the point of the opening the ray passed. The surface shows:
+- **a live view** to the local camera when the portal holds one this frame (`live`) and the camera's cull mask holds `LIVE_LAYER` (render layer 17; the player's camera has every layer by default, no mesh is on it);
+- **otherwise its group's colour** with a slow swirl, flat on the opening. Portal cameras lack `LIVE_LAYER`, so a portal seen through a portal always shows this surface: views never recurse.
+- A rim in the group's colour (`RIM` 0.12 m) and a light tint of a live view (`TINT` 12 %) keep every opening readable.
+- Unshaded and without fog: the view carries the fog of its whole distance.
+
+**Window views (`window_view`, `apply_window`):** the view camera stands at the eye carried through the link (`transforms[i] * eye`), with the exit's frame turned half a turn (facing out of the exit's front). Its off-axis frustum (`Camera3D.set_frustum`):
+- the near plane lies exactly on the exit's opening (the eye's distance to the entry's opening; at least `MIN_NEAR` 2 cm), so everything behind the exit (its pocket, slab and any terrain) is clipped;
+- the window is the opening (height = opening height, centre offset by the eye's position before the opening; width from the view's aspect, `window`).
+
+So the image maps onto the opening one to one, exactly for any eye in front of it. Godot 4.7 has no oblique or custom projection; this construction needs neither. No view exists from behind an opening (its back is the frame's slab).
+
+**Pass-through view:** while the eye is inside a pocket (the camera sits ahead of the body's centre, so it crosses the plane a frame before the body traverses), the portal's surface samples a full-screen view from the eye carried through the link, with the camera's own lens, at the screen position (`screen_mode`; no rim or tint). The view then continues seamlessly when the body passes. One extra SubViewport (`_pass`), sized to the screen × the level's share.
+
+**Budget (`plan_views`, every frame after the camera moved, `PROCESS_PRIORITY` 1000):**
+- Candidates are portals in front of the eye, in the camera frustum (bounding sphere of the opening; conservative) and at least `MIN_SCREEN_PX` 24 px tall on screen.
+- They are ranked by height on screen. A portal holding a view counts `KEEP_BONUS` 1.25 × larger, so views do not flicker between rivals of similar size.
+- Candidates are taken one at a time until the level's `views` are filled. A candidate is skipped when all five probe rays (`PROBES`, 5 cm in front of the opening) meet world geometry; rays are cast only for candidates examined.
+- Each view renders at the smallest of `HEIGHT_STEPS` (128–1080 px) at least the opening's height on screen × the level's `scale`, up to the level's `height` cap. Its width follows the opening's shape, and it is resized only when the step changes.
+- Idle views do not render (`UPDATE_DISABLED`); fewer views or "off" free them.
+
+| Level | Views | Height cap | Scale | Preset |
+| --- | --- | --- | --- | --- |
+| off | 0 (surfaces only) | — | — | — |
+| low | 1 | 384 px | 0.5 | Low |
+| medium | 2 | 768 px | 0.75 | Medium (default) |
+| high | 4 | 1080 px | 1.0 | High, Ultra |
+
+**Portal camera environment:** the world's environment duplicated, with glow and colour adjustment off (the local view applies them once to the whole screen), screen-space AO and IL off (cost), and linear tone mapping at exposure 1 (the local view maps tones once). Positional shadow atlas 0 in views.
+
+**Self in a view:** the local character's head is on `PlayerCamera.SELF_LAYER` (render layer 18) in first person. The player's camera skips that layer; the view cameras show it and its shadow is unchanged, so players see their whole selves through portals. Their arms keep the first-person pose.
+
+**Authority and replication:** presentation only. Every peer plans its own views from its own camera; nothing is networked, recovered or part of the signature. Lower levels change only what is drawn, never traversal, shots or collision.
+
+**Cost (CPU, measured headless in the debug build on a PC under load, unit `test_portal_views`, `tools`-free):** 24 portals all on screen with four views: planning about 0.05 ms and the whole update 0.15–0.25 ms per frame. In the e2e arena (5 portals, one view): 0.10 ms. The cost of rendering the views themselves (each a full scene pass at its resolution, with directional shadows) is NOT RUN (headless runs only during this run; PERF-02 measurement with the performance tasks, PBZ-158).
+
+**Tests:**
+- Unit `test_portal_views`:
+  - the surface shader compiles in the headless renderer with its parameters;
+  - window views through a pair with a rotated and elevated exit, for five eyes (near, far, off-centre, above the opening, closer than the minimum near plane): 27 points beyond the exit per eye; every one seen through the opening (at least 60 in all) projects where the eye's ray through the entry's opening meets it (worst error below 0.001 of the view); points just behind the exit are outside the frustum and points just in front inside; no view from behind;
+  - planning with three entries, their far exits and a pair behind the camera: the two largest openings get the medium level's views (3 tiny ones and 2 off-screen or behind ones none); a wall hiding the nearest moves its view to the next; one view stays with its holder against a slightly larger rival and moves to a 1.4 × larger one;
+  - an eye inside a pocket gets the pass-through view (screen mode, camera at the eye carried through the link); "off" frees every view; render height steps and caps;
+  - 24 portals give exactly four views at the high level (cost printed);
+  - the presets set the level (Low → low, Ultra → high, a changed level makes the preset Custom); the first-person head is on the self layer with its shadow and back on layer 1 in world view; the layers are distinct from the terrain and door layers.
+- `test_gen_portals`: the built arena holds one surface per portal.
+- ENet pair `host_portal_gen`/`client_portal_gen` (C) (testing_diagnostics.md): standing 6 m before a portal, the host's own camera gets a live view whose camera stands at its eye carried through the link (within 5 cm; breathing moves the eye), and the camera skips the self layer and holds the live flag. Clean and under 80 ± 30 ms lag and 5 % loss.
+- `portal_probe` 37/37 unchanged.
+
+**Decisions:** PBZ-103:
+- **Window views instead of screen-space views.** An off-axis camera whose near plane is the exit's opening clips behind the exit exactly (no oblique projection exists in Godot 4.7), and its texture is valid wherever the opening is seen from, so its resolution follows the opening's size on screen, not the screen's.
+- **A lined pocket instead of a membrane.** The lining shows the projected view on whatever inner face a ray meets: the image stays correct while the camera's near plane cuts the opening plane, and the pass-through view covers the frame before the body traverses.
+- **One level of views.** Deeper recursion would need a separate view per path (the same portal seen through two others needs two images), multiplying passes. Portals seen in a view show their coloured surface. This satisfies "avoid rendering unlimited recursive views" at every level.
+- **Budget by screen height with hysteresis**, occlusion only for the candidates examined.
+- **The head on its own layer** instead of shadow-only casting, so portal views show the whole local character.
+
+**Outstanding:**
+- GPU look and cost: views through rotated and elevated exits, the rim, the swirl surfaces, the pass-through moment, the self view, cost per level with several visible portals. NOT RUN (headless only; screenshot review and PERF-02 measurement with PBZ-158).
+- Final look of frames and surfaces: PBZ-180.
+- A player's body crossing the plane shows inside the opening until it traverses (the part past the plane is not drawn at the exit). Accepted: one frame or so.
+- Readability and feel of portal views in play: HUMAN TEST REQUIRED.
 
 ## Rejections, fallback and diagnostics (PBZ-087)
 

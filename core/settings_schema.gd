@@ -125,6 +125,10 @@ static func _graphics(s: Node) -> void:
 	s.define({id = "graphics/outlines", category = c, label = "Outlines", default = preset_default.call("graphics/outlines"),
 		options = ["off", "low", "high"], option_labels = ["Off", "Low", "High"],
 		help = "Stylized outlines around the world and players. Low costs less.", apply = sync})
+	# PBZ-103: live views through portals (PortalViews follows the level itself).
+	s.define({id = "graphics/portal_views", category = c, label = "Portal Views", default = preset_default.call("graphics/portal_views"),
+		options = ["off", "low", "medium", "high"], option_labels = ["Off", "Low", "Medium", "High"],
+		help = "How many portals show the view through them at once, and how sharp. Off shows coloured surfaces only.", apply = sync})
 	# Extension points, hidden in MFT (no textured content; materials use no anisotropic filter):
 	# a game with textures shows them with Settings.set_hidden(id, false) (Batch 05 Task 21).
 	s.define({id = "graphics/texture_quality", category = c, label = "Texture Quality", default = "high",

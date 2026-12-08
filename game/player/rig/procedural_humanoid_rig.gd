@@ -99,12 +99,14 @@ func _adopt(p: StickmanProportions) -> void:
 	head_radius = p.head_radius
 
 
+## First person (the local character): the head moves to PlayerCamera.SELF_LAYER, which the
+## player's camera skips while other cameras (PBZ-103 portal views) show it; it always casts its
+## shadow.
 func set_view_mode(local_first_person: bool) -> void:
 	super.set_view_mode(local_first_person)
-	var mode := GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if local_first_person \
-			else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	for mesh in _head_meshes:
-		mesh.cast_shadow = mode
+		mesh.layers = PlayerCamera.SELF_LAYER if local_first_person else 1
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 
 
 func set_tint(index: int) -> void:

@@ -5107,6 +5107,182 @@ func test_portal_traversal() -> void:
 			early, late, between, h_early, h_late, h_between])
 
 
+## PBZ-103 (GAME.md §9.2, PROCEDURAL_GENERATION.md §7, GEN-10, PERF-02): portal views. The surface
+## shader compiles; a window view's camera shows what lies beyond the exit exactly where the eye's
+## view ray through the entry's opening meets it (eyes near and far, off-centre, above the opening
+## and closer than the minimum near plane; a rotated, elevated exit), clips everything behind the
+## exit and gives no view from behind; views go to the openings largest on screen within the level's
+## budget, skipping hidden, tiny, off-screen and back-facing ones, and a held view stays against a
+## slightly larger rival; an eye inside a pocket gets the pass-through view; render heights follow
+## the steps and caps; "off" frees every view; presets set the level; the first-person head moves to
+## the self layer and keeps its shadow; the planning cost with 24 portals is measured.
+func test_portal_views() -> void:
+	var names: Array = PortalViews.SHADER.get_shader_uniform_list().map(func(u: Dictionary) -> String: return str(u.name))
+	check(["view_texture", "live", "screen_mode", "to_local", "opening", "window", "colour", "live_layer"].all(
+			func(n: String) -> bool: return names.has(n)),
+		"portal views: the surface shader compiles with its parameters; got %s" % str(names))
+	# Window views through a pair with a rotated, elevated exit.
+	var size := Vector3(PortalKit.WIDTH, PortalKit.HEIGHT, PortalKit.POCKET)
+	var net := PortalNetwork.of([FeatureKit.portal("portal0", Vector3.ZERO, size, 0.0, "portal1", "r0"),
+		FeatureKit.portal("portal1", Vector3(20, 6, -8), size, 1.1, "portal0", "r0")])
+	var holder := SubViewport.new()
+	holder.size = Vector2i(220, 300)
+	add_child(holder)
+	var cam := Camera3D.new()
+	holder.add_child(cam)
+	var aspect := 220.0 / 300.0
+	var worst := 0.0
+	var samples := 0
+	var clipped := true
+	var behind := PortalViews.window_view(net, 0, net.frames[0] * Vector3(0.2, 1.5, -0.3), aspect).is_empty()
+	for e: Vector3 in [Vector3(0.3, 1.6, 4.0), Vector3(-1.5, 2.5, 9.0), Vector3(0.8, 0.4, 0.5), Vector3(0.1, 1.5, 0.01), Vector3(4.0, 3.5, 2.0)]:
+		var view := PortalViews.window_view(net, 0, net.frames[0] * e, aspect)
+		PortalViews.apply_window(cam, view, 500.0)
+		var window: Vector2 = view.window
+		for bx: float in [-0.9, 0.0, 0.7]:
+			for by: float in [0.3, 1.5, 2.8]:
+				for bz: float in [0.5, 4.0, 30.0]:
+					# A point beyond the exit: the eye sees it where the ray to its unfolded place crosses the entry's opening.
+					var x := net.frames[1] * Vector3(bx, by, bz)
+					var u := net.inverse[0] * (net.inverse_links[0] * x)
+					var q := e.lerp(u, e.z / (e.z - u.z))
+					if absf(q.x) > size.x * 0.5 or q.y < 0.0 or q.y > size.y:
+						continue
+					var expected := Vector2(q.x / window.x + 0.5, 0.5 - (q.y - size.y * 0.5) / window.y)
+					worst = maxf(worst, (cam.unproject_position(x) / Vector2(holder.size)).distance_to(expected))
+					samples += 1
+		clipped = (clipped and not cam.is_position_in_frustum(net.frames[1] * Vector3(0.0, 1.5, -0.05))
+			and cam.is_position_in_frustum(net.frames[1] * Vector3(0.0, 1.5, 0.1)))
+	holder.queue_free()
+	check(behind and clipped and samples >= 60 and worst < 1e-3,
+		"portal views: a window view shows what lies beyond the exit where the eye's ray through the entry meets it, clips behind the exit, none from behind; %d samples, worst %.6f of the view, clipped %s, behind %s" % [
+			samples, worst, clipped, behind])
+	# Planning: three entries in a row facing the camera, their exits far away, a pair behind it.
+	var row := PortalNetwork.of([
+		FeatureKit.portal("p0", Vector3(0, 0, 0), size, 0.0, "q0", "r0"), FeatureKit.portal("q0", Vector3(0, 0, -150), size, 0.0, "p0", "r0"),
+		FeatureKit.portal("p1", Vector3(4, 0, 0), size, 0.0, "q1", "r0"), FeatureKit.portal("q1", Vector3(4, 0, -150), size, 0.0, "p1", "r0"),
+		FeatureKit.portal("p2", Vector3(-6, 0, 0), size, 0.0, "q2", "r0"), FeatureKit.portal("q2", Vector3(-6, 0, -150), size, 0.0, "p2", "r0"),
+		FeatureKit.portal("b0", Vector3(0, 0, 40), size, 0.0, "b1", "r0"), FeatureKit.portal("b1", Vector3(30, 0, 40), size, PI, "b0", "r0")])
+	var colours: Array[Color] = []
+	colours.resize(row.size())
+	colours.fill(Color.WHITE)
+	var views := PortalViews.build(row, colours)
+	add_child(views)
+	views.set_process(false)  # stepped by hand below
+	var screen := SubViewport.new()
+	screen.size = Vector2i(1920, 1080)
+	add_child(screen)
+	var eye := Camera3D.new()
+	eye.fov = 75.0
+	screen.add_child(eye)
+	eye.position = Vector3(0, 1.6, 20)
+	var two := {level = "medium", views = 2, height = 768, scale = 0.75}
+	var one := {level = "low", views = 1, height = 384, scale = 0.5}
+	views.update_views(eye, two)
+	var p0_view := PortalViews.window_view(row, 0, eye.global_position, PortalKit.WIDTH / PortalKit.HEIGHT)
+	var p0_cam := views.view_camera(0)
+	var budget_ok := (views.is_live(0) and views.is_live(2) and not views.is_live(4) and views.view_count() == 2
+		and int(views.stats.visible) == 6 and int(views.stats.small) == 3 and int(views.stats.occluded) == 0
+		and p0_cam != null and p0_cam.transform.is_equal_approx(p0_view.transform)
+		and (p0_cam.get_parent() as SubViewport).size.y == PortalViews.step_height(PortalKit.HEIGHT * (1080.0 * 0.5 / tan(deg_to_rad(37.5))) / 20.0, 0.75, 768))
+	var stats_two := str(views.stats)
+	# A wall hides p0: the next two take the views.
+	var wall := StaticBody3D.new()
+	wall.collision_layer = PlayerCharacter.WORLD_LAYER
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(3, 4, 0.5)
+	shape.shape = box
+	wall.add_child(shape)
+	wall.position = Vector3(0, 1.5, 10)
+	add_child(wall)
+	for k in 2:
+		await get_tree().physics_frame
+	views.update_views(eye, two)
+	var hidden_ok := not views.is_live(0) and views.is_live(2) and views.is_live(4) and int(views.stats.occluded) == 1
+	wall.queue_free()
+	for k in 2:
+		await get_tree().physics_frame
+	# One view (from none): the held one stays against a slightly larger rival, a much larger one takes it.
+	views.update_views(eye, {level = "off", views = 0, height = 0, scale = 0.0})
+	views.update_views(eye, one)
+	var first := views.is_live(0) and views.view_count() == 1
+	eye.position = Vector3(2.2, 1.6, 20)
+	views.update_views(eye, one)
+	var held := views.is_live(0) and not views.is_live(2)
+	eye.position = Vector3(4, 1.6, 4)
+	views.update_views(eye, one)
+	var taken := views.is_live(2) and not views.is_live(0)
+	check(budget_ok and hidden_ok and first and held and taken,
+		"portal views: the largest openings on screen get the level's views (tiny, behind and off-screen ones none), a hidden one is skipped, a held view stays against a slightly larger rival and yields to a much larger one; got %s, %s, %s, %s, %s (%s)" % [
+			budget_ok, hidden_ok, first, held, taken, stats_two])
+	# The eye inside p0's pocket: the pass-through view from the eye carried through the link.
+	eye.position = Vector3(0.2, 1.6, -0.1)
+	views.update_views(eye, one)
+	var through := views.view_camera(0)
+	var passing := (int(views.stats.passing) == 0 and through != null and views.is_live(0)
+		and through.transform.is_equal_approx(row.transforms[0] * eye.get_camera_transform())
+		and views.is_passing(0) and bool((views.surface(0).material_override as ShaderMaterial).get_shader_parameter("screen_mode")))
+	views.update_views(eye, {level = "off", views = 0, height = 0, scale = 0.0})
+	var off := views.view_count() == 0 and range(row.size()).all(func(i: int) -> bool: return not views.is_live(i))
+	var steps := (PortalViews.step_height(100.0, 0.75, 768) == 128 and PortalViews.step_height(500.0, 0.75, 768) == 384
+		and PortalViews.step_height(2000.0, 1.0, 1080) == 1080 and PortalViews.step_height(2000.0, 0.5, 384) == 384)
+	check(passing and off and steps,
+		"portal views: an eye inside a pocket gets the pass-through view (screen mode), off frees every view, render heights follow the steps and caps; got %s, %s, %s" % [
+			passing, off, steps])
+	views.queue_free()
+	# Cost: 12 pairs facing the camera, four views (occlusion probes included).
+	var many: Array = []
+	for k in 12:
+		many.append(FeatureKit.portal("m%d" % k, Vector3(-22 + k * 4, 0, 0), size, 0.0, "n%d" % k, "r0"))
+		many.append(FeatureKit.portal("n%d" % k, Vector3(-22 + k * 4, 0, -40), size, 0.0, "m%d" % k, "r0"))
+	var dense := PortalNetwork.of(many)
+	var dense_colours: Array[Color] = []
+	dense_colours.resize(dense.size())
+	dense_colours.fill(Color.WHITE)
+	var crowd := PortalViews.build(dense, dense_colours)
+	add_child(crowd)
+	crowd.set_process(false)
+	eye.position = Vector3(0, 1.6, 20)
+	var four := {level = "high", views = 4, height = 1080, scale = 1.0}
+	crowd.update_views(eye, four)
+	var started := Time.get_ticks_usec()
+	for k in 200:
+		crowd.update_views(eye, four)
+	var per_frame := float(Time.get_ticks_usec() - started) / 200.0
+	print("portal views: 24 portals, %d visible, 4 views: planning %.1f µs per frame" % [int(crowd.stats.visible), per_frame])
+	check(int(crowd.stats.live) == 4 and crowd.view_count() == 4 and int(crowd.stats.visible) == 24,
+		"portal views: 24 visible portals get exactly 4 views at the high level; got %s" % str(crowd.stats))
+	crowd.queue_free()
+	screen.queue_free()
+	# Presets choose the level; the first-person head moves to the self layer and keeps its shadow.
+	var saved := {}
+	for id: String in GraphicsSettings.PRESETS["medium"]:
+		saved[id] = Settings.get_setting(id)
+	Settings.set_setting("graphics/preset", "low")
+	var low_level := str(GraphicsSettings.portal_views().level)
+	Settings.set_setting("graphics/preset", "ultra")
+	var ultra_level := str(GraphicsSettings.portal_views().level)
+	Settings.set_setting("graphics/portal_views", "off")
+	var custom := str(Settings.get_setting("graphics/preset"))
+	for id: String in saved:
+		Settings.set_setting(id, saved[id])  # the preset follows the restored options
+	var rig := (load("res://game/player/rig/procedural_humanoid_rig.tscn") as PackedScene).instantiate() as ProceduralHumanoidRig
+	add_child(rig)
+	rig.set_view_mode(true)
+	var first_person := not rig._head_meshes.is_empty() and rig._head_meshes.all(func(m: GeometryInstance3D) -> bool:
+			return m.layers == PlayerCamera.SELF_LAYER and m.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
+	rig.set_view_mode(false)
+	var world_view := rig._head_meshes.all(func(m: GeometryInstance3D) -> bool: return m.layers == 1)
+	rig.queue_free()
+	var layers_apart := (PlayerCamera.SELF_LAYER & (PortalViews.LIVE_LAYER | TerrainBuilder.RENDER_LAYER | Door.PANEL_RENDER_LAYER)) == 0 \
+		and (PortalViews.LIVE_LAYER & (TerrainBuilder.RENDER_LAYER | Door.PANEL_RENDER_LAYER)) == 0 and PlayerCamera.SELF_LAYER < (1 << 20)
+	check(low_level == "low" and ultra_level == "high" and custom == "custom" and first_person and world_view and layers_apart,
+		"portal views: presets set the level (low %s, ultra %s, a changed level makes %s); the first-person head on the self layer with its shadow %s, back on layer 1 %s; layers apart %s" % [
+			low_level, ultra_level, custom, first_person, world_view, layers_apart])
+	await get_tree().process_frame
+
+
 ## PBZ-102 (GAME.md §9.2, GEN-10, CMB-14): paintballs through portals. A ball fired into a portal
 ## leaves its exit on the link's image of its flight (gravity keeps its direction) and counts its
 ## lifetime from the launch; a ball beside the opening or into the back of a portal passes nothing;
@@ -5254,7 +5430,7 @@ func test_gen_portals() -> void:
 		"portals: chance 0 and the fallback place none; a hand-made map has no network")
 	if sample == null:
 		return
-	# Built: the network and one membrane per portal; the frame is solid around an open pocket.
+	# Built: the network and one surface per portal (PBZ-103); the frame is solid around an open pocket.
 	var arena := (load(GeneratedArena.SCENE) as PackedScene).instantiate() as GeneratedArena
 	var setup_why := arena.setup(sample.descriptor, sample.definition, sample.summary())
 	var records := FeatureKit.of_kind(sample.definition["features"], "portal")
@@ -5263,7 +5439,7 @@ func test_gen_portals() -> void:
 		await get_tree().physics_frame
 	var space := arena.get_world_3d().direct_space_state
 	var net := arena.portal_network()
-	var built_ok := setup_why == "" and net.size() == records.size() and arena.get_node("Portals").get_child_count() == records.size()
+	var built_ok := setup_why == "" and net.size() == records.size() and (arena.get_node("Portals") as PortalViews).surface_count() == records.size()
 	var hits := PackedStringArray()
 	for i in records.size():
 		var record: Dictionary = records[i]

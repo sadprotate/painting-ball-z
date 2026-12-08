@@ -3,11 +3,17 @@ extends Node3D
 ## Local-only first-person camera rig of the controlled character (Painting Ball Z is first-person
 ## only; PBZ-010 removed the inherited third-person camera). The camera sits at the eyes, slightly
 ## in front of the head (pushed further forward when looking down so the torso, legs and feet are
-## visible); the rig hides only the head and keeps its shadow. Effects (head bob, hand sway,
+## visible); the head is on SELF_LAYER, which this camera skips (shadow kept; PBZ-103: portal
+## views show it). Effects (head bob, hand sway,
 ## breathing, landing dip, step smoothing) are presentation only. Player settings
 ## (docs/features/player.md "Camera settings"): camera/fov (vertical degrees), gameplay/head_bob
 ## (walk bob, breathing and the bob roll) and gameplay/screen_shake (landing dip and add_shake()).
 ## Developer defaults: CameraConfig (res://game/player/default_camera_config.tres).
+
+## PBZ-103: render layer of the local character's head in first person: the player's own camera
+## skips it (the view starts inside the head), every other camera (portal views, PortalViews) shows
+## it, and it keeps casting its shadow.
+const SELF_LAYER := 1 << 17
 
 var player: PlayerCharacter
 var config: CameraConfig
@@ -40,6 +46,7 @@ func _ready() -> void:
 	camera = Camera3D.new()
 	camera.near = float(config.option("near_clip"))
 	camera.fov = float(Settings.get_setting("camera/fov"))
+	camera.cull_mask &= ~SELF_LAYER
 	add_child(camera)
 	camera.current = true
 	player.landed.connect(_on_landed)

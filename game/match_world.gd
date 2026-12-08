@@ -145,6 +145,16 @@ func gravity_multiplier_value() -> float:
 	return clampf(gravity_multiplier, low, high)
 
 
+## PBZ-097: the moving platform with rider reference `index` (GeneratedArena), or null.
+func moving_platform(_index: int) -> MovingPlatform:
+	return null
+
+
+## PBZ-097: every moving platform of the map (GeneratedArena), in record order.
+func moving_platforms() -> Array[MovingPlatform]:
+	return []
+
+
 ## PBZ-035: whether spawn `index` has a gas refill zone.
 func has_refill_zone(index: int) -> bool:
 	return _refill_boxes.has(_spawn_key(index))

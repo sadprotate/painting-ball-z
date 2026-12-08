@@ -62,7 +62,7 @@ Actual implementation. Intended rules: GAME.md §§12–13 and PROCEDURAL_GENERA
 - `fork(label)`: a child stream keyed by SHA-256 of `pbz-fork:` + this key + label; never consumes the parent, so per-item streams (a structure, a tile) do not depend on how many values were drawn before.
 - `draws` counts consumed 32-bit values (diagnostics).
 
-**Streams (`GenStreams`):** `for_attempt(descriptor, attempt, fallback)`; a stream's key is the SHA-256 of `pbz-stream:` + request bytes (length-prefixed; `GenDescriptor.request_bytes()`, never the resolution) + attempt (LEB128) + fallback flag + name (length-prefixed UTF-8). Approved names (`NAMES`): size, biome, gravity, topology, terrain, structures, hazards, features, spawns, pads (PBZ-096), objectives, loot, decoration; an unknown name is reported as an error. Streams are created on first use; creation order does not matter. Every candidate attempt and the fallback have their own streams (a retry re-rolls everything, reproducibly). `draw_counts()` and `describe()` ("candidate 0 · draws: size 4, loot 4") serve diagnostics (PBZ-087: generation reports).
+**Streams (`GenStreams`):** `for_attempt(descriptor, attempt, fallback)`; a stream's key is the SHA-256 of `pbz-stream:` + request bytes (length-prefixed; `GenDescriptor.request_bytes()`, never the resolution) + attempt (LEB128) + fallback flag + name (length-prefixed UTF-8). Approved names (`NAMES`): size, biome, gravity, topology, terrain, structures, hazards, features, spawns, pads (PBZ-096), platforms (PBZ-097), objectives, loot, decoration; an unknown name is reported as an error. Streams are created on first use; creation order does not matter. Every candidate attempt and the fallback have their own streams (a retry re-rolls everything, reproducibly). `draw_counts()` and `describe()` ("candidate 0 · draws: size 4, loot 4") serve diagnostics (PBZ-087: generation reports).
 
 **Stable ordering (`GenOrder`):** `sorted_keys(dictionary)` (by canonical key encoding, whatever the insertion order), `stable_sorted(items, less)` (Godot's `sort_custom` is not stable: ties keep their original position), `vector_less(a, b)` (x, y, z on millimetre-quantized values). Generation code orders collections with them before drawing over them or writing them into an arena definition.
 
@@ -81,7 +81,7 @@ Actual implementation. Intended rules: GAME.md §§12–13 and PROCEDURAL_GENERA
 
 **Code:** `game/generation/arena_generator.gd` (`ArenaGenerator`), `gen_stage.gd` (`GenStage`), `gen_context.gd` (`GenContext`), `gen_result.gd` (`GenResult`); configuration through the generation profile (`BalanceConfig.generation_values()`: `generation_attempts` 8, `generation_work_budget` 1 000 000 work units per candidate).
 
-**Stages:** a `GenStage` (subclass overriding `run(ctx)`, or `GenStage.of(name, callable)`) reads the descriptor and the attempt's named streams (`ctx.rng(name)`), adds plain data to `ctx.definition` and returns "" or a short rejection reason. Stages hold no state; every attempt gets a fresh `GenContext`, so nothing a rejected candidate built leaks into the next. `ArenaGenerator.standard()` lists the stages in dependency order (selection, terrain, structures, features, spawns, objectives, loot, validation); each generation task adds its stage there when implemented (selection since PBZ-077, topology since PBZ-079, hazards since PBZ-084, features since PBZ-094, spawns since PBZ-085, reach since PBZ-086, pads since PBZ-096).
+**Stages:** a `GenStage` (subclass overriding `run(ctx)`, or `GenStage.of(name, callable)`) reads the descriptor and the attempt's named streams (`ctx.rng(name)`), adds plain data to `ctx.definition` and returns "" or a short rejection reason. Stages hold no state; every attempt gets a fresh `GenContext`, so nothing a rejected candidate built leaks into the next. `ArenaGenerator.standard()` lists the stages in dependency order (selection, terrain, structures, features, spawns, objectives, loot, validation); each generation task adds its stage there when implemented (selection since PBZ-077, topology since PBZ-079, hazards since PBZ-084, features since PBZ-094, spawns since PBZ-085, reach since PBZ-086, pads since PBZ-096, platforms since PBZ-097).
 
 **Order of `generate(request)`:**
 1. Request check (`request_error`): valid encoding, this generator version, the active generation profile (id and digest). A request that cannot be honoured fails at once, without running any stage (a saved seed of another version or profile is the seed library's decision, PBZ-090).
@@ -390,7 +390,7 @@ Shapes and clearances are generator constants (generator version), as for lava.
 
 **Purpose (PROCEDURAL_GENERATION.md §5 "Validate routes with actual baseline movement under the selected gravity", §8, §9 "Build a graph or equivalent validation model representing usable surfaces and movement transitions", GEN-05, GEN-11):** prove that every spawn exits to the main fighting area and that the usable arena is connected for starting players, reject arenas with traps, and tag every walkable region with the easiest movement that reaches it (accessibility tags for diagnostics and for objective and parkour loot placement, PBZ-10x). Tags are not gameplay restrictions.
 
-**Code:** `game/generation/gen_reach.gd` (`GenReach`: movement model, transitions, route modes), `game/generation/stages/gen_reach_stage.gd` (`GenReachStage`, stage `reach`, no random stream; sixth in `ArenaGenerator.standard()`), `BalanceConfig.reach_movement()` (the movement values in the generation profile, `movement`), `GenContext.cache` (per-candidate derived data: the spawn stage's walk grid and the reach graph, never part of the definition; the pad stage, PBZ-096, reads both), `GenWalkGrid.layer_edge` and `component_center` (computed while labelling); `tools/arena_map.gd --reach=1 [--gravity=<m>]` colours top surfaces by tag. The player probe's "reach model" lanes check the model against the real character.
+**Code:** `game/generation/gen_reach.gd` (`GenReach`: movement model, transitions, route modes), `game/generation/stages/gen_reach_stage.gd` (`GenReachStage`, stage `reach`, no random stream; sixth in `ArenaGenerator.standard()`), `BalanceConfig.reach_movement()` (the movement values in the generation profile, `movement`), `GenContext.cache` (per-candidate derived data: the spawn stage's walk grid and the reach graph, never part of the definition; the pad stage, PBZ-096, and the platform stage, PBZ-097, read both), `GenWalkGrid.layer_edge` and `component_center` (computed while labelling); `tools/arena_map.gd --reach=1 [--gravity=<m>]` colours top surfaces by tag. The player probe's "reach model" lanes check the model against the real character.
 
 **Regions and transitions:** regions are the walk grid's components of at least `MIN_CELLS` 4 usable layers (1 m²; smaller ones are cover tops, posts and slivers) plus the main component (the main region: where every spawn lies). Inside a region the player walks. Between regions, boundary points (layers with a 4-neighbour column holding no layer joined to them, thinned to one per region and 1 m square) are paired within `MAX_REACH` 8 m (spatial buckets of 2 m, nearest buckets first); a pair is a transition of the easiest mode whose ballistic reach covers its rise and horizontal distance at the arena's gravity, if a box-shaped flight path (up from the takeoff to head height above the higher end, across at chest height, down onto the landing) misses every terrain triangle. Per ordered region pair the easiest mode found is kept; up to 16 blocked paths per pair and 2 per point and target region are tried before giving up. Falls count as transitions (no fall damage).
 
@@ -468,7 +468,7 @@ Shapes and clearances are generator constants (generator version), as for lava.
 - Unit `test_gen_pads`:
   - densities and the speed range are in the generation profile, and out-of-range values and an inverted range are refused;
   - the solver lands on its target within 1 cm for both arcs over five cases, including ×0.5, ×1.5 and ×0.1 gravity, within the range and the lift; unreachable and too-close targets are refused;
-  - pads forced on, 5 arenas per family. Ids, pieces (a step at the record height), speed and lift hold. The quantized launch reaches the target within 5 cm. The flight is clear of the terrain without the pads' pieces. The pad stands on the main region; the landing area is level open ground with a way back. All clearances hold, and generation is deterministic. Totals: 28 pads over 40 arenas, 2 landing off the main region;
+  - pads forced on, 5 arenas per family. Ids, pieces (a step at the record height), speed and lift hold. The quantized launch reaches the target within 5 cm. The flight is clear of the terrain without the pads' pieces. The pad stands on the main region; the landing area is level open ground with a way back. All clearances hold, and generation is deterministic. Totals: 33 pads over 40 arenas, 1 landing off the main region (28 and 2 before PBZ-097's new profile keys changed every seed's arena);
   - chance 0 places none;
   - 8 malformed records are refused;
   - built arena: one `LaunchPad` per record with the record's launch velocity, sampled at the pad and found by the host's pad search, a solid pad at the record height and the landing ring at the target.
@@ -486,6 +486,86 @@ Shapes and clearances are generator constants (generator version), as for lava.
 - Feel of pads in play: HUMAN TEST REQUIRED.
 - Real EOS: HUMAN TEST REQUIRED.
 
+## Moving platforms (PBZ-097)
+
+**Purpose (PROCEDURAL_GENERATION.md §6 "Moving platforms: predetermined paths and timing; synchronized movement and rider behavior", GAME.md §9.2, GEN-09, MOV-10):** generated arenas get platforms that shuttle on a fixed path between two docks across a gap: a void, a drop, the hole of a donut, the street between roofs. Their motion is a pure function of the arena clock, so every peer computes the same place without replicating anything. Riders are carried by the physics engine, the host accepts their rides, and every peer shows a rider moving with the platform.
+
+**Code:**
+- `game/generation/stages/gen_platform_stage.gd` (`GenPlatformStage`, stage `platforms`, stream `platforms`; eighth in `ArenaGenerator.standard()`, after pads). It provides `dock_layers`, `edge_toward`, `far_dock`, `dock_area_ok`, `end_gap`, `footprint_clear`, `path_clear`, `slab_reach`, `segment_distance` and `segments_distance`.
+- `FeatureKit` (`platform`, `platform_period`, `platform_progress`, `platform_top`, `platform_velocity`, `platform_peak_speed`; limits `MAX_PLATFORM_SIDE`, `MAX_PLATFORM_THICKNESS`, `PLATFORM_PATH`, `PLATFORM_MOVE`, `MAX_PLATFORM_DWELL`, `MAX_PLATFORM_SPEED`).
+- `game/environment/moving_platform.gd` (`MovingPlatform`, an `AnimatableBody3D`); `GeneratedArena._platform_nodes`, `moving_platform(index)`, `moving_platforms()` (`MatchWorld` returns none).
+- The arena clock `MatchPhases.arena_ms()` (match.md "Arena clock"); the rider's state bytes 38–42 (player.md "Network synchronization"); the host's ride and carrier checks in `WorldSync` (movement.md "Moving platforms").
+- `GenStreams.NAMES` gains `platforms`: one more independent stream, which shifts no other stream.
+
+**Configuration** (generation profile, `BalanceConfig` group "Generation", BALANCE.md §9, provisional):
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `platform_chance` | 0.4 | chance that an arena has moving platforms at all |
+| `platform_max_units` | 2 | most platforms in one arena (0–16) |
+| `moving_platform_speed_range` | 2–5 m/s | peak speed of a move (BALANCE.md §3.2; now part of the generation profile as `platform_speed_range` and validated: finite, 0 < minimum ≤ maximum ≤ 20) |
+| `platform_dwell_seconds` | 1.5 s | rest at each dock (0–10) |
+
+**Placement (`GenPlatformStage`):**
+- **Draws.** Whether there are platforms, then 1 to min(1 + diameter / 40 m, `platform_max_units`). Each platform gets up to 40 near docks on its own fork (`platform <n>`), each tried in the 8 directions (axes and diagonals) from a random first one. A platform without a route is skipped; the fallback places none.
+- **Slab.** A 3 m square, 0.4 m thick (`SIDE`, `THICKNESS`; surface `metal`, material `accent`), turned along its path. Its top is level with each dock.
+- **Near dock.** A main-region layer (everyone walks to it) that is usable, the top of its column, open to the sky and on an edge toward the path (no joined layer in the next cell), with a level dock area of 1 m radius 1 m behind it, clear of lava, the features (other platforms' paths, pads and their landing areas) and the spawns.
+- **Far dock.** The first such layer along the path 4–32 m away (`LENGTH`), within 3 m of the near dock's height (`MAX_RISE`), with its own dock area. It lies on the main region, or on another region of at least 16 cells left again without upgrades (a way back at SKILLED or easier, GenReach `return_mode`; `GenPadStage.landing_regions`): a platform never strands anyone. At most 3 far docks are checked per direction.
+- **Ends.** The slab's near edge stops 0.6 m beyond the dock cell's centre (0.1–0.6 m from the ground's real edge). Where a ledge curves or runs at an angle it backs off in 0.15 m steps up to 1.2 m, until its footprint is clear (`end_gap`): a short step or hop at most.
+- **Path (`path_clear`).** Every half cell along the path the swept footprint (slab + 0.3 m) must be clear in the walk grid (`footprint_clear`):
+  - no usable layer within 2 m under the underside (a player standing below is never hit), no other layer within 0.15 m under it, and none up to 2.2 m over the top (rider headroom);
+  - every column there empty or free across that whole band: the layer under the band has its ceiling above it. Pieces are solid from their top face down, so a column whose layers all lie above the band may hold it inside a building or under a roof, and is refused.
+
+  Segments along the whole path at five offsets across the slab and four heights (underside, top, a rider's chest and head) must hit no terrain triangle.
+- **Clearances.** The swept footprint keeps 4 m + the slab's reach from every spawn and 1.5 m from every feature's reach, other platforms' paths and pad flight lines (pad to landing point).
+- **Timing.** A peak speed drawn from `moving_platform_speed_range` gives the move time with a cosine ease, π × length / (2 × speed). The platform rests `platform_dwell_seconds` at each end; a random offset in [0, period) spreads platforms over their cycle.
+- **Record.** {`id` "plat<k>", `kind` "platform", `center` (path middle, top), `size`, `yaw` (local −z along the path), `from`, `to` (top centres at the docks), `move`, `dwell`, `offset` (s), `region` (reach region of the far dock)}. Platforms add no terrain pieces and change no region tags: they are optional routes, and mandatory routes stay proven without them.
+
+**Motion (`FeatureKit`):** with period = 2 × (move + dwell) and u = (t + offset) mod period, the platform rests at `from` for the dwell, moves to `to` (progress 0.5 − 0.5 cos(π u / move)), rests, and moves back. `platform_velocity` is the exact derivative; the peak speed is in the middle of each move. Negative times work (the overview counts up to 0).
+
+**Runtime:**
+- `GeneratedArena` builds one `MovingPlatform` per record ("Platform_<id>" under "Platforms"): a box collider on the world layer and its slab mesh, with its origin at the top centre (development look until PBZ-180).
+- Every physics frame it moves to `platform_top(record, t)` at the arena clock t (`arena_seconds()`, or a test clock) and keeps that t (`last_t`). As a synchronised AnimatableBody3D it carries the characters standing on it and pushes those in its way.
+- Paintballs hit it like any world surface; it is never damaged.
+- Nothing about a platform is replicated or recovered: its place follows from the record and the arena clock, which holds during a recovery freeze and continues after a host change.
+
+**Measured:**
+- Platforms forced on (`platform_max_units` 3), 10 seeds per family (mixed gravity): 33 platforms in 80 arenas, by family: donut 8, temple 8, islands 7, city 6, open 2, irregular 2, soft and rough mountains 0 (no gaps between docks). A first version without the column-free rule found 39, among them one built inside a city block (found by the platform probe: the rider was pushed out of the stone).
+- Unit test, forced on, 5 arenas per family: 15 platforms, 1 docking off the main region.
+- `tools/gen_sweep.gd --seeds=300` (default profile, mixed, PC also running a game): 300 generated, no fallback or failure, 3 rejected candidates (2 topology, 1 spawns); platform stage work 554 units per arena; time per arena mean 482 ms (483 ms at PBZ-096), 95th percentile 1.33 s, worst 3.14 s.
+
+**Tests:**
+- Unit `test_gen_platforms`:
+  - the chance, count, speed range and dwell are in the generation profile, and out-of-range values are refused;
+  - motion: the rests at both docks, the middle of each move, the period and negative times; the velocity matches the numerical derivative at 8 times; the peak speed;
+  - 12 malformed records are refused (bad ends, timing, offset, path length, speed, size, region);
+  - platforms forced on, 5 arenas per family. Ids, size, length and rise, speed and dwell hold; each end has a dock (a usable open-sky top layer at its height 0.6–1.2 m + half the side beyond it) on the main region, or with a way back at the far end; the record's region; the path is clear (`path_clear` on the walk grid without pad pieces); the spawn and lava clearances hold; generation is deterministic;
+  - chance 0 places none;
+  - built arena: one solid `MovingPlatform` per record, found by index, at its record's place for the clock it follows, on the world layer, and `carries` accepts feet on the slab and refuses them beside or above it.
+- `test_gen_streams` (14 names).
+- Probe `platform_probe` (regression `platforms_course`) with a scripted character at ×1 (a city), ×0.5, ×2.5 and ×0.1:
+  - placed on the resting platform, it stands on it;
+  - carried to the far dock: its offset from the slab drifts at most 0.07 m, it never leaves the slab, and every sampled state passes the host's platform allowance and ride check; a forged ride (an old arena time, a place off the slab) is refused;
+  - a remote proxy fed the rider's encoded state keeps its place on the moving platform without new states (largest error 0.000 m);
+  - it leaves at the far dock (a jump at ×1 and ×2.5, a walk at ×0.5 and ×0.1, where a full jump sails over the small dock area) and lands on the dock's ground;
+  - a paintball dropped on the slab hits it like any world surface (a WORLD result on the platform's body at its top), and the platform keeps its record and its place;
+  - a jump at the platform's peak speed keeps the platform's motion (0.00 m/s difference) and, at ×1 and above, lands back on it. In a long low-gravity flight the platform slows down under the jumper, as it should.
+  36 checks, 0 failures.
+- ENet pair `host_plat_gen`/`client_plat_gen` (regression `plat_gen`, ENet only also `plat_gen_impaired`): 4 runs, 2 of them under 80 ± 30 ms lag and 5 % loss, all PASS (seed 4114, a 4.3 m shuttle at ×1, 3.6 m/s peak). During a move a rider's drift equals its peer's largest platform step (0.075–0.237 m, movement.md "Moving platforms"), and it is at most 0.002 m once the platform rests; the other peer's proxy drifts 0.145–0.294 m during the move and at most 0.001 m at rest. Neither ever leaves the slab, and the host makes no correction and no recovery.
+
+**Decisions:** PBZ-097:
+- **A clock, not replication.** The platforms' motion is a function of a shared arena clock: the phase's elapsed time, held while frozen and continued by a new host. Nothing is sent per platform, a late or reconnecting peer computes the same place, and a host change cannot make one jump.
+- **Native carrying.** Platforms are AnimatableBody3D bodies moved on physics frames, so the engine's own moving-platform support carries riders exactly (verified under Jolt) and adds the platform's velocity when they jump off. PBZ-023's explicit carry stays for characters standing on characters, whose proxies move on render frames.
+- **Rider states relative to the platform.** A rider's state names the platform and the arena time it was simulated against, so remote peers show it where it stands on the slab, independent of interpolation delay and clock error.
+- **Docks across gaps.** Straight shuttles between two docks across a gap, rather than loops or paths over open ground: a platform is a route, and its path never sweeps through anyone standing on the ground.
+- **Free columns.** The path check requires every column under the swept footprint to be free across the slab's band (ceiling above it), because the walk grid records only top faces and the sweep segments could start and end inside one solid.
+- **Densities.** Provisional (BALANCE.md §9).
+
+**Outstanding:**
+- Finished platform look and motion sound (PBZ-180, M09 audio).
+- Feel of platforms in play: HUMAN TEST REQUIRED.
+- Real EOS: HUMAN TEST REQUIRED.
+
 ## Rejections, fallback and diagnostics (PBZ-087)
 
 **Purpose (PROCEDURAL_GENERATION.md §2.3 "Generation guarantee", §3 steps 7–8, §16, GEN-04):** every request ends in a validated arena or a clean failure within a bounded time, the same way on every machine, and it is always possible to see why candidates were rejected, whether the fallback was used, how long it took and where the work went, for one arena (F3, F5, the log) and for thousands (seed sweeps).
@@ -498,7 +578,7 @@ Shapes and clearances are generator constants (generator version), as for lava.
 
 **Sweeps (`GenSweep.run(generator, first, count, low, high)`):** seeds first … first + count − 1, generation player counts cycling low … high; counts generated, fallback and failed arenas and rejected candidates; rejections per stage and per reason kind (`reason_kind`: the reason with its numbers replaced by "#", so counts and coordinates do not split one cause: "trap region # (# m², (#, #, #))"), in first-seen order; up to 12 fallback and failed seeds with their last rejection or error; time per arena (mean, 95th percentile, worst and the slowest seeds); work per stage over accepted arenas. `report(label)` prints it.
 
-**Sweep tool:** `<godot> --headless --path . -s res://tools/gen_sweep.gd -- --provider=none --profile=dev9 [--seeds=1000] [--first-seed=1] [--families=all|open,city,…] [--players=2-8] [--gravity=<multiplier>]`: the standard pipeline with the active profile (`all`: the profile's own topology weights, one mixed sweep; listed families are forced one at a time; `--gravity` forces one entry of the gravity table, PBZ-093). Exit code 1 when an arena FAILED. The final representative and adversarial sweep is PBZ-157.
+**Sweep tool:** `<godot> --headless --path . -s res://tools/gen_sweep.gd -- --provider=none --profile=dev9 [--seeds=1000] [--first-seed=1] [--families=all|open,city,…] [--players=2-8] [--gravity=<multiplier>]`: the standard pipeline with the active profile (`all`: the profile's own topology weights, one mixed sweep; listed families are forced one at a time; `--gravity` forces one entry of the gravity table, PBZ-093). Exit code 1 when an arena FAILED. The final representative and adversarial sweep is PBZ-157. Since PBZ-096 the tool first prints compile errors for autoload names (`Builds`, `WorldSync`) along the launch pad → surface library → player chain: a `-s` script is compiled before the autoloads exist. The sweep then runs and reports normally; the messages are harmless.
 
 **Measured (development PC, default profile, `tools/gen_sweep.gd --seeds=1000`, seeds 1–1000, 2–8 players, mixed families):** 1000 arenas generated, no fallback, no failure; 5 rejected candidates in total (0.005 per arena), all "islands extent # m for a # m arena" (topology); time per arena mean 228 ms, 95th percentile 588 ms, worst 1.48 s (seeds 210, 244, 216 over 1.3 s); average work per accepted arena topology 12 813, hazards 54, spawns 50 929, reach 706 units (budget 1 000 000 per candidate). The fallback is the exception it is meant to be; generation still belongs in the loading phase, off the frame (PBZ-088).
 

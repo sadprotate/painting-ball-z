@@ -9,9 +9,10 @@ extends RefCounted
 ## Streams are created on first use; the order of creation does not matter.
 
 ## The approved stream names (PROCEDURAL_GENERATION.md §2.3 plus gravity, terrain detail,
-## environmental features and launch pads, PBZ-096); an unknown name is a programming error.
+## environmental features, launch pads (PBZ-096) and moving platforms (PBZ-097); an unknown name
+## is a programming error.
 const NAMES: Array[String] = ["size", "biome", "gravity", "topology", "terrain", "structures",
-	"hazards", "features", "spawns", "pads", "objectives", "loot", "decoration"]
+	"hazards", "features", "spawns", "pads", "platforms", "objectives", "loot", "decoration"]
 const DOMAIN := "pbz-stream:"
 
 var request := PackedByteArray()

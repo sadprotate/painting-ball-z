@@ -15,6 +15,10 @@ extends RefCounted
 ## Timer: `ends_at` is a host-clock deadline; while a recovery freezes the session the timer is
 ## paused (`paused_left`) and resumes with the time it had left, so a host change neither restarts
 ## nor skips a phase.
+## PBZ-097: a phase without a deadline (ENDLESS) has a stopwatch instead: `base_ms` run before
+## `started_at`, held while a recovery freezes the session (`held_ms`) and continued, not restarted,
+## by a new host (whose clock may be younger than the phase: stamps never go below 0). The arena
+## clock of moving platforms (MatchPhases.arena_ms) is the live phase's elapsed time.
 
 enum Phase { NONE, LOADING, OVERVIEW, COUNTDOWN, COMBAT, RESULTS, SHOP, CYCLE_RESULTS, ENDLESS }
 const NAMES: Array[String] = ["none", "loading", "overview", "countdown", "combat", "results", "shop", "cycle results", "endless"]
@@ -44,6 +48,11 @@ var started_at := 0.0
 var ends_at := 0.0
 ## ms left while the timer is paused (recovery freeze); -1 while it runs.
 var paused_left := -1.0
+## PBZ-097: ms elapsed while the stopwatch of a phase without a deadline is held (recovery freeze);
+## -1 while it runs.
+var held_ms := -1.0
+## PBZ-097: ms the stopwatch had run when it (re)started at `started_at` (0 for deadline phases).
+var base_ms := 0.0
 
 
 ## Host: enters `next` at host ms `now` for `duration` ms (NO_DEADLINE: no timer).
@@ -55,6 +64,8 @@ func enter(next: Phase, round_serial: int, duration: int, now: float) -> void:
 	started_at = now
 	ends_at = now + maxi(duration_ms, 0)
 	paused_left = -1.0
+	held_ms = -1.0
+	base_ms = 0.0
 
 
 func has_deadline() -> bool:
@@ -106,6 +117,48 @@ func resume(now: float) -> bool:
 	return true
 
 
+## PBZ-097: ms the phase has run at host ms `now`, without the time a recovery froze it: the length
+## less the time left (deadline phases), else the held stopwatch or `base_ms` plus `now` less
+## `started_at`; NAN when `now` is unknown.
+func elapsed_ms(now: float) -> float:
+	if has_deadline():
+		var left := left_ms(now)
+		return NAN if is_nan(left) else float(duration_ms) - left
+	if held_ms >= 0.0:
+		return held_ms
+	if is_nan(now):
+		return NAN
+	return base_ms + maxf(0.0, now - started_at)
+
+
+## PBZ-097: host ms at which the phase would have begun had no recovery frozen it (may lie before
+## this host's clock began): live play's start for shot stamps (MatchPhases.fire_allowed).
+func began_at() -> float:
+	return started_at - base_ms
+
+
+## PBZ-097: holds the stopwatch of a phase without a deadline at `elapsed` ms (default: what ran by
+## host ms `now`), a recovery freeze (deadline phases pause()). False with a deadline or when held.
+func hold(now: float, elapsed := NAN) -> bool:
+	if has_deadline() or held_ms >= 0.0:
+		return false
+	var value := elapsed if not is_nan(elapsed) else (elapsed_ms(now) if not is_nan(now) else base_ms)
+	held_ms = clampf(value, 0.0, float(MAX_STAMP_MS))
+	return true
+
+
+## PBZ-097: restarts a held stopwatch at host ms `now` with the time it had run (`base_ms`). False
+## when it was running.
+func release(now: float) -> bool:
+	if held_ms < 0.0:
+		return false
+	started_at = maxf(0.0, now)
+	ends_at = started_at
+	base_ms = held_ms
+	held_ms = -1.0
+	return true
+
+
 ## The phase after `current` when its timer runs out (or LOADING's arena is ready). NONE: the
 ## phase waits for a decision (CYCLE_RESULTS, ENDLESS) or no match runs. RESULTS of map
 ## `round_in_cycle` (0-based) leads to the shop, or after the last map to CYCLE_RESULTS.
@@ -149,12 +202,16 @@ static func duration_of(p: Phase, b: BalanceConfig, overrides: Dictionary = {}) 
 
 
 ## Wire form at host ms `now`: {p phase, n serial, r round, m maps, x endless, d duration ms,
-## s start and e end (host ms), l ms left (-1 without a deadline), z paused}.
+## s start and e end (host ms), l ms left (-1 without a deadline), z paused; PBZ-097, the stopwatch
+## of a phase without a deadline: a held ms (-1: running, or a deadline phase), b ms run before `s`
+## (0 for a deadline phase)}.
 func capture(now: float) -> Dictionary:
 	var left := left_ms(now)
 	return {p = int(phase), n = serial, r = round_id, m = maps, x = endless, d = duration_ms,
 		s = clampi(roundi(started_at), 0, MAX_STAMP_MS), e = clampi(roundi(ends_at), 0, MAX_STAMP_MS),
-		l = roundi(left) if is_finite(left) else (duration_ms if has_deadline() else NO_DEADLINE), z = is_paused()}
+		l = roundi(left) if is_finite(left) else (duration_ms if has_deadline() else NO_DEADLINE), z = is_paused(),
+		a = clampi(roundi(held_ms), 0, MAX_STAMP_MS) if held_ms >= 0.0 and not has_deadline() else -1,
+		b = clampi(roundi(base_ms), 0, MAX_STAMP_MS) if not has_deadline() else 0}
 
 
 static func validate(data: Variant) -> String:
@@ -178,6 +235,10 @@ static func validate(data: Variant) -> String:
 		return "a phase without a deadline has no time left"
 	if int(d.d) >= 0 and (int(d.l) < 0 or int(d.l) > int(d.d)):
 		return "phase time left out of range"
+	if d.has("a") and (typeof(d.a) != TYPE_INT or int(d.a) < -1 or int(d.a) > MAX_STAMP_MS or (int(d.d) >= 0 and int(d.a) != -1)):
+		return "phase stopwatch out of range"
+	if d.has("b") and (typeof(d.b) != TYPE_INT or int(d.b) < 0 or int(d.b) > MAX_STAMP_MS or (int(d.d) >= 0 and int(d.b) != 0)):
+		return "phase stopwatch out of range"
 	return ""
 
 
@@ -194,6 +255,8 @@ func restore(data: Variant) -> bool:
 	started_at = float(data.s)
 	ends_at = float(data.e)
 	paused_left = float(data.l) if bool(data.z) else -1.0
+	held_ms = float(data.a) if int(data.get("a", -1)) >= 0 else -1.0
+	base_ms = float(data.get("b", 0))
 	return true
 
 
@@ -208,6 +271,8 @@ func reset() -> void:
 	started_at = 0.0
 	ends_at = 0.0
 	paused_left = -1.0
+	held_ms = -1.0
+	base_ms = 0.0
 
 
 static func name_of(p: int) -> String:

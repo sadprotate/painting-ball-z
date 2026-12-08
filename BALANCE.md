@@ -243,6 +243,8 @@ Initial wind and fan density (PBZ-095, provisional): wind zones with chance 0.25
 
 Initial launch pad density (PBZ-096, provisional): pads with chance 0.35, at most 2 per arena, each launching at 1.12 × the least speed reaching its validated landing area within the 12–22 m/s range (rare at ×2.5 gravity, practically none at ×0.1) (`pad_chance`, `pad_max_units`; generation.md "Launch pads").
 
+Initial moving platform density (PBZ-097, provisional): moving platforms with chance 0.4, at most 2 per arena (fewer where no two docks face each other across a clear gap: none on the mountain families), each a 3 m square shuttling 4–32 m between two docks at a peak speed drawn from the 2–5 m/s range above (cosine ease) and resting 1.5 s at each dock (`platform_chance`, `platform_max_units`, `platform_dwell_seconds`, `moving_platform_speed_range`; generation.md "Moving platforms").
+
 Route validation (PBZ-086) assumes the movement values of §3 and the purchasable maxima of §5 (`BalanceConfig.reach_movement()`, part of the generation profile): retuning them changes which arenas pass and the profile digest of saved seeds. Its safety margins are generator constants (generation.md "Reachability and route tags").
 
 Reuse the proposed size weights in PROCEDURAL_GENERATION.md §4.1, not an independent duplicate configuration. Initial effective traversal diameters: small 35–55 m, medium 55–85 m, large 85–125 m, huge 125–180 m, adapted for vertical/interior/floating topology. These are trial ranges, not hard geometric dimensions. Validate encounter frequency and refill travel time rather than simply enlarging bounds. Sunny only. No special world modifiers, bots, weather or paintball destruction.

@@ -65,6 +65,18 @@ const PAD_REACH := 3.0
 ## PBZ-023: a rider follows its carrier's interpolated proxy, so it trails the carrier's latest state
 ## by about the interpolation delay plus latency; the carrier match allows that much motion.
 const CARRY_LAG_SEC := 0.3
+## PBZ-097: a rider's state was simulated against its platform up to this long before the host's
+## arena clock (latency, send interval, clock estimate), searched in PLATFORM_LAG_STEP steps (and
+## PLATFORM_AHEAD_SEC ahead); feet within PLATFORM_MARGIN beyond the slab and PLATFORM_RISE of its
+## top ride it. A claimed ride (`ride`, `rt`) is relayed only within RIDE_BEHIND_MS before and
+## RIDE_AHEAD_MS after the host's arena clock and only if the claimed feet stand on that platform then.
+const PLATFORM_LAG_SEC := 0.6
+const PLATFORM_AHEAD_SEC := 0.1
+const PLATFORM_LAG_STEP := 0.05
+const PLATFORM_MARGIN := 0.6
+const PLATFORM_RISE := 0.6
+const RIDE_BEHIND_MS := 1000.0
+const RIDE_AHEAD_MS := 250.0
 ## PBZ-024: unacknowledged impulses kept per player (further ones merge into the newest entry) and
 ## how long an entry waits for its acknowledgement before it is dropped.
 const MAX_PENDING_IMPULSES := 64
@@ -213,6 +225,11 @@ func local_player() -> PlayerCharacter:
 	return players.get(Session.local_user_id())
 
 
+## PBZ-097: the moving platform with rider reference `index` in the current world, or null.
+func moving_platform(index: int) -> MovingPlatform:
+	return world.moving_platform(index) if world != null and index >= 0 else null
+
+
 func register_player(player: PlayerCharacter) -> void:
 	players[player.user_id] = player
 	if Session.is_host:
@@ -303,6 +320,8 @@ func _send_props(delta: float) -> void:
 func _local_state(me: PlayerCharacter) -> Dictionary:
 	_local_seq = (_local_seq + 1) & 0xFFFF
 	var flags := 0
+	# PBZ-097: the platform it stands on and the arena time its position was simulated against.
+	var platform := me.on_platform if is_instance_valid(me.on_platform) and me.on_platform.is_inside_tree() else null
 	if me.grounded: flags |= PlayerStateCodec.FLAG_GROUNDED
 	if me.crouched: flags |= PlayerStateCodec.FLAG_CROUCH
 	if me.sliding: flags |= PlayerStateCodec.FLAG_SLIDE  # PBZ-026: proxies show the slide
@@ -313,6 +332,7 @@ func _local_state(me: PlayerCharacter) -> Dictionary:
 		pitch = me.pitch, flags = flags, jump = me.jump_count, dodge = me.dodge_count,
 		land = me.land_count, land_strength = me.land_strength, action_seq = me.action_seq,
 		action = me.action_name, impulse = me.impulse_ack,
+		ride = platform.index + 1 if platform != null else 0, rt = roundi(platform.last_t * 1000.0) if platform != null else 0,
 	}
 
 
@@ -367,11 +387,28 @@ func _rpc_state(bytes: PackedByteArray) -> void:
 	rec.has_seq = true
 	rec.t = s.t
 	rec.pos = s.pos
+	s.ride = ride_claim(s)  # PBZ-097: only a plausible ride is shown to anyone
 	player.push_net_state(s)
 	var height := player_config().crouch_height if int(s.flags) & PlayerStateCodec.FLAG_CROUCH != 0 else player_config().standing_height
 	if not _check_position(user_id, s.pos, height):
 		return
 	_relay[user_id] = PlayerStateCodec.encode(s)
+
+
+## PBZ-097, host: the state's ride reference if it is plausible (the platform exists, the claimed
+## arena time lies within RIDE_BEHIND_MS before and RIDE_AHEAD_MS after the host's arena clock, and
+## the claimed feet stand on the platform at that time), else 0: a forged ride never moves how
+## others see a player beyond the platform's own motion over that window.
+func ride_claim(s: Dictionary) -> int:
+	var ride := int(s.get("ride", 0))
+	var platform := moving_platform(ride - 1)
+	if platform == null:
+		return 0
+	var rt := float(s.get("rt", 0))
+	var now := MatchPhases.arena_ms()
+	if rt < now - RIDE_BEHIND_MS or rt > now + RIDE_AHEAD_MS:
+		return 0
+	return ride if platform.carries(platform.top_at(rt / 1000.0), s.pos, PLATFORM_MARGIN, PLATFORM_RISE) else 0
 
 
 ## PBZ-051, host: "" or why a state moved while the match holds (`held`): during the first
@@ -404,7 +441,8 @@ func _check_position(user_id: String, pos: Vector3, height: float) -> bool:
 			recover_player(user_id, "invalid position")
 			return false
 	var rec: Dictionary = _records.get(user_id, {})
-	var embedded := embedded_in_world(_space(), pos, height, player_config().radius)
+	# PBZ-097: moving platforms are not tested (a rider's state is older than the host's platform).
+	var embedded := embedded_in_world(_space(), pos, height, player_config().radius, _platform_rids())
 	if not rec.is_empty() and stuck_for(rec, embedded, Time.get_ticks_msec()) > STUCK_RECOVERY_SEC:
 		recover_player(user_id, "stuck in geometry")
 		return false
@@ -415,7 +453,7 @@ func _check_position(user_id: String, pos: Vector3, height: float) -> bool:
 ## shrunk by EMBED_MARGIN and lifted EMBED_LIFT off both ends overlaps the world layer. Standing,
 ## slopes, steps and touching walls or ceilings never overlap it; other players, props and
 ## environment volumes are not tested.
-static func embedded_in_world(space: PhysicsDirectSpaceState3D, feet: Vector3, height: float, radius: float) -> bool:
+static func embedded_in_world(space: PhysicsDirectSpaceState3D, feet: Vector3, height: float, radius: float, exclude: Array[RID] = []) -> bool:
 	if space == null or not feet.is_finite():
 		return false
 	var shape := CapsuleShape3D.new()
@@ -425,7 +463,17 @@ static func embedded_in_world(space: PhysicsDirectSpaceState3D, feet: Vector3, h
 	query.shape = shape
 	query.transform = Transform3D(Basis(), feet + Vector3.UP * (height * 0.5))
 	query.collision_mask = PlayerCharacter.WORLD_LAYER
+	query.exclude = exclude
 	return not space.intersect_shape(query, 1).is_empty()
+
+
+## PBZ-097: the bodies of the world's moving platforms.
+func _platform_rids() -> Array[RID]:
+	var out: Array[RID] = []
+	if world != null:
+		for platform in world.moving_platforms():
+			out.append(platform.get_rid())
+	return out
 
 
 ## PBZ-025: seconds a player has been continuously embedded (host clock); 0 when not embedded.
@@ -523,9 +571,13 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats, user_id: Str
 	# PBZ-023: a rider on another character's head moves with it (its claimed velocity is its own,
 	# relative motion): the carrier's speed is added to the distance and rise allowances.
 	var carrier := _carrier_of(user_id, previous, pos)
+	# PBZ-097: a rider on a moving platform moves with it (its claimed velocity is its own): the
+	# platform's speed is added to the distance and rise allowances, and it is ground contact.
+	var platform := _platform_carrier(previous, pos)
 	# PBZ-026: jumps are paid from the host's mirror of the charges, refilled only by a ground
 	# contact the host can verify; only a paid jump lifts the rise envelope to the jump speed.
-	var contact := _ground_contact(rec, s, space, previous, pos, env_now.water or env_before.water, not carrier.is_empty(), dt, move)
+	var contact := _ground_contact(rec, s, space, previous, pos, env_now.water or env_before.water,
+		not carrier.is_empty() or not platform.is_empty(), dt, move)
 	var standing := contact == Contact.STANDING
 	var jumps := account_jumps(rec, int(s.get("jump", 0)), contact != Contact.NONE, dt, move, cfg.coyote_time)
 	# PBZ-022/026 rise envelope: the fastest upward speed possible since the previous state, falling
@@ -537,10 +589,16 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats, user_id: Str
 		vcap = maxf(vcap, move.jump_speed)
 	if standing:
 		vcap = maxf(vcap, maxf(float(rec.get("hspeed", 0.0)), claimed.length()))
+	if not platform.is_empty():
+		# PBZ-097: a jump off a platform adds its motion (PLATFORM_ON_LEAVE_ADD_VELOCITY).
+		vcap = maxf(vcap, (move.jump_speed if jumps > 0 else 0.0) + float(platform.vspeed))
 	var rise_allowance := maxf(vcap_before, vcap) * dt + RISE_SLACK + (cfg.step_height if standing else 0.0)
 	if not carrier.is_empty():
 		rise_allowance += float(carrier.vcap) * dt
 		limit += float(carrier.hspeed)  # a jump off a carrier keeps its horizontal motion
+	if not platform.is_empty():
+		rise_allowance += float(platform.vspeed) * dt
+		limit += float(platform.hspeed)
 	if claimed.length() > limit or vel.y > vcap * 1.5 or rise > rise_allowance:
 		# PBZ-022: a launch pad near either position replaces the velocity with its launch.
 		var launch := _pad_launch_near(space, previous, pos)
@@ -552,7 +610,8 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats, user_id: Str
 	if claimed.length() > limit:
 		claimed = claimed.limit_length(limit)
 	s.vel = Vector3(claimed.x, minf(vel.y, vcap * 1.5), claimed.y)
-	max_speed = maxf(maxf(float(rec.get("hspeed", 0.0)), claimed.length()), max_speed) + float(carrier.get("hspeed", 0.0))
+	max_speed = (maxf(maxf(float(rec.get("hspeed", 0.0)), claimed.length()), max_speed) + float(carrier.get("hspeed", 0.0))
+		+ float(platform.get("hspeed", 0.0)))
 	rec.hspeed = claimed.length()
 	rec.flags = flags
 	var excess := maxf(0.0, horizontal - max_speed * dt * 1.15 - 0.05)
@@ -592,6 +651,34 @@ func _carrier_of(user_id: String, a: Vector3, b: Vector3) -> Dictionary:
 		var slack := Vector2(hspeed, vcap) * CARRY_LAG_SEC
 		if carries(feet, other.body_height(), a, radius, slack) or carries(feet, other.body_height(), b, radius, slack):
 			return {hspeed = hspeed, vcap = vcap}
+	return {}
+
+
+## PBZ-097: {hspeed, vspeed} (the platform's peak speed, horizontal and vertical parts) of a moving
+## platform carrying feet at `a` or `b` at an arena time within PLATFORM_LAG_SEC before (or
+## PLATFORM_AHEAD_SEC after) the host's arena clock, or {} when none does.
+func _platform_carrier(a: Vector3, b: Vector3) -> Dictionary:
+	if world == null:
+		return {}
+	var platforms := world.moving_platforms()
+	if platforms.is_empty():
+		return {}
+	var now := MatchPhases.arena_ms() / 1000.0
+	var margin := PLATFORM_MARGIN + player_config().radius
+	for platform in platforms:
+		var reach := FeatureKit.reach(platform.record) + margin + 1.0
+		var middle: Vector3 = platform.record["center"]
+		if Vector2(a.x - middle.x, a.z - middle.z).length() > reach and Vector2(b.x - middle.x, b.z - middle.z).length() > reach:
+			continue
+		var t := now - PLATFORM_LAG_SEC
+		while t <= now + PLATFORM_AHEAD_SEC + 0.001:
+			var top := platform.top_at(t)
+			if platform.carries(top, a, margin, PLATFORM_RISE) or platform.carries(top, b, margin, PLATFORM_RISE):
+				var span: Vector3 = (platform.record["to"] as Vector3) - (platform.record["from"] as Vector3)
+				var peak := FeatureKit.platform_peak_speed(platform.record)
+				var share := Vector2(span.x, span.z).length() / maxf(span.length(), 0.001)
+				return {hspeed = peak * share, vspeed = peak * absf(span.y) / maxf(span.length(), 0.001)}
+			t += PLATFORM_LAG_STEP
 	return {}
 
 

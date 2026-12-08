@@ -34,11 +34,12 @@ group() { # name, host role, client roles (comma separated), extra args...
 run eosg_smoke 0 timeout 60 "$G" --headless --path . -s res://tests/eosg_smoke_test.gd -- --profile=dev7 --provider=none
 run core_config 0 timeout 60 "$G" --headless --path . -s res://tests/core_config_test.gd -- --profile=dev7 --provider=none
 run compile_all 0 timeout 90 "$G" --headless --path . res://tests/probes/compile_probe.tscn -- $PA
-run unit 0 timeout 300 "$G" --headless --path . res://tests/unit/unit_tests.tscn -- --profile=dev7 --provider=none
+run unit 0 timeout 600 "$G" --headless --path . res://tests/unit/unit_tests.tscn -- --profile=dev7 --provider=none
 run player_course 0 timeout 200 "$G" --headless --fixed-fps 60 --path . res://tests/probes/player_probe.tscn -- --profile=dev7 --provider=none
 run test_map 0 timeout 200 "$G" --headless --fixed-fps 60 --path . res://tests/probes/map_probe.tscn -- --profile=dev7 --provider=none
 run acoustics 0 timeout 200 "$G" --headless --fixed-fps 60 --path . res://tests/probes/acoustics_probe.tscn -- --profile=dev7 --provider=none
 run features_course 0 timeout 400 "$G" --headless --fixed-fps 60 --path . res://tests/probes/feature_probe.tscn -- --profile=dev7 --provider=none
+run platforms_course 0 timeout 400 "$G" --headless --fixed-fps 60 --path . res://tests/probes/platform_probe.tscn -- --profile=dev7 --provider=none
 run settings_set 0 timeout 60 "$G" --headless --path . res://tests/probes/settings_probe.tscn -- --profile=dev6 $PA --set
 run settings_check 0 timeout 60 "$G" --headless --path . res://tests/probes/settings_probe.tscn -- --profile=dev6 $PA --check
 if [ "$P" = "eos" ]; then
@@ -90,6 +91,8 @@ pair mis_gen host_mis_gen:client_mis_gen
 pair fail_gen host_fail_gen:client_fail_gen
 pair rot_gen host_rot_gen:client_rot_gen
 pair endless_gen host_endless_gen:client_endless_gen
+# PBZ-097 (GEN-09, MOV-10): moving platforms: riders carried on both peers, every ride state accepted, proxies riding with the platform.
+E2E_TIMEOUT=300 pair plat_gen host_plat_gen:client_plat_gen
 pair teamswitch host_teamswitch:client_teamswitch
 # PBZ-053 (SES-04): death, 3 s countdown at the fixed spawn, no control, no target or obstacle, the next life at the respawn.
 pair respawn host_respawn:client_respawn
@@ -114,6 +117,7 @@ if [ "$P" = "enet" ]; then
 	pair teamswitch_impaired host_teamswitch:client_teamswitch --net-impair=80,30,0.05
 	pair respawn_impaired host_respawn:client_respawn --net-impair=80,30,0.05
 	pair protect_impaired host_protect:client_protect --net-impair=80,30,0.05
+	E2E_TIMEOUT=300 pair plat_gen_impaired host_plat_gen:client_plat_gen --net-impair=80,30,0.05
 	# PBZ-178 (NET-12, CMB-20): shot broadcast with four players at 20 shots/s under the same impairment;
 	# the eight-player variant is in docs/features/testing_diagnostics.md.
 	E2E_TIMEOUT=300 group shots host_shots client_shots,client_shots,client_shots --e2e-clients=3 --e2e-soak-sec=8 --net-impair=80,30,0.05

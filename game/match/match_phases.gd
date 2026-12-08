@@ -21,6 +21,8 @@ extends GameSystem
 ## recovery freezes the session (host change) the timer pauses: each client keeps its own estimate
 ## of the time left, and a client taking over as host continues from it, so a host change neither
 ## restarts a phase nor skips it (the detection delay before the freeze still counts).
+## PBZ-097: the endless arena's stopwatch holds and continues the same way (PhaseMachine.hold), and
+## `arena_ms()` is the arena clock moving platforms follow on every peer.
 
 ## Every peer: a new phase began (`serial` changed).
 signal phase_changed(phase: PhaseMachine.Phase, previous: PhaseMachine.Phase)
@@ -42,10 +44,16 @@ var test_timings: Dictionary = timings_from_args(OS.get_cmdline_user_args())
 ## Host: the arena of the current round is ready (MatchArena.barrier_passed since PBZ-179; this
 ## default, the session's all-loaded barrier, holds only before MatchArena is ready); LOADING waits for it.
 var arena_ready: Callable = func() -> bool: return Session.state == Session.State.ACTIVE
-var stats := {transitions = 0, rounds = 0, rounds_ended = 0, pauses = 0, takeovers = 0, shops_ended = 0, continuations = 0, endless = 0, endless_arenas = 0}
+var stats := {transitions = 0, rounds = 0, rounds_ended = 0, pauses = 0, holds = 0, takeovers = 0, shops_ended = 0, continuations = 0, endless = 0, endless_arenas = 0}
+## PBZ-097: the arena clock outside a session (offline tools and probes): physics time in ms,
+## advanced every physics frame; probes may set it.
+var offline_arena_ms := 0.0
 var _local_end := NAN  # client: the phase's end in this PC's clock (ms), for a takeover
 var _local_pause := false  # client: paused here by its own freeze (display), not by the host
+var _local_start := NAN  # PBZ-097, client: a phase without a deadline began here (this PC's clock, ms)
+var _local_hold := false  # PBZ-097, client: its stopwatch held here by its own freeze
 var _times_local := false  # the machine's times are in this peer's own clock (host)
+var _arena_ms := 0.0  # PBZ-097: the arena clock's last known value
 
 
 func _ready() -> void:
@@ -81,12 +89,15 @@ func _reset_state() -> void:
 	machine.reset()
 	_local_end = NAN
 	_local_pause = false
+	_local_start = NAN
+	_local_hold = false
+	_arena_ms = 0.0
 	_times_local = Session.is_host
 
 
 func _on_authority(as_host: bool) -> void:
 	if as_host and not _times_local:
-		_adopt_clock(_local_left(), machine.duration_ms)
+		_adopt_clock(_local_left(), machine.duration_ms, _local_elapsed())
 	_times_local = as_host
 
 
@@ -105,7 +116,7 @@ func controls_live() -> bool:
 func fire_allowed(stamp: float) -> bool:
 	if not Session.is_in_session():
 		return true
-	return machine.is_live() and not machine.is_paused() and stamp >= machine.started_at
+	return machine.is_live() and not machine.is_paused() and stamp >= machine.began_at()
 
 
 ## ms left in the current phase on this peer: INF without a timer, NAN while unknown. A client
@@ -115,6 +126,41 @@ func left_ms() -> float:
 	if Session.is_host or not Session.is_in_session() or Session.host_clock.is_ready() or not machine.has_deadline():
 		return machine.left_ms(Session.host_msec())
 	return _local_left()
+
+
+## PBZ-097: ms the current phase has run on this peer (held while frozen; NAN while unknown).
+func elapsed_ms() -> float:
+	if Session.is_host or not Session.is_in_session() or Session.host_clock.is_ready():
+		return machine.elapsed_ms(Session.host_msec())
+	return _local_elapsed()
+
+
+## PBZ-097 (GEN-09; generation.md "Moving platforms"): the arena clock in ms that moving platforms
+## follow, the same on every peer within its host clock estimate. Live phases: the time the phase
+## has run (the round's elapsed time, the endless arena's stopwatch), so it holds while a recovery
+## freezes the session and a new host continues it. Countdown and overview count up to 0 at the
+## live start (the overview also less the countdown's length: continuous unless a phase is cut
+## short); other phases keep the last value (nobody moves then). Outside a session:
+## `offline_arena_ms`.
+func arena_ms() -> float:
+	if not Session.is_in_session():
+		return offline_arena_ms
+	var value := NAN
+	match machine.phase:
+		PhaseMachine.Phase.COMBAT, PhaseMachine.Phase.ENDLESS:
+			value = elapsed_ms()
+		PhaseMachine.Phase.COUNTDOWN:
+			value = -left_ms()
+		PhaseMachine.Phase.OVERVIEW:
+			value = -(left_ms() + float(maxi(PhaseMachine.duration_of(PhaseMachine.Phase.COUNTDOWN, Balance.active(), _timings()), 0)))
+	if is_finite(value):
+		_arena_ms = value
+	return _arena_ms
+
+
+func _physics_process(delta: float) -> void:
+	if not Session.is_in_session():
+		offline_arena_ms += delta * 1000.0
 
 
 ## Maps per cycle in effect (the host's configuration).
@@ -185,8 +231,11 @@ func _process(_delta: float) -> void:
 		if machine.pause(now):  # a host change in progress: the timer holds
 			stats.pauses += 1
 			publish()
+		elif machine.hold(now):  # PBZ-097: so does the endless arena's stopwatch
+			stats.holds += 1
+			publish()
 		return
-	if machine.resume(now):
+	if machine.resume(now) or machine.release(now):
 		publish()
 	for _step in MAX_STEPS_PER_FRAME:
 		if not _host_step(now):
@@ -374,6 +423,8 @@ func _follow(data: Variant) -> void:
 	machine.restore(data)
 	_local_pause = false
 	_local_end = NAN
+	_local_hold = false
+	_local_start = NAN
 	if machine.has_deadline() and not machine.is_paused():
 		_local_end = Time.get_ticks_msec() + float(data.l)  # until the host clock is known
 	_track_local_end()
@@ -386,6 +437,7 @@ func _follow(data: Variant) -> void:
 ## from if it takes over.
 func _track_local_end() -> void:
 	if not machine.has_deadline():
+		_track_local_start()
 		return
 	if Session.is_frozen():
 		if not machine.is_paused() and not is_nan(_local_end):
@@ -397,6 +449,33 @@ func _track_local_end() -> void:
 		machine.paused_left = -1.0
 	if not machine.is_paused() and Session.host_clock.is_ready():
 		_local_end = machine.ends_at - Session.host_clock.offset()
+
+
+## PBZ-097, client: the start of a phase without a deadline in this PC's clock while the host clock
+## is known and the host's stopwatch runs; during this peer's own freeze the stopwatch holds here,
+## and it is what this peer continues from if it takes over.
+func _track_local_start() -> void:
+	if Session.is_frozen():
+		if machine.held_ms < 0.0 and not is_nan(_local_start):
+			machine.held_ms = machine.base_ms + maxf(0.0, Time.get_ticks_msec() - _local_start)
+			_local_hold = true
+		return
+	if _local_hold:
+		_local_hold = false  # the host's own stopwatch again (it kept running, or a new host sends its own)
+		machine.held_ms = -1.0
+	if machine.held_ms < 0.0 and Session.host_clock.is_ready():
+		_local_start = machine.started_at - Session.host_clock.offset()
+
+
+## PBZ-097: ms the phase has run by this peer's own estimate (a held stopwatch or paused timer, or
+## the start or end in its clock), NAN when unknown.
+func _local_elapsed() -> float:
+	if machine.has_deadline():
+		var left := _local_left()
+		return NAN if is_nan(left) else float(machine.duration_ms) - left
+	if machine.held_ms >= 0.0:
+		return machine.held_ms
+	return machine.base_ms + maxf(0.0, Time.get_ticks_msec() - _local_start) if not is_nan(_local_start) else NAN
 
 
 ## ms left by this peer's own estimate (a paused timer, or the end in its clock), NAN when unknown.
@@ -413,34 +492,46 @@ func _local_left() -> float:
 ## or newer); otherwise with the captured time left. The timer stays paused until the freeze ends.
 func _take_over(data: Variant) -> void:
 	var left := NAN
+	var elapsed := NAN
 	if machine.serial >= int(data.n) and machine.phase != PhaseMachine.Phase.NONE:
 		left = _local_left()
+		elapsed = _local_elapsed()
 		if machine.serial == int(data.n):
 			var kept := machine.paused_left
+			var kept_held := machine.held_ms
 			machine.restore(data)
 			machine.paused_left = kept
+			machine.held_ms = kept_held
 		if is_nan(left) and machine.serial == int(data.n):
 			left = float(data.l)
 	else:
 		machine.restore(data)
 		left = float(data.l)
+	if is_nan(elapsed) and machine.held_ms >= 0.0:
+		elapsed = machine.held_ms
 	stats.takeovers += 1
-	_adopt_clock(left, machine.duration_ms)
+	_adopt_clock(left, machine.duration_ms, elapsed)
 	AppLog.info("match", "Phase continues after the host change: %s" % machine.describe(Session.host_msec()))
 
 
 ## Host: the machine's times in this peer's clock, `left` ms remaining (NAN: the whole phase),
-## paused until the session's freeze ends.
-func _adopt_clock(left: float, duration: int) -> void:
+## paused until the session's freeze ends. PBZ-097: a phase without a deadline continues its
+## stopwatch from `elapsed` ms (NAN: from 0), held until the freeze ends.
+func _adopt_clock(left: float, duration: int, elapsed := NAN) -> void:
 	_times_local = true
 	_local_end = NAN
 	_local_pause = false
+	_local_start = NAN
+	_local_hold = false
 	var now := float(Time.get_ticks_msec())
 	if duration < 0:
 		machine.started_at = now
 		machine.ends_at = now
 		machine.paused_left = -1.0
+		machine.base_ms = maxf(0.0, elapsed) if is_finite(elapsed) else 0.0
+		machine.held_ms = machine.base_ms
 		return
+	machine.held_ms = -1.0
 	var value := clampf(left if not is_nan(left) else float(duration), 0.0, float(duration))
 	machine.paused_left = value
 	machine.ends_at = now + value

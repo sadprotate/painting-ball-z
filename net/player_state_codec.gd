@@ -1,18 +1,23 @@
 class_name PlayerStateCodec
 extends RefCounted
-## Compact binary player state (38 bytes) for unreliable sync. Stays far below the 1170-byte EOS
-## packet limit even when the host relays all eight players in one packet (304 bytes).
+## Compact binary player state (43 bytes) for unreliable sync. Stays far below the 1170-byte EOS
+## packet limit even when the host relays all eight players in one packet (344 bytes).
 ## Layout (little endian):
 ##   0 u8 order (roster order, stable for the session)   1 u16 seq   3 u8 teleport seq
 ##   4 u32 owner time (ms)   8 f32 x,y,z   20 f16 vx,vy,vz   26 u16 yaw   28 u16 pitch
 ##   30 u8 flags   31 u8 dodge count (PBZ-016; the inherited stamina byte until PBZ-010)
 ##   32 u8 jump count   33 u8 land count   34 u8 land strength (0..255)   35 u8 action seq
 ##   36 u8 action id   37 u8 impulse acknowledgement (PBZ-024: last host impulse sequence applied)
+##   38 u8 ride: 1 + the index of the moving platform the player stands on, 0 none (PBZ-097)
+##   39 u32 arena clock (ms) of the position, when riding (PBZ-097; MatchPhases.arena_ms)
 ## Flags: 1 grounded, 2 sliding (PBZ-026; the inherited sprint bit until PBZ-010), 4 crouch,
 ## 8 flashlight (test fixtures only).
 ## Byte 37 (PBZ-024) acknowledges host impulses; PBZ-026 completes the Painting Ball Z movement state.
+## PBZ-097: a rider's position with the platform and arena time it was simulated against, so every
+## peer shows it on its own copy of the platform (SnapshotBuffer interpolates the offset).
 
-const SIZE := 38
+const SIZE := 43
+const MAX_ARENA_MS := 4294967295
 const FLAG_GROUNDED := 1
 const FLAG_SLIDE := 2
 const FLAG_CROUCH := 4
@@ -45,6 +50,8 @@ static func encode(s: Dictionary) -> PackedByteArray:
 	b.encode_u8(35, int(s.action_seq) & 0xFF)
 	b.encode_u8(36, maxi(0, ACTIONS.find(s.get("action", &""))))
 	b.encode_u8(37, int(s.get("impulse", 0)) & 0xFF)
+	b.encode_u8(38, clampi(int(s.get("ride", 0)), 0, 255))
+	b.encode_u32(39, clampi(int(s.get("rt", 0)), 0, MAX_ARENA_MS))
 	return b
 
 
@@ -66,7 +73,7 @@ static func decode(b: PackedByteArray, offset: int = 0) -> Dictionary:
 		jump = b.decode_u8(offset + 32), land = b.decode_u8(offset + 33),
 		land_strength = b.decode_u8(offset + 34) / 255.0, action_seq = b.decode_u8(offset + 35),
 		action = ACTIONS[action_index] if action_index < ACTIONS.size() else &"",
-		impulse = b.decode_u8(offset + 37),
+		impulse = b.decode_u8(offset + 37), ride = b.decode_u8(offset + 38), rt = b.decode_u32(offset + 39),
 	}
 
 

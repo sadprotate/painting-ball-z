@@ -29,8 +29,16 @@ extends RefCounted
 ##     points at the target horizontally), `launch` (world launch velocity, m/s), `target` (the
 ##     landing point at the feet), `region` (the reach region "r<k>" of the landing area). The pad
 ##     itself is a terrain piece; the trigger a LaunchPad that replaces the velocity with `launch`.
+##   - platform (PBZ-097, GenPlatformStage): a moving platform shuttling on a straight path between
+##     two docks. `from` and `to` (the top centre at each end), `center` (the path's middle),
+##     `size` (side along local x, thickness, side along local z), `yaw` (local -z along the path
+##     horizontally), `move` (s from one end to the other), `dwell` (s resting at each end),
+##     `offset` (s added to the arena clock: where in its cycle it starts), `region` (the reach
+##     region "r<k>" of the far dock). Its motion is a pure function of the arena clock
+##     (MatchPhases.arena_ms, platform_top): seed-derived, no mutable state; the platform itself is
+##     a MovingPlatform body, not a terrain piece.
 
-const KINDS: Array[String] = ["ice", "water", "wind", "fan", "pad"]
+const KINDS: Array[String] = ["ice", "water", "wind", "fan", "pad", "platform"]
 ## Airflow kinds: a ForceVolume box over `center` (FeatureKit.airflow_transform).
 const AIRFLOW: Array[String] = ["wind", "fan"]
 const MAX_FEATURES := 64
@@ -45,6 +53,14 @@ const MAX_AIR_HEIGHT := 20.0
 const MAX_STRENGTH := 100.0
 ## Launch speed limit of pad records (m/s).
 const MAX_LAUNCH := 100.0
+## PBZ-097 platform limits: side and thickness (m), path length (m), seconds per move and dwell,
+## peak speed (m/s).
+const MAX_PLATFORM_SIDE := 8.0
+const MAX_PLATFORM_THICKNESS := 2.0
+const PLATFORM_PATH := Vector2(0.5, 60.0)
+const PLATFORM_MOVE := Vector2(0.5, 120.0)
+const MAX_PLATFORM_DWELL := 60.0
+const MAX_PLATFORM_SPEED := 20.0
 
 
 ## An ice sheet record (quantized like terrain pieces).
@@ -76,6 +92,16 @@ static func fan(id: String, base_center: Vector3, size: Vector3, yaw: float, str
 static func pad(id: String, top_center: Vector3, size: Vector3, yaw: float, launch: Vector3, target: Vector3, region: String) -> Dictionary:
 	return {"id": id, "kind": "pad", "center": TerrainKit.qv(top_center), "size": TerrainKit.qv(size), "yaw": TerrainKit.q(yaw),
 		"launch": TerrainKit.qv(launch), "target": TerrainKit.qv(target), "region": region}
+
+
+## A moving platform record (quantized like terrain pieces): `from` and `to` are the top centre at
+## either end of its path; the record's centre is the middle of the quantized ends.
+static func platform(id: String, from: Vector3, to: Vector3, size: Vector3, yaw: float, move: float, dwell: float, offset: float,
+		region: String) -> Dictionary:
+	var a := TerrainKit.qv(from)
+	var b := TerrainKit.qv(to)
+	return {"id": id, "kind": "platform", "center": TerrainKit.qv((a + b) * 0.5), "size": TerrainKit.qv(size), "yaw": TerrainKit.q(yaw),
+		"from": a, "to": b, "move": TerrainKit.q(move), "dwell": TerrainKit.q(dwell), "offset": TerrainKit.q(offset), "region": region}
 
 
 ## "" for a valid feature record, otherwise the reason.
@@ -112,11 +138,17 @@ static func feature_error(feature: Variant) -> String:
 		return "feature %s: size invalid" % id
 	var s: Vector3 = size
 	var height_limit := MAX_AIR_HEIGHT if kind in AIRFLOW or kind == "pad" else MAX_DEPTH
-	if s.x <= 0.0 or s.z <= 0.0 or s.x > MAX_SIDE or s.z > MAX_SIDE or s.y <= 0.0 or s.y > height_limit:
+	var side_limit := MAX_SIDE
+	if kind == "platform":
+		height_limit = MAX_PLATFORM_THICKNESS
+		side_limit = MAX_PLATFORM_SIDE
+	if s.x <= 0.0 or s.z <= 0.0 or s.x > side_limit or s.z > side_limit or s.y <= 0.0 or s.y > height_limit:
 		return "feature %s: size out of range" % id
 	var yaw: Variant = f.get("yaw")
 	if not (yaw is float or yaw is int) or not is_finite(float(yaw)):
 		return "feature %s: yaw invalid" % id
+	if kind == "platform":
+		return _platform_error(f, str(id))
 	if kind == "pad":
 		var launch: Variant = f.get("launch")
 		var target: Variant = f.get("target")
@@ -135,6 +167,37 @@ static func feature_error(feature: Variant) -> String:
 		var strength: Variant = f.get("strength")
 		if not (strength is float or strength is int) or not is_finite(float(strength)) or float(strength) <= 0.0 or float(strength) > MAX_STRENGTH:
 			return "feature %s: strength invalid" % id
+	return ""
+
+
+## The platform-specific fields of a platform record (PBZ-097): ends finite and in range, the path
+## and its timing within the limits, the offset within one cycle, a region tag.
+static func _platform_error(f: Dictionary, id: String) -> String:
+	for key: String in ["from", "to"]:
+		var end: Variant = f.get(key)
+		if not end is Vector3 or not (end as Vector3).is_finite():
+			return "feature %s: %s invalid" % [id, key]
+		var e: Vector3 = end
+		if maxf(absf(e.x), maxf(absf(e.y), absf(e.z))) > TerrainKit.MAX_EXTENT:
+			return "feature %s: %s out of range" % [id, key]
+	for key: String in ["move", "dwell", "offset"]:
+		var value: Variant = f.get(key)
+		if not (value is float or value is int) or not is_finite(float(value)):
+			return "feature %s: %s invalid" % [id, key]
+	var length := (f["from"] as Vector3).distance_to(f["to"])
+	var move := float(f["move"])
+	var dwell := float(f["dwell"])
+	if length < PLATFORM_PATH.x or length > PLATFORM_PATH.y:
+		return "feature %s: path length out of range" % id
+	if move < PLATFORM_MOVE.x or move > PLATFORM_MOVE.y or dwell < 0.0 or dwell > MAX_PLATFORM_DWELL:
+		return "feature %s: timing out of range" % id
+	if float(f["offset"]) < 0.0 or float(f["offset"]) >= platform_period(f):
+		return "feature %s: offset out of range" % id
+	if platform_peak_speed(f) > MAX_PLATFORM_SPEED:
+		return "feature %s: too fast" % id
+	var region: Variant = f.get("region")
+	if not region is String or (region as String).length() > MAX_ID_LENGTH:
+		return "feature %s: region invalid" % id
 	return ""
 
 
@@ -170,7 +233,61 @@ static func reach(feature: Dictionary, rim := 0.0) -> float:
 			r = maxf(r, Vector2(c.x, c.z).distance_to(p))
 		return r
 	var s: Vector3 = feature["size"]
-	return Vector2(s.x * 0.5 + rim, s.z * 0.5 + rim).length()
+	var footprint := Vector2(s.x * 0.5 + rim, s.z * 0.5 + rim).length()
+	if str(feature["kind"]) == "platform":
+		# PBZ-097: the whole path from its middle.
+		var a: Vector3 = feature["from"]
+		var b: Vector3 = feature["to"]
+		return Vector2(b.x - a.x, b.z - a.z).length() * 0.5 + footprint
+	return footprint
+
+
+## PBZ-097: seconds of one platform cycle: rest at `from`, move to `to`, rest, move back.
+static func platform_period(feature: Dictionary) -> float:
+	return 2.0 * (float(feature["move"]) + float(feature["dwell"]))
+
+
+## PBZ-097: where a platform is along its path at arena time `t` (s): 0 at `from`, 1 at `to`. It
+## rests `dwell` seconds at each end and moves in `move` seconds with a cosine ease (gentle starts
+## and stops, the peak speed in the middle).
+static func platform_progress(feature: Dictionary, t: float) -> float:
+	var move := float(feature["move"])
+	var dwell := float(feature["dwell"])
+	var u := fposmod(t + float(feature["offset"]), 2.0 * (move + dwell))
+	if u < dwell:
+		return 0.0
+	u -= dwell
+	if u < move:
+		return 0.5 - 0.5 * cos(PI * u / move)
+	u -= move
+	if u < dwell:
+		return 1.0
+	u -= dwell
+	return 0.5 + 0.5 * cos(PI * u / move)
+
+
+## PBZ-097: a platform's top centre at arena time `t` (s).
+static func platform_top(feature: Dictionary, t: float) -> Vector3:
+	return (feature["from"] as Vector3).lerp(feature["to"], platform_progress(feature, t))
+
+
+## PBZ-097: a platform's velocity (m/s) at arena time `t` (s).
+static func platform_velocity(feature: Dictionary, t: float) -> Vector3:
+	var move := float(feature["move"])
+	var dwell := float(feature["dwell"])
+	var span: Vector3 = (feature["to"] as Vector3) - (feature["from"] as Vector3)
+	var u := fposmod(t + float(feature["offset"]), 2.0 * (move + dwell))
+	if u < dwell or (u >= dwell + move and u < 2.0 * dwell + move):
+		return Vector3.ZERO
+	var outward := u < dwell + move
+	var x := (u - dwell) / move if outward else (u - 2.0 * dwell - move) / move
+	var rate := PI / (2.0 * move) * sin(PI * x)
+	return span * rate if outward else -span * rate
+
+
+## PBZ-097: a platform's highest speed (m/s), in the middle of each move.
+static func platform_peak_speed(feature: Dictionary) -> float:
+	return (feature["from"] as Vector3).distance_to(feature["to"]) * PI / (2.0 * float(feature["move"]))
 
 
 ## The water volume of a basin record: transform of the box's centre and the box's size.

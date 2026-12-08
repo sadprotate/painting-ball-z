@@ -136,6 +136,11 @@ var _pad_latch: LaunchPad = null
 ## so it can jump or stand up under them while their own simulation rides along.
 var riding: PlayerCharacter = null
 var _ride_anchor := Vector3.ZERO
+## PBZ-097 (GEN-09; local simulation): the moving platform this character stood on after its last
+## move, or null. The platform carries it natively (CharacterBody3D platform velocity; jumping off
+## keeps the platform's motion); its index and arena time ride in the network state, so every peer
+## shows this character on its own copy of the platform.
+var on_platform: MovingPlatform = null
 var _head_plate: CollisionShape3D
 var _passing: Array[PlayerCharacter] = []
 ## Global position the last reach action aimed at (local only).
@@ -733,6 +738,7 @@ func _move(delta: float) -> void:
 	if was_on_floor and not jumped_now and not stepped_up and not is_on_floor() and velocity.y <= 0.0:
 		_try_step_down()
 	grounded = is_on_floor()
+	on_platform = _floor_platform(space) if grounded else null
 	if grounded and not was_on_floor:
 		var landing_speed := horizontal_speed()
 		if landing_speed > stats.move_speed and not (crouched and input.crouch):
@@ -742,6 +748,18 @@ func _move(delta: float) -> void:
 		var strength := clampf((fall_speed - 1.5) / 10.0, 0.05, 1.0)
 		register_landing(strength)
 	update_gait(delta, horizontal_speed())
+
+
+## PBZ-097: the moving platform under this character after its move: a floor collision of the
+## move, else the body straight below the feet; null when it stands on anything else.
+func _floor_platform(space: PhysicsDirectSpaceState3D) -> MovingPlatform:
+	for i in get_slide_collision_count():
+		var hit := get_slide_collision(i)
+		if hit.get_normal().y > 0.7 and hit.get_collider() is MovingPlatform:
+			return hit.get_collider() as MovingPlatform
+	var below := {}
+	MovementEnvironment.surface_below(space, global_position, WORLD_LAYER, [get_rid()], below)
+	return below.get("collider") as MovingPlatform
 
 
 ## PBZ-016 (GAME.md §6.1): spends one charge and adds the dodge impulse in direction (horizontal);
@@ -991,6 +1009,10 @@ func push_net_state(s: Dictionary) -> void:
 		if _net_tp != -1:
 			net_buffer.clear()  # teleported: snap instead of sliding across the map
 		_net_tp = int(s.tp)
+	# PBZ-097: a rider's offset from its platform at the arena time the owner simulated it.
+	var platform := WorldSync.moving_platform(int(s.get("ride", 0)) - 1)
+	if platform != null:
+		s.local = (s.pos as Vector3) - platform.top_at(float(s.rt) / 1000.0)
 	net_buffer.push(int(s.t), s, Time.get_ticks_msec())
 
 
@@ -1021,6 +1043,7 @@ func restore_remote(state: Dictionary) -> void:
 ## Local player: applies a host correction or recovery (position, facing, zero velocity).
 func teleport(pos: Vector3, yaw: float) -> void:
 	riding = null
+	on_platform = null
 	global_position = pos
 	rotation.y = yaw
 	_prev_yaw = yaw
@@ -1038,7 +1061,13 @@ func _remote_update(delta: float) -> void:
 	if net_buffer == null or net_buffer.is_empty():
 		return
 	var s := net_buffer.sample(Time.get_ticks_msec())
-	global_position = s.pos
+	var pos: Vector3 = s.pos
+	if s.has("local"):
+		# PBZ-097: on this peer's own copy of the platform, so it never trails or sinks into it.
+		var platform := WorldSync.moving_platform(int(s.get("ride", 0)) - 1)
+		if platform != null:
+			pos = platform.global_position + (s.local as Vector3)
+	global_position = pos
 	rotation.y = float(s.yaw)
 	pitch = float(s.pitch)
 	velocity = s.vel

@@ -216,6 +216,13 @@ extends Resource
 ## and destination; GenPadStage). Their launch speeds come from launch_pad_speed_range.
 @export_range(0.0, 1.0, 0.01) var pad_chance := 0.35
 @export_range(0, 16, 1) var pad_max_units := 2
+## PBZ-097 (PROCEDURAL_GENERATION.md §6 "Moving platforms", BALANCE.md §9): chance that an arena has
+## moving platforms at all, the most one arena may have (fewer without two docks across a clear
+## gap; GenPlatformStage) and how long each rests at either end of its path. Their peak speeds come
+## from moving_platform_speed_range.
+@export_range(0.0, 1.0, 0.01) var platform_chance := 0.4
+@export_range(0, 16, 1) var platform_max_units := 2
+@export_range(0.0, 10.0, 0.1, "suffix:s") var platform_dwell_seconds := 1.5
 
 @export_group("Economy")
 @export var participation_reward := 120
@@ -252,7 +259,8 @@ func generation_values() -> Dictionary:
 		water_chance = water_chance, water_max_pools = water_max_pools,
 		wind_chance = wind_chance, wind_max_zones = wind_max_zones, fan_chance = fan_chance, fan_max_units = fan_max_units,
 		force_range = fan_acceleration_range, pad_chance = pad_chance, pad_max_units = pad_max_units,
-		pad_speed_range = launch_pad_speed_range,
+		pad_speed_range = launch_pad_speed_range, platform_chance = platform_chance, platform_max_units = platform_max_units,
+		platform_speed_range = moving_platform_speed_range, platform_dwell = platform_dwell_seconds,
 		gravity_multipliers = gravity_multipliers, gravity_weights = gravity_weights, movement = reach_movement()}
 
 
@@ -681,7 +689,7 @@ func validate() -> PackedStringArray:
 		errors.append("lava_chance must be between 0 and 1")
 	if lava_max_pools < 0 or lava_max_pools > 16:
 		errors.append("lava_max_pools must be between 0 and 16")
-	for chance_key: String in ["ice_chance", "ice_snow_chance", "water_chance", "wind_chance", "fan_chance", "pad_chance"]:
+	for chance_key: String in ["ice_chance", "ice_snow_chance", "water_chance", "wind_chance", "fan_chance", "pad_chance", "platform_chance"]:
 		var value := float(get(chance_key))
 		if not is_finite(value) or value < 0.0 or value > 1.0:
 			errors.append("%s must be between 0 and 1" % chance_key)
@@ -691,7 +699,12 @@ func validate() -> PackedStringArray:
 	if (not launch_pad_speed_range.is_finite() or launch_pad_speed_range.x <= 0.0 or launch_pad_speed_range.y < launch_pad_speed_range.x
 			or launch_pad_speed_range.y > FeatureKit.MAX_LAUNCH):
 		errors.append("launch_pad_speed_range must be finite with 0 < minimum <= maximum <= %d" % int(FeatureKit.MAX_LAUNCH))
-	for count_key: String in ["ice_max_patches", "water_max_pools", "wind_max_zones", "fan_max_units", "pad_max_units"]:
+	if (not moving_platform_speed_range.is_finite() or moving_platform_speed_range.x <= 0.0
+			or moving_platform_speed_range.y < moving_platform_speed_range.x or moving_platform_speed_range.y > FeatureKit.MAX_PLATFORM_SPEED):
+		errors.append("moving_platform_speed_range must be finite with 0 < minimum <= maximum <= %d" % int(FeatureKit.MAX_PLATFORM_SPEED))
+	if not is_finite(platform_dwell_seconds) or platform_dwell_seconds < 0.0 or platform_dwell_seconds > 10.0:
+		errors.append("platform_dwell_seconds must be between 0 and 10")
+	for count_key: String in ["ice_max_patches", "water_max_pools", "wind_max_zones", "fan_max_units", "pad_max_units", "platform_max_units"]:
 		var count := int(get(count_key))
 		if count < 0 or count > 16:
 			errors.append("%s must be between 0 and 16" % count_key)

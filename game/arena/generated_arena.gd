@@ -11,6 +11,8 @@ extends MatchWorld
 ##   - "Features" (PBZ-094): one WaterVolume per water basin (FeatureKit; its box on the environment
 ##     layer, sampled by MovementEnvironment like every water area) with its water surface; ice
 ##     sheets and basin rims are terrain pieces (slippery surface "ice", stone rims);
+##   - "Platforms" (PBZ-097): one MovingPlatform per platform record, in record order (its index is
+##     the rider reference of player states), following the arena clock;
 ##   - "SpawnPoints": one Marker3D per spawn slot in slot order, facing the main area (PBZ-085);
 ##   - "RefillZones": the gas refill station of every slot (Area3D, group "refill_zone", meta
 ##     `spawn_slot`, its box; geometric checks only, so monitoring is off);
@@ -56,9 +58,11 @@ var descriptor: GenDescriptor
 var definition: Dictionary = {}
 ## The lethal records (HazardKit) for the runtime (PBZ-099).
 var hazards: Array = []
-## The environmental feature records (FeatureKit, PBZ-094/095/096): ice sheets, water basins, wind
-## zones, fans and launch pads.
+## The environmental feature records (FeatureKit, PBZ-094/095/096/097): ice sheets, water basins,
+## wind zones, fans, launch pads and moving platforms.
 var features: Array = []
+## PBZ-097: the moving platform bodies in record order (index = MovingPlatform.index).
+var platforms: Array[MovingPlatform] = []
 ## Respawn countdown camera positions by slot (PBZ-085 `view`; the countdown view, PBZ-139).
 var spawn_views := PackedVector3Array()
 ## The generation summary (GenResult.summary()) and the time the nodes took to build (µs).
@@ -92,6 +96,7 @@ func setup(arena_descriptor: GenDescriptor, arena_definition: Dictionary, summar
 	add_child(_hazard_nodes(hazards))
 	features = definition.get("features", [])
 	add_child(_feature_nodes(features))
+	add_child(_platform_nodes(features, ArenaLook.materials(biome)))
 	_spawn_nodes(definition["spawns"])
 	set_meta(&"arena_stats", {pieces = pieces.size(), hazards = hazards.size(), features = features.size(), spawns = spawn_points_count()})
 	build_usec = Time.get_ticks_usec() - started
@@ -223,6 +228,28 @@ func _feature_nodes(records: Array) -> Node3D:
 	for record: Dictionary in FeatureKit.of_kind(records, "pad"):
 		root.add_child(_pad_node(record))
 	return root
+
+
+## PBZ-097: the moving platform bodies of the platform records, in record order.
+func _platform_nodes(records: Array, materials: Dictionary) -> Node3D:
+	var root := Node3D.new()
+	root.name = "Platforms"
+	platforms.clear()
+	for record: Dictionary in FeatureKit.of_kind(records, "platform"):
+		var body := MovingPlatform.build(record, platforms.size(), materials.get(GenPlatformStage.MATERIAL))
+		platforms.append(body)
+		root.add_child(body)
+	return root
+
+
+## PBZ-097: the platform with rider reference `index`, or null.
+func moving_platform(index: int) -> MovingPlatform:
+	return platforms[index] if index >= 0 and index < platforms.size() else null
+
+
+## PBZ-097: every moving platform of the arena, in record order.
+func moving_platforms() -> Array[MovingPlatform]:
+	return platforms
 
 
 ## PBZ-096: the LaunchPad trigger of a pad record ("Pad_<id>": its box, the record's launch as

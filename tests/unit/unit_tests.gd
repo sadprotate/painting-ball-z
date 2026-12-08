@@ -1,6 +1,8 @@
 ## Headless unit checks for provider-independent gameplay/session code (autoloads present).
 ## Run: godot --headless --path . res://tests/unit/unit_tests.tscn -- --profile=dev7 --provider=none
 ## Exit 0 = all PASS. Optional --only=<name> runs one test.
+## PBZ-097: a GDScript runtime error during a test fails it (ScriptErrors): such an error aborts the
+## function it happens in, which could otherwise end a check early and silently.
 extends Node
 
 const EOS_PACKET_LIMIT := 1170
@@ -8,6 +10,20 @@ const RPC_HEADROOM := 64  # SceneMultiplayer header, node path cache id, method 
 
 var _failures := PackedStringArray()
 var _count := 0
+var _script_errors := ScriptErrors.new()
+
+
+## Counts GDScript runtime errors (never engine errors or push_error, which tests provoke on purpose).
+class ScriptErrors extends Logger:
+	var count := 0
+
+	func _log_error(_function: String, _file: String, _line: int, _code: String, _rationale: String, _editor_notify: bool, error_type: int,
+			_script_backtraces: Array[ScriptBacktrace]) -> void:
+		if error_type == ERROR_TYPE_SCRIPT:
+			count += 1
+
+	func _log_message(_message: String, _error: bool) -> void:
+		pass
 
 
 func _ready() -> void:
@@ -15,13 +31,17 @@ func _ready() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--only="):
 			only = arg.get_slice("=", 1)
+	OS.add_logger(_script_errors)
 	for method in get_method_list():
 		var name: String = method.name
 		if name.begins_with("test_") and (only == "" or name == "test_" + only):
 			_count += 1
 			var before := _failures.size()
+			var errors_before := _script_errors.count
 			await call(name)
+			check(_script_errors.count == errors_before, "%s: %d GDScript runtime errors (see SCRIPT ERROR above)" % [name, _script_errors.count - errors_before])
 			print("%s %s" % ["PASS" if _failures.size() == before else "FAIL", name])
+	OS.remove_logger(_script_errors)
 	print("UNIT %d tests, %d failures %s" % [_count, _failures.size(), str(_failures)])
 	await Audio.shutdown()  # stop and release playing streams before quit
 	get_tree().quit(0 if _failures.is_empty() else 1)
@@ -104,6 +124,10 @@ func test_player_state_codec() -> void:
 	check(d.flags == 15 and d.flags & PlayerStateCodec.FLAG_SLIDE != 0 and d.dodge == 4 and d.jump == 7 and d.land == 255, "codec flags/counters (byte 31 dodge count, PBZ-016)")
 	check(d.action == &"throw" and d.action_seq == 9, "codec action")
 	check(d.impulse == 201, "codec impulse acknowledgement (byte 37, PBZ-024)")
+	var rider := PlayerStateCodec.decode(PlayerStateCodec.encode(s.merged({ride = 3, rt = 4000000000}, true)))
+	var clamped := PlayerStateCodec.decode(PlayerStateCodec.encode(s.merged({ride = 999, rt = -5}, true)))
+	check(d.ride == 0 and d.rt == 0 and rider.ride == 3 and rider.rt == 4000000000 and clamped.ride == 255 and clamped.rt == 0,
+		"codec ride: platform and arena ms (bytes 38-42, PBZ-097), none by default, clamped to their ranges")
 	var relay := PackedByteArray()
 	for i in 8:
 		relay.append_array(bytes)
@@ -137,6 +161,22 @@ func test_snapshot_buffer() -> void:
 	check(absf((buf.newest().pos as Vector3).x - 102.5) < 0.01, "out-of-order state ignored")
 	buf.clear()
 	check(buf.is_empty() and buf.sample(0).is_empty(), "cleared buffer empty")
+	# PBZ-097: a rider's offset from its platform interpolates between states on the same platform,
+	# is dropped across boarding or leaving, and extrapolates with the velocity relative to it.
+	var rides := SnapshotBuffer.new()
+	rides.delay_ms = 100.0
+	rides.push(1000, {pos = Vector3(0, 0, 0), vel = Vector3(1, 0, 0), ride = 2, local = Vector3(0, 0, 0)}, 2000)
+	rides.push(1050, {pos = Vector3(5, 0, 0), vel = Vector3(1, 0, 0), ride = 2, local = Vector3(0.1, 0, 0)}, 2050)
+	rides.push(1100, {pos = Vector3(9, 0, 0), vel = Vector3(1, 0, 0), ride = 0}, 2100)
+	var between := rides.sample(2125)
+	var leaving := rides.sample(2175)
+	var alone := SnapshotBuffer.new()
+	alone.delay_ms = 100.0
+	alone.push(1000, {pos = Vector3(0, 0, 0), vel = Vector3(2, 0, 0), ride = 1, local = Vector3(0.5, 0, 0)}, 2000)
+	var ahead := alone.sample(2150)
+	check(between.has("local") and absf((between.local as Vector3).x - 0.05) < 0.001 and not leaving.has("local")
+		and absf((ahead.local as Vector3).x - 0.6) < 0.001,
+		"PBZ-097: a rider's platform offset interpolates on one platform, not across boarding or leaving, and extrapolates")
 
 
 func test_prop_snapshot_codec() -> void:
@@ -5026,6 +5066,32 @@ func test_match_phases() -> void:
 	var refused := hostile.filter(func(h: Variant) -> bool: return PhaseMachine.validate(h) != "")
 	check(refused.size() == hostile.size() and not copy.restore(hostile[3]) and copy.phase == P.COMBAT,
 		"phases: %d of %d malformed forms refused, state unchanged" % [refused.size(), hostile.size()])
+	# PBZ-097: elapsed time; the stopwatch of a phase without a deadline (the endless arena) holds
+	# while frozen, replicates and continues, also on a host clock younger than the phase.
+	var e := PhaseMachine.new()
+	e.enter(P.ENDLESS, 4, PhaseMachine.NO_DEADLINE, 10000.0)
+	var ran := e.elapsed_ms(70000.0) == 60000.0 and is_nan(e.elapsed_ms(NAN)) and t.elapsed_ms(1.0e9) == 140000.0 and not t.hold(1.0e9)
+	var held_ok := e.hold(70000.0) and not e.hold(80000.0) and e.elapsed_ms(500000.0) == 60000.0 and not e.due(1.0e12)
+	var stopwatch := e.capture(500000.0)
+	var watch_copy := PhaseMachine.new()
+	var watch_wire := (PhaseMachine.validate(stopwatch) == "" and watch_copy.restore(stopwatch) and watch_copy.elapsed_ms(1.0) == 60000.0
+		and int(wire.get("a", -1)) == -1)
+	var released := (e.release(500000.0) and not e.release(500001.0) and e.elapsed_ms(530000.0) == 90000.0 and int(e.capture(530000.0).a) == -1
+		and int(e.capture(530000.0).b) == 60000 and e.began_at() == 440000.0 and int(wire.b) == 0)
+	var running_copy := PhaseMachine.new()
+	var running_ok := running_copy.restore(e.capture(530000.0)) and running_copy.elapsed_ms(530000.0) == 90000.0
+	var younger := PhaseMachine.new()
+	younger.enter(P.ENDLESS, 4, PhaseMachine.NO_DEADLINE, 0.0)
+	younger.hold(NAN, 90000.0)
+	younger.release(1000.0)
+	var younger_wire := younger.capture(2000.0)
+	var watch_hostile: Array = [stopwatch.merged({a = -2}, true), stopwatch.merged({a = "x"}, true), stopwatch.merged({a = 1.5}, true),
+		stopwatch.merged({a = PhaseMachine.MAX_STAMP_MS + 1}, true), wire.merged({a = 5}, true), stopwatch.merged({b = -1}, true),
+		stopwatch.merged({b = "x"}, true), wire.merged({b = 5}, true)]
+	check(ran and held_ok and watch_wire and released and running_ok and younger.elapsed_ms(1000.0) == 90000.0 and younger.began_at() == -89000.0
+		and int(younger_wire.s) == 1000 and int(younger_wire.b) == 90000 and PhaseMachine.validate(younger_wire) == ""
+		and watch_hostile.all(func(h: Dictionary) -> bool: return PhaseMachine.validate(h) != ""),
+		"phases: elapsed time; a stopwatch holds while frozen, replicates, continues (also on a younger host clock); %d malformed stopwatch forms refused" % watch_hostile.size())
 	# Developer test timings from user arguments.
 	check(MatchPhases.timings_from_args(PackedStringArray(["--phase-seconds=0,,3600,x,2", "--cycle-maps=2"])) == {overview = 0.0, round = 3600.0, shop = 2.0, maps = 2}
 		and MatchPhases.timings_from_args(PackedStringArray(["--cycle-maps=500", "--phase-seconds=-1"])) == {maps = 100}
@@ -5049,6 +5115,26 @@ func test_match_phases() -> void:
 	MatchPhases.machine.enter(P.COMBAT, GameState.round_id(), 180000, clock)
 	check(held and MatchPhases.controls_live() and MatchPhases.fire_allowed(clock) and not MatchPhases.fire_allowed(clock - 1.0),
 		"phases: players move and fire only in live play, shots stamped before it began are refused")
+	# PBZ-097: the arena clock counts up to 0 through overview and countdown, runs with the round
+	# and the endless stopwatch, holds while frozen and keeps its value between rounds.
+	var now_ms := Session.host_msec()
+	MatchPhases.machine.enter(P.OVERVIEW, GameState.round_id(), 20000, now_ms)
+	var at_overview := MatchPhases.arena_ms()
+	MatchPhases.machine.enter(P.COUNTDOWN, GameState.round_id(), 3000, now_ms)
+	var at_countdown := MatchPhases.arena_ms()
+	MatchPhases.machine.enter(P.COMBAT, GameState.round_id(), 180000, now_ms - 5000.0)
+	var at_combat := MatchPhases.arena_ms()
+	MatchPhases.machine.pause(now_ms + 1000.0)
+	var at_paused := MatchPhases.arena_ms()
+	MatchPhases.machine.enter(P.RESULTS, GameState.round_id(), 8000, now_ms)
+	var at_results := MatchPhases.arena_ms()
+	MatchPhases.machine.enter(P.ENDLESS, GameState.round_id(), PhaseMachine.NO_DEADLINE, now_ms - 7000.0)
+	MatchPhases.machine.hold(now_ms)
+	var at_endless := MatchPhases.arena_ms()
+	check(absf(at_overview + 23000.0) < 100.0 and absf(at_countdown + 3000.0) < 100.0 and absf(at_combat - 5000.0) < 100.0
+		and absf(at_paused - 6000.0) < 100.0 and at_results == at_paused and absf(at_endless - 7000.0) < 100.0,
+		"phases: arena clock %.0f (overview), %.0f (countdown), %.0f (combat), %.0f (frozen), %.0f (results), %.0f (endless, held) ms" % [
+			at_overview, at_countdown, at_combat, at_paused, at_results, at_endless])
 	Combat._reset()
 	for user: String in ["pa", "pb"]:
 		Session.roster[user] = {name = user}
@@ -5093,6 +5179,29 @@ func test_match_phases() -> void:
 		and absf(MatchPhases.left_ms() - 5000.0) < 100.0,
 		"phases: a new host continues with the time left by its own estimate (%.0f ms), its freeze (%.0f), else the capture (%.0f); never an older capture" % [
 			est, frozen_left, captured_left])
+	# PBZ-097: a new host continues a held endless stopwatch from its own hold, else the capture's,
+	# and releases it when the freeze is over.
+	var source := PhaseMachine.new()
+	source.enter(P.ENDLESS, 7, PhaseMachine.NO_DEADLINE, 1000.0)
+	source.hold(61000.0)
+	var held_wire := source.capture(70000.0)
+	Session.is_host = false
+	MatchPhases._reset_state()
+	MatchPhases._follow(held_wire)
+	MatchPhases.machine.held_ms = 45000.0  # this client's own freeze held it here
+	Session.is_host = true
+	MatchPhases._take_over(held_wire)
+	var own_watch := MatchPhases.machine.elapsed_ms(Session.host_msec())
+	MatchPhases._process(0.0)  # not frozen: the stopwatch runs again
+	var running := MatchPhases.machine.held_ms < 0.0 and absf(MatchPhases.machine.elapsed_ms(Session.host_msec()) - 45000.0) < 100.0
+	Session.is_host = false
+	MatchPhases._reset_state()
+	Session.is_host = true
+	MatchPhases._take_over(held_wire)
+	var captured_watch := MatchPhases.machine.elapsed_ms(Session.host_msec())
+	check(absf(own_watch - 45000.0) < 100.0 and running and absf(captured_watch - 60000.0) < 100.0,
+		"phases: a new host continues the endless stopwatch from its own hold (%.0f ms), else the capture (%.0f ms), and runs it again" % [
+			own_watch, captured_watch])
 	# Before its first heartbeat a client counts from the time left the host sent with the phase.
 	Session.is_host = false
 	Session.host_clock.reset()
@@ -6693,7 +6802,7 @@ func test_gen_streams() -> void:
 	check(fork_a.next_u32() == fork_b.next_u32() and fork_c.next_u32() != fork_values[0] and parent.draws == 7,
 		"streams: forks depend only on the stream key and label, never consume the parent")
 	check(s0.draw_counts() == {"size": 4, "loot": 4} and s0.describe().contains("candidate 0") and s0.describe().contains("loot 4")
-		and GenStreams.for_attempt(d, 0, true).describe().begins_with("fallback") and GenStreams.NAMES.size() == 13 and GenStreams.NAMES.has("pads"),
+		and GenStreams.for_attempt(d, 0, true).describe().begins_with("fallback") and GenStreams.NAMES.size() == 14 and GenStreams.NAMES.has("pads") and GenStreams.NAMES.has("platforms"),
 		"streams: draw counts and description for diagnostics")
 	# Stable orderings.
 	var keys_a := {"b": 1, 3: 2, "a": 3, Vector3(1, 0, 0): 4}
@@ -9967,8 +10076,9 @@ func _restore_feature_chances(cfg: BalanceConfig, saved: Array) -> void:
 	cfg.fan_chance = saved[5]
 
 
-## "" when the features of a generated definition keep every PBZ-094 rule, otherwise the first
-## broken one.
+## "" when the features of a generated definition keep every PBZ-094 and PBZ-095 rule, otherwise
+## the first broken one. Pads and platforms have their own checks (_pads_problem,
+## _platforms_problem); here they count only as neighbours (PBZ-097: a platform by its swept path).
 func _features_problem(def: Dictionary) -> String:
 	var features: Array = def["features"]
 	var terrain: Array = def["terrain"]
@@ -9977,6 +10087,8 @@ func _features_problem(def: Dictionary) -> String:
 		return problem
 	var next := {ice = 0, water = 0, wind = 0, fan = 0}
 	for f: Dictionary in features:
+		if not next.has(str(f["kind"])):
+			continue
 		if str(f["id"]) != "%s%d" % [f["kind"], next[f["kind"]]]:
 			return "ids out of order: %s" % f["id"]
 		next[f["kind"]] += 1
@@ -10003,7 +10115,15 @@ func _features_problem(def: Dictionary) -> String:
 			if HazardKit.horizontal_distance(lava, c2) < reach + GenFeatureStage.FEATURE_GAP - 0.01:
 				return "%s: too close to %s" % [f["id"], lava["id"]]
 		for other: Dictionary in features:
-			if other != f and c2.distance_to(Vector2((other["center"] as Vector3).x, (other["center"] as Vector3).z)) < reach + GenFeatureStage.feature_reach(other) + GenFeatureStage.FEATURE_GAP - 0.01:
+			if other == f:
+				continue
+			if str(other["kind"]) == "platform":
+				var fa: Vector3 = other["from"]
+				var fb: Vector3 = other["to"]
+				if (GenPlatformStage.segment_distance(c2, Vector2(fa.x, fa.z), Vector2(fb.x, fb.z))
+						< reach + GenPlatformStage.slab_reach() + GenPlatformStage.FEATURE_GAP - 0.01):
+					return "%s: too close to the path of %s" % [f["id"], other["id"]]
+			elif c2.distance_to(Vector2((other["center"] as Vector3).x, (other["center"] as Vector3).z)) < reach + GenFeatureStage.feature_reach(other) + GenFeatureStage.FEATURE_GAP - 0.01:
 				return "%s: too close to %s" % [f["id"], other["id"]]
 		for p: Vector3 in GenHazardStage.access_points(def.get("topology", {})):
 			if c2.distance_to(Vector2(p.x, p.z)) < reach + GenFeatureStage.ACCESS_CLEARANCE - 0.01:
@@ -10227,6 +10347,222 @@ func _pads_problem(def: Dictionary, stats: Dictionary) -> String:
 				return "%s: lands on %s" % [record["id"], other["id"]]
 	stats["pads"] = int(stats["pads"]) + records.size()
 	return ""
+
+
+## PBZ-097 (GEN-09, MOV-10; generation.md "Moving platforms"): chance, count, speed range and dwell
+## in the generation profile; the motion (rests at both docks, cosine move, period, velocity, peak
+## speed); forced on in every family each record keeps the stage's rules (docks on usable open
+## ground, a clear path never inside terrain, timing, clearances), deterministically; none at
+## chance 0; malformed records refused; the built arena's bodies follow the arena clock.
+func test_gen_platforms() -> void:
+	var cfg := Balance.active()
+	var values := cfg.generation_values()
+	var bad := cfg.duplicate() as BalanceConfig
+	bad.platform_chance = 1.5
+	bad.platform_max_units = 17
+	bad.moving_platform_speed_range = Vector2(4.0, 25.0)
+	bad.platform_dwell_seconds = 11.0
+	var refused := " | ".join(bad.validate())
+	check(values.get("platform_chance") == cfg.platform_chance and values.get("platform_max_units") == cfg.platform_max_units
+		and values.get("platform_speed_range") == cfg.moving_platform_speed_range and values.get("platform_dwell") == cfg.platform_dwell_seconds
+		and refused.contains("platform_chance") and refused.contains("platform_max_units") and refused.contains("moving_platform_speed_range")
+		and refused.contains("platform_dwell_seconds"),
+		"platforms: chance, count, speed range and dwell in the generation profile, out-of-range values refused")
+	# Motion: offset 2 s, dwell 1.5 s, move 4 s; t0 = when the dwell at `from` begins.
+	var a := Vector3(0, 2, 0)
+	var b := Vector3(10, 4, 0)
+	var rec := FeatureKit.platform("plat0", a, b, Vector3(3, 0.4, 3), 0.0, 4.0, 1.5, 2.0, "r0")
+	var period := FeatureKit.platform_period(rec)
+	var t0 := fposmod(-2.0, period)
+	var half := a.lerp(b, 0.5)
+	var motion_ok := (FeatureKit.feature_error(rec) == "" and is_equal_approx(period, 11.0)
+		and FeatureKit.platform_top(rec, t0).is_equal_approx(a) and FeatureKit.platform_top(rec, t0 + 1.4).is_equal_approx(a)
+		and FeatureKit.platform_top(rec, t0 + 3.5).is_equal_approx(half) and FeatureKit.platform_top(rec, t0 + 5.5).is_equal_approx(b)
+		and FeatureKit.platform_top(rec, t0 + 6.9).is_equal_approx(b) and FeatureKit.platform_top(rec, t0 + 9.0).is_equal_approx(half)
+		and FeatureKit.platform_top(rec, t0 + period).is_equal_approx(a) and FeatureKit.platform_top(rec, t0 - 3.0 * period).is_equal_approx(a)
+		and FeatureKit.platform_velocity(rec, t0 + 0.5) == Vector3.ZERO and FeatureKit.platform_velocity(rec, t0 + 6.0) == Vector3.ZERO)
+	var derivative_ok := true
+	for t: float in [t0 + 1.6, t0 + 2.3, t0 + 3.5, t0 + 5.4, t0 + 7.1, t0 + 8.8, t0 + 10.9, -41.3]:
+		var h := 0.0005
+		var numeric := (FeatureKit.platform_top(rec, t + h) - FeatureKit.platform_top(rec, t - h)) / (2.0 * h)
+		derivative_ok = derivative_ok and numeric.distance_to(FeatureKit.platform_velocity(rec, t)) < 0.01
+	var peak := FeatureKit.platform_peak_speed(rec)
+	check(motion_ok and derivative_ok and absf(FeatureKit.platform_velocity(rec, t0 + 3.5).length() - peak) < 0.001
+		and absf(peak - a.distance_to(b) * PI / 8.0) < 0.001 and FeatureKit.platform_velocity(rec, t0 + 9.0).dot(b - a) < 0.0,
+		"platforms: rest at each dock for the dwell, cosine move with the peak speed in the middle (%.2f m/s), back again; velocity matches the motion" % peak)
+	# Records: malformed ones are refused.
+	var hostile: Array = []
+	for change: Array in [["from", Vector3(NAN, 0, 0)], ["to", Vector3(0, 0, 1.0e6)], ["move", 0.1], ["dwell", 100.0], ["offset", 11.0], ["offset", -1.0],
+			["to", Vector3(70, 2, 0)], ["move", 0.5], ["region", 3], ["size", Vector3(10, 0.4, 10)], ["move", null], ["to", Vector3(0.1, 2, 0)]]:
+		var record := rec.duplicate()
+		if change[1] == null:
+			record.erase(change[0])
+		else:
+			record[change[0]] = change[1]
+		hostile.append(record)
+	var all_refused := true
+	for record: Dictionary in hostile:
+		all_refused = all_refused and FeatureKit.feature_error(record) != ""
+	check(all_refused, "platforms: %d malformed records refused (bad ends, timing, offset, path length, speed, size, region)" % hostile.size())
+	# Forced on, 5 arenas per family.
+	var saved := [cfg.platform_chance, cfg.topology_weights, cfg.platform_max_units]
+	cfg.platform_chance = 1.0
+	cfg.platform_max_units = 3
+	var problems: PackedStringArray = []
+	var stats := {platforms = 0, away = 0}
+	var sample: GenResult = null
+	for index in GenTopologyStage.FAMILY_IDS.size():
+		var family: String = GenTopologyStage.FAMILY_IDS[index]
+		var weights := PackedFloat64Array()
+		weights.resize(GenTopologyStage.FAMILY_IDS.size())
+		weights.fill(0.0)
+		weights[index] = 1.0
+		cfg.topology_weights = weights
+		var gen := ArenaGenerator.standard()
+		for s in 5:
+			var d := GenDescriptor.create(97000 + index * 101 + s * 13, 2 + (index + s) % 7)
+			var result := gen.generate(d)
+			if not result.ok() or result.status == GenResult.Status.FALLBACK:
+				problems.append("%s seed %d: %s %s" % [family, d.seed_value, GenResult.Status.keys()[result.status], result.error])
+				continue
+			var before := int(stats["platforms"])
+			var why := _platforms_problem(result.definition, stats)
+			if why != "":
+				problems.append("%s seed %d: %s" % [family, d.seed_value, why])
+			if sample == null and int(stats["platforms"]) > before:
+				sample = result
+			if s == 0 and str(gen.generate(d).definition) != str(result.definition):
+				problems.append("%s seed %d: not deterministic" % [family, d.seed_value])
+	cfg.topology_weights = saved[1]
+	cfg.platform_max_units = saved[2]
+	check(problems.is_empty() and sample != null and int(stats["platforms"]) >= 5,
+		"platforms: every family generates with platforms forced on; docks, paths, timing and clearances hold (%d platforms, %d docking off the main region) %s" % [
+			stats["platforms"], stats["away"], "; ".join(problems)])
+	print("  platforms: forced on, 40 arenas: %d platforms, %d docking off the main region" % [stats["platforms"], stats["away"]])
+	# None: chance 0.
+	cfg.platform_chance = 0.0
+	var none := ArenaGenerator.standard().generate(GenDescriptor.create(97005, 4))
+	cfg.platform_chance = saved[0]
+	check(none.ok() and FeatureKit.of_kind(none.definition["features"], "platform").is_empty(), "platforms: chance 0 places none")
+	if sample == null:
+		return
+	# Built: one MovingPlatform per record, solid at its record's place for the clock it follows.
+	var arena := (load(GeneratedArena.SCENE) as PackedScene).instantiate() as GeneratedArena
+	var setup_why := arena.setup(sample.descriptor, sample.definition, sample.summary())
+	var records := FeatureKit.of_kind(sample.definition["features"], "platform")
+	for body in arena.moving_platforms():
+		body.clock = func() -> float: return 3.25
+	add_child(arena)
+	for i in 3:
+		await get_tree().physics_frame
+	var space := arena.get_world_3d().direct_space_state
+	var built_ok := setup_why == "" and arena.moving_platforms().size() == records.size() and arena.moving_platform(records.size()) == null
+	for k in records.size():
+		var node := arena.moving_platform(k)
+		var top := FeatureKit.platform_top(records[k], 3.25)
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(top + Vector3.UP * 0.5, top + Vector3.DOWN * 0.5))
+		built_ok = (built_ok and node != null and node.index == k and node.record == records[k] and node.global_position.distance_to(top) < 0.001
+			and node.collision_layer == PlayerCharacter.WORLD_LAYER and not hit.is_empty() and hit.collider == node
+			and absf((hit.position as Vector3).y - top.y) < 0.01 and node.carries(top, top + Vector3(1.0, 0.02, -1.0), 0.6, 0.6)
+			and not node.carries(top, top + Vector3(3.0, 0.0, 0.0), 0.6, 0.6) and not node.carries(top, top + Vector3.UP, 0.6, 0.6))
+	arena.queue_free()
+	await get_tree().process_frame
+	check(built_ok, "platforms: the built arena holds one solid MovingPlatform per record (%d) at its record's place for its clock, found by index" % records.size())
+
+
+## "" when the platforms of a generated definition keep every PBZ-097 rule, otherwise the first
+## broken one; counts platforms and those docking off the main region into `stats`.
+func _platforms_problem(def: Dictionary, stats: Dictionary) -> String:
+	var features: Array = def["features"]
+	var records := FeatureKit.of_kind(features, "platform")
+	if records.is_empty():
+		return ""
+	var problem := FeatureKit.features_error(features)
+	if problem != "":
+		return problem
+	var pad_pieces: Array = FeatureKit.of_kind(features, "pad").map(func(pad: Dictionary) -> Dictionary: return GenPadStage.pad_piece(pad))
+	var before: Array = (def["terrain"] as Array).filter(func(piece: Dictionary) -> bool: return not pad_pieces.has(piece))
+	var grid := GenWalkGrid.build(before, def["hazards"])
+	var reach := GenReach.analyze(grid, grid.main_component(def["main_area"]), Balance.active().reach_movement(), float(def["gravity"]))
+	var speeds := Balance.active().moving_platform_speed_range
+	var half := GenPlatformStage.SIDE * 0.5
+	for k in records.size():
+		var record: Dictionary = records[k]
+		var id := str(record["id"])
+		if id != "plat%d" % k:
+			return "ids out of order: %s" % id
+		var from: Vector3 = record["from"]
+		var to: Vector3 = record["to"]
+		var flat := Vector2(to.x - from.x, to.z - from.z)
+		if (record["size"] as Vector3) != Vector3(GenPlatformStage.SIDE, GenPlatformStage.THICKNESS, GenPlatformStage.SIDE):
+			return "%s: size %s" % [id, str(record["size"])]
+		if flat.length() < GenPlatformStage.LENGTH.x - 0.01 or flat.length() > GenPlatformStage.LENGTH.y + 1.0 or absf(to.y - from.y) > GenPlatformStage.MAX_RISE + 0.01:
+			return "%s: path %.1f m long, %.1f m rise" % [id, flat.length(), to.y - from.y]
+		var peak := FeatureKit.platform_peak_speed(record)
+		if peak < speeds.x - 0.02 or peak > speeds.y + 0.02 or absf(float(record["dwell"]) - Balance.active().platform_dwell_seconds) > 0.001:
+			return "%s: peak speed %.2f m/s, dwell %.2f s" % [id, peak, record["dwell"]]
+		var d := flat.normalized()
+		var near := _dock_layer(grid, Vector2(from.x, from.z), -d, from.y)
+		var far := _dock_layer(grid, Vector2(to.x, to.z), d, to.y)
+		if near < 0 or reach.region_of_layer(near) != reach.main_region:
+			return "%s: no main-region dock at its start" % id
+		var region := reach.region_of_layer(far) if far >= 0 else -1
+		if region < 0 or (region != reach.main_region and reach.return_mode[region] > GenReach.SKILLED):
+			return "%s: no far dock with a way back" % id
+		if str(record["region"]) != "r%d" % region:
+			return "%s: region %s, far dock on r%d" % [id, record["region"], region]
+		if not GenPlatformStage.path_clear(grid, grid.geometry, from, to):
+			return "%s: the path is not clear" % id
+		for spawn: Dictionary in def["spawns"]:
+			var at: Vector3 = spawn["position"]
+			if GenPlatformStage.segment_distance(Vector2(at.x, at.z), Vector2(from.x, from.z), Vector2(to.x, to.z)) < GenPlatformStage.slab_reach() + GenPlatformStage.SPAWN_GAP - 0.01:
+				return "%s: passes spawn %s" % [id, spawn["id"]]
+		for lava: Dictionary in def["hazards"]:
+			for end: Vector3 in [from, to]:
+				var dock := Vector2(end.x, end.z) + (-d if end == from else d) * (half + GenPlatformStage.MAX_DOCK_GAP)
+				if HazardKit.horizontal_distance(lava, dock) < GenPlatformStage.LAVA_GAP - 0.01:
+					return "%s: docks by %s" % [id, lava["id"]]
+		var a := Vector2(from.x, from.z)
+		var b := Vector2(to.x, to.z)
+		var own := GenPlatformStage.slab_reach()
+		for other: Dictionary in features:
+			if other == record:
+				continue
+			var gap := GenPlatformStage.FEATURE_GAP - 0.01
+			var c: Vector3 = other["center"]
+			match str(other["kind"]):
+				"platform":
+					var fa: Vector3 = other["from"]
+					var fb: Vector3 = other["to"]
+					if GenPlatformStage.segments_distance(a, b, Vector2(fa.x, fa.z), Vector2(fb.x, fb.z)) < own * 2.0 + gap:
+						return "%s: its path meets the path of %s" % [id, other["id"]]
+				"pad":
+					var target: Vector3 = other["target"]
+					if GenPlatformStage.segments_distance(a, b, Vector2(c.x, c.z), Vector2(target.x, target.z)) < own + GenPadStage.LANDING_RADIUS + gap:
+						return "%s: its path crosses the flight of %s" % [id, other["id"]]
+				_:
+					if GenPlatformStage.segment_distance(Vector2(c.x, c.z), a, b) < own + GenFeatureStage.feature_reach(other) + gap:
+						return "%s: its path passes %s" % [id, other["id"]]
+		stats["away"] = int(stats["away"]) + (1 if region != reach.main_region else 0)
+	stats["platforms"] = int(stats["platforms"]) + records.size()
+	return ""
+
+
+## The dock layer of a platform end at `end` (x/z) whose top is at `height`: the usable open-sky
+## top layer at that height whose cell centre lies DOCK_GAP to MAX_DOCK_GAP plus half the side
+## beyond it in direction `out`; -1 when there is none.
+func _dock_layer(grid: GenWalkGrid, end: Vector2, out: Vector2, height: float) -> int:
+	var gap := GenPlatformStage.DOCK_GAP
+	while gap <= GenPlatformStage.MAX_DOCK_GAP + 0.001:
+		var p := end + out * (gap + GenPlatformStage.SIDE * 0.5)
+		gap += GenPlatformStage.GAP_STEP
+		var cell := grid.cell_at(p)
+		if cell < 0 or grid.center(cell).distance_to(p) > 0.01:
+			continue
+		var layer := grid.top_layer(cell)
+		if layer >= 0 and grid.usable[layer] == 1 and grid.open_sky(layer) and absf(grid.layer_height[layer] - height) < 0.01:
+			return layer
+	return -1
 
 
 ## PBZ-093 (GEN-07, MOV-10): every arena selects its gravity multiplier from the weighted table of

@@ -44,7 +44,7 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 **Files:**
 | File | Content |
 | --- | --- |
-| `game/match/phase_machine.gd` (`PhaseMachine`, RefCounted) | Pure phase state and transitions on host milliseconds: `Phase` (NONE, LOADING, OVERVIEW, COUNTDOWN, COMBAT, RESULTS, SHOP, CYCLE_RESULTS, ENDLESS; appended only), `following()`, `duration_of()`, `enter`, `due`, `pause`/`resume`, `left_ms`, `capture`/`validate`/`restore` |
+| `game/match/phase_machine.gd` (`PhaseMachine`, RefCounted) | Pure phase state and transitions on host milliseconds: `Phase` (NONE, LOADING, OVERVIEW, COUNTDOWN, COMBAT, RESULTS, SHOP, CYCLE_RESULTS, ENDLESS; appended only), `following()`, `duration_of()`, `enter`, `due`, `pause`/`resume`, `left_ms`, `capture`/`validate`/`restore`; PBZ-097: `elapsed_ms` and the stopwatch of a phase without a deadline (`hold`/`release`, `base_ms`, `began_at`) |
 | `game/match/match_phases.gd` (autoload `MatchPhases`, a `GameSystem` after `MatchSetup`) | The session's machine: host transitions and timers, replication, recovery, gates, HUD text, developer test timings; section `match_phases` |
 
 **Sequence (host):**
@@ -63,20 +63,29 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 - Host: remote players hold in place (`WorldSync.hold_problem`): during the first `HOLD_GRACE_MSEC` (1 s) of a hold the anchor follows their states (sent before they learnt of it), then a state more than `HOLD_TOLERANCE` (0.25 m) away is corrected back to the anchor itself (not to the last accepted state, which may lie within the tolerance: repeated forged moves cannot creep); a host teleport moves the anchor without a new grace.
 - Combat ignores balls that resolve outside live play (`after_round`: no push, score or elimination) and, at `round_ended`, ends every chain, fall attribution and multi-kill run (combat.md).
 
-**Authority and replication:** host-authoritative; clients send nothing. `publish()` replicates the wire form `{p phase, n serial, r round serial, m maps, x endless, d duration ms, s start and e end (host ms), l ms left, z paused}` (reliable, about 210 bytes, under 256: one unchunked message) at every change; clients validate it (`PhaseMachine.validate`: integer and boolean types, known phase, ranges, time left within the duration) and ignore older serials. The serial counts phase entries for the session (also across lobby returns). `phase_changed(phase, previous)` fires on every peer for each new phase. Clients show the timer through their host clock estimate (`left_ms()`; unknown until the first heartbeat ping).
+**Authority and replication:** host-authoritative; clients send nothing. `publish()` replicates the wire form `{p phase, n serial, r round serial, m maps, x endless, d duration ms, s start and e end (host ms), l ms left, z paused, a held stopwatch ms and b stopwatch base ms (PBZ-097)}` (reliable, under 256 bytes: one unchunked message) at every change; clients validate it (`PhaseMachine.validate`: integer and boolean types, known phase, ranges, time left within the duration) and ignore older serials. The serial counts phase entries for the session (also across lobby returns). `phase_changed(phase, previous)` fires on every peer for each new phase. Clients show the timer through their host clock estimate (`left_ms()`; unknown until the first heartbeat ping).
 
 **Recovery:** StateSync section `match_phases` (version 1, session scope, depends on `session` and `game_ids`).
 - While a recovery freezes the session (host transfer, migration, restoring), the timer pauses on the host (`pause`/`resume`, published) and on each client, from that client's own estimate of the phase's end in its own clock (`_local_end`, kept while the host clock is known).
 - A client that takes over (`_take_over`) continues the phase from its own estimate of the time left. It uses the captured value only if the capture is newer than its replica, and never an older capture. The timer stays paused until the freeze ends. A transfer or migration therefore neither restarts nor skips a phase; only the delay before the loss was detected counts against it.
 - The new host's own clock replaces the old host's (`_adopt_clock`); the next replication gives every client the new deadline.
+- PBZ-097: a phase without a deadline (ENDLESS) holds its stopwatch instead (`hold`/`release`, published): `base_ms` is the time it had run when it (re)started at `started_at`, `held_ms` its value while held. A client tracks the stopwatch's start in its own clock (`_local_start`) and holds its own estimate while frozen. A new host continues it from its own hold, else the capture, as the base of a stopwatch started on its own clock, so a host whose process clock is younger than the phase continues it too (stamps never go below 0). Shots are compared with `began_at()` (the start less the base).
 - Reconnecting clients receive the current phase with the other replicated state. Session end resets the machine.
 
 **HUD and diagnostics:** placeholder top-centre line (`MatchPhases.hud_text()`, until PBZ-148): "Round 3 of 10 · starts in 0:17", "Round 3 of 10 · 2", "Round 3 of 10 · 2:41", "Round 3 of 10 · round over", "Shop · next round in 1:28", "Cycle complete". F3 "Match phase: combat #7 r3 · 141.2 s left · 10 maps" (and "test timings" when in effect). Log lines `[match] Round 1 of 10 begins (…)`, `Phase -> …`, `Round 1 ended (…)`.
 
+**Arena clock (PBZ-097, GEN-09):** `MatchPhases.arena_ms()` is the clock moving platforms follow (generation.md "Moving platforms"), the same on every peer within its host clock estimate:
+- COMBAT and ENDLESS: the time the live phase has run (`elapsed_ms()`: the round's length less its time left, or the endless stopwatch), so it holds while a recovery freezes the session and a new host continues it;
+- COUNTDOWN and OVERVIEW count up to 0 at the live start (minus the time left; the overview also minus the countdown's length), continuous unless a phase is cut short;
+- other phases keep the last value (nobody moves then);
+- outside a session: `offline_arena_ms`, advanced with physics time (probes and tools).
+
+Each peer computes it; nothing extra is sent. A rider's state carries the arena time it was simulated against (movement.md "Moving platforms").
+
 **Developer test timings:** `MatchPhases.test_timings` = phase lengths in seconds by name (`overview`, `countdown`, `round`, `results`, `shop`) and `maps` per cycle, plus the arena load timeout `arena` (PBZ-179), from the user arguments `--phase-seconds=<overview>,<countdown>,<round>,<results>,<shop>` (empty = configured), `--cycle-maps=N` (1–100) and `--arena-timeout=S`, or set directly by probes and the e2e runner. Effective only in developer mode on the host (`MatchSetup.developer_mode()`), so a release build always runs the configured timings. Every automated match role except the phase duel starts playing at once (overview 0, countdown 0, an hour-long round).
 
 **Tests:**
-- Unit `test_match_phases`: transitions; lengths from BalanceConfig and overrides; the ten-map timeline; due/pause/resume/zero-length/no-timer; wire round trip and 14 malformed forms refused; test timings from arguments; the hold check; gates (no movement or fire before live play, shots stamped before it refused); a ball resolving after the round's end counts nothing and the end clears chains and multi-kill runs; a new host continues with its own estimate, its freeze value, a newer capture, never an older one, and resumes.
+- Unit `test_match_phases`: transitions; lengths from BalanceConfig and overrides; the ten-map timeline; due/pause/resume/zero-length/no-timer; wire round trip and 14 malformed forms refused; test timings from arguments; the hold check; gates (no movement or fire before live play, shots stamped before it refused); a ball resolving after the round's end counts nothing and the end clears chains and multi-kill runs; a new host continues with its own estimate, its freeze value, a newer capture, never an older one, and resumes. PBZ-097: elapsed time; the stopwatch holds while frozen, replicates, continues (also on a host clock younger than the phase: 90 s continued on a clock at 1 s); 8 malformed stopwatch forms refused; the arena clock in overview (−23 s), countdown (−3 s), combat, frozen, results (kept) and endless (held); a new host continues the endless stopwatch from its own hold, else the capture, and runs it again.
 - ENet duel `host_phases`/`client_phases` (regression `phases`, ENet only also `phases_impaired`), two maps with overview 3 s, countdown 1 s, round 4 s, results 1.5 s, shop 20 s (ended early by both players' ready, PBZ-067):
   - the order loading, overview, countdown, combat, results, shop, loading, …, cycle results, with no initial shop;
   - PBZ-052: upgrades granted to both players in the lobby are gone at the first overview: the starting build and a full hopper on host and client;
@@ -89,6 +98,10 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
   - return to the lobby ends the match on both.
   Results: docs/run/STATUS.md "Focused tests".
 - Recovery of a running phase across a real host change: unit-tested here; the M07 recovery tasks verify it end to end (with real players: HUMAN TEST REQUIRED).
+
+**Decisions:** PBZ-097:
+- The arena clock is derived from the phase machine instead of a new replicated clock: it inherits the freeze, takeover and HUD handling of PBZ-051.
+- ENDLESS gets a stopwatch with a base rather than a negative start stamp: stamps on the wire stay non-negative, and a young host clock is no special case. A unit check found the first version (start clamped at 0) restarting the clock on such a host.
 
 **Decisions:** PBZ-051:
 - One host-owned `GameSystem` with a pure machine, so phases recover like every other section.

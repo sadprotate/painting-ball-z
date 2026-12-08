@@ -75,6 +75,7 @@ static func surface_below(space: PhysicsDirectSpaceState3D, feet: Vector3, mask:
 	if hit.is_empty():
 		return SurfaceLibrary.get_default().fallback
 	out.normal = hit.normal
+	out.collider = hit.collider  # PBZ-097: the body below (a MovingPlatform carries a rider)
 	return SurfaceLibrary.surface_of(hit.collider)
 
 

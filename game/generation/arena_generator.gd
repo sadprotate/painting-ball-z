@@ -40,7 +40,8 @@ static func create(stage_list: Array[GenStage], with_profile: GenProfile = null)
 ## topology (PBZ-079), hazards (PBZ-084), features (PBZ-094), spawns (PBZ-085), reach (PBZ-086), pads (PBZ-096); each later generation
 ## task adds its stage here when it is implemented.
 static func standard() -> ArenaGenerator:
-	var stage_list: Array[GenStage] = [GenSelectionStage.new(), GenTopologyStage.new(), GenHazardStage.new(), GenFeatureStage.new(), GenSpawnStage.new(), GenReachStage.new(), GenPadStage.new()]
+	var stage_list: Array[GenStage] = [GenSelectionStage.new(), GenTopologyStage.new(), GenHazardStage.new(), GenFeatureStage.new(), GenSpawnStage.new(), GenReachStage.new(), GenPadStage.new(),
+		GenPlatformStage.new()]
 	return create(stage_list)
 
 

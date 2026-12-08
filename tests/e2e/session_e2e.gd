@@ -54,6 +54,7 @@ func _ready() -> void:
 	# shot soak (`_shots`) and PBZ-039 duel (`_hits`) too; PBZ-041: the chain duel (`_chains`); PBZ-045: knockback (`_knock`);
 	# PBZ-047: friendly knockback (`_friendly`); PBZ-048: self-hits (`_self`); PBZ-049: environmental attribution (`_falls`);
 	# PBZ-051: match phases (`_phases`); PBZ-179: the arena lifecycle (`_arena`); PBZ-053: respawns (`_respawn`);
+	# PBZ-097: moving platforms across two peers (`_plat_gen`, a generated arena like every `_gen` role);
 	# PBZ-055: spawn protection (`_protect`); PBZ-073: team switching (`_teamswitch`).
 	var role_name := str(_args.get("--e2e-role", ""))
 	# PBZ-051: every role but the phase and arena duels starts playing at once (developer test
@@ -76,8 +77,10 @@ func _ready() -> void:
 			or role_name.ends_with("_respawn") or role_name.ends_with("_protect") or role_name.ends_with("_teamswitch") or role_name.ends_with("_gen")):
 		Session.match_scene_override = TEST_MAP
 	elif role_name.ends_with("_gen"):
-		MatchPhases.test_timings = GEN_TIMINGS.duplicate()
+		MatchPhases.test_timings = (PLAT_TIMINGS if role_name.ends_with("_plat_gen") else GEN_TIMINGS).duplicate()
 		MatchArena.test_seed = GEN_SEED
+		if role_name.ends_with("_plat_gen"):
+			Balance.active().platform_chance = 1.0  # PBZ-097: on both peers, so their generation profiles agree
 	else:
 		Session.match_scene_override = GRAYBOX_MAP
 	if _args.has("--e2e-with-app"):
@@ -175,6 +178,8 @@ func _ready() -> void:
 		"client_rot_gen": ok = await _client_rot_gen()
 		"host_endless_gen": ok = await _host_endless_gen()
 		"client_endless_gen": ok = await _client_endless_gen()
+		"host_plat_gen": ok = await _host_plat_gen()
+		"client_plat_gen": ok = await _client_plat_gen()
 		"host_respawn": ok = await _host_respawn()
 		"client_respawn": ok = await _client_respawn()
 		"host_protect": ok = await _host_protect()
@@ -7008,3 +7013,197 @@ func _client_protect() -> bool:
 	var hud_text := ",".join(hud)
 	_mark("protect_seen", "%s|%s|%s" % [hud_text, "hidden" if hidden else "shown", "still" if drift < 0.05 else "moved %.2f" % drift])
 	return hud_text == PROTECT_HUD and hidden and drift < 0.05
+
+
+# --- PBZ-097: moving platforms across two peers (GEN-09, MOV-10) -----------------------------------
+
+## One long round on an arena with a moving platform (platforms forced on, on both peers alike).
+const PLAT_TIMINGS := {overview = 0.0, countdown = 0.0, round = 240.0, results = 0.5, shop = 0.5, maps = 1, arena = 30.0}
+## A rider is carried one physics step behind its platform (the engine moves it by the platform's
+## last motion), and the platform follows the real-time arena clock, so a frame hitch is one large
+## step. During a move a rider's offset from the slab's top centre may drift by the largest step its
+## peer saw, a proxy's by the largest steps of both peers (the owner's state, then the watcher's
+## platform), plus this margin (m).
+const PLAT_LAG_MARGIN := 0.08
+## Largest drift once the platform rests again: its own character (nothing accumulates) and the
+## other peer's proxy (m).
+const PLAT_OWN_SETTLED := 0.03
+const PLAT_PROXY_SETTLED := 0.1
+## Physics frames after a move before the settled drift is measured (the proxy's interpolation).
+const PLAT_SETTLE_FRAMES := 45
+
+
+## The first developer seed from GEN_SEED whose two-player arena has a moving platform (platforms
+## forced on): the same on every peer.
+static func _platform_seed() -> int:
+	for s in 40:
+		var result := ArenaGenerator.standard().generate(GenDescriptor.create(GEN_SEED + s, 2))
+		if result.ok() and not FeatureKit.of_kind(result.definition["features"], "platform").is_empty():
+			return GEN_SEED + s
+	return GEN_SEED
+
+
+## The first moving platform of the arena this peer holds, or null.
+func _platform0() -> MovingPlatform:
+	var world := WorldSync.world as GeneratedArena
+	return world.moving_platform(0) if world != null else null
+
+
+## The arena time (s) of the next beginning of `platform`'s rest at its first dock, at least
+## `lead` seconds ahead.
+static func _next_boarding(platform: MovingPlatform, lead: float) -> float:
+	var now := MatchPhases.arena_ms() / 1000.0
+	var period := FeatureKit.platform_period(platform.record)
+	var wait := period - fposmod(now + float(platform.record["offset"]), period)
+	return now + (wait if wait >= lead else wait + period)
+
+
+## Follows `body` (a character standing on the resting `platform`) through the platform's next
+## move: {drift: largest drift of its offset from the slab's top centre (m), off: frames off the
+## slab, frames, step: largest platform step in one physics frame on this peer (m), settled: the
+## drift PLAT_SETTLE_FRAMES frames after the move, within the rest (m)}.
+func _follow_ride(body: PlayerCharacter, platform: MovingPlatform) -> Dictionary:
+	var limit := Time.get_ticks_msec() + int(FeatureKit.platform_period(platform.record) * 1000.0) + 5000
+	while platform.velocity_at(platform.last_t).length() < 0.001 and Time.get_ticks_msec() < limit:
+		await get_tree().physics_frame
+	var rel := body.global_position - platform.global_position
+	var last := platform.global_position
+	var drift := 0.0
+	var step := 0.0
+	var off := 0
+	var frames := 0
+	while platform.velocity_at(platform.last_t).length() >= 0.001 and Time.get_ticks_msec() < limit:
+		await get_tree().physics_frame
+		frames += 1
+		step = maxf(step, platform.global_position.distance_to(last))
+		last = platform.global_position
+		drift = maxf(drift, (body.global_position - platform.global_position).distance_to(rel))
+		if not platform.carries(platform.global_position, body.global_position, 0.3, 0.6):
+			off += 1
+	for _i in mini(PLAT_SETTLE_FRAMES, int(float(platform.record["dwell"]) * 60.0 * 0.8)):
+		await get_tree().physics_frame
+	var settled := (body.global_position - platform.global_position).distance_to(rel)
+	return {drift = drift, off = off, frames = frames, step = step, settled = settled}
+
+
+## A ride report as mark text.
+static func _ride_text(r: Dictionary) -> String:
+	return "%.3f;%d;%d;%.3f;%.3f" % [float(r.drift), int(r.off), int(r.frames), float(r.step), float(r.settled)]
+
+
+## A ride report from mark text, or {} when malformed.
+static func _ride_of(text: String) -> Dictionary:
+	var f := text.strip_edges().split(";")
+	if f.size() != 5:
+		return {}
+	return {drift = float(f[0]), off = int(f[1]), frames = int(f[2]), step = float(f[3]), settled = float(f[4])}
+
+
+static func _ride_log(r: Dictionary) -> String:
+	if r.is_empty():
+		return "(no report)"
+	return "drift %.3f m (largest platform step %.3f m), settled %.3f m, %d of %d frames off" % [float(r.drift), float(r.step),
+		float(r.settled), int(r.off), int(r.frames)]
+
+
+## A character's own ride: carried through a whole move, at most two frames off the slab, lagging
+## at most its largest platform step, and nothing accumulated.
+static func _own_ride_ok(r: Dictionary) -> bool:
+	return (not r.is_empty() and int(r.frames) > 30 and int(r.off) <= 2 and float(r.drift) <= float(r.step) + PLAT_LAG_MARGIN
+		and float(r.settled) <= PLAT_OWN_SETTLED)
+
+
+## A proxy's ride `seen` by the other peer, whose rider reported its own ride `rider`: never off the
+## slab, lagging at most both peers' largest steps, and settled on the slab where the rider stands.
+static func _proxy_ride_ok(seen: Dictionary, rider: Dictionary) -> bool:
+	return (not seen.is_empty() and not rider.is_empty() and int(seen.frames) > 30 and int(seen.off) == 0
+		and float(seen.drift) <= float(rider.step) + float(seen.step) + PLAT_LAG_MARGIN and float(seen.settled) <= PLAT_PROXY_SETTLED)
+
+
+## Host: a character of `user_id` back at its spawn.
+func _plat_home(user_id: String) -> void:
+	var world := WorldSync.world as GeneratedArena
+	var at := world.spawn_transform(world.assigned_spawn(user_id))
+	WorldSync.teleport_player(user_id, at.origin, at.basis.get_euler().y, "platform test")
+
+
+## PBZ-097 (GEN-09, MOV-10): both peers build the same arena with a moving platform and agree on
+## where it is (the arena clock). The host places the client on the resting platform: the client's
+## own character is carried through the move (its report), the host accepts every state of the
+## ride (no correction, no recovery) and shows the client's proxy riding with the platform; then
+## the host rides and the client checks its proxy of the host the same way. Each rider stays on the
+## platform until the other peer has measured the rest after the move.
+func _host_plat_gen() -> bool:
+	MatchArena.test_seed = _platform_seed()
+	if not await _host_until_active(false, false): return false
+	if not await _step("plat: combat on a generated arena with a moving platform", func() -> bool:
+			return (MatchPhases.phase() == PhaseMachine.Phase.COMBAT and _platform0() != null and WorldSync.players.size() == 2
+				and WorldSync.local_player() != null), 40): return false
+	var platform := _platform0()
+	var client := _other_user()
+	var proxy: PlayerCharacter = WorldSync.players.get(client)
+	var me := WorldSync.local_player()
+	var record := platform.record
+	var from: Vector3 = record["from"]
+	var to: Vector3 = record["to"]
+	var along := Vector3(to.x - from.x, 0.0, to.z - from.z).normalized()
+	var yaw := atan2(-along.x, -along.z)
+	var period := FeatureKit.platform_period(record)
+	_log("plat: seed %d, %s %.1f m from %s to %s, move %.2f s, dwell %.2f s, peak %.1f m/s, gravity ×%s" % [MatchArena.test_seed, str(record["id"]),
+		from.distance_to(to), str(from), str(to), float(record["move"]), float(record["dwell"]), FeatureKit.platform_peak_speed(record),
+		GenSelectionStage.gravity_text((WorldSync.world as GeneratedArena).gravity_multiplier_value())])
+	# (A) The client rides.
+	var board := _next_boarding(platform, 1.0)
+	if not await _step("plat: the platform rests at its first dock", func() -> bool: return MatchPhases.arena_ms() / 1000.0 >= board + 0.1, period + 5.0): return false
+	var corrections := int(WorldSync.stats.corrections)
+	var recoveries := int(WorldSync.stats.recoveries)
+	WorldSync.teleport_player(client, from + Vector3.UP * 0.05, yaw, "platform test")
+	var watched: Dictionary = await _follow_ride(proxy, platform)
+	var ride := _ride_of(await _mark_wait("plat_ride", 30))
+	var corrected := int(WorldSync.stats.corrections) - corrections
+	var recovered := int(WorldSync.stats.recoveries) - recoveries
+	_plat_home(client)
+	_log("plat: client ride: own %s; its proxy on the host %s; %d corrections, %d recoveries" % [_ride_log(ride), _ride_log(watched),
+		corrected, recovered])
+	var ok := await _step("plat: the client is carried; the host accepts the ride and shows its proxy riding the platform", func() -> bool:
+			return _own_ride_ok(ride) and _proxy_ride_ok(watched, ride) and corrected == 0 and recovered == 0, 1)
+	# (B) The host rides.
+	var board2 := _next_boarding(platform, 1.0)
+	if not await _step("plat: the platform rests at its first dock again", func() -> bool: return MatchPhases.arena_ms() / 1000.0 >= board2 + 0.1, period + 5.0): return false
+	WorldSync.teleport_player(Session.local_user_id(), from + Vector3.UP * 0.05, yaw, "platform test")
+	var own: Dictionary = await _follow_ride(me, platform)
+	_mark("plat_host_ride", _ride_text(own))
+	var watch := _ride_of(await _mark_wait("plat_watch", 30))
+	_plat_home(Session.local_user_id())
+	_log("plat: host ride: own %s; its proxy on the client %s" % [_ride_log(own), _ride_log(watch)])
+	ok = await _step("plat: the host is carried and the client shows its proxy riding the platform", func() -> bool:
+			return _own_ride_ok(own) and _proxy_ride_ok(watch, own), 1) and ok
+	Session.return_to_lobby()
+	ok = await _step("plat: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 10) and ok
+	ok = ((await _mark_wait("plat_lobby", 20)).strip_edges() == "back") and ok
+	return ok
+
+
+func _client_plat_gen() -> bool:
+	if not await _client_until_active(false, false): return false
+	if not await _step("plat: combat on a generated arena with a moving platform", func() -> bool:
+			return (MatchPhases.phase() == PhaseMachine.Phase.COMBAT and _platform0() != null and WorldSync.players.size() == 2
+				and WorldSync.local_player() != null), 40): return false
+	var platform := _platform0()
+	var me := WorldSync.local_player()
+	var host: PlayerCharacter = WorldSync.players.get(_other_user())
+	var period := FeatureKit.platform_period(platform.record)
+	# (A) Placed on the resting platform by the host, carried through its move.
+	if not await _step("plat: placed on the platform by the host", func() -> bool: return me.on_platform == platform, period + 10.0): return false
+	var own: Dictionary = await _follow_ride(me, platform)
+	_mark("plat_ride", _ride_text(own))
+	# (B) The host's proxy on the platform through its next move.
+	if not await _step("plat: the host stands on the platform", func() -> bool:
+			return platform.carries(platform.global_position, host.global_position, 0.3, 0.6), 2.0 * period + 10.0): return false
+	var seen: Dictionary = await _follow_ride(host, platform)
+	var rider := _ride_of(await _mark_wait("plat_host_ride", 30))
+	_mark("plat_watch", _ride_text(seen))
+	_log("plat: own ride %s; the host's proxy %s; the host's own ride %s" % [_ride_log(own), _ride_log(seen), _ride_log(rider)])
+	if not await _step("plat: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 60): return false
+	_mark("plat_lobby", "back")
+	return _own_ride_ok(own) and _proxy_ride_ok(seen, rider)

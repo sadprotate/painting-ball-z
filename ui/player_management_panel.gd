@@ -29,6 +29,7 @@ var _count: Label
 var _status: Label
 var _host_box: VBoxContainer
 var _restart: Button
+var _next_cycle: Button
 var _to_lobby: Button
 var _close_button: Button
 var _rows: Dictionary = {}  # user_id -> {ping, voice, mute, vote, host_menu}
@@ -69,8 +70,10 @@ func _ready() -> void:
 	_host_box.add_child(UIKit.label("Host controls", &"HeaderLabel"))
 	var host_row := UIKit.hbox()
 	_restart = UIKit.button("Restart Match", _restart_match)
+	_next_cycle = UIKit.button("Next Cycle", _continue_cycle)  # PBZ-069: at the cycle results
 	_to_lobby = UIKit.button("Return Everyone to Lobby", _return_to_lobby)
 	host_row.add_child(_restart)
+	host_row.add_child(_next_cycle)
 	host_row.add_child(_to_lobby)
 	host_row.add_child(UIKit.button("End Session", _end_session, &"back"))
 	_host_box.add_child(host_row)
@@ -217,6 +220,8 @@ func _update() -> void:
 	_host_box.visible = Session.is_host
 	var running := Session.state == Session.State.ACTIVE
 	_restart.disabled = not running
+	_next_cycle.disabled = not (running and MatchPhases.phase() == PhaseMachine.Phase.CYCLE_RESULTS)
+	_next_cycle.tooltip_text = "Another %d maps with the same players, upgrades and money; a shop comes first." % MatchPhases.maps_per_cycle()
 	_to_lobby.disabled = not (Session.state in [Session.State.STARTING, Session.State.LOADING, Session.State.ACTIVE])
 
 
@@ -299,6 +304,10 @@ If they accept, the game pauses briefly while the session moves to their PC; you
 func _restart_match() -> void:
 	if await _confirm("Restart match", "Restart the match for everyone?\nEveryone returns to a spawn point and all objects, doors, lights and devices reset.", "Restart"):
 		_report(Admin.restart_match(), "Restarting the match.")
+
+
+func _continue_cycle() -> void:
+	_report(MatchPhases.host_continue(), "Starting the next cycle.")
 
 
 func _return_to_lobby() -> void:

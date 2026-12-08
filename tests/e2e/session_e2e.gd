@@ -5485,11 +5485,58 @@ func _host_phases() -> bool:
 			return client_report.size() == 4 and client_report[2] == host_settlements, 1) and ok
 	ok = await _step("phases: the client's wallets equal the host's (PBZ-060)", func() -> bool:
 			return client_report.size() == 4 and client_report[3] == _wallet_signature(), 1) and ok
+	# PBZ-069 (SES-08): the host continues: a shop first (the client buys a jump charge, both ready),
+	# then the next cycle: builds and wallets kept, the finalized first cycle preserved, the new
+	# cycle's scores at 0; earning resumes (two more rounds paid) and the second cycle is finalized
+	# on its own, the session totals adding both.
+	var money_before := {me_user: Economy.money(me_user), client: Economy.money(client)}
+	var host_build: Dictionary = Builds.levels_of(me_user).duplicate()
+	var continued := MatchPhases.host_continue()
+	ok = await _step("phases: the host continues: a shop follows the cycle results (PBZ-069)", func() -> bool:
+			return continued == "" and MatchPhases.phase() == PhaseMachine.Phase.SHOP and MatchPhases.continues_cycle() and Shop.is_open(), 1) and ok
+	if not await _shop_ready_all(client): return false
+	if not await _step("phases: the next cycle's first map", func() -> bool:
+			return GameState.ids.cycle == 1 and GameState.ids.round_in_cycle == 0 and MatchPhases.phase() == PhaseMachine.Phase.OVERVIEW, 15): return false
+	var jump_price := b.next_price(BalanceIds.Upgrade.JUMP_CHARGES, 0)
+	_log("phases: second cycle begins; wallets %s (before %s); client build %s" % [_wallet_signature(), str(money_before), str(Builds.levels_of(client))])
+	ok = await _step("phases: the next cycle keeps builds and wallets, the finalized first cycle, and starts its scores at 0 (PBZ-069)", func() -> bool:
+			return (Economy.money(me_user) == int(money_before[me_user]) and Economy.money(client) == int(money_before[client]) - jump_price
+				and Builds.level_of(client, BalanceIds.Upgrade.MARKER_TIER) == 1 and Builds.level_of(client, BalanceIds.Upgrade.JUMP_CHARGES) == 1
+				and Builds.levels_of(me_user) == host_build and CycleResults.finalized == 1 and CycleResults.cycle == 0 and not CycleResults.is_current()
+				and ScoreLedger.points(client, true) == 0 and ScoreLedger.stat(client, ScoreLedger.Stat.MAP_WINS, true) == 0
+				and ScoreLedger.stat(me_user, ScoreLedger.Stat.MAP_WINS, true) == 0 and Economy.audit()), 1) and ok
+	for map_index in 2:
+		if not await _step("phases: cycle 2, combat %d" % (map_index + 1), func() -> bool:
+				return GameState.ids.cycle == 1 and GameState.ids.round_in_cycle == map_index and MatchPhases.phase() == PhaseMachine.Phase.COMBAT, 20): return false
+		_inject_points(me_user, 7)
+		if map_index == 0 and not await _shop_ready_all(client): return false
+	if not await _step("phases: cycle 2 results", func() -> bool:
+			return GameState.ids.cycle == 1 and MatchPhases.phase() == PhaseMachine.Phase.CYCLE_RESULTS, 30): return false
+	var host_side: Variant = Groups.team_of(me_user) if Groups.config.teams_enabled else me_user
+	var client_totals: PackedInt32Array = CycleResults.totals.get(client, PackedInt32Array())
+	var host_totals: PackedInt32Array = CycleResults.totals.get(me_user, PackedInt32Array())
+	_log("phases: second cycle %s; totals %s; rewards %s" % [CycleResults.describe(), str(CycleResults.totals), str(reward_log)])
+	ok = await _step("phases: the second cycle is finalized on its own, the session totals add both, earning resumed (PBZ-069)", func() -> bool:
+			return (CycleResults.finalized == 2 and CycleResults.cycle == 1 and CycleResults.is_current() and CycleResults.winners == [host_side]
+				and client_totals.size() == 4 and client_totals[0] == 2 and client_totals[1] == 1 and host_totals.size() == 4 and host_totals[1] == 1
+				and reward_log.size() == 4 and reward_log.all(func(e: Array) -> bool: return int(e[1]) == 0)
+				and gross.call(client) == int(expected_money.get(client, -1)) and gross.call(me_user) == int(expected_money.get(me_user, -1))
+				and Economy.audit()), 1) and ok
+	ok = ((await _mark_wait("phases_cycle2", 20)).strip_edges() == "ok") and ok
 	Session.return_to_lobby()
 	ok = await _step("phases: return to the lobby ends the match", func() -> bool:
 			return Session.state == Session.State.LOBBY and MatchPhases.phase() == PhaseMachine.Phase.NONE, 10) and ok
 	ok = ((await _mark_wait("phases_lobby", 20)).strip_edges() == "none") and ok
 	return ok
+
+
+## Host, PBZ-067: in the next shop, waits for the client's ready, then readies the host: the shop
+## ends at once.
+func _shop_ready_all(client: String) -> bool:
+	if not await _step("phases: shop", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.SHOP, 15): return false
+	if not await _step("phases: the client is ready", func() -> bool: return Shop.ready_users.has(client), 12): return false
+	Shop.request_ready_state(true)
+	return await _step("phases: everyone ready ends the shop", func() -> bool: return MatchPhases.phase() != PhaseMachine.Phase.SHOP, 2)
 
 
 func _client_phases() -> bool:
@@ -5594,6 +5641,30 @@ func _client_phases() -> bool:
 	while Economy.paid_round != ScoreLedger.round_id and Time.get_ticks_msec() < wallet_deadline:
 		await get_tree().process_frame
 	_mark("phases_seen", "%s|%s|%s|%s" % [",".join(seen), "ok" if ok else "fail", ";".join(PackedStringArray(settled_seen)), _wallet_signature()])
+	# PBZ-069: the host continues; in the shop before the next cycle this client buys its first jump
+	# charge and readies; it readies in the next cycle's shop too.
+	if not await _step("phases: the continuation shop", func() -> bool:
+			return MatchPhases.phase() == PhaseMachine.Phase.SHOP and MatchPhases.continues_cycle(), 30): return false
+	var jump_wallet := Economy.money(me_id)
+	var jump_sent := Shop.request_purchase(BalanceIds.Upgrade.JUMP_CHARGES)
+	ok = await _step("phases: a purchase in the continuation shop is accepted (PBZ-069)", func() -> bool:
+			return (jump_sent == "" and Builds.level_of(me_id, BalanceIds.Upgrade.JUMP_CHARGES) == 1
+				and Economy.money(me_id) == jump_wallet - Balance.active().next_price(BalanceIds.Upgrade.JUMP_CHARGES, 0)), 2) and ok
+	Shop.request_ready_state(true)
+	if not await _step("phases: the next cycle begins", func() -> bool:
+			return GameState.ids.cycle == 1 and GameState.ids.round_in_cycle == 0 and MatchPhases.phase() == PhaseMachine.Phase.OVERVIEW, 15): return false
+	ok = await _step("phases: the client keeps its build and the finalized first cycle; its new cycle starts at 0 (PBZ-069)", func() -> bool:
+			return (Builds.level_of(me_id, BalanceIds.Upgrade.MARKER_TIER) == 1 and Builds.loadout(me_id).marker_tier == 1 and CycleResults.finalized == 1
+				and CycleResults.cycle == 0 and not CycleResults.is_current() and ScoreLedger.points(me_id, true) == 0), 2) and ok
+	if not await _step("phases: the next cycle's shop", func() -> bool:
+			return GameState.ids.cycle == 1 and MatchPhases.phase() == PhaseMachine.Phase.SHOP, 20): return false
+	Shop.request_ready_state(true)
+	if not await _step("phases: the second cycle's results", func() -> bool:
+			return GameState.ids.cycle == 1 and MatchPhases.phase() == PhaseMachine.Phase.CYCLE_RESULTS, 40): return false
+	ok = await _step("phases: the client shows the second cycle and the session totals (PBZ-069)", func() -> bool:
+			return CycleResults.finalized == 2 and CycleResults.is_current() and CycleResults.hud_text().contains("Session (2 cycles)"), 3) and ok
+	_log("phases: client second cycle scoreboard: %s" % CycleResults.hud_text().replace("\n", " / "))
+	_mark("phases_cycle2", "ok" if ok else "fail")
 	if not await _step("phases: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY, 30): return false
 	await get_tree().create_timer(0.5).timeout
 	_mark("phases_lobby", PhaseMachine.name_of(MatchPhases.phase()))

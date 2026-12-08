@@ -42,7 +42,7 @@ var test_timings: Dictionary = timings_from_args(OS.get_cmdline_user_args())
 ## Host: the arena of the current round is ready (MatchArena.barrier_passed since PBZ-179; this
 ## default, the session's all-loaded barrier, holds only before MatchArena is ready); LOADING waits for it.
 var arena_ready: Callable = func() -> bool: return Session.state == Session.State.ACTIVE
-var stats := {transitions = 0, rounds = 0, rounds_ended = 0, pauses = 0, takeovers = 0, shops_ended = 0}
+var stats := {transitions = 0, rounds = 0, rounds_ended = 0, pauses = 0, takeovers = 0, shops_ended = 0, continuations = 0}
 var _local_end := NAN  # client: the phase's end in this PC's clock (ms), for a takeover
 var _local_pause := false  # client: paused here by its own freeze (display), not by the host
 var _times_local := false  # the machine's times are in this peer's own clock (host)
@@ -141,9 +141,9 @@ func hud_text() -> String:
 		PhaseMachine.Phase.RESULTS:
 			return "%s · round over" % round_label
 		PhaseMachine.Phase.SHOP:
-			return "Shop · next round in %s" % clock
-		PhaseMachine.Phase.CYCLE_RESULTS:
-			return "Cycle complete"
+			return "Shop · next %s in %s" % ["cycle" if continues_cycle() else "round", clock]
+		PhaseMachine.Phase.CYCLE_RESULTS:  # PBZ-069: the host's choice (placeholder until the results screen, PBZ-140)
+			return "Cycle complete · %s" % ("choose what follows in the player panel (Tab)" if Session.is_host else "waiting for the host")
 		PhaseMachine.Phase.ENDLESS:
 			return "Endless arena"
 	return ""
@@ -214,6 +214,28 @@ func host_end_shop() -> bool:
 	return _host_advance(Session.host_msec())
 
 
+## Host, PBZ-069 (GAME.md §3 step 10, §3 "Continuation", SES-08): the host's choice at the cycle
+## results: another cycle with the same players. An ordinary shop comes first (the tenth map's
+## reward is usable in the next round), then the next cycle's first map; builds and wallets stay,
+## the finalized cycle stays (CycleResults) and the new cycle's scores start at 0 (ScoreLedger).
+## Returns "" or why not.
+func host_continue() -> String:
+	if not Session.is_host:
+		return "Only the host can choose what follows."
+	if machine.phase != PhaseMachine.Phase.CYCLE_RESULTS or machine.endless or Session.is_frozen():
+		return "The cycle is not over."
+	stats.continuations += 1
+	AppLog.info("match", "The host continues with another cycle of %d maps (cycle %d)." % [maps_per_cycle(), GameState.ids.cycle + 2])
+	_host_enter(PhaseMachine.Phase.SHOP, Session.host_msec())
+	return ""
+
+
+## The current shop follows the cycle's last map (the continuation shop, PBZ-069): the next round
+## begins a new cycle.
+func continues_cycle() -> bool:
+	return machine.phase == PhaseMachine.Phase.SHOP and GameState.ids.round_in_cycle >= machine.maps - 1
+
+
 ## Host: the phase after the current one, from host ms `start`.
 func _host_advance(start: float) -> bool:
 	var next := PhaseMachine.following(machine.phase, machine.endless, GameState.ids.round_in_cycle, machine.maps)
@@ -224,7 +246,7 @@ func _host_advance(start: float) -> bool:
 		AppLog.info("match", "Round %d ended (round serial %d)." % [GameState.ids.round_in_cycle + 1, machine.round_id])
 		round_ended.emit(machine.round_id)
 	if next == PhaseMachine.Phase.LOADING:
-		_host_begin_round(false, start)
+		_host_begin_round(continues_cycle(), start)  # after the continuation shop: the next cycle's first map
 	else:
 		_host_enter(next, start)
 	return true

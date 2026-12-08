@@ -5646,6 +5646,96 @@ func test_score_ledger() -> void:
 	Session.is_host = was_host
 
 
+## PBZ-069 (SES-08): the host's continuation: only the host, only at the cycle results, never in
+## endless play; a shop first, after which the next round begins a new cycle; the new cycle's scores
+## start at 0 while wallets, builds, the finalized cycle and the session totals stay.
+func test_continuation() -> void:
+	var L := ScoreLedger
+	var C := CycleResults
+	var P := PhaseMachine.Phase
+	var E := BalanceIds.ScoreEvent
+	var saved_ids := GameState.ids.capture()
+	var was_host := Session.is_host
+	var was_state := Session.state
+	var saved_roster := Session.roster.duplicate(true)
+	var saved_enabled := Groups.config.teams_enabled
+	var saved_maps := MatchPhases.machine.maps
+	var saved_phase := MatchPhases.machine.phase
+	Session.roster.clear()
+	for user: String in ["ua", "ub"]:
+		Session.roster[user] = {user_id = user, name = "n-" + user, order = 0}
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	Groups.config.teams_enabled = false
+	GameState.ids.reset()
+	L._reset_state()
+	C._reset_state()
+	Economy._reset_state()
+	Builds.reset()
+	Shop._reset_state()
+	MatchPhases.machine.maps = 2
+	MatchPhases.machine.endless = false
+	var play := func(winner: String) -> void:
+		GameState.ids.begin_round()
+		L._host_sync_round()
+		L.host_record({id = GameState.host_next_event(), round = GameState.round_id(), kind = E.HIT, actor = winner,
+			victim = "ub" if winner == "ua" else "ua", parts = {E.HIT: 5}, points = 5})
+		L.host_settle_round(GameState.round_id())
+	play.call("ua")
+	MatchPhases.machine.phase = P.SHOP
+	var mid_shop := not MatchPhases.continues_cycle()
+	play.call("ua")
+	Economy.host_credit("ub", 300)
+	Builds.set_levels("ub", {BalanceIds.Upgrade.MOVE_SPEED: 2})
+	var money := {ua = Economy.money("ua"), ub = Economy.money("ub")}
+	# Refusals: before the cycle's end, in endless play, from a client.
+	MatchPhases.machine.phase = P.COMBAT
+	var in_round := MatchPhases.host_continue()
+	MatchPhases.machine.phase = P.CYCLE_RESULTS
+	MatchPhases.machine.endless = true
+	var in_endless := MatchPhases.host_continue()
+	MatchPhases.machine.endless = false
+	Session.is_host = false
+	var as_client := MatchPhases.host_continue()
+	Session.is_host = true
+	check(mid_shop and in_round != "" and in_endless != "" and as_client != "" and MatchPhases.phase() == P.CYCLE_RESULTS and C.finalized == 1,
+		"continuation: only the host, only at the cycle results, never in endless play; a shop between maps does not end the cycle")
+	var continuations: int = MatchPhases.stats.continuations
+	var chose := MatchPhases.host_continue()
+	check(chose == "" and MatchPhases.phase() == P.SHOP and MatchPhases.continues_cycle() and Shop.is_open() and Shop.ready_phase == MatchPhases.machine.serial
+		and int(MatchPhases.stats.continuations) == continuations + 1 and MatchPhases.hud_text().begins_with("Shop · next cycle in"),
+		"continuation: the host's choice opens an ordinary shop (purchases and ready-up) before the next cycle")
+	# The next round begins a new cycle: its scores start at 0; wallets, builds, the finalized cycle and the totals stay.
+	GameState.ids.begin_round(true)
+	L._host_sync_round()
+	check(GameState.ids.cycle == 1 and GameState.ids.round_in_cycle == 0 and L.points("ua", true) == 0 and L.stat("ua", ScoreLedger.Stat.MAP_WINS, true) == 0
+		and Economy.money("ua") == int(money.ua) and Economy.money("ub") == int(money.ub) and Builds.level_of("ub", BalanceIds.Upgrade.MOVE_SPEED) == 2
+		and C.finalized == 1 and C.cycle == 0 and not C.is_current() and C.winners == ["ua"] and C.totals.get("ua") == PackedInt32Array([1, 1, 2, 10]),
+		"continuation: the new cycle starts its scores at 0; wallets, builds, the finalized cycle and the session totals stay")
+	# The second cycle is finalized on its own; the totals add it.
+	GameState.ids.round_in_cycle = -1
+	GameState.ids.cycle = 1
+	L._host_sync_round()
+	play.call("ub")
+	play.call("ub")
+	check(C.finalized == 2 and C.cycle == 1 and C.winners == ["ub"] and C.totals.get("ua") == PackedInt32Array([2, 1, 2, 10])
+		and C.totals.get("ub") == PackedInt32Array([2, 1, 2, 10]) and Economy.money("ub") > int(money.ub),
+		"continuation: the second cycle is finalized on its own; the session totals add both; earning resumed")
+	Shop._reset_state()
+	C._reset_state()
+	L._reset_state()
+	Economy._reset_state()
+	Builds.reset()
+	GameState.ids.restore(saved_ids)
+	Groups.config.teams_enabled = saved_enabled
+	MatchPhases._reset_state()
+	MatchPhases.machine.maps = saved_maps
+	MatchPhases.machine.phase = saved_phase
+	Session.roster = saved_roster
+	Session.state = was_state
+	Session.is_host = was_host
+
+
 ## PBZ-068 (SES-07): a complete ten-map cycle with mixed scores and wins: the highest score wins
 ## each map, the most map wins the cycle, cumulative points break a tie on wins, an exact tie on both
 ## is shared; the finalized record (statistics, placements) is final once; session totals; team

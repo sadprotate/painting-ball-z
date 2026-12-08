@@ -52,7 +52,7 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 - A match load (Session LOADING: start or restart) begins a round: `GameState.host_begin_round()` (a restart, or a new match after a return to the lobby, begins a new cycle; the round serial stays monotonic for the session), phase LOADING.
 - LOADING ends when the round's arena is ready (`MatchPhases.arena_ready` = `MatchArena.barrier_passed`): the match load through the inherited all-loaded barrier (Session ACTIVE), every later round when every connected player has loaded its new arena or after `arena_load_timeout_seconds` ("Arena lifecycle (PBZ-179)").
 - OVERVIEW (`overview_seconds`, 20 s; the cinematic itself is PBZ-052/M08) → COUNTDOWN (`start_countdown_seconds`, 3 s) → COMBAT (`round_seconds`, 180 s) → RESULTS (`results_seconds`, 8 s; a new key, Initial value, BALANCE.md §2) → SHOP (`shop_max_seconds`, 90 s; purchases PBZ-066; ends early once every connected player is ready: `host_end_shop()`, PBZ-067, progression.md "Shop phase and ready-up") → LOADING of the next round.
-- After the cycle's last map (`maps_per_cycle`, 10) RESULTS leads to CYCLE_RESULTS, which has no timer and waits for the host's choice (PBZ-068 to PBZ-070). An endless arena (PBZ-070, `PhaseMachine.endless`) runs its countdown into ENDLESS, also without a timer.
+- After the cycle's last map (`maps_per_cycle`, 10) RESULTS leads to CYCLE_RESULTS, which has no timer and waits for the host's choice: another cycle through a shop (`host_continue()`, PBZ-069, "Continuation"), the endless arena (PBZ-070) or the lobby. An endless arena (PBZ-070, `PhaseMachine.endless`) runs its countdown into ENDLESS, also without a timer.
 - Each timed phase's successor starts at its exact deadline (`ends_at`), so frame timing never stretches a round and a host hitch catches up (at most 16 transitions per frame, never an endless loop). A zero-length phase ends at once.
 - Leaving COMBAT emits `round_ended(round_id)` (host): the round's authoritative end. Return to the lobby enters NONE.
 - Ten maps from the configuration: 48 min 40 s with results (47 min 20 s without, as BALANCE.md §2 computes), nine shops, then the cycle results (unit test).
@@ -400,6 +400,31 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 - A separate system holds finalized results: the ledger's cycle rows restart with the next cycle (continuation), while a finalized cycle must survive it unchanged.
 - Only the last cycle's full record is kept, with cumulative session totals: one bounded message whatever the number of continuations.
 - Names are not stored: a departed player shows as "Departed player" (identities stay stable ids on the wire).
+
+## Continuation (PBZ-069)
+
+**Purpose (GAME.md §3 step 10 and "Continuation", BALANCE.md §2, SES-08):** at the cycle results the host may continue with another cycle of the same length and the same players: upgrades and unspent money stay, earning and purchases resume, the finalized cycle stays, the new cycle's scores start at 0.
+
+**Code:** `MatchPhases.host_continue()` (host; "" or why not), `continues_cycle()` (the current shop follows the cycle's last map), `stats.continuations`; the player panel's host button "Next Cycle" (enabled at the cycle results; placeholder until the results screen, PBZ-140).
+
+**Rules (host):**
+- Only the host, only in CYCLE_RESULTS of a scored cycle (never in endless play, never while a host change freezes the session).
+- The choice opens an ordinary SHOP first (`shop_max_seconds`, purchases and ready-up exactly as between maps, PBZ-066/067), so the last map's reward is usable in the next round. The shop's end (timer or everyone ready) begins the next cycle's first map: `_host_begin_round(new_cycle)` with `new_cycle` from `continues_cycle()` (GameState cycle + 1, round in cycle 0, a new arena).
+- ScoreLedger clears its cycle rows with the new cycle (PBZ-056); CycleResults keeps the finalized cycle until the next one is finalized and adds every finalized cycle to the session totals (PBZ-068); Economy wallets, purchase records and Builds are untouched (no match launch); round rewards and loot claims resume with the new rounds.
+- Repeated continuation is unlimited: every cycle ends at its cycle results again.
+
+**Authority and recovery:** host-only, local decision (no request message); everything it changes is the phase machine (SHOP, then LOADING of the new cycle) and the round identifiers, both replicated and recovered. A host change during the continuation shop resumes it (the new host's `continues_cycle()` follows from the replicated round index and maps); a host change during the cycle results leaves the choice to the new host.
+
+**Presentation (placeholder):** the cycle results line reads "Cycle complete · choose what follows in the player panel (Tab)" on the host and "Cycle complete · waiting for the host" elsewhere; the continuation shop reads "Shop · next cycle in 1:28"; the cycle scoreboard adds "Session (N cycles): …" from the second cycle on. Log `[match] The host continues with another cycle of 10 maps (cycle 2).`
+
+**Tests:**
+- Unit `test_continuation`: refused before the cycle's end, in endless play and from a client; a shop between maps does not end the cycle; the host's choice opens a shop with purchases and ready-up whose successor begins a new cycle; the new cycle starts its scores at 0 while wallets, builds, the finalized cycle and the totals stay; the second cycle is finalized on its own, the totals add both, earning resumed.
+- ENet phases duel (regression `phases`, `phases_impaired`): after the first two-map cycle the host continues; in the continuation shop the client buys a jump charge and both ready; the next cycle's first map begins with both wallets and builds kept (the purchase charged once), the first cycle still finalized, the new cycle at 0; two more rounds are played and paid (four in all, equal to the expected rewards), the second cycle is finalized with the host's side as winner, the totals hold two cycles for each player, and the client shows them.
+- A long session with several continuations over real EOS: HUMAN TEST REQUIRED (TESTING.md stage 3).
+
+**Decisions:** PBZ-069:
+- The continuation shop is the ordinary SHOP phase reached from the cycle results; the next round's cycle follows from the round index (`continues_cycle()`), so no extra flag is replicated or recovered.
+- Host-local choice without a client request: only the host chooses (GAME.md §3), and the phase change itself is the replicated result.
 
 ## Power aura and bounty (PBZ-058)
 

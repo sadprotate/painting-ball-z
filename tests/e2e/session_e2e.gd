@@ -5438,6 +5438,12 @@ func _host_phases() -> bool:
 	ok = await _step("phases: round 1 went to the client's side; round 2, an exact tie, was a draw; the cycle leader by map wins", func() -> bool:
 			return (opponents and client in str(settlements[0][0]).get_slice(":", 2).split("+") and int(settlements[1][1]) == ScoreLedger.RESULT_DRAW
 				and (cycle_lead.teams if Groups.config.teams_enabled else cycle_lead.users) == [client_side] and cycle_lead.by == "wins"), 1) and ok
+	_log("phases: cycle results %s" % CycleResults.describe())
+	ok = await _step("phases: the cycle was finalized once after its last map, its winner the ledger's leader, first by map wins (PBZ-068)", func() -> bool:
+			return (CycleResults.finalized == 1 and CycleResults.is_current() and CycleResults.last_round == GameState.round_id()
+				and CycleResults.winners == (cycle_lead.teams if Groups.config.teams_enabled else cycle_lead.users) and CycleResults.by == 0
+				and (CycleResults.team_placement(int(client_side)) == 1 if Groups.config.teams_enabled else CycleResults.placement(client) == 1)
+				and int(CycleResults.stats.duplicates) == 0), 1) and ok
 	await get_tree().create_timer(2.0).timeout
 	ok = await _step("phases: the cycle results wait for the host's choice", func() -> bool:
 			return MatchPhases.phase() == PhaseMachine.Phase.CYCLE_RESULTS and seen.size() == 12, 1) and ok
@@ -5575,6 +5581,10 @@ func _client_phases() -> bool:
 	ok = await _step("phases: no purchase during a round", func() -> bool:
 			return answers.size() == 3 and int(answers[2][2]) == BalanceIds.Refusal.CLOSED and Builds.level_of(me_id, BalanceIds.Upgrade.MARKER_TIER) == 1, 2) and ok
 	if not await _step("phases: cycle results", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.CYCLE_RESULTS, 30): return false
+	ok = await _step("phases: the client shows the finalized cycle (PBZ-068)", func() -> bool:
+			return (CycleResults.is_current() and CycleResults.finalized == 1 and CycleResults.result_text() != ""
+				and CycleResults.hud_text().begins_with("Cycle 1 complete · " + CycleResults.result_text())), 3) and ok
+	_log("phases: client cycle scoreboard: %s" % CycleResults.hud_text().replace("\n", " / "))
 	_log("phases: client order %s; time left at each start %s" % [",".join(seen), str(timers)])
 	var timers_ok: bool = absf(float(timers.get("combat", 0.0)) - 4000.0) < 300.0 and absf(float(timers.get("overview", 0.0)) - 3000.0) < 300.0 \
 		and absf(float(timers.get("shop", 0.0)) - 20000.0) < 300.0 and timers.get("cycle results", 0.0) == INF

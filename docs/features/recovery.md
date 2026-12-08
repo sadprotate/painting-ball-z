@@ -145,7 +145,7 @@ everything (`SessionRecovery.abort`, phase TERMINATED/reset).
   from its own estimate of the time left; match.md "Match phases"), `match_arena` (SESSION, MatchArena, PBZ-179: arena serial,
   round, scene, loaded and late players; after `match_phases`; a new host continues the arena with its own timeout window
   and loads it if its own world is older; clients report their loaded arena again; match.md "Arena lifecycle"), `auras` (SESSION, Auras, PBZ-058: every player's aura units of its current life and the last
-  applied event; a new host keeps its replica unless the capture is newer; match.md "Power aura and bounty"), `score_ledger` (SESSION, ScoreLedger, PBZ-056: the per-player and per-team round
+  applied event; a new host keeps its replica unless the capture is newer; match.md "Power aura and bounty"), `cycle_results` (SESSION, CycleResults, PBZ-068: the last finalized cycle and the session totals; after `score_ledger`; a new host keeps its replica unless the capture is newer and finalizes a last map its ledger holds settled but unfinalized, once; match.md "Cycle results"), `score_ledger` (SESSION, ScoreLedger, PBZ-056: the per-player and per-team round
   and cycle tables with the last applied event and death ids; after `game_ids` and `match_phases`; a new host keeps its replica
   unless the capture is newer and never re-applies an event; PBZ-059: the round's settlement and map wins, never settled twice, a
   round its replica saw end unsettled is settled by the new host; match.md "Scoring ledgers", "Round settlement and ties"), `economy`

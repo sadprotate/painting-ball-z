@@ -352,7 +352,7 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 - An exact tie for the highest score (0 to 0 included) is a draw (`RESULT_DRAW`): no map win for anyone; rewards then pay participation only (PBZ-060).
 - PBZ-060: the settlement emits `round_settled(round_id)` (host), from which `Economy` pays the round's rewards once (progression.md "Wallets and round rewards").
 - PBZ-062: every applied score event emits `event_recorded(event, team)` (host; the actor's team at that moment, -1 without one), from which `Economy` keeps fighter points per team for shared income (progression.md "Shared team income").
-- Cycle (`cycle_winners()`): most map wins, then most cycle points; an exact tie on both is shared (`by` = "wins", "points" or "shared"; several teams or players). The cycle scoreboard (PBZ-068) presents it; continuation (PBZ-069) keeps finalized cycles.
+- Cycle (`cycle_winners()`): most map wins, then most cycle points; an exact tie on both is shared (`by` = "wins", "points" or "shared"; several teams or players). The cycle scoreboard presents it, finalized once after the last map ("Cycle results (PBZ-068)"); continuation (PBZ-069) keeps finalized cycles.
 - `leaders(scores)` is the one comparison: score lists compared in order, every key equal at the top returned, sorted (deterministic).
 
 **Authority and replication:** in the ledger's section (header: settled round and result; map wins in the player rows and team rows), published at once when settled. Clients only display it.
@@ -370,6 +370,36 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 - The result lives in the ledger (the frozen round values are the evidence); no separate results system. Map wins are a ledger statistic so the scoreboard, rewards and awards read one table.
 - A team's personal map wins go to its members at the round's end, as the winner bonus does (GAME.md §14); the team's own win counts even without members.
 - Free-for-all candidates are the roster's players, so a player without points is part of a 0 to 0 draw.
+
+## Cycle results (PBZ-068)
+
+**Purpose (GAME.md §3 steps 9-10, §15 "Final scoreboard", §17 "Round/cycle ties", BALANCE.md §10.3, SES-07):** after the cycle's last map the cycle's result is finalized once and shown as the cycle scoreboard: placements by maps won with cumulative points as the tiebreaker, an exact tie on both shared, each player's statistics, and session totals kept separately for continued play.
+
+**Files:** `game/match/cycle_results.gd` (autoload `CycleResults`, a `GameSystem` after `ScoreLedger`; section `cycle_results`).
+
+**Rules (host):**
+- Finalization: at the settlement of the cycle's last map (`ScoreLedger.round_settled` for the round whose `round_in_cycle` is the last of `MatchPhases.machine.maps`, `maps_per_cycle` from the configuration, never in endless play), once, keyed by that round's serial (`last_round`); a repeated settlement or check counts `stats.duplicates`.
+- The record: every player in the roster (away, reserved ones included) and everyone with a ledger row, with its team at that moment and all `ScoreLedger.STATS` cycle values (points, hits, headshots, kills, ring-outs, removals, deaths, objective points, multi-kills, best streak, best aura, map wins); in team play each team's map wins and cycle points (teams with points or members); the winners and how they were decided from `ScoreLedger.cycle_winners()` (most map wins, then most cycle points, an exact tie on both shared: `by` 0 wins, 1 points, 2 shared). Each map was already won by its highest score, a draw by nobody (PBZ-059).
+- Final: the record never changes afterwards; a player leaving during the cycle results keeps its line ("Departed player") and the winners stay. It stays until the next cycle is finalized (PBZ-069 continuation), so later play never alters a finalized cycle.
+- Session totals: each finalized cycle adds, per player, cycles finalized, cycles won (alone, shared or as a member of a winning team at its end), map wins and points; per team, cycles won, map wins and points (saturating at 2^31 - 1). Shown separately from the cycle (after more than one cycle).
+- A match launch (Session STARTING) clears the record and the totals: no results carried into a new match or outside the session.
+- Order: `order()` / `team_order()` by map wins, then points (within an exact tie, by name for display); `placement()` / `team_placement()` share a placement on an exact tie.
+
+**Authority and replication:** host-owned, published at once at finalization (`{h [serial, finalized, cycle, last round, by, team play, record teams, total teams], u users, r record indices, s LEB128 record rows, w winners, t LEB128 team rows, x LEB128 totals, y LEB128 team totals}`; validated: header consistency, unique plausible users at most `HARD_MAX_PLAYERS`, record indices, winners known, at most ten unique teams with non-negative values, team rows only in team play, value counts). 988 bytes for eight players and ten teams with large values, inside the 1106-byte budget. Clients only display it.
+
+**Recovery:** section `cycle_results` (session scope, after `session`, `game_ids`, `match_phases`, `score_ledger`). A new host keeps its replica unless the capture is newer; if the restored ledger holds the last map settled but this cycle is not finalized (the previous host's publication was lost), it finalizes it from the ledger, once (`stats.late`). Reconnecting clients receive it with the other sections.
+
+**Presentation (placeholder until PBZ-140):** during CYCLE_RESULTS the score area shows `hud_text()`: "Cycle 1 complete · Ann wins the cycle with 6 map wins", one line per placement ("1. Blue Team · 6 map wins · 340 points"), the local player's line (map wins, points, kills, headshots) and, after more than one cycle, "Session (2 cycles): …". F3 "Cycle results: cycles 1 · cycle 1 (round serial 10): … · late 0, duplicates 0". Log `[match] Cycle 1 finalized: …`. Awards (PBZ-140) read the record's statistics.
+
+**Tests:**
+- Unit `test_cycle_results`: a complete ten-map free-for-all cycle with mixed results (4, 4 and 1 map wins and a 0-0-0 draw): nothing finalized before the tenth settlement, then once; the record equals the ledger's cycle statistics; the tie on wins goes to the most cumulative points (placements 1, 2, 3, result text); a repeated settlement never finalizes again; totals added once; a departing player keeps its line; replication; a new host keeps the finalized cycle and one whose replica missed it finalizes it once; an exact tie on wins and points shared with a shared placement; team play over a two-map cycle (team order, placements, members as winners, team and player totals); a match launch clears everything; endless play never finalizes; 16 malformed forms refused; 988 bytes.
+- ENet phases duel (regression `phases`, `phases_impaired`, two-map cycle): the host's and the client's finalized cycle agree with the ledger's cycle leader (round 1 to the client's side, round 2 a draw) and the client's scoreboard shows the result.
+- A full ten-map cycle in real time, the scoreboard's readability and team ties with real players: HUMAN TEST REQUIRED (TESTING.md stage 2; the final ten-round regression runs at delivery).
+
+**Decisions:** PBZ-068:
+- A separate system holds finalized results: the ledger's cycle rows restart with the next cycle (continuation), while a finalized cycle must survive it unchanged.
+- Only the last cycle's full record is kept, with cumulative session totals: one bounded message whatever the number of continuations.
+- Names are not stored: a departed player shows as "Departed player" (identities stay stable ids on the wire).
 
 ## Power aura and bounty (PBZ-058)
 

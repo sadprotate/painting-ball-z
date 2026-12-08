@@ -131,7 +131,8 @@ func _process(delta: float) -> void:
 	_phase.text = MatchPhases.hud_text() + Shop.ready_text()
 	_respawn.text = Respawns.hud_text()
 	_protection.text = Respawns.protection_text()
-	_score.text = ScoreLedger.hud_text()
+	var cycle_text := CycleResults.hud_text()  # PBZ-068: the cycle scoreboard during the cycle results
+	_score.text = cycle_text if cycle_text != "" else ScoreLedger.hud_text()
 	_aura.text = Auras.hud_text()
 	_money.text = Economy.hud_text()
 	if _notice_left > 0.0:

@@ -5646,6 +5646,176 @@ func test_score_ledger() -> void:
 	Session.is_host = was_host
 
 
+## PBZ-068 (SES-07): a complete ten-map cycle with mixed scores and wins: the highest score wins
+## each map, the most map wins the cycle, cumulative points break a tie on wins, an exact tie on both
+## is shared; the finalized record (statistics, placements) is final once; session totals; team
+## play; endless never finalizes; replication, a new host's late finalization (once), size.
+func test_cycle_results() -> void:
+	var L := ScoreLedger
+	var C := CycleResults
+	var E := BalanceIds.ScoreEvent
+	var S := ScoreLedger.Stat
+	var saved_ids := GameState.ids.capture()
+	var was_host := Session.is_host
+	var was_state := Session.state
+	var saved_roster := Session.roster.duplicate(true)
+	var saved_teams := Groups.teams.duplicate()
+	var saved_enabled := Groups.config.teams_enabled
+	var saved_maps := MatchPhases.machine.maps
+	var saved_endless := MatchPhases.machine.endless
+	Session.roster.clear()
+	for user: String in ["ua", "ub", "uc"]:
+		Session.roster[user] = {user_id = user, name = "n-" + user, order = 0}
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	Groups.config.teams_enabled = false
+	MatchPhases.machine.maps = 10
+	MatchPhases.machine.endless = false
+	GameState.ids.reset()
+	L._reset_state()
+	C._reset_state()
+	Economy._reset_state()
+	var before: Dictionary = C._capture_state()
+	var score := func(actor: String, amount: int) -> bool:
+		return L.host_record({id = GameState.host_next_event(), round = GameState.round_id(), kind = E.HIT, actor = actor,
+			victim = "ub" if actor != "ub" else "ua", parts = {E.HIT: amount}, points = amount})
+	# [map winner, its score]; someone else scores 1 each map; map 10 is a 0-0-0 draw.
+	var plan: Array = [["ua", 10], ["ua", 10], ["ua", 10], ["ua", 10], ["ub", 12], ["ub", 12], ["ub", 12], ["ub", 12], ["uc", 30], ["", 0]]
+	var play := func(rounds: Array) -> int:
+		var early := 0
+		for i in rounds.size():
+			GameState.ids.begin_round()
+			L._host_sync_round()
+			var entry: Array = rounds[i]
+			if str(entry[0]) != "":
+				score.call(str(entry[0]), int(entry[1]))
+				score.call("ua" if str(entry[0]) == "uc" else "uc", 1)
+			L.host_settle_round(GameState.round_id())
+			if i < rounds.size() - 1 and C.finalized > 0:
+				early += 1
+		return early
+	var early: int = play.call(plan)
+	var lead := L.cycle_winners()
+	var same := true
+	for user: String in ["ua", "ub", "uc"]:
+		for k in ScoreLedger.STATS:
+			same = same and C.value(user, k as ScoreLedger.Stat) == L.stat(user, k as ScoreLedger.Stat, true)
+	print("  cycle: %s; order %s" % [C.result_text(), str(C.order())])
+	check(early == 0 and C.finalized == 1 and C.is_current() and C.last_round == GameState.round_id() and C.winners == ["ub"] and C.by == 1
+		and lead.users == ["ub"] and lead.by == "points" and same,
+		"cycle results: finalized once, at the tenth map's settlement; the record equals the ledger's cycle statistics")
+	check(C.value("ua", S.MAP_WINS) == 4 and C.value("ub", S.MAP_WINS) == 4 and C.value("uc", S.MAP_WINS) == 1 and C.value("ua", S.POINTS) == 41
+		and C.value("ub", S.POINTS) == 48 and C.value("uc", S.POINTS) == 38 and C.value("ua", S.HITS) == 5
+		and C.order() == ["ub", "ua", "uc"] and C.placement("ub") == 1 and C.placement("ua") == 2 and C.placement("uc") == 3
+		and C.result_text() == "n-ub wins the cycle on points (4 map wins, 48 points)",
+		"cycle results: SES-07, each map to its highest score, a draw to nobody; most map wins, then cumulative points (%s)" % C.result_text())
+	var dup_before: int = C.stats.duplicates
+	var again := L.host_settle_round(GameState.round_id()) or C._finalize_if_due()
+	check(not again and C.finalized == 1 and int(C.stats.duplicates) == dup_before + 1 and C.totals.get("ub") == PackedInt32Array([1, 1, 4, 48])
+		and C.totals.get("ua") == PackedInt32Array([1, 0, 4, 41]) and C.totals.get("uc") == PackedInt32Array([1, 0, 1, 38]),
+		"cycle results: never finalized twice; the session totals add the cycle once (cycles, won, map wins, points)")
+	# Final: a player leaving keeps its line and the winners stay.
+	Session.roster.erase("uc")
+	L._on_roster()
+	var kept := C.rows.has("uc") and C.name_of("uc") == C.DEPARTED and C.placement("uc") == 3 and C.winners == ["ub"] and not L.rows.has("uc")
+	Session.roster["uc"] = {user_id = "uc", name = "n-uc", order = 0}
+	check(kept, "cycle results: a player leaving during the cycle results keeps its finalized line; the winners stay")
+	# Replication; a new host keeps its finalized state; one whose replica missed it finalizes once, late.
+	var data: Dictionary = C._capture_state()
+	Session.is_host = false
+	C._reset_state()
+	C._restore_state(data, false)
+	var replicated: bool = C.order() == ["ub", "ua", "uc"] and C.winners == ["ub"] and C.by == 1 and C.totals.get("ua") == PackedInt32Array([1, 0, 4, 41])
+	Session.is_host = true
+	var late_before: int = C.stats.late
+	C._restore_state(data, true)
+	var kept_once := C.finalized == 1 and int(C.stats.late) == late_before
+	C._reset_state()
+	C._restore_state(before, true)
+	var late_once: bool = C.finalized == 1 and int(C.stats.late) == late_before + 1 and C.winners == ["ub"] and C.totals.get("ub") == PackedInt32Array([1, 1, 4, 48])
+	C._restore_state(before, true)
+	check(C.validate(data) == "" and replicated and kept_once and late_once and C.finalized == 1 and int(C.stats.late) == late_before + 1,
+		"cycle results: replicated; a new host keeps the finalized cycle; one whose replica missed it finalizes it once")
+	# An exact tie on map wins and points is shared.
+	var row: PackedInt32Array = L.rows["ua"]
+	row[L.STATS + S.POINTS] = 48
+	L.rows["ua"] = row
+	C.last_round = 0
+	C.host_finalize()
+	check(C.winners == ["ua", "ub"] and C.by == 2 and C.placement("ua") == 1 and C.placement("ub") == 1 and C.placement("uc") == 3
+		and C.result_text() == "Shared victory: n-ua and n-ub (4 map wins, 48 points)",
+		"cycle results: an exact tie on map wins and points is shared, with a shared placement (%s)" % C.result_text())
+	# Team play, a two-map cycle (maps per cycle from the configuration): the team with more map wins.
+	L._reset_state()
+	C._reset_state()
+	GameState.ids.reset()
+	Groups.config.teams_enabled = true
+	Groups.teams = {"ua": 0, "ub": 1, "uc": 0}
+	MatchPhases.machine.maps = 2
+	var team_early: int = play.call([["ua", 9], ["uc", 7]])
+	check(team_early == 0 and C.finalized == 1 and C.team_play and C.winners == [0] and C.by == 0 and C.team_order() == [0, 1]
+		and C.team_placement(0) == 1 and C.team_placement(1) == 2 and C.is_winner("uc") and C.is_winner("ua") and not C.is_winner("ub")
+		and C.team_at_end("ub") == 1 and C.team_totals.get(0) == PackedInt32Array([1, 2, 18]) and C.totals.get("uc") == PackedInt32Array([1, 1, 2, 8])
+		and C.result_text() == "%s wins the cycle with 2 map wins" % Groups.team_name(0),
+		"cycle results: team play, the team with the most map wins; its members at the end share the win (%s)" % C.result_text())
+	# Endless play never finalizes; a match launch clears everything.
+	L._reset_state()
+	C.host_reset()
+	var cleared := not C.has_result() and C.totals.is_empty() and C.team_totals.is_empty() and C.hud_text() == ""
+	GameState.ids.reset()
+	MatchPhases.machine.maps = 1
+	MatchPhases.machine.endless = true
+	play.call([["ua", 3]])
+	check(cleared and not C.has_result(), "cycle results: a match launch clears the results and totals; endless play never finalizes")
+	MatchPhases.machine.endless = false
+	# Wire: malformed forms; eight players and ten teams fit one EOS packet.
+	var hy: PackedInt64Array = (data.h as PackedInt64Array).duplicate()
+	hy[7] = 1
+	var ht: PackedInt64Array = (data.h as PackedInt64Array).duplicate()
+	ht[6] = 1
+	var bad: Array = [null, {}, data.merged({h = PackedInt64Array([1, 1, 0, 5, 1])}, true), data.merged({h = PackedInt64Array([1, 0, 0, 5, 1, 0, 0, 0])}, true),
+		data.merged({h = PackedInt64Array([1, 1, 0, 5, 3, 0, 0, 0])}, true), data.merged({u = PackedStringArray(["ua", "ua", "uc"])}, true),
+		data.merged({r = PackedInt32Array([0, 0])}, true), data.merged({r = PackedInt32Array([7])}, true), data.merged({s = PackedByteArray([1])}, true),
+		data.merged({w = PackedInt32Array([9])}, true), data.merged({t = PackedInt32Array([0, 1, 2])}, true),
+		data.merged({h = hy, y = L.pack_uints(PackedInt32Array([11, 1, 1, 1]))}, true), data.merged({h = ht, t = L.pack_uints(PackedInt32Array([0, 1, 2]))}, true),
+		data.merged({h = hy, y = L.pack_uints(PackedInt32Array([1, 1, 1]))}, true), data.merged({x = PackedByteArray()}, true), data.merged({r = [0, 1, 2]}, true)]
+	var refused := bad.filter(func(form: Variant) -> bool: return C.validate(form) != "").size()
+	C._reset_state()
+	C.finalized = 3
+	C.cycle = 2
+	C.last_round = 30
+	C.by = 0
+	C.team_play = true
+	for i in 8:
+		var user := "0123456789abcdef0123456789abcde%d" % i
+		var record := PackedInt32Array()
+		record.resize(C.RECORD)
+		for k in C.RECORD:
+			record[k] = (i % GroupConfig.MAX_TEAMS) + 1 if k == 0 else (40000 + k * 977 if k == 1 + S.POINTS else 300 + k)
+		C.rows[user] = record
+		C.totals[user] = PackedInt32Array([3, 2, 30, 120000])
+	for team in GroupConfig.MAX_TEAMS:
+		C.teams[team] = PackedInt32Array([10, 900000])
+		C.team_totals[team] = PackedInt32Array([3, 30, 2700000])
+	C.winners = [0, 1]
+	var full: Dictionary = C._capture_state()
+	var size := var_to_bytes(full).size()
+	print("  cycle results, 8 players and 10 teams: %d bytes" % size)
+	check(refused == bad.size() and C.validate(full) == "" and size + RPC_HEADROOM <= EOS_PACKET_LIMIT,
+		"cycle results: %d of %d malformed forms refused; 8 players and 10 teams fit one EOS packet (%d bytes)" % [refused, bad.size(), size])
+	C._reset_state()
+	L._reset_state()
+	Economy._reset_state()
+	GameState.ids.restore(saved_ids)
+	Groups.teams = saved_teams
+	Groups.config.teams_enabled = saved_enabled
+	MatchPhases.machine.maps = saved_maps
+	MatchPhases.machine.endless = saved_endless
+	Session.roster = saved_roster
+	Session.state = was_state
+	Session.is_host = was_host
+
+
 func test_round_settlement() -> void:
 	var L := ScoreLedger
 	var E := BalanceIds.ScoreEvent

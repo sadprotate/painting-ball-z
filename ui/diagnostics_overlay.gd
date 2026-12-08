@@ -94,6 +94,7 @@ func _process(delta: float) -> void:
 		"Arena: %s · map %s" % [MatchArena.describe(), WorldSync.map_identity().get_file()],
 		"Respawns: %s" % Respawns.describe(),
 		"Score: %s" % ScoreLedger.describe(),
+		"Cycle results: %s" % CycleResults.describe(),
 		"Feedback: %s" % CombatFeedback.describe(),
 		"Auras: %s" % Auras.describe(),
 		"Economy: %s" % Economy.describe(),

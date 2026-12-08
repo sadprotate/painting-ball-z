@@ -5680,7 +5680,7 @@ func test_gen_topology() -> void:
 		weights.fill(0.0)
 		weights[T.FAMILY_IDS.find(family)] = 1.0
 		cfg.topology_weights = weights
-		var gen := ArenaGenerator.standard()
+		var gen := _terrain_generator()
 		var variety := {}
 		var features := 0
 		var started := Time.get_ticks_usec()
@@ -5759,7 +5759,7 @@ func test_gen_topology() -> void:
 		% [" · ".join(report), "; ".join(problems.slice(0, 6))])
 	# Default weights: only implemented families, in proportion.
 	var counts := {}
-	var gen := ArenaGenerator.standard()
+	var gen := _terrain_generator()
 	for i in 240:
 		var result := gen.generate(GenDescriptor.create(900000 + i * 7919, 2 + i % 7))
 		var family: String = result.definition["topology"]["family"] if result.ok() else "failed"
@@ -8550,7 +8550,7 @@ func test_arena_look() -> void:
 		weights.fill(0.0)
 		weights[f] = 1.0
 		cfg.topology_weights = weights
-		var gen := ArenaGenerator.standard()
+		var gen := _terrain_generator()
 		for k in 3:
 			var result := gen.generate(GenDescriptor.create(4100 + f * 31 + k, 2 + (f + k) % 7))
 			if not result.ok():
@@ -8648,7 +8648,7 @@ func test_gen_hazards() -> void:
 		weights.fill(0.0)
 		weights[T.FAMILY_IDS.find(family)] = 1.0
 		cfg.topology_weights = weights
-		var gen := ArenaGenerator.standard()
+		var gen := _terrain_generator()
 		var arenas_with := 0
 		var pools := 0
 		for i in 20:
@@ -8718,9 +8718,9 @@ func test_gen_hazards() -> void:
 	cfg.lava_chance = saved_chance
 	cfg.lava_max_pools = saved_pools
 	cfg.topology_weights = saved_weights
-	var gen := ArenaGenerator.standard()
+	var gen := _terrain_generator()
 	var first := gen.generate(GenDescriptor.create(424242, 6))
-	var again := ArenaGenerator.standard().generate(GenDescriptor.create(424242, 6))
+	var again := _terrain_generator().generate(GenDescriptor.create(424242, 6))
 	var with_lava := 0
 	var most := 0
 	for i in 40:
@@ -8815,3 +8815,190 @@ func _lava_problem(pool: Dictionary, k: int, terrain: Array, geo: GenGeometry, p
 		if not HazardKit.lethal_at([pool], Vector3(outside.x, level, outside.y)).is_empty():
 			return "pool %d lethal outside its footprint" % k
 	return ""
+
+
+## PBZ-085 (GEN-05, EQ-07; generation.md "Spawn slots and refill stations"): the walk grid on a
+## synthetic layout, and spawn slots of every family: placement on stable open ground with a
+## standing capsule clear, off lava, inside the bounds, a refill station around each, a clear
+## respawn view, facing the main area, spread apart, and a walking route to the main area whose
+## every step is re-checked on the geometry.
+func test_gen_spawns() -> void:
+	# Walk grid: floor, a roof on a pillar, a low overhang, a step and a tall block.
+	var floor_piece := TerrainKit.box(Vector3(0, -1, 0), Vector3(20, 2, 20))
+	var roof := TerrainKit.box(Vector3(5, 3.5, 0), Vector3(6, 0.5, 6), 0.0, "stone", "structure")
+	var pillar := TerrainKit.box(Vector3(5, 1.75, 0), Vector3(1, 3.5, 1), 0.0, "stone", "structure")
+	var overhang := TerrainKit.box(Vector3(-5, 1.6, 0), Vector3(4, 0.4, 4), 0.0, "stone", "structure")
+	var step := TerrainKit.box(Vector3(0, 0.25, -6), Vector3(4, 0.5, 4))
+	var block := TerrainKit.box(Vector3(0, 0.5, 6), Vector3(4, 1.0, 4))
+	var lava := HazardKit.lava("lava0", Vector3(-6, 0.05, -6), [Vector2(-7.5, -7.5), Vector2(-4.5, -7.5), Vector2(-4.5, -4.5), Vector2(-7.5, -4.5)], 0.5)
+	var grid := GenWalkGrid.build([floor_piece, roof, pillar, overhang, step, block], [lava])
+	var main := grid.main_component({"points": [Vector3.ZERO], "radius": 2.0})
+	var layers_at := func(p: Vector2) -> Array:
+		var cell := grid.cell_at(p)
+		var out: Array = []
+		for layer in range(grid.cell_start[cell], grid.cell_start[cell + 1]):
+			out.append([snappedf(grid.layer_height[layer], 0.01), grid.open_sky(layer), grid.usable[layer] == 1, grid.component[layer] == main])
+		return out
+	var under_roof: Array = layers_at.call(Vector2(3.25, 1.75))
+	var in_pillar: Array = layers_at.call(Vector2(5.25, 0.25))
+	var under_overhang: Array = layers_at.call(Vector2(-5.25, 0.25))
+	var on_step: Array = layers_at.call(Vector2(0.25, -5.75))
+	var on_block: Array = layers_at.call(Vector2(0.25, 6.25))
+	var in_lava: Array = layers_at.call(Vector2(-5.75, -5.75))
+	check(str(under_roof) == str([[3.75, true, true, false], [0.0, false, true, true]]) and str(in_pillar) == str([[3.75, true, true, false]])
+		and str(under_overhang) == str([[1.8, true, true, false], [0.0, false, false, false]]) and str(on_step) == str([[0.5, true, true, true]])
+		and str(on_block) == str([[1.0, true, true, false]]) and str(in_lava) == str([[0.0, true, false, false]]),
+		"spawns: walk grid layers (roof over a usable floor joined to the main area, nothing inside a pillar, no headroom under a low overhang, a 0.5 m step joined, a 1 m block apart, lava unusable): %s %s %s %s %s %s"
+		% [under_roof, in_pillar, under_overhang, on_step, on_block, in_lava])
+	check(GenSpawnStage.SLOTS == Session.SPAWN_COUNT, "spawns: one slot per session spawn index (%d)" % GenSpawnStage.SLOTS)
+	# Spawns of every family.
+	var cfg := Balance.active()
+	var saved := cfg.topology_weights
+	var saved_chance := cfg.lava_chance
+	cfg.lava_chance = 0.6
+	var S := GenSpawnStage
+	var problems: PackedStringArray = []
+	var report: PackedStringArray = []
+	var world := MatchWorld.new()
+	for family: String in GenTopologyStage.FAMILY_IDS:
+		var weights := PackedFloat64Array()
+		weights.resize(GenTopologyStage.FAMILY_IDS.size())
+		weights.fill(0.0)
+		weights[GenTopologyStage.FAMILY_IDS.find(family)] = 1.0
+		cfg.topology_weights = weights
+		var gen := ArenaGenerator.standard()
+		var slots := 0
+		var nearest_pair := INF
+		for i in 8:
+			var players := 2 + (i * 3) % 7
+			var result := gen.generate(GenDescriptor.create(7700 + i * 3571, players))
+			if not result.ok():
+				problems.append("%s seed %d: %s" % [family, i, result.error])
+				continue
+			var def := result.definition
+			var spawns: Array = def["spawns"]
+			slots += spawns.size()
+			world.playable_bounds = GenGeometry.bounds_aabb(def["bounds"])
+			var arena_problems := _spawn_problems(def, spawns, players, world)
+			for problem in arena_problems:
+				problems.append("%s seed %d: %s" % [family, i, problem])
+			for a in spawns.size():
+				for b in range(a + 1, spawns.size()):
+					nearest_pair = minf(nearest_pair, ((spawns[a] as Dictionary)["position"] as Vector3).distance_to((spawns[b] as Dictionary)["position"]))
+		report.append("%s %d slots, closest %.1f m" % [family, slots, nearest_pair])
+	cfg.topology_weights = saved
+	cfg.lava_chance = saved_chance
+	world.free()
+	check(problems.is_empty(), "spawns: every family's slots (at least the players, at most %d, in order) on stable open ground with a clear standing capsule, off lava, inside the bounds, in a refill station of their own, with a clear respawn view, facing the main area, spread apart, and a walking route to the main area re-checked step by step on the geometry (%s)%s"
+		% [S.SLOTS, ", ".join(report), "" if problems.is_empty() else ": " + "; ".join(problems.slice(0, 6))])
+	var first := ArenaGenerator.standard().generate(GenDescriptor.create(123457, 5))
+	var again := ArenaGenerator.standard().generate(GenDescriptor.create(123457, 5))
+	check(first.ok() and str(first.definition["spawns"]) == str(again.definition["spawns"]), "spawns: the same request places the same slots")
+
+
+## Problems of one arena's spawn slots (see test_gen_spawns).
+func _spawn_problems(def: Dictionary, spawns: Array, players: int, world: MatchWorld) -> PackedStringArray:
+	var S := GenSpawnStage
+	var problems: PackedStringArray = []
+	var terrain: Array = def["terrain"]
+	var hazards: Array = def["hazards"]
+	var main: Dictionary = def["main_area"]
+	var geo := GenGeometry.of(terrain)
+	if spawns.size() < players or spawns.size() > S.SLOTS:
+		problems.append("%d slots for %d players" % [spawns.size(), players])
+	var boxes: Array[AABB] = []
+	for k in spawns.size():
+		var spawn: Dictionary = spawns[k]
+		var pos: Vector3 = spawn["position"]
+		var ground := pos - Vector3(0.0, S.LIFT, 0.0)
+		if str(spawn["id"]) != "spawn%d" % k or int(spawn["slot"]) != k:
+			problems.append("slot %d named %s" % [k, spawn["id"]])
+		var hit := geo.segment_hit(ground + Vector3(0.0, 0.5, 0.0), ground - Vector3(0.0, 0.5, 0.0))
+		if hit.is_empty() or absf((hit["position"] as Vector3).y - ground.y) > 0.01 or geo.outward_normal(int(hit["face_index"])).y < S.SITE_NORMAL_Y - 0.001:
+			problems.append("slot %d not on gentle ground" % k)
+		if not geo.segment_hit(ground + Vector3(0.0, 0.05, 0.0), ground + Vector3(0.0, 40.0, 0.0)).is_empty():
+			problems.append("slot %d under cover" % k)
+		for height: float in [0.3, 1.0, 1.7]:
+			for d in 8:
+				var out := Vector2(0.4, 0.0).rotated(TAU * d / 8.0)
+				if not geo.segment_hit(ground + Vector3(0.0, height, 0.0), ground + Vector3(out.x, height, out.y)).is_empty():
+					problems.append("slot %d capsule touches geometry at %.1f m" % [k, height])
+					break
+		if not HazardKit.lethal_at(hazards, ground).is_empty() or hazards.any(func(h: Dictionary) -> bool: return HazardKit.horizontal_distance(h, Vector2(pos.x, pos.z)) < S.LAVA_CLEARANCE - 0.01):
+			problems.append("slot %d on or near lava" % k)
+		if world.classify(pos + Vector3.UP) != MatchWorld.Zone.INSIDE:
+			problems.append("slot %d outside the bounds" % k)
+		var refill: Dictionary = spawn["refill"]
+		var box := AABB((refill["center"] as Vector3) - (refill["size"] as Vector3) * 0.5, refill["size"])
+		if not box.has_point(pos + Vector3.UP * 0.1) or not box.has_point(pos + Vector3.UP * 1.5):
+			problems.append("slot %d outside its refill station" % k)
+		for other in boxes:
+			if other.intersects(box):
+				problems.append("slot %d refill station overlaps another" % k)
+		boxes.append(box)
+		var view: Vector3 = spawn["view"]
+		if not geo.segment_hit(view, ground + Vector3(0.0, 1.2, 0.0)).is_empty() or view.distance_to(ground) < 2.0:
+			problems.append("slot %d respawn view blocked" % k)
+		var forward := Vector2(-sin(float(spawn["yaw"])), -cos(float(spawn["yaw"])))
+		var target := Vector2.ZERO
+		var best := INF
+		for p: Vector3 in main["points"]:
+			if Vector2(pos.x, pos.z).distance_to(Vector2(p.x, p.z)) < best:
+				best = Vector2(pos.x, pos.z).distance_to(Vector2(p.x, p.z))
+				target = Vector2(p.x, p.z)
+		if best > 1.0 and forward.dot((target - Vector2(pos.x, pos.z)).normalized()) < 0.99:
+			problems.append("slot %d does not face the main area" % k)
+		for j in k:
+			if pos.distance_to((spawns[j] as Dictionary)["position"]) < S.MIN_SPACING - 0.01:
+				problems.append("slots %d and %d too close" % [j, k])
+	# Walking routes: one search from the main area, each spawn's path re-checked on the geometry.
+	var grid := GenWalkGrid.build(terrain, hazards)
+	var main_component := grid.main_component(main)
+	var parent := PackedInt32Array()
+	parent.resize(grid.layer_cell.size())
+	parent.fill(-2)
+	var queue := PackedInt32Array()
+	for p: Vector3 in main["points"]:
+		for cell in grid.cells_within(Vector2(p.x, p.z), maxf(float(main["radius"]), GenWalkGrid.CELL)):
+			for layer in range(grid.cell_start[cell], grid.cell_start[cell + 1]):
+				if grid.component[layer] == main_component and parent[layer] == -2:
+					parent[layer] = -1
+					queue.append(layer)
+	var head := 0
+	while head < queue.size():
+		var a := queue[head]
+		head += 1
+		var cell := grid.layer_cell[a]
+		for j: int in [cell + 1, cell - 1, cell + grid.nx, cell - grid.nx]:
+			if j < 0 or j >= grid.nx * grid.nz or absi((j % grid.nx) - (cell % grid.nx)) > 1:
+				continue
+			for b in range(grid.cell_start[j], grid.cell_start[j + 1]):
+				if parent[b] == -2 and grid.joined(a, b):
+					parent[b] = a
+					queue.append(b)
+	for k in spawns.size():
+		var pos: Vector3 = (spawns[k] as Dictionary)["position"]
+		var layer := grid.top_layer(grid.cell_at(Vector2(pos.x, pos.z)))
+		if layer < 0 or parent[layer] == -2:
+			problems.append("slot %d has no walking route to the main area" % k)
+			continue
+		var steps := 0
+		while layer >= 0:
+			var at := grid.point(layer)
+			var down := geo.segment_hit(at + Vector3(0.0, 0.3, 0.0), at - Vector3(0.0, 0.3, 0.0))
+			var up := geo.segment_hit(at + Vector3(0.0, 0.05, 0.0), at + Vector3(0.0, GenWalkGrid.HEADROOM, 0.0))
+			var previous := parent[layer]
+			if down.is_empty() or absf((down["position"] as Vector3).y - at.y) > 0.01 or not up.is_empty() or not HazardKit.lethal_at(hazards, at).is_empty() \
+					or (previous >= 0 and absf(grid.layer_height[previous] - at.y) > GenWalkGrid.RISE + 0.001):
+				problems.append("slot %d route step at %s not walkable on the geometry" % [k, at])
+				break
+			layer = previous
+			steps += 1
+	return problems
+
+
+## The standard pipeline up to its hazards (selection, topology, hazards): for terrain and hazard
+## sweeps that do not need spawn slots (test_gen_spawns covers the full pipeline).
+func _terrain_generator() -> ArenaGenerator:
+	var stage_list: Array[GenStage] = [GenSelectionStage.new(), GenTopologyStage.new(), GenHazardStage.new()]
+	return ArenaGenerator.create(stage_list)

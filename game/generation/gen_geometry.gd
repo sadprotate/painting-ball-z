@@ -22,19 +22,20 @@ var mesh: TriangleMesh
 var triangle_total := 0
 ## First face index of each piece (in the pieces' order): piece_of_face().
 var face_starts := PackedInt32Array()
+## Every triangle's vertices (three per face, TerrainKit winding): outward_normal().
+var faces := PackedVector3Array()
 
 
 ## A query object over every triangle of `pieces` (valid pieces only; see TerrainKit).
 static func of(pieces: Array) -> GenGeometry:
 	var g := GenGeometry.new()
-	var faces := PackedVector3Array()
 	for piece: Dictionary in pieces:
-		g.face_starts.append(int(faces.size() / 3.0))
-		faces.append_array(TerrainKit.triangles(piece))
-	g.triangle_total = int(faces.size() / 3.0)
+		g.face_starts.append(int(g.faces.size() / 3.0))
+		g.faces.append_array(TerrainKit.triangles(piece))
+	g.triangle_total = int(g.faces.size() / 3.0)
 	g.mesh = TriangleMesh.new()
-	if not faces.is_empty():
-		g.mesh.create_from_faces(faces)
+	if not g.faces.is_empty():
+		g.mesh.create_from_faces(g.faces)
 	return g
 
 
@@ -47,12 +48,30 @@ func ground_at(x: float, z: float, top := 500.0, bottom := -500.0) -> Variant:
 
 
 ## The first hit of the segment `from` → `to`: {position, normal, face_index} or an empty
-## dictionary. The normal's sign follows TriangleMesh's winding (the opposite of TerrainKit's
-## outward normal): compare its absolute components.
+## dictionary. TriangleMesh turns the normal towards the segment's start: use outward_normal()
+## for the face's own orientation.
 func segment_hit(from: Vector3, to: Vector3) -> Dictionary:
 	if triangle_total == 0:
 		return {}
 	return mesh.intersect_segment(from, to)
+
+
+## Height of the lowest walkable face of this geometry (see lowest_walkable()).
+func lowest_walkable_y() -> float:
+	var lowest := INF
+	for i in range(0, faces.size(), 3):
+		var a := faces[i]
+		var outward := (faces[i + 2] - a).cross(faces[i + 1] - a)
+		var length := outward.length()
+		if length > 0.000001 and outward.y >= WALKABLE_NORMAL_Y * length:
+			lowest = minf(lowest, minf(a.y, minf(faces[i + 1].y, faces[i + 2].y)))
+	return lowest
+
+
+## Unit outward normal of face `face` (TerrainKit: (c − a) × (b − a)).
+func outward_normal(face: int) -> Vector3:
+	var a := faces[face * 3]
+	return (faces[face * 3 + 2] - a).cross(faces[face * 3 + 1] - a).normalized()
 
 
 ## Index (in the pieces given to of()) of the piece a hit's `face_index` belongs to.

@@ -13,10 +13,13 @@ extends SceneTree
 ## PBZ-084: lava pools (HazardKit lethal surfaces) are drawn in orange in both modes, where the top
 ## surface lies in their lethal volume; `--lava-chance=<0..1>` overrides the profile's lava chance
 ## for the preview (the arenas then differ from the standard profile's).
+## PBZ-085: spawn slots are drawn as cyan squares with a dark centre, in both modes.
 
 const BACKGROUND := Color(0.08, 0.1, 0.22)
 const LAVA := Color(1.0, 0.42, 0.05)
 const LAVA_CORE := Color(1.0, 0.82, 0.2)
+const SPAWN := Color(0.15, 0.95, 1.0)
+const SPAWN_CORE := Color(0.05, 0.1, 0.2)
 
 
 func _init() -> void:
@@ -101,6 +104,7 @@ func _draw(sheet: Image, def: Dictionary, origin: Vector2i, px: int) -> void:
 		mark.call(p, Color(0.9, 0.15, 0.15), 1)
 	for p: Vector3 in def["topology"].get("ramp_feet", []):
 		mark.call(p, Color(1.0, 0.85, 0.1), 1)
+	_draw_spawns(sheet, def, origin, px, centre, span)
 
 
 ## The toon palette preview of one arena (see the header).
@@ -164,6 +168,7 @@ func _draw_look(sheet: Image, def: Dictionary, origin: Vector2i, px: int, biome:
 			if not heights.has(other) or float(heights[other]) < float(heights[cell]) - 0.45:
 				sheet.set_pixel(origin.x + cell.x, origin.y + cell.y, outline)
 				break
+	_draw_spawns(sheet, def, origin, px, centre, span)
 
 
 ## Orange where a tile's top surface lies in a lava pool's lethal volume (a brighter core inside).
@@ -179,3 +184,15 @@ func _draw_lava(sheet: Image, def: Dictionary, origin: Vector2i, heights: Dictio
 			var c: Vector3 = pool["center"]
 			var core := Vector2(c.x, c.z).distance_to(w) < HazardKit.radius(pool) * 0.45
 			sheet.set_pixel(origin.x + cell.x, origin.y + cell.y, LAVA_CORE if core and inside else LAVA)
+
+
+## Spawn slots: a cyan square (pad) with a dark centre at each slot's position.
+func _draw_spawns(sheet: Image, def: Dictionary, origin: Vector2i, px: int, centre: Vector3, span: float) -> void:
+	for spawn: Dictionary in def.get("spawns", []):
+		var p: Vector3 = spawn["position"]
+		var cx := int((p.x - centre.x) / span * px + px * 0.5)
+		var cy := int((p.z - centre.z) / span * px + px * 0.5)
+		for dy in range(-2, 3):
+			for dx in range(-2, 3):
+				if cx + dx >= 0 and cx + dx < px and cy + dy >= 0 and cy + dy < px:
+					sheet.set_pixel(origin.x + cx + dx, origin.y + cy + dy, SPAWN_CORE if absi(dx) + absi(dy) <= 1 else SPAWN)

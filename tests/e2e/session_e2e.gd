@@ -7395,6 +7395,8 @@ const LAVA_DELAY := 11.0
 ## keeps (2 m beyond the nominal radius, generation.md "Hazards and the void boundary").
 const LAVA_RING := 1.2
 const LAVA_MIN_RADIUS := 3.0
+## PBZ-104: level ground the hit in (B) may push the client over, beyond its ring point (m).
+const LAVA_PUSH_ROOM := 5.0
 
 
 ## The first developer seed from GEN_SEED whose two-player arena at gravity ×1 has a lava pool of at
@@ -7424,6 +7426,39 @@ static func _ring_point(pool: Dictionary, angle: float) -> Vector3:
 	var c: Vector3 = pool["center"]
 	var d := HazardKit.radius(pool) + LAVA_RING
 	return Vector3(c.x + cos(angle) * d, c.y, c.z + sin(angle) * d)
+
+
+## PBZ-104: the client's ring angle for the hit in (B): the first of eight directions (from 0.5 π)
+## whose ground continues level for LAVA_PUSH_ROOM beyond the client's ring point, away from every
+## pool (the host's ball pushes it that way), with ground under the host's opposite ring point;
+## else 0.5 π. A pool near the arena's edge otherwise pushes the client off into the void.
+func _lava_push_angle(pool: Dictionary, bodies: Array) -> float:
+	var world := WorldSync.world as GeneratedArena
+	var space := world.get_world_3d().direct_space_state
+	var level := (pool["center"] as Vector3).y
+	var exclude: Array[RID] = []
+	for body: PlayerCharacter in bodies:
+		exclude.append(body.get_rid())
+	var ground := func(p: Vector3) -> bool:
+		for other: Dictionary in world.hazards:
+			var oc: Vector3 = other["center"]
+			if Vector2(p.x - oc.x, p.z - oc.z).length() < HazardKit.radius(other) + 0.5:
+				return false
+		var query := PhysicsRayQueryParameters3D.create(p + Vector3.UP * 3.0, p + Vector3.DOWN * 3.0)
+		query.exclude = exclude
+		var hit := space.intersect_ray(query)
+		return not hit.is_empty() and absf((hit.position as Vector3).y - level) < 0.6
+	for k in 8:
+		var angle := 0.5 * PI + TAU * k / 8.0
+		var out := Vector3(cos(angle), 0.0, sin(angle))
+		var fine: bool = ground.call(_ring_point(pool, angle + PI))
+		var step := 1.0
+		while fine and step <= LAVA_PUSH_ROOM:
+			fine = ground.call(_ring_point(pool, angle) + out * step)
+			step += 1.0
+		if fine:
+			return angle
+	return 0.5 * PI
 
 
 ## The yaw facing the pool's centre from `at`.
@@ -7488,6 +7523,8 @@ func _host_lava_gen() -> bool:
 		str(pool["center"]), (WorldSync.world as GeneratedArena).hazards.size(),
 		GenSelectionStage.gravity_text((WorldSync.world as GeneratedArena).gravity_multiplier_value())])
 	if (await _mark_wait("lava_ready", 30)).strip_edges() != "1": return false
+	var push_angle := _lava_push_angle(pool, [me, proxy])
+	_log("lava: the client stands at %.2f rad for the hit, the host opposite" % push_angle)
 	var lava_deaths := int(WorldSync.stats.hazard_eliminations)
 	var ok := true
 	# (A) The client walks into the lava alone.
@@ -7505,8 +7542,8 @@ func _host_lava_gen() -> bool:
 	life = GameState.life_of(client)
 	Builds.set_levels(mine, HITS_LEVELS)
 	Markers.host_refill(mine)
-	if not await _lava_place(client, proxy, pool, 0.5 * PI): return false
-	if not await _lava_place(mine, me, pool, 1.5 * PI): return false
+	if not await _lava_place(client, proxy, pool, push_angle): return false
+	if not await _lava_place(mine, me, pool, push_angle + PI): return false
 	var before := int(hits[0])
 	var seq := await _fire_once(me, func() -> void: _aim_ballistic(me, proxy.global_position + Vector3.UP * CHAINS_TORSO))
 	if not await _step("lava: the host's ball hits the client across the pool", func() -> bool: return seq >= 0 and int(hits[0]) > before, 3): return false
@@ -7518,7 +7555,7 @@ func _host_lava_gen() -> bool:
 			return Combat.attribution.attacker_of(client, life) == mine, 1) and ok
 	_mark("lava_stop_b")
 	await get_tree().create_timer(0.8).timeout
-	if not await _lava_place(client, proxy, pool, 0.5 * PI): return false
+	if not await _lava_place(client, proxy, pool, push_angle): return false
 	_mark("lava_go_b")
 	if not await _step("lava (credited): the client walks into the lava", func() -> bool: return deaths.size() >= 2, 10): return false
 	var after := (Session.host_msec() - hit_at) / 1000.0

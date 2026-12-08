@@ -242,6 +242,10 @@ extends Resource
 @export_range(0.0, 1.0, 0.01) var portal_chance := 0.3
 @export_range(0, 8, 1) var portal_max_groups := 2
 @export_range(0.0, 1.0, 0.01) var portal_ring_share := 0.25
+## PBZ-104: chance that an arena with portals is portal-heavy, and the most groups such an arena
+## may have (GenPortalStage: dense networks over the whole arena).
+@export_range(0.0, 1.0, 0.01) var portal_heavy_chance := 0.2
+@export_range(0, 8, 1) var portal_heavy_groups := 6
 
 @export_group("Economy")
 @export var participation_reward := 120
@@ -283,6 +287,7 @@ func generation_values() -> Dictionary:
 		collapse_chance = collapse_chance, collapse_max_units = collapse_max_units, collapse_timer_share = collapse_timer_share,
 		collapse_up_range = collapse_up_range, collapse_warning = collapse_warning_seconds, collapse_reset = collapse_reset_seconds,
 		portal_chance = portal_chance, portal_max_groups = portal_max_groups, portal_ring_share = portal_ring_share,
+		portal_heavy_chance = portal_heavy_chance, portal_heavy_groups = portal_heavy_groups,
 		gravity_multipliers = gravity_multipliers, gravity_weights = gravity_weights, movement = reach_movement()}
 
 
@@ -712,7 +717,7 @@ func validate() -> PackedStringArray:
 	if lava_max_pools < 0 or lava_max_pools > 16:
 		errors.append("lava_max_pools must be between 0 and 16")
 	for chance_key: String in ["ice_chance", "ice_snow_chance", "water_chance", "wind_chance", "fan_chance", "pad_chance", "platform_chance",
-			"collapse_chance", "collapse_timer_share", "portal_chance", "portal_ring_share"]:
+			"collapse_chance", "collapse_timer_share", "portal_chance", "portal_ring_share", "portal_heavy_chance"]:
 		var value := float(get(chance_key))
 		if not is_finite(value) or value < 0.0 or value > 1.0:
 			errors.append("%s must be between 0 and 1" % chance_key)
@@ -727,6 +732,8 @@ func validate() -> PackedStringArray:
 		errors.append("moving_platform_speed_range must be finite with 0 < minimum <= maximum <= %d" % int(FeatureKit.MAX_PLATFORM_SPEED))
 	if portal_max_groups < 0 or portal_max_groups * GenPortalStage.RING_SIZE > FeatureKit.MAX_PORTALS:
 		errors.append("portal_max_groups must be between 0 and %d" % floori(float(FeatureKit.MAX_PORTALS) / GenPortalStage.RING_SIZE))
+	if portal_heavy_groups < 0 or portal_heavy_groups * GenPortalStage.RING_SIZE > FeatureKit.MAX_PORTALS:
+		errors.append("portal_heavy_groups must be between 0 and %d" % floori(float(FeatureKit.MAX_PORTALS) / GenPortalStage.RING_SIZE))
 	if not is_finite(platform_dwell_seconds) or platform_dwell_seconds < 0.0 or platform_dwell_seconds > 10.0:
 		errors.append("platform_dwell_seconds must be between 0 and 10")
 	if not is_finite(collapse_warning_seconds) or collapse_warning_seconds < 0.0 or collapse_warning_seconds > FeatureKit.MAX_COLLAPSE_WARNING:

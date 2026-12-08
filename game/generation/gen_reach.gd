@@ -18,6 +18,10 @@ extends RefCounted
 ## damage), and whether it borders the void (falling off ends in an environmental death and a
 ## respawn, so a region with a void edge never traps). Everything follows layer and point order:
 ## deterministic; dictionaries are only looked up, never iterated.
+## PBZ-104 (PROCEDURAL_GENERATION.md §7 "a safe route from each spawn", §9 "Account for ...
+## portals"): with portal records, walking into a portal from the ground in front of it leads onto
+## the ground in front of its exit: a WALK transition between those regions (front_region), the
+## easiest of all, so regions joined through portals count as walking routes (tag walk both ways).
 
 ## Regions: walk components with at least this many usable layers (1 m²; smaller ones are cover
 ## tops, posts and slivers no route depends on).
@@ -33,12 +37,19 @@ const FEET := 0.1
 const CHEST := 1.0
 const HEAD := 1.8
 ## Blocked flight paths tolerated per ordered region pair, and per boundary point and target
-## region, before giving up (candidates are tried nearest bucket first).
+## region, before giving up (candidates are tried nearest bucket first). PBZ-104: a candidate
+## under a ceiling lower than the flight's top (head height above the higher end) is skipped
+## before any path check and counts as no failure: the descent onto it (or the climb from the
+## point) is impossible whatever lies between, and a region spanning several levels (a roof
+## joined to the ground under it) must not exhaust a point's tries on the ground under the roof.
 const MAX_FAILED_PATHS := 16
 const MAX_POINT_FAILS := 2
 ## Most regions analysed (the pair tables grow with their square): beyond, the arena is too
 ## fragmented to validate and the stage rejects it.
 const MAX_REGIONS := 2048
+## PBZ-104: the ground in front of a portal lies this close to its sill's level (m; as
+## GenPortalStage.GROUND_MATCH).
+const FRONT_MATCH := 0.05
 ## Rings searched around a region's mean for its representative layer.
 const REPRESENTATIVE_RING := 8
 
@@ -67,6 +78,8 @@ var edge_to := PackedInt32Array()
 var edge_mode := PackedByteArray()
 ## True when the arena has more than MAX_REGIONS regions (nothing analysed).
 var overflow := false
+## PBZ-104: portal transitions added (ordered region pairs joined by walking through a portal).
+var portal_edges := 0
 ## Diagnostics.
 var boundary_points := 0
 var pair_checks := 0
@@ -113,7 +126,8 @@ static func easiest(table: Array, dh: float, d: float) -> int:
 ## Builds the graph of `walk_grid` with main walk component `main_component` (spends work through
 ## `ctx` when given: one unit per boundary point and per 64 pair checks). Null if the budget runs
 ## out; `overflow` set (and no transitions) beyond MAX_REGIONS regions.
-static func analyze(walk_grid: GenWalkGrid, main_component: int, movement: Dictionary, gravity_multiplier: float, ctx: GenContext = null) -> GenReach:
+static func analyze(walk_grid: GenWalkGrid, main_component: int, movement: Dictionary, gravity_multiplier: float, ctx: GenContext = null,
+		portals: Array = []) -> GenReach:
 	var reach := GenReach.new()
 	reach.grid = walk_grid
 	var nx := walk_grid.nx
@@ -145,6 +159,7 @@ static func analyze(walk_grid: GenWalkGrid, main_component: int, movement: Dicti
 	var px := PackedFloat32Array()
 	var pz := PackedFloat32Array()
 	var ph := PackedFloat32Array()
+	var pc := PackedFloat32Array()  # ceilings (INF: open sky)
 	var pr := PackedInt32Array()
 	var taken := {}
 	var coarse_x := (nx + 1) >> 1
@@ -170,6 +185,7 @@ static func analyze(walk_grid: GenWalkGrid, main_component: int, movement: Dicti
 		px.append(walk_grid.origin.x + ix * GenWalkGrid.CELL)
 		pz.append(walk_grid.origin.y + iz * GenWalkGrid.CELL)
 		ph.append(heights[layer])
+		pc.append(walk_grid.layer_ceiling[layer])
 		pr.append(r)
 	for r in regions:
 		reach.region_point.append(walk_grid.point(_representative(walk_grid, reach.region_component[r], first_layer[r])))
@@ -237,6 +253,7 @@ static func analyze(walk_grid: GenWalkGrid, main_component: int, movement: Dicti
 		var x := px[p]
 		var z := pz[p]
 		var h := ph[p]
+		var ceiling := pc[p]
 		var b := bucket_of[p]
 		var cbz := int(float(b) / bx)
 		var cbx := b - cbz * bx
@@ -271,6 +288,9 @@ static func analyze(walk_grid: GenWalkGrid, main_component: int, movement: Dicti
 						break
 				if mode >= current:
 					continue
+				var flight_top := maxf(h, ph[q]) + HEAD
+				if pc[q] < flight_top or ceiling < flight_top:
+					continue  # a ceiling over either end (PBZ-104): no box flight, not a blocked path
 				reach.path_checks += 1
 				if _flight_clear(geometry, Vector3(x, h, z), Vector3(px[q], ph[q], pz[q])):
 					if current == NONE:
@@ -285,6 +305,24 @@ static func analyze(walk_grid: GenWalkGrid, main_component: int, movement: Dicti
 			if not ctx.work(checks >> 6):
 				return null
 			checks &= 63
+	# PBZ-104: walking through a portal: from the ground in front of it onto the ground in front of
+	# its exit (portal order; the exit looked up by id).
+	var index_of := {}
+	for i in portals.size():
+		index_of[str(portals[i]["id"])] = i
+	for record: Dictionary in portals:
+		var exit := int(index_of.get(str(record["link"]), -1))
+		if exit < 0:
+			continue
+		var a := reach.front_region(record)
+		var b := reach.front_region(portals[exit])
+		if a < 0 or b < 0 or a == b:
+			continue
+		var key := a * regions + b
+		if best[key] == NONE:
+			pair_keys.append(key)
+		best[key] = WALK
+		reach.portal_edges += 1
 	for key in pair_keys:
 		var from := int(float(key) / regions)
 		reach.edge_from.append(from)
@@ -359,7 +397,7 @@ func _solve(regions: int) -> void:
 	return_mode[main_region] = WALK
 	var forward := _adjacency(regions, edge_from, edge_to)
 	var backward := _adjacency(regions, edge_to, edge_from)
-	for mode in range(BASELINE, UPGRADE + 1):
+	for mode in range(WALK, UPGRADE + 1):  # WALK: portal transitions only (PBZ-104)
 		reach_mode = _search(regions, mode, forward, reach_mode)
 		return_mode = _search(regions, mode, backward, return_mode)
 
@@ -421,6 +459,18 @@ func tag(r: int) -> int:
 ## main region at SKILLED or easier, or a void edge (falling off respawns).
 func escapable(r: int) -> bool:
 	return return_mode[r] <= SKILLED or region_void_edge[r] == 1
+
+
+## PBZ-104: the region of the ground in front of portal `record`: the usable top layer of the cell
+## PortalKit.FRONT / 2 before the opening, level with the sill within FRONT_MATCH (the rule the
+## portal stage places by, GenPortalStage.region_at), or -1.
+func front_region(record: Dictionary) -> int:
+	var p := PortalKit.frame(record) * Vector3(0.0, 0.0, PortalKit.FRONT * 0.5)
+	var cell := grid.cell_at(Vector2(p.x, p.z))
+	var layer := grid.top_layer(cell) if cell >= 0 else -1
+	if layer < 0 or grid.usable[layer] != 1 or absf(grid.layer_height[layer] - p.y) > FRONT_MATCH:
+		return -1
+	return region_of_layer(layer)
 
 
 ## Region of layer `layer`, or -1 (an unusable layer or a component under MIN_CELLS).

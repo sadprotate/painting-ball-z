@@ -392,7 +392,7 @@ Shapes and clearances are generator constants (generator version), as for lava.
 
 **Code:** `game/generation/gen_reach.gd` (`GenReach`: movement model, transitions, route modes), `game/generation/stages/gen_reach_stage.gd` (`GenReachStage`, stage `reach`, no random stream; sixth in `ArenaGenerator.standard()`), `BalanceConfig.reach_movement()` (the movement values in the generation profile, `movement`), `GenContext.cache` (per-candidate derived data: the spawn stage's walk grid and the reach graph, never part of the definition; the pad stage, PBZ-096, and the platform stage, PBZ-097, read both), `GenWalkGrid.layer_edge` and `component_center` (computed while labelling); `tools/arena_map.gd --reach=1 [--gravity=<m>]` colours top surfaces by tag. The player probe's "reach model" lanes check the model against the real character.
 
-**Regions and transitions:** regions are the walk grid's components of at least `MIN_CELLS` 4 usable layers (1 m²; smaller ones are cover tops, posts and slivers) plus the main component (the main region: where every spawn lies). Inside a region the player walks. Between regions, boundary points (layers with a 4-neighbour column holding no layer joined to them, thinned to one per region and 1 m square) are paired within `MAX_REACH` 8 m (spatial buckets of 2 m, nearest buckets first); a pair is a transition of the easiest mode whose ballistic reach covers its rise and horizontal distance at the arena's gravity, if a box-shaped flight path (up from the takeoff to head height above the higher end, across at chest height, down onto the landing) misses every terrain triangle. Per ordered region pair the easiest mode found is kept; up to 16 blocked paths per pair and 2 per point and target region are tried before giving up. Falls count as transitions (no fall damage).
+**Regions and transitions:** regions are the walk grid's components of at least `MIN_CELLS` 4 usable layers (1 m²; smaller ones are cover tops, posts and slivers) plus the main component (the main region: where every spawn lies). Inside a region the player walks. Between regions, boundary points (layers with a 4-neighbour column holding no layer joined to them, thinned to one per region and 1 m square) are paired within `MAX_REACH` 8 m (spatial buckets of 2 m, nearest buckets first); a pair is a transition of the easiest mode whose ballistic reach covers its rise and horizontal distance at the arena's gravity, if a box-shaped flight path (up from the takeoff to head height above the higher end, across at chest height, down onto the landing) misses every terrain triangle. Per ordered region pair the easiest mode found is kept; up to 16 blocked paths per pair and 2 per point and target region are tried before giving up. PBZ-104: a landing under a ceiling lower than the flight's top, or a takeoff under one, is skipped before the path check and counts as no blocked path ("Routes through portals"). Falls count as transitions (no fall damage). PBZ-104: with portals, walking through a portal is a transition of mode walk ("Routes through portals").
 
 **Movement model (`GenReach.mode_table`, `reach_of`):** from `movement` (move speed 8 m/s, base gravity 18 m/s², jump 8 m/s, dodge 9 m/s; maximum 3 jumps at 10.12 m/s and 3 dodges of 13.32 m/s) at gravity × the arena's multiplier: height = jumps × v² / 2g, usable to `HEIGHT_MARGIN` 0.85 of it; flight time = jumps × v / g + √(2 (height − rise) / g); reach = horizontal speed × flight × `DISTANCE_MARGIN` 0.75, at most 8 m. Modes: **baseline** one running jump at the gait (every player); **skilled** one running jump with one air dodge (momentum and timing, no upgrade); **upgrade** the purchasable maximum. At 1×: baseline climbs 1.51 m and clears 5.33 m on the flat; skilled clears 8 m (the search radius); upgrade climbs 7.25 m. At 2.5×: 0.60 m and 2.13 m; skilled 4.53 m; upgrade climbs 2.90 m. At 0.1× baseline climbs 15.1 m and clears 8 m. Verified against the real character (player probe, 60 fps): at 1× and 2.5× the baseline gap, the skilled gap and the baseline ledge at the model's distance are all cleared with room to spare (baseline gap 5.33 m: landed 7.08 m beyond the edge; ledge 1.51 m at 3.70 m: landed at 4.95 m; at 2.5× ledge 0.60 m at 1.48 m: landed at 2.02 m).
 
@@ -400,7 +400,7 @@ Shapes and clearances are generator constants (generator version), as for lava.
 
 **Stage checks (`GenReachStage`, rejections):** every spawn on a usable open-sky top layer of the main region within its refill station (`spawn_error`: an independent check of the spawn contract on the same model); no region of `TRAP_CELLS` 8 (2 m²) or more without an escape (a player dropped or knocked there could not return without an upgrade); the main region holds at least `MIN_MAIN_SHARE` 0.5 of the usable surface; more than `MAX_REGIONS` 2048 regions is too fragmented to validate. The arena gravity is the definition's `gravity` multiplier (selection stage, PBZ-093), so every arena is validated at its own gravity.
 
-**Definition (`reach`):** {`gravity`, `regions`: [{`id` "r<k>", `tag` (walk, baseline, skilled, upgrade, none), `point` (the region's layer nearest its mean), `cells`}] for regions of at least `TAG_CELLS` 16 cells (4 m², at most 128, region order), `shares`: cumulative share of the usable surface {main, baseline, skilled, upgrade}}. Seed-derived like the rest of the definition; rebuilding it from the terrain, hazards, main area and spawns alone gives the same record. The terrain here is the one the stage saw, without the pieces added after it: pads and, since PBZ-100, portal frames ("Portals").
+**Definition (`reach`):** {`gravity`, `regions`: [{`id` "r<k>", `tag` (walk, baseline, skilled, upgrade, none), `point` (the region's layer nearest its mean), `cells`}] for regions of at least `TAG_CELLS` 16 cells (4 m², at most 128, region order), `shares`: cumulative share of the usable surface {main, baseline, skilled, upgrade}}. Seed-derived like the rest of the definition; rebuilding it from the terrain, hazards, main area and spawns alone gives the same record. The terrain here is the one the stage saw, without the pieces added after it: pads and, since PBZ-100, portal frames ("Portals"). Arenas with portals also get a `routes` record of the finished arena (PBZ-104, "Routes through portals").
 
 **Measured (16 seeds per family at 1×, development PC):** reach analysis 5–38 ms per arena (temple 26, city 38; the first version took up to 113 ms before boundary flags moved into the walk grid's labelling and the pair tables became flat arrays); regions per arena: 1 (irregular, donut, soft mountains: one walking component) to 23 (city); no trap at 1× or 0.1× gravity, one 2 m² city trap at 2.5× in 128 arenas; main share 0.73–1 (city lowest: roofs reachable only with upgrades). Tags at 1×: island stones and mesa tops baseline, most city roofs upgrade or none; at 2.5× stones become skilled or upgrade and tall roofs none. Full pipeline, 60 seeds per family over 2–8 players: all 480 generated; 5 rejected candidates (islands extent 3, soft mountains too flat 1, a 2 m² city trap 1: a niche beside a 1.6 m car, which the model's 1.51 m baseline climb cannot leave); 141–333 ms per arena on average by family (open 215, city 333), worst 1.34 s (temple, city).
 
@@ -413,7 +413,7 @@ Shapes and clearances are generator constants (generator version), as for lava.
 - The movement values the model assumes are part of the generation profile: retuning movement changes which candidate passes, so saved seeds then report other settings instead of silently differing.
 - Tags for regions reachable only with upgrades or not at all are kept, not rejected: GAME.md asks for difficult optional spaces and no uniformly accessible maps.
 
-**Outstanding checks:** objective and loot placement using the tags (PBZ-10x); routes over moving platforms, pads, fans and portals when those features exist (M05/M06 tasks); in-game traversal feel and whether the tags match what players find hard: HUMAN TEST REQUIRED.
+**Outstanding checks:** objective and loot placement using the tags (PBZ-105 onward); routes through portals: PBZ-104 ("Routes through portals"); routes over moving platforms, pads and fans stay out of the model (their stages validate their own landings); in-game traversal feel and whether the tags match what players find hard: HUMAN TEST REQUIRED.
 
 ## Launch pads (PBZ-096)
 
@@ -683,9 +683,11 @@ Shapes and clearances are generator constants (generator version), as for lava.
 | `portal_max_groups` | 2 | most portal groups in one arena (0–8: eight rings of three fill `MAX_PORTALS`) |
 | `portal_ring_share` | 0.25 | share of groups that are rings of three rather than pairs |
 
+PBZ-104 adds `portal_heavy_chance` and `portal_heavy_groups` ("Routes through portals").
+
 **Geometry (`PortalKit`):**
 - **Frame.** Origin at the middle of the sill (the record's `center`, on the ground), basis `Basis(UP, yaw)`. Local +Z is the front: the side the opening faces and players enter from. The opening is the rectangle |x| ≤ width / 2, 0 ≤ y ≤ height of the plane z = 0.
-- **Pocket.** Behind the opening a pocket `size.z` deep is closed by two posts, a lintel and a back slab (`frame_boxes`; terrain pieces, surface `metal`, material `accent`). It is reached only through the opening, so a body or a ball crosses the plane before it can touch the slab. The back of a portal is a solid wall.
+- **Pocket.** Behind the opening a pocket `size.z` deep is closed by two posts, a lintel and a back slab (`frame_boxes`; terrain pieces, surface `metal`, material `accent`; PBZ-104: the slab rises half the lintel's height into it, so no two faces meet in one plane). It is reached only through the opening, so a body or a ball crosses the plane before it can touch the slab. The back of a portal is a solid wall.
 - **One-sided.** Only a crossing from the front (local z > 0 before, z ≤ 0 after) through the opening is a traversal (`local_crossing`, `crossing`; an optional margin widens or narrows the opening).
 - **Link transform** of an entry E to its exit X: T = frame(X) · HALF_TURN · frame(E)⁻¹, where HALF_TURN turns half a turn about +Y. T is rigid (a turn about the vertical and a translation):
   - speeds and the up direction are kept, so gravity pulls the same way after the exit;
@@ -706,7 +708,7 @@ Shapes and clearances are generator constants (generator version), as for lava.
 - A further crossing beyond `max_hops` (default `MAX_HOPS` 4 per segment) stops at that opening (`stopped`). Callers give this an explicit meaning: a character waits at the last exit for the next step (PBZ-101, movement.md "Portal traversal"); paintballs PBZ-102.
 
 **Placement (`GenPortalStage`):**
-- **Draws.** Whether there are portals (`portal_chance`), then 1 to min(1 + diameter / 45 m, `portal_max_groups`) groups. Each group has its own fork (`group <n>`) and is a ring of three with `portal_ring_share`, otherwise a pair. Ids are "portal<k>" in placement order; a group's members are consecutive, each linking to the next and the last to the first.
+- **Draws.** Whether there are portals (`portal_chance`), then 1 to min(1 + diameter / 45 m, `portal_max_groups`) groups (PBZ-104: or, portal-heavy, half to all of min(1 + diameter / 20 m, `portal_heavy_groups`). Each group has its own fork (`group <n>`) and is a ring of three with `portal_ring_share`, otherwise a pair. Ids are "portal<k>" in placement order; a group's members are consecutive, each linking to the next and the last to the first.
 - **Sites.** A random interior cell of the walk grid of the chosen region (usable, open sky, not at a ground edge: `candidate_layers`), with any yaw. The site needs:
   - level ground under the footprint and 1 m around it (`MARGIN`): any level surface, natural ground, floors and roofs alike (`rect_level` with `natural` false);
   - clearance from lava, other features (platform and bridge paths included), access points and raised pieces;
@@ -716,9 +718,8 @@ Shapes and clearances are generator constants (generator version), as for lava.
 - **Record.** {`id`, `kind` "portal", `center` (middle of the sill), `size` (2.2, 3, 0.9), `yaw`, `link` (the exit's id), `region` (reach region "r<k>" of its ground)}.
 - **Frames.** Appended to the terrain after every group is placed: four boxes each, sunk 5 cm into the ground. They come after the reach analysis, on level ground clear of access points, so the definition's `reach` record describes the terrain without them (like pads).
   - A frame's top (2.8 × 1.3 m, 3.3 m up) is walkable. Anyone on it can step off onto the clear, level 3 m in front of the opening, so it never traps anyone, by construction.
-  - The reach model, rebuilt from the final terrain, finds no way down from a frame top. Its nearest landing candidates are the pocket cells under the lintel, and it gives up after two blocked paths per point.
-  - PBZ-104 brings portals and frames into the reach model (portal transitions, spawn paths).
-- **Mountains.** The mountain families have practically no level ground of that size, so they get no portals (like moving platforms and bridges). Portal-heavy layouts are PBZ-104.
+  - PBZ-104: the route stage validates the finished arena with its frames and portal transitions ("Routes through portals"). The reach model of PBZ-100 found no way down from a frame top (phantom floor under the lintel and too few tries per point); both are fixed.
+- **Mountains.** The mountain families have practically no level ground of that size, so they get no portals (like moving platforms and bridges; PBZ-104 keeps it so, "Routes through portals").
 
 **Arena:** `GeneratedArena.setup` builds `portals` (`PortalNetwork.of(features)`) and its `PortalViews` ("Portals"): each pocket is lined with a surface ("Portal_<id>", meta `feature_id`) showing the view through the portal or its group's colour ("Portal views (PBZ-103)" below). The frames are terrain (collision and look). Teardown frees everything with the arena.
 
@@ -735,7 +736,7 @@ Shapes and clearances are generator constants (generator version), as for lava.
   - topology: a pair and a ring are valid networks with their groups; 12 malformed lists are refused (self link, missing or empty link, opening size, yaw, region, a portal the exit of two, too many portals).
 - Unit `test_gen_portals`:
   - the profile keys, with out-of-range values refused;
-  - forced generation, 5 arenas per family, checked by `_portals_problem`: ids, opening, frame pieces in the terrain, groups of 2 or 3 consecutive members with cyclic links, region tags matching the ground at the sill and in front (first member on the main region, the others with a way back), separation, level ground over the footprint and margin, the spawn, lava, feature, flight-line and access-point clearances; generation is deterministic;
+  - forced generation, 5 arenas per family, checked by `_portals_problem`: ids, opening, frame pieces in the terrain, groups of 2 or 3 consecutive members with cyclic links, region tags matching the ground at the sill and in front (first member on the main region, the others with a way back), separation, level ground at the placement's own samples over the margin (every metre or less, PBZ-104) and under the footprint at 5 × 5 points, the spawn, lava, feature, flight-line and access-point clearances; generation is deterministic;
   - chance 0 and the fallback place none, and a hand-made map has no network;
   - built arena: the network (link transforms as computed) and one membrane per portal. Rays into each opening meet the back slab at the pocket's depth, and rays into a post meet the frame's front.
 - `test_gen_streams` (16 names). The reach, feature, pad, platform and bridge checks rebuild the reach analysis from the terrain without the pieces placed after it (`_reach_terrain`: pads, portal frames). `test_gen_diagnostics` checks the fallback's diagnostics on the selection and veto stages alone, since the portal values gave seed 4242 a real reach rejection (the real pipeline's fallback keeps its own check).
@@ -750,7 +751,7 @@ Shapes and clearances are generator constants (generator version), as for lava.
 **Outstanding:**
 - Traversal of players (PBZ-101, movement.md "Portal traversal") and paintballs (PBZ-102, combat.md "Portals"): implemented.
 - Views through portals: implemented (PBZ-103, "Portal views"); the final look of frames and surfaces: PBZ-180.
-- Portal-heavy layouts, possibly with plinths on slopes, and spawn paths through portals (PBZ-104).
+- Portal-heavy layouts and spawn paths with portals: implemented (PBZ-104, "Routes through portals"); no plinths on slopes.
 - Readability of the frames in play: HUMAN TEST REQUIRED.
 
 ## Portal views (PBZ-103)
@@ -820,6 +821,75 @@ So the image maps onto the opening one to one, exactly for any eye in front of i
 - A player's body crossing the plane shows inside the opening until it traverses (the part past the plane is not drawn at the exit). Accepted: one frame or so.
 - Readability and feel of portal views in play: HUMAN TEST REQUIRED.
 
+## Routes through portals (PBZ-104)
+
+**Purpose (PROCEDURAL_GENERATION.md §7 "support arenas with many interconnected portals. Validate ... sufficient clearance, readable entries and exits, and a safe route from each spawn", §9 "Account for chosen gravity, ... and portals where needed ... prove basic spawn exit and usable arena connectivity", §6 "Hazard density and combinations may be extreme, including portal-heavy maps", GEN-05, GEN-10):** some arenas get dense portal networks, and every arena with portals has its finished routes validated with the portals and their frames.
+
+**Code:**
+- `GenPortalStage`: the portal-heavy draw (`HEAVY_DIAMETER_PER_GROUP` 20 m).
+- `game/generation/stages/gen_route_stage.gd` (`GenRouteStage`, stage `routes`, no random stream; last in `ArenaGenerator.standard()`).
+- `GenWalkGrid.build(terrain, hazards, ctx, portals)` (`_close_pockets`); `GenReach.analyze(..., portals)` (`front_region`, `FRONT_MATCH`, `portal_edges`); `GenReachStage.evaluate` (the reach stage's analysis and checks, shared by both stages).
+- `PortalKit.frame_boxes` (the slab's height, below).
+- Tools: `tools/gen_sweep.gd --portals=on|heavy` forces portals (heavy: every arena with portals portal-heavy); `tools/arena_map.gd --reach=1` colours the routes model of arenas with portals.
+
+**Configuration** (generation profile, `BalanceConfig` group "Generation", BALANCE.md §9, provisional):
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `portal_heavy_chance` | 0.2 | chance that an arena with portals is portal-heavy |
+| `portal_heavy_groups` | 6 | most groups in a portal-heavy arena (0–8: eight rings of three fill `MAX_PORTALS`) |
+
+**Portal-heavy arenas:** after the `portal_chance` draw, an arena with portals is portal-heavy with `portal_heavy_chance`. It then targets half to all of min(1 + diameter / 20 m, `portal_heavy_groups`) groups (a 100 m arena: 3 to 6 groups, up to 18 portals) instead of 1 to min(1 + diameter / 45 m, `portal_max_groups`). Each group is still a pair or a ring of three, placed by the same rules (sites, regions, separation, clearances), so dense arenas get fewer groups where sites lack. The stage's note says "portal-heavy". The mountain families still get no portals (decision below).
+
+**Routes model with portals:**
+- **Walk grid.** With the arena's portal records, the floor under each lintel (the pocket and the 10 cm lip in front of the opening, within the opening's width) is unusable: walking into an opening leads through the portal, never onto that floor. A frame's top stays a small walkable region that players leave by stepping off.
+- **Portal transitions.** Walking into a portal from the ground in front of it leads onto the ground in front of its exit. The ground in front is the usable top layer 1.5 m before the opening, level with the sill within 5 cm (`front_region`; the rule the portal stage places by). Each portal adds a transition of mode **walk** from its front region to its exit's front region (`portal_edges` counts them; none when both lie in one region).
+- **Route modes.** The breadth-first searches start with walk (portal transitions only), so a region joined to the main region through portals both ways is tagged walk. A ring joins its regions one way each, and the cycle leads back.
+
+**Route stage (`GenRouteStage`, last; arenas with portals only):** rebuilds the walk grid on the final terrain (pads and frames included) with the pockets closed, analyses it with the portal transitions and runs the reach stage's checks on it (`GenReachStage.evaluate`):
+- every spawn on a usable open-sky top layer of the main region within its refill station: a frame that cuts a spawn's walking exit rejects the candidate even if a portal leads around it (spawn access never depends on a portal);
+- no trap of 2 m² or more without an escape (frame tops and regions opened by portals included);
+- main share at least 0.5 (regions joined through portals both ways count); at most 2048 regions.
+
+Then per portal: usable ground in front of it ("portal<k> has no usable ground in front") on a region with a route there and back ("portal<k> stands off every route"). Arenas without portals: the note "routes: no portals", nothing added.
+
+**Definition (`routes`, arenas with portals only):** the reach record's form on the final model, {`gravity`, `regions` (its own region numbers), `shares`}, plus `portals`: [{`id`, `region` (routes region "r<k>" of its front), `tag`}] in portal order. Rebuilding it from the definition alone gives the same record. The `reach` record keeps describing the terrain before pads and frames, which the features' `region` fields refer to. The graph and its grid stay in `ctx.cache["routes"]` and `["route_grid"]` for later stages (objectives and loot, PBZ-105 onward).
+
+**Model defects found by the portal-heavy validation (fixed):**
+- **Phantom floor inside the frame.** The back slab ended exactly at the lintel's underside. The walk grid's downward scan stepped past the slab's top, coplanar with that underside, and reported floor inside the slab under the lintel. The slab now rises half the lintel's height into it (`PortalKit.frame_boxes`), so no two faces of a frame meet in one plane across a column.
+- **One level of a multi-level region hid the others.** `GenReach` tried landing candidates nearest bucket first and gave up on a target region after two blocked flight paths per point. When a region spans several levels, such as a roof joined by walking to the ground under it, a frame top on the roof spent its tries on the ground under the roof and found no way down. It now skips a candidate under a ceiling lower than the flight's top (head height above the higher end), and a takeoff under one, before any path check and without counting a blocked path. The ceiling makes that flight impossible whatever lies between.
+- Before both fixes, 12 of 300 portal-heavy arenas had a candidate rejected for such a "trap", and frame tops never had a way down in the model (PBZ-100's note). Arenas without portals can now find transitions the old search missed, so their `reach` records may differ (seed-derived; the generator version stays 1 until the first distributed build, PBZ-079).
+
+**Measured (development PC, shared with a running game):**
+- `tools/gen_sweep.gd --seeds=300 --portals=heavy`: 300 generated, no fallback or failure, 2 rejected candidates (both topology: islands extent); the route stage costs 31 054 work units per accepted arena (spawns 53 828; budget 1 000 000); time per arena mean 631 ms, 95th percentile 1.80 s, worst 3.45 s (seed 203). Before the two model fixes below: 14 rejected candidates, 12 of them route-stage "traps" on frame tops, mean 795 ms.
+- `tools/gen_sweep.gd --seeds=300` (default profile): 300 generated, no fallback or failure, 3 rejected candidates (topology, spawns, reach: one each); the route stage runs only for arenas with portals, 12 135 work units per accepted arena on average; time per arena mean 576 ms (446 ms at PBZ-100), 95th percentile 1.65 s, worst 3.64 s, on the shared PC under varying load.
+- Unit test, portal-heavy forced, 2 arenas per family: 16 arenas: 15 groups (1 ring), 31 portals, 3 off the main region, at most 6 groups in one arena (the 4 mountain arenas get none); 15–19 s for the 16 arenas and their replays (debug build)
+
+**Tests:**
+- Unit `test_gen_portal_routes`:
+  - the profile keys, with out-of-range values refused;
+  - walk grid: the floor in the pocket is closed with the portals given (usable without them); the ground before the opening and the frame's top stay usable;
+  - islands 16 m apart: unreached without portals; a pair makes the far island a walking route both ways (2 transitions; the fronts in the right regions); the frame top is escapable. The stage passes them and lists both portals on walking routes;
+  - a ring of three islands: each a walking route both ways (3 transitions);
+  - a courtyard walled in 12 m high: a trap for the reach stage, a walking route both ways with a portal inside;
+  - rejections: a frame standing in the only passage between a spawn and the main area (the layout without it passes), a portal facing a wall 1 m away, portals on a 12 m block; without portals the stage adds nothing;
+  - generated arenas, portals forced on and portal-heavy, 2 per family: generated without the fallback; the PBZ-100 rules hold (`_portals_problem`); every portal on a walking route; the `routes` record reproduced from the definition alone (`_routes_problem`); more groups than `portal_max_groups` allows; deterministic.
+- `test_gen_portals`: its level-ground check now samples the margin at the placement rule's own points (`rect_level`: a lattice at most 1 m apart, edges included) and the footprint itself at 5 × 5 points. Before, it also probed margin points between the rule's samples; the heavy draw changed which arenas the test generates, and a donut arena's outer edge curved into the margin between samples, 1 m beside a post (the frame and its approach on level ground). The check now covers every point the rule guarantees.
+- `test_gen_reach` (records rebuilt from the definitions), `test_gen_features`, `test_gen_pads`, `test_gen_platforms`, `test_gen_collapses`: unchanged, passing.
+- ENet pair `portal_gen` (signatures of arenas with the `routes` record agree on both peers; traversal and the shot through the portal): PASS clean and under 80 ± 30 ms lag and 5 % loss (seed 4109, 3 portals). The `gen`, `plat_gen` and `bridge_gen` pairs PASS on the re-rolled arenas; `lava_gen` PASS clean and impaired after its placement fix (combat.md "Lethal hazards").
+
+**Decisions:** PBZ-104:
+- **A final route stage** rather than portals before the reach stage. Portal sites need the reach regions (members off the main region need a way back), and frames change the routes, so the finished arena is validated once more at the end, only when it has portals. Every earlier stage and record stays as it was.
+- **Walking through a portal is the easiest transition** (mode walk: no jump, no timing), so regions joined both ways count as main for the share. Spawns still need a walking exit on the main region itself.
+- **A separate `routes` record** rather than a rewritten `reach`: the final model's region numbers differ from those the features refer to.
+- **Dense networks are more groups**, not a new topology: pairs and rings of three, up to 6 groups (18 of the 24 portals the records allow).
+- **The mountain families keep no portals.** Frames need level ground. Plinths on slopes would make every site a jump-only step, and the mountains' theme is sliding and climbing. Portal-heavy layouts belong to the six families with level ground; revisit after playtests if wanted.
+
+**Outstanding:**
+- Objective and loot placement on the routes model (PBZ-105 onward).
+- Portal-heavy arenas in play (readability, orientation, spawn pressure through portals): HUMAN TEST REQUIRED.
+- Rendering cost with many portals in view: with PBZ-158 (PERF-02).
+
 ## Rejections, fallback and diagnostics (PBZ-087)
 
 **Purpose (PROCEDURAL_GENERATION.md §2.3 "Generation guarantee", §3 steps 7–8, §16, GEN-04):** every request ends in a validated arena or a clean failure within a bounded time, the same way on every machine, and it is always possible to see why candidates were rejected, whether the fallback was used, how long it took and where the work went, for one arena (F3, F5, the log) and for thousands (seed sweeps).
@@ -832,7 +902,7 @@ So the image maps onto the opening one to one, exactly for any eye in front of i
 
 **Sweeps (`GenSweep.run(generator, first, count, low, high)`):** seeds first … first + count − 1, generation player counts cycling low … high; counts generated, fallback and failed arenas and rejected candidates; rejections per stage and per reason kind (`reason_kind`: the reason with its numbers replaced by "#", so counts and coordinates do not split one cause: "trap region # (# m², (#, #, #))"), in first-seen order; up to 12 fallback and failed seeds with their last rejection or error; time per arena (mean, 95th percentile, worst and the slowest seeds); work per stage over accepted arenas. `report(label)` prints it.
 
-**Sweep tool:** `<godot> --headless --path . -s res://tools/gen_sweep.gd -- --provider=none --profile=dev9 [--seeds=1000] [--first-seed=1] [--families=all|open,city,…] [--players=2-8] [--gravity=<multiplier>]`: the standard pipeline with the active profile (`all`: the profile's own topology weights, one mixed sweep; listed families are forced one at a time; `--gravity` forces one entry of the gravity table, PBZ-093). Exit code 1 when an arena FAILED. The final representative and adversarial sweep is PBZ-157. Since PBZ-096 the tool first prints compile errors for autoload names (`Builds`, `WorldSync`) along the launch pad → surface library → player chain: a `-s` script is compiled before the autoloads exist. The sweep then runs and reports normally; the messages are harmless.
+**Sweep tool:** `<godot> --headless --path . -s res://tools/gen_sweep.gd -- --provider=none --profile=dev9 [--seeds=1000] [--first-seed=1] [--families=all|open,city,…] [--players=2-8] [--gravity=<multiplier>] [--portals=on|heavy]`: the standard pipeline with the active profile (`all`: the profile's own topology weights, one mixed sweep; listed families are forced one at a time; `--gravity` forces one entry of the gravity table, PBZ-093; `--portals` forces portals into every arena, `heavy` portal-heavy ones, PBZ-104). Exit code 1 when an arena FAILED. The final representative and adversarial sweep is PBZ-157. Since PBZ-096 the tool first prints compile errors for autoload names (`Builds`, `WorldSync`) along the launch pad → surface library → player chain: a `-s` script is compiled before the autoloads exist. The sweep then runs and reports normally; the messages are harmless.
 
 **Measured (development PC, default profile, `tools/gen_sweep.gd --seeds=1000`, seeds 1–1000, 2–8 players, mixed families):** 1000 arenas generated, no fallback, no failure; 5 rejected candidates in total (0.005 per arena), all "islands extent # m for a # m arena" (topology); time per arena mean 228 ms, 95th percentile 588 ms, worst 1.48 s (seeds 210, 244, 216 over 1.3 s); average work per accepted arena topology 12 813, hazards 54, spawns 50 929, reach 706 units (budget 1 000 000 per candidate). The fallback is the exception it is meant to be; generation still belongs in the loading phase, off the frame (PBZ-088).
 

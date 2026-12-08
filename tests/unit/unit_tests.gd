@@ -5511,16 +5511,24 @@ func _portals_problem(def: Dictionary, stats: Dictionary) -> String:
 			for other: int in group:
 				if other != group[j] and (records[other]["center"] as Vector3).distance_to(c) < GenPortalStage.SEPARATION - 0.01:
 					return "%s: %s too close" % [record["id"], records[other]["id"]]
-			# Level natural ground under the footprint and its margin.
+			# Level ground under the footprint's margin at the placement rule's own samples
+			# (GenFeatureStage.rect_level: a lattice at most SAMPLE_STEP apart, edges included) and
+			# under the footprint itself at 5 × 5 points (PBZ-104: points between the margin's samples
+			# are not part of the rule; a donut's edge may curve into the margin there).
 			var foot := PortalKit.footprint(record)
-			var half := foot.size * 0.5 + Vector2.ONE * GenPortalStage.MARGIN
-			for ix in 5:
-				for iz in 5:
-					var local := foot.get_center() + Vector2(-half.x + half.x * ix * 0.5, -half.y + half.y * iz * 0.5)
-					var at := frame * Vector3(local.x, 0.0, local.y)
-					var ground := GenHazardStage.level_natural_ground(geometry, before, Vector2(at.x, at.z), box.end.y + 1.0, box.position.y - 1.0, false)
-					if is_nan(ground) or absf(ground - c.y) > GenHazardStage.LEVEL_TOLERANCE + 0.01:
-						return "%s: ground %.2f at %s, sill at %.2f" % [record["id"], ground, str(at), c.y]
+			var samples: Array[Vector2] = []
+			for margin: float in [GenPortalStage.MARGIN, 0.0]:
+				var half := foot.size * 0.5 + Vector2.ONE * margin
+				var nx := int(ceilf(half.x * 2.0 / GenFeatureStage.SAMPLE_STEP)) if margin > 0.0 else 4
+				var nz := int(ceilf(half.y * 2.0 / GenFeatureStage.SAMPLE_STEP)) if margin > 0.0 else 4
+				for ix in nx + 1:
+					for iz in nz + 1:
+						samples.append(foot.get_center() + Vector2(-half.x + half.x * 2.0 * ix / nx, -half.y + half.y * 2.0 * iz / nz))
+			for local: Vector2 in samples:
+				var at := frame * Vector3(local.x, 0.0, local.y)
+				var ground := GenHazardStage.level_natural_ground(geometry, before, Vector2(at.x, at.z), box.end.y + 1.0, box.position.y - 1.0, false)
+				if is_nan(ground) or absf(ground - c.y) > GenHazardStage.LEVEL_TOLERANCE + 0.01:
+					return "%s: ground %.2f at %s, sill at %.2f" % [record["id"], ground, str(at), c.y]
 			var own := GenFeatureStage.site_reach(record)
 			for spawn: Dictionary in def["spawns"]:
 				var p: Vector3 = spawn["position"]
@@ -5551,6 +5559,200 @@ func _portals_problem(def: Dictionary, stats: Dictionary) -> String:
 			stats["rings"] = int(stats["rings"]) + 1
 	return ""
 
+
+## PBZ-104 (PROCEDURAL_GENERATION.md §7 "a safe route from each spawn", §9 "Account for ...
+## portals", §6 "portal-heavy maps", GEN-05, GEN-10): routes through portals. The walk grid closes
+## the floor inside a portal's pocket (the ground before it and the frame's top stay usable);
+## walking into a portal joins the ground in front of it to the ground in front of its exit, so
+## islands linked by a pair or a ring are walking routes both ways and a walled courtyard with a
+## portal is no trap; the route stage rejects a frame that cuts a spawn's walking exit, a portal
+## without ground in front and a portal off every route; portal-heavy arenas generate for every
+## family with every portal on a walking route and their routes record reproduced from the
+## definition alone.
+func test_gen_portal_routes() -> void:
+	var cfg := Balance.active()
+	var values := cfg.generation_values()
+	var bad := cfg.duplicate() as BalanceConfig
+	bad.portal_heavy_chance = 1.5
+	bad.portal_heavy_groups = 9
+	var refused := " | ".join(bad.validate())
+	check(values.get("portal_heavy_chance") == cfg.portal_heavy_chance and values.get("portal_heavy_groups") == cfg.portal_heavy_groups
+		and refused.contains("portal_heavy_chance") and refused.contains("portal_heavy_groups"),
+		"portal routes: heavy chance and group cap in the generation profile, out-of-range values refused")
+	var movement := cfg.reach_movement()
+	var opening := Vector3(PortalKit.WIDTH, PortalKit.HEIGHT, PortalKit.POCKET)
+	var make := func(id: String, at: Vector3, yaw: float, link: String) -> Dictionary:
+		return FeatureKit.portal(id, at, opening, yaw, link, "")
+	var island := func(at: Vector3) -> Dictionary:
+		return TerrainKit.box(at + Vector3(0, -1, 0), Vector3(24, 2, 24))
+	var framed := func(pieces: Array, portals: Array) -> Array:
+		var out := pieces.duplicate()
+		for record: Dictionary in portals:
+			out.append_array(GenPortalStage.frame_pieces(record))
+		return out
+	# Runs `stage` on a definition of `pieces` plus the frames of `portals`, the main area at
+	# `area_point` and one spawn at `spawn_point`: [rejection, routes record, routes graph, grid].
+	var stage_run := func(stage: GenStage, pieces: Array, portals: Array, area_point: Vector3, spawn_point: Vector3) -> Array:
+		var ctx := GenContext.create(GenDescriptor.create(1, 2), 0, false, 100000000)
+		ctx.values = {"movement": movement}
+		ctx.definition = {"terrain": framed.call(pieces, portals), "hazards": [], "features": portals, "main_area": {"points": [area_point], "radius": 2.0},
+			"spawns": [{"id": "spawn0", "slot": 0, "position": spawn_point + Vector3(0, GenSpawnStage.LIFT, 0), "yaw": 0.0,
+				"refill": {"center": spawn_point + Vector3(0, 1.2, 0), "size": Vector3(4, 3, 4)}, "view": spawn_point + Vector3(0, 3, 4)}], "gravity": 1.0}
+		ctx.stage = stage.stage_name
+		var why := stage.run(ctx)
+		return [why, ctx.definition.get("routes", {}), ctx.cache.get("routes"), ctx.cache.get("route_grid")]
+	# Islands 16 m apart (no jump): a pair links them.
+	var islands: Array = [island.call(Vector3.ZERO), island.call(Vector3(40, 0, 0))]
+	var pair: Array = [make.call("portal0", Vector3(0, 0, -6), 0.0, "portal1"), make.call("portal1", Vector3(40, 0, -6), 0.0, "portal0")]
+	var terrain: Array = framed.call(islands, pair)
+	var plain := GenWalkGrid.build(terrain, [])
+	var closed := GenWalkGrid.build(terrain, [], null, pair)
+	var frame := PortalKit.frame(pair[0])
+	var layer_at := func(grid: GenWalkGrid, local: Vector3, height: float) -> int:
+		var at := frame * local
+		var cell := grid.cell_at(Vector2(at.x, at.z))
+		for layer in range(grid.cell_start[cell], grid.cell_start[cell + 1]):
+			if absf(grid.layer_height[layer] - height) < 0.02:
+				return layer
+		return -1
+	var top := PortalKit.HEIGHT + PortalKit.LINTEL
+	var pocket_plain: int = layer_at.call(plain, Vector3(0, 0, -0.45), 0.0)
+	var pocket_closed: int = layer_at.call(closed, Vector3(0, 0, -0.45), 0.0)
+	var front_closed: int = layer_at.call(closed, Vector3(0, 0, 1.5), 0.0)
+	var top_closed: int = layer_at.call(closed, Vector3(0, 0, -0.45), top)
+	check(pocket_plain >= 0 and plain.usable[pocket_plain] == 1 and pocket_closed >= 0 and closed.usable[pocket_closed] == 0
+		and front_closed >= 0 and closed.usable[front_closed] == 1 and top_closed >= 0 and closed.usable[top_closed] == 1,
+		"portal routes: the floor inside the pocket is closed with the portals given (usable without), the ground before the opening and the frame's top stay usable")
+	var area := {"points": [Vector3(0, 0, 6)], "radius": 2.0}
+	var unlinked := GenReach.analyze(plain, plain.main_component(area), movement, 1.0)
+	var linked := GenReach.analyze(closed, closed.main_component(area), movement, 1.0, null, pair)
+	var far_plain := unlinked.region_of_layer(plain.top_layer(plain.cell_at(Vector2(40.25, 6.25))))
+	var far := linked.region_of_layer(closed.top_layer(closed.cell_at(Vector2(40.25, 6.25))))
+	var frame_top := linked.region_of_layer(top_closed)
+	check(far_plain >= 0 and unlinked.tag(far_plain) == GenReach.NONE and far >= 0 and linked.reach_mode[far] == GenReach.WALK and linked.return_mode[far] == GenReach.WALK
+		and linked.tag(far) == GenReach.WALK and linked.portal_edges == 2 and linked.front_region(pair[0]) == linked.main_region and linked.front_region(pair[1]) == far
+		and frame_top >= 0 and linked.escapable(frame_top) and unlinked.portal_edges == 0,
+		"portal routes: islands out of jumping range are unreached without the portals and a walking route both ways with the pair (2 transitions); the frame's top is escapable")
+	var pair_run: Array = stage_run.call(GenRouteStage.new(), islands, pair, Vector3(0, 0, 6), Vector3(-6, 0, 6))
+	var pair_record: Dictionary = pair_run[1]
+	check(pair_run[0] == "" and str(pair_record.get("portals")) == str([{"id": "portal0", "region": "r0", "tag": "walk"}, {"id": "portal1", "region": "r%d" % far, "tag": "walk"}])
+		and float(pair_record["shares"]["main"]) > 0.9 and pair_record.has("regions") and float(pair_record["gravity"]) == 1.0,
+		"portal routes: the stage passes the linked islands and lists both portals on walking routes (%s: %s)" % [pair_run[0], pair_record])
+	# A ring of three islands: every island a walking route both ways (A → B → C → A).
+	var ring: Array = [make.call("portal0", Vector3(0, 0, -6), 0.0, "portal1"), make.call("portal1", Vector3(40, 0, -6), 0.0, "portal2"),
+		make.call("portal2", Vector3(0, 0, 34), 0.0, "portal0")]
+	var ring_run: Array = stage_run.call(GenRouteStage.new(), islands + [island.call(Vector3(0, 0, 40))], ring, Vector3(0, 0, 6), Vector3(-6, 0, 6))
+	var ring_tags: Array = []
+	if ring_run[0] == "":
+		var routes: GenReach = ring_run[2]
+		var grid: GenWalkGrid = ring_run[3]
+		for at: Vector2 in [Vector2(0.25, 6.25), Vector2(40.25, 6.25), Vector2(0.25, 46.25)]:
+			ring_tags.append(GenReach.MODE_NAMES[routes.tag(routes.region_of_layer(grid.top_layer(grid.cell_at(at))))])
+		ring_tags.append(routes.portal_edges)
+	check(ring_run[0] == "" and str(ring_tags) == str(["walk", "walk", "walk", 3]),
+		"portal routes: a ring links three islands, each a walking route both ways (%s %s)" % [ring_run[0], ring_tags])
+	# A courtyard walled in 12 m high: a trap for the reach stage; with a portal inside it, a
+	# walking route both ways.
+	var yard: Array = [TerrainKit.box(Vector3(0, -1, 0), Vector3(40, 2, 40))]
+	for wall: Array in [[Vector3(11, 6, 5.5), Vector3(12, 12, 1)], [Vector3(11, 6, 16.5), Vector3(12, 12, 1)], [Vector3(5.5, 6, 11), Vector3(1, 12, 10)],
+			[Vector3(16.5, 6, 11), Vector3(1, 12, 10)]]:
+		yard.append(TerrainKit.box(wall[0], wall[1], 0.0, "stone", "structure"))
+	var yard_pair: Array = [make.call("portal0", Vector3(-10, 0, 5), 0.0, "portal1"), make.call("portal1", Vector3(11, 0, 8), 0.0, "portal0")]
+	var trapped: Array = stage_run.call(GenReachStage.new(), yard, [], Vector3(-10, 0, -10), Vector3(-14, 0, -10))
+	var opened: Array = stage_run.call(GenRouteStage.new(), yard, yard_pair, Vector3(-10, 0, -10), Vector3(-14, 0, -10))
+	var yard_tag := "?"
+	if opened[0] == "":
+		var routes: GenReach = opened[2]
+		var grid: GenWalkGrid = opened[3]
+		yard_tag = GenReach.MODE_NAMES[routes.tag(routes.region_of_layer(grid.top_layer(grid.cell_at(Vector2(13.25, 13.25)))))]
+	check(str(trapped[0]).begins_with("trap region") and opened[0] == "" and yard_tag == "walk",
+		"portal routes: a walled courtyard is a trap without a portal and a walking route both ways with one inside (%s | %s %s)" % [trapped[0], opened[0], yard_tag])
+	# A frame standing in the only passage between the spawn and the main area cuts the spawn's
+	# walking exit (the base layout passes); a wall right before an opening leaves no ground in
+	# front; portals on a block 12 m high stand off every route.
+	var halves: Array = [TerrainKit.box(Vector3(0, -1, 0), Vector3(40, 2, 40)), TerrainKit.box(Vector3(0, 6, -10.65), Vector3(1, 12, 18.7), 0.0, "stone", "structure"),
+		TerrainKit.box(Vector3(0, 6, 10.65), Vector3(1, 12, 18.7), 0.0, "stone", "structure")]
+	var gate: Array = [make.call("portal0", Vector3(0, 0, 0), PI * 0.5, "portal1"), make.call("portal1", Vector3(10, 0, 10), 0.0, "portal0")]
+	var open_passage: Array = stage_run.call(GenReachStage.new(), halves, [], Vector3(-10, 0, 0), Vector3(10, 0, 0))
+	var cut: Array = stage_run.call(GenRouteStage.new(), halves, gate, Vector3(-10, 0, 0), Vector3(10, 0, 0))
+	var faced: Array = stage_run.call(GenRouteStage.new(), [TerrainKit.box(Vector3(0, -1, 0), Vector3(40, 2, 40)), TerrainKit.box(Vector3(0, 6, 1.5), Vector3(6, 12, 1), 0.0, "stone", "structure")],
+		[make.call("portal0", Vector3(0, 0, 0), 0.0, "portal1"), make.call("portal1", Vector3(10, 0, -10), 0.0, "portal0")], Vector3(-10, 0, -10), Vector3(-14, 0, -10))
+	var perched: Array = stage_run.call(GenRouteStage.new(), [TerrainKit.box(Vector3(0, -1, 0), Vector3(40, 2, 40)), TerrainKit.box(Vector3(10, 6, 10), Vector3(12, 12, 12), 0.0, "stone", "structure")],
+		[make.call("portal0", Vector3(8, 12, 7), 0.0, "portal1"), make.call("portal1", Vector3(13, 12, 9), PI * 0.5, "portal0")], Vector3(-10, 0, -10), Vector3(-14, 0, -10))
+	var none_run: Array = stage_run.call(GenRouteStage.new(), halves, [], Vector3(-10, 0, 0), Vector3(10, 0, 0))
+	check(open_passage[0] == "" and str(cut[0]) == "spawn0 has no walking exit to the main area" and str(faced[0]) == "portal0 has no usable ground in front"
+		and str(perched[0]) == "portal0 stands off every route" and none_run[0] == "" and (none_run[1] as Dictionary).is_empty(),
+		"portal routes: the stage rejects a frame cutting the spawn's only passage (the layout without it passes), a portal facing a wall and portals off every route; without portals it adds nothing (%s | %s | %s | %s)" % [
+			open_passage[0], cut[0], faced[0], perched[0]])
+	# Generated portal-heavy arenas, every family.
+	var saved := [cfg.portal_chance, cfg.portal_heavy_chance, cfg.topology_weights]
+	cfg.portal_chance = 1.0
+	cfg.portal_heavy_chance = 1.0
+	var problems: PackedStringArray = []
+	var stats := {groups = 0, rings = 0, portals = 0, away = 0}
+	var most := 0
+	var arenas := 0
+	var started := Time.get_ticks_usec()
+	for index in GenTopologyStage.FAMILY_IDS.size():
+		var family: String = GenTopologyStage.FAMILY_IDS[index]
+		var weights := PackedFloat64Array()
+		weights.resize(GenTopologyStage.FAMILY_IDS.size())
+		weights.fill(0.0)
+		weights[index] = 1.0
+		cfg.topology_weights = weights
+		var gen := ArenaGenerator.standard()
+		for s in 2:
+			var desc := GenDescriptor.create(104000 + index * 37 + s * 11, 2 + (index * 3 + s) % 7)
+			var result := gen.generate(desc)
+			if not result.ok() or result.status == GenResult.Status.FALLBACK:
+				problems.append("%s seed %d: %s %s" % [family, desc.seed_value, GenResult.Status.keys()[result.status], result.error])
+				continue
+			arenas += 1
+			var def := result.definition
+			var why := _portals_problem(def, stats)
+			if why == "":
+				why = _routes_problem(def, movement)
+			if why != "":
+				problems.append("%s seed %d: %s" % [family, desc.seed_value, why])
+			most = maxi(most, PortalKit.groups(FeatureKit.of_kind(def["features"], "portal")).size())
+			if s == 0 and str(gen.generate(desc).definition) != str(def):
+				problems.append("%s seed %d: not deterministic" % [family, desc.seed_value])
+	var elapsed := (Time.get_ticks_usec() - started) / 1000.0
+	cfg.portal_chance = saved[0]
+	cfg.portal_heavy_chance = saved[1]
+	cfg.topology_weights = saved[2]
+	check(problems.is_empty() and arenas == 2 * GenTopologyStage.FAMILY_IDS.size() and most > cfg.portal_max_groups and int(stats["rings"]) >= 1,
+		"portal routes: portal-heavy arenas generate for every family with every portal on a walking route and the routes record reproduced (%d arenas, %d groups, %d rings, %d portals, %d off the main region, at most %d groups) %s" % [
+			arenas, stats["groups"], stats["rings"], stats["portals"], stats["away"], most, "; ".join(problems)])
+	print("  portal routes: forced heavy, %d arenas: %d groups (%d rings), %d portals, %d off the main region, at most %d groups; %.0f ms with replays" % [
+		arenas, stats["groups"], stats["rings"], stats["portals"], stats["away"], most, elapsed])
+
+
+## "" when a generated definition's `routes` record (PBZ-104) lists its portals in order, each on a
+## walking route (every group starts on the main region and leads around), and is reproduced by
+## the route stage from the definition alone; a definition without portals has none.
+func _routes_problem(def: Dictionary, movement: Dictionary) -> String:
+	var records := FeatureKit.of_kind(def["features"], "portal")
+	var rec: Dictionary = def.get("routes", {})
+	if records.is_empty():
+		return "" if rec.is_empty() else "a routes record without portals"
+	var listed: Array = rec.get("portals", [])
+	if listed.size() != records.size():
+		return "routes list %d of %d portals" % [listed.size(), records.size()]
+	for k in records.size():
+		if str(listed[k]["id"]) != str(records[k]["id"]) or str(listed[k]["tag"]) != "walk":
+			return "routes entry %s" % listed[k]
+	if float(rec["shares"]["main"]) < GenReachStage.MIN_MAIN_SHARE:
+		return "routes main share %s" % rec["shares"]["main"]
+	var ctx := GenContext.create(GenDescriptor.create(1, 2), 0, false, 100000000)
+	ctx.values = {"movement": movement}
+	ctx.definition = {"terrain": def["terrain"], "hazards": def["hazards"], "features": def["features"], "main_area": def["main_area"], "spawns": def["spawns"],
+		"gravity": def["gravity"]}
+	ctx.stage = "routes"
+	var why := GenRouteStage.new().run(ctx)
+	if why != "" or str(ctx.definition.get("routes")) != str(rec):
+		return "routes record not reproduced (%s)" % why
+	return ""
 
 ## PBZ-099 (GAME.md §4.4 and §9.2, CMB-15, GEN-08): lethal hazards. Every hazard kind is an elimination
 ## reason and an environmental cause with a death notice; a generated arena answers lethal_hazard

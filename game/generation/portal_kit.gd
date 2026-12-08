@@ -92,7 +92,9 @@ static func crossing(record: Dictionary, a: Vector3, b: Vector3, margin := 0.0) 
 
 
 ## The frame's boxes in the portal's local frame: [centre, size] pairs of the two posts, the
-## lintel between them and the back slab. Every part sinks EMBED into the ground.
+## lintel between them and the back slab. Every part sinks EMBED into the ground. PBZ-104: the slab
+## rises half the lintel's height into it, so no face of one box lies on a face of another across
+## the frame (a downward scan such as the walk grid's would slip between coplanar faces).
 static func frame_boxes(record: Dictionary) -> Array:
 	var s: Vector3 = record["size"]
 	var back := s.z + SLAB
@@ -103,7 +105,8 @@ static func frame_boxes(record: Dictionary) -> Array:
 	for side: float in [-1.0, 1.0]:
 		boxes.append([Vector3(side * (s.x + POST) * 0.5, (tall - EMBED) * 0.5, mid_z), Vector3(POST, tall + EMBED, depth)])
 	boxes.append([Vector3(0.0, s.y + LINTEL * 0.5, mid_z), Vector3(s.x, LINTEL, depth)])
-	boxes.append([Vector3(0.0, (s.y - EMBED) * 0.5, -(s.z + SLAB * 0.5)), Vector3(s.x, s.y + EMBED, SLAB)])
+	var slab_top := s.y + LINTEL * 0.5
+	boxes.append([Vector3(0.0, (slab_top - EMBED) * 0.5, -(s.z + SLAB * 0.5)), Vector3(s.x, slab_top + EMBED, SLAB)])
 	return boxes
 
 

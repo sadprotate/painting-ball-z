@@ -11,6 +11,8 @@ extends SceneTree
 ## one mixed sweep). Exit code 1 when an arena failed (FAILED), 0 otherwise.
 ## PBZ-093: `--gravity=<multiplier>` forces one entry of the gravity table (gravity weights one-hot;
 ## the arenas then differ from the standard profile's); default: the profile's own gravity weights.
+## PBZ-104: `--portals=on|heavy` forces portals into every arena (portal_chance 1; heavy: every
+## arena with portals portal-heavy, portal_heavy_chance 1); default: the profile's own chances.
 
 const SLOWEST := 5
 
@@ -29,6 +31,15 @@ func _init() -> void:
 	var cfg := Balance.active()
 	var saved := cfg.topology_weights
 	var saved_gravity := cfg.gravity_weights
+	var saved_portals := [cfg.portal_chance, cfg.portal_heavy_chance]
+	var portals := str(args.get("portals", ""))
+	if portals != "":
+		if portals not in ["on", "heavy"]:
+			push_error("--portals must be on or heavy")
+			quit(2)
+			return
+		cfg.portal_chance = 1.0
+		cfg.portal_heavy_chance = 1.0 if portals == "heavy" else 0.0
 	if args.has("gravity"):
 		var band := cfg.gravity_multipliers.find(float(args["gravity"]))
 		if band < 0:
@@ -54,7 +65,9 @@ func _init() -> void:
 			cfg.topology_weights = weights
 		var sweep := GenSweep.run(ArenaGenerator.standard(), first, seeds, low, high)
 		failures += sweep.failed
-		print(sweep.report(family + (" gravity ×%s" % args["gravity"] if args.has("gravity") else ""), SLOWEST))
+		print(sweep.report(family + (" gravity ×%s" % args["gravity"] if args.has("gravity") else "") + (" portals %s" % portals if portals != "" else ""), SLOWEST))
 		cfg.topology_weights = saved
 	cfg.gravity_weights = saved_gravity
+	cfg.portal_chance = saved_portals[0]
+	cfg.portal_heavy_chance = saved_portals[1]
 	quit(1 if failures > 0 else 0)

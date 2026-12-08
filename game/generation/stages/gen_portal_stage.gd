@@ -7,7 +7,10 @@ extends GenStage
 ## `features`) plus their frames (appended to `terrain`). The generator may select none; the
 ## fallback places none.
 ##   - Topology: with `portal_chance`, 1 to min(1 + diameter / DIAMETER_PER_GROUP,
-##     `portal_max_groups`) groups; each a pair (two portals leading to each other) or, with
+##     `portal_max_groups`) groups. PBZ-104: with `portal_heavy_chance` such an arena is
+##     portal-heavy instead: half to all of min(1 + diameter / HEAVY_DIAMETER_PER_GROUP,
+##     `portal_heavy_groups`) groups (dense networks over the whole arena, fewer where sites
+##     lack). Each group a pair (two portals leading to each other) or, with
 ##     `portal_ring_share`, a ring of RING_SIZE (A → B → C → A). Ids "portal<k>" in placement
 ##     order, a group's members consecutive, each linking to the next and the last to the first.
 ##   - Sites: a random interior cell of the walk grid (usable, open sky, not at a ground edge) of
@@ -25,8 +28,9 @@ extends GenStage
 ##   - A group whose members do not all find a site is tried again from its first member, at most
 ##     GROUP_TRIES times, then dropped whole: no portal without an exit.
 ## The frames (PortalKit.frame_boxes: two posts, a lintel and a back slab; SURFACE, MATERIAL) come
-## after the reach analysis, on level ground clear of access points; spawn paths through and
-## around portals are validated by PBZ-104. Reads ctx.cache["walk_grid"] and ["reach"].
+## after the reach analysis, on level ground clear of access points; GenRouteStage (PBZ-104)
+## validates the finished arena's routes, portals included. Reads ctx.cache["walk_grid"] and
+## ["reach"].
 
 const SURFACE := "metal"
 const MATERIAL := "accent"
@@ -41,6 +45,8 @@ const SEPARATION := 12.0
 const RING_SIZE := 3
 ## At most one group per this many metres of diameter (plus one), capped by portal_max_groups.
 const DIAMETER_PER_GROUP := 45.0
+## PBZ-104: the same for portal-heavy arenas.
+const HEAVY_DIAMETER_PER_GROUP := 20.0
 ## Sites tried per member: the first half off the main region (members after the first).
 const TRIES := 40
 ## Rounds of a group (each from a new first site) before it is dropped.
@@ -66,7 +72,9 @@ func run(ctx: GenContext) -> String:
 	var chance := float(ctx.values.get("portal_chance", -1.0))
 	var max_groups := int(ctx.values.get("portal_max_groups", -1))
 	var ring_share := float(ctx.values.get("portal_ring_share", -1.0))
-	if chance < 0.0 or max_groups < 0 or ring_share < 0.0:
+	var heavy_chance := float(ctx.values.get("portal_heavy_chance", -1.0))
+	var heavy_groups := int(ctx.values.get("portal_heavy_groups", -1))
+	if chance < 0.0 or max_groups < 0 or ring_share < 0.0 or heavy_chance < 0.0 or heavy_groups < 0:
 		return "portal configuration incomplete"
 	var grid: GenWalkGrid = ctx.cache.get("walk_grid")
 	var reach: GenReach = ctx.cache.get("reach")
@@ -74,7 +82,13 @@ func run(ctx: GenContext) -> String:
 		return "reach analysis missing"
 	var r := ctx.rng("portals")
 	var want := r.chance(chance) and max_groups > 0
-	var target_count := r.range_int(1, clampi(1 + int(float(size["diameter"]) / DIAMETER_PER_GROUP), 1, maxi(max_groups, 1))) if want else 0
+	var heavy := want and heavy_groups > 0 and r.chance(heavy_chance)
+	var target_count := 0
+	if heavy:
+		var cap := clampi(1 + int(float(size["diameter"]) / HEAVY_DIAMETER_PER_GROUP), 1, heavy_groups)
+		target_count = r.range_int(maxi(1, ceili(cap * 0.5)), cap)
+	elif want:
+		target_count = r.range_int(1, clampi(1 + int(float(size["diameter"]) / DIAMETER_PER_GROUP), 1, maxi(max_groups, 1)))
 	if target_count == 0:
 		ctx.note("portals: none")
 		return ""
@@ -128,7 +142,8 @@ func run(ctx: GenContext) -> String:
 		problem = GenHazardStage.boundary_error(terrain, bounds)
 	if problem != "":
 		return problem
-	ctx.note("portals: %d of %d groups (%d rings), %d portals, %d off the main region" % [groups, target_count, rings, placed, off_main])
+	ctx.note("portals: %d of %d groups (%d rings)%s, %d portals, %d off the main region" % [groups, target_count, rings, " portal-heavy" if heavy else "",
+		placed, off_main])
 	return ""
 
 

@@ -18,6 +18,8 @@ extends SceneTree
 ## gravity, `--gravity=<multiplier>` to override): main region grey, baseline green, skilled yellow,
 ## upgrade orange, unreached red; unusable surfaces (steep, no headroom, lethal) dark, regions under
 ## GenReach.MIN_CELLS dim.
+## PBZ-104: with portals, the tags of the route stage's model (pockets closed, walking through
+## portals).
 
 const BACKGROUND := Color(0.08, 0.1, 0.22)
 const LAVA := Color(1.0, 0.42, 0.05)
@@ -199,8 +201,9 @@ func _draw_lava(sheet: Image, def: Dictionary, origin: Vector2i, heights: Dictio
 ## Route tags of one arena's top surfaces (see the header).
 func _draw_reach(sheet: Image, def: Dictionary, origin: Vector2i, px: int, gravity: float) -> void:
 	var terrain: Array = def["terrain"]
-	var grid := GenWalkGrid.build(terrain, def.get("hazards", []))
-	var reach := GenReach.analyze(grid, grid.main_component(def["main_area"]), Balance.active().reach_movement(), gravity)
+	var portals := FeatureKit.of_kind(def.get("features", []), "portal")
+	var grid := GenWalkGrid.build(terrain, def.get("hazards", []), null, portals)
+	var reach := GenReach.analyze(grid, grid.main_component(def["main_area"]), Balance.active().reach_movement(), gravity, null, portals)
 	var box := GenGeometry.terrain_aabb(terrain)
 	var span := maxf(box.size.x, box.size.z) * 1.05
 	var centre := box.get_center()

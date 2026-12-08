@@ -18,6 +18,9 @@ extends RefCounted
 ## strongest, 2.5×, still rises about 0.7 m) under a shared clearance of HEADROOM. Components are
 ## numbered in layer order (columns in row order, layers top down): deterministic, no
 ## dictionary iteration.
+## PBZ-104: with portal records, the floor under each portal's lintel (its pocket and the lip in
+## front of the opening) is not usable: walking into the opening leads through the portal, never
+## onto that floor (GenReach adds the portal transitions).
 
 ## Cell size (m) and largest height difference between joined layers (m).
 const CELL := 0.5
@@ -60,7 +63,7 @@ var geometry: GenGeometry
 
 ## Samples `terrain` (with its `hazards`) over its bounds; spends work through `ctx` (when
 ## given): one unit per column and per labelled layer. Null if the work budget runs out.
-static func build(terrain: Array, hazards: Array, ctx: GenContext = null) -> GenWalkGrid:
+static func build(terrain: Array, hazards: Array, ctx: GenContext = null, portals: Array = []) -> GenWalkGrid:
 	var grid := GenWalkGrid.new()
 	var box := GenGeometry.terrain_aabb(terrain)
 	var geo := GenGeometry.of(terrain)
@@ -149,11 +152,32 @@ static func build(terrain: Array, hazards: Array, ctx: GenContext = null) -> Gen
 	grid.layer_normal = normals
 	grid.layer_ceiling = ceilings
 	grid.usable = usable_flags
+	grid._close_pockets(portals)
 	grid.component.resize(cells.size())
 	grid.component.fill(-1)
 	if not grid._label_components(ctx):
 		return null
 	return grid
+
+
+## PBZ-104: marks the floor layers under every portal's lintel unusable: cell centres within the
+## opening's width from the back of the pocket to the frame's front (PortalKit.LIP), below the
+## lintel.
+func _close_pockets(portals: Array) -> void:
+	for record: Dictionary in portals:
+		var frame := PortalKit.frame(record)
+		var inverse := frame.affine_inverse()
+		var size: Vector3 = record["size"]
+		var sill := (record["center"] as Vector3).y
+		var middle := frame * Vector3(0.0, 0.0, -size.z * 0.5)
+		for i in cells_within(Vector2(middle.x, middle.z), Vector2(size.x, size.z).length() * 0.5 + CELL):
+			var c := center(i)
+			var local := inverse * Vector3(c.x, sill, c.y)
+			if absf(local.x) > size.x * 0.5 or local.z > PortalKit.LIP or local.z < -size.z:
+				continue
+			for layer in range(cell_start[i], cell_start[i + 1]):
+				if layer_height[layer] < sill + size.y:
+					usable[layer] = 0
 
 
 ## Row (z index) of cell `i`.

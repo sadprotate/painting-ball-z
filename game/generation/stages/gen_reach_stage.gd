@@ -18,6 +18,9 @@ extends GenStage
 ## PBZ-093). Writes `reach`: {gravity, regions: [{id "r<k>", tag, point, cells}] (regions of at
 ## least TAG_CELLS, in region order), shares {main, baseline, skilled, upgrade}} and leaves the
 ## graph in ctx.cache["reach"] for the placement stages (objectives, loot).
+## PBZ-104: `evaluate` holds the analysis and checks; GenRouteStage runs them again on the final
+## terrain with the portals' routes. The share "main" counts every region tagged walk (the main
+## region and regions joined to it through portals both ways).
 
 ## Smallest main share of the usable surface, smallest trap that rejects and smallest region listed.
 const MIN_MAIN_SHARE := 0.5
@@ -45,16 +48,27 @@ func run(ctx: GenContext) -> String:
 		if grid == null:
 			return "work budget exhausted"
 		ctx.cache["walk_grid"] = grid
+	return evaluate(ctx, grid, [], "reach")
+
+
+## The reachability analysis of `grid` with the transitions through `portals` and its checks
+## (spawns, fragments, traps, main share): writes the record to the definition's `key` and the
+## graph to ctx.cache[key] ("reach" here, "routes" for GenRouteStage). "" when every check holds,
+## otherwise the rejection.
+static func evaluate(ctx: GenContext, grid: GenWalkGrid, portals: Array, key: String) -> String:
+	var main: Dictionary = ctx.definition.get("main_area", {})
+	var spawns: Array = ctx.definition.get("spawns", [])
+	var movement: Dictionary = ctx.values.get("movement", {})
 	var main_component := grid.main_component(main)
 	if main_component < 0:
 		return "main area not walkable"
 	var gravity := float(ctx.definition.get("gravity", 1.0))
-	var reach := GenReach.analyze(grid, main_component, movement, gravity, ctx)
+	var reach := GenReach.analyze(grid, main_component, movement, gravity, ctx, portals)
 	if reach == null:
 		return "work budget exhausted"
 	if reach.overflow:
 		return "too fragmented (%d walkable regions)" % reach.region_size.size()
-	ctx.cache["reach"] = reach
+	ctx.cache[key] = reach
 	for spawn: Dictionary in spawns:
 		var problem := spawn_error(grid, reach, spawn)
 		if problem != "":
@@ -78,8 +92,9 @@ func run(ctx: GenContext) -> String:
 	for mode in range(GenReach.WALK, GenReach.UPGRADE + 1):
 		running += by_tag[mode]
 		shares[GenReach.MODE_NAMES[mode] if mode > GenReach.WALK else "main"] = TerrainKit.q(float(running) / maxf(total, 1.0))
-	ctx.definition["reach"] = {"gravity": TerrainKit.q(gravity), "regions": listed, "shares": shares}
-	ctx.note("reach: %d regions, %d transitions, main %.2f, baseline %.2f" % [reach.region_size.size(), reach.edge_from.size(), main_share, float(shares["baseline"])])
+	ctx.definition[key] = {"gravity": TerrainKit.q(gravity), "regions": listed, "shares": shares}
+	ctx.note("%s: %d regions, %d transitions (%d through portals), main %.2f, baseline %.2f" % [key, reach.region_size.size(), reach.edge_from.size(),
+		reach.portal_edges, main_share, float(shares["baseline"])])
 	return ""
 
 

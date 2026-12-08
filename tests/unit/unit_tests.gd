@@ -1270,6 +1270,72 @@ func test_balance_extremes_and_refusals() -> void:
 
 ## PBZ-011: validation rejects inconsistent tables, identifiers are unique and stable, and the
 ## fingerprint follows every value and refuses mismatched builds at the handshake.
+func test_upgrade_catalogue() -> void:
+	var b := Balance.active()
+	var R := BalanceIds.Refusal
+	var U := BalanceIds.Upgrade
+	var rich := b.money_limit
+	# ECO-10: every capped entry buys exactly its configured levels, one at a time and in order, then
+	# refuses another; a skipped tier and a stale or repeated request (from an older level) are refused.
+	var walked := 0
+	var walk_errors := PackedStringArray()
+	for s: UpgradeSpec in b.upgrades:
+		if s.uncapped():
+			continue
+		walked += 1
+		var total := 0
+		for level in s.max_level:
+			if b.request_refusal(s.id, level, level, rich) != R.OK:
+				walk_errors.append("%s %d not buyable" % [s.key, level])
+			if b.request_refusal(s.id, level, level + 1, rich) != R.NOT_NEXT_LEVEL:
+				walk_errors.append("%s %d skip accepted" % [s.key, level])
+			if level > 0 and b.request_refusal(s.id, level, level - 1, rich) != R.NOT_NEXT_LEVEL:
+				walk_errors.append("%s %d stale accepted" % [s.key, level])
+			total += b.next_price(s.id, level)
+		if b.request_refusal(s.id, s.max_level, s.max_level, rich) != R.MAXED or b.request_refusal(s.id, s.max_level, s.max_level - 1, rich) != R.NOT_NEXT_LEVEL \
+				or b.request_refusal(s.id, s.max_level + 3, s.max_level + 3, rich) != R.MAXED:
+			walk_errors.append("%s beyond its limit" % s.key)
+		var listed := 0
+		for price in s.tier_prices:
+			listed += price
+		if not s.tier_prices.is_empty() and total != listed:
+			walk_errors.append("%s path costs %d, tiers %d" % [s.key, total, listed])
+	check(walked == 14 and walk_errors.is_empty(), "catalogue: ECO-10, 14 capped entries bought one level at a time up to their limit, skips and stale requests refused (%s)" % ", ".join(walk_errors))
+	# The limits are the ones BALANCE.md gives (charges at most three, the top equipment tiers).
+	check(b.spec(U.JUMP_CHARGES).max_level == 2 and b.spec(U.DODGE_CHARGES).max_level == 2 and b.jump_charges_at(b.spec(U.JUMP_CHARGES).max_level) == 3
+		and b.dodge_charges_at(b.spec(U.DODGE_CHARGES).max_level) == 3 and b.jump_charges_at(99) == 3 and b.dodge_charges_at(99) == 3
+		and is_equal_approx(b.marker_rate_at(b.spec(U.MARKER_TIER).max_level), 20.0) and b.hopper_capacity_at(b.spec(U.HOPPER_CAPACITY).max_level) == 200
+		and b.gas_capacity_at(b.spec(U.GAS_CAPACITY).max_level) == 200 and is_equal_approx(b.barrel_speed_at(b.spec(U.BARREL_TIER).max_level), 60.0)
+		and b.spec(U.ELECTRIC_FEED).max_level == 1 and b.spec(U.COMPRESSED_AIR).max_level == 1 and b.dodge_cooldown_at(99) > 0.0
+		and is_equal_approx(b.dodge_cooldown_at(99), b.dodge_cooldown_at(4)) and is_equal_approx(b.fire_rate(6, false), 5.0) and is_equal_approx(b.fire_rate(6, true), 20.0),
+		"catalogue: three jumps and dodges at most, marker 20/s, hopper and tank 200, barrel 60 m/s, one conversion each, a positive cooldown floor; the gravity feed bottleneck stays 5/s")
+	# No prerequisites across upgrades: capacity, feed and propellant purchases are independent.
+	check(b.request_refusal(U.HOPPER_CAPACITY, 0, 0, rich) == R.OK and b.request_refusal(U.ELECTRIC_FEED, 0, 0, rich) == R.OK
+		and b.request_refusal(U.GAS_CAPACITY, 0, 0, rich) == R.OK and b.request_refusal(U.COMPRESSED_AIR, 0, 0, rich) == R.OK
+		and b.request_refusal(U.MARKER_TIER, 5, 5, rich) == R.OK, "catalogue: capacity, feed, propellant and marker tiers are independent (no cross-upgrade prerequisites)")
+	# Uncapped statistics are never refused as maxed: only the price, the envelope or the wallet stop them (ECO-09).
+	var uncapped_ok := true
+	for id: int in [U.MOVE_SPEED, U.KNOCKBACK, U.RESISTANCE]:
+		for level: int in [0, 5, 30, 200, 1000000]:
+			var reason := b.request_refusal(id, level, level, rich)
+			if reason == R.MAXED or reason == R.NOT_NEXT_LEVEL or (level <= 30 and reason != R.OK):
+				uncapped_ok = false
+	check(uncapped_ok, "catalogue: uncapped statistics are never maxed; only price, technical envelope or money stop them")
+	# EQ-11: invalid requests.
+	var marker := b.next_price(U.MARKER_TIER, 0)
+	check(b.request_refusal(999, 0, 0, rich) == R.UNKNOWN_UPGRADE and b.request_refusal(U.NONE, 0, 0, rich) == R.UNKNOWN_UPGRADE
+		and b.request_refusal(-4, 0, 0, rich) == R.UNKNOWN_UPGRADE and b.request_refusal(U.MARKER_TIER, -1, -1, rich) == R.INVALID_LEVEL
+		and b.request_refusal(U.MARKER_TIER, 0, -1, rich) == R.INVALID_LEVEL and b.request_refusal(U.MARKER_TIER, 0, 0, marker - 1) == R.UNAFFORDABLE
+		and b.request_refusal(U.MARKER_TIER, 0, 0, marker) == R.OK and b.request_refusal(U.MARKER_TIER, 0, 0, -5) == R.UNAFFORDABLE
+		and b.request_refusal(U.MARKER_TIER, 1, 0, rich) == R.NOT_NEXT_LEVEL and R.NOT_NEXT_LEVEL == 7
+		and BalanceIds.reason_text(R.NOT_NEXT_LEVEL) != "" and BalanceIds.reason_text(R.NOT_NEXT_LEVEL) != BalanceIds.reason_text(R.MAXED),
+		"catalogue: EQ-11, unknown upgrades, negative levels, unaffordable and stale requests refused with stable codes and texts")
+	# EQ-11: a build never holds a level beyond its limit, whatever arrives.
+	var clean := Builds.sanitize({U.JUMP_CHARGES: 5, U.MARKER_TIER: 99.0, U.ELECTRIC_FEED: 7, U.MOVE_SPEED: 1.0e15, 999: 3, U.BARREL_TIER: -2})
+	check(clean == {U.JUMP_CHARGES: 2, U.MARKER_TIER: 6, U.ELECTRIC_FEED: 1, U.MOVE_SPEED: Builds.MAX_STORED_LEVEL},
+		"catalogue: stored builds clamp capped entries to their limit, drop unknown or negative ones (%s)" % str(clean))
+
+
 func test_balance_validation_and_identity() -> void:
 	var bad := {
 		"negative speed": func(c: BalanceConfig) -> void: c.move_speed = -1.0,

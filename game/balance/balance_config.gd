@@ -286,6 +286,25 @@ func purchase_refusal(id: int, level: int, wallet: int) -> BalanceIds.Refusal:
 	return BalanceIds.Refusal.OK
 
 
+## Host-side check of one purchase request (PBZ-063, ECO-10, EQ-11). The buyer names the level it
+## buys from (`from_level`, what its shop showed); the host compares it with the buyer's
+## authoritative `owned_level`. Purchases are sequential: only the next level of an upgrade can be
+## bought, one at a time, so a skipped tier and a stale or repeated request (the level has already
+## moved) are refused (NOT_NEXT_LEVEL) before the catalogue limit and the price (purchase_refusal).
+## There are no prerequisites across upgrades: BALANCE.md §5 makes capacity, feed and propellant
+## purchases independent ("capacity can be increased before or after conversion"); the marker and
+## feed bottleneck is shown by the shop (fire_rate), not enforced. Never changes anything.
+func request_refusal(id: int, owned_level: int, from_level: int, wallet: int) -> BalanceIds.Refusal:
+	var s := spec(id as BalanceIds.Upgrade)
+	if s == null or id == BalanceIds.Upgrade.NONE:
+		return BalanceIds.Refusal.UNKNOWN_UPGRADE
+	if owned_level < 0 or from_level < 0:
+		return BalanceIds.Refusal.INVALID_LEVEL
+	if from_level != owned_level:
+		return BalanceIds.Refusal.NOT_NEXT_LEVEL
+	return purchase_refusal(id, owned_level, wallet)
+
+
 ## True when `level` of an uncapped statistic would exceed the safety envelope (MOV-12).
 func saturated(id: BalanceIds.Upgrade, level: int) -> bool:
 	match id:

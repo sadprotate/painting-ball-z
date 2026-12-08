@@ -84,6 +84,7 @@ enum Refusal {
 	UNREPRESENTABLE = 4,
 	SATURATED = 5,
 	UNAFFORDABLE = 6,
+	NOT_NEXT_LEVEL = 7,  # PBZ-063: a request from another level than the buyer's (a skipped tier, a stale or repeated request)
 }
 
 
@@ -96,4 +97,5 @@ static func reason_text(reason: Refusal) -> String:
 		Refusal.UNREPRESENTABLE: return "This upgrade can no longer be priced."
 		Refusal.SATURATED: return "This upgrade has reached its technical limit."
 		Refusal.UNAFFORDABLE: return "Not enough money."
+		Refusal.NOT_NEXT_LEVEL: return "That upgrade has changed. Check the shop again."
 	return "Purchase refused."

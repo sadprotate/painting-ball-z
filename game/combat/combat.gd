@@ -23,9 +23,16 @@ extends Node
 ## death and one credit. Duplicated results cannot reach Combat: ShotClock refuses repeated fire
 ## requests and ShotLedger releases each accepted shot once. Projectiles forgets a player's pose
 ## history at every teleport, so no hit lands on a pose from before a death or a spawn.
+## PBZ-045 (GAME.md §4.3, CMB-10, CMB-11): every enemy impact pushes the target at once, in arrival
+## order (Projectiles.flight_ended), not after the firing-order release: the velocity change is the
+## ball's normalized velocity at the contact (3D, including its arc) × the base impact
+## (BalanceConfig.impact_velocity), through WorldSync.apply_impulse. Constant: never more for later
+## hits of a chain, headshots or aura. Stale impacts (fired at an earlier life) push too: the ball
+## physically hit the player; they still never count for chains.
 ## Every peer: `eliminated` announces each combat elimination (the host emits it directly, clients
 ## from `_rpc_eliminated`, reliable).
-## Not yet: knockback (PBZ-045), scoring events (PBZ-050).
+## Not yet: purchased force and resistance (PBZ-046), friendly (PBZ-047) and self (PBZ-048)
+## knockback, scoring events (PBZ-050).
 ## Chains are transient, like the projectiles they count: they reset with the match world, at any
 ## host change (shots in flight are voided there, so a chain could not continue consistently; a
 ## reset can only lose progress, never create an elimination) and when a session ends.
@@ -33,6 +40,8 @@ extends Node
 ## Every peer: a combat elimination. cause: &"hits" (five consecutive hits) or &"headshots" (three
 ## consecutive headshots).
 signal eliminated(victim: String, attacker: String, cause: StringName, event: int)
+## Host, PBZ-045: a player impact pushed `target` by `delta_v` (as sent, after the safety limit).
+signal knocked(attacker: String, target: String, delta_v: Vector3)
 ## Host: a shooter's chain changed: after an enemy hit {target, hits, heads, eliminated, cause}; when
 ## it was interrupted {target = "", hits = 0, heads = 0, eliminated = false, cause = &"", outcome}.
 signal chain_changed(attacker: String, chain: Dictionary)
@@ -48,15 +57,19 @@ const MAX_DEAD_LIVES := 1024
 
 ## Tests and developer tools only (host): false ignores resolved shots, so targets stay put.
 var enabled := true
+## Tests and developer tools only (host): false keeps impacts from pushing (chain duels).
+var knockback_enabled := true
 var chains := AccuracyChains.new()
 var stats := {enemy_hits = 0, misses = 0, friendly_hits = 0, self_hits = 0, gone_hits = 0, stale_hits = 0, interrupted = 0,
-	eliminations = 0, duplicate_deaths = 0, lives_begun = 0, chains_ended = 0, announced = 0, received = 0, bad_announcements = 0}
+	eliminations = 0, duplicate_deaths = 0, lives_begun = 0, chains_ended = 0, announced = 0, received = 0, bad_announcements = 0,
+	knockbacks = 0}
 var _life_since: Dictionary = {}  # host: user -> host ms at which this host began its current life
 var _dead: Dictionary = {}  # host: GameIds.life_key of eliminated lives -> true, oldest first
 
 
 func _ready() -> void:
 	Projectiles.shot_resolved.connect(_on_shot_resolved)
+	Projectiles.flight_ended.connect(_on_impact)
 	WorldSync.player_eliminated.connect(_on_player_eliminated)
 	WorldSync.player_removed.connect(_end_player)
 	WorldSync.player_added.connect(_on_player_added)
@@ -78,9 +91,9 @@ func _on_state(state: Session.State) -> void:
 
 ## "chains 2 · enemy hits 14, misses 3, friendly 0, self 0 · 2 interrupted · eliminations 2 (...)" for F3 and tests.
 func describe() -> String:
-	return "chains %d · enemy hits %d, misses %d, friendly %d, self %d, stale %d · %d interrupted · eliminations %d, duplicates %d (announced %d, received %d, refused %d)" % [
+	return "chains %d · enemy hits %d, misses %d, friendly %d, self %d, stale %d · %d interrupted · eliminations %d, duplicates %d (announced %d, received %d, refused %d) · knockbacks %d" % [
 		chains.size(), stats.enemy_hits, stats.misses, stats.friendly_hits, stats.self_hits, stats.stale_hits, stats.interrupted,
-		stats.eliminations, stats.duplicate_deaths, stats.announced, stats.received, stats.bad_announcements]
+		stats.eliminations, stats.duplicate_deaths, stats.announced, stats.received, stats.bad_announcements, stats.knockbacks]
 
 
 ## Host: `target` is an opponent of `attacker` (neither itself nor a teammate; FFA: everyone else).
@@ -138,6 +151,31 @@ func apply(user: String, outcome: Outcome, target: String, head: bool) -> Dictio
 	if chain.eliminated:
 		_eliminate(target, user, chain.cause, int(chain.life))
 	return chain
+
+
+## Host, PBZ-045: a player impact as it happens (arrival order): an enemy hit pushes the target
+## along the ball's velocity at the contact. Friendly and self impacts: PBZ-047, PBZ-048.
+func _on_impact(user: String, _seq: int, result: Dictionary) -> void:
+	if not Session.is_host or not enabled or not knockback_enabled:
+		return
+	var kind := int(result.get("kind", -1))
+	var target := str(result.get("target", ""))
+	if (kind != ProjectileFlight.Kind.BODY and kind != ProjectileFlight.Kind.HEAD) or not WorldSync.players.has(target) \
+			or target == user or Groups.are_teammates(user, target):
+		return
+	knock(user, target, result.get("velocity", Vector3.ZERO))
+
+
+## Host, PBZ-045: pushes `target` along `incoming` (the ball's velocity at the contact) by the base
+## impact; returns the velocity change sent (zero when refused: invalid direction, reserved player).
+func knock(attacker: String, target: String, incoming: Vector3) -> Vector3:
+	if not Session.is_host:
+		return Vector3.ZERO
+	var sent := WorldSync.apply_impulse(target, Balance.active().impact_velocity(incoming, 0, 0))
+	if sent != Vector3.ZERO:
+		stats.knockbacks += 1
+		knocked.emit(attacker, target, sent)
+	return sent
 
 
 ## Host, PBZ-044: `user` begins a new life now (its first in the match world, or after a death).

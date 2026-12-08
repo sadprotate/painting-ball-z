@@ -1,6 +1,6 @@
 # Combat
 
-Actual implementation. Intended rules: GAME.md §4 (projectiles, consecutive-hit elimination, knockback) and BALANCE.md; acceptance CMB-01 to CMB-16 (TESTING.md). Knockback delivery (`WorldSync.apply_impulse`, `BalanceConfig.impact_velocity`) is in movement.md PBZ-024; void elimination in movement.md PBZ-025. Projectiles, ordered accuracy counters, attribution and scoring are added by M03 (PBZ-029 onwards); accuracy chains and eliminations from PBZ-041.
+Actual implementation. Intended rules: GAME.md §4 (projectiles, consecutive-hit elimination, knockback) and BALANCE.md; acceptance CMB-01 to CMB-16 (TESTING.md). Knockback delivery (`WorldSync.apply_impulse`, `BalanceConfig.impact_velocity`) is in movement.md PBZ-024, knockback from hits below (PBZ-045); void elimination in movement.md PBZ-025. Projectiles, ordered accuracy counters, attribution and scoring are added by M03 (PBZ-029 onwards); accuracy chains and eliminations from PBZ-041.
 
 ## Stickman hit volumes (PBZ-027)
 
@@ -151,6 +151,32 @@ Real EOS delivery: HUMAN TEST REQUIRED.
   - PBZ-044 burst (`_chains_burst`, CMB-07): 10 shots at 20 shots/s at the client's torso (about three balls in the air). At the elimination the test puts the new life straight back on the lane, so the balls fired at the dead life hit it. Measured: chain 1/0 … 5/0 eliminated, then 3 stale hits and a fresh chain 1/0, 2/0 from the shots fired after the death; one elimination, the client's life +1, no duplicate death.
 
 Real EOS: HUMAN TEST REQUIRED.
+
+## Knockback from hits (PBZ-045)
+
+**Rule (GAME.md §4.3, BALANCE.md §4, CMB-10, CMB-11):**
+- Every enemy impact pushes the target along the ball's actual incoming direction in three dimensions, including its arc: never the shooter's facing, never horizontal only.
+- The push is constant: the base impact (`BalanceConfig.base_impact_delta_v`, 5 m/s). It never grows with later hits of a chain, headshots or the aura.
+- Delivery: PBZ-024's `WorldSync.apply_impulse` (movement.md "External impulses"). The owner applies the push in its own simulation, the host credits it to its movement check, and player input stays available.
+
+**Implementation (host):**
+- `ProjectileFlight.velocity_at(ms)` gives the ball's velocity; `Projectiles._end_flight` adds it to every flight result as `velocity` (with `fired`, PBZ-044).
+- `Combat._on_impact` takes `Projectiles.flight_ended` (arrival order). The push happens when the ball arrives, not at the firing-order release of the chains; BALANCE.md §7: "Host applies physical impact immediately when valid".
+- For a body or head hit on a world player who is neither the shooter nor its teammate, it calls `Combat.knock(attacker, target, incoming)` = `WorldSync.apply_impulse(target, BalanceConfig.impact_velocity(incoming, 0, 0))`, counts `stats.knockbacks` and emits `knocked(attacker, target, delta_v)`.
+- Purchased outgoing force and resistance levels are PBZ-046 (the formula already takes them); friendly and self impacts are PBZ-047 and PBZ-048.
+- Stale impacts (shots fired at an earlier life, PBZ-044) push too: the ball physically hit the player; they still never count for chains.
+- When the hit also eliminates, the push is sent first and the elimination teleport follows on the same ordered channel. The teleport resets the motion.
+- `Combat.knockback_enabled = false` (host; tests and developer tools only) keeps impacts from pushing. The chain duel uses it to keep its targets on the lane. `Combat.enabled = false` (player-hits duel) turns off pushes too.
+
+**Tests:**
+- Unit `test_impact_direction`: the ball's velocity follows its arc; the push is the base impact along it, independent of the ball's speed; only the host pushes, and only players in the world.
+- ENet duel `host_knock`/`client_knock` (regression `knock`, ENet only also `knock_impaired`). The client is re-placed on the lane before each single shot, and the host's chain is cleared so the five-hit rule never eliminates it. Measured, all at exactly 5.000 m/s along the ball's velocity at the contact:
+  - three sideways torso hits from the lane: push (4.979, −0.454, 0) each, the same every time (CMB-10);
+  - from 6 m above while falling: (4.268, −2.605, 0);
+  - crouched 2 m below the head: (4.878, +1.099, 0).
+  - The client applied exactly the five pushes the host sent. After the sideways pushes it slid to rest 1.48 m further, and its own position and the host's view agreed within 0.1 mm, with no movement correction.
+
+Real EOS and how knockback feels: HUMAN TEST REQUIRED.
 
 ## Networked projectile model (PBZ-178)
 

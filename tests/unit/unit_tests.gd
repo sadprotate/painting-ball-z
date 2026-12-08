@@ -4359,3 +4359,24 @@ func test_life_bound_deaths() -> void:
 	Combat._reset()
 	GameState.ids.restore(saved)
 	Session.is_host = was_host
+
+
+## PBZ-045 (CMB-10, CMB-11): the incoming direction is the ball's velocity at the contact (its arc
+## included); the push is the constant base impact along it, nothing without a world or as a client.
+func test_impact_direction() -> void:
+	var g := Vector3(0, -9.8, 0)
+	var flight := ProjectileFlight.launch("a", 1, 1000.0, Vector3.ZERO, Vector3(0, 0, -24), g, 8.0)
+	check(flight.velocity_at(1000.0).is_equal_approx(Vector3(0, 0, -24)) and flight.velocity_at(2000.0).is_equal_approx(Vector3(0, -9.8, -24)),
+		"impact direction: the ball's velocity at the contact follows its arc")
+	var b := Balance.active()
+	var base := b.impact_velocity(flight.velocity_at(2000.0), 0, 0)
+	var again := b.impact_velocity(flight.velocity_at(2000.0) * 3.0, 0, 0)
+	check(is_equal_approx(base.length(), b.base_impact_delta_v) and base.normalized().is_equal_approx(flight.velocity_at(2000.0).normalized())
+		and base.is_equal_approx(again) and base.y < 0.0, "impact direction: the base impact along the incoming direction, independent of the ball's speed")
+	var was_host := Session.is_host
+	Session.is_host = false
+	var as_client := Combat.knock("a", "b", Vector3(1, 0, 0))
+	Session.is_host = true
+	var no_world := Combat.knock("a", "b", Vector3(1, 0, 0))
+	Session.is_host = was_host
+	check(as_client == Vector3.ZERO and no_world == Vector3.ZERO, "impact direction: only the host pushes, and only players in the match world")

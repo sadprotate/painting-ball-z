@@ -43,10 +43,10 @@ func _ready() -> void:
 	# PBZ-176: the graybox arena is the match scene. The map-agnostic gameplay, automation and
 	# movement soak roles use it; every other role keeps the inherited test map, whose doors, props and voice devices
 	# it exercises (development-only override, the same on every instance of a run). PBZ-178: the
-	# shot soak (`_shots`) and PBZ-039 duel (`_hits`) too; PBZ-041: the chain duel (`_chains`).
+	# shot soak (`_shots`) and PBZ-039 duel (`_hits`) too; PBZ-041: the chain duel (`_chains`); PBZ-045: knockback (`_knock`).
 	var role_name := str(_args.get("--e2e-role", ""))
 	if not (role_name.ends_with("_play") or role_name.ends_with("_auto") or role_name.ends_with("_move") or role_name.ends_with("_fire") or role_name.ends_with("_shots")
-			or role_name.ends_with("_hits") or role_name.ends_with("_chains")):
+			or role_name.ends_with("_hits") or role_name.ends_with("_chains") or role_name.ends_with("_knock")):
 		Session.match_scene_override = TEST_MAP
 	if _args.has("--e2e-with-app"):
 		# Full UI and real world loading (App calls Session.report_loaded itself).
@@ -57,7 +57,7 @@ func _ready() -> void:
 			or str(_args.get("--e2e-role", "")).ends_with("_cycles") or str(_args.get("--e2e-role", "")).ends_with("_authz") or str(_args.get("--e2e-role", "")).ends_with("_group") or str(_args.get("--e2e-role", "")).ends_with("_adverse") \
 			or str(_args.get("--e2e-role", "")).ends_with("_groups") or str(_args.get("--e2e-role", "")).ends_with("_auto") \
 			or role_name.ends_with("_move") or role_name.ends_with("_fire") or role_name.ends_with("_shots") or role_name.ends_with("_hits") \
-			or role_name.ends_with("_chains"):
+			or role_name.ends_with("_chains") or role_name.ends_with("_knock"):
 		Session.state_changed.connect(_load_world_without_app)
 	else:
 		Session.state_changed.connect(func(s: Session.State) -> void:
@@ -115,6 +115,8 @@ func _ready() -> void:
 		"client_hits": ok = await _client_hits()
 		"host_chains": ok = await _host_chains()
 		"client_chains": ok = await _client_chains()
+		"host_knock": ok = await _host_knock()
+		"client_knock": ok = await _client_knock()
 		"host_shots": ok = await _host_shots()
 		"client_shots": ok = await _client_shots()
 	_log("RESULT %s %s" % [role, "PASS" if ok else "FAIL"])
@@ -4202,6 +4204,7 @@ const CHAINS_PHASES := [
 ## was told of, which must equal the host's. PBZ-044 (CMB-07): then `_chains_burst`.
 func _host_chains() -> bool:
 	if not await _host_until_active(): return false
+	Combat.knockback_enabled = false  # PBZ-045: targets stay on the lane; the knockback duel covers pushes
 	var me := WorldSync.local_player()
 	me.input.scripted = true
 	var mine := Session.local_user_id()
@@ -4392,3 +4395,107 @@ func _chains_burst(me: PlayerCharacter, proxy: PlayerCharacter, client: String, 
 			return fired == 10 and kills.size() == kills_before + 1 and str(kills[-1]).begins_with("%s>%s:hits#" % [mine, client]) \
 			and trail.slice(0, 5) == ["1/0", "2/0", "3/0", "4/0", "5/0!"] and fresh_ok and stale >= 1 and hits + stale == fired \
 			and GameState.life_of(client) == life_before + 1 and int(Combat.stats.duplicate_deaths) == 0 and deaths.size() == kills.size(), 1)
+
+
+# --- PBZ-045: knockback from hits (CMB-10, CMB-11) ---------------------------------------------------
+
+## [name, host position, shots]: sideways from the lane; downward from 6 m above the host's lane
+## spot (fired while falling); upward crouched 2 m from the client, aiming at its head.
+const KNOCK_PHASES := [["sideways", Vector3(-5, 0, 36), 3], ["downward", Vector3(-5, 6, 36), 1], ["upward", Vector3(3, 0, 36), 1]]
+
+
+## PBZ-045 (CMB-10, CMB-11): the host fires single shots at the standing client (re-placed on the
+## lane before each, its chain cleared so the five-hit rule never eliminates it). Every impact
+## pushes the client by exactly the base impact (5 m/s, the same for every hit) along the ball's
+## velocity at the contact: sideways mostly +x, downward with a clear negative and upward with a
+## positive vertical part. The client applies exactly the changes the host sent; after the last
+## sideways push its own resting position and the host's view of it agree, without corrections.
+func _host_knock() -> bool:
+	if not await _host_until_active(): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var mine := Session.local_user_id()
+	var client := ""
+	for user: String in Session.roster:
+		if user != mine:
+			client = user
+	var proxy := WorldSync.players[client] as PlayerCharacter
+	var velocities: Array = []  # ball velocity at each contact with the client
+	var sent: Array = []  # velocity changes the host sent to the client
+	Projectiles.flight_ended.connect(func(user: String, _seq: int, result: Dictionary) -> void:
+		if user == mine and str(result.get("target", "")) == client:
+			velocities.append(result.get("velocity", Vector3.ZERO)))
+	Combat.knocked.connect(func(attacker: String, target: String, dv: Vector3) -> void:
+		if attacker == mine and target == client:
+			sent.append(dv))
+	Builds.set_levels(mine, HITS_LEVELS)
+	Markers.host_refill(mine)
+	var corrections := int(WorldSync.stats.corrections)
+	var config := PlayerConfig.load_default()
+	var head := config.standing_height - config.stickman().head_radius
+	var base := Balance.active().safe_impact_delta_v(0, 0)
+	var ok := true
+	for phase: Array in KNOCK_PHASES:
+		for k in int(phase[2]):
+			Combat.chains.interrupt(mine)  # fixture: the five-hit rule must not eliminate the target here
+			WorldSync.teleport_player(client, HITS_CLIENT_POS, PI / 2.0)
+			WorldSync.teleport_player(mine, phase[1], -PI / 2.0)
+			me.input.crouch = phase[0] == "upward"  # after the teleport, which releases a held crouch
+			if not await _step("knock %s %d: client at rest on the lane" % [phase[0], k + 1], func() -> bool:
+					return proxy.global_position.distance_to(HITS_CLIENT_POS) < 0.1 and proxy.velocity.length() < 0.05, 5): return false
+			if phase[0] == "sideways" and k == 0:
+				_mark("knock_ready")
+			await get_tree().create_timer(0.4 if phase[0] == "upward" else 0.1).timeout  # crouched before the upward shot
+			var before := sent.size()
+			var height := head if phase[0] == "upward" else CHAINS_TORSO
+			var seq := await _fire_once(me, func() -> void: _aim_ballistic(me, proxy.global_position + Vector3.UP * height))
+			if not await _step("knock %s %d: the hit pushed the client" % [phase[0], k + 1], func() -> bool:
+					return seq >= 0 and sent.size() > before and velocities.size() == sent.size(), 3): return false
+			var dv: Vector3 = sent[-1]
+			var expect: Vector3 = (velocities[-1] as Vector3).normalized() * base
+			var aligned := dv.distance_to(expect) < 0.001 and absf(dv.length() - base) < 0.001
+			var direction_ok := false
+			match str(phase[0]):
+				"sideways": direction_ok = dv.x > 0.95 * base and absf(dv.z) < 0.05 * base
+				"downward": direction_ok = dv.y < -0.3 * base and dv.x > 0.0
+				"upward": direction_ok = dv.y > 0.1 * base and dv.x > 0.0
+			_log("knock %s %d: ball %s at the contact, pushed %s (%.3f m/s); shooter feet %s, eye %s, crouch %.2f" % [phase[0], k + 1,
+				str(velocities[-1]), str(dv), dv.length(), str(me.global_position), str(me.crosshair_transform().origin), me.crouch_amount])
+			ok = await _step("knock %s %d: the base impact (%.1f m/s) along the ball's incoming direction" % [phase[0], k + 1, base], func() -> bool:
+					return aligned and direction_ok, 1) and ok
+			if phase[0] == "sideways" and k == int(phase[2]) - 1:
+				if not await _step("knock: the client slides to rest after the push", func() -> bool:
+						return proxy.global_position.x > HITS_CLIENT_POS.x + 0.5 and proxy.velocity.length() < 0.05, 4): return false
+				await get_tree().create_timer(0.5).timeout
+				_mark("knock_where")
+				var where := (await _mark_wait("knock_here", 20)).split(",")
+				var own := Vector3(float(where[0]), float(where[1]), float(where[2])) if where.size() == 3 else Vector3.INF
+				_log("knock: client at %s by its own simulation, %s in the host's view" % [str(own), str(proxy.global_position)])
+				ok = await _step("knock: the client's own position and the host's view agree", func() -> bool:
+						return own.distance_to(proxy.global_position) < 0.1, 1) and ok
+	me.input.crouch = false
+	_mark("knock_done")
+	var report := (await _mark_wait("knock_applied", 20)).split(";", false)
+	var applied_ok := report.size() == sent.size()
+	for i in mini(report.size(), sent.size()):
+		var parts := report[i].split(",")
+		applied_ok = applied_ok and parts.size() == 3 and Vector3(float(parts[0]), float(parts[1]), float(parts[2])).distance_to(sent[i]) < 0.001
+	_log("knock: client applied %s; host sent %s; corrections %d -> %d; %s" % [str(report), str(sent), corrections, WorldSync.stats.corrections, Combat.describe()])
+	return ok and await _step("knock: the client applied exactly the pushes the host sent; no correction", func() -> bool:
+			return applied_ok and sent.size() == 5 and int(WorldSync.stats.corrections) == corrections, 1)
+
+
+func _client_knock() -> bool:
+	if not await _client_until_active(): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var applied := PackedStringArray()
+	me.impulsed.connect(func(dv: Vector3, _clamped: bool) -> void: applied.append("%.5f,%.5f,%.5f" % [dv.x, dv.y, dv.z]))
+	await _mark_wait("knock_ready", 60)
+	await _mark_wait("knock_where", 60)
+	var at := me.global_position
+	_mark("knock_here", "%.4f,%.4f,%.4f" % [at.x, at.y, at.z])
+	await _mark_wait("knock_done", 60)
+	await get_tree().create_timer(0.5).timeout
+	_mark("knock_applied", ";".join(applied))
+	return true

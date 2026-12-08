@@ -43,7 +43,8 @@ extends Node
 signal remote_shot(user_id: String, shot: Dictionary)
 ## Host: a projectile ended (once per accepted shot): result {kind (ProjectileFlight.Kind), point,
 ## normal, time (host ms), collider (world hits), target and part (player hits), muzzle (true when
-## the shot started behind geometry), fired (the shot's stamp, host ms; PBZ-044)}.
+## the shot started behind geometry), fired (the shot's stamp, host ms; PBZ-044), velocity (the
+## ball's velocity at the contact, m/s; PBZ-045)}.
 signal flight_ended(user_id: String, seq: int, result: Dictionary)
 ## Host, PBZ-040: the same results per shooter in firing order (sequence order of acceptance), each
 ## exactly once; the input of accuracy chains (PBZ-041). Forced misses carry `forced = true`.
@@ -331,6 +332,7 @@ func _advance_flights() -> void:
 
 func _end_flight(flight: ProjectileFlight, result: Dictionary) -> void:
 	result.fired = flight.stamp
+	result.velocity = flight.velocity_at(float(result.get("time", flight.t)))
 	_finish(flight.user, flight.seq, result)
 
 

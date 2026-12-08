@@ -75,6 +75,11 @@ func position_at(ms: float) -> Vector3:
 	return Ballistics.position_at(origin, velocity, gravity, (ms - stamp) * 0.001)
 
 
+## PBZ-045: the ball's velocity at host time `ms` (the incoming direction of an impact).
+func velocity_at(ms: float) -> Vector3:
+	return Ballistics.velocity_at(velocity, gravity, (ms - stamp) * 0.001)
+
+
 func end_time() -> float:
 	return stamp + lifetime_ms
 

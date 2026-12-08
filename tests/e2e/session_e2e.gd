@@ -43,10 +43,11 @@ func _ready() -> void:
 	# PBZ-176: the graybox arena is the match scene. The map-agnostic gameplay, automation and
 	# movement soak roles use it; every other role keeps the inherited test map, whose doors, props and voice devices
 	# it exercises (development-only override, the same on every instance of a run). PBZ-178: the
-	# shot soak (`_shots`) and PBZ-039 duel (`_hits`) too; PBZ-041: the chain duel (`_chains`); PBZ-045: knockback (`_knock`).
+	# shot soak (`_shots`) and PBZ-039 duel (`_hits`) too; PBZ-041: the chain duel (`_chains`); PBZ-045: knockback (`_knock`);
+	# PBZ-047: friendly knockback (`_friendly`).
 	var role_name := str(_args.get("--e2e-role", ""))
 	if not (role_name.ends_with("_play") or role_name.ends_with("_auto") or role_name.ends_with("_move") or role_name.ends_with("_fire") or role_name.ends_with("_shots")
-			or role_name.ends_with("_hits") or role_name.ends_with("_chains") or role_name.ends_with("_knock")):
+			or role_name.ends_with("_hits") or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly")):
 		Session.match_scene_override = TEST_MAP
 	if _args.has("--e2e-with-app"):
 		# Full UI and real world loading (App calls Session.report_loaded itself).
@@ -57,7 +58,7 @@ func _ready() -> void:
 			or str(_args.get("--e2e-role", "")).ends_with("_cycles") or str(_args.get("--e2e-role", "")).ends_with("_authz") or str(_args.get("--e2e-role", "")).ends_with("_group") or str(_args.get("--e2e-role", "")).ends_with("_adverse") \
 			or str(_args.get("--e2e-role", "")).ends_with("_groups") or str(_args.get("--e2e-role", "")).ends_with("_auto") \
 			or role_name.ends_with("_move") or role_name.ends_with("_fire") or role_name.ends_with("_shots") or role_name.ends_with("_hits") \
-			or role_name.ends_with("_chains") or role_name.ends_with("_knock"):
+			or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly"):
 		Session.state_changed.connect(_load_world_without_app)
 	else:
 		Session.state_changed.connect(func(s: Session.State) -> void:
@@ -117,6 +118,8 @@ func _ready() -> void:
 		"client_chains": ok = await _client_chains()
 		"host_knock": ok = await _host_knock()
 		"client_knock": ok = await _client_knock()
+		"host_friendly": ok = await _host_friendly()
+		"client_friendly": ok = await _client_friendly()
 		"host_shots": ok = await _host_shots()
 		"client_shots": ok = await _client_shots()
 	_log("RESULT %s %s" % [role, "PASS" if ok else "FAIL"])
@@ -3010,7 +3013,9 @@ func _speak(seconds: float, amplitude: float) -> void:
 		await get_tree().process_frame
 
 
-func _host_until_active() -> bool:
+## `same_team` (PBZ-047): the host places the client on its own team in the lobby (the client
+## waits for that before it readies: a team change unreadies).
+func _host_until_active(same_team := false) -> bool:
 	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
 	Session.host_lobby({name = "E2E objects", public = false, capacity = 4, late_join = false})
 	if not await _step("lobby created", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
@@ -3018,6 +3023,16 @@ func _host_until_active() -> bool:
 	file.store_string(Session.lobby_code())
 	file.close()
 	if not await _step("client in roster", func() -> bool: return Session.roster.size() == 2, 90): return false
+	if same_team:
+		var mine := Session.local_user_id()
+		var other := ""
+		for user: String in Session.roster:
+			if user != mine:
+				other = user
+		var refusal := Groups.assign_team(other, Groups.team_of(mine))
+		if not await _step("client placed on the host's team", func() -> bool:
+				return refusal == "" and Groups.are_teammates(mine, other), 10): return false
+		_mark("team_set")
 	Session.set_ready(true)
 	if not await _step("all ready", func() -> bool: return Session.all_ready(), 20): return false
 	if Session.start_match() != "": return false
@@ -3025,11 +3040,19 @@ func _host_until_active() -> bool:
 	return await _step("both characters spawned", func() -> bool: return WorldSync.players.size() == 2 and WorldSync.local_player() != null, 10)
 
 
-func _client_until_active() -> bool:
+func _client_until_active(same_team := false) -> bool:
 	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
 	var code := await _read_code()
 	if code == "" or Session.join_by_code(code) != "": return false
 	if not await _step("joined lobby", func() -> bool: return Session.state == Session.State.LOBBY, 60): return false
+	if same_team:
+		await _mark_wait("team_set", 60)
+		if not await _step("on the host's team", func() -> bool:
+				var host_user := ""
+				for user: String in Session.roster:
+					if user != Session.local_user_id():
+						host_user = user
+				return Groups.are_teammates(Session.local_user_id(), host_user), 10): return false
 	Session.set_ready(true)
 	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 40): return false
 	return await _step("both characters spawned", func() -> bool: return WorldSync.players.size() == 2 and WorldSync.local_player() != null, 10)
@@ -4508,4 +4531,109 @@ func _client_knock() -> bool:
 	await _mark_wait("knock_done", 60)
 	await get_tree().create_timer(0.5).timeout
 	_mark("knock_applied", ";".join(applied))
+	return true
+
+
+# --- PBZ-047: friendly knockback (CMB-13) ------------------------------------------------------------
+
+## [name, host position, shots, aim at the head, host crouched, host Knockback level]: more body hits
+## than the five-hit rule and more headshots than the three-headshot rule, an upward boost from 2 m
+## below the head, and a boost with purchased force (200 % of the base).
+const FRIENDLY_PHASES := [["body", Vector3(-5, 0, 36), 6, false, false, 0], ["head", Vector3(-5, 0, 36), 4, true, false, 0],
+	["boost", Vector3(3, 0, 36), 1, true, true, 0], ["force 4", Vector3(-5, 0, 36), 1, false, false, 4]]
+
+
+## PBZ-047 (GAME.md §4.3, CMB-13): host and client are teammates. The host fires single shots at
+## the standing client (re-placed on the lane before each; its chain is never cleared here). Every
+## impact pushes the client by exactly the shared formula along the ball's velocity at the contact
+## (the boost upwards), and none counts: after six body hits and four headshots the host holds no
+## chain, nobody is eliminated, the client keeps its life and receives no elimination; every hit is
+## a friendly hit. The client applies exactly the pushes the host sent.
+func _host_friendly() -> bool:
+	if not await _host_until_active(true): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var mine := Session.local_user_id()
+	var client := ""
+	for user: String in Session.roster:
+		if user != mine:
+			client = user
+	var proxy := WorldSync.players[client] as PlayerCharacter
+	var kinds: Array = []  # result kind of each contact with the client
+	var velocities: Array = []
+	var sent: Array = []
+	var announced: Array = []
+	Projectiles.flight_ended.connect(func(user: String, _seq: int, result: Dictionary) -> void:
+		if user == mine and str(result.get("target", "")) == client:
+			kinds.append(int(result.get("kind", -1)))
+			velocities.append(result.get("velocity", Vector3.ZERO)))
+	Combat.knocked.connect(func(attacker: String, target: String, dv: Vector3) -> void:
+		if attacker == mine and target == client:
+			sent.append(dv))
+	Combat.eliminated.connect(func(victim: String, _attacker: String, _cause: StringName, _event: int) -> void: announced.append(victim))
+	Builds.set_levels(mine, HITS_LEVELS)
+	Markers.host_refill(mine)
+	var friendly_before := int(Combat.stats.friendly_hits)
+	var life := GameState.life_of(client)
+	var config := PlayerConfig.load_default()
+	var head := config.standing_height - config.stickman().head_radius
+	var total := 0
+	var ok := await _step("friendly: host and client are teammates", func() -> bool: return Groups.are_teammates(mine, client), 1)
+	for phase: Array in FRIENDLY_PHASES:
+		var base := Balance.active().safe_impact_delta_v(int(phase[5]), 0)
+		var host_levels := HITS_LEVELS.duplicate()
+		if int(phase[5]) > 0:
+			host_levels[BalanceIds.Upgrade.KNOCKBACK] = int(phase[5])
+		Builds.set_levels(mine, host_levels)
+		for k in int(phase[2]):
+			WorldSync.teleport_player(client, HITS_CLIENT_POS, PI / 2.0)
+			WorldSync.teleport_player(mine, phase[1], -PI / 2.0)
+			me.input.crouch = bool(phase[4])  # after the teleport, which releases a held crouch
+			if not await _step("friendly %s %d: client at rest on the lane" % [phase[0], k + 1], func() -> bool:
+					return proxy.global_position.distance_to(HITS_CLIENT_POS) < 0.1 and proxy.velocity.length() < 0.05, 5): return false
+			if total == 0:
+				_mark("friendly_ready")
+			await get_tree().create_timer(0.4 if bool(phase[4]) else 0.1).timeout
+			var before := sent.size()
+			var height: float = head if bool(phase[3]) else CHAINS_TORSO
+			var seq := await _fire_once(me, func() -> void: _aim_ballistic(me, proxy.global_position + Vector3.UP * height))
+			if not await _step("friendly %s %d: the hit pushed the teammate" % [phase[0], k + 1], func() -> bool:
+					return seq >= 0 and sent.size() > before and velocities.size() == sent.size(), 3): return false
+			total += 1
+			var dv: Vector3 = sent[-1]
+			var expect: Vector3 = (velocities[-1] as Vector3).normalized() * base
+			var kind_ok := int(kinds[-1]) == (ProjectileFlight.Kind.HEAD if bool(phase[3]) else ProjectileFlight.Kind.BODY)
+			var direction_ok := (dv.y > 0.1 * base and dv.x > 0.0) if phase[0] == "boost" else (dv.x > 0.95 * base and absf(dv.z) < 0.05 * base)
+			_log("friendly %s %d: %s, ball %s at the contact, pushed %s (%.3f m/s)" % [phase[0], k + 1,
+				"head" if int(kinds[-1]) == ProjectileFlight.Kind.HEAD else "body", str(velocities[-1]), str(dv), dv.length()])
+			ok = await _step("friendly %s %d: the shared formula (%.2f m/s) along the ball's incoming direction" % [phase[0], k + 1, base], func() -> bool:
+					return dv.distance_to(expect) < 0.001 and absf(dv.length() - base) < 0.001 and kind_ok and direction_ok, 1) and ok
+	me.input.crouch = false
+	ok = await _step("friendly: every hit was a friendly hit; no chain, no elimination, the client keeps its life", func() -> bool:
+			return (int(Combat.stats.friendly_hits) - friendly_before == total and Combat.chains.chain_of(mine).is_empty()
+				and announced.is_empty() and int(Combat.stats.eliminations) == 0 and GameState.life_of(client) == life), 3) and ok
+	_mark("friendly_done")
+	var report := (await _mark_wait("friendly_applied", 20)).split("|")
+	var applied := report[0].split(";", false)
+	var applied_ok := applied.size() == sent.size()
+	for i in mini(applied.size(), sent.size()):
+		var parts := applied[i].split(",")
+		applied_ok = applied_ok and parts.size() == 3 and Vector3(float(parts[0]), float(parts[1]), float(parts[2])).distance_to(sent[i]) < 0.001
+	_log("friendly: client applied %s; host sent %s; client report %s; %s" % [str(applied), str(sent), report[1] if report.size() > 1 else "?", Combat.describe()])
+	return ok and await _step("friendly: the client applied exactly the pushes the host sent and saw no elimination", func() -> bool:
+			return applied_ok and sent.size() == total and total == 12 and report.size() > 1 and report[1] == "eliminations 0", 1)
+
+
+func _client_friendly() -> bool:
+	if not await _client_until_active(true): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var applied := PackedStringArray()
+	var seen: Array = []
+	me.impulsed.connect(func(dv: Vector3, _clamped: bool) -> void: applied.append("%.5f,%.5f,%.5f" % [dv.x, dv.y, dv.z]))
+	Combat.eliminated.connect(func(victim: String, _attacker: String, _cause: StringName, _event: int) -> void: seen.append(victim))
+	await _mark_wait("friendly_ready", 60)
+	await _mark_wait("friendly_done", 90)
+	await get_tree().create_timer(0.5).timeout
+	_mark("friendly_applied", "%s|eliminations %d" % [";".join(applied), seen.size()])
 	return true

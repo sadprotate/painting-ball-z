@@ -152,7 +152,7 @@ Real EOS delivery: HUMAN TEST REQUIRED.
 
 Real EOS: HUMAN TEST REQUIRED.
 
-## Knockback from hits (PBZ-045, PBZ-046)
+## Knockback from hits (PBZ-045 to PBZ-047)
 
 **Rule (GAME.md §4.3, BALANCE.md §4, CMB-10, CMB-11):**
 - Every enemy impact pushes the target along the ball's actual incoming direction in three dimensions, including its arc: never the shooter's facing, never horizontal only.
@@ -162,20 +162,28 @@ Real EOS: HUMAN TEST REQUIRED.
 **Implementation (host):**
 - `ProjectileFlight.velocity_at(ms)` gives the ball's velocity; `Projectiles._end_flight` adds it to every flight result as `velocity` (with `fired`, PBZ-044).
 - `Combat._on_impact` takes `Projectiles.flight_ended` (arrival order). The push happens when the ball arrives, not at the firing-order release of the chains; BALANCE.md §7: "Host applies physical impact immediately when valid".
-- For a body or head hit on a world player who is neither the shooter nor its teammate, it calls `Combat.knock(attacker, target, incoming)` = `WorldSync.apply_impulse(target, BalanceConfig.impact_velocity(incoming, 0, 0))`, counts `stats.knockbacks` and emits `knocked(attacker, target, delta_v)`.
-- Friendly and self impacts are PBZ-047 and PBZ-048.
+- For a body or head hit on a world player other than the shooter (`Combat.pushes`), it calls `Combat.knock(attacker, target, incoming)` = `WorldSync.apply_impulse(target, Combat.impact_for(attacker, target, incoming))`, counts `stats.knockbacks` and emits `knocked(attacker, target, delta_v)`.
+- Self impacts are PBZ-048.
 
 **Purchased force and resistance (PBZ-046, BALANCE.md §4, CMB-12):**
 - `Combat.impact_for(attacker, target, incoming)` passes the attacker's Knockback level and the target's Resistance level (`Builds.level_of`, host-authoritative builds) to `BalanceConfig.impact_velocity`: base × `outgoing_factor(A)` × `resistance_factor(R)`, with configuration keys `base_impact_delta_v`, the KNOCKBACK and RESISTANCE upgrade effects (0.25 per level) and `max_impact_delta_v` (progression.md "Balance configuration").
 - Each Resistance level reduces less than the one before, and resistance never reaches immunity; equal levels cancel, so an attacker with more Knockback always counters a defender's Resistance. No purchase ceiling.
 - A formula value beyond `max_impact_delta_v` (60 m/s) is limited to it and counted (`stats.knockback_clamps`, a warning at most once a second, F3 "knockbacks (clamped)"). The safety envelope of movement.md then holds.
 - Purchases that the envelope could no longer represent are refused by the shop (SATURATED, progression.md).
+
+**Friendly knockback (PBZ-047, GAME.md §4.3, CMB-13):**
+- A teammate's impact pushes with the same formula: the shooter's Knockback level, the struck teammate's Resistance level. Friendly boosting, upwards included, is intended (`stats.friendly_knockbacks`, F3 "knockbacks (friendly)").
+- It is physical only. The firing-order release classifies the shot as FRIENDLY (`Combat.outcome_of`), which never counts and interrupts the shooter's chain (PBZ-043). Teammates therefore can never eliminate each other, however many hits or headshots land.
+- It earns no score, money or aura: those come only from enemy outcomes and credited eliminations (scoring events, PBZ-050).
+- The relationship is decided at the impact (knockback) and at the release (chain). A team switch while a ball flies counts as of that moment (GAME.md §12).
+- A friendly push that sends a player into a fall or a hazard gives the teammate no credit (environmental attribution, PBZ-049).
 - Stale impacts (shots fired at an earlier life, PBZ-044) push too: the ball physically hit the player; they still never count for chains.
 - When the hit also eliminates, the push is sent first and the elimination teleport follows on the same ordered channel. The teleport resets the motion.
 - `Combat.knockback_enabled = false` (host; tests and developer tools only) keeps impacts from pushing. The chain duel uses it to keep its targets on the lane. `Combat.enabled = false` (player-hits duel) turns off pushes too.
 
 **Tests:**
 - Unit `test_impact_direction`: the ball's velocity follows its arc; the push is the base impact along it, independent of the ball's speed; only the host pushes, and only players in the world.
+- Unit `test_friendly_knockback` (PBZ-047): body and head impacts push teammates and enemies alike, never departed players or misses; a teammate's hit is FRIENDLY; the shared formula with the shooter's Knockback and the teammate's Resistance, upward included; six friendly hits and four friendly headshots build no chain and eliminate no one; a friendly hit interrupts the shooter's chain on an enemy.
 - Unit `test_knockback_levels` (PBZ-046): through Builds levels, the BALANCE.md §4 table (100, 200, 50, 100, 150 %); Resistance 0-20 each level reduces less than the one before, never immune at 2·10⁹; equal high levels give the base and one more Knockback level exceeds it; direction unchanged; Knockback 1000 limited to 60 m/s with a counted diagnostic.
 - ENet duel `host_knock`/`client_knock` (regression `knock`, ENet only also `knock_impaired`). The client is re-placed on the lane before each single shot, and the host's chain is cleared so the five-hit rule never eliminates it. Measured, all at exactly 5.000 m/s along the ball's velocity at the contact:
   - three sideways torso hits from the lane: push (4.979, −0.454, 0) each, the same every time (CMB-10);
@@ -183,6 +191,13 @@ Real EOS: HUMAN TEST REQUIRED.
   - crouched 2 m below the head: (4.878, +1.099, 0);
   - PBZ-046, sideways with the host's Knockback and the client's Resistance levels: 4/0 pushed 10.000 m/s, 0/4 2.500, 4/4 5.000, 8/4 7.500 (CMB-12).
   - The client applied exactly the nine pushes the host sent. After the sideways pushes it slid to rest 1.48 m further, and its own position and the host's view agreed within 0.1 mm, with no movement correction.
+
+- ENet duel `host_friendly`/`client_friendly` (PBZ-047, regression `friendly`, ENet only also `friendly_impaired`). The host places the client on its own team in the lobby, then fires single shots at it on the lane, without clearing its chain. Measured, plain and with 80 ± 30 ms lag and 5 % loss:
+  - six body hits: (4.979, −0.454, 0), 5.000 m/s each;
+  - four headshots: (4.996, −0.189, 0), 5.000 m/s each;
+  - an upward boost from 2 m below the head: (4.873, +1.118, 0);
+  - with the host's Knockback 4: 10.000 m/s.
+  - All twelve were friendly hits: the host held no chain, nobody was eliminated, the client kept its life and saw no elimination, and it applied exactly the twelve pushes the host sent (CMB-13).
 
 Real EOS and how knockback feels: HUMAN TEST REQUIRED.
 

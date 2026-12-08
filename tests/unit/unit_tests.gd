@@ -4422,3 +4422,55 @@ func test_knockback_levels() -> void:
 	Builds.set_levels("ka", {})
 	Builds.set_levels("kb", {})
 	Session.is_host = was_host
+
+
+## PBZ-047 (CMB-13): a teammate's ball pushes with the shared formula (friendly boosting) but never
+## counts: any number of friendly hits or headshots leaves no chain and no elimination, and a
+## friendly hit interrupts the shooter's chain on an enemy.
+func test_friendly_knockback() -> void:
+	var body := ProjectileFlight.Kind.BODY
+	var head := ProjectileFlight.Kind.HEAD
+	var saved_teams := Groups.teams.duplicate()
+	var saved_enabled := Groups.config.teams_enabled
+	Groups.config.teams_enabled = true
+	Groups.teams = {fa = 0, fb = 0, fc = 1}
+	check(Combat.pushes("fa", {kind = body, target = "fb"}, true) and Combat.pushes("fa", {kind = head, target = "fb"}, true)
+		and Combat.pushes("fa", {kind = body, target = "fc"}, true) and not Combat.pushes("fa", {kind = body, target = "fb"}, false)
+		and not Combat.pushes("fa", {kind = ProjectileFlight.Kind.WORLD, target = ""}, true),
+		"friendly knockback: body and head impacts push teammates and enemies alike; not departed players or misses")
+	check(Combat.outcome_of("fa", {kind = head, target = "fb"}, true, Groups.are_teammates("fa", "fb")) == Combat.Outcome.FRIENDLY
+		and Combat.outcome_of("fa", {kind = head, target = "fc"}, true, Groups.are_teammates("fa", "fc")) == Combat.Outcome.ENEMY_HIT,
+		"friendly knockback: a teammate's hit is FRIENDLY, an opponent's an enemy hit")
+	var was_host := Session.is_host
+	Session.is_host = true  # Builds levels are host-owned
+	Builds.set_levels("fa", {BalanceIds.Upgrade.KNOCKBACK: 4})
+	Builds.set_levels("fb", {BalanceIds.Upgrade.RESISTANCE: 4})
+	var up := Vector3(0.2, 1, 0)
+	var boost: Vector3 = Combat.impact_for("fa", "fb", up)
+	Builds.set_levels("fb", {})
+	var plain: Vector3 = Combat.impact_for("fa", "fb", up)
+	check(absf(boost.length() - Balance.active().base_impact_delta_v) < 0.0001 and boost.normalized().is_equal_approx(up.normalized())
+		and absf(plain.length() - 2.0 * Balance.active().base_impact_delta_v) < 0.0001,
+		"friendly knockback: the shared formula (shooter's Knockback, teammate's Resistance), upward boosts included; got %s, %s" % [str(boost), str(plain)])
+	Builds.set_levels("fa", {})
+	Combat._reset()
+	var eliminations := int(Combat.stats.eliminations)
+	var announced: Array = []
+	var listen := func(victim: String, _attacker: String, _cause: StringName, _event: int) -> void: announced.append(victim)
+	Combat.eliminated.connect(listen)
+	for i in 6:
+		Combat.apply("fa", Combat.Outcome.FRIENDLY, "fb", false)
+	for i in 4:
+		Combat.apply("fa", Combat.Outcome.FRIENDLY, "fb", true)
+	check(Combat.chains.chain_of("fa").is_empty() and int(Combat.stats.eliminations) == eliminations and announced.is_empty(),
+		"friendly knockback: six friendly hits and four friendly headshots build no chain and eliminate no one")
+	for i in 4:
+		Combat.apply("fa", Combat.Outcome.ENEMY_HIT, "fc", false)
+	Combat.apply("fa", Combat.Outcome.FRIENDLY, "fb", false)
+	var next := Combat.apply("fa", Combat.Outcome.ENEMY_HIT, "fc", false)
+	check(int(next.hits) == 1 and not bool(next.eliminated), "friendly knockback: a friendly hit interrupts the shooter's chain on an enemy")
+	Combat.eliminated.disconnect(listen)
+	Combat._reset()
+	Session.is_host = was_host
+	Groups.teams = saved_teams
+	Groups.config.teams_enabled = saved_enabled

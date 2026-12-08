@@ -4,7 +4,7 @@ extends RefCounted
 ## diagnostics"): runs a range of seeds through a generator and aggregates what happened, for the
 ## sweep tool (tools/gen_sweep.gd) and regression tests: statuses, retries, rejections per stage and
 ## per reason, fallback and failed seeds, time per arena and work per stage, and (PBZ-105) the
-## objective modes of the accepted arenas with their zones. Seeds are
+## objective modes of the accepted arenas with their zones, and (PBZ-109) their loot. Seeds are
 ## first … first + count − 1, generation player counts cycling through low … high. A diagnostic
 ## harness, not generation code: it times each call (GenResult.elapsed_usec) from outside
 ## game/generation, whose code reads no clock (PBZ-088).
@@ -38,6 +38,13 @@ var objective_modes: Array[int] = [0, 0, 0, 0]
 var objectives_cut := 0
 var zones := 0
 var elevated_zones := 0
+## PBZ-109: loot items per kind (LootKit.KINDS order), money placed and budgeted, arenas without
+## loot and arenas where a planned special item found no site.
+var loot_kinds: Array[int] = [0, 0, 0, 0, 0]
+var loot_worth := 0
+var loot_budget := 0
+var loot_empty := 0
+var loot_missed := 0
 var hard_zones := 0
 
 
@@ -91,6 +98,15 @@ func add(seed_value: int, players: int, result: GenResult) -> void:
 		for note in result.notes:
 			if note.begins_with("objectives:") and note.contains("(drawn "):
 				objectives_cut += 1
+			if note.begins_with("loot:") and note.contains("(no site for "):
+				loot_missed += 1
+		var loot: Dictionary = result.definition.get("loot", LootKit.none())
+		var kinds := LootKit.counts(loot)
+		for k in kinds.size():
+			loot_kinds[k] += kinds[k]
+		loot_worth += LootKit.total(loot)
+		loot_budget += int(loot.get("budget", 0))
+		loot_empty += 1 if (loot.get("items", []) as Array).is_empty() else 0
 
 
 ## Mean, 95th percentile and worst time per arena (ms).
@@ -133,6 +149,11 @@ func report(label: String, slow := 5) -> String:
 		modes.append("%s %d" % [ObjectiveKit.MODES[k], objective_modes[k]])
 	lines.append("  objectives: %s · fewer than drawn %d · zones %d (elevated %d, skilled or upgrade routes %d)" % [" · ".join(modes),
 		objectives_cut, zones, elevated_zones, hard_zones])
+	var kinds: PackedStringArray = []
+	for k in LootKit.KINDS.size():
+		kinds.append("%s %d" % [LootKit.KINDS[k], loot_kinds[k]])
+	lines.append("  loot: %s · worth %d of budget %d (%.1f %%) · arenas without loot %d · a special item without a site %d" % [" · ".join(kinds),
+		loot_worth, loot_budget, 100.0 * loot_worth / maxi(loot_budget, 1), loot_empty, loot_missed])
 	if not fallback_seeds.is_empty():
 		lines.append("  fallback seeds: %s" % "; ".join(fallback_seeds))
 	if not failed_seeds.is_empty():

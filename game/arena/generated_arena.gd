@@ -21,6 +21,11 @@ extends MatchWorld
 ##     order: a ring projected on the ground over the zone's disc and a faint upright wall around
 ##     its cylinder (development look until PBZ-180), shown while the zone is active
 ##     (set_zone_active; at build time its activation at the combat phase's start);
+##   - "Loot" (PBZ-109): one node "Loot_<id>" per loot item (LootKit), in record order, standing on its
+##     point: a gold coin (loose pickup), a chest, a locker, a small glowing pouch (hidden stash: a
+##     faint light, its subtle clue) or a large glowing chest (parkour treasure), without collision
+##     (walking over the item collects it, LootPickups; development look until PBZ-180); shown until
+##     collected (show_loot);
 ##   - "SpawnPoints": one Marker3D per spawn slot in slot order, facing the main area (PBZ-085);
 ##   - "RefillZones": the gas refill station of every slot (Area3D, group "refill_zone", meta
 ##     `spawn_slot`, its box; geometric checks only, so monitoring is off);
@@ -47,6 +52,15 @@ const ZONE_WALL_COLOUR := Color(1.0, 0.86, 0.2, 0.14)
 ## PBZ-107: a moving hill's next location (preview) at this share of the markers' transparency.
 const ZONE_PREVIEW_ALPHA := 0.4
 
+## PBZ-109 loot (development look until PBZ-180): gold, chest wood, locker metal, stash cloth; the
+## lights of stashes (a faint clue) and treasures.
+const LOOT_GOLD := Color(1.0, 0.78, 0.18)
+const LOOT_WOOD := Color(0.52, 0.31, 0.14)
+const LOOT_METAL := Color(0.36, 0.45, 0.58)
+const LOOT_CLOTH := Color(0.42, 0.3, 0.5)
+const STASH_LIGHT := 0.25
+const TREASURE_LIGHT := 1.2
+
 ## PBZ-100 portal group colours: hue of the first group, hue step between groups (PBZ-103 surfaces).
 const PORTAL_HUE := 0.78
 const PORTAL_HUE_STEP := 0.29
@@ -71,6 +85,7 @@ static var _airflow_material: StandardMaterial3D
 static var _arrow_material: StandardMaterial3D
 static var _pad_texture: GradientTexture2D
 static var _zone_material: StandardMaterial3D
+static var _loot_materials: Dictionary = {}
 
 ## The resolved descriptor and definition this arena was built from.
 var descriptor: GenDescriptor
@@ -86,6 +101,8 @@ var platforms: Array[MovingPlatform] = []
 var bridges: Array[CollapseBridge] = []
 ## PBZ-105: the scoring zones (ObjectiveKit; mode "none" on a combat-only arena).
 var objectives: Dictionary = ObjectiveKit.none()
+## PBZ-109: the loot (LootKit; no items on an arena without loot).
+var loot: Dictionary = LootKit.none()
 ## PBZ-100: the portals with their frames and link transforms (empty without portals).
 var portals := PortalNetwork.new()
 ## Respawn countdown camera positions by slot (PBZ-085 `view`; the countdown view, PBZ-139).
@@ -127,9 +144,11 @@ func setup(arena_descriptor: GenDescriptor, arena_definition: Dictionary, summar
 	add_child(_portal_nodes(portals))
 	objectives = definition.get("objectives", ObjectiveKit.none())
 	add_child(_objective_nodes(objectives))
+	loot = definition.get("loot", LootKit.none())
+	add_child(_loot_nodes(loot))
 	_spawn_nodes(definition["spawns"])
 	set_meta(&"arena_stats", {pieces = pieces.size(), hazards = hazards.size(), features = features.size(), spawns = spawn_points_count(),
-		zones = (objectives["zones"] as Array).size()})
+		zones = (objectives["zones"] as Array).size(), loot = (loot["items"] as Array).size()})
 	build_usec = Time.get_ticks_usec() - started
 	return ""
 
@@ -152,6 +171,9 @@ static func definition_error(d: Dictionary) -> String:
 	if problem != "":
 		return "features: " + problem
 	problem = ObjectiveKit.objectives_error(d.get("objectives", ObjectiveKit.none()))  # PBZ-105; absent before it: none
+	if problem != "":
+		return problem
+	problem = LootKit.loot_error(d.get("loot", LootKit.none()))  # PBZ-109; absent before it: none
 	if problem != "":
 		return problem
 	var bounds: Dictionary = d["bounds"]
@@ -475,6 +497,100 @@ func show_zone(index: int, on: bool, tint: Color, preview := false) -> void:
 	var wall := node.get_node_or_null("Wall") as MeshInstance3D
 	if wall != null and wall.material_override is StandardMaterial3D:
 		(wall.material_override as StandardMaterial3D).albedo_color = Color(tint, ZONE_WALL_COLOUR.a * faint)
+
+
+## PBZ-109: the arena's loot record (LootKit).
+func loot_record() -> Dictionary:
+	return loot
+
+
+## PBZ-109 (LootPickups): loot item `index` (record order) shown while `on`.
+func show_loot(index: int, on: bool) -> void:
+	var holder := get_node_or_null("Loot")
+	if holder != null and index >= 0 and index < holder.get_child_count():
+		(holder.get_child(index) as Node3D).visible = on
+
+
+func _loot_nodes(record: Dictionary) -> Node3D:
+	var holder := Node3D.new()
+	holder.name = "Loot"
+	for entry: Dictionary in record["items"]:
+		var node := Node3D.new()
+		node.name = "Loot_%s" % entry["id"]
+		node.position = entry["point"]
+		var kind := str(entry["kind"])
+		match kind:
+			"loose":
+				var coin := CylinderMesh.new()
+				coin.top_radius = 0.2
+				coin.bottom_radius = 0.2
+				coin.height = 0.06
+				coin.radial_segments = 20
+				coin.rings = 1
+				for k in 2:
+					var piece := _loot_mesh(coin, "gold", Vector3(0.0, 0.42 + 0.1 * k, 0.0))
+					piece.rotation = Vector3(PI / 2.0, 0.6 * k, 0.0)
+					node.add_child(piece)
+			"chest", "treasure":
+				var scale := 1.3 if kind == "treasure" else 1.0
+				var box := BoxMesh.new()
+				box.size = Vector3(0.9, 0.55, 0.6) * scale
+				node.add_child(_loot_mesh(box, "gold" if kind == "treasure" else "wood", Vector3(0.0, 0.275 * scale, 0.0)))
+				var band := BoxMesh.new()
+				band.size = Vector3(0.94, 0.08, 0.64) * scale
+				node.add_child(_loot_mesh(band, "wood" if kind == "treasure" else "gold", Vector3(0.0, 0.5 * scale, 0.0)))
+				if kind == "treasure":
+					node.add_child(_loot_light(TREASURE_LIGHT, 4.0, 0.9))
+			"locker":
+				var body := BoxMesh.new()
+				body.size = Vector3(0.6, 1.5, 0.5)
+				node.add_child(_loot_mesh(body, "metal", Vector3(0.0, 0.75, 0.0)))
+				var handle := BoxMesh.new()
+				handle.size = Vector3(0.06, 0.3, 0.06)
+				node.add_child(_loot_mesh(handle, "gold", Vector3(0.18, 0.85, 0.28)))
+			"stash":
+				var pouch := SphereMesh.new()
+				pouch.radius = 0.25
+				pouch.height = 0.38
+				pouch.radial_segments = 12
+				pouch.rings = 6
+				node.add_child(_loot_mesh(pouch, "cloth", Vector3(0.0, 0.19, 0.0)))
+				node.add_child(_loot_light(STASH_LIGHT, 2.0, 0.4))
+		holder.add_child(node)
+	return holder
+
+
+static func _loot_mesh(mesh: Mesh, look: String, at: Vector3) -> MeshInstance3D:
+	var part := MeshInstance3D.new()
+	part.mesh = mesh
+	part.position = at
+	part.material_override = loot_material(look)
+	return part
+
+
+static func _loot_light(energy: float, reach: float, height: float) -> OmniLight3D:
+	var light := OmniLight3D.new()
+	light.light_color = LOOT_GOLD
+	light.light_energy = energy
+	light.omni_range = reach
+	light.position = Vector3(0.0, height, 0.0)
+	light.shadow_enabled = false
+	return light
+
+
+## PBZ-109: the shared loot materials ("gold", "wood", "metal", "cloth").
+static func loot_material(look: String) -> StandardMaterial3D:
+	if not _loot_materials.has(look):
+		var m := StandardMaterial3D.new()
+		m.albedo_color = {"gold": LOOT_GOLD, "wood": LOOT_WOOD, "metal": LOOT_METAL, "cloth": LOOT_CLOTH}.get(look, LOOT_GOLD)
+		if look == "gold":
+			m.metallic = 0.8
+			m.roughness = 0.3
+			m.emission_enabled = true
+			m.emission = LOOT_GOLD
+			m.emission_energy_multiplier = 0.35
+		_loot_materials[look] = m
+	return _loot_materials[look]
 
 
 func _spawn_nodes(records: Array) -> void:

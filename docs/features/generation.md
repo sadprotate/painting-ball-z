@@ -886,7 +886,6 @@ Then per portal: usable ground in front of it ("portal<k> has no usable ground i
 - **The mountain families keep no portals.** Frames need level ground. Plinths on slopes would make every site a jump-only step, and the mountains' theme is sliding and climbing. Portal-heavy layouts belong to the six families with level ground; revisit after playtests if wanted.
 
 **Outstanding:**
-- Loot placement on the routes model (PBZ-109); objective zones use it since PBZ-105.
 - Portal-heavy arenas in play (readability, orientation, spawn pressure through portals): HUMAN TEST REQUIRED.
 - Rendering cost with many portals in view: with PBZ-158 (PERF-02).
 
@@ -896,7 +895,7 @@ Then per portal: usable ground in front of it ("portal<k> has no usable ground i
 
 **Code:**
 - `game/generation/objective_kit.gd` (`ObjectiveKit`): the record, `contains`, `active` (the schedule), `objectives_error`, `summary`.
-- `game/generation/stages/gen_objective_stage.gd` (`GenObjectiveStage`, stage `objectives`, stream `objectives`; last in `ArenaGenerator.standard()`, after `routes`).
+- `game/generation/stages/gen_objective_stage.gd` (`GenObjectiveStage`, stage `objectives`, stream `objectives`; in `ArenaGenerator.standard()` after `routes`, before `loot`).
 - `GeneratedArena`: the `objectives` record, the `Objectives` markers, `set_zone_active`, `describe()` (" · 2 hills"); `definition_error` checks the record.
 - `GenSweep`: objective counts in sweep reports; `tools/arena_map.gd`: zones as gold rings (a sequential hill's later locations paler).
 - In play (occupancy, contest, points, tinted markers): objectives.md (PBZ-106).
@@ -930,7 +929,7 @@ Then per portal: usable ground in front of it ("portal<k> has no usable ground i
 **Measured (development PC, shared with a running game):**
 - `tools/gen_sweep.gd --seeds=300` (default profile): 300 generated, no fallback or failure, 3 rejected candidates (all topology: islands extent); objectives none 95, single 92, sequential 65, multiple 48 (weights 35/30/20/15), 4 arenas with fewer zones than drawn; 402 zones, 62 elevated, 5 on skilled or upgrade routes; the stage costs 2 498 work units per accepted arena on average (spawns 54 357; budget 1 000 000); time per arena mean 400 ms, 95th percentile 1.14 s, worst 2.84 s (seed 237), on the shared PC under varying load. Timed apart on the five slowest seeds, the stage adds 0–120 ms (seed 294: 560 ms with it, 440 ms without; seeds 237 and 230 equal within noise).
 - 40 seeds (4 players, scratch probe): none 10, single 15, sequential 9, multiple 6; one sequential draw on a 37.5 m island arena had no site (none); 57 zones, 14 elevated, tags walk 52, baseline 4, upgrade 1; at most 7 938 work units in the stage.
-- Unit test, modes in turn, 2 arenas per family: 16 arenas (none 5, single 4, sequential 3, multiple 4), 24 zones, 6 elevated, 1 with fewer zones than drawn; 17.9 s with replays (debug build).
+- Unit test, modes in turn, 2 arenas per family: 16 arenas (none 5, single 4, sequential 3, multiple 4), 24 zones, 6 elevated, 1 with fewer zones than drawn; 17.9 s with replays (debug build). Since PBZ-109's profile change (other arenas for the same seeds): none 5, single 4, sequential 4, multiple 3, 24 zones, 11 elevated, 1 on a skilled or upgrade route, 1 with fewer zones than drawn.
 
 **Tests:**
 - Unit `test_gen_objectives`:
@@ -952,6 +951,67 @@ Then per portal: usable ground in front of it ("portal<k> has no usable ground i
 **Outstanding:**
 - The HUD (PBZ-130), the final zone look (PBZ-180), recovery of objective state (PBZ-114).
 - Zones in play (readability of rings and walls, elevated and difficult zones, radius per player count): HUMAN TEST REQUIRED; the markers' GPU look NOT RUN (headless only).
+
+## Loot (PBZ-109)
+
+**Purpose (PROCEDURAL_GENERATION.md §3 step 7 and §11 "Generate loose pickups, chests, lockers and hidden stashes ... Some loot is obvious; some is hidden or on challenging parkour routes ... Do not place loot inside collision or unreachable areas unless intentionally discoverable", GAME.md §10, BALANCE.md §10.1, GEN-11, ECO-02):** every arena carries money to find, scaled by the player count: loose pickups, chests, lockers and hidden stashes, some in plain sight, some hidden with a subtle clue, some on parkour routes or raised ground. Nothing lies inside geometry, outside the arena or on ground without a way there and back; where the terrain does not fit, the arena gets less loot rather than loot in invalid places. Collecting it in play: objectives.md "Loot (PBZ-109)".
+
+**Code:**
+- `game/generation/loot_kit.gd` (`LootKit`): the record, `item`, `contains` (the pickup volume), `reward_of`, `total`, `counts`, `loot_error`.
+- `game/generation/stages/gen_loot_stage.gd` (`GenLootStage`, stage `loot`, stream `loot`; last in `ArenaGenerator.standard()`, after `objectives`).
+- `BalanceConfig.loot_budget_for` (the budget formula's one definition; `loot_budget` delegates to it).
+- `GeneratedArena`: the `loot` record, the `Loot` nodes, `loot_record()`, `show_loot(index, on)`, `arena_stats.loot`; `definition_error` checks the record. `MatchWorld` (other maps): no loot.
+- `GenSweep`: loot per kind, money placed against the budget, arenas where a planned special item found no site.
+
+**Configuration** (generation profile, `BalanceConfig` group "Economy", BALANCE.md §10.1, provisional):
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `loot_budget_base`, `loot_budget_per_player`, `loot_budget_variation` | 80, 30, 0.25 | budget (base + per player × generation players) × (1 ± variation): two players 105–175, eight 240–400 |
+| `loot_loose_value`, `loot_chest_value`, `loot_stash_value`, `loot_treasure_value` | 15, 40, 65, 100 | money per loose pickup, chest or locker, hidden stash, parkour treasure |
+| `loot_treasure_chance` | 0.6 | chance of a parkour treasure (added) |
+| `loot_max_stashes` | 2 | hidden stashes drawn from 0 to this (added) |
+| `loot_max_chests` | 2 | chests or lockers drawn from 1 to this (added) |
+
+Validation refuses a treasure chance outside 0–1, stashes or chests outside 0–8, a budget variation outside 0–0.9, a negative budget term and values outside 0–`LootKit.MAX_VALUE` (100 000).
+
+**Record (`loot`, every arena):** {`budget` (the money aimed at), `items`: [{`id` "loot<k>" (k: its index and its claim bit in `Economy`), `kind` (`LootKit.KINDS`: "loose", "chest", "locker", "stash", "treasure"), `point` (the ground point it stands on, quantized like terrain pieces), `value` (money), `tag` (route difficulty of its ground: walk, baseline, skilled or upgrade)}]}, in placement order (treasure, stashes, chests and lockers, loose pickups). A locker is a chest's reward with another look (`reward_of`). Pickup volume: feet within 1 m of the point horizontally and from 0.5 m below to 1.6 m above it (`contains`). Definitions without the record (before PBZ-109) have no loot. `loot_error` refuses a budget or value outside 0–100 000, more than 64 items, an id that is not "loot<index>", an unknown kind, a nonfinite or out-of-range point, a non-integer value and a tag "none".
+
+**Stage (`GenLootStage`):**
+- **Draws first.** The budget (`loot_budget_for` with a drawn unit), then the plan: a treasure with `loot_treasure_chance`, 0 to `loot_max_stashes` stashes, 1 to `loot_max_chests` chests (each a locker with chance 0.4), then a placement salt. The plan is trimmed from its end (chests, then stashes, then the treasure) until its value fits the budget; the rest of the budget becomes loose pickups. The stream's use never depends on the terrain.
+- **Sites.** The reach model of the finished arena (the routes model on arenas with portals, the reach stage's otherwise), on a lattice of 2 cells (1 m), wider on huge arenas so at most about 6000 cells are considered: every usable layer (under roofs too) of a region with a route there and back (tag below none) that is escapable, clear of lava (1.5 m), of every feature's reach (1 m; moving platforms and bridges along their whole path), of the spawn slots (3 m) and of the objective zones (1 m beyond their radius). Classes: easy (a walk or baseline route), hard (a skilled or upgrade route, or raised above its surroundings by the objective stage's test at 3 m: a roof, a plateau, a peak), covered (no open sky above: under a roof, an arch, an overhang), main area or outskirts.
+- **Placement**, in plan order, each item at least 3 m from the others: the treasure on a hard site; a stash on a covered site, else on the outskirts; chests and lockers on easy ground, else anywhere; loose pickups on easy ground (every third anywhere, so some lie on parkour routes), else anywhere. Among a class's sites, the one farthest from the items so far (counted up to 12 m) plus a jitter below 4 m (from the salt, per site and item) wins: loot spreads over the arena, deterministically. A special item without a fitting site pays its value into the loose pickups ("(no site for …)" in the note); when sites run out the arena has less loot. At most 64 items.
+- **Never rejects** a candidate (except an exhausted work budget, like every stage); an arena with no site has no loot.
+- Note: "loot: 3 items worth 120 of 130 (0 treasure, 1 stash, 0 chest, 1 locker, 1 loose; 1498 sites, 3 hard, 0 covered)" (seed 5000, two players: the 10 left is less than a loose pickup).
+
+**Arena (development look until PBZ-180):** `Loot/Loot_<id>` per item, in record order, without collision: two gold coins (loose), a wooden chest with a gold band, a blue-grey locker, a small cloth pouch with a faint gold light (the stash's subtle clue: 0.25 energy, 2 m) or a large gold chest with a bright light (the treasure: 1.2 energy, 4 m). Lights cast no shadows. `show_loot(index, on)` hides a collected item (LootPickups).
+
+**Measured (development PC, shared with a running game):**
+- `tools/gen_sweep.gd --seeds=200` (default profile): 200 generated, no fallback or failure; every arena has loot; 1 643 items: loose 1 208, chest 113, locker 78, stash 154, treasure 90; 44 770 of a 46 160 budget placed (97.0 %); 43 arenas with a special item without a fitting site, its value paid out as loose pickups (in an 80-seed probe all 17 such items were treasures: arenas without raised or difficult ground). The stage costs 23 832 work units per accepted arena on average (spawns 50 349; budget 1 000 000); time per arena mean 394 ms, 95th percentile 1.08 s (the objective sweep of PBZ-105: 400 ms and 1.14 s on the same shared PC, so no measurable change).
+- 24 seeds (scratch probe, 2–8 players): every arena with loot, 231 items (189 loose, 14 chest, 8 locker, 11 stash, 9 treasure), 5 330 of 5 469 placed.
+- Layouts sent to clients (descriptor replication) carry the record: at most 64 small items.
+
+**Tests:**
+- Unit `test_gen_loot`:
+  - the profile keys and the budget formula (two players 105/140/175 at the variation's ends and middle, eight 320), out-of-range and negative plans refused;
+  - `LootKit`: the pickup volume's edges, rewards, totals, counts; twelve malformed records refused;
+  - controlled terrain (reach stage, then the loot stage): on a 40 m plate with a raised 7 m block, a roof slab on pillars, a lava pool and a spawn, a full plan places the treasure on raised ground (the block or the roof top), the stash under the roof, chests and loose pickups on walking ground, every item at least 3 m apart and clear of the spawn, the lava and the hill, within the budget; deterministic; a flat plate has no hard site (the treasure's value becomes loose pickups); a 3 m plate around the spawn has no site and no loot;
+  - 9 generated arenas (2, 4 and 8 players): valid records within the budget, items on usable ground apart and clear of lava, features, spawns and zones, deterministic; the arena's `Loot` nodes match the record and `show_loot` hides and shows them (`_loot_problem`).
+- ENet pair `loot_gen` (objectives.md "Loot (PBZ-109)"): PASS clean and with 80 ± 30 ms lag and 5 % loss.
+
+**Decisions:** PBZ-109:
+- **The plan is drawn before the terrain is read** and placement uses a salted jitter, not the stream, so the stream's use is fixed by the profile and the loot never shifts other stages' draws.
+- **Hidden means covered or on the outskirts with a faint light** (a subtle visual clue; an audio clue can come with the loot sounds, PBZ-148); **parkour means a hard site**: a skilled or upgrade route or raised ground, the same classes the objective stage uses.
+- **A treasure is a fifth kind** (`loot_treasure_value`, BALANCE.md §10.1's "large treasure"), drawn with `loot_treasure_chance` (added); chests and lockers share a value and differ in look only.
+- **Less loot rather than loot in invalid places:** an unplaced special item's value moves to loose pickups on valid ground; when sites run out, the rest of the budget is dropped (BALANCE.md §10.1).
+- **Loot keeps clear of spawns and hills** (3 m and 1 m beyond the radius): no money on a spawn pad or inside a scoring zone, so hills and loot stay separate strategies (GAME.md §10).
+- **No respawn and no runtime state in the record:** what has been collected is the economy's claims bitset (PBZ-061); the record is seed data only.
+- **New profile keys change every arena.** The loot keys enter the generation profile's digest, which is part of the request bytes keying every stream, so each seed now yields a different arena than before PBZ-109 (as with every generation task's new keys; the generator version stays 1 until the first distributed build). Seed numbers quoted in earlier sections describe the arenas of their time; the tests search their seeds afresh. The new arenas exposed an over-strict check in `test_gen_pads` (a circle around a moving platform's path middle instead of its swept path; corrected).
+
+**Outstanding:**
+- Final loot models and materials (PBZ-180), pickup effects and sounds and a possible audio clue for stashes (PBZ-148), the HUD's loot notices (PBZ-130).
+- Covered sites are rare (none on many arenas), so most stashes lie on the outskirts: revisit after playtests if they are too easy to find.
+- Loot placement in play (finding hidden stashes, parkour treasures worth the climb, the amount per player count): HUMAN TEST REQUIRED; the items' GPU look NOT RUN (headless only).
 
 ## Rejections, fallback and diagnostics (PBZ-087)
 

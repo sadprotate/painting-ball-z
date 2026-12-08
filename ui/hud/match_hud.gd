@@ -21,8 +21,11 @@ extends Control
 ## PBZ-106: the objective lines under it ("Hill: your team", "Hill 2: contested"; Objectives.hud_text)
 ## until the arcade HUD (PBZ-130); PBZ-107: "· moves in 12 s" for a moving hill and the notice "The
 ## hill moved!" when it moves.
+## PBZ-109: the notice "Chest +40" when this player collects loot (LootPickups.collected).
 
 const NOTICE_SECONDS := 4.0
+## PBZ-109: the loot notice's name of each kind (LootKit.KINDS).
+const LOOT_NAMES := {"loose": "Money", "chest": "Chest", "locker": "Locker", "stash": "Hidden stash", "treasure": "Treasure"}
 const INDICATOR_REFRESH_SEC := 0.25
 
 var _crosshair: _Crosshair
@@ -123,6 +126,7 @@ func _ready() -> void:
 	WorldSync.player_recovered.connect(_on_player_recovered)
 	Combat.eliminated.connect(_on_combat_elimination)
 	Objectives.relocated.connect(func(_index: int) -> void: show_notice("The hill moved!"))  # PBZ-107
+	LootPickups.collected.connect(_on_loot_collected)  # PBZ-109
 
 
 func _process(delta: float) -> void:
@@ -172,6 +176,15 @@ static func indicator_text() -> String:
 
 
 ## Short message at the top of the screen (e.g. out-of-bounds recovery).
+## PBZ-109: this player's own pickups.
+func _on_loot_collected(arena: int, index: int, user: String, value: int) -> void:
+	if user != Session.local_user_id() or arena != MatchArena.serial or WorldSync.world == null:
+		return
+	var items: Array = WorldSync.world.loot_record().get("items", [])
+	var kind := str((items[index] as Dictionary).get("kind", "loose")) if index < items.size() else "loose"
+	show_notice("%s +%d" % [LOOT_NAMES.get(kind, "Loot"), value])
+
+
 func show_notice(text: String) -> void:
 	_notice.text = text
 	_notice.modulate.a = 1.0

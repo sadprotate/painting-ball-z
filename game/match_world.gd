@@ -171,6 +171,16 @@ func show_zone(_index: int, _on: bool, _tint: Color, _preview := false) -> void:
 	pass
 
 
+## PBZ-109: the map's loot (LootKit; GeneratedArena): none on other maps.
+func loot_record() -> Dictionary:
+	return LootKit.none()
+
+
+## PBZ-109: shows loot item `index` of loot_record() while `on` (GeneratedArena).
+func show_loot(_index: int, _on: bool) -> void:
+	pass
+
+
 ## PBZ-035: whether spawn `index` has a gas refill zone.
 func has_refill_zone(index: int) -> bool:
 	return _refill_boxes.has(_spawn_key(index))

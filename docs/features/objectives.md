@@ -1,6 +1,6 @@
 # Objectives (Painting Ball Z)
 
-Objective zones in play: King of the Hill occupancy and contest (PBZ-106), the moving hill's relocation (PBZ-107) and objective removals (PBZ-108). Where the zones come from (modes, placement, the sequential schedule, markers) is generation.md "Objective zones (PBZ-105)"; the points they give are recorded by the scoring ledgers (match.md "Scoring ledgers"). Intended behaviour: GAME.md §10 and §17 "KOTH teammates", BALANCE.md §9.
+Objective zones in play: King of the Hill occupancy and contest (PBZ-106), the moving hill's relocation (PBZ-107) and objective removals (PBZ-108); collecting the arena's loot (PBZ-109). Where the zones come from (modes, placement, the sequential schedule, markers) is generation.md "Objective zones (PBZ-105)"; the points they give are recorded by the scoring ledgers (match.md "Scoring ledgers"). Intended behaviour: GAME.md §10 and §17 "KOTH teammates", BALANCE.md §9.
 
 ## Occupancy and contest (PBZ-106)
 
@@ -96,3 +96,29 @@ A credited push is consumed: walking back in and out again earns nothing without
 - **The push must land while the victim is inside:** a hit just before entering, followed by a voluntary exit, is no removal.
 - **Pushes, not hits:** the knockback the host actually sent is the displacement; a hit that pushed nothing (a protected or reserved player) cannot remove.
 - **Host teleports end occupancy:** respawns, recoveries and fixtures move a player without an enemy's displacement.
+
+## Loot (PBZ-109)
+
+**Purpose (GAME.md §10 "Walk over loot to collect automatically; no mandatory interaction button ... Host awards each pickup once according to its generated identity and sharing policy; prevent duplicate collections during simultaneous contact", §11, BALANCE.md §10.1, GEN-11, ECO-02):** walking over an arena's loot collects it, once, decided by the host; the money goes to the collector's wallet (or its team's, with shared income); collected items disappear on every peer.
+
+**Files:** `game/match/loot_pickups.gd` (`LootPickups` autoload, after `Objectives`); `Economy.host_claim_loot` and the claims bitset (progression.md "Atomic accounting and loot claims (PBZ-061)"); `MatchWorld.loot_record()` / `show_loot()` with their `GeneratedArena` versions; the loot record and placement: generation.md "Loot (PBZ-109)"; the HUD's placeholder notice in `MatchHud`; F3 line "Loot:".
+
+**Collection (host, every physics frame):** while loot can be collected (`LootPickups.can_collect`: the combat phase, live, not paused by a recovery freeze, not the endless arena) in the current arena, once the economy's claims belong to it (`Economy.loot_arena`, set when the arena changes): each uncollected item goes to the first player, by stable id, whose feet (body origin) are in its pickup volume (`LootKit.contains`) and who may collect (`LootPickups.eligible`: a connected roster player, not away, in play in the current arena, alive; spawn protection does not prevent it, GAME.md §11). The claim is `Economy.host_claim_loot(user, arena, index, value)`: the claim bit and the money (the item's value, divided among the collector's current teammates when shared income is on, PBZ-062) apply together in one audited transfer, or not at all. Positions are the host's view (its own simulation and remote players' accepted states).
+
+**Once only:** the claim bit is the item's identity. Two players on an item in the same frame: the first by stable id takes it, the other is never tried; a later frame, a repeated message or a new host replaying the step finds the bit set and is refused there (`stats.refused` counts refusals of an attempted claim). Nothing respawns within a round; a new arena clears the claims (BALANCE.md §10.1: one-time per round).
+
+**Replication:** the claims bitset travels with the wallets in the `economy` section (PBZ-061), so a claim and its money arrive together. Every peer derives what it shows from it: an item shows until its bit is set; in the endless arena none shows (its terrain stays). The host also sends every peer a reliable `_rpc_collected(arena, index, user, value)` (validated: positive arena, index and value in range, a user id) that emits `collected`, used only for feedback (the HUD notice "Chest +40" for the collector); the claim never depends on it.
+
+**Authority and recovery:** host only; no client request exists (walking is the request). The claims recover with the wallets after a host change; a new host's first step sees the claimed bits and cannot pay an item twice. Reconnection and host migration during a round with loot, shared income and endless are integrated and tested by PBZ-110.
+
+**Diagnostics:** F3 "Loot: 3/8 collected (95 of 170) · host: 3 claims, 0 refused · 3 announced, 0 received" (" · endless: none" in the endless arena).
+
+**Tests:**
+- ENet `loot_gen` (`bash tests/e2e/run_pair.sh <godot> <dir> host_loot_gen:client_loot_gen --provider=enet`, regression `loot_gen`, ENet only also `loot_gen_impaired`): one long round, objectives off on both peers, on the first developer seed from 4100 whose two-player arena at gravity ×1 has three items on walking ground (seed 4102: 8 items, 7 loose and a stash, worth 170 of a 172 budget). (A) The host steps onto the first item: claimed for it, its wallet +15, one `collected` event naming it. (B) The host places the client on the second: claimed for the client, its wallet +15; the client sees its own event, the money and the item hidden. (C) Both on the third at once: claimed once, by the host (first by stable id), one wallet +15, one claim, nothing refused. (D) Both stand on collected items again: nothing more, the economy's audit holds. The client shows the three collected items hidden and the five others; both return to the lobby. F3: "3/8 collected (95 of 170) · host: 3 claims, 0 refused · 3 announced, 0 received"; the client "3 received". PASS clean and with 80 ± 30 ms lag and 5 % loss.
+- Unit `test_wallet_accounting` (PBZ-061): the claim rules themselves (simultaneous and repeated claims, other arenas, shop, endless).
+- Not covered here: loot with several teams and shared income in a live session, collection through portals, the notice's and items' readability (HUMAN TEST REQUIRED), recovery during a round with loot (PBZ-110).
+
+**Decisions:** PBZ-109:
+- **The host checks positions each physics frame** rather than trusting a client's pickup request: walking is the request, so there is nothing to forge or replay, and simultaneous contact has one deterministic winner (the lower stable id); BALANCE.md does not specify the order.
+- **Visibility is derived from the replicated claims**, not from the announcement, so a lost or late message cannot leave an item shown or hidden wrongly.
+- **No loot in the endless arena:** the items are hidden and nothing is collected (BALANCE.md §10.1 "no income for ... endless arena").

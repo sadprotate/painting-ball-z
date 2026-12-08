@@ -275,6 +275,12 @@ extends Resource
 @export var loot_budget_base := 80
 @export var loot_budget_per_player := 30
 @export_range(0.0, 0.9, 0.01) var loot_budget_variation := 0.25
+## PBZ-109 (generation.md "Loot"): an arena's planned special items before the loose pickups fill
+## its budget: a parkour treasure with this chance, up to this many hidden stashes, one to this many
+## chests (or lockers).
+@export_range(0.0, 1.0, 0.01) var loot_treasure_chance := 0.6
+@export_range(0, 8, 1) var loot_max_stashes := 2
+@export_range(0, 8, 1) var loot_max_chests := 2
 
 @export_group("Presentation")
 @export_range(0.01, 2.0, 0.01, "suffix:s") var hitmarker_seconds := 0.15
@@ -305,7 +311,10 @@ func generation_values() -> Dictionary:
 		objective_mode_weights = objective_mode_weights, multiple_zone_count = [multiple_zone_count.x, multiple_zone_count.y],
 		sequential_zone_count = sequential_zone_count, sequential_zone_seconds = sequential_zone_seconds, hill_radius = hill_radius,
 		hill_radius_per_player = hill_radius_per_player, hill_min_radius = hill_min_radius, elevated_hill_chance = elevated_hill_chance,
-		gravity_multipliers = gravity_multipliers, gravity_weights = gravity_weights, movement = reach_movement()}
+		gravity_multipliers = gravity_multipliers, gravity_weights = gravity_weights, movement = reach_movement(),
+		loot_values = [loot_loose_value, loot_chest_value, loot_stash_value, loot_treasure_value],
+		loot_budget = [loot_budget_base, loot_budget_per_player, loot_budget_variation], loot_treasure_chance = loot_treasure_chance,
+		loot_max_stashes = loot_max_stashes, loot_max_chests = loot_max_chests}
 
 
 ## PBZ-086: the movement the reachability model assumes (GenReach): base gait, gravity, jump and
@@ -655,8 +664,14 @@ func loot_value(source: BalanceIds.Reward) -> int:
 
 ## Loot budget of one arena; `unit` in [0, 1] comes from the arena's deterministic generator.
 func loot_budget(players: int, unit: float) -> int:
-	var base := float(loot_budget_base + loot_budget_per_player * maxi(players, 0))
-	return maxi(0, roundi(base * (1.0 + loot_budget_variation * (2.0 * clampf(unit, 0.0, 1.0) - 1.0))))
+	return loot_budget_for(loot_budget_base, loot_budget_per_player, loot_budget_variation, players, unit)
+
+
+## PBZ-109: the loot budget's formula for the generator (which reads its profile values, not this
+## resource): (base + per_player × players) × (1 + variation × (2 × unit − 1)), never negative.
+static func loot_budget_for(base: int, per_player: int, variation: float, players: int, unit: float) -> int:
+	var sum := float(base + per_player * maxi(players, 0))
+	return maxi(0, roundi(sum * (1.0 + variation * (2.0 * clampf(unit, 0.0, 1.0) - 1.0))))
 
 
 func fighter_reward(eligible_combat_score: int) -> int:
@@ -778,6 +793,13 @@ func validate() -> PackedStringArray:
 		errors.append("removal_max_push_angle must be between 90 and 180")
 	if not is_finite(relocation_warning_seconds) or relocation_warning_seconds < 0.0 or relocation_warning_seconds > ObjectiveKit.MAX_PERIOD:
 		errors.append("relocation_warning_seconds must be between 0 and %d" % int(ObjectiveKit.MAX_PERIOD))
+	if (not is_finite(loot_treasure_chance) or loot_treasure_chance < 0.0 or loot_treasure_chance > 1.0 or loot_max_stashes < 0
+			or loot_max_stashes > 8 or loot_max_chests < 0 or loot_max_chests > 8 or not is_finite(loot_budget_variation)
+			or loot_budget_variation < 0.0 or loot_budget_variation > 0.9 or loot_budget_base < 0 or loot_budget_per_player < 0
+			or mini(mini(loot_loose_value, loot_chest_value), mini(loot_stash_value, loot_treasure_value)) < 0
+			or maxi(maxi(loot_loose_value, loot_chest_value), maxi(loot_stash_value, loot_treasure_value)) > LootKit.MAX_VALUE):
+		errors.append("loot plan out of range (treasure chance 0–1, 0–8 stashes and chests, budget variation 0–0.9, no negative budget, values 0–%d)"
+			% LootKit.MAX_VALUE)
 	if (not is_finite(hill_radius) or not is_finite(hill_min_radius) or not is_finite(hill_radius_per_player) or hill_min_radius < 0.5
 			or hill_radius < hill_min_radius or hill_radius_per_player < 0.0
 			or hill_radius + hill_radius_per_player * 6.0 > ObjectiveKit.MAX_RADIUS):  # eight players: six beyond two

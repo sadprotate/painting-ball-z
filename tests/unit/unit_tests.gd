@@ -5991,6 +5991,188 @@ func test_gen_objectives() -> void:
 ## "" when a generated definition's objectives (PBZ-105) are valid for the drawn mode (or fewer
 ## zones), each zone standing on the terrain at its centre with its cylinder around that ground,
 ## clear of lava, features and spawns, and the zones apart.
+## PBZ-109 (PROCEDURAL_GENERATION.md §3 step 7 and §11, GAME.md §10, BALANCE.md §10.1, GEN-11, ECO-02;
+## generation.md "Loot"): LootKit (pickup volume, rewards, record checks), the loot profile and
+## budget formula, GenLootStage on controlled terrain (the parkour treasure on raised ground: a
+## block or a roof top; the stash under the roof, chests and loose pickups on walking ground, apart, clear of the spawn, the
+## lava and the hill, the budget kept, nothing where no ground fits) and on generated arenas (valid,
+## deterministic, within the budget, apart and clear, the arena's pickup nodes).
+func test_gen_loot() -> void:
+	var cfg := Balance.active()
+	var values := cfg.generation_values()
+	var bad := cfg.duplicate() as BalanceConfig
+	bad.loot_treasure_chance = 1.5
+	bad.loot_max_stashes = 9
+	var refused := " | ".join(bad.validate())
+	var negatives := 0
+	for key: String in ["loot_treasure_chance", "loot_max_stashes", "loot_max_chests", "loot_chest_value", "loot_budget_per_player",
+			"loot_budget_variation"]:
+		var negative := cfg.duplicate() as BalanceConfig
+		negative.set(key, -1 if typeof(negative.get(key)) == TYPE_INT else -0.1)
+		negatives += 1 if " | ".join(negative.validate()).contains("loot plan") else 0
+	var budgets := [BalanceConfig.loot_budget_for(80, 30, 0.25, 2, 0.0), BalanceConfig.loot_budget_for(80, 30, 0.25, 2, 0.5),
+		BalanceConfig.loot_budget_for(80, 30, 0.25, 2, 1.0), BalanceConfig.loot_budget_for(80, 30, 0.25, 8, 0.5), cfg.loot_budget(8, 0.5)]
+	check(values.get("loot_values") == [cfg.loot_loose_value, cfg.loot_chest_value, cfg.loot_stash_value, cfg.loot_treasure_value]
+		and values.get("loot_budget") == [cfg.loot_budget_base, cfg.loot_budget_per_player, cfg.loot_budget_variation]
+		and values.get("loot_treasure_chance") == cfg.loot_treasure_chance and values.get("loot_max_stashes") == cfg.loot_max_stashes
+		and values.get("loot_max_chests") == cfg.loot_max_chests and budgets == [105, 140, 175, 320, 320] and refused.contains("loot plan")
+		and negatives == 6
+		and cfg.validate().is_empty(),
+		"loot: the loot values are in the generation profile, the budget is (80 + 30 × players) ± 25 %% %s, out-of-range and negative plans refused" % str(budgets))
+	# LootKit: the pickup volume, rewards, totals and record checks.
+	var coin := LootKit.item(0, "loose", Vector3(1, 2, 3), 15, "walk")
+	var box := LootKit.item(1, "locker", Vector3(-4, 0, 0), 40, "baseline")
+	var inside := LootKit.contains(coin, Vector3(1.99, 2, 3)) and LootKit.contains(coin, Vector3(1, 1.5, 3)) and LootKit.contains(coin, Vector3(1, 3.6, 3))
+	var outside := LootKit.contains(coin, Vector3(2.01, 2, 3)) or LootKit.contains(coin, Vector3(1, 1.49, 3)) or LootKit.contains(coin, Vector3(1, 3.61, 3))
+	var record := {"budget": 60, "items": [coin, box]}
+	var broken: Array = [{"budget": -1, "items": []}, {"budget": 60}, {"budget": 60.5, "items": []}, {"budget": 60, "items": [box]},
+		{"budget": 60, "items": [coin.merged({"kind": "gem"}, true)]}, {"budget": 60, "items": [coin.merged({"point": Vector3(NAN, 0, 0)}, true)]},
+		{"budget": 60, "items": [coin.merged({"point": Vector3(1e6, 0, 0)}, true)]}, {"budget": 60, "items": [coin.merged({"value": -5}, true)]},
+		{"budget": 60, "items": [coin.merged({"value": 15.0}, true)]}, {"budget": 60, "items": [coin.merged({"tag": "none"}, true)]}, "loot"]
+	var many: Array = []
+	for k in LootKit.MAX_ITEMS + 1:
+		many.append(LootKit.item(k, "loose", Vector3.ZERO, 15, "walk"))
+	broken.append({"budget": 60, "items": many})
+	var refusals: Array = broken.map(func(l: Variant) -> String: return LootKit.loot_error(l))
+	check(inside and not outside and LootKit.loot_error(record) == "" and LootKit.loot_error(LootKit.none()) == "" and not refusals.has("")
+		and LootKit.total(record) == 55 and LootKit.counts(record) == [1, 0, 1, 0, 0] and LootKit.reward_of("locker") == BalanceIds.Reward.LOOT_CHEST
+		and LootKit.reward_of("stash") == BalanceIds.Reward.LOOT_STASH and LootKit.reward_of("treasure") == BalanceIds.Reward.LOOT_TREASURE
+		and LootKit.reward_of("gem") == BalanceIds.Reward.NONE and str(box["id"]) == "loot1",
+		"loot: an item's pickup volume is 1 m around its point from 0.5 m below to 1.6 m above; valid records pass, %d malformed ones are refused (%s)" % [
+			broken.size(), " | ".join(PackedStringArray(refusals))])
+	# The stage on controlled terrain: a plate with a raised block, a roof and a lava pool.
+	var plate := TerrainKit.box(Vector3(0, -1, 0), Vector3(40, 2, 40))
+	var block := TerrainKit.box(Vector3(12, 1.25, 12), Vector3(7, 2.5, 7), 0.0, "stone", "structure")
+	var roof := TerrainKit.box(Vector3(-12, 3.6, 12), Vector3(7, 0.4, 7), 0.0, "stone", "structure")
+	var lava := HazardKit.lava("lava0", Vector3(12, 0, -12), [Vector2(9, -15), Vector2(15, -15), Vector2(15, -9), Vector2(9, -9)], 0.5)
+	var loot_run := func(seed_value: int, pieces: Array, overrides: Dictionary, spawn_at: Vector3) -> Array:
+		var ctx := GenContext.create(GenDescriptor.create(seed_value, 2), 0, false, 100000000)
+		ctx.values = values.duplicate()
+		ctx.values.merge(overrides, true)
+		var spawns := [{"id": "spawn0", "slot": 0, "position": spawn_at + Vector3(0, GenSpawnStage.LIFT, 0), "yaw": 0.0,
+			"refill": {"center": spawn_at + Vector3(0, 1.2, 0), "size": GenSpawnStage.REFILL_SIZE}, "view": spawn_at + Vector3(0, 3, 4)}]
+		ctx.definition = {"terrain": pieces, "hazards": [lava] if pieces.size() > 1 else [], "features": [],
+			"main_area": {"points": [Vector3.ZERO], "radius": 6.0}, "spawns": spawns, "gravity": 1.0,
+			"bounds": {"center": Vector3.ZERO, "size": Vector3(60, 40, 60)}}
+		for stage: GenStage in [GenReachStage.new(), GenObjectiveStage.new(), GenLootStage.new()]:
+			ctx.stage = stage.stage_name
+			var why := stage.run(ctx)
+			if why != "":
+				return [why, {}, "", {}]
+		var note := ""
+		for line in ctx.notes:
+			if line.begins_with("loot"):
+				note = line
+		return ["", ctx.definition.get("loot", {}), note, ctx.definition.get("objectives", {})]
+	var plan := {"loot_budget": [400, 0, 0.0], "loot_treasure_chance": 1.0, "loot_max_stashes": 1, "loot_max_chests": 2,
+		"objective_mode_weights": PackedFloat64Array([0.0, 1.0, 0.0, 0.0]), "elevated_hill_chance": 0.0}
+	var run: Array = []
+	var spawn_at := Vector3(-15, 0, -15)
+	for seed_value in range(109100, 109120):
+		run = loot_run.call(seed_value, [plate, block, roof], plan, spawn_at)
+		if run[0] != "" or LootKit.counts(run[1])[3] == 1:
+			break
+	var items: Array = (run[1] as Dictionary).get("items", [])
+	var by_kind := func(kind: String) -> Array: return items.filter(func(i: Dictionary) -> bool: return str(i["kind"]) == kind)
+	var treasure: Array = by_kind.call("treasure")
+	var stash: Array = by_kind.call("stash")
+	var t_at: Vector3 = (treasure[0] as Dictionary)["point"] if treasure.size() == 1 else Vector3.INF
+	var s_at: Vector3 = (stash[0] as Dictionary)["point"] if stash.size() == 1 else Vector3.INF
+	var hill: Array = (run[3] as Dictionary).get("zones", [])
+	var problem := _loot_problem(run[1], [spawn_at], [lava], hill)
+	var specials: int = 100 + 65 + 40 * (by_kind.call("chest").size() + by_kind.call("locker").size())
+	var on_block := absf(t_at.y - 2.5) < 0.01 and absf(t_at.x - 12.0) <= 3.5 and absf(t_at.z - 12.0) <= 3.5
+	var on_roof := absf(t_at.y - 3.8) < 0.01 and absf(t_at.x + 12.0) <= 3.5 and absf(t_at.z - 12.0) <= 3.5
+	check(run[0] == "" and problem == "" and treasure.size() == 1 and (on_block or on_roof)
+		and str(treasure[0]["tag"]) != "walk" and stash.size() == 1 and absf(s_at.y) < 0.01 and absf(s_at.x + 12.0) <= 3.5 and absf(s_at.z - 12.0) <= 3.5
+		and LootKit.total(run[1]) <= 400 and by_kind.call("loose").size() == (400 - specials) / 15 and int((run[1] as Dictionary)["budget"]) == 400
+		and items.all(func(i: Dictionary) -> bool: return [0.0, 2.5, 3.8].any(func(h: float) -> bool: return absf((i["point"] as Vector3).y - h) < 0.01)),
+		"loot: the treasure on raised ground (%s), the stash under the roof, chests and %d loose pickups on the ground, apart, clear of the spawn, the lava and the hill, within a budget of 400 (%s; %s)" % [
+			str(t_at), by_kind.call("loose").size(), problem, run[2]])
+	var again: Array = loot_run.call(109100, [plate, block, roof], plan, spawn_at)
+	var first: Array = loot_run.call(109100, [plate, block, roof], plan, spawn_at)
+	var flat: Array = loot_run.call(109100, [plate], plan, spawn_at)
+	var tiny: Array = loot_run.call(109100, [TerrainKit.box(Vector3(0, -1, 0), Vector3(3, 2, 3))], plan, Vector3.ZERO)
+	var flat_kinds := LootKit.counts(flat[1])
+	check(again[1] == first[1] and flat[0] == "" and flat_kinds[4] == 0 and str(flat[2]).contains("no site for treasure")
+		and LootKit.total(flat[1]) <= 400 and LootKit.total(flat[1]) >= 400 - 15 and tiny[0] == "" and ((tiny[1] as Dictionary)["items"] as Array).is_empty(),
+		"loot: the same request places the same loot; without raised ground the treasure's value becomes loose pickups (%s); no ground, no loot (%s %s)" % [flat[2], tiny[0], tiny[2]])
+	# Generated arenas: valid, deterministic, within the budget, apart and clear; the pickup nodes.
+	var problems: PackedStringArray = []
+	var totals := [0, 0, 0, 0, 0]
+	var worth := 0
+	var gen := ArenaGenerator.standard()
+	var shown := false
+	for k in 9:
+		var desc := GenDescriptor.create(109000 + k * 7, [2, 4, 8][k % 3])
+		var result := gen.generate(desc)
+		if not result.ok():
+			problems.append("seed %d: %s" % [desc.seed_value, result.error])
+			continue
+		var def := result.definition
+		var loot: Dictionary = def.get("loot", {})
+		var base := float(cfg.loot_budget_base + cfg.loot_budget_per_player * desc.players)
+		var why := _loot_problem(loot, (def["spawns"] as Array).map(func(sp: Dictionary) -> Vector3: return sp["position"]), def["hazards"],
+			(def.get("objectives", ObjectiveKit.none()) as Dictionary)["zones"])
+		if why == "" and (int(loot["budget"]) < floori(base * (1.0 - cfg.loot_budget_variation)) or int(loot["budget"]) > ceili(base * (1.0 + cfg.loot_budget_variation))):
+			why = "budget %d outside the formula's range" % int(loot["budget"])
+		if why == "" and (loot["items"] as Array).any(func(i: Dictionary) -> bool:
+				return int(i["value"]) != cfg.loot_value(LootKit.reward_of(str(i["kind"])))):
+			why = "an item's value is not its kind's denomination"
+		if why == "" and gen.generate(GenDescriptor.create(desc.seed_value, desc.players)).definition.get("loot") != loot:
+			why = "not deterministic"
+		if why == "" and not shown:
+			var arena := (load(GeneratedArena.SCENE) as PackedScene).instantiate() as GeneratedArena
+			var built := arena.setup(result.descriptor, def, result.summary())
+			var holder := arena.get_node_or_null("Loot")
+			var count := (loot["items"] as Array).size()
+			if built != "" or holder == null or holder.get_child_count() != count or arena.loot_record() != loot:
+				why = "arena loot nodes: %s" % built
+			elif count > 0:
+				arena.show_loot(0, false)
+				if (holder.get_child(0) as Node3D).visible or str(holder.get_child(0).name) != "Loot_loot0" or not (holder.get_child(count - 1) as Node3D).visible:
+					why = "show_loot"
+				shown = true
+			arena.free()
+		if why != "":
+			problems.append("seed %d (%d players): %s" % [desc.seed_value, desc.players, why])
+		var c := LootKit.counts(loot)
+		for i in 5:
+			totals[i] += c[i]
+		worth += LootKit.total(loot)
+	check(problems.is_empty() and shown and totals[0] > 0 and worth > 0,
+		"loot: 9 generated arenas (2, 4, 8 players) with valid, deterministic loot within the budget, apart and clear, built as pickup nodes (kinds %s, worth %d) %s" % [
+			str(totals), worth, " | ".join(problems)])
+
+
+## Why `loot` breaks the placement rules ("" when it keeps them): a valid record within its budget,
+## items GenLootStage.ITEM_GAP apart, clear of `spawn_points`, `lava` and `zones`.
+func _loot_problem(loot: Dictionary, spawn_points: Array, lava: Array, zones: Array) -> String:
+	var problem := LootKit.loot_error(loot)
+	if problem != "":
+		return problem
+	if LootKit.total(loot) > int(loot["budget"]):
+		return "worth %d over the budget %d" % [LootKit.total(loot), int(loot["budget"])]
+	var items: Array = loot["items"]
+	for a in items.size():
+		var at: Vector3 = items[a]["point"]
+		var c := Vector2(at.x, at.z)
+		for b in range(a + 1, items.size()):
+			if at.distance_to(items[b]["point"]) < GenLootStage.ITEM_GAP - 0.01:
+				return "items %d and %d too close" % [a, b]
+		for spawn: Vector3 in spawn_points:
+			if c.distance_to(Vector2(spawn.x, spawn.z)) < GenLootStage.SPAWN_GAP - 0.01:
+				return "item %d by a spawn" % a
+		for hazard: Dictionary in lava:
+			if HazardKit.horizontal_distance(hazard, c) < GenLootStage.LAVA_GAP - 0.01:
+				return "item %d by the lava" % a
+		for zone: Dictionary in zones:
+			var z: Vector3 = zone["center"]
+			if c.distance_to(Vector2(z.x, z.z)) < float(zone["radius"]) + GenLootStage.ZONE_GAP - 0.01:
+				return "item %d in a hill" % a
+	return ""
+
+
 func _objectives_problem(def: Dictionary, drawn: String) -> String:
 	var record: Dictionary = def.get("objectives", {})
 	var problem := ObjectiveKit.objectives_error(record)
@@ -6084,7 +6266,10 @@ func test_objective_occupancy() -> void:
 	check(per_zone == ["0:ann", "1:bea", "0:ann", "1:bea"] and both.is_empty() and ffa.status_of(0) == ZoneScoring.Status.CONTESTED
 		and ffa.status_of(1) == ZoneScoring.Status.EMPTY and at.is_empty() and trio.status_of(0) == ZoneScoring.Status.CONTESTED,
 		"OBJ-03: in free-for-all each holder of a zone earns alone, two zones score at once, two or three distinct players contest %s" % str(per_zone))
-	# Objectives: eligibility and sides on real bodies (outside a session: in play everywhere).
+	# Objectives: eligibility and sides on real bodies (outside a session: in play everywhere). The
+	# state is set, not assumed: Session._reset_session() keeps it, so earlier lobby tests leave LOBBY.
+	var saved_state := Session.state
+	Session.state = Session.State.MAIN_MENU
 	var saved_enabled := Groups.config.teams_enabled
 	var saved_teams := Groups.teams.duplicate()
 	Groups.config.teams_enabled = true
@@ -6104,6 +6289,11 @@ func test_objective_occupancy() -> void:
 	for user: String in spots:
 		(bodies[user] as PlayerCharacter).global_position = spots[user]
 	var everyone := Objectives.occupants_in([zone, far], bodies)
+	var why_not := []
+	for user: String in ["ann", "bea", "dan"]:
+		var body := bodies[user] as PlayerCharacter
+		why_not.append("%s: tree %s, session %s, in play %s, alive %s, protected %s, at %s" % [user, body.is_inside_tree(), Session.is_in_session(),
+			MatchArena.in_play(user), Respawns.alive(user), Respawns.is_protected(user), str(body.global_position)])
 	Respawns.counting["dan"] = Time.get_ticks_msec() + 5000
 	var dan_dead := Objectives.occupants_in([zone, far], bodies)
 	Respawns.counting.erase("dan")
@@ -6117,7 +6307,8 @@ func test_objective_occupancy() -> void:
 	check(everyone == [[["ann", 0], ["bea", 0], ["dan", 1]], []] and dan_dead == [[["ann", 0], ["bea", 0]], []]
 		and dan_protected == dan_dead and not protected_eligible and Objectives.eligible("dan", bodies["dan"])
 		and ffa_sides == [[["ann", "ann"], ["bea", "bea"], ["dan", "dan"]]] and not Objectives.eligible("ann", null),
-		"Objectives: occupants are the players inside the cylinder (not 0.1 m beyond its edge nor above its top) with their team, or themselves in free-for-all; a player counting down or spawn-protected neither scores nor contests %s" % str(everyone))
+		"Objectives: occupants are the players inside the cylinder (not 0.1 m beyond its edge nor above its top) with their team, or themselves in free-for-all; a player counting down or spawn-protected neither scores nor contests %s (%s)" % [str(everyone), "; ".join(PackedStringArray(why_not))])
+	Session.state = saved_state
 	root.queue_free()
 	# The wire form: a round trip, the widest state in one EOS packet, malformed states refused.
 	var state := ZoneScoring.new(3)
@@ -12021,8 +12212,9 @@ func _pads_problem(def: Dictionary, stats: Dictionary) -> String:
 		for other: Dictionary in features:
 			if other == record:
 				continue
-			var c: Vector3 = other["center"]
-			if Vector2(target.x, target.z).distance_to(Vector2(c.x, c.z)) < GenFeatureStage.feature_reach(other) + GenPadStage.FEATURE_GAP + GenPadStage.LANDING_RADIUS - 0.01:
+			# Moving platforms and bridges by their swept path (a circle around the path's middle would
+			# also cover ground beside a long path: seed 63658 since PBZ-109's profile change).
+			if GenObjectiveStage.feature_distance(other, Vector2(target.x, target.z)) < GenPadStage.FEATURE_GAP + GenPadStage.LANDING_RADIUS - 0.01:
 				return "%s: lands on %s" % [record["id"], other["id"]]
 	stats["pads"] = int(stats["pads"]) + records.size()
 	return ""

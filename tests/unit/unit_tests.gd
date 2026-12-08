@@ -6145,6 +6145,24 @@ func test_gen_loot() -> void:
 			str(totals), worth, " | ".join(problems)])
 
 
+## PBZ-110 (ECO-07): LootPickups' announcements are validated (arena, index, user id, value) and
+## counted; a missing body is never eligible (live collection: the loot_gen and loot_rounds_gen pairs).
+func test_loot_pickups() -> void:
+	var before: Dictionary = LootPickups.stats.duplicate()
+	var heard: Array = []
+	var on_collected := func(arena: int, index: int, user: String, value: int) -> void: heard.append([arena, index, user, value])
+	LootPickups.collected.connect(on_collected)
+	for bad: Array in [[0, 1, "ann", 15], [3, -1, "ann", 15], [3, Economy.MAX_LOOT, "ann", 15], [3, 1, "", 15], [3, 1, "ann", -1],
+			[3, 1, "ann", LootKit.MAX_VALUE + 1]]:
+		LootPickups._rpc_collected(bad[0], bad[1], bad[2], bad[3])
+	LootPickups._rpc_collected(3, 1, "ann", 15)
+	LootPickups.collected.disconnect(on_collected)
+	var refused := int(LootPickups.stats.bad) - int(before.bad)
+	var received := int(LootPickups.stats.received) - int(before.received)
+	check(not Session.is_host and refused == 6 and received == 1 and heard == [[3, 1, "ann", 15]] and not LootPickups.eligible("ann", null),
+		"loot pickups: six malformed announcements refused, a valid one heard once; no body, no pickup (%d refused, %d received)" % [refused, received])
+
+
 ## Why `loot` breaks the placement rules ("" when it keeps them): a valid record within its budget,
 ## items GenLootStage.ITEM_GAP apart, clear of `spawn_points`, `lava` and `zones`.
 func _loot_problem(loot: Dictionary, spawn_points: Array, lava: Array, zones: Array) -> String:

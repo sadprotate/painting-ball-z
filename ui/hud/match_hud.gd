@@ -178,11 +178,16 @@ static func indicator_text() -> String:
 ## Short message at the top of the screen (e.g. out-of-bounds recovery).
 ## PBZ-109: this player's own pickups.
 func _on_loot_collected(arena: int, index: int, user: String, value: int) -> void:
-	if user != Session.local_user_id() or arena != MatchArena.serial or WorldSync.world == null:
+	var mine := Session.local_user_id()
+	var shared := Economy.shared_income() and Groups.are_teammates(mine, user)  # PBZ-110: the team's money too
+	if (user != mine and not shared) or arena != MatchArena.serial or WorldSync.world == null:
 		return
 	var items: Array = WorldSync.world.loot_record().get("items", [])
 	var kind := str((items[index] as Dictionary).get("kind", "loose")) if index < items.size() else "loose"
-	show_notice("%s +%d" % [LOOT_NAMES.get(kind, "Loot"), value])
+	var text := "%s +%d" % [LOOT_NAMES.get(kind, "Loot"), value]
+	if shared:
+		text = ("%s (shared)" if user == mine else "Teammate: %s (shared)") % text
+	show_notice(text)
 
 
 func show_notice(text: String) -> void:

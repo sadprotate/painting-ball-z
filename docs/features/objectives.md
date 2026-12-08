@@ -1,6 +1,6 @@
 # Objectives (Painting Ball Z)
 
-Objective zones in play: King of the Hill occupancy and contest (PBZ-106), the moving hill's relocation (PBZ-107) and objective removals (PBZ-108); collecting the arena's loot (PBZ-109). Where the zones come from (modes, placement, the sequential schedule, markers) is generation.md "Objective zones (PBZ-105)"; the points they give are recorded by the scoring ledgers (match.md "Scoring ledgers"). Intended behaviour: GAME.md §10 and §17 "KOTH teammates", BALANCE.md §9.
+Objective zones in play: King of the Hill occupancy and contest (PBZ-106), the moving hill's relocation (PBZ-107) and objective removals (PBZ-108); collecting the arena's loot (PBZ-109), once per round and once only (PBZ-110). Where the zones come from (modes, placement, the sequential schedule, markers) is generation.md "Objective zones (PBZ-105)"; the points they give are recorded by the scoring ledgers (match.md "Scoring ledgers"). Intended behaviour: GAME.md §10 and §17 "KOTH teammates", BALANCE.md §9.
 
 ## Occupancy and contest (PBZ-106)
 
@@ -109,16 +109,38 @@ A credited push is consumed: walking back in and out again earns nothing without
 
 **Replication:** the claims bitset travels with the wallets in the `economy` section (PBZ-061), so a claim and its money arrive together. Every peer derives what it shows from it: an item shows until its bit is set; in the endless arena none shows (its terrain stays). The host also sends every peer a reliable `_rpc_collected(arena, index, user, value)` (validated: positive arena, index and value in range, a user id) that emits `collected`, used only for feedback (the HUD notice "Chest +40" for the collector); the claim never depends on it.
 
-**Authority and recovery:** host only; no client request exists (walking is the request). The claims recover with the wallets after a host change; a new host's first step sees the claimed bits and cannot pay an item twice. Reconnection and host migration during a round with loot, shared income and endless are integrated and tested by PBZ-110.
+**Authority and recovery:** host only; no client request exists (walking is the request). The claims recover with the wallets after a host change; a new host's first step sees the claimed bits and cannot pay an item twice. Reconnection, shared income, the round's end and endless: "Once per round, once only (PBZ-110)" below; a host change during live combat with loot: PBZ-114.
 
 **Diagnostics:** F3 "Loot: 3/8 collected (95 of 170) · host: 3 claims, 0 refused · 3 announced, 0 received" (" · endless: none" in the endless arena).
 
 **Tests:**
 - ENet `loot_gen` (`bash tests/e2e/run_pair.sh <godot> <dir> host_loot_gen:client_loot_gen --provider=enet`, regression `loot_gen`, ENet only also `loot_gen_impaired`): one long round, objectives off on both peers, on the first developer seed from 4100 whose two-player arena at gravity ×1 has three items on walking ground (seed 4102: 8 items, 7 loose and a stash, worth 170 of a 172 budget). (A) The host steps onto the first item: claimed for it, its wallet +15, one `collected` event naming it. (B) The host places the client on the second: claimed for the client, its wallet +15; the client sees its own event, the money and the item hidden. (C) Both on the third at once: claimed once, by the host (first by stable id), one wallet +15, one claim, nothing refused. (D) Both stand on collected items again: nothing more, the economy's audit holds. The client shows the three collected items hidden and the five others; both return to the lobby. F3: "3/8 collected (95 of 170) · host: 3 claims, 0 refused · 3 announced, 0 received"; the client "3 received". PASS clean and with 80 ± 30 ms lag and 5 % loss.
 - Unit `test_wallet_accounting` (PBZ-061): the claim rules themselves (simultaneous and repeated claims, other arenas, shop, endless).
-- Not covered here: loot with several teams and shared income in a live session, collection through portals, the notice's and items' readability (HUMAN TEST REQUIRED), recovery during a round with loot (PBZ-110).
+- Not covered here: collection through portals, the notice's and items' readability (HUMAN TEST REQUIRED); reconnection, shared income and rounds: `loot_rounds_gen` (PBZ-110).
 
 **Decisions:** PBZ-109:
 - **The host checks positions each physics frame** rather than trusting a client's pickup request: walking is the request, so there is nothing to forge or replay, and simultaneous contact has one deterministic winner (the lower stable id); BALANCE.md does not specify the order.
 - **Visibility is derived from the replicated claims**, not from the announcement, so a lost or late message cannot leave an item shown or hidden wrongly.
 - **No loot in the endless arena:** the items are hidden and nothing is collected (BALANCE.md §10.1 "no income for ... endless arena").
+
+## Once per round, once only (PBZ-110)
+
+**Purpose (GAME.md §10 "all loot, large or small, is collected once per round; nothing respawns within a round. No loot earning in endless mode", §12 "Never give a reconnecting player extra money ... loot", BALANCE.md §10.1 and §10.2, ECO-07, GEN-11):** loot's money is paid exactly once per item and round, whoever collects it, through simultaneous contact, a reconnection, shared income and the round's end; each round's new arena brings fresh loot, the endless arena none.
+
+**Rules (PBZ-061 and PBZ-109 integrated):**
+- **Identity:** an item is (arena serial, index). Its claim bit lives in the economy section with the wallets; the bit and the money change in one transfer, so they replicate and recover together.
+- **Round lifecycle:** collection only in live combat (`LootPickups.can_collect`; `Economy.host_claim_loot` refuses any other phase and a frozen ledger itself), so after the round's end (results, shop, loading) standing on an item pays nothing. Only a new arena clears the claims (`MatchArena.arena_changed` → `Economy.host_begin_loot`): nothing respawns within a round, each round's arena starts with every item uncollected, and the previous arena's items can never be claimed again (another arena).
+- **Endless:** no item shows and nothing is collected; the economy is frozen.
+- **Reconnection:** an away (reserved) player is not eligible; on its return its wallet and the claims come back with the economy section, collected items stay hidden, and it collects the remaining items normally. A reconnection replays no announcement and no claim.
+- **Shared income:** a pickup's value is divided among the collector's current teammates inside its claim (rotating remainder, PBZ-062). The HUD notice says so: "Money +15 (shared)" for the collector, "Teammate: Money +15 (shared)" for its teammates (placeholder until PBZ-130).
+- **Host change:** a new host continues from the recovered claims and a replayed claim is refused there (PBZ-061's migration test); recovery during a live round with loot is completed by PBZ-114 and PBZ-120.
+
+**Tests:**
+- ENet `loot_rounds_gen` (`bash tests/e2e/run_pair.sh <godot> <dir> host_loot_rounds_gen:client_loot_rounds_gen --provider=enet`, regression `loot_rounds_gen`, ENet only also `loot_rounds_gen_impaired`): host and client on one team with shared income, objectives off, two 90 s rounds; the first developer seed from 4100 whose two-player arena at gravity ×1 has four items on walking ground and whose next arena has one (seed 4102: 8 items, seven loose pickups and a stash, worth 170 of a 172 budget; the next arena 4 items worth 110). (A) The host collects an item: claimed once, 15 divided 8/7 between the teammates. (B) The client placed on another collects it, divided again; the client sees its own notice, its share and both items hidden. (C) The client's connection drops: while away it is not eligible; it reconnects with the same wallet, both claims and both items hidden, the audit holding. (D) Placed on a third item it collects it once: one notice, its share once. (E) Standing on collected items pays nothing. (F) After the round's end, standing on an uncollected item pays nothing. (G) The next round's arena starts with every item uncollected and shown and no claim; its first item on walking ground pays once, divided; the client shows every item but that one. Both return to the lobby. PASS clean and with 80 ± 30 ms lag and 5 % loss.
+- ENet `endless_gen` (match.md): in the endless arenas no item shows on either peer and the host standing on an item collects nothing: PASS.
+- Unit `test_loot_pickups`: six malformed announcements refused (arena, index, user id, value), a valid one heard once; no body, no pickup. PASS
+- Not covered here: loot across a host change during live combat (PBZ-114, PBZ-120), several teams sharing income in one live session (HUMAN TEST REQUIRED).
+
+**Decisions:** PBZ-110:
+- **The arena change is the only reset**, not the round's start or end: a round always has its own arena (PBZ-179), so "once per round" and "once per arena" coincide, and a reset tied to the arena cannot double up with a phase change.
+- **Teammates hear of a shared pickup** (their wallets change too), the collector's notice says it was shared; the full money feedback is PBZ-130's.

@@ -105,6 +105,7 @@ E2E_TIMEOUT=300 pair hill_gen host_hill_gen:client_hill_gen
 E2E_TIMEOUT=300 pair relocate_gen host_relocate_gen:client_relocate_gen
 E2E_TIMEOUT=300 pair removal_gen host_removal_gen:client_removal_gen
 E2E_TIMEOUT=300 pair loot_gen host_loot_gen:client_loot_gen
+E2E_TIMEOUT=300 pair loot_rounds_gen host_loot_rounds_gen:client_loot_rounds_gen
 pair teamswitch host_teamswitch:client_teamswitch
 # PBZ-053 (SES-04): death, 3 s countdown at the fixed spawn, no control, no target or obstacle, the next life at the respawn.
 pair respawn host_respawn:client_respawn
@@ -137,6 +138,7 @@ if [ "$P" = "enet" ]; then
 	E2E_TIMEOUT=300 pair relocate_gen_impaired host_relocate_gen:client_relocate_gen --net-impair=80,30,0.05
 	E2E_TIMEOUT=300 pair removal_gen_impaired host_removal_gen:client_removal_gen --net-impair=80,30,0.05
 	E2E_TIMEOUT=300 pair loot_gen_impaired host_loot_gen:client_loot_gen --net-impair=80,30,0.05
+	E2E_TIMEOUT=300 pair loot_rounds_gen_impaired host_loot_rounds_gen:client_loot_rounds_gen --net-impair=80,30,0.05
 	# PBZ-178 (NET-12, CMB-20): shot broadcast with four players at 20 shots/s under the same impairment;
 	# the eight-player variant is in docs/features/testing_diagnostics.md.
 	E2E_TIMEOUT=300 group shots host_shots client_shots,client_shots,client_shots --e2e-clients=3 --e2e-soak-sec=8 --net-impair=80,30,0.05

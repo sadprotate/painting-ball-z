@@ -513,7 +513,7 @@ Each peer computes it; nothing extra is sent. A rider's state carries the arena 
   - a random new arena is a new round of the same endless cycle (never the rotation's slot), announced, with money, builds and results unchanged and the economy frozen;
   - another version's seed is a new generation, announced, and an entered seed is its request;
   - the lobby ends endless play and clears the pending choice.
-- ENet e2e pair `endless_gen` (testing_diagnostics.md): after a three-map cycle, arena 4 (random), arena 5 (random) and arena 6 (the saved arena with its saved signature) on both PCs. Each change is a new endless round, with the old world freed and no stale collision; money (360 each) and builds are unchanged on both; the client was told twice.
+- ENet e2e pair `endless_gen` (testing_diagnostics.md): after a three-map cycle, arena 4 (random), arena 5 (random) and arena 6 (the saved arena with its saved signature) on both PCs. Each change is a new endless round, with the old world freed and no stale collision; money (360 each) and builds are unchanged on both; no loot shows on either peer and the host standing on an item collects nothing (PBZ-110); the client was told twice.
 
 **Decisions:** PBZ-071:
 - **A new round of the endless cycle,** not a special transition: the same loading barrier, cleanup and recovery as every round, and endless play stays in its own cycle index.

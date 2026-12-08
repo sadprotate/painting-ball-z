@@ -62,6 +62,7 @@ func _ready() -> void:
 	# PBZ-107: a moving hill across two peers (`_relocate_gen`, LAVA_TIMINGS);
 	# PBZ-108: objective removals across two peers (`_removal_gen`, LAVA_TIMINGS);
 	# PBZ-109: loot pickups across two peers (`_loot_gen`, LAVA_TIMINGS);
+	# PBZ-110: once-per-round loot through a reconnection and a second round (`_loot_rounds_gen`, LOOT_ROUND_TIMINGS);
 	# PBZ-055: spawn protection (`_protect`); PBZ-073: team switching (`_teamswitch`).
 	var role_name := str(_args.get("--e2e-role", ""))
 	# PBZ-051: every role but the phase and arena duels starts playing at once (developer test
@@ -95,6 +96,10 @@ func _ready() -> void:
 			# PBZ-106 (OBJ-02, OBJ-03), PBZ-108 (CMB-18): one hill, on both peers; the lava duel's long round.
 			MatchPhases.test_timings = LAVA_TIMINGS.duplicate()
 			Balance.active().objective_mode_weights = PackedFloat64Array([0.0, 1.0, 0.0, 0.0])
+		if role_name.ends_with("_loot_rounds_gen"):
+			# PBZ-110 (ECO-07, GEN-11): loot without objectives on both peers; two long rounds.
+			MatchPhases.test_timings = LOOT_ROUND_TIMINGS.duplicate()
+			Balance.active().objective_mode_weights = PackedFloat64Array([1.0, 0.0, 0.0, 0.0])
 		if role_name.ends_with("_loot_gen"):
 			# PBZ-109 (GEN-11, ECO-02): loot without objectives, on both peers; the lava duel's long round.
 			MatchPhases.test_timings = LAVA_TIMINGS.duplicate()
@@ -221,6 +226,8 @@ func _ready() -> void:
 		"host_relocate_gen": ok = await _host_relocate_gen()
 		"host_removal_gen": ok = await _host_removal_gen()
 		"host_loot_gen": ok = await _host_loot_gen()
+		"host_loot_rounds_gen": ok = await _host_loot_round()
+		"client_loot_rounds_gen": ok = await _client_loot_round()
 		"client_loot_gen": ok = await _client_loot_gen()
 		"client_removal_gen": ok = await _client_removal_gen()
 		"client_relocate_gen": ok = await _client_relocate_gen()
@@ -3255,10 +3262,12 @@ func _speak(seconds: float, amplitude: float) -> void:
 
 ## `same_team` (PBZ-047): the host places the client on its own team in the lobby (the client
 ## waits for that before it readies: a team change unreadies).
-func _host_until_active(same_team := false, wait_live := true) -> bool:
+func _host_until_active(same_team := false, wait_live := true, options: MatchOptions = null) -> bool:
 	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
 	Session.host_lobby({name = "E2E objects", public = false, capacity = 4, late_join = false})
 	if not await _step("lobby created", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+	if options != null and MatchSetup.host_set_options(options) != "":  # PBZ-110: e.g. shared income
+		return false
 	var file := FileAccess.open(_dir().path_join("code.txt"), FileAccess.WRITE)
 	file.store_string(Session.lobby_code())
 	file.close()
@@ -6497,6 +6506,15 @@ func _host_endless_gen() -> bool:
 		rows.append(_gen_identity())
 		ok = await _step("endless: arena %d replaced the previous world, which is gone" % k, func() -> bool:
 				return old != 0 and not is_instance_id_valid(old) and left == 0, 2) and ok
+	# PBZ-110 (BALANCE.md §10.1): no loot in the endless arena: none shown, standing on an item pays nothing.
+	var endless_items := _loot_items()
+	var endless_claims := int(LootPickups.stats.claims)
+	if not endless_items.is_empty():
+		WorldSync.teleport_player(Session.local_user_id(), (endless_items[0]["point"] as Vector3) + Vector3(0, 0.05, 0), 0.0)
+		await get_tree().create_timer(0.6).timeout
+	_log("endless: %d loot items, %d shown; %s" % [endless_items.size(), _loot_shown_count(), LootPickups.describe()])
+	ok = await _step("endless: no loot shown and none collected", func() -> bool:
+			return not LootPickups.can_collect() and int(LootPickups.stats.claims) == endless_claims and _loot_shown_count() == 0, 1) and ok
 	_log("endless: host %s; economy %s -> %s; %s" % [_identity_keys(rows), economy, _economy_key(), MatchArena.describe()])
 	ok = await _step("endless: arena 6 is the saved arena; money and builds unchanged, the economy frozen, still endless", func() -> bool:
 			return (MatchArena.resolution(6) == saved.to_bytes() and int(rows[2][1]) == 4400 and _economy_key() == economy and Economy.frozen()
@@ -6533,8 +6551,9 @@ func _client_endless_gen() -> bool:
 		ok = await _step("endless: arena %d replaced the previous world, which is gone" % k, func() -> bool:
 				return old != 0 and not is_instance_id_valid(old) and left == 0, 2) and ok
 	var told := lines.filter(func(l: String) -> bool: return l.begins_with("system:") and l.contains("new endless arena")).size()
-	_log("endless: client %s; economy %s -> %s; told %d times" % [_identity_keys(rows), economy, _economy_key(), told])
-	ok = ok and told == 2 and _economy_key() == economy and Economy.frozen() and MatchPhases.machine.endless
+	_log("endless: client %s; economy %s -> %s; told %d times; %d loot items, %d shown" % [_identity_keys(rows), economy, _economy_key(), told,
+		_loot_items().size(), _loot_shown_count()])
+	ok = ok and told == 2 and _economy_key() == economy and Economy.frozen() and MatchPhases.machine.endless and _loot_shown_count() == 0  # PBZ-110
 	_mark("endless_rows", "%s|%s|%s" % [_identity_keys(rows), economy, "ok" if ok else "fail"])
 	if not await _step("endless: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
 	_mark("endless_lobby", "ok" if ok else "fail")
@@ -7837,18 +7856,231 @@ func _client_hill_gen() -> bool:
 	return seen.size() == 3
 
 
+# --- PBZ-110: once-per-round loot and once-only rewards across two peers (ECO-07, GEN-11) ----------
+
+## PBZ-110 phase timings: two rounds long enough for their steps (the first spans a reconnection),
+## short results and shop.
+const LOOT_ROUND_TIMINGS := {overview = 0.0, countdown = 0.0, round = 90.0, results = 1.0, shop = 1.0, maps = 2, arena = 30.0,
+	respawn = 1.0, protection = 0.0}
+
+
+## PBZ-110: lobby options with shared team income on (team mode, the default).
+static func _shared_options() -> MatchOptions:
+	var options := MatchOptions.new()
+	options.shared_income = true
+	return options
+
+
+## PBZ-110: the first `count` items of `items` on walking or baseline ground (record order).
+static func _loot_walk_picks(items: Array, count: int) -> Array[int]:
+	var picks: Array[int] = []
+	for i in items.size():
+		if str(items[i]["tag"]) in ["walk", "baseline"] and picks.size() < count:
+			picks.append(i)
+	return picks
+
+
+## PBZ-110: whether loot item `index` of this peer's arena is shown.
+func _loot_shown(index: int) -> bool:
+	var holder := WorldSync.world.get_node_or_null("Loot") if WorldSync.world != null else null
+	return holder != null and index >= 0 and index < holder.get_child_count() and (holder.get_child(index) as Node3D).visible
+
+
+## PBZ-110: the loot items this peer shows.
+func _loot_shown_count() -> int:
+	var shown := 0
+	for i in _loot_items().size():
+		shown += 1 if _loot_shown(i) else 0
+	return shown
+
+
+## PBZ-110: true when no loot item of the current arena is claimed.
+static func _no_claims() -> bool:
+	for b in Economy.claimed:
+		if b != 0:
+			return false
+	return true
+
+
+## PBZ-110: true when the wallets of `users` (worth `before` each) grew by `value` together, divided
+## equally (one unit apart at most, BALANCE.md §10.2).
+static func _split_ok(before: Array, users: Array, value: int) -> bool:
+	var d0 := Economy.money(users[0]) - int(before[0])
+	var d1 := Economy.money(users[1]) - int(before[1])
+	return d0 + d1 == value and absi(d0 - d1) <= 1 and mini(d0, d1) >= 0
+
+
+## PBZ-110 (GAME.md §10, §13, BALANCE.md §10.1 and §10.2, ECO-07, GEN-11): loot is collected once
+## per round and its money paid once, through a reconnection and across rounds. Host and client on
+## one team with shared income, objectives off, on a generated arena with four items on walking
+## ground (the next round's arena with one): (A) the host collects the first item: claimed once,
+## its value divided between both wallets; (B) the client placed on the second collects it, divided
+## again; (C) the client's connection drops: while away it may not collect; it reconnects with the
+## same wallet and both items hidden; (D) placed on the third it collects it once (one notice, the
+## money once); (E) standing on collected items again pays nothing; (F) after the round's end an
+## uncollected item pays nothing; (G) the next round's new arena starts with every item uncollected
+## and shown, the previous claims gone, and its first item on walking ground pays once. The
+## economy's audit holds throughout.
+func _host_loot_round() -> bool:
+	MatchArena.test_seed = _loot_seed(4, 1)
+	if not await _host_until_active(true, false, _shared_options()): return false
+	if not await _step("loot round: combat on a generated arena with loot and shared income", func() -> bool:
+			return (MatchPhases.phase() == PhaseMachine.Phase.COMBAT and _loot_items().size() >= 4 and WorldSync.players.size() == 2
+				and WorldSync.local_player() != null and Economy.loot_arena == MatchArena.serial and Economy.shared_income()), 40): return false
+	var items := _loot_items()
+	var picks := _loot_walk_picks(items, 4)
+	var mine := Session.local_user_id()
+	var client := _other_user()
+	var both := [mine, client]
+	WorldSync.local_player().input.scripted = true
+	var events: Array = []
+	LootPickups.collected.connect(func(arena: int, index: int, user: String, value: int) -> void: events.append([arena, index, user, value]))
+	var away_eligible: Array = []
+	Session.roster_changed.connect(func() -> void:
+		if Session.is_away(client) and away_eligible.is_empty():
+			away_eligible.append(LootPickups.eligible(client, WorldSync.players.get(client))))
+	_log("loot round: seed %d, %d items %s worth %d of %d; picks %s" % [MatchArena.test_seed, items.size(), str(LootKit.counts(WorldSync.world.loot_record())),
+		LootKit.total(WorldSync.world.loot_record()), int(WorldSync.world.loot_record()["budget"]), str(picks)])
+	if picks.size() < 4:
+		return false
+	if (await _mark_wait("lr_ready", 30)).strip_edges() != "1": return false
+	var value := func(i: int) -> int: return int(items[i]["value"])
+	var spot := func(i: int) -> Vector3: return (items[i]["point"] as Vector3) + Vector3(0, 0.05, 0)
+	var ok := true
+	# (A) The host's pickup, divided with its teammate.
+	var before := [Economy.money(mine), Economy.money(client)]
+	WorldSync.teleport_player(mine, spot.call(picks[0]), 0.0)
+	ok = await _step("loot round (A): the host's pickup claimed once, its value divided between the teammates", func() -> bool:
+			return Economy.is_claimed(picks[0]) and events.size() == 1 and _split_ok(before, both, value.call(picks[0])) and Economy.audit(), 3) and ok
+	# (B) The client's pickup.
+	before = [Economy.money(mine), Economy.money(client)]
+	WorldSync.teleport_player(client, spot.call(picks[1]), 0.0)
+	ok = await _step("loot round (B): the client's pickup claimed once, divided", func() -> bool:
+			return (Economy.is_claimed(picks[1]) and events.size() == 2 and str(events[1][2]) == client and _split_ok(before, both, value.call(picks[1]))
+				and Economy.audit()), 3) and ok
+	# (C) The client's connection drops and comes back.
+	var wallets := [Economy.money(mine), Economy.money(client)]
+	_mark("lr_b", "%d;%d;%d" % [picks[0], picks[1], Economy.money(client)])
+	ok = await _step("loot round (C): the client dropped; away, it may not collect", func() -> bool:
+			return not away_eligible.is_empty() and away_eligible[0] == false, 40) and ok
+	ok = await _step("loot round (C): the client back, the wallets and claims unchanged", func() -> bool:
+			return (Session.roster.has(client) and not Session.is_away(client) and Session.roster[client].loaded
+				and [Economy.money(mine), Economy.money(client)] == wallets and Economy.is_claimed(picks[0]) and Economy.is_claimed(picks[1])
+				and events.size() == 2 and Economy.audit()), 60) and ok
+	ok = ((await _mark_wait("lr_back", 60)).strip_edges() == "ok") and ok
+	# (D) The reconnected client collects once more.
+	before = [Economy.money(mine), Economy.money(client)]
+	WorldSync.teleport_player(client, spot.call(picks[2]), 0.0)
+	ok = await _step("loot round (D): the reconnected client's pickup claimed once, divided", func() -> bool:
+			return (Economy.is_claimed(picks[2]) and events.size() == 3 and str(events[2][2]) == client and _split_ok(before, both, value.call(picks[2]))
+				and Economy.audit()), 3) and ok
+	_mark("lr_c", "%d;%d" % [picks[2], Economy.money(client)])
+	ok = ((await _mark_wait("lr_c_seen", 20)).strip_edges() == "ok") and ok
+	# (E) Collected items pay nothing again.
+	var after := [Economy.money(mine), Economy.money(client)]
+	WorldSync.teleport_player(mine, spot.call(picks[0]), 0.0)
+	WorldSync.teleport_player(client, spot.call(picks[2]), 0.0)
+	await get_tree().create_timer(1.0).timeout
+	ok = await _step("loot round (E): standing on collected items pays nothing", func() -> bool:
+			return [Economy.money(mine), Economy.money(client)] == after and events.size() == 3 and Economy.audit(), 1) and ok
+	# (F) After the round's end nothing is collected.
+	var serial := MatchArena.serial
+	var claims := int(LootPickups.stats.claims)
+	ok = await _step("loot round (F): the round ends", func() -> bool: return MatchPhases.phase() != PhaseMachine.Phase.COMBAT, 100) and ok
+	WorldSync.teleport_player(mine, spot.call(picks[3]), 0.0)
+	await get_tree().create_timer(0.4).timeout
+	_log("loot round (F): phase %s; %s" % [PhaseMachine.Phase.keys()[MatchPhases.phase()], LootPickups.describe()])
+	ok = await _step("loot round (F): after the round's end an uncollected item pays nothing", func() -> bool:
+			return int(LootPickups.stats.claims) == claims and events.size() == 3 and (MatchArena.serial != serial or not Economy.is_claimed(picks[3])), 1) and ok
+	# (G) The next round's arena: fresh loot.
+	ok = await _step("loot round (G): the next arena, every item uncollected and shown", func() -> bool:
+			return (MatchArena.serial == serial + 1 and MatchArena.local_serial == serial + 1 and MatchPhases.phase() == PhaseMachine.Phase.COMBAT
+				and WorldSync.world is GeneratedArena and Economy.loot_arena == MatchArena.serial and _loot_items().size() >= 1 and _no_claims()
+				and _loot_shown_count() == _loot_items().size()), 40) and ok
+	var items2 := _loot_items()
+	var picks2 := _loot_walk_picks(items2, 1)
+	if picks2.is_empty():
+		return false
+	before = [Economy.money(mine), Economy.money(client)]
+	WorldSync.teleport_player(mine, (items2[picks2[0]]["point"] as Vector3) + Vector3(0, 0.05, 0), 0.0)
+	ok = await _step("loot round (G): the new arena's item claimed once, divided", func() -> bool:
+			return (Economy.is_claimed(picks2[0]) and events.size() == 4 and int(events[3][0]) == MatchArena.serial
+				and _split_ok(before, both, int(items2[picks2[0]]["value"])) and Economy.audit()), 3) and ok
+	_log("loot round: %s; %s" % [LootPickups.describe(), Economy.describe()])
+	_mark("lr_round2", "%d;%d" % [MatchArena.serial, picks2[0]])
+	ok = ((await _mark_wait("lr_round2_seen", 30)).strip_edges() == "ok") and ok
+	Session.return_to_lobby()
+	ok = await _step("loot round: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 10) and ok
+	ok = ((await _mark_wait("lr_lobby", 30)).strip_edges() == "back") and ok
+	return ok
+
+
+func _client_loot_round() -> bool:
+	if not await _client_until_active(true, false): return false
+	if not await _step("loot round: combat on a generated arena with loot and shared income", func() -> bool:
+			return (MatchPhases.phase() == PhaseMachine.Phase.COMBAT and _loot_items().size() >= 4 and WorldSync.players.size() == 2
+				and WorldSync.local_player() != null and Economy.shared_income()), 40): return false
+	WorldSync.local_player().input.scripted = true
+	var mine := Session.local_user_id()
+	var mine_events: Array = []
+	LootPickups.collected.connect(func(_arena: int, index: int, user: String, _value: int) -> void:
+		if user == mine:
+			mine_events.append(index))
+	_mark("lr_ready")
+	var b := (await _mark_wait("lr_b", 60)).strip_edges().split(";")
+	if b.size() != 3: return false
+	var first := int(b[0])
+	var second := int(b[1])
+	var ok := await _step("loot round (B): the client's own pickup: its notice, its share, both items gone", func() -> bool:
+			return mine_events == [second] and Economy.money(mine) == int(b[2]) and not _loot_shown(first) and not _loot_shown(second), 5)
+	var wallet := Economy.money(mine)
+	Session.recovery_node.dev_interrupt()
+	if not await _step("loot round (C): recovering", func() -> bool: return Session.recovery.is_active(), 5): return false
+	if not await _step("loot round (C): reconnected", func() -> bool:
+			return (not Session.recovery.is_active() and Session.state == Session.State.ACTIVE and Session.link_up()
+				and WorldSync.local_player() != null), 60): return false
+	ok = await _step("loot round (C): after the reconnection the same wallet, both items hidden, the audit holds", func() -> bool:
+			return (Economy.money(mine) == wallet and Economy.is_claimed(first) and Economy.is_claimed(second) and not _loot_shown(first)
+				and not _loot_shown(second) and Economy.audit()), 10) and ok
+	_log("loot round (C): after the reconnection %s" % LootPickups.describe())
+	_mark("lr_back", "ok" if ok else "fail")
+	var c := (await _mark_wait("lr_c", 60)).strip_edges().split(";")
+	if c.size() != 2: return false
+	ok = await _step("loot round (D): one notice for the third item, its share, the item gone", func() -> bool:
+			return mine_events == [second, int(c[0])] and Economy.money(mine) == int(c[1]) and not _loot_shown(int(c[0])), 5) and ok
+	_mark("lr_c_seen", "ok" if ok else "fail")
+	var r2 := (await _mark_wait("lr_round2", 150)).strip_edges().split(";")
+	if r2.size() != 2: return false
+	ok = await _step("loot round (G): the new arena shows every item but the host's pickup, only its claim set", func() -> bool:
+			var k := int(r2[1])
+			if MatchArena.local_serial != int(r2[0]) or Economy.loot_arena != int(r2[0]) or _loot_items().is_empty():
+				return false
+			for i in _loot_items().size():
+				if _loot_shown(i) == (i == k) or Economy.is_claimed(i) != (i == k):
+					return false
+			return Economy.audit(), 10) and ok
+	_log("loot round: own pickups %s; %s" % [str(mine_events), LootPickups.describe()])
+	_mark("lr_round2_seen", "ok" if ok else "fail")
+	if not await _step("loot round: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 60): return false
+	_mark("lr_lobby", "back")
+	return ok
+
+
 # --- PBZ-109: loot pickups across two peers (GEN-11, ECO-02) -------------------------------------
 
 ## The first developer seed from GEN_SEED whose two-player arena at gravity ×1 (objectives forced
-## off on both peers) has at least three loot items on walking or baseline ground: the same on
-## every peer.
-static func _loot_seed() -> int:
+## off on both peers) has at least `need` loot items on walking or baseline ground, and (PBZ-110)
+## whose next arena (the next seed: the second round) has `next_need`: the same on every peer.
+static func _loot_seed(need := 3, next_need := 0) -> int:
+	var walkable := func(seed_value: int, gravity_one: bool) -> int:
+		var result := ArenaGenerator.standard().generate(GenDescriptor.create(seed_value, 2))
+		if not result.ok() or (gravity_one and not is_equal_approx(float(result.definition["gravity"]), 1.0)):
+			return -1
+		var items: Array = (result.definition.get("loot", LootKit.none()) as Dictionary)["items"]
+		return items.filter(func(i: Dictionary) -> bool: return str(i["tag"]) in ["walk", "baseline"]).size()
 	for s in 60:
-		var result := ArenaGenerator.standard().generate(GenDescriptor.create(GEN_SEED + s, 2))
-		if result.ok() and is_equal_approx(float(result.definition["gravity"]), 1.0):
-			var items: Array = (result.definition.get("loot", LootKit.none()) as Dictionary)["items"]
-			if items.filter(func(i: Dictionary) -> bool: return str(i["tag"]) in ["walk", "baseline"]).size() >= 3:
-				return GEN_SEED + s
+		if walkable.call(GEN_SEED + s, true) >= need and (next_need <= 0 or walkable.call(GEN_SEED + s + 1, false) >= next_need):
+			return GEN_SEED + s
 	return GEN_SEED
 
 

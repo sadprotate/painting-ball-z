@@ -858,7 +858,10 @@ func eliminate_void(user_id: String) -> void:
 ## &"headshots" PBZ-042),
 ## announced with player_eliminated (the owner gets it with the teleport). PBZ-053: the player goes
 ## to its fixed assigned spawn (GAME.md §11: never another one), where it counts down to its respawn
-## (Respawns, started by Combat); a respawning player cannot be eliminated again.
+## (Respawns, started by Combat); a respawning player cannot be eliminated again. PBZ-054: it starts
+## its next life fresh: the host's mirror of its dodge and jump charges is full again
+## (reset_life_record), the owner resets its own with the teleport (PlayerCharacter.reset_life) and
+## Markers refills its hopper and gas (player_eliminated).
 func eliminate(user_id: String, cause: StringName) -> void:
 	if not Session.is_host or world == null or not players.has(user_id) or not String(cause) in ELIMINATION_REASONS:
 		return
@@ -872,8 +875,22 @@ func eliminate(user_id: String, cause: StringName) -> void:
 	release_objects_of(user_id)
 	var spawn := world.spawn_transform(world.assigned_spawn(user_id))
 	teleport_player(user_id, spawn.origin, spawn.basis.get_euler().y, String(cause))
+	reset_life_record(_records.get(user_id, {}), (players[user_id] as PlayerCharacter).stats)
 	if user_id != Session.local_user_id():
 		player_eliminated.emit(user_id, cause)
+
+
+## PBZ-054: the host's mirror of a player a death placed at its spawn: full dodge pool (at the next
+## state) and full jump charges, as the owner resets its own (PlayerCharacter.reset_life). Without
+## it, a player who died with spent charges and dodged at once after its respawn would be corrected
+## (the mirror recovers one charge per dodge cooldown only). No record (the host's own character):
+## nothing to do.
+static func reset_life_record(rec: Dictionary, move: MovementStats) -> void:
+	if rec.is_empty():
+		return
+	rec.dodge_pool = -1.0
+	rec.jumps_left = move.jump_charges
+	rec.air_time = 0.0
 
 
 ## Host: drops every object the player holds where it is (disconnect, recovery, removal).
@@ -1104,6 +1121,7 @@ func _apply_teleport(tp: int, pos: Vector3, yaw: float, reason: String) -> void:
 		return
 	me.teleport(pos, yaw)
 	if reason in ELIMINATION_REASONS:
+		me.reset_life()  # PBZ-054: the next life starts fresh at the spawn
 		player_eliminated.emit(me.user_id, StringName(reason))
 	elif reason != "":
 		player_recovered.emit(me.user_id, reason)
@@ -1145,10 +1163,14 @@ func capture_player(user_id: String) -> Dictionary:
 	# PBZ-016: dodge charges (the host's own character, or the host's mirror of a client's).
 	var charges := player.dodge_charges
 	var recharge := player.dodge_recharge
-	if not rec.is_empty() and user_id != Session.local_user_id() and float(rec.get("dodge_pool", -1.0)) >= 0.0:
-		var pool := float(rec.dodge_pool)
-		charges = floori(pool)
-		recharge = (pool - floorf(pool)) * player.stats.dodge_cooldown
+	if not rec.is_empty() and user_id != Session.local_user_id():
+		var pool := float(rec.get("dodge_pool", -1.0))
+		if pool < 0.0:
+			charges = player.stats.dodge_charges  # PBZ-054: a full mirror (a new record, a death)
+			recharge = 0.0
+		else:
+			charges = floori(pool)
+			recharge = (pool - floorf(pool)) * player.stats.dodge_cooldown
 	return {
 		pos = pos, yaw = player.rotation.y, pitch = player.pitch, crouched = player.crouched,
 		flashlight = player.flashlight_on, holding = str(held.net_id) if held else "",

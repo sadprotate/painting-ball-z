@@ -10,8 +10,10 @@ extends GameSystem
 ## not an obstacle (no collision or contact push with other characters) and not a scoring
 ## participant; its character blinks. A respawning player cannot die again. At the end the host
 ## begins the player's next life (Combat.begin_life: a life begins at the respawn, so shots fired
-## during the countdown are stale) and control returns (`respawned`; PBZ-054 refills, PBZ-055
-## protects). A new arena ends every countdown (everyone begins a new life there); a player who
+## during the countdown are stale) and control returns (`respawned`; PBZ-055 protects). PBZ-054: the
+## death already refilled the hopper and gas and reset the dodge and jump charges (Markers,
+## WorldSync.reset_life_record, PlayerCharacter.reset_life), so the player waits with full resources;
+## purchased upgrades are never touched. A new arena ends every countdown (everyone begins a new life there); a player who
 ## leaves the roster drops its countdown; a reserved (away) player's countdown runs on.
 ##
 ## Replication (GameSystem, reliable): {n serial, u {user: ms left}} at every change; clients keep

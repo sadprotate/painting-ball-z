@@ -5368,6 +5368,10 @@ func _client_arena() -> bool:
 ## Instant play with the configured 3 s respawn countdown (developer test timings).
 const RESPAWN_TIMINGS := {overview = 0.0, countdown = 0.0, round = 3600.0, respawn = 3.0}
 const RESPAWN_HUD := "Respawning in 3,Respawning in 2,Respawning in 1,GO,"
+## PBZ-054: the client's build to spend before its first death (two dodge and two jump charges, a
+## 2 s reload, a larger gas tank).
+const LIFE_LEVELS := {BalanceIds.Upgrade.DODGE_CHARGES: 1, BalanceIds.Upgrade.JUMP_CHARGES: 1, BalanceIds.Upgrade.HOPPER_CAPACITY: 2,
+	BalanceIds.Upgrade.GAS_CAPACITY: 1}
 
 
 ## PBZ-053 (GAME.md §11, SES-04): the client dies twice: in the void (environmental), then by five
@@ -5376,7 +5380,10 @@ const RESPAWN_HUD := "Respawning in 3,Respawning in 2,Respawning in 1,GO,"
 ## push) and no obstacle (the host stands inside it), that it cannot die again meanwhile, and that the
 ## next life begins at the respawn and can be hit again. The client checks it was held (no movement,
 ## no fire), that a forged shot was refused RESPAWNING, the HUD countdown 3, 2, 1, GO, and that it
-## moves again after the respawn.
+## moves again after the respawn. PBZ-054 (EQ-10): before the first death the client spends hopper,
+## gas and both dodge charges of a purchased build and starts a reload; the death refills hopper and
+## gas (ending the reload) and resets the charges on both sides while the build stays, and right
+## after the respawn the client dodges twice without a correction.
 func _host_respawn() -> bool:
 	if not await _host_until_active(): return false
 	var me := WorldSync.local_player()
@@ -5417,12 +5424,28 @@ func _host_respawn() -> bool:
 	)
 	Builds.set_levels(mine, HITS_LEVELS)
 	Markers.host_refill(mine)
+	Builds.set_levels(client, LIFE_LEVELS)  # PBZ-054: a build to spend
+	Markers.host_refill(client)
 	var flat := Vector3(-spawn.x, 0.0, -spawn.z).normalized()
 	var spot := spawn + flat * 8.0
 	WorldSync.teleport_player(mine, spot, atan2(flat.x, flat.z))
+	# PBZ-054: the client spends outside its spawn's refill zone (which would top the tank up), facing
+	# away from the host.
+	WorldSync.teleport_player(client, spawn + flat * 4.0, atan2(flat.x, flat.z))
 	await get_tree().create_timer(0.3).timeout
 	_mark("respawn_ready")
 	var life := GameState.life_of(client)
+	var kept := func() -> bool:
+		return LIFE_LEVELS.keys().all(func(id: Variant) -> bool: return Builds.level_of(client, id) == int(LIFE_LEVELS[id]))
+	var mirror := func() -> int: return int(WorldSync.capture_player(client).get("dodge_charges", -1))
+	# PBZ-054: the client spent hopper, gas and both dodge charges and reloads.
+	await _mark_wait("respawn_spent", 30)
+	var spent_check := func() -> bool:
+		var a := Markers.ammo_of(client)
+		return a.paint < a.capacity and a.gas < a.gas_capacity and a.reloading() and mirror.call() == 0
+	var spent := await _step("respawn: the client spent hopper, gas and dodge charges and reloads", spent_check, 5)
+	_log("respawn: before the death %s, %d dodge charge(s) in the host's mirror" % [Markers.ammo_of(client).describe(Session.host_msec()),
+		mirror.call()])
 	# (1) An environmental death: the client drops into the void.
 	WorldSync.teleport_player(client, FALLS_OUT_POS, 0.0)
 	if not await _step("respawn: the void death starts the countdown", func() -> bool:
@@ -5430,6 +5453,11 @@ func _host_respawn() -> bool:
 	await get_tree().physics_frame
 	var at_spawn := proxy.global_position.distance_to(spawn)
 	var held_life: bool = GameState.life_of(client) == life and Combat.is_dead(client, life)
+	var refilled := Markers.ammo_of(client)
+	var renewed: bool = (refilled.paint == refilled.capacity and refilled.gas == refilled.gas_capacity and not refilled.reloading()
+		and mirror.call() == 2 and kept.call())
+	_log("respawn: after the death %s, %d dodge charge(s) in the host's mirror, build kept %s" % [refilled.describe(Session.host_msec()),
+		mirror.call(), str(kept.call())])
 	var aim := func() -> void: _aim_ballistic(me, proxy.global_position + Vector3.UP * CHAINS_TORSO)
 	var fired := 0
 	for _i in 2:
@@ -5457,13 +5485,24 @@ func _host_respawn() -> bool:
 	var ok := await _step("respawn: waiting at the fixed spawn with the same life, blinking, no target, no obstacle, no second death", func() -> bool:
 			return (at_spawn < 0.5 and held_life and fired == 2 and on_client.is_empty() and pushes[0] == 0 and once and toggles >= 2
 				and inside < 0.2 and during), 1)
+	ok = await _step("respawn: the death refilled hopper and gas, ended the reload and reset the charges; the build stays", func() -> bool:
+			return spent and renewed, 1) and ok
 	WorldSync.teleport_player(mine, spot, atan2(flat.x, flat.z))
 	if not await _step("respawn: respawned", func() -> bool: return ended.size() == 1, 5): return false
+	var corrections: int = WorldSync.stats.corrections
 	var waited: int = int(ended[0]) - int(started[0])
 	_log("respawn: the void countdown lasted %d ms; life %d -> %d" % [waited, life, GameState.life_of(client)])
 	ok = await _step("respawn: after exactly the countdown, a new life, collision and visibility back", func() -> bool:
 			return (waited >= 2950 and waited < 3400 and GameState.life_of(client) == life + 1 and not proxy.respawning
 				and proxy.collision_layer == PlayerCharacter.PLAYER_LAYER and proxy.rig.visible), 1) and ok
+	# PBZ-054: the client dodges twice at once after its respawn: both paid by the host's mirror.
+	var dodged := (await _mark_wait("respawn_dodged", 15)).strip_edges()
+	await get_tree().create_timer(0.6).timeout
+	var left_after: int = mirror.call()
+	_log("respawn: the client dodged %s times right after its respawn; %d charge(s) left in the host's mirror, corrections %d -> %d, build kept %s" % [
+		dodged, left_after, corrections, WorldSync.stats.corrections, str(kept.call())])
+	ok = await _step("respawn: both dodges right after the respawn are paid (no correction), the build stays", func() -> bool:
+			return dodged == "2" and left_after == 0 and WorldSync.stats.corrections == corrections and kept.call(), 1) and ok
 	# (2) A direct elimination: the host hits it until five consecutive hits eliminate it.
 	phase[0] = "live"
 	await get_tree().create_timer(0.3).timeout
@@ -5491,8 +5530,9 @@ func _host_respawn() -> bool:
 	_mark("respawn_done")
 	var seen := (await _mark_wait("respawn_seen", 30)).strip_edges().split("|")
 	_log("respawn: the client reported %s" % str(seen))
-	return await _step("respawn: the client was held, its forged shot refused, the HUD counted down, it moves again", func() -> bool:
-			return seen.size() == 4 and seen[0] == "held" and seen[1] == "refused" and seen[2] == RESPAWN_HUD and seen[3] == "moves", 1) and ok
+	return await _step("respawn: the client was held, its forged shot refused, the HUD counted down, it moves again, its resources renewed", func() -> bool:
+			return (seen.size() == 5 and seen[0] == "held" and seen[1] == "refused" and seen[2] == RESPAWN_HUD and seen[3] == "moves"
+				and seen[4] == "renewed"), 1) and ok
 
 
 func _client_respawn() -> bool:
@@ -5522,11 +5562,43 @@ func _client_respawn() -> bool:
 			hud.append(text)
 	get_tree().process_frame.connect(sample)
 	await _mark_wait("respawn_ready", 60)
+	# PBZ-054: spend hopper, gas and both dodge charges of the purchased build and start a reload.
+	var capacity := Loadout.from_levels(LIFE_LEVELS, Balance.active()).hopper_capacity()
+	var world := WorldSync.world
+	if not await _step("respawn: the build to spend arrived, outside the refill zone", func() -> bool:
+			return (me.stats.dodge_charges == 2 and me.dodge_charges == 2 and Markers.local_ammo != null
+				and Markers.local_ammo.capacity == capacity and Markers.local_ammo.paint == capacity
+				and not world.in_refill_zone(world.assigned_spawn(mine), MatchWorld.refill_point(me))), 10): return false
+	me.input.fire = true
+	await get_tree().create_timer(0.5).timeout
+	me.input.fire = false
+	await get_tree().create_timer(0.1).timeout
+	me.input.press("reload")
+	await get_tree().create_timer(0.1).timeout
+	me.input.move = Vector2(1, 0)
+	me.input.press("dodge")
+	await get_tree().create_timer(0.2).timeout
+	me.input.press("dodge")
+	await _step("respawn: both dodge charges spent", func() -> bool: return me.dodge_charges == 0, 2)
+	me.input.move = Vector2.ZERO
+	var before := Markers.local_ammo
+	var spent: bool = before.paint < before.capacity and before.gas < before.gas_capacity and before.reloading() and me.dodge_charges == 0
+	_log("respawn: before the death %s, %d dodge charge(s), %d jump charge(s)" % [before.describe(Session.host_msec()), me.dodge_charges,
+		me.jump_charges_left()])
+	_mark("respawn_spent")
 	if not await _step("respawn: counting down after the first death", func() -> bool: return counts[0] == 1, 10): return false
 	# The countdown (reliable session message) may arrive before the teleport to the spawn (a gameplay
 	# message, delayed by the impairment): measure from the spawn.
 	var spawn := WorldSync.world.spawn_transform(WorldSync.world.assigned_spawn(mine)).origin
 	if not await _step("respawn: at the spawn", func() -> bool: return me.global_position.distance_to(spawn) < 0.5, 3): return false
+	# PBZ-054: the death refilled hopper and gas (ending the reload) and reset the charges; the build stays.
+	var renewed_check := func() -> bool:
+		var a := Markers.local_ammo
+		return (a != null and a.capacity == capacity and a.paint == capacity and a.gas == a.gas_capacity and not a.reloading()
+			and me.stats.dodge_charges == 2 and me.dodge_charges == 2 and me.stats.jump_charges == 2 and me.jump_charges_left() == 2)
+	var renewed := await _step("respawn: full hopper, gas, dodge and jump charges at the spawn; the build kept", renewed_check, 2)
+	_log("respawn: at the spawn %s, %d dodge charge(s), %d jump charge(s)" % [Markers.local_ammo.describe(Session.host_msec()),
+		me.dodge_charges, me.jump_charges_left()])
 	var tried: Array = await _push_and_fire(me, 0.6)
 	var held: bool = float(tried[0]) < 0.05 and int(tried[1]) == 0 and me.respawning and me.collision_layer == 0
 	Markers.fire_local(me, Session.host_msec())  # a modified client fires anyway
@@ -5534,6 +5606,17 @@ func _client_respawn() -> bool:
 			return refused.has(ShotClock.Refusal.RESPAWNING), 3)
 	_log("respawn: while counting down moved %.3f m, fired %d; refusals %s" % [float(tried[0]), int(tried[1]), str(refused)])
 	if not await _step("respawn: respawned", func() -> bool: return counts[1] == 1, 6): return false
+	# PBZ-054: both dodge charges at once right after the respawn.
+	var dodges_before := me.dodge_count
+	me.input.move = Vector2(-1, 0)
+	me.input.press("dodge")
+	await get_tree().create_timer(0.2).timeout
+	me.input.press("dodge")
+	await get_tree().create_timer(0.2).timeout
+	me.input.move = Vector2.ZERO
+	var dodged := (me.dodge_count - dodges_before + 256) % 256
+	_log("respawn: dodged %d times right after the respawn" % dodged)
+	_mark("respawn_dodged", str(dodged))
 	await get_tree().create_timer(1.0).timeout
 	get_tree().process_frame.disconnect(sample)
 	_log("respawn: HUD %s" % ",".join(hud))
@@ -5543,7 +5626,8 @@ func _client_respawn() -> bool:
 	var live: Array = await _push_and_fire(me, 0.8)
 	_log("respawn: after the respawn moved %.2f m" % float(live[0]))
 	await _mark_wait("respawn_done", 30)
-	_mark("respawn_seen", "%s|%s|%s|%s" % ["held" if held else "moved", "refused" if forged_refused else "accepted", ",".join(hud),
-		"moves" if float(live[0]) > 1.0 else "stuck"])
-	return held and forged_refused and ",".join(hud) == RESPAWN_HUD and float(live[0]) > 1.0
+	var fresh: bool = spent and renewed and dodged == 2
+	_mark("respawn_seen", "%s|%s|%s|%s|%s" % ["held" if held else "moved", "refused" if forged_refused else "accepted", ",".join(hud),
+		"moves" if float(live[0]) > 1.0 else "stuck", "renewed" if fresh else "not renewed"])
+	return held and forged_refused and ",".join(hud) == RESPAWN_HUD and float(live[0]) > 1.0 and fresh
 

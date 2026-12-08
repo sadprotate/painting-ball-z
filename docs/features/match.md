@@ -1,6 +1,6 @@
 # Match lifecycle
 
-Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6, BALANCE.md §2. The lobby's match configuration (PBZ-177), the match phases (PBZ-051), the per-round arena lifecycle (PBZ-179) and death and respawn (PBZ-053); protection, the ten-map results, continuation/endless are added by their roadmap tasks (M04).
+Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6, BALANCE.md §2. The lobby's match configuration (PBZ-177), the match phases (PBZ-051), the per-round arena lifecycle (PBZ-179), death and respawn (PBZ-053) and the new life's refill and reset (PBZ-054); protection, the ten-map results, continuation/endless are added by their roadmap tasks (M04).
 
 ## Lobby match configuration (PBZ-177)
 
@@ -170,7 +170,7 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 **Sequence (host):**
 - Every gameplay death (a direct elimination by hits or headshots, or an environmental one: the void, hazards later) goes through `WorldSync.eliminate`. It teleports the player to its fixed assigned spawn (`MatchWorld.assigned_spawn`: never another spawn, unlike technical recovery) with the death's reason.
 - Combat ends the life (credit, chains, attribution, multi-kill run) and starts the countdown (`Respawns.host_begin`): `respawn_seconds` (3 s, BalanceConfig; developer `--respawn-seconds=S`, 0 = at once).
-- At its end the host begins the next life (`Combat.begin_life`). The life begins at the respawn, so balls fired during the countdown are stale. Every peer emits `respawned`; PBZ-054 refills and PBZ-055 protects there.
+- At its end the host begins the next life (`Combat.begin_life`). The life begins at the respawn, so balls fired during the countdown are stale. Every peer emits `respawned`; PBZ-055 protects there. The death already refilled hopper and gas and reset the charges (PBZ-054, "New life" below).
 
 **While respawning (every peer, `Respawns.is_respawning`):**
 - No control: the owner holds like the match hold (no movement, fire, reload, refill or interaction; looking around stays free). The host anchors its states at the spawn (`WorldSync.hold_problem`), refuses its shots (`ShotClock.Refusal.RESPAWNING`, code 13, "counting down to a respawn") and its interactions.
@@ -218,3 +218,28 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 - The life begins at the respawn, not at the death, so nothing fired during the countdown can count against the next life.
 - Deaths go to the fixed assigned spawn even if another player stands there. The respawning character is no obstacle, and at the respawn the inherited contact push separates them.
 - Countdowns are not paused by the match phases (a death just before the round's end counts down during the results; everyone is held then anyway).
+
+## New life: refill and reset (PBZ-054)
+
+**Purpose (GAME.md §7.2, §11, EQ-10, SES-04):** a player comes back from every death with a full hopper and gas tank, full dodge and jump charges and nothing left over from the previous life, while everything it bought stays.
+
+**When:** at the death, as `WorldSync.eliminate` places the player at its fixed spawn (both the countdown and the developer instant respawn). The player then waits there held (Death and respawn above), so nothing changes before the respawn and control returns with everything full. The respawn itself sends no resource message: a shot fired the moment control returns can never race a refill (its stamp is always after the refill cut).
+
+**What is renewed:**
+- Hopper and gas full, a running reload ended (host `Markers.host_refill` on `player_eliminated`, with the refill cut: events stamped before it are refused `BEFORE_REFILL`; the owner gets its acknowledgement flagged as a refill; equipment.md).
+- Dodge and jump charges full (owner `PlayerCharacter.reset_life` with the death's teleport, `WorldSync._apply_teleport`; host mirror `WorldSync.reset_life_record`: dodge pool full, jump charges full, air time 0). Without the host's reset, a player who died with spent dodges and dodged at once after its respawn was corrected: the mirror recovers one charge per dodge cooldown only (2 s), less than the countdown restores on the owner.
+- No slide or bunny-hop window, a fresh trigger schedule (the next press fires at once), no CO2 vapour in view, no pending input (owner, `reset_life`). Velocity, carrying, crouch and the knockback burst were already reset by the teleport.
+- Accuracy chains, attribution and the multi-kill run end at the death (Combat); the next life begins at the respawn (PBZ-053). Aura and bounty reset with PBZ-058.
+
+**What stays:** the purchased build (`Builds`: upgrades, so the capacities, charges and rates of the new life are the build's), and later the wallet and round statistics (M04 tasks).
+
+**Authority:** the host owns the hopper, gas and its mirror of the charges; the owner resets its own charges from the death's teleport, which the host sends with the elimination reason. Snapshots: `capture_player` now reports a full mirror (a new record or a death) as the build's charges instead of the proxy's stale value.
+
+**Tests:**
+- Unit `test_life_reset`: a reset fills dodge and jump charges of the purchased build (2 and 3), clears slide, bunny-hop window, vapour and pending input, restarts the trigger schedule and keeps the build; the reset host mirror pays two dodges at once (unpaid before) and has three jumps; no record, no change; a refill fills hopper and gas and ends a reload.
+- ENet duel `host_respawn`/`client_respawn` (regression `respawn`, `respawn_impaired`): the client gets a build (two dodge and two jump charges, 2 s reload, larger tank), fires, starts a reload and spends both dodges; the host sees hopper and gas spent, the reload running and its mirror at 0 charges. After the void death, on the host: hopper and gas full, no reload, mirror at 2, build kept; on the client at its spawn: the same, with 2 dodge and 2 jump charges. Right after its respawn the client dodges twice: both paid by the host (mirror at 0, no correction), build kept.
+- Not covered: the reset across a host change during the countdown (the new host's records start full; M07 recovery tasks), and the feel: HUMAN TEST REQUIRED.
+
+**Decisions:** PBZ-054:
+- Refill and reset at the death placement rather than at the end of the countdown: identical for the player (held meanwhile, everything full when control returns), robust for the developer instant respawn, and no resource message races the first shot after the respawn.
+- The owner resets its charges on the death's teleport (which it always receives, reliably and in order with the position) rather than on the replicated respawn message, which the instant respawn does not send.

@@ -388,6 +388,24 @@ func horizontal_speed() -> float:
 	return Vector2(velocity.x, velocity.z).length()
 
 
+## PBZ-054 (GAME.md §11, EQ-10): the owner's movement and trigger state for a new life, set when a
+## gameplay death places the character at its spawn (WorldSync._apply_teleport), so it waits there
+## and respawns with full dodge and jump charges, no slide or bunny-hop window, a fresh trigger
+## schedule and no CO2 vapour in view. Purchased upgrades (stats, loadout) are unchanged. The host
+## refills the hopper and gas (Markers) and resets its mirror of the charges
+## (WorldSync.reset_life_record) at the same death.
+func reset_life() -> void:
+	reset_dodges()
+	air_jumps_left = stats.jump_charges - 1
+	_ground_jump_ready = true
+	sliding = false
+	bunny_hop_left = 0.0
+	_bunny_hop_speed = 0.0
+	trigger.reset()
+	vapor.clear()
+	input.clear()
+
+
 ## PBZ-053: respawning (Respawns) on every peer: no collision with other characters, which pass
 ## through; the world still holds it (its own mask is unchanged).
 func set_respawning(on: bool) -> void:

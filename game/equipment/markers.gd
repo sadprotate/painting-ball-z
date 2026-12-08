@@ -648,7 +648,10 @@ func _on_build_changed(user: String) -> void:
 
 func _on_eliminated(user: String, _cause: StringName) -> void:
 	if Session.is_host:
-		host_refill(user)  # respawning restores the hopper and the gas (GAME.md §7.2)
+		# GAME.md §7.2, §11: respawning restores the hopper and the gas (and ends a reload). PBZ-054:
+		# done as the death places the player at its spawn, so it waits there with full resources and
+		# the respawn itself carries no ammunition message (a shot right after it never races a refill).
+		host_refill(user)
 
 
 # --- Ammunition section (new host only) ------------------------------------------------------------

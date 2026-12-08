@@ -5113,3 +5113,53 @@ func test_respawns() -> void:
 	GameState.ids.restore(saved_ids)
 	Session.state = was_state
 	Session.is_host = was_host
+
+
+## PBZ-054 (GAME.md §11, EQ-10): a death resets the owner's dodge and jump charges, slide, bunny-hop
+## window, trigger schedule, vapour and input while the purchased build stays; the host's mirror of
+## the charges is full again, so dodges right after the respawn are paid; a refill (at the death)
+## fills hopper and gas and ends a reload.
+func test_life_reset() -> void:
+	var b := Balance.active()
+	var levels := {BalanceIds.Upgrade.DODGE_CHARGES: 1, BalanceIds.Upgrade.JUMP_CHARGES: 2}
+	var pc := PlayerCharacter.new()
+	pc.stats = MovementStats.resolve(b, levels)
+	pc.dodge_charges = 0
+	pc.dodge_recharge = 1.2
+	pc.air_jumps_left = 0
+	pc._ground_jump_ready = false
+	pc.sliding = true
+	pc.bunny_hop_left = 0.3
+	pc._bunny_hop_speed = 9.0
+	var now := 1000.0
+	var first := pc.trigger.update(now, true, 100.0)
+	var waiting := pc.trigger.update(now + 10.0, true, 100.0).is_empty()
+	pc.vapor.emit(5.0)
+	pc.input.fire = true
+	pc.input.press("dodge")
+	pc.reset_life()
+	check(pc.dodge_charges == 2 and pc.dodge_recharge == 0.0 and pc.air_jumps_left == 2 and pc.jump_charges_left() == 3,
+		"life reset: full dodge (%d) and jump (%d) charges of the purchased build" % [pc.dodge_charges, pc.jump_charges_left()])
+	check(not pc.sliding and pc.bunny_hop_left == 0.0 and pc.vapor.live_puffs(5.0) == 0 and not pc.input.fire and not pc.input.consume("dodge"),
+		"life reset: no slide, bunny-hop window, vapour or pending input")
+	check(first.size() == 1 and waiting and pc.trigger.update(now + 20.0, true, 100.0).size() == 1,
+		"life reset: a fresh trigger schedule (the next press fires at once)")
+	check(pc.stats.dodge_charges == 2 and pc.stats.jump_charges == 3, "life reset: the purchased build is kept")
+	pc.free()
+	var move := MovementStats.resolve(b, levels)
+	var rec := {dodge_pool = 0.2, dodge_seen = 4, jumps_left = 0, air_time = 1.5}
+	var unpaid := WorldSync._account_dodges(rec.duplicate(), 6, 0.05, move)
+	WorldSync.reset_life_record(rec, move)
+	check(unpaid == 0 and WorldSync._account_dodges(rec, 6, 0.05, move) == 2 and int(rec.jumps_left) == 3 and float(rec.air_time) == 0.0,
+		"life reset: the host's mirror is full again (two dodges at once are paid, three jumps)")
+	var none := {}
+	WorldSync.reset_life_record(none, move)
+	check(none.is_empty(), "life reset: no record (the host's own character), nothing changed")
+	var loadout := Loadout.from_levels({BalanceIds.Upgrade.HOPPER_CAPACITY: 2, BalanceIds.Upgrade.GAS_CAPACITY: 1}, b)
+	var ammo := MarkerAmmo.full(loadout)
+	ammo.paint = 3
+	ammo.gas = 5
+	ammo.reload_end = 9000
+	ammo.fill(loadout, 9500)
+	check(ammo.paint == loadout.hopper_capacity() and ammo.gas == loadout.gas_capacity() and not ammo.reloading(),
+		"life reset: the refill fills hopper (%d) and gas (%d) and ends the reload" % [ammo.paint, ammo.gas])

@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`108/177 completed | 61.0% | 0 in progress | 0 blocked | 69 pending | human validation pending: 82 tasks`
+`109/177 completed | 61.6% | 0 in progress | 0 blocked | 68 pending | human validation pending: 83 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 108 | |
+| Completed | 109 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 69 | Includes deferred tasks |
+| Pending (remaining) | 68 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 82 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 83 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 61.0% | |
+| Overall completion | 61.6% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M06 |
-| Current task | PBZ-108 |
-| Last completed task | PBZ-107 |
-| Next eligible task | PBZ-108 |
+| Current task | PBZ-109 |
+| Last completed task | PBZ-108 |
+| Next eligible task | PBZ-109 |
 | Latest checkpoint commit | M05 checkpoint (recorded with PBZ-093; regression on `8a0c8d4`, pushed; Milestones "M05") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -53,13 +53,13 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M03 | Weapons and combat primitives | 23 | 23 | 100.0% |
 | M04 | Session lifecycle and economy | 23 | 23 | 100.0% |
 | M05 | Procedural generation foundation | 20 | 20 | 100.0% |
-| M06 | Hazards, portals and objectives | 19 | 15 | 78.9% |
+| M06 | Hazards, portals and objectives | 19 | 16 | 84.2% |
 | M07 | Multiplayer recovery and integration | 12 | 0 | 0.0% |
 | M08 | Presentation, art and interface | 21 | 0 | 0.0% |
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **108** | **61.0%** |
+| **Total** | | **177** | **109** | **61.6%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -183,7 +183,7 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-105 | M06 | PBZ-104 | GEN-12, OBJ-01 | completed | unit test_gen_objectives (modes, kit, controlled terrain, generated arenas of every family, arena markers) PASS; full unit 168/169 then test_gen_collapses PASS after the quantized tile-count fix and 21 more generation and arena tests PASS; compile probe 270/0; gen_sweep 300/300 (none 95, single 92, sequential 65, multiple 48; 402 zones); ENet lava_gen (OBJ-01 combat-only), gen, plat_gen, bridge_gen, portal_gen PASS | `d2450b9` | zones in play and marker look: HUMAN TEST REQUIRED / NOT RUN headless |
 | PBZ-106 | M06 | PBZ-105 | OBJ-02, OBJ-03 | completed | unit test_objective_occupancy PASS (OBJ-02 team occupancy, OBJ-03 free-for-all contests and simultaneous zones, eligibility, wire form 1096 bytes widest, markers); ENet hill_gen PASS clean and impaired (host 3 points in 3 s, held time 3015/3000 ms, contested 0, client holds, client sees all statuses); units test_score_ledger, test_combat_feedback PASS; lava_gen PASS; compile 272/0 | `d368ed6` | more than two sides on one hill, marker colours, HUD readability: HUMAN TEST REQUIRED / NOT RUN headless |
 | PBZ-107 | M06 | PBZ-106 | OBJ-04 | completed | unit test_objective_relocation PASS (turns on the arena clock, exact split at a move, the fraction follows the hill, no stale occupancy, hitch credited per holder, previews and countdown); ENet relocate_gen PASS clean and impaired (7 awards zone0 then 3 zone1, 10121/10112 ms; impaired 10156/10141 ms; client preview, move, notice and HUD); hill_gen, test_objective_occupancy, test_gen_objectives PASS; compile 272/0 | `5685e48` | preview readability HUMAN TEST REQUIRED; live relocation across freeze or host change PBZ-114 |
-| PBZ-108 | M06 | PBZ-107 | CMB-18 | pending | — | — | — |
+| PBZ-108 | M06 | PBZ-107 | CMB-18 | completed | unit test_objective_removal PASS (genuine exits outward, sideways, top; jitter, short stay, push before entry, old push, inward push, death, earlier life, team change refused; last pusher; relocation, teleport, stall no exits); ENet removal_gen PASS clean and impaired (one removal +8 for a Knockback 2 push, client alive outside; inward-push walk-out and unhit walk-out none); related units PASS; compile 273/0 | (this commit) | several attackers and sides on one hill, portals inside a zone, marker readability HUMAN TEST REQUIRED; live recovery PBZ-114 |
 | PBZ-109 | M06 | PBZ-108 | GEN-11, ECO-02 | pending | — | — | — |
 | PBZ-110 | M06 | PBZ-109 | ECO-07, GEN-11 | pending | — | — | — |
 | PBZ-111 | M06 | PBZ-110 | GEN-14, GEN-15 | pending | — | — | — |
@@ -383,6 +383,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-105 | GEN-12, OBJ-01 | unit `test_gen_objectives` (objective keys in the profile, out-of-range refused; ObjectiveKit cylinder edges, the sequential schedule in turns, nine malformed records refused, summaries; controlled terrain: a single central hill on a flat plate (3.5 m, 4.1 m for eight players), none for a combat-only draw, three simultaneous and a three-location 60 s sequential hill apart and clear of a lava pool and a central spawn, an elevated hill on a raised block, a 10 m plate cut to a single hill and a 3 m plate to none; generated arenas of every family with the modes in turn: 16 arenas (none 5, single 4, sequential 3, multiple 4), 24 zones, 6 elevated, 1 with fewer zones than drawn; 17.9 s with replays (debug build), valid, on their ground, clear, apart, deterministic; arena markers, sequential hill showing its active location, malformed record refused); `tools/gen_sweep.gd` 300 seeds: 300 generated, 3 rejected candidates (topology), none 95 · single 92 · sequential 65 · multiple 48, 4 with fewer zones than drawn, 402 zones (62 elevated, 5 on skilled or upgrade routes), 2 498 work units per arena, mean 400 ms; ENet pairs `lava_gen` (OBJ-01: seed 4106, host 21 points, client 0), `gen` (a moving hill and a single hill among its arenas), `plat_gen`, `bridge_gen`, `portal_gen` PASS; full unit suite 168/169 (`test_gen_collapses` refused a 13-tile bridge on a re-rolled arena; tile count fixed), then the 22 generation and arena tests PASS; compile probe 270 files, 0 failed | PASS (zones in play, marker look: HUMAN TEST REQUIRED / NOT RUN headless; occupancy and contest PBZ-106, activation PBZ-107) |
 | PBZ-106 | OBJ-02, OBJ-03 | unit `test_objective_occupancy` (judgement; OBJ-02 one player 3 awards in 3 s, three teammates one rate in turn, one enemy contests, empty nothing; interrupted holds keep each side's time; inactive zone; 5 s stall one award; OBJ-03 free-for-all contests and two simultaneous zones; eligibility on real bodies (cylinder edges, counting down, protected); wire round trip, widest state 1096 bytes, 16 malformed refused; texts and tints; arena marker tint) PASS; ENet `hill_gen` (empty, host alone 3 points in 3 s with exact held-time accounting 3015/3000 ms, contested 0 for 2.5 s, client holds +2; the client saw all three statuses with its HUD lines) PASS clean and impaired (80 ± 30 ms, 5 % loss: 3001/3000 ms); `lava_gen` (OBJ-01 combat-only) PASS; units `test_score_ledger`, `test_combat_feedback` PASS (the shared score stream); compile probe 272 files, 0 failed | PASS (more than two players and sides on one hill, marker colours, HUD readability: HUMAN TEST REQUIRED / NOT RUN headless; relocation timing PBZ-107, removals PBZ-108, live recovery PBZ-114) |
 | PBZ-107 | OBJ-04 | unit `test_objective_relocation` (turns in whole milliseconds of the arena clock, the next move, other modes always active; step plans split at the boundary; OBJ-04: 9.7 s + 0.3 s across a move are ten awards exactly with the 0.7 s fraction following the hill, the old location after its turn inactive without occupants or points; a 1 s hitch across the move credited to each location's holder; gather; previews, countdown texts, a negative warning refused; a generated moving hill's faint next marker) PASS; ENet `relocate_gen` (seed 4103, three 3.5 m locations every 8 s, 3 s preview: the host holds the active location, the client shows only it and counts down, previews the next one, after the move the old location inactive with no point or occupant while the host stays, the client shows only the new one with the notice and "Hill: empty · moves in 7 s"; awards 7 for zone0 then 3 for zone1, 10121 ms counted over 10112 ms at the active location) PASS clean and impaired (80 ± 30 ms, 5 % loss: 10156/10141 ms); `hill_gen` (single hill through the same step) PASS; units `test_objective_occupancy`, `test_gen_objectives` PASS; compile probe 272 files, 0 failed | PASS (preview readability: HUMAN TEST REQUIRED / NOT RUN headless; relocation across a freeze or host change in a live session PBZ-114) |
+| PBZ-108 | CMB-18 | unit `test_objective_removal` (one removal per genuine knockback exit: outward, sideways, out of the top; none for jitter within 2 s, a stay under 0.5 s, a push before entering, an old push, an inward push, a death, an earlier life, a team change; refusals counted by reason, pushes consumed; last pusher credited; relocation, host teleport and stall no exits; outward directions; angle configuration) PASS; ENet `removal_gen` (seed 4103: the client pushed out by one Knockback 2 shot, alive and outside: one removal +8 for zone0 and its life, ledger removals +1, REMOVAL feedback; walk-out after an inward push and unhit walk-out: none, counted inward and no hit; the client's ledger shows the removal) PASS clean and impaired (80 ± 30 ms, 5 % loss); units `test_objective_occupancy`, `test_objective_relocation`, `test_score_ledger`, `test_combat_feedback` PASS; compile probe 273 files, 0 failed | PASS (several attackers and sides on one hill, removal through portals in a zone, marker readability: HUMAN TEST REQUIRED; live recovery PBZ-114) |
 
 ## Technical decisions
 
@@ -498,6 +499,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-105 | Objectives are optional and never reject an arena: the mode is drawn from the weights (none 35, single 30, sequential 20, multiple 15), and ground that fits fewer zones gives fewer zones, a single hill or none (noted). The sequential hill is the moving hill: fixed locations active in turn on a seed-fixed schedule (`ObjectiveKit.active`). Added provisional keys `hill_radius_per_player` 0.1 m, `hill_min_radius` 2.5 m and `elevated_hill_chance` 0.25 (the "elevated hill" variant as a per-zone wish). The stage runs last on the finished arena's reach model (routes where portals exist); zones keep 1.5 m from lava, 1 m from features, 3 m from spawns, 2 r + 4 m apart, 60 % standable cover; zone 0 in the main area where possible. "No accidental mandatory hill" (GEN-12) read as: zones are drawn, never forced, never over a spawn, and combat scores everywhere. The profile holds `multiple_zone_count` as [least, most]: a Vector2i made the profile digest unencodable. Collapse bridges now count tiles on the record's quantized ends (a re-rolled donut arena's 24.0004 m span got 13 tiles of 1.846 m instead of 12 of 2 m, refused by `test_gen_collapses`) | generation.md "Objective zones (PBZ-105)", "Breaking and collapsing bridges" |
 | PBZ-106 | King of the Hill as a host GameSystem (`Objectives`) over pure rules (`ZoneScoring`): eligible occupants (connected, in play, alive, not spawn-protected) by feet in the zone's cylinder; sides are teams or, in free-for-all, players; one opponent contests. Held time is kept per zone and side for the whole arena (every millisecond held counts once, brief contests erase nothing, sides never share fractions); each 1000 ms is one `OBJECTIVE_SECOND` event (`score_objective_second`) through Combat's score stream, rotating among the holding side's occupants (one rate per side and zone, shared individual statistics). Step time is the arena clock, at most 1 s per step (a caught-up physics step carries a hitch's whole gap; at most one award per zone and step). Published at status changes and awards, before the score events, so a new host never awards twice; an unexpected host loss can drop under a second of held time per zone | objectives.md "Occupancy and contest (PBZ-106)" |
 | PBZ-107 | The moving hill is one hill on the arena clock: location `order` k active during [k × P, (k + 1) × P) of each cycle in whole milliseconds, derived on every peer from the record and the arena clock (no new wire state). The host splits a step exactly at a move and gathers each side's held times and the award rotation at the active location, so a partial second follows the hill and nothing is stranded or counted twice; the old location turns inactive without occupants (no stale occupancy, no removal). Warning: the next location as a faint gold preview for `relocation_warning_seconds` (10 s, added), a "moves in N s" HUD countdown and the notice "The hill moved!" | objectives.md "Relocation (PBZ-107)" |
+| PBZ-108 | Objective removals (RemovalTracker, host, transient like chains): the victim's last enemy push (the knockback actually sent, on its life, landed while it was inside) within 2 s before an exit from a zone that stayed active, after at least 0.5 s inside, credits the pusher once (`OBJECTIVE_REMOVAL`, 8 points); refused for an ordinary departure, an old push, a short stay, a team change, a push pointing more than `removal_max_push_angle` (120°, added) into the zone from the exit's side (a voluntary exit), the same attacker, victim and zone within 2 s; relocation, deaths, host teleports and stalls are no exits; a credited push is consumed. Direction is judged against the exit's side so a push through the zone still counts | objectives.md "Removals (PBZ-108)" |
 
 ## Outstanding questions
 

@@ -6,7 +6,7 @@ extends GameSystem
 ##
 ## Host rules:
 ##   - aura units come only from the actor's own valid combat achievements, the score events
-##     (Combat.scored; objective removals in M06): an enemy hit, its headshot bonus, double and triple
+##     (Combat.scored; objective removals, PBZ-108): an enemy hit, its headshot bonus, double and triple
 ##     hit milestones, a direct or environmental elimination, an objective removal, double and triple
 ##     kill bonuses (BalanceConfig aura_*). Never from a shutdown bounty (no recursion), objective
 ##     occupancy, loot or friendly boosts, and nothing while the actor counts down to its respawn.

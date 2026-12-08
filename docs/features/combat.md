@@ -367,7 +367,7 @@ The per-player and team ledgers (PBZ-056), the feedback stream (PBZ-057) and the
 **Host stream:** one record per score event (`Combat.scored`) to its actor, in the authoritative order:
 - HIT: the shooter's chain after the hit (hits and headshots, from `Combat.chain_changed`) and its milestones (headshot, double hit, triple hit, double headshot), from the event's parts;
 - KILL (direct elimination; "head" when by consecutive headshots) and RING_OUT (credited environmental elimination), with double and triple kill, shutdown (the bounty part of PBZ-058) and revenge;
-- REMOVAL (objective removals, M06) with the actor's successive removals within the multi-kill window.
+- REMOVAL (objective removals, PBZ-108: objectives.md "Removals") with the actor's successive removals within the multi-kill window.
 
 Objective seconds send nothing. Every chain that ends sends CHAIN_END to its owner: an interruption (a miss, friendly, self or protected hit), an elimination of its target or of its owner, a departure. **Revenge:** a kill or ring-out of the last opponent who eliminated the actor in this arena; taken once. Announcements only: revenge, and every other announcement, adds no points (BALANCE.md §7).
 

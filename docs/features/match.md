@@ -339,7 +339,7 @@ Each peer computes it; nothing extra is sent. A rider's state carries the arena 
 **Files:** `game/match/score_ledger.gd` (`ScoreLedger` autoload, a GameSystem after `Respawns`); placeholder HUD line in `MatchHud`; F3 line "Score:".
 
 **Sources (host):**
-- `Combat.scored` (PBZ-050): one score event per authoritative outcome (enemy hit, direct elimination, credited environmental elimination), carrying its parts and points; PBZ-106: objective events (occupied seconds; removals with PBZ-108) enter the same stream through `Combat.host_objective_event` (objectives.md).
+- `Combat.scored` (PBZ-050): one score event per authoritative outcome (enemy hit, direct elimination, credited environmental elimination), carrying its parts and points; PBZ-106: objective events (occupied seconds; PBZ-108: removals) enter the same stream through `Combat.host_objective_event` (objectives.md).
 - `Combat.eliminated`: every gameplay death, credited or not.
 
 **Rules (host-authoritative):**
@@ -558,7 +558,7 @@ Each peer computes it; nothing extra is sent. A rider's state carries the arena 
 **Files:** `game/match/auras.gd` (`Auras` autoload, a GameSystem after `CombatFeedback`); `game/player/aura_glow.gd` (`AuraGlow`, the placeholder world aura) through `PlayerCharacter.set_aura`; HUD in `MatchHud` (aura line) and `HitFeedbackView` (tier announcements, first-person edge glow); Combat's `_kill_parts` (bounty); `ScoreLedger.host_note_aura` (best tier); sounds `aura_up`, `aura_major`. Values: BalanceConfig `aura_*` (BALANCE.md §8).
 
 **Rules (host-authoritative):**
-- Units come only from the actor's own valid combat achievements, read from its score events: enemy hit, headshot bonus, double and triple hit milestones, direct or environmental elimination, objective removal (M06), double and triple kill bonuses. Never from a shutdown bounty (no recursion), objective occupancy, loot, friendly boosts or the double headshot bonus (BALANCE.md §8 lists no aura for it). Each score event counts once (monotonic event ids). An actor counting down to its respawn gains nothing (a late ring-out credit after its own death).
+- Units come only from the actor's own valid combat achievements, read from its score events: enemy hit, headshot bonus, double and triple hit milestones, direct or environmental elimination, objective removal (PBZ-108), double and triple kill bonuses. Never from a shutdown bounty (no recursion), objective occupancy, loot, friendly boosts or the double headshot bonus (BALANCE.md §8 lists no aura for it). Each score event counts once (monotonic event ids). An actor counting down to its respawn gains nothing (a late ring-out credit after its own death).
 - Tier = the highest threshold reached: Normal 0, Impressive! 5, Fantastic! 12, Majestic! 22, Unstoppable! 35, Super Strong Man! 50, Super Strong Man 3! 75, Super God Man! 110 (no Super Strong Man 2; nothing beyond Super God Man).
 - Misses, being hit and leaving an objective change nothing. Any gameplay death resets the victim's aura; the round's end (`MatchPhases.round_ended`) and every new arena reset all; a departing player's aura goes.
 - Shutdown: an opponent's credited elimination (direct or ring-out) of a player above Normal adds the victim's tier bounty (3, 6, 10, 15, 22, 32, 50) to that kill as the `SHUTDOWN` part, read before the death resets the aura (`Combat._kill_parts`, `Auras.bounty_of`); once per life (Combat's one death per life); uncredited deaths pay nothing. The ledger counts the points; the feedback stream shows "SHUTDOWN".

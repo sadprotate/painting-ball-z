@@ -18,6 +18,10 @@ extends GameSystem
 ## the ledger's "objective points", never money's fighter income nor aura, BALANCE.md §7 and §8).
 ## Nothing counts outside live play, during a recovery freeze, before the round starts or after its
 ## authoritative end (the arena clock holds; the ledger refuses later events).
+## PBZ-108 (GAME.md §4.4, BALANCE.md §7.1, CMB-18): objective removals (RemovalTracker): an occupant
+## knocked out of an active zone by an enemy's push is a removal for the pusher, an
+## OBJECTIVE_REMOVAL score event (`score_objective_removal`) with its zone; transient host state,
+## forgotten at the round's end, an arena change and a host change (it can only lose a removal).
 ## Every peer: zone markers (GeneratedArena.show_zone) show each zone while it is active at this
 ## peer's arena clock (the host's clock as estimated here), tinted by its status (the holder's team
 ## or player colour, red while contested, gold when empty); PBZ-107: a sequential hill's next
@@ -59,7 +63,9 @@ var arena := 0
 var serial := 0
 ## Every peer: the zones' rules state (statuses replicated; held times and rotations for a new host).
 var scoring := ZoneScoring.new()
-var stats := {awards = 0, points = 0, changes = 0, takeovers = 0, adopted = 0, ignored = 0, pruned = 0}
+var stats := {awards = 0, points = 0, changes = 0, takeovers = 0, adopted = 0, ignored = 0, pruned = 0, removals = 0}
+## Host, PBZ-108: objective removals (not replicated).
+var removals := RemovalTracker.new()
 var _last_ms := -1  # host: the arena clock (ms) at the last live step; -1 none
 var _presented: Array = []  # every peer: [world, active flags, preview index] last shown
 var _turn_seen := -1  # every peer, PBZ-107: the sequential hill's order last shown (-1 none)
@@ -69,6 +75,10 @@ func _ready() -> void:
 	super._ready()
 	state_changed.connect(_present)
 	Session.roster_changed.connect(_prune)
+	Combat.knocked.connect(_on_knocked)
+	MatchPhases.round_ended.connect(func(_round: int) -> void: removals.clear())
+	WorldSync.player_removed.connect(func(user: String) -> void: removals.forget(user))
+	WorldSync.player_teleported.connect(func(user: String) -> void: removals.forget(user))  # respawns, recoveries: no exit
 
 
 func _section_key() -> String:
@@ -120,10 +130,12 @@ func _reset_state() -> void:
 	_last_ms = -1
 	_presented = []
 	_turn_seen = -1
+	removals.clear()
 
 
 func _on_authority(_as_host: bool) -> void:
 	_last_ms = -1
+	removals.clear()
 
 
 func _clear(arena_serial: int) -> void:
@@ -131,6 +143,7 @@ func _clear(arena_serial: int) -> void:
 	scoring = ZoneScoring.new()
 	serial += 1
 	_last_ms = -1
+	removals.clear()
 
 
 # --- Wire form -----------------------------------------------------------------------------------
@@ -303,24 +316,47 @@ func _physics_process(_delta: float) -> void:
 	if not is_finite(now) or now < 0.0:
 		return
 	var now_ms := floori(now)
-	var awards := advance(scoring, record, _last_ms, now_ms, occupants_in(zones, WorldSync.players))
+	var inside := occupants_in(zones, WorldSync.players)
+	var awards := advance(scoring, record, _last_ms, now_ms, inside)
 	_last_ms = now_ms
-	if not scoring.changed and awards.is_empty():
-		return
-	if scoring.changed:
-		stats.changes += 1
-	serial += 1
-	publish_now()  # on the wire before the awards' score events reach the ledger (see the header)
-	_present()
-	var points := Balance.active().score_for(BalanceIds.ScoreEvent.OBJECTIVE_SECOND)
-	for award in awards:
-		stats.awards += 1
-		if points <= 0:
-			continue
-		var event := Combat.host_objective_event(BalanceIds.ScoreEvent.OBJECTIVE_SECOND, str(award.actor), "", 0,
-			{BalanceIds.ScoreEvent.OBJECTIVE_SECOND: points}, str(zones[int(award.zone)]["id"]))
-		if not event.is_empty():
-			stats.points += points
+	if scoring.changed or not awards.is_empty():
+		if scoring.changed:
+			stats.changes += 1
+		serial += 1
+		publish_now()  # on the wire before the awards' score events reach the ledger (see the header)
+		_present()
+		var points := Balance.active().score_for(BalanceIds.ScoreEvent.OBJECTIVE_SECOND)
+		for award in awards:
+			stats.awards += 1
+			if points <= 0:
+				continue
+			var event := Combat.host_objective_event(BalanceIds.ScoreEvent.OBJECTIVE_SECOND, str(award.actor), "", 0,
+				{BalanceIds.ScoreEvent.OBJECTIVE_SECOND: points}, str(zones[int(award.zone)]["id"]))
+			if not event.is_empty():
+				stats.points += points
+	# PBZ-108: removals, judged on the same occupants and the zones active at the end of the step.
+	removals.configure(Balance.active())
+	var removed := removals.step(zones, active_flags(record, now_ms), inside, _removal_probe,
+		func(attacker: String, victim: String) -> bool: return Combat.is_enemy(attacker, victim) and Session.roster.has(attacker), now_ms)
+	for removal in removed:
+		var worth := Balance.active().score_for(BalanceIds.ScoreEvent.OBJECTIVE_REMOVAL)
+		if not Combat.host_objective_event(BalanceIds.ScoreEvent.OBJECTIVE_REMOVAL, str(removal.attacker), str(removal.victim),
+				int(removal.life), {BalanceIds.ScoreEvent.OBJECTIVE_REMOVAL: worth}, str(zones[int(removal.zone)]["id"])).is_empty():
+			stats.removals += 1
+
+
+## Host, PBZ-108: an enemy's push during live play is its victim's last push (RemovalTracker).
+func _on_knocked(attacker: String, target: String, delta_v: Vector3) -> void:
+	if Session.is_host and MatchPhases.machine.is_live() and Combat.is_enemy(attacker, target):
+		removals.push(target, attacker, GameState.life_of(target), delta_v, floori(MatchPhases.arena_ms()))
+
+
+## Host, PBZ-108: {} for a player no longer eligible, else its position and life.
+func _removal_probe(user: String) -> Dictionary:
+	var body := WorldSync.players.get(user) as PlayerCharacter
+	if not eligible(user, body):
+		return {}
+	return {position = body.global_position, life = GameState.life_of(user)}
 
 
 ## PBZ-107: whether each zone of `record` is active at arena clock `ms` (record order).
@@ -510,6 +546,8 @@ func describe() -> String:
 		var holder: Variant = scoring.holder_of(i)
 		parts.append(ZoneScoring.STATUS_NAMES[scoring.status_of(i)] + (" (%s)" % (("team %d" % holder) if holder is int else
 			str(Session.roster.get(str(holder), {}).get("name", holder))) if holder != null else ""))
-	return "arena %d (change %d) · zones: %s · host: %d awards (%d points), %d changes · %d takeovers, %d adopted, %d ignored, %d pruned" % [
+	var r := removals.stats
+	return ("arena %d (change %d) · zones: %s · host: %d awards (%d points), %d changes · %d takeovers, %d adopted, %d ignored, %d pruned"
+		+ " · removals %d (%d pushes, %d exits: %d no hit, %d short, %d inward, %d friendly, %d debounced; %d ended)") % [
 		arena, serial, ", ".join(parts) if not parts.is_empty() else "-", stats.awards, stats.points, stats.changes, stats.takeovers,
-		stats.adopted, stats.ignored, stats.pruned]
+		stats.adopted, stats.ignored, stats.pruned, stats.removals, r.pushes, r.exits, r.no_hit, r.short, r.inward, r.friendly, r.debounced, r.ended]

@@ -6211,6 +6211,133 @@ func test_objective_occupancy() -> void:
 	arena.free()
 
 
+## PBZ-108 (GAME.md §4.4, BALANCE.md §7.1, CMB-18; objectives.md "Removals"): objective removals
+## (RemovalTracker) on the arena clock: one removal per genuine knockback exit (an enemy's push on
+## the victim's life, landed while it occupied the zone, within 2 s of the exit, after at least
+## 0.5 s inside, not pointing into the zone), to the last enemy pusher; none for a voluntary exit
+## (no push, an old one, an inward push), a short stay, a death, a team change, a relocation, a host
+## teleport or a stall; the same attacker, victim and zone debounced for 2 s; the push consumed.
+func test_objective_removal() -> void:
+	var z0 := ObjectiveKit.zone("zone0", Vector3.ZERO, 3.5, -0.5, 3.0, 0, false, "walk")
+	var z1 := ObjectiveKit.zone("zone1", Vector3(20, 0, 0), 3.5, -0.5, 3.0, 1, false, "walk")
+	var teams := {"ann": 0, "cid": 0, "dan": 1}
+	var enemy := func(a: String, v: String) -> bool: return a != v and int(teams.get(a, -1)) != int(teams.get(v, -2))
+	var cfg := Balance.active()
+	var inner := Vector3(3.0, 0, 0)
+	var out := Vector3(4.2, 0, 0)
+	var t := RemovalTracker.new()
+	t.configure(cfg)
+	var zones := [z0]
+	var on := [true]
+	var runs: Dictionary = {}
+	runs.settle = _removal_walk(t, zones, on, inner, 1, enemy, 0, 600)
+	t.push("dan", "ann", 1, Vector3(5, 0, 0), 650)
+	runs.genuine = _removal_walk(t, zones, on, out, 1, enemy, 700, 800)
+	_removal_walk(t, zones, on, inner, 1, enemy, 900, 1500)
+	t.push("dan", "ann", 1, Vector3(5, 0, 0), 1550)
+	runs.jitter = _removal_walk(t, zones, on, out, 1, enemy, 1600, 1600)
+	_removal_walk(t, zones, on, inner, 1, enemy, 2000, 2700)
+	t.push("dan", "ann", 1, Vector3(5, 0, 0), 2750)
+	runs.after_debounce = _removal_walk(t, zones, on, out, 1, enemy, 2800, 2800)
+	_removal_walk(t, zones, on, inner, 1, enemy, 5000, 5300)
+	t.push("dan", "ann", 1, Vector3(5, 0, 0), 5350)
+	runs.short = _removal_walk(t, zones, on, out, 1, enemy, 5400, 5400)
+	_removal_walk(t, zones, on, inner, 1, enemy, 6000, 7000)
+	runs.hit_before_entry = _removal_walk(t, zones, on, out, 1, enemy, 7100, 7100)
+	_removal_walk(t, zones, on, inner, 1, enemy, 8000, 8000)
+	t.push("dan", "ann", 1, Vector3(5, 0, 0), 8100)
+	_removal_walk(t, zones, on, inner, 1, enemy, 8100, 10200)
+	runs.late = _removal_walk(t, zones, on, out, 1, enemy, 10300, 10300)
+	_removal_walk(t, zones, on, inner, 1, enemy, 11000, 11700)
+	t.push("dan", "ann", 1, Vector3(-5, 0, 0), 11750)
+	runs.inward = _removal_walk(t, zones, on, out, 1, enemy, 11800, 11800)
+	_removal_walk(t, zones, on, inner, 1, enemy, 13000, 13700)
+	t.push("dan", "ann", 1, Vector3(0, 0, 5), 13750)
+	runs.sideways = _removal_walk(t, zones, on, out, 1, enemy, 13800, 13800)
+	_removal_walk(t, zones, on, Vector3.ZERO, 1, enemy, 16000, 16700)
+	t.push("dan", "ann", 1, Vector3(0, 6, 0), 16750)
+	runs.top = _removal_walk(t, zones, on, Vector3(0, 3.4, 0), 1, enemy, 16800, 16800)
+	_removal_walk(t, zones, on, inner, 1, enemy, 19000, 19700)
+	t.push("dan", "ann", 1, Vector3(5, 0, 0), 19750)
+	runs.death = _removal_walk(t, zones, on, out, -1, enemy, 19800, 19800)
+	_removal_walk(t, zones, on, inner, 2, enemy, 20000, 20700)
+	runs.new_life = _removal_walk(t, zones, on, out, 2, enemy, 20800, 20800)
+	_removal_walk(t, zones, on, inner, 2, enemy, 23000, 23700)
+	t.push("dan", "ann", 2, Vector3(5, 0, 0), 23750)
+	teams.ann = 1
+	runs.team_change = _removal_walk(t, zones, on, out, 2, enemy, 23800, 23800)
+	teams.ann = 0
+	var credited: Array = runs.genuine + runs.after_debounce + runs.sideways + runs.top
+	check(runs.settle.is_empty() and runs.genuine == [{zone = 0, attacker = "ann", victim = "dan", life = 1}] and runs.after_debounce.size() == 1
+		and runs.sideways.size() == 1 and runs.top.size() == 1 and credited.all(func(r: Dictionary) -> bool: return r.attacker == "ann" and r.zone == 0)
+		and [runs.jitter, runs.short, runs.hit_before_entry, runs.late, runs.inward, runs.death, runs.new_life, runs.team_change].all(
+			func(r: Array) -> bool: return r.is_empty()),
+		"CMB-18: one removal per genuine knockback exit (outward, sideways, out of the top), none for boundary jitter within 2 s, a short stay, a push before entering, an old push, an inward push, a death, a push on an earlier life, a team change %s" % str(t.stats))
+	check(t.stats.removals == 4 and t.stats.debounced == 1 and t.stats.short == 1 and t.stats.no_hit == 3 and t.stats.inward == 1
+		and t.stats.friendly == 1 and t.stats.ended == 1 and t.stats.exits == 11 and t.stats.pushes == 10 and t.pending() == 1,
+		"CMB-18: each refusal counted once by its reason, credited pushes consumed %s" % str(t.stats))
+	# The last enemy pusher is credited; relocation, a host teleport and a stall forget occupancy.
+	var last := RemovalTracker.new()
+	last.configure(cfg)
+	_removal_walk(last, zones, on, inner, 1, enemy, 0, 700)
+	last.push("dan", "ann", 1, Vector3(5, 0, 0), 720)
+	last.push("dan", "cid", 1, Vector3(5, 0, 0), 740)
+	var to_cid := _removal_walk(last, zones, on, out, 1, enemy, 800, 800)
+	var moving := RemovalTracker.new()
+	moving.configure(cfg)
+	_removal_walk(moving, [z0, z1], [true, false], inner, 1, enemy, 0, 700)
+	moving.push("dan", "ann", 1, Vector3(5, 0, 0), 750)
+	var relocated := _removal_walk(moving, [z0, z1], [false, true], inner, 1, enemy, 800, 800)
+	relocated.append_array(_removal_walk(moving, [z0, z1], [false, true], out, 1, enemy, 900, 900))
+	var teleported := RemovalTracker.new()
+	teleported.configure(cfg)
+	_removal_walk(teleported, zones, on, inner, 1, enemy, 0, 700)
+	teleported.push("dan", "ann", 1, Vector3(5, 0, 0), 750)
+	teleported.forget("dan")
+	var after_teleport := _removal_walk(teleported, zones, on, out, 1, enemy, 800, 800)
+	var stalled := RemovalTracker.new()
+	stalled.configure(cfg)
+	_removal_walk(stalled, zones, on, inner, 1, enemy, 0, 700)
+	stalled.push("dan", "ann", 1, Vector3(5, 0, 0), 750)
+	var after_stall := _removal_walk(stalled, zones, on, out, 1, enemy, 2000, 2000)
+	check(to_cid == [{zone = 0, attacker = "cid", victim = "dan", life = 1}] and relocated.is_empty() and moving.stats.exits == 0
+		and after_teleport.is_empty() and teleported.stats.exits == 0 and teleported.pending() == 0 and after_stall.is_empty() and stalled.stats.exits == 0,
+		"CMB-18, OBJ-04: the last enemy pusher is credited; a relocation, a host teleport and a 1.3 s stall are no exits")
+	# Outward directions and the angle's configuration.
+	var dirs := [RemovalTracker.outward(z0, Vector3(0, 0, -5)), RemovalTracker.outward(z0, Vector3(1, 3.5, 0)),
+		RemovalTracker.outward(z0, Vector3(1, -1, 0)), RemovalTracker.outward(z0, Vector3(1, 1, 0))]
+	var wide := cfg.duplicate() as BalanceConfig
+	wide.removal_max_push_angle = 180.0
+	var any := RemovalTracker.new()
+	any.configure(wide)
+	_removal_walk(any, zones, on, inner, 1, enemy, 0, 700)
+	any.push("dan", "ann", 1, Vector3(-5, 0, 0), 750)
+	var inward_wide := _removal_walk(any, zones, on, out, 1, enemy, 800, 800)
+	var bad := cfg.duplicate() as BalanceConfig
+	bad.removal_max_push_angle = 80.0
+	var refused := " | ".join(bad.validate())
+	bad.removal_max_push_angle = 181.0
+	refused += " | " + " | ".join(bad.validate())
+	check(dirs == [Vector3(0, 0, -1), Vector3.UP, Vector3.DOWN, Vector3.ZERO] and is_equal_approx(t.min_push_cos, -0.5) and inward_wide.size() == 1
+		and refused.count("removal_max_push_angle") == 2 and cfg.validate().is_empty(),
+		"removal: outward through the side, the top and the bottom, none inside %s; 120° by default, 180° credits an inward push, 80° and 181° refused" % str(dirs))
+
+
+## Steps `t` every 100 ms over arena ms [`from_ms`, `to_ms`] with "dan" standing at `at` on life
+## `life` (-1: dead, no longer eligible), the zones' activity `flags`; the removals.
+func _removal_walk(t: RemovalTracker, zones: Array, flags: Array, at: Vector3, life: int, enemy: Callable, from_ms: int, to_ms: int) -> Array:
+	var removals: Array = []
+	var ms := from_ms
+	while ms <= to_ms:
+		var inside: Array = []
+		for zone: Dictionary in zones:
+			inside.append([["dan", 1]] if life >= 0 and ObjectiveKit.contains(zone, at) else [])
+		var probe := func(_user: String) -> Dictionary: return {position = at, life = life} if life >= 0 else {}
+		removals.append_array(t.step(zones, flags, inside, probe, enemy, ms))
+		ms += 100
+	return removals
+
+
 ## PBZ-107 (GAME.md §10, PROCEDURAL_GENERATION.md §10, OBJ-04; objectives.md "Relocation"): a
 ## moving (sequential) hill. ObjectiveKit's turns in whole milliseconds of the arena clock; the
 ## host's step split at a relocation; held time following the hill (no stale occupancy: the old

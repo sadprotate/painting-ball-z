@@ -203,6 +203,8 @@ Owner-approved policy (2026-12-07): the last valid opposing hitter is retained u
 
 For objective removal, initial policy: award once per genuine exit from a currently active zone due to an enemy hit within 2 s of exit, while the victim had occupied it for at least 0.5 s; use displacement direction and occupancy state to distinguish voluntary exits where feasible. No removal from objective relocation, ordinary departure or death alone; a knockback exit followed by a later ring-out may award both. Debounce same attacker/victim/zone pair for 2 s to avoid boundary jitter. These short windows apply to removal only, never environmental kill attribution.
 
+Removals (PBZ-108; objectives.md "Removals"): as above, judged by the host on the arena clock from the victim's last enemy push (the knockback actually sent), which must land while the victim is inside; a push pointing more than `removal_max_push_angle` (120°, provisional) away from the exit's outward direction marks a voluntary exit; a credited push is consumed. Measured in the ENet removal duel: one 8-point removal for a Knockback 2 shot pushing the client 1.6 m out of the hill (it survives); none for a walk-out after an inward push or unhit.
+
 ## 8. Aura progression and bounty
 
 Aura is cosmetic, independent of accuracy chains and spendable money. No combat advantage. Earn life-local aura progress from valid combat achievements; reset on death or round end, never on misses or being hit. Do not award aura for objective occupancy alone, loot or friendly boosts. Initial increments:

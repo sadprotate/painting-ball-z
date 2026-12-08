@@ -950,7 +950,7 @@ Then per portal: usable ground in front of it ("portal<k> has no usable ground i
 - **The profile holds `multiple_zone_count` as [least, most]:** a `Vector2i` made the profile digest unencodable and every request invalid (found by the first sweep).
 
 **Outstanding:**
-- Removal attribution (PBZ-108), the HUD (PBZ-130), the final zone look (PBZ-180), recovery of objective state (PBZ-114).
+- The HUD (PBZ-130), the final zone look (PBZ-180), recovery of objective state (PBZ-114).
 - Zones in play (readability of rings and walls, elevated and difficult zones, radius per player count): HUMAN TEST REQUIRED; the markers' GPU look NOT RUN (headless only).
 
 ## Rejections, fallback and diagnostics (PBZ-087)

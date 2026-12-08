@@ -10,7 +10,7 @@ extends Node
 ##   - KILL (direct elimination, FLAG_HEAD when by consecutive headshots) and RING_OUT (credited
 ##     environmental elimination) with double and triple kill, shutdown (PBZ-058's bounty part) and
 ##     revenge (the victim was the last opponent to eliminate the actor in this arena);
-##   - REMOVAL (objective removals, M06) with the actor's successive removals within the multi-kill
+##   - REMOVAL (objective removals, PBZ-108) with the actor's successive removals within the multi-kill
 ##     window.
 ## and every chain that ends (a miss, friendly or self-hit interrupting it, an elimination of its
 ## target or of its owner, a departure) becomes CHAIN_END for its owner, so the counter never shows a

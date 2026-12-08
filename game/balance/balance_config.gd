@@ -143,6 +143,10 @@ extends Resource
 @export_range(0.1, 10.0, 0.1, "suffix:s") var removal_hit_window := 2.0
 @export_range(0.0, 10.0, 0.1, "suffix:s") var removal_min_occupancy := 0.5
 @export_range(0.0, 10.0, 0.1, "suffix:s") var removal_debounce := 2.0
+## PBZ-108 (objectives.md "Removals"): the widest angle between the last enemy push and the exit's
+## outward direction that still credits a removal; a push pointing farther into the zone marks a
+## voluntary exit (180 credits every direction).
+@export_range(90.0, 180.0, 1.0, "suffix:°") var removal_max_push_angle := 120.0
 
 @export_group("Aura")
 @export var aura_hit := 1
@@ -770,6 +774,8 @@ func validate() -> PackedStringArray:
 		errors.append("sequential_zone_count must be between 2 and %d" % ObjectiveKit.MAX_ZONES)
 	if not is_finite(sequential_zone_seconds) or sequential_zone_seconds < 5.0 or sequential_zone_seconds > ObjectiveKit.MAX_PERIOD:
 		errors.append("sequential_zone_seconds must be between 5 and %d" % int(ObjectiveKit.MAX_PERIOD))
+	if not is_finite(removal_max_push_angle) or removal_max_push_angle < 90.0 or removal_max_push_angle > 180.0:
+		errors.append("removal_max_push_angle must be between 90 and 180")
 	if not is_finite(relocation_warning_seconds) or relocation_warning_seconds < 0.0 or relocation_warning_seconds > ObjectiveKit.MAX_PERIOD:
 		errors.append("relocation_warning_seconds must be between 0 and %d" % int(ObjectiveKit.MAX_PERIOD))
 	if (not is_finite(hill_radius) or not is_finite(hill_min_radius) or not is_finite(hill_radius_per_player) or hill_min_radius < 0.5

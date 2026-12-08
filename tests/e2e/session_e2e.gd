@@ -60,6 +60,7 @@ func _ready() -> void:
 	# PBZ-101: portal traversal across two peers (`_portal_gen`, the platform timings);
 	# PBZ-106: objective zones across two peers (`_hill_gen`, LAVA_TIMINGS);
 	# PBZ-107: a moving hill across two peers (`_relocate_gen`, LAVA_TIMINGS);
+	# PBZ-108: objective removals across two peers (`_removal_gen`, LAVA_TIMINGS);
 	# PBZ-055: spawn protection (`_protect`); PBZ-073: team switching (`_teamswitch`).
 	var role_name := str(_args.get("--e2e-role", ""))
 	# PBZ-051: every role but the phase and arena duels starts playing at once (developer test
@@ -89,8 +90,8 @@ func _ready() -> void:
 			Balance.active().lava_chance = 1.0  # PBZ-099: on both peers
 			# PBZ-105 (OBJ-01): a combat-only arena (no objective zones), on both peers.
 			Balance.active().objective_mode_weights = PackedFloat64Array([1.0, 0.0, 0.0, 0.0])
-		if role_name.ends_with("_hill_gen"):
-			# PBZ-106 (OBJ-02, OBJ-03): one hill, on both peers; the lava duel's long round.
+		if role_name.ends_with("_hill_gen") or role_name.ends_with("_removal_gen"):
+			# PBZ-106 (OBJ-02, OBJ-03), PBZ-108 (CMB-18): one hill, on both peers; the lava duel's long round.
 			MatchPhases.test_timings = LAVA_TIMINGS.duplicate()
 			Balance.active().objective_mode_weights = PackedFloat64Array([0.0, 1.0, 0.0, 0.0])
 		if role_name.ends_with("_relocate_gen"):
@@ -213,6 +214,8 @@ func _ready() -> void:
 		"host_portal_gen": ok = await _host_portal_gen()
 		"host_hill_gen": ok = await _host_hill_gen()
 		"host_relocate_gen": ok = await _host_relocate_gen()
+		"host_removal_gen": ok = await _host_removal_gen()
+		"client_removal_gen": ok = await _client_removal_gen()
 		"client_relocate_gen": ok = await _client_relocate_gen()
 		"client_hill_gen": ok = await _client_hill_gen()
 		"client_portal_gen": ok = await _client_portal_gen()
@@ -7825,6 +7828,161 @@ func _client_hill_gen() -> bool:
 	if not await _step("hill: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 60): return false
 	_mark("hill_lobby", "back")
 	return seen.size() == 3
+
+
+# --- PBZ-108: objective removals across two peers (CMB-18) ------------------------------------------
+
+## Host: whether the ground along `dir` from `center` (offsets `from` to `to` m) is level with the
+## centre (within 0.3 m, world geometry only) and the line 1 m above it is clear: a lane to shoot on.
+func _removal_lane(center: Vector3, dir: Vector3, from: float, to: float) -> bool:
+	var space := (WorldSync.world as Node3D).get_world_3d().direct_space_state
+	var at := from
+	while at <= to:
+		var p := center + dir * at
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(p + Vector3(0, 2.5, 0), p - Vector3(0, 2.5, 0), PlayerCharacter.WORLD_LAYER))
+		if hit.is_empty() or absf((hit.position as Vector3).y - center.y) > 0.3:
+			return false
+		at += 0.5
+	var low := center + Vector3.UP
+	return space.intersect_ray(PhysicsRayQueryParameters3D.create(low + dir * from, low + dir * to, PlayerCharacter.WORLD_LAYER)).is_empty()
+
+
+## PBZ-108 (GAME.md §4.4, BALANCE.md §7.1, CMB-18): objective removals on both peers' terms, decided
+## by the host. On a generated arena with one hill on ordinary ground (forced on both peers, the
+## lava duel's long round), host and client opponents, on a level lane through the hill: (A) the
+## client stands inside near the edge, the host behind it fires one shot (Knockback 2) that pushes
+## it out, and it comes to rest outside, alive: exactly one OBJECTIVE_REMOVAL event to the host for
+## that zone and the client's life, worth `score_objective_removal`, the host's ledger removals +1
+## and its REMOVAL feedback naming the client; no second one while the client stays out; (B) the host outside fires inward (no level)
+## and the client walks out within the window: a voluntary exit, no removal (the tracker counts it
+## inward); (C) the client stands inside without being hit and walks out: an ordinary departure,
+## no removal. The client's replicated ledger shows the host's one removal.
+func _host_removal_gen() -> bool:
+	MatchArena.test_seed = _hill_seed()
+	if not await _host_until_active(false, false): return false
+	if not await _step("removal: combat on a generated arena with one hill", func() -> bool:
+			return (MatchPhases.phase() == PhaseMachine.Phase.COMBAT and not _hill().is_empty() and WorldSync.players.size() == 2
+				and WorldSync.local_player() != null), 40): return false
+	var zone := _hill()
+	var c: Vector3 = zone["center"]
+	var r := float(zone["radius"])
+	var mine := Session.local_user_id()
+	var client := _other_user()
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var proxy: PlayerCharacter = WorldSync.players.get(client)
+	var events: Array = []
+	Combat.scored.connect(func(event: Dictionary) -> void:
+		if int(event.kind) == BalanceIds.ScoreEvent.OBJECTIVE_REMOVAL:
+			events.append(event))
+	var notes: Array = []
+	CombatFeedback.feedback.connect(func(entry: Dictionary) -> void:
+		if int(entry.type) == FeedbackCodec.Type.REMOVAL:
+			notes.append(entry))
+	var pushes: Array = []
+	Combat.knocked.connect(func(attacker: String, target: String, dv: Vector3) -> void:
+		if attacker == mine and target == client:
+			pushes.append(dv))
+	var lane := Vector3.ZERO
+	for k in 16:
+		var d := Vector3(cos(k * PI / 8.0), 0.0, sin(k * PI / 8.0))
+		if _removal_lane(c, d, -1.5, r + 3.5):
+			lane = d
+			break
+	_log("removal: seed %d, hill %s r%.1f, lane %s" % [MatchArena.test_seed, str(c), r, str(lane)])
+	if lane == Vector3.ZERO:
+		_log("removal: no level lane through the hill")
+		return false
+	if (await _mark_wait("removal_ready", 30)).strip_edges() != "1": return false
+	var inside_spot := c + lane * (r - 0.7) + Vector3(0, 0.05, 0)
+	var out_spot := c + lane * (r + 1.5)
+	var torso := func() -> void: _aim_ballistic(me, proxy.global_position + Vector3.UP * CHAINS_TORSO)
+	var in_zone := func() -> bool: return ObjectiveKit.contains(zone, proxy.global_position)
+	var ok := true
+	# (A) Knocked out by the host's shot from behind: one removal.
+	Builds.set_levels(mine, HITS_LEVELS.merged({BalanceIds.Upgrade.KNOCKBACK: 2}, true))
+	Markers.host_refill(mine)
+	Combat.chains.interrupt(mine)
+	if not await _hill_place(client, proxy, inside_spot, 0.0): return false
+	if not await _hill_place(mine, me, c - lane * 1.0 + Vector3(0, 0.05, 0), 0.0): return false
+	await get_tree().create_timer(0.8).timeout
+	var removals_before := ScoreLedger.stat(mine, ScoreLedger.Stat.REMOVALS)
+	var deaths_before := ScoreLedger.stat(client, ScoreLedger.Stat.DEATHS)
+	var life := GameState.life_of(client)
+	var seq := await _fire_once(me, torso)
+	ok = await _step("removal (A): the shot pushed the client out of the hill, one removal for the host", func() -> bool:
+			return seq >= 0 and pushes.size() == 1 and not in_zone.call() and events.size() == 1, 4) and ok
+	ok = await _step("removal (A): the client comes to rest outside, alive", func() -> bool:
+			return proxy.grounded and proxy.velocity.length() < 0.1 and not in_zone.call() and Respawns.alive(client), 4) and ok
+	await get_tree().create_timer(2.0).timeout
+	var gain := ScoreLedger.stat(mine, ScoreLedger.Stat.REMOVALS) - removals_before
+	var first: Dictionary = events[0] if events.size() == 1 else {}
+	_log("removal (A): pushed %s; client at %s (inside %s, alive %s); events %s; ledger removals +%d; feedback %s; %s" % [str(pushes),
+		str(proxy.global_position), str(in_zone.call()), str(Respawns.alive(client)), str(events.map(func(e: Dictionary) -> String:
+			return "%s>%s life %d %s +%d" % [str(e.actor), str(e.victim), int(e.life), str(e.get("zone")), int(e.points)])), gain, str(notes),
+		Objectives.describe()])
+	ok = await _step("removal (A): exactly one removal of the client's life in that zone, worth its points, in the ledger and the host's feedback", func() -> bool:
+			return (events.size() == 1 and str(first.actor) == mine and str(first.victim) == client and int(first.life) == life
+				and str(first.get("zone")) == str(zone["id"]) and int(first.points) == Balance.active().score_for(BalanceIds.ScoreEvent.OBJECTIVE_REMOVAL)
+				and gain == 1 and notes.size() == 1 and str(notes[0].other) == client and int(notes[0].count) == 1 and Respawns.alive(client)
+				and ScoreLedger.stat(client, ScoreLedger.Stat.DEATHS) == deaths_before and GameState.life_of(client) == life
+				and Objectives.removals.stats.removals == 1), 1) and ok
+	# (B) Pushed inward from outside, the client walks out on its own: no removal.
+	Builds.set_levels(mine, HITS_LEVELS)
+	Combat.chains.interrupt(mine)
+	var inward_before := int(Objectives.removals.stats.inward)
+	if not await _hill_place(client, proxy, inside_spot, 0.0): return false
+	if not await _hill_place(mine, me, c + lane * (r + 3.5) + Vector3(0, 0.05, 0), 0.0): return false
+	await get_tree().create_timer(0.8).timeout
+	seq = await _fire_once(me, torso)
+	if not await _step("removal (B): the host's shot pushed the client inward", func() -> bool:
+			return seq >= 0 and pushes.size() == 2 and (pushes[1] as Vector3).dot(lane) < 0.0, 4): return false
+	_mark("removal_walk", "%f,%f,%f" % [out_spot.x, out_spot.y, out_spot.z])
+	ok = await _step("removal (B): the client walked out on its own", func() -> bool: return not in_zone.call(), 6) and ok
+	await get_tree().create_timer(1.0).timeout
+	ok = await _step("removal (B): a voluntary exit after an inward push is no removal", func() -> bool:
+			return events.size() == 1 and int(Objectives.removals.stats.inward) == inward_before + 1, 1) and ok
+	if (await _mark_wait("removal_walk_done", 20)) == "null": return false
+	# (C) An ordinary departure: no removal.
+	var no_hit_before := int(Objectives.removals.stats.no_hit)
+	if not await _hill_place(client, proxy, inside_spot, 0.0): return false
+	await get_tree().create_timer(1.0).timeout
+	_mark("removal_leave", "%f,%f,%f" % [out_spot.x, out_spot.y, out_spot.z])
+	ok = await _step("removal (C): the client left", func() -> bool: return not in_zone.call(), 6) and ok
+	await get_tree().create_timer(1.0).timeout
+	_log("removal (B, C): events %d; %s" % [events.size(), Objectives.describe()])
+	ok = await _step("removal (C): an ordinary departure is no removal", func() -> bool:
+			return events.size() == 1 and int(Objectives.removals.stats.no_hit) == no_hit_before + 1, 1) and ok
+	_mark("removal_done")
+	var seen := (await _mark_wait("removal_seen", 20)).strip_edges()
+	ok = await _step("removal: the client's ledger shows the host's one removal", func() -> bool: return seen == "1", 1) and ok
+	Session.return_to_lobby()
+	ok = await _step("removal: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 10) and ok
+	ok = ((await _mark_wait("removal_lobby", 20)).strip_edges() == "back") and ok
+	return ok
+
+
+func _client_removal_gen() -> bool:
+	if not await _client_until_active(false, false): return false
+	if not await _step("removal: combat on a generated arena with one hill", func() -> bool:
+			return (MatchPhases.phase() == PhaseMachine.Phase.COMBAT and not _hill().is_empty() and WorldSync.players.size() == 2
+				and WorldSync.local_player() != null), 40): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var host := _other_user()
+	_mark("removal_ready")
+	for phase: String in ["walk", "leave"]:
+		var target := (await _mark_wait("removal_" + phase, 90)).strip_edges().split(",")
+		if target.size() != 3: return false
+		if not await _walk_to(me, Vector3(float(target[0]), float(target[1]), float(target[2])), 0.4): return false
+		_mark("removal_%s_done" % phase)
+	if (await _mark_wait("removal_done", 60)) == "null": return false
+	var seen_ok := await _step("removal: the host's removal in the replicated ledger", func() -> bool:
+			return ScoreLedger.stat(host, ScoreLedger.Stat.REMOVALS) == 1, 5)
+	_mark("removal_seen", str(ScoreLedger.stat(host, ScoreLedger.Stat.REMOVALS)))
+	if not await _step("removal: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 60): return false
+	_mark("removal_lobby", "back")
+	return seen_ok
 
 
 # --- PBZ-107: a moving hill across two peers (OBJ-04) ---------------------------------------------

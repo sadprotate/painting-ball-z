@@ -9,6 +9,8 @@ extends SceneTree
 ## Seeds are first-seed, first-seed + 1, …; players cycle through the range (2–8 by default);
 ## families listed are forced one at a time by topology weight (all: the profile's own weights,
 ## one mixed sweep). Exit code 1 when an arena failed (FAILED), 0 otherwise.
+## PBZ-093: `--gravity=<multiplier>` forces one entry of the gravity table (gravity weights one-hot;
+## the arenas then differ from the standard profile's); default: the profile's own gravity weights.
 
 const SLOWEST := 5
 
@@ -26,6 +28,18 @@ func _init() -> void:
 	var families: PackedStringArray = ["all"] if str(args.get("families", "all")) == "all" else str(args["families"]).split(",")
 	var cfg := Balance.active()
 	var saved := cfg.topology_weights
+	var saved_gravity := cfg.gravity_weights
+	if args.has("gravity"):
+		var band := cfg.gravity_multipliers.find(float(args["gravity"]))
+		if band < 0:
+			push_error("gravity %s is not in the table %s" % [args["gravity"], cfg.gravity_multipliers])
+			quit(2)
+			return
+		var forced := PackedFloat64Array()
+		forced.resize(cfg.gravity_multipliers.size())
+		forced.fill(0.0)
+		forced[band] = 1.0
+		cfg.gravity_weights = forced
 	var failures := 0
 	for family in families:
 		if family != "all":
@@ -40,6 +54,7 @@ func _init() -> void:
 			cfg.topology_weights = weights
 		var sweep := GenSweep.run(ArenaGenerator.standard(), first, seeds, low, high)
 		failures += sweep.failed
-		print(sweep.report(family, SLOWEST))
+		print(sweep.report(family + (" gravity ×%s" % args["gravity"] if args.has("gravity") else ""), SLOWEST))
 		cfg.topology_weights = saved
+	cfg.gravity_weights = saved_gravity
 	quit(1 if failures > 0 else 0)

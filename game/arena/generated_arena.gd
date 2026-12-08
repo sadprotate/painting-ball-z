@@ -120,12 +120,14 @@ func respawn_view(index: int) -> Transform3D:
 	return _looking_at(spawn_views[slot], target)
 
 
-## "temple · 96 m · 0000-0007-BF6HA" (diagnostics).
+## "rocky temple · 96 m · gravity ×0.5 · seed 0000-0007-BF6HA" (diagnostics; gravity shown when not 1).
 func describe() -> String:
 	if definition.is_empty():
 		return "not built"
-	return "%s %s · %s m · seed %s%s" % [str(definition["biome"]), str((definition["topology"] as Dictionary).get("family", "?")) if definition.get("topology") is Dictionary else "?",
+	var gravity := float(definition.get("gravity", 1.0))
+	return "%s %s · %s m%s · seed %s%s" % [str(definition["biome"]), str((definition["topology"] as Dictionary).get("family", "?")) if definition.get("topology") is Dictionary else "?",
 		str((definition["size"] as Dictionary).get("diameter", "?")) if definition.get("size") is Dictionary else "?",
+		(" · gravity ×%s" % GenSelectionStage.gravity_text(gravity)) if gravity != 1.0 else "",
 		GenDescriptor.seed_text(descriptor.seed_value) if descriptor != null else "?", " · fallback" if descriptor != null and descriptor.fallback else ""]
 
 

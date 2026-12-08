@@ -4,11 +4,14 @@ extends GenStage
 ## generation.md "Size and biome selection"): the first generation stage. Chooses the arena's size
 ## class from the player-count-weighted table (player count weights the probability, it never sets
 ## a minimum or maximum: rare extremes stay possible), a traversal diameter within that class, and
-## an original biome independent of topology. Values come from the generation profile
-## (ctx.values: BalanceConfig.generation_values()), streams "size" and "biome".
-## The fallback takes the most likely size class for the player count, its middle diameter and the
-## Earth-like grassland biome.
-## Definition: size = {class (SIZE_IDS), diameter (metres)}, biome (BIOME_IDS).
+## an original biome independent of topology, and (PBZ-093, PROCEDURAL_GENERATION.md §5, BALANCE.md
+## §3.2, GEN-07) the arena's gravity multiplier from the weighted gravity table, constant for the
+## round, for players and paintballs alike. Values come from the generation profile (ctx.values:
+## BalanceConfig.generation_values()), streams "size", "biome" and "gravity" (independent: the
+## gravity table never shifts a seed's size or biome).
+## The fallback takes the most likely size class for the player count, its middle diameter, the
+## Earth-like grassland biome and normal gravity (1.0, always in the table).
+## Definition: size = {class (SIZE_IDS), diameter (metres)}, biome (BIOME_IDS), gravity (multiplier).
 
 ## Stable text ids per BalanceIds.SizeClass and BalanceIds.Biome (stored in definitions).
 const SIZE_IDS: Array[String] = ["small", "medium", "large", "huge"]
@@ -31,6 +34,11 @@ func run(ctx: GenContext) -> String:
 	var biome_weights: PackedFloat64Array = ctx.values.get("biome_weights", PackedFloat64Array())
 	if biome_weights.size() != BIOME_IDS.size():
 		return "biome configuration incomplete"
+	var multipliers: PackedFloat64Array = ctx.values.get("gravity_multipliers", PackedFloat64Array())
+	var gravity_weights: PackedFloat64Array = ctx.values.get("gravity_weights", PackedFloat64Array())
+	if multipliers.is_empty() or multipliers.size() != gravity_weights.size() or not multipliers.has(1.0):
+		return "gravity configuration incomplete"
+	var gravity := 1.0
 	var size_class: int
 	var diameter: float
 	var biome: int
@@ -46,11 +54,21 @@ func run(ctx: GenContext) -> String:
 		biome = ctx.rng("biome").weighted_index(Array(biome_weights))
 		if biome < 0:
 			return "no biome has a positive weight"
+		var band := ctx.rng("gravity").weighted_index(Array(gravity_weights))
+		if band < 0:
+			return "no gravity has a positive weight"
+		gravity = multipliers[band]
 	diameter = clampf(snappedf(diameter, step), bounds[size_class], bounds[size_class + 1])
 	ctx.definition["size"] = {"class": SIZE_IDS[size_class], "diameter": diameter}
 	ctx.definition["biome"] = BIOME_IDS[biome]
-	ctx.note("size %s %.1f m · %s" % [SIZE_IDS[size_class], diameter, BIOME_IDS[biome]])
+	ctx.definition["gravity"] = gravity
+	ctx.note("size %s %.1f m · %s · gravity ×%s" % [SIZE_IDS[size_class], diameter, BIOME_IDS[biome], gravity_text(gravity)])
 	return ""
+
+
+## "0.5", "1", "2.5": a gravity multiplier for people.
+static func gravity_text(multiplier: float) -> String:
+	return str(snappedf(multiplier, 0.01)).trim_suffix(".0")
 
 
 ## The player-count band of the size table: 2, 3–4, 5–6, 7–8 players.

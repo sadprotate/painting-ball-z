@@ -227,7 +227,7 @@ func generation_values() -> Dictionary:
 		size_weights = [size_weights_2, size_weights_3_4, size_weights_5_6, size_weights_7_8],
 		size_diameters = size_diameters, size_diameter_step = size_diameter_step, biome_weights = biome_weights,
 		topology_weights = topology_weights, lava_chance = lava_chance, lava_max_pools = lava_max_pools,
-		movement = reach_movement()}
+		gravity_multipliers = gravity_multipliers, gravity_weights = gravity_weights, movement = reach_movement()}
 
 
 ## PBZ-086: the movement the reachability model assumes (GenReach): base gait, gravity, jump and

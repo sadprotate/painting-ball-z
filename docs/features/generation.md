@@ -104,7 +104,7 @@ Actual implementation. Intended rules: GAME.md §§12–13 and PROCEDURAL_GENERA
 
 ## Size and biome selection (PBZ-077)
 
-**Purpose (PROCEDURAL_GENERATION.md §3 step 1, §4.1 and §4.3, GAME.md §9, GEN-02, GEN-06):** the first stage of the standard pipeline: the arena's size class weighted by the generation player count (a weight, never a limit: a huge two-player world and a small eight-player arena stay possible), a traversal diameter within the class, and an original biome chosen independently of topology and size.
+**Purpose (PROCEDURAL_GENERATION.md §3 step 1, §4.1 and §4.3, GAME.md §9, GEN-02, GEN-06):** the first stage of the standard pipeline: the arena's size class weighted by the generation player count (a weight, never a limit: a huge two-player world and a small eight-player arena stay possible), a traversal diameter within the class, and an original biome chosen independently of topology and size, and (PBZ-093) the arena's gravity multiplier (section "Gravity").
 
 **Code:** `game/generation/stages/gen_selection_stage.gd` (`GenSelectionStage`, stage name `selection`); ids `BalanceIds.SizeClass` and `BalanceIds.Biome`; configuration (generation profile, `BalanceConfig` group "Generation"):
 | Key | Default | Meaning |
@@ -115,9 +115,9 @@ Actual implementation. Intended rules: GAME.md §§12–13 and PROCEDURAL_GENERA
 | `biome_weights` | 1 each | grassland (sunny Earth-like), snow, rocky, alien, cloud |
 `validate()` refuses tables of the wrong length, non-positive totals, and diameters that are not positive and strictly ascending. All of these values are in `generation_values()`, so they belong to the profile digest.
 
-**Behaviour:** band = 2, 3–4, 5–6, 7–8 players (`size_band`); class = `weighted_index` on stream `size`, diameter = `range_float` within the class on stream `size`, snapped to the step and clamped to the class; biome = `weighted_index` on stream `biome` (a separate stream: biome and size never influence each other). Stages read the profile values from `ctx.values` (set by `ArenaGenerator` from the profile the request was checked against), never from `Balance.active()` directly. Fallback: the most likely class for the band (the first on a tie), its middle diameter, grassland.
+**Behaviour:** band = 2, 3–4, 5–6, 7–8 players (`size_band`); class = `weighted_index` on stream `size`, diameter = `range_float` within the class on stream `size`, snapped to the step and clamped to the class; biome = `weighted_index` on stream `biome` (a separate stream: biome and size never influence each other); gravity on stream `gravity` (PBZ-093). Stages read the profile values from `ctx.values` (set by `ArenaGenerator` from the profile the request was checked against), never from `Balance.active()` directly. Fallback: the most likely class for the band (the first on a tie), its middle diameter, grassland, gravity 1.
 
-**Definition:** `size = {class: "small"|"medium"|"large"|"huge", diameter: metres}`, `biome: "grassland"|"snow"|"rocky"|"alien"|"cloud"` (stable text ids `SIZE_IDS`, `BIOME_IDS`; never enum numbers). "Floating motes", "ancient temples" and "cities" of GAME.md §9 are topology and structure families (PBZ-079–PBZ-082), not biomes; the biome is the visual and material profile (PBZ-083).
+**Definition:** `size = {class: "small"|"medium"|"large"|"huge", diameter: metres}`, `gravity` (multiplier, PBZ-093), `biome: "grassland"|"snow"|"rocky"|"alien"|"cloud"` (stable text ids `SIZE_IDS`, `BIOME_IDS`; never enum numbers). "Floating motes", "ancient temples" and "cities" of GAME.md §9 are topology and structure families (PBZ-079–PBZ-082), not biomes; the biome is the visual and material profile (PBZ-083).
 
 **Tests:** unit `test_gen_selection`: bands and ids; 1500 seeds per band (2, 4, 6, 8 players) through the standard pipeline: class frequencies within 4σ + 0.5 % of the table, a huge two-player and a small eight-player arena occur, diameters inside their class in steps, deterministic per seed; biomes within 3 % of uniform and at least three biomes per size class; fallback per band (small 45 m, small 45 m on the 40/40 tie, medium 70 m, large 105 m, grassland); forced weights decide; the digest changes with the tables and the step; invalid tables refused. The source scan of PBZ-075 covers `stages/`.
 
@@ -202,7 +202,7 @@ PBZ-081:
 - Mesas sit on flattened pads, and their placement samples a distance along a random direction between the main pad and the outline: uniform disc sampling almost never hit the narrow ring that fits a mesa in medium and oval worlds (10–15 % of rough worlds had none, found during PBZ-081). Shrunk and cut tier outlines drop points closer than 15 cm (degenerate-edge rejections).
 
 PBZ-080:
-- Baseline connectivity of island arenas comes from bridges only (walkable at any gravity); jumps are optional parkour, so the gravity chosen later (PBZ-093) never isolates an island. Stones are sized against the default jump as generator constants rather than read from the movement balance, so movement tuning never changes what a seed builds; the reachability validation (PBZ-086) judges them with the actual movement and gravity.
+- Baseline connectivity of island arenas comes from bridges only (walkable at any gravity); jumps are optional parkour, so the arena's gravity (PBZ-093) never isolates an island. Stones are sized against the default jump as generator constants rather than read from the movement balance, so movement tuning never changes what a seed builds; the reachability validation (PBZ-086) judges them with the actual movement and gravity.
 - Heights follow the bridge tree within each gap's ramp allowance instead of being drawn first: every tree bridge is walkable by construction, and loop bridges are added only where the drawn heights allow.
 - Bridge ramps stand on the deck against the higher island (no sloped decks: the terrain kit has no pitched pieces); undersides are stacked shrinking prisms, so no upward-facing ledge sticks out below an island.
 - Computed minimum distances carry a 5 cm slack: float rounding of an exact fit rejected every placement at the minimum distance in small arenas (found during PBZ-080).
@@ -267,7 +267,7 @@ PBZ-080:
 
 **Route modes and tags:** breadth-first searches from the main region per mode (easiest first) give each region the easiest mode there (`reach_mode`) and back (`return_mode`), where a route's mode is its hardest transition. Tag = walk (main region), otherwise the harder of the two, or none. A region is **escapable** with a route back at skilled or easier, or a void edge (a 4-neighbour column is empty: falling off is an environmental death and a respawn, never a trap).
 
-**Stage checks (`GenReachStage`, rejections):** every spawn on a usable open-sky top layer of the main region within its refill station (`spawn_error`: an independent check of the spawn contract on the same model); no region of `TRAP_CELLS` 8 (2 m²) or more without an escape (a player dropped or knocked there could not return without an upgrade); the main region holds at least `MIN_MAIN_SHARE` 0.5 of the usable surface; more than `MAX_REGIONS` 2048 regions is too fragmented to validate. The arena gravity is the definition's `gravity` multiplier (1.0 until the gravity selection, PBZ-093, which then validates every arena at its own gravity).
+**Stage checks (`GenReachStage`, rejections):** every spawn on a usable open-sky top layer of the main region within its refill station (`spawn_error`: an independent check of the spawn contract on the same model); no region of `TRAP_CELLS` 8 (2 m²) or more without an escape (a player dropped or knocked there could not return without an upgrade); the main region holds at least `MIN_MAIN_SHARE` 0.5 of the usable surface; more than `MAX_REGIONS` 2048 regions is too fragmented to validate. The arena gravity is the definition's `gravity` multiplier (selection stage, PBZ-093), so every arena is validated at its own gravity.
 
 **Definition (`reach`):** {`gravity`, `regions`: [{`id` "r<k>", `tag` (walk, baseline, skilled, upgrade, none), `point` (the region's layer nearest its mean), `cells`}] for regions of at least `TAG_CELLS` 16 cells (4 m², at most 128, region order), `shares`: cumulative share of the usable surface {main, baseline, skilled, upgrade}}. Seed-derived like the rest of the definition; rebuilding it from the terrain, hazards, main area and spawns alone gives the same record.
 
@@ -282,7 +282,7 @@ PBZ-080:
 - The movement values the model assumes are part of the generation profile: retuning movement changes which candidate passes, so saved seeds then report other settings instead of silently differing.
 - Tags for regions reachable only with upgrades or not at all are kept, not rejected: GAME.md asks for difficult optional spaces and no uniformly accessible maps.
 
-**Outstanding checks:** gravity-specific validation once arenas select gravity (PBZ-093); objective and loot placement using the tags (PBZ-10x); routes over moving platforms, pads, fans and portals when those features exist (M05/M06 tasks); in-game traversal feel and whether the tags match what players find hard: HUMAN TEST REQUIRED.
+**Outstanding checks:** objective and loot placement using the tags (PBZ-10x); routes over moving platforms, pads, fans and portals when those features exist (M05/M06 tasks); in-game traversal feel and whether the tags match what players find hard: HUMAN TEST REQUIRED.
 
 ## Rejections, fallback and diagnostics (PBZ-087)
 
@@ -296,7 +296,7 @@ PBZ-080:
 
 **Sweeps (`GenSweep.run(generator, first, count, low, high)`):** seeds first … first + count − 1, generation player counts cycling low … high; counts generated, fallback and failed arenas and rejected candidates; rejections per stage and per reason kind (`reason_kind`: the reason with its numbers replaced by "#", so counts and coordinates do not split one cause: "trap region # (# m², (#, #, #))"), in first-seen order; up to 12 fallback and failed seeds with their last rejection or error; time per arena (mean, 95th percentile, worst and the slowest seeds); work per stage over accepted arenas. `report(label)` prints it.
 
-**Sweep tool:** `<godot> --headless --path . -s res://tools/gen_sweep.gd -- --provider=none --profile=dev9 [--seeds=1000] [--first-seed=1] [--families=all|open,city,…] [--players=2-8]`: the standard pipeline with the active profile (`all`: the profile's own topology weights, one mixed sweep; listed families are forced one at a time). Exit code 1 when an arena FAILED. The final representative and adversarial sweep is PBZ-157.
+**Sweep tool:** `<godot> --headless --path . -s res://tools/gen_sweep.gd -- --provider=none --profile=dev9 [--seeds=1000] [--first-seed=1] [--families=all|open,city,…] [--players=2-8] [--gravity=<multiplier>]`: the standard pipeline with the active profile (`all`: the profile's own topology weights, one mixed sweep; listed families are forced one at a time; `--gravity` forces one entry of the gravity table, PBZ-093). Exit code 1 when an arena FAILED. The final representative and adversarial sweep is PBZ-157.
 
 **Measured (development PC, default profile, `tools/gen_sweep.gd --seeds=1000`, seeds 1–1000, 2–8 players, mixed families):** 1000 arenas generated, no fallback, no failure; 5 rejected candidates in total (0.005 per arena), all "islands extent # m for a # m arena" (topology); time per arena mean 228 ms, 95th percentile 588 ms, worst 1.48 s (seeds 210, 244, 216 over 1.3 s); average work per accepted arena topology 12 813, hazards 54, spawns 50 929, reach 706 units (budget 1 000 000 per candidate). The fallback is the exception it is meant to be; generation still belongs in the loading phase, off the frame (PBZ-088).
 
@@ -324,7 +324,7 @@ PBZ-080:
 | `SpawnPoints` | `Spawn<k+1>` Marker3D per slot: position and yaw of the record (facing the main area) |
 | `RefillZones` | `RefillZone<k+1>` Area3D per slot: group `refill_zone`, meta `spawn_slot` = k, the record's box (4 × 3 × 4 m); monitoring and monitorable off (refills are geometric checks, `MatchWorld.in_refill_zone`) |
 | `SpawnPads` | `Pad<k+1>` Decal per station: a soft cyan ring projected onto the ground only (`cull_mask` = `TerrainBuilder.RENDER_LAYER`, a render layer every terrain mesh also has), never onto characters; development look until PBZ-139/PBZ-180 |
-`playable_bounds` = the definition's bounds (the elimination boundary, PBZ-084), `gravity_multiplier` = its `gravity` (1.0 until PBZ-093), `hazards` = the lethal records for the runtime, `spawn_views` = the respawn view positions; `respawn_view(k)` looks from the slot's view at the chest (`GenSpawnStage.VIEW_TARGET` 1.2 m above the ground; hand-made maps: 4.5 m behind and 2.5 m above the spawn, `MatchWorld.respawn_view`), for the countdown presentation (PBZ-139). `describe()` ("rocky temple · 76.5 m · seed 0000-0000-0080C"), `generation_summary` (`GenResult.summary()`), `build_usec`, meta `arena_stats`.
+`playable_bounds` = the definition's bounds (the elimination boundary, PBZ-084), `gravity_multiplier` = its `gravity` (PBZ-093), `hazards` = the lethal records for the runtime, `spawn_views` = the respawn view positions; `respawn_view(k)` looks from the slot's view at the chest (`GenSpawnStage.VIEW_TARGET` 1.2 m above the ground; hand-made maps: 4.5 m behind and 2.5 m above the spawn, `MatchWorld.respawn_view`), for the countdown presentation (PBZ-139). `describe()` ("rocky temple · 76.5 m · seed 0000-0000-0080C"), `generation_summary` (`GenResult.summary()`), `build_usec`, meta `arena_stats`.
 
 **Loading (`ArenaLoader`, a Node the world loader adds):** `start(record)` with an arena record (`MatchArena.current_arena()`: serial, round, scene, descriptor, match). With a descriptor: `ArenaGenerator.standard()` (created on the main thread) runs on a `WorkerThreadPool` task, reproducing a resolved descriptor or generating a request; the generator touches only its own data. When the task ends, the arena scene is instantiated and `setup` builds its nodes on the main thread. Without one: the scene is loaded with `ResourceLoader.load_threaded_request` (hand-made maps such as the graybox arena). `finished(world, error)` delivers the world (not yet in the tree) and the loader frees itself; errors: an invalid descriptor, a generated scene without one, a failed generation (`GenResult.FAILURE_NOTICE` with the reason), a definition that cannot be built, a missing scene. `cancel()` (a newer arena, the lobby, leaving): generation cannot be interrupted, so the loader stays until its task ends (bounded by the generation budget), waits for it, frees anything built and delivers nothing; leaving the tree (exit) waits for a running task. `generate_ms`, `build_ms`, `result` (the `GenResult`).
 
@@ -552,6 +552,75 @@ PBZ-091:
 **Outstanding:**
 - The rotation editor and its warnings in the seed library screen (PBZ-141).
 - A rotation over real EOS: HUMAN TEST REQUIRED, with the other generated arenas (playtest stage 2).
+
+## Gravity (PBZ-093)
+
+**Purpose (PROCEDURAL_GENERATION.md §5, BALANCE.md §3.2, GAME.md §9, GEN-07, MOV-10):** every generated arena gets one gravity multiplier, drawn from the seed. It stays the same for the whole round and applies to players and paintballs alike. Routes are checked at that gravity. High gravity never blocks a way out, and low gravity never leaves a player floating above the arena forever.
+
+**Code and configuration:**
+- `GenSelectionStage` draws the multiplier on stream `gravity`, after size and biome.
+- The table lives in `BalanceConfig`, group "Generation": `gravity_multipliers` 0.1, 0.5, 1, 1.5, 2.5 with `gravity_weights` 5, 15, 60, 15, 5 (BALANCE.md §3.2).
+- Both values are part of `generation_values()` and so of the profile digest. Retuning the table changes the arena a seed produces, and saved seeds then report other settings.
+- Runtime (PBZ-022, M03):
+  - `GeneratedArena.setup` sets `MatchWorld.gravity_multiplier` from the definition's `gravity`.
+  - `gravity_multiplier_value()` limits it to the range of the table.
+  - Players: `MatchWorld._spawn_player` calls `refresh_movement_stats(levels, multiplier)`. `MovementStats` scales gravity and the slide acceleration; later purchases keep the multiplier.
+  - Paintballs: `Ballistics.gravity(balance, multiplier)`, the projectile base gravity (12 m/s²) times the same multiplier.
+
+**Behaviour:**
+- The stage refuses a broken table:
+  - "gravity configuration incomplete": empty, lengths differ, or no 1.0;
+  - "no gravity has a positive weight".
+- The band is a `weighted_index` on stream `gravity`. It has its own stream, so the table never moves a seed's size or biome.
+- The reach stage (PBZ-086) validates every candidate at the drawn gravity, so the candidate a seed ends up with can differ from what it produced before this task.
+- A retry draws the gravity again with the other choices (the attempt is part of the stream key). The fallback arena uses 1.0.
+- Definition: `gravity`, the multiplier (float). It is in the signature, and `reach.gravity` repeats it.
+- It shows in:
+  - the selection note ("gravity ×0.5");
+  - `GeneratedArena.describe()` (when not 1);
+  - the F3 arena line (`MatchArena.describe()`: " · gravity ×N" once this PC plays the current arena);
+  - the seed library's metadata (PBZ-091).
+- Nothing else is replicated: clients generate the same definition from the descriptor or receive the host's layout, and recovery restores the arena identity.
+
+**Extremes:**
+- **At 0.1×** (players 1.8 m/s², paintballs 1.2 m/s²):
+  - a standing jump peaks at 17.85 m and stays 8.92 s in the air (player probe, PBZ-022); the route model's baseline climbs 15.1 m;
+  - above the bounds is open sky (PBZ-025), so gravity always brings a player back, at most at `max_safe_speed`;
+  - falls end at the elimination floor 15 m below the lowest walkable surface: the longest fall from the top of the bounds (40 m of headroom above the terrain) in the unit test's arenas takes 8.9 s at 0.1×;
+  - paintballs keep their 8 s lifetime, so a ball fired upward expires in the air instead of lingering.
+- **At 2.5×:**
+  - the apex is 0.78 m; the baseline climbs 0.60 m and clears 2.13 m;
+  - every spawn stays in the walkable main region (PBZ-085/086), so leaving spawn never needs a jump;
+  - the reach stage rejects candidates whose pits trap a player at that gravity.
+
+**Measured (development PC, `tools/gen_sweep.gd --gravity=<multiplier>`, all eight families forced in turn, 2–8 players):**
+- 0.1×: 320 arenas (40 per family, seeds 1–40), all generated, no fallback, no failure; 2 rejected candidates (islands extent 1, too few spawn sites 1).
+- 2.5×: 320 arenas, all generated, no fallback, no failure; 5 rejected candidates (islands extent 3, soft mountains too flat 1, a city trap the reach stage found at that gravity 1).
+- Time per arena 120–387 ms mean by family, worst 1.50 s (temple). Measured while the M05 ENet regression ran on the same PC, so it is an upper bound rather than a benchmark.
+
+**Tests:**
+- Unit `test_gen_gravity`:
+  - the table is in the generation profile;
+  - selection over 400 seeds: ×0.1 22 (20), ×0.5 63 (60), ×1 224 (240), ×1.5 68 (60), ×2.5 23 (20) (expected in brackets). It is deterministic, and with gravity forced to 1.0 the size and biome stay the same. The fallback uses 1.0, and a broken or all-zero table is refused;
+  - at 0.1× and 2.5×, two arenas per family generate without fallback, with `gravity` and `reach.gravity` at the forced value;
+  - a built arena reports the multiplier and its description names it. Movement stats, jump height and paintball gravity scale with it;
+  - the longest fall from the top of the bounds to the elimination floor takes 8.9 s.
+- `test_gen_reach`: the sweep rebuilds each record at the arena's own gravity.
+- `player_probe` gravity lanes (PBZ-022).
+- ENet e2e:
+  - in the `gen` pair, every round start shows the world, the definition and the local player agreeing on gravity;
+  - the identity rows of `mis_gen`, `rot_gen` and `endless_gen` carry the gravity (×N only when world, definition and player agree), and those rows are compared between the PCs. Measured: `gen` (seeds 4100–4102 at 2 players) all ×1; `rot_gen` map 3 (seed 4302 generated anew) ×0.1; `endless_gen` arena 5 (seed 4104) ×2.5; `mis_gen` arena 1 (the replacement seed, built from the host's layout) ×0.5. Each matched on both PCs.
+
+**Decisions:** PBZ-093:
+- **Own stream.** Gravity is drawn in the selection stage on its own stream, before the topology. Size and biome never depend on it, and later stages can read it (the reach stage already does).
+- **Fixed per arena.** Gravity is constant for the arena: no change during a round, and no near-zero band beyond the table (BALANCE.md defers it until proven safe).
+- **Escape does not depend on gravity.** Leaving spawn needs only walking (spawns in the main region), and edges over the void count as escapes, so jumps only tag optional regions. High gravity cannot close an exit. Low gravity cannot trap anyone: falls end at the floor 15 m below the lowest walkable surface, and above the bounds is open sky.
+- **Generator version unchanged.** The generator version stays 1 even though seeds now produce other arenas. This was recorded at PBZ-079: the version first rises with the first distributed build. The gravity table joins the profile digest, so seeds saved before this task already count as another profile and are generated anew with an announcement (PBZ-092).
+
+**Outstanding:**
+- The overview's gravity display (PBZ-138).
+- Feel of extreme gravity (jump, aim and knockback at 0.1× and 2.5×): HUMAN TEST REQUIRED.
+- Real EOS: HUMAN TEST REQUIRED.
 
 ## Graybox development arena (PBZ-176)
 

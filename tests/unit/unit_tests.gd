@@ -9157,7 +9157,8 @@ func test_gen_reach() -> void:
 			var again := GenReachStage.new()
 			var ctx := GenContext.create(GenDescriptor.create(1, 2), 0, false, 100000000)
 			ctx.values = {"movement": movement}
-			ctx.definition = {"terrain": def["terrain"], "hazards": def["hazards"], "main_area": def["main_area"], "spawns": def["spawns"]}
+			ctx.definition = {"terrain": def["terrain"], "hazards": def["hazards"], "main_area": def["main_area"], "spawns": def["spawns"],
+				"gravity": def["gravity"]}
 			ctx.stage = "reach"
 			var why := again.run(ctx)
 			if why != "" or str(ctx.definition.get("reach")) != str(rec):
@@ -9165,7 +9166,7 @@ func test_gen_reach() -> void:
 				continue
 			var reach: GenReach = ctx.cache["reach"]
 			var rec_shares: Dictionary = rec["shares"]
-			if float(rec_shares["main"]) < GenReachStage.MIN_MAIN_SHARE or float(rec["gravity"]) != 1.0:
+			if float(rec_shares["main"]) < GenReachStage.MIN_MAIN_SHARE or not is_equal_approx(float(rec["gravity"]), float(def["gravity"])):
 				problems.append("%s seed %d: main share %s" % [family, i, rec_shares["main"]])
 			var last := -1
 			for entry: Dictionary in rec["regions"]:
@@ -9324,7 +9325,10 @@ func test_generated_arena() -> void:
 		for record: Dictionary in hazards:
 			var c: Vector3 = record["center"]
 			var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(c + Vector3.UP * 3.0, c + Vector3.DOWN * 1.0))
-			lava_ground = lava_ground and not hit.is_empty() and absf((hit.position as Vector3).y - c.y) < 0.05 and (hit.collider as Node).get_parent().name == "Bodies"
+			# The surface floats LAVA_RAISE above its ground (compared with a margin: PBZ-093 found arenas where
+			# the old "< 0.05 of the surface" sat exactly on the raise).
+			lava_ground = (lava_ground and not hit.is_empty() and absf((hit.position as Vector3).y - (c.y - GenHazardStage.LAVA_RAISE)) < 0.02
+				and (hit.collider as Node).get_parent().name == "Bodies")
 		var probe := arena.spawn_transform(0).origin
 		timings.append("%s %.0f ms" % [family, arena.build_usec / 1000.0])
 		arena.queue_free()
@@ -9764,6 +9768,117 @@ func test_arena_resolution() -> void:
 		Online.provider.local_user_id = saved_user
 	GameState.ids.restore(saved_ids)
 	WorldSync.clear_teleport_carry()
+
+
+## PBZ-093 (GEN-07, MOV-10): every arena selects its gravity multiplier from the weighted table of
+## the generation profile (stream "gravity", independent of size and biome; the fallback 1.0);
+## arenas at the extremes (0.1 and 2.5) generate in every family with their routes validated at
+## that gravity; the built arena, the players' movement and the paintballs use the same factor;
+## every fall reaches the elimination floor in finite time.
+func test_gen_gravity() -> void:
+	var cfg := Balance.active()
+	var values := cfg.generation_values()
+	check(values.get("gravity_multipliers") == cfg.gravity_multipliers and values.get("gravity_weights") == cfg.gravity_weights,
+		"gravity: the gravity table is part of the generation profile")
+	# Selection: the table's distribution, deterministic, independent of size and biome.
+	var counts := {}
+	var deterministic := true
+	var independent := true
+	var normal_only := values.duplicate(true)
+	var one_hot := PackedFloat64Array()
+	one_hot.resize(cfg.gravity_multipliers.size())
+	one_hot.fill(0.0)
+	one_hot[cfg.gravity_multipliers.find(1.0)] = 1.0
+	normal_only["gravity_weights"] = one_hot
+	const N := 400
+	for i in N:
+		var d := GenDescriptor.create(70000 + i * 7919, 2 + i % 7)
+		var a := _select_definition(d, values, false)
+		var again := _select_definition(d, values, false)
+		var normal := _select_definition(d, normal_only, false)
+		var g := float(a.get("gravity", -1.0))
+		counts[g] = int(counts.get(g, 0)) + 1
+		deterministic = deterministic and a == again
+		independent = independent and normal.get("size") == a.get("size") and normal.get("biome") == a.get("biome") and float(normal.get("gravity", -1.0)) == 1.0
+	var total_weight := 0.0
+	for w in cfg.gravity_weights:
+		total_weight += w
+	var shares_ok := true
+	var shares := PackedStringArray()
+	for k in cfg.gravity_multipliers.size():
+		var expected := N * cfg.gravity_weights[k] / total_weight
+		var got := int(counts.get(cfg.gravity_multipliers[k], 0))
+		shares.append("×%s %d (%.0f)" % [GenSelectionStage.gravity_text(cfg.gravity_multipliers[k]), got, expected])
+		shares_ok = shares_ok and absf(got - expected) <= maxf(12.0, expected * 0.25)
+	var fallback := _select_definition(GenDescriptor.create(5, 4), values, true)
+	var broken := values.duplicate(true)
+	broken["gravity_weights"] = PackedFloat64Array([1.0])
+	var zero := values.duplicate(true)
+	var zeros := PackedFloat64Array()
+	zeros.resize(cfg.gravity_weights.size())
+	zeros.fill(0.0)
+	zero["gravity_weights"] = zeros
+	check(deterministic and independent and shares_ok and counts.size() == cfg.gravity_multipliers.size() and float(fallback.get("gravity", -1.0)) == 1.0
+		and str(_select_definition(GenDescriptor.create(6, 4), broken, false).get("error", "")).contains("gravity configuration")
+		and str(_select_definition(GenDescriptor.create(6, 4), zero, false).get("error", "")).contains("no gravity"),
+		"gravity: drawn from the weighted table (%s), deterministic, independent of size and biome; the fallback is 1" % ", ".join(shares))
+	# Extremes: every family generates at 0.1 and 2.5 with routes validated at that gravity; the
+	# arena, the players and the paintballs use the factor; falls end in finite time.
+	var saved_topology := cfg.topology_weights
+	var saved_gravity := cfg.gravity_weights
+	var problems: PackedStringArray = []
+	var longest_fall := 0.0
+	var built_ok := true
+	for m: float in [cfg.gravity_multipliers[0], cfg.gravity_multipliers[cfg.gravity_multipliers.size() - 1]]:
+		var forced := PackedFloat64Array()
+		forced.resize(cfg.gravity_multipliers.size())
+		forced.fill(0.0)
+		forced[cfg.gravity_multipliers.find(m)] = 1.0
+		cfg.gravity_weights = forced
+		for family: String in GenTopologyStage.FAMILY_IDS:
+			var weights := PackedFloat64Array()
+			weights.resize(GenTopologyStage.FAMILY_IDS.size())
+			weights.fill(0.0)
+			weights[GenTopologyStage.FAMILY_IDS.find(family)] = 1.0
+			cfg.topology_weights = weights
+			var gen := ArenaGenerator.standard()
+			for i in 2:
+				var result := gen.generate(GenDescriptor.create(81000 + i * 3571 + int(m * 10), 2 + i * 5))
+				if not result.ok():
+					problems.append("%s ×%s seed %d: %s" % [family, m, i, result.error])
+					continue
+				var def := result.definition
+				var reach: Dictionary = def.get("reach", {})
+				if float(def.get("gravity", -1.0)) != m or not is_equal_approx(float(reach.get("gravity", -1.0)), m) or result.status == GenResult.Status.FALLBACK:
+					problems.append("%s ×%s seed %d: gravity %s, reach %s, %s" % [family, m, i, def.get("gravity"), reach.get("gravity"), result.summary()])
+				var bounds := GenGeometry.bounds_aabb(def["bounds"])
+				# From the top of the bounds at rest to the elimination floor at this gravity.
+				var fall := sqrt(2.0 * bounds.size.y / (cfg.gravity * m))
+				longest_fall = maxf(longest_fall, fall)
+				if family == GenTopologyStage.FAMILY_IDS[0] and i == 0:
+					var world := (load(GeneratedArena.SCENE) as PackedScene).instantiate() as GeneratedArena
+					var why := world.setup(result.descriptor, def, result.summary())
+					var stats := MovementStats.resolve(cfg, {}, world.gravity_multiplier_value())
+					built_ok = (built_ok and why == "" and is_equal_approx(world.gravity_multiplier_value(), m) and is_equal_approx(stats.gravity, cfg.gravity * m)
+						and Ballistics.gravity(cfg, world.gravity_multiplier_value()).is_equal_approx(Vector3(0, -cfg.projectile_gravity * m, 0))
+						and is_equal_approx(stats.jump_height(), cfg.jump_speed * cfg.jump_speed / (2.0 * cfg.gravity * m))
+						and world.describe().contains("gravity ×%s" % GenSelectionStage.gravity_text(m)))
+					world.free()
+	cfg.topology_weights = saved_topology
+	cfg.gravity_weights = saved_gravity
+	check(problems.is_empty(), "gravity: every family generates at the extreme gravities with routes validated at them (%s)" % "; ".join(problems))
+	check(built_ok and longest_fall > 0.0 and longest_fall < cfg.projectile_lifetime * 4.0,
+		"gravity: the built arena, the players' movement and the paintballs use the arena's factor; the longest fall to the floor takes %.1f s" % longest_fall)
+	print("  gravity: selection %s; longest fall from the top of the bounds at the lowest gravity %.1f s" % [", ".join(shares), longest_fall])
+
+
+## The selection stage alone for `d` with generation `values`: its definition, or {error}.
+func _select_definition(d: GenDescriptor, values: Dictionary, fallback: bool) -> Dictionary:
+	var ctx := GenContext.create(d, 0, fallback, 1000000)
+	ctx.values = values
+	ctx.stage = "selection"
+	var why := GenSelectionStage.new().run(ctx)
+	return ctx.definition if why == "" else {error = why}
 
 
 ## PBZ-071 (SES-10): the endless arena's seed: the host's choice at the cycle results (a saved

@@ -6102,11 +6102,18 @@ func _gen_sample() -> Array:
 	var me := WorldSync.local_player()
 	var world := WorldSync.world as GeneratedArena
 	if world == null or me == null:
-		return [MatchArena.local_serial, 0, -1, "", -1.0, false, 0.0]
+		return [MatchArena.local_serial, 0, -1, "", -1.0, false, 0.0, -1.0, -2.0]
 	var spawn := world.assigned_spawn(me.user_id)
 	return [MatchArena.local_serial, world.get_instance_id(), world.descriptor.seed_value, world.descriptor.signature.hex_encode(),
 		me.global_position.distance_to(world.spawn_transform(spawn).origin),
-		world.in_refill_zone(spawn, MatchWorld.refill_point(me)), world.gravity_multiplier_value()]
+		world.in_refill_zone(spawn, MatchWorld.refill_point(me)), world.gravity_multiplier_value(), float(world.definition.get("gravity", 1.0)),
+		me.stats.gravity_multiplier]
+
+
+## PBZ-093: a round-start sample's gravity agrees: the world's, the arena definition's and the
+## player's own movement gravity (paintballs read the world's).
+static func _gravity_ok(s: Array) -> bool:
+	return s.size() == 9 and float(s[7]) > 0.0 and is_equal_approx(float(s[6]), float(s[7])) and is_equal_approx(float(s[8]), float(s[7]))
 
 
 ## "<arena>;<seed>;<signature>" of samples, joined by commas (compared between peers).
@@ -6190,8 +6197,9 @@ func _host_gen() -> bool:
 	var at_spawn := true
 	for k in [1, 2, 3]:
 		var s: Array = starts.get(k, [])
-		at_spawn = at_spawn and s.size() == 7 and float(s[4]) >= 0.0 and float(s[4]) < 0.5 and bool(s[5]) and is_equal_approx(float(s[6]), 1.0)
-	_log("gen: host %s; round starts %s" % [_gen_keys(samples), str(starts.values().map(func(s: Array) -> String: return "%.2f m %s" % [float(s[4]), str(s[5])] if s.size() == 7 else "?"))])
+		at_spawn = at_spawn and float(s[4]) >= 0.0 and float(s[4]) < 0.5 and bool(s[5]) and _gravity_ok(s)
+	_log("gen: host %s; round starts %s" % [_gen_keys(samples), str(starts.values().map(func(s: Array) -> String: return "%.2f m %s gravity %.1f/%.1f/%.1f" % [float(s[4]), str(s[5]),
+		float(s[6]), float(s[7]), float(s[8])] if s.size() == 9 else "?"))])
 	ok = await _step("gen: three generated arenas from the developer seeds, the host at its spawn in its refill station at every round start", func() -> bool:
 			return seeds_ok and at_spawn and starts.size() == 3 and stale == 0, 1) and ok
 	var client_report := (await _mark_wait("gen_samples", 30)).strip_edges().split("|")
@@ -6232,8 +6240,9 @@ func _client_gen() -> bool:
 	var at_spawn := true
 	for k in [1, 2, 3]:
 		var s: Array = starts.get(k, [])
-		at_spawn = at_spawn and s.size() == 7 and float(s[4]) >= 0.0 and float(s[4]) < 0.5 and bool(s[5])
-	_log("gen: client %s; round starts %s" % [_gen_keys(samples), str(starts.values().map(func(s: Array) -> String: return "%.2f m %s" % [float(s[4]), str(s[5])] if s.size() == 7 else "?"))])
+		at_spawn = at_spawn and float(s[4]) >= 0.0 and float(s[4]) < 0.5 and bool(s[5]) and _gravity_ok(s)
+	_log("gen: client %s; round starts %s" % [_gen_keys(samples), str(starts.values().map(func(s: Array) -> String: return "%.2f m %s gravity %.1f/%.1f/%.1f" % [float(s[4]), str(s[5]),
+		float(s[6]), float(s[7]), float(s[8])] if s.size() == 9 else "?"))])
 	ok = ok and at_spawn and starts.size() == 3
 	_mark("gen_samples", "%s|%s" % [_gen_keys(samples), "ok" if ok else "fail"])
 	var last := WorldSync.world.get_instance_id() if WorldSync.world != null else 0
@@ -6246,17 +6255,23 @@ func _client_gen() -> bool:
 
 # --- PBZ-089: descriptor replication, layout transfer and load failure (GEN-01, GEN-04, GEN-17) ---
 
-## The arena this peer holds: [arena serial, seed, signature hex, built from the host's layout].
+## The arena this peer holds: [arena serial, seed, signature hex, built from the host's layout,
+## gravity]. PBZ-093: the gravity is "×<multiplier>" when the world, the arena definition and the
+## local player's movement (once it exists) agree, "×mismatch" otherwise.
 func _gen_identity() -> Array:
 	var world := WorldSync.world as GeneratedArena
 	if world == null or world.descriptor == null:
-		return [MatchArena.local_serial, -1, "", false]
-	return [MatchArena.local_serial, world.descriptor.seed_value, world.descriptor.signature.hex_encode(), world.from_layout]
+		return [MatchArena.local_serial, -1, "", false, "×none"]
+	var me := WorldSync.local_player()
+	var g := world.gravity_multiplier_value()
+	var agree := is_equal_approx(g, float(world.definition.get("gravity", -1.0))) and (me == null or is_equal_approx(me.stats.gravity_multiplier, g))
+	return [MatchArena.local_serial, world.descriptor.seed_value, world.descriptor.signature.hex_encode(), world.from_layout,
+		("×" + GenSelectionStage.gravity_text(g)) if agree else "×mismatch"]
 
 
-## "<arena>;<seed>;<signature>" of identities, joined by commas (compared between peers).
+## "<arena>;<seed>;<signature>;<gravity>" of identities, joined by commas (compared between peers).
 func _identity_keys(rows: Array) -> String:
-	return ",".join(rows.map(func(e: Array) -> String: return "%d;%d;%s" % [int(e[0]), int(e[1]), str(e[2])]))
+	return ",".join(rows.map(func(e: Array) -> String: return "%d;%d;%s;%s" % [int(e[0]), int(e[1]), str(e[2]), str(e[4]) if e.size() > 4 else "?"]))
 
 
 ## PBZ-089 (GEN-04, GEN-17): the host's first generation fails (simulated), so arena 1 gets a new

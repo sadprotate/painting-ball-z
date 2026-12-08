@@ -312,13 +312,17 @@ func arena_name() -> String:
 	return "seed %s" % GenDescriptor.seed_text(d.seed_value) if d != null else "seed ?"
 
 
-## "arena 3 (round 3, graybox_arena.tscn) · this PC ready · loaded 2 · waiting for Bob" (F3).
+## "arena 3 (round 3, graybox_arena.tscn) · this PC ready · loaded 2 · waiting for Bob · gravity ×1" (F3;
+## the gravity is this PC's world's once it plays the current arena, PBZ-093).
 func describe() -> String:
 	if serial == 0:
 		return "none"
 	var names := waiting_text()
 	var world := WorldSync.world as GeneratedArena
 	var extra := ""
+	var current := WorldSync.world
+	if local_serial == serial and current != null:
+		extra += " · gravity ×%s" % GenSelectionStage.gravity_text(current.gravity_multiplier_value())
 	if local_serial == serial and world != null and world.from_layout:
 		extra += " · built from the host's layout"
 	if stats.layouts_sent > 0 or stats.regenerations > 0:

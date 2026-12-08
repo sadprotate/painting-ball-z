@@ -5,8 +5,8 @@ extends GameSystem
 ## host transfer and host migration (StateSync section "match_phases").
 ##
 ## Host: a match load (Session LOADING: start or restart) begins a round (GameState.host_begin_round;
-## a restart begins a new cycle) in LOADING; the arena ready (for now: Session ACTIVE, every peer
-## loaded; PBZ-179 adds the per-round arena barrier) leads to OVERVIEW, COUNTDOWN and COMBAT; each
+## a restart begins a new cycle) in LOADING; the arena ready (MatchArena, PBZ-179: the match load's
+## all-loaded barrier, then each round's arena barrier or its timeout) leads to OVERVIEW, COUNTDOWN and COMBAT; each
 ## timer from BalanceConfig ends its phase at the host's clock: COMBAT -> RESULTS (`round_ended`:
 ## the authoritative end, scoring stops) -> SHOP -> LOADING of the next round, and after the
 ## cycle's last map RESULTS -> CYCLE_RESULTS, which waits for the host's choice (PBZ-068 to 070).
@@ -39,8 +39,8 @@ var machine := PhaseMachine.new()
 ## arguments --phase-seconds=<overview>,<countdown>,<round>,<results>,<shop> (empty = configured)
 ## and --cycle-maps=N, or set directly by probes and the e2e runner.
 var test_timings: Dictionary = timings_from_args(OS.get_cmdline_user_args())
-## Host: the arena of the current round is ready on every peer (PBZ-179 replaces it with its
-## barrier); LOADING waits for it.
+## Host: the arena of the current round is ready (MatchArena.barrier_passed since PBZ-179; this
+## default, the session's all-loaded barrier, holds only before MatchArena is ready); LOADING waits for it.
 var arena_ready: Callable = func() -> bool: return Session.state == Session.State.ACTIVE
 var stats := {transitions = 0, rounds = 0, rounds_ended = 0, pauses = 0, takeovers = 0}
 var _local_end := NAN  # client: the phase's end in this PC's clock (ms), for a takeover
@@ -130,7 +130,8 @@ func hud_text() -> String:
 	var round_label := "Round %d of %d" % [GameState.ids.round_in_cycle + 1, machine.maps]
 	match machine.phase:
 		PhaseMachine.Phase.LOADING:
-			return "%s · preparing the arena" % round_label
+			var waiting := MatchArena.waiting_text()  # PBZ-179: per-player loading status
+			return "%s · preparing the arena%s" % [round_label, (" · waiting for " + waiting) if waiting != "" else ""]
 		PhaseMachine.Phase.OVERVIEW:
 			return "%s · starts in %s" % [round_label, clock]
 		PhaseMachine.Phase.COUNTDOWN:
@@ -241,8 +242,14 @@ func _timings() -> Dictionary:
 	return test_timings if not test_timings.is_empty() and MatchSetup.developer_mode() else {}
 
 
-## {overview, countdown, round, results, shop (seconds), maps} from --phase-seconds=... and
-## --cycle-maps=N; malformed values are ignored.
+## A developer test timing in seconds by name (PBZ-179: "arena", the arena load timeout), else
+## `default` (always outside developer mode).
+func timing(timing_name: String, default: float) -> float:
+	return float(_timings().get(timing_name, default))
+
+
+## {overview, countdown, round, results, shop (seconds), maps, arena (seconds)} from
+## --phase-seconds=..., --cycle-maps=N and --arena-timeout=S; malformed values are ignored.
 static func timings_from_args(args: PackedStringArray) -> Dictionary:
 	var out := {}
 	for arg: String in args:
@@ -252,6 +259,10 @@ static func timings_from_args(args: PackedStringArray) -> Dictionary:
 				var value := parts[i].strip_edges()
 				if value.is_valid_float() and value.to_float() >= 0.0:
 					out[TIMING_NAMES[i]] = value.to_float()
+		elif arg.begins_with("--arena-timeout="):  # PBZ-179
+			var timeout := arg.get_slice("=", 1).strip_edges()
+			if timeout.is_valid_float() and timeout.to_float() >= 0.0:
+				out["arena"] = timeout.to_float()
 		elif arg.begins_with("--cycle-maps="):
 			var maps := arg.get_slice("=", 1).strip_edges()
 			if maps.is_valid_int():

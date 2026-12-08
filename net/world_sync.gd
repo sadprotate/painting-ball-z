@@ -25,8 +25,13 @@ signal player_eliminated(user_id: String, cause: StringName)
 ## PBZ-044, host: a player was moved by the host (elimination, recovery, placement); poses before
 ## it belong to the old position (Projectiles forgets its pose history).
 signal player_teleported(user_id: String)
+## PBZ-179: a match world attached (`map`) or detached (null).
+signal world_changed(map: MatchWorld)
 
 var world: MatchWorld
+## PBZ-179: "#a<serial>" of the arena this peer's world holds (MatchArena), "" outside a match;
+## part of the map identity snapshot envelopes carry.
+var arena_tag := ""
 var players: Dictionary = {}  # user_id -> PlayerCharacter
 var stats := {states_sent = 0, states_received = 0, relays_sent = 0, corrections = 0, recoveries = 0,
 	interactions = 0, refused = 0, prop_packets = 0, impulses = 0, impulse_clamps = 0, void_eliminations = 0,
@@ -106,6 +111,7 @@ var _request_budget: Dictionary = {}  # host only: user_id -> [tokens, last msec
 var _order_to_user: Dictionary = {}
 var _local_seq := 0
 var _local_tp := 0
+var _tp_carry: Dictionary = {}  # host, PBZ-179: user_id -> teleport sequence carried into the next arena's world
 var _send_accum := 0.0
 var _prop_accum := 0.0
 var _deferred: Array = []  # client: entity states that arrived while a snapshot was incomplete
@@ -138,6 +144,7 @@ func attach_world(map: MatchWorld) -> void:
 	_local_tp = 0
 	_local_seq = 0
 	_rebuild_order_map()
+	world_changed.emit(map)
 
 
 func detach_world(map: MatchWorld) -> void:
@@ -151,6 +158,25 @@ func detach_world(map: MatchWorld) -> void:
 	_deferred.clear()
 	if impairment:
 		impairment.clear()
+	world_changed.emit(null)
+
+
+## PBZ-179: the identity of the arena this peer's world holds: its scene and arena serial. Snapshot
+## envelopes carry it; world sections of another arena are never applied.
+func map_identity() -> String:
+	return (world.scene_file_path if world else "") + arena_tag
+
+
+## Host, PBZ-179: before an arena replaces this world, keep every player's teleport sequence for
+## the next world's records (MatchArena then places each player with a newer one, so states sent
+## from the old arena are recognisably older).
+func carry_teleports() -> void:
+	for user_id: String in _records:
+		_tp_carry[user_id] = int(_records[user_id].tp)
+
+
+func clear_teleport_carry() -> void:
+	_tp_carry.clear()
 
 
 ## PBZ-026: sends one gameplay message now, or through the development impairment (NET-12). A
@@ -226,7 +252,7 @@ func _physics_process(delta: float) -> void:
 		return
 	_send_accum = fmod(_send_accum, interval)
 	var me := local_player()
-	if me and not Session.is_frozen():
+	if me and not Session.is_frozen() and MatchArena.in_play(me.user_id) and MatchArena.world_current():  # PBZ-179: not while loading an arena
 		var record := _local_state(me)
 		if Session.is_host:
 			var rec: Dictionary = _records.get(me.user_id, {})
@@ -301,6 +327,8 @@ func _rpc_state(bytes: PackedByteArray) -> void:
 	var player: PlayerCharacter = players.get(user_id)
 	if rec.is_empty() or player == null or not Session.roster.get(user_id, {}).get("loaded", false):
 		return  # unknown, or not synchronized yet (late join / reconnect in progress)
+	if not MatchArena.in_play(user_id) or not MatchArena.world_current():
+		return  # PBZ-179: it or this host still loads the current arena (states of the previous one)
 	var s := PlayerStateCodec.decode(bytes)
 	if s.is_empty():
 		# PBZ-025: a client that keeps sending unusable (nonfinite) states is recovered.
@@ -763,7 +791,9 @@ static func horizontal_speed_limit(previous: float, on_ground: bool, crouched: b
 
 
 func _new_record(player: PlayerCharacter) -> Dictionary:
-	return {tp = 0, seq = 0, has_seq = false, t = 0, pos = player.global_position, budget = 0.0,
+	var tp := int(_tp_carry.get(player.user_id, 0))  # PBZ-179: carried across an arena change
+	_tp_carry.erase(player.user_id)
+	return {tp = tp, seq = 0, has_seq = false, t = 0, pos = player.global_position, budget = 0.0,
 		dodge_pool = -1.0, dodge_seen = -1, hspeed = 0.0, flags = 0, grace = 0.0, ground_time = 0.0, vcap = 0.0,
 		impulses = [], impulse_seq = 0, impulse_seen = 0, jump_seen = -1, land_seen = -1, jumps_left = 1, air_time = 0.0}
 

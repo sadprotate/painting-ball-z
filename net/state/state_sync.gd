@@ -60,7 +60,7 @@ func capture(reason: String, scopes: Array = [StateRegistry.Scope.SESSION, State
 	var sections := registry.capture(context, scopes)
 	return SnapshotTransfer.make_envelope(sections, {
 		epoch = Session.epoch, seq = seq, match_id = Session.match_id, reason = reason,
-		map = WorldSync.world.scene_file_path if WorldSync.world else "",
+		map = WorldSync.map_identity(),  # PBZ-179: scene and arena serial
 	})
 
 

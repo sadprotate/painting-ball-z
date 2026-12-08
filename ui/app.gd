@@ -24,6 +24,7 @@ var _screen_kind := ""
 var _world: Node
 var _loading_world := false
 var _world_path := ""
+var _arena_serial := 0  # PBZ-179: the arena the world being loaded is for (0: the match load)
 var _escape_menu: EscapeMenu
 var _settings: SettingsPanel
 var _player_panel: PlayerManagementPanel
@@ -72,6 +73,7 @@ func _ready() -> void:
 	Session.recovery_node.transfer_offered.connect(_on_transfer_offered)
 	Session.recovery_node.transfer_finished.connect(func(_ok: bool, text: String) -> void: Session.local_notice(text))
 	Session.state_changed.connect(_on_session_state)
+	MatchArena.arena_requested.connect(_on_arena_requested)
 	_on_session_state(Session.state)
 	if Profile.startup_error != "":
 		ModalDialog.ask(_dialogs, "Profile", Profile.startup_error, ["OK"])
@@ -446,13 +448,22 @@ func _update_mouse() -> void:
 
 # --- Match world ----------------------------------------------------------------------------
 
-func _load_world() -> void:
+## The match load (Session LOADING): the match scene, reported to Session. PBZ-179: a new round's
+## arena (`arena_serial` > 0): its scene, reported to MatchArena.
+func _load_world(path := "", arena_serial := 0) -> void:
 	if _world != null or _loading_world:
 		return
 	_loading_world = true
-	_world_path = Session.world_scene()
-	AppLog.info("app", "Loading the match scene %s." % _world_path)
+	_world_path = path if path != "" else Session.world_scene()
+	_arena_serial = arena_serial
+	AppLog.info("app", "Loading the match scene %s%s." % [_world_path, (" (arena %d)" % arena_serial) if arena_serial > 0 else ""])
 	ResourceLoader.load_threaded_request(_world_path)
+
+
+## PBZ-179: a new round's arena replaces the match world while the match continues.
+func _on_arena_requested(arena: Dictionary) -> void:
+	_unload_world()
+	_load_world(str(arena.get("scene", "")), int(arena.get("serial", 0)))
 
 
 func _poll_world_load() -> void:
@@ -467,7 +478,10 @@ func _poll_world_load() -> void:
 	var scene := ResourceLoader.load_threaded_get(_world_path) as PackedScene
 	_world = scene.instantiate()
 	_world_root.add_child(_world)
-	Session.report_loaded()
+	if _arena_serial > 0:
+		MatchArena.report_loaded(_arena_serial)
+	else:
+		Session.report_loaded()
 
 
 func _unload_world() -> void:

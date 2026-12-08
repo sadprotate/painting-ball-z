@@ -111,7 +111,7 @@ var stats := {enemy_hits = 0, misses = 0, friendly_hits = 0, self_hits = 0, gone
 	eliminations = 0, duplicate_deaths = 0, lives_begun = 0, chains_ended = 0, announced = 0, received = 0, bad_announcements = 0,
 	knockbacks = 0, friendly_knockbacks = 0, self_knockbacks = 0, knockback_clamps = 0,
 	attributed = 0, attributions_cleared = 0, environmental = 0, environmental_credited = 0, score_events = 0, points = 0,
-	after_round = 0, rounds_ended = 0}
+	after_round = 0, rounds_ended = 0, arenas = 0}
 ## PBZ-050, host: points of combat outcomes and multi-kill runs.
 var scoring := CombatScoring.new()
 ## PBZ-049, host: the last opposing hitter of each victim's current life.
@@ -133,6 +133,7 @@ func _ready() -> void:
 	Session.state_changed.connect(_on_state)
 	Session.host_changed.connect(func(_user: String) -> void: _reset())
 	(func() -> void: MatchPhases.round_ended.connect(_on_round_ended)).call_deferred()  # PBZ-051 (a later autoload)
+	(func() -> void: MatchArena.arena_replaced.connect(_on_arena_replaced)).call_deferred()  # PBZ-179
 	_reset()
 
 
@@ -147,6 +148,17 @@ func _reset() -> void:
 func _on_state(state: Session.State) -> void:
 	if state != Session.State.ACTIVE:
 		_reset()
+
+
+## PBZ-179: a new arena replaces the round's world. Chains, attribution and multi-kill runs end;
+## on the host every player begins a new life at its fixed spawn, so balls of the old world count
+## nothing (they also resolve outside live play).
+func _on_arena_replaced(_arena_serial: int) -> void:
+	stats.arenas += 1
+	_reset()
+	if Session.is_host:
+		for user: String in Session.roster:
+			begin_life(user)
 
 
 ## Host, PBZ-051: the round's authoritative end. Chains, fall attributions and multi-kill runs end;
@@ -197,7 +209,9 @@ func _on_shot_resolved(user: String, seq: int, result: Dictionary) -> void:
 		stats.after_round += 1  # PBZ-051: resolved after the round's end (or before the start)
 		return
 	var target := str(result.get("target", ""))
-	var outcome := outcome_of(user, result, WorldSync.players.has(target), Groups.are_teammates(user, target),
+	# PBZ-179: a player still loading the arena is not in play: like a departed target (GONE).
+	var present := WorldSync.players.has(target) and MatchArena.in_play(target)
+	var outcome := outcome_of(user, result, present, Groups.are_teammates(user, target),
 		float(_life_since.get(target, -INF)))
 	apply(user, outcome, target, int(result.get("kind", -1)) == ProjectileFlight.Kind.HEAD, seq)
 
@@ -246,7 +260,7 @@ func _on_impact(user: String, _seq: int, result: Dictionary) -> void:
 	if not Session.is_host or not enabled or not knockback_enabled or not MatchPhases.controls_live():
 		return  # PBZ-051: no pushes outside live play
 	var target := str(result.get("target", ""))
-	if not pushes(user, result, WorldSync.players.has(target)):
+	if not pushes(user, result, WorldSync.players.has(target) and MatchArena.in_play(target)):  # PBZ-179
 		return
 	var friendly := Groups.are_teammates(user, target)
 	if knock(user, target, result.get("velocity", Vector3.ZERO)) != Vector3.ZERO:

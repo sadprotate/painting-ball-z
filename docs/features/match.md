@@ -1,6 +1,6 @@
 # Match lifecycle
 
-Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6, BALANCE.md §2. The lobby's match configuration (PBZ-177) and the match phases (PBZ-051); respawn, the ten-map results, continuation/endless are added by their roadmap tasks (M04).
+Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6, BALANCE.md §2. The lobby's match configuration (PBZ-177), the match phases (PBZ-051) and the per-round arena lifecycle (PBZ-179); respawn, the ten-map results, continuation/endless are added by their roadmap tasks (M04).
 
 ## Lobby match configuration (PBZ-177)
 
@@ -49,7 +49,7 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 
 **Sequence (host):**
 - A match load (Session LOADING: start or restart) begins a round: `GameState.host_begin_round()` (a restart, or a new match after a return to the lobby, begins a new cycle; the round serial stays monotonic for the session), phase LOADING.
-- LOADING ends when the arena is ready on every peer (`MatchPhases.arena_ready`; for now Session ACTIVE, the inherited all-loaded barrier). PBZ-179 adds the per-round arena barrier and its timeout (`arena_load_timeout_seconds`).
+- LOADING ends when the round's arena is ready (`MatchPhases.arena_ready` = `MatchArena.barrier_passed`): the match load through the inherited all-loaded barrier (Session ACTIVE), every later round when every connected player has loaded its new arena or after `arena_load_timeout_seconds` ("Arena lifecycle (PBZ-179)").
 - OVERVIEW (`overview_seconds`, 20 s; the cinematic itself is PBZ-052/M08) → COUNTDOWN (`start_countdown_seconds`, 3 s) → COMBAT (`round_seconds`, 180 s) → RESULTS (`results_seconds`, 8 s; a new key, Initial value, BALANCE.md §2) → SHOP (`shop_max_seconds`, 90 s; ready-up and purchases: PBZ-063 to PBZ-067) → LOADING of the next round.
 - After the cycle's last map (`maps_per_cycle`, 10) RESULTS leads to CYCLE_RESULTS, which has no timer and waits for the host's choice (PBZ-068 to PBZ-070). An endless arena (PBZ-070, `PhaseMachine.endless`) runs its countdown into ENDLESS, also without a timer.
 - Each timed phase's successor starts at its exact deadline (`ends_at`), so frame timing never stretches a round and a host hitch catches up (at most 16 transitions per frame, never an endless loop). A zero-length phase ends at once.
@@ -72,7 +72,7 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 
 **HUD and diagnostics:** placeholder top-centre line (`MatchPhases.hud_text()`, until PBZ-148): "Round 3 of 10 · starts in 0:17", "Round 3 of 10 · 2", "Round 3 of 10 · 2:41", "Round 3 of 10 · round over", "Shop · next round in 1:28", "Cycle complete". F3 "Match phase: combat #7 r3 · 141.2 s left · 10 maps" (and "test timings" when in effect). Log lines `[match] Round 1 of 10 begins (…)`, `Phase -> …`, `Round 1 ended (…)`.
 
-**Developer test timings:** `MatchPhases.test_timings` = phase lengths in seconds by name (`overview`, `countdown`, `round`, `results`, `shop`) and `maps` per cycle, from the user arguments `--phase-seconds=<overview>,<countdown>,<round>,<results>,<shop>` (empty = configured) and `--cycle-maps=N` (1–100), or set directly by probes and the e2e runner. Effective only in developer mode on the host (`MatchSetup.developer_mode()`), so a release build always runs the configured timings. Every automated match role except the phase duel starts playing at once (overview 0, countdown 0, an hour-long round).
+**Developer test timings:** `MatchPhases.test_timings` = phase lengths in seconds by name (`overview`, `countdown`, `round`, `results`, `shop`) and `maps` per cycle, plus the arena load timeout `arena` (PBZ-179), from the user arguments `--phase-seconds=<overview>,<countdown>,<round>,<results>,<shop>` (empty = configured), `--cycle-maps=N` (1–100) and `--arena-timeout=S`, or set directly by probes and the e2e runner. Effective only in developer mode on the host (`MatchSetup.developer_mode()`), so a release build always runs the configured timings. Every automated match role except the phase duel starts playing at once (overview 0, countdown 0, an hour-long round).
 
 **Tests:**
 - Unit `test_match_phases`: transitions; lengths from BalanceConfig and overrides; the ten-map timeline; due/pause/resume/zero-length/no-timer; wire round trip and 14 malformed forms refused; test timings from arguments; the hold check; gates (no movement or fire before live play, shots stamped before it refused); a ball resolving after the round's end counts nothing and the end clears chains and multi-kill runs; a new host continues with its own estimate, its freeze value, a newer capture, never an older one, and resumes.
@@ -92,5 +92,69 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 - One host-owned `GameSystem` with a pure machine, so phases recover like every other section.
 - Deadlines in host time, chained exactly; timers pause while a host change freezes the session.
 - Results get their own 8 s phase (BALANCE.md had no value: Initial).
-- LOADING waits on a replaceable readiness check that PBZ-179 fills.
+- LOADING waits on a replaceable readiness check (MatchArena since PBZ-179).
 - Live-play gates on the owner and the host: the owner for responsiveness, the host so a modified client gains nothing.
+
+## Arena lifecycle (PBZ-179)
+
+**Purpose (GAME.md §3, PROCEDURAL_GENERATION.md pre-round loading policy, SES-02, GEN-15, GEN-17, NET-06):** every round is played in its own arena; between rounds every peer replaces its match world without leaving the match, behind a load barrier with a timeout. M05 makes the arena a generated one (descriptor: seed and generator, PBZ-075 to PBZ-089); until then each arena is a fresh instance of the match scene (`game/match_scene`).
+
+**Files:**
+| File | Content |
+| --- | --- |
+| `game/match/match_arena.gd` (autoload `MatchArena`, a `GameSystem` after `MatchPhases`) | The current arena, its load barrier and timeout, late loaders, placement at the spawns; section `match_arena` |
+| `ui/app.gd` (`_on_arena_requested`), e2e harness (`_load_arena_without_app`) | World loaders: drop the match world, build the new arena, `MatchArena.report_loaded(serial)` |
+| `net/world_sync.gd` | `world_changed`, `arena_tag`, `map_identity()`, the teleport carry, the in-play gates on movement states |
+
+**Sequence:**
+- Host: every LOADING phase creates the next arena: `serial` (monotonic for the session), the round serial and the scene. The match's first round (Session LOADING: start or restart) is `initial`: the match load builds it, its barrier is the inherited all-loaded barrier (Session ACTIVE), and then every connected player counts as loaded.
+- Later rounds: the host publishes the new arena. Every peer emits `arena_replaced`, which resets projectiles in flight, hoppers and gas (full again), accuracy chains and fall attribution, and gives every player a new life on the host (combat.md, equipment.md). It then emits `arena_requested`: the world loader drops the match world (`WorldSync.detach_world`), builds the new one and calls `report_loaded(serial)`. A client tells the host (`_rpc_loaded`: reliable, rate-limited, serial validated, identity from the sender).
+- Barrier (`barrier_passed`, host; `MatchPhases.arena_ready`): the host's own world first (it simulates the round), then every connected player who is not away. Otherwise the timeout `arena_load_timeout_seconds` (45 s, BALANCE.md §2; developer `--arena-timeout=S`) releases the round: the players still loading are recorded as `late` (warning log), and the round starts without them.
+- A player whose world does not hold the current arena is not in play (`in_play`): the host ignores its movement states, and Combat neither hits nor pushes it. Its own PC sends no states until its world holds the arena (`world_current`). When it reports, it joins the round (`late_loads`, log) like a returning participant, never as a late join.
+- Placement: once the host's world holds the arena, each loaded client is teleported once to its fixed spawn (`MatchWorld.assigned_spawn`). The new teleport sequence continues from the previous world's records (`WorldSync.carry_teleports`), so states sent from the old arena carry an older sequence and are ignored. Nothing of an old arena moves anyone in the new one, and the match hold anchors at the spawn. The host spawns itself through its own world load.
+- A world load failure leaves the match ("The match scene could not be loaded.", inherited App behaviour). Return to the lobby or the end of the session clears the local arena and its tag.
+
+**Arena identity:** `WorldSync.map_identity()` is the scene path plus `#a<serial>` of the arena this peer's world holds; snapshot envelopes carry it as `map`. A late-join or reconnection snapshot of another arena is applied with its session scope only: the world comes from the joiner's own load. A host takeover whose handover snapshot names another arena continues the world from its own replica (log "World continues from this PC's replica …").
+
+**Authority and replication:** host-authoritative. Wire form `{a serial, r round serial, s scene, i initial, l loaded users, d released, t late users}`: reliable, under 1 KB with eight players, one message. It is validated by `MatchArena.validate` (ranges, a `res://….tscn` scene, booleans, at most 64 valid user ids per list), and older serials are ignored.
+
+**Recovery:** section `match_arena` (SESSION, after `match_phases`).
+- A new host continues the same arena with its own timeout window, and the players the previous host had marked loaded keep their places.
+- The new host counts itself loaded if its world holds the arena; otherwise it loads the arena itself.
+- Clients report their loaded arena again to a new host (`re_reports`), so a migration during loading resumes the same arena.
+- A reconnecting PC tags its world with the current arena as soon as it holds both (its world and the arena state, in either order), so the world sections of its recovery snapshot apply; a player who was still loading when it dropped is placed at its spawn when it returns.
+
+**Diagnostics:**
+- F3: "Arena: arena 3 (round 3, graybox_arena.tscn) · this PC ready · loaded 2 · waiting for Bob · released · 1 late · map graybox_arena.tscn#a3".
+- HUD loading line (placeholder until PBZ-148): "Round 3 of 10 · preparing the arena · waiting for Bob".
+- Logs: `[match] Arena N for round serial R: …`, `Loading arena N …`, the timeout warning, and "… loaded arena N late and joins the round."
+
+**Tests:**
+- Unit `test_match_arena` covers:
+  - the wire form, with 16 malformed forms refused and eight players fitting one message;
+  - `--arena-timeout`;
+  - the barrier: it waits for the host, then for every connected player except the away one, until the timeout; it then releases the round with the late player out of play, and a late load joins;
+  - a stale report is ignored;
+  - the match load passes with the session barrier and replaces nothing;
+  - a client ignores an older arena and reloads for a newer one;
+  - a new host keeps the placed players and waits for its own world;
+  - the lobby clears the tag.
+- ENet duel `host_arena`/`client_arena` (regression `arena`, ENet only also `arena_impaired`): three maps with overview 1 s, countdown 0.5 s, round 3 s, results and shop 0.5 s, and a 2 s arena timeout. The client loads arena 2 3 s late. Pass:
+  - arena 1 is the match load;
+  - round 2 begins at the timeout (2.0 s after the request), with the client late and out of play;
+  - the client then loads, is placed at its spawn, and moves and fires normally; the host's view of it stays within 0.5 m;
+  - round 3 begins as soon as both have loaded (about 55 ms, no timeout);
+  - three distinct worlds with the identities `…#a1`, `#a2`, `#a3` on both peers;
+  - a new life per round for the client, and its hopper full again in each new arena;
+  - no hold correction from old-arena states;
+  - the lobby clears the arena.
+
+  The impairment (`--net-impair`) delays movement messages only, not the reliable load reports.
+- Not covered here: a slow load through the real App loader (the App path runs only for the match load in `gameplay_ui`, whose rounds last an hour); reconnection and host changes in a later arena (the recovery and migration groups play in the first arena; the M07 recovery tasks cover the phases); a slow client PC over real EOS: HUMAN TEST REQUIRED.
+
+**Decisions:** PBZ-179:
+- One host-owned `GameSystem` beside the phase machine; MatchPhases only asks it whether LOADING may end.
+- After the timeout the round starts without the late loaders instead of failing the match (bounded waits, PROCEDURAL_GENERATION.md); they join when ready, like returning participants.
+- The host always waits for its own world, because it simulates the round.
+- States from an old arena are rejected through the teleport sequence rather than a new wire field, so the movement packet format is unchanged.
+- Envelopes carry the arena identity, so world state of another arena is never applied.

@@ -132,6 +132,7 @@ func _ready() -> void:
 	Builds.changed.connect(_on_build_changed)
 	WorldSync.player_eliminated.connect(_on_eliminated)
 	Session.state_changed.connect(_on_state)
+	(func() -> void: MatchArena.arena_replaced.connect(func(_serial: int) -> void: _reset_ammo())).call_deferred()  # PBZ-179: full again
 
 
 func _process(_delta: float) -> void:
@@ -194,7 +195,7 @@ func _on_authority(_as_host: bool) -> void:
 	_processed.clear()
 
 
-## Every hopper starts full again (new match world, session end).
+## Every hopper starts full again (new match world, a new round's arena (PBZ-179), session end).
 func _reset_ammo() -> void:
 	_ammo.clear()
 	_processed.clear()

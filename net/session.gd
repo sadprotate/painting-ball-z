@@ -1910,8 +1910,14 @@ func _on_snapshot_received(env: Dictionary, id: int) -> void:
 				AppLog.info("session", "Ignored a game state for a previous match (%s)." % reason)
 				StateSync.acknowledge(id, false, "previous match")
 				return
+			var scopes: Array = [StateRegistry.Scope.SESSION, StateRegistry.Scope.WORLD]
+			if str(env.get("map", "")) != WorldSync.map_identity():
+				# PBZ-179: world state of another arena (it changed during the transfer) is not
+				# applied; the host places this player in the current arena once it holds it.
+				scopes = [StateRegistry.Scope.SESSION]
+				AppLog.info("session", "World state of arena '%s' not applied (this PC holds '%s')." % [env.get("map", ""), WorldSync.map_identity()])
 			var result := StateSync.registry.restore(env.sections, {reason = reason, as_host = false,
-				local_user_id = local_user_id(), epoch = epoch})
+				local_user_id = local_user_id(), epoch = epoch}, scopes)
 			WorldSync.flush_deferred()
 			StateSync.acknowledge(id, result.ok, result.error)
 			AppLog.info("session", "Game state applied (%s): %s%s." % [reason, ", ".join(result.restored),

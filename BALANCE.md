@@ -23,13 +23,12 @@ Use one authoritative gameplay configuration registry or typed resources, consis
 | Start countdown | 3 s | Initial |
 | Shopping maximum | 90 s | Fixed working design |
 | Round results display | 8 s | Initial (PBZ-051: not specified before; frozen round result between the round and the shop) |
-| Round results display | 8 s | Initial (PBZ-051: not specified before; frozen round result between the round and the shop) |
 | Initial shopping | None | Fixed |
 | Initial wallet | 0 spendable before round one | Policy consistent with no initial shop |
 | Respawn countdown | 3 s | Fixed |
 | Spawn protection after respawn | 3 s, ends upon firing | Fixed |
 | Fall attribution: stable-ground recovery time | 3 s | Initial (owner-approved policy, §7.1) |
-| Arena loading wait before the overview (GEN-17) | 45 s | Initial (owner-approved policy) |
+| Arena loading wait before the overview (GEN-17) | 45 s | Initial (owner-approved policy; `arena_load_timeout_seconds`, applied by PBZ-179: late loaders join when ready) |
 | Reconnection reservation | 180 s | Inherited; verified in MFT 1.1.0 (`online/reservation_sec`) |
 | Paint decal lifetime | 60 s | Fixed approximate target |
 | Endless arena timer / economy | None / frozen | Fixed |

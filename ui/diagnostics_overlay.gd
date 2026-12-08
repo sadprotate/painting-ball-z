@@ -91,6 +91,7 @@ func _process(delta: float) -> void:
 		"Combat: %s" % Combat.describe(),
 		"Match options: %s%s" % [MatchSetup.describe(), " (solo start allowed)" if MatchSetup.solo_allowed() else ""],
 		"Match phase: %s" % MatchPhases.describe(),
+		"Arena: %s · map %s" % [MatchArena.describe(), WorldSync.map_identity().get_file()],
 		"Session state: %s%s" % [Session.State.keys()[Session.state], " (host)" if Session.is_host else ""],
 		"Connection: %s" % Session.connection_status_text(),
 		"Transport link: %s" % (provider.transport_links() if provider.transport_links() != "" else "-"),

@@ -4863,3 +4863,117 @@ func test_match_phases() -> void:
 	GameState.ids.restore(saved_ids)
 	Session.state = was_state
 	Session.is_host = was_host
+
+
+## PBZ-179: the per-round arena: wire form and refusals, the load barrier (everyone, or the timeout
+## with the late players recorded), late loads, in-play gates, older and newer replicas.
+func test_match_arena() -> void:
+	var A := MatchArena
+	var good := {a = 3, r = 7, s = "res://maps/graybox_arena.tscn", i = false, l = ["ua", "ub"], d = true, t = ["uc"]}
+	check(MatchArena.validate(good) == "" and MatchArena.validate(good.merged({s = ""}, true)) == "",
+		"arena: a well-formed state is accepted")
+	var many: Array = []
+	for i in 65:
+		many.append("u%d" % i)
+	var hostile: Array = [null, [], "x", good.merged({a = -1}, true), good.merged({a = 1.5}, true), good.merged({r = 1 << 41}, true),
+		good.merged({s = 5}, true), good.merged({s = "user://x.tscn"}, true), good.merged({s = "res://x.gd"}, true),
+		good.merged({s = "res://" + "a".repeat(300) + ".tscn"}, true), good.merged({i = 1}, true), good.merged({d = "yes"}, true),
+		good.merged({l = "ua"}, true), good.merged({t = [5]}, true), good.merged({l = [""]}, true), good.merged({l = many}, true)]
+	var refused := hostile.filter(func(h: Variant) -> bool: return MatchArena.validate(h) != "")
+	var eight: Array = []
+	for i in 8:
+		eight.append("0002%028d" % i)
+	var full := good.merged({l = eight, t = eight}, true)
+	check(refused.size() == hostile.size() and MatchArena.validate(full) == "" and var_to_bytes(full).size() < EOS_PACKET_LIMIT - RPC_HEADROOM,
+		"arena: %d of %d malformed forms refused; eight players fit one message (%d bytes)" % [refused.size(), hostile.size(),
+		var_to_bytes(full).size()])
+	check(MatchPhases.timings_from_args(PackedStringArray(["--arena-timeout=2.5"])) == {arena = 2.5}
+		and MatchPhases.timings_from_args(PackedStringArray(["--arena-timeout=-1", "--arena-timeout=x"])).is_empty(),
+		"arena: the developer load timeout from --arena-timeout")
+	# Host: the barrier of a round change.
+	var saved_ids := GameState.ids.capture()
+	var was_host := Session.is_host
+	var was_state := Session.state
+	var saved_roster := Session.roster.duplicate(true)
+	var saved_timings := MatchPhases.test_timings.duplicate()
+	var saved_user := Online.provider.local_user_id if Online.provider else ""
+	if Online.provider:
+		Online.provider.local_user_id = "ua"
+	var me := Session.local_user_id()
+	Session.roster.clear()
+	for entry: Array in [[me, 0], ["ub", 1], ["uc", 2], ["ud", 3]]:
+		Session.roster[str(entry[0])] = {user_id = str(entry[0]), name = "n-" + str(entry[0]), order = int(entry[1])}
+	Session.roster["ud"]["away"] = true
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	A._reset_state()
+	var replaced: Array = []
+	var requested: Array = []
+	var on_replaced := func(s: int) -> void: replaced.append(s)
+	var on_requested := func(arena: Dictionary) -> void: requested.append(int(arena.serial))
+	A.arena_replaced.connect(on_replaced)
+	A.arena_requested.connect(on_requested)
+	var dev := MatchSetup.developer_mode()
+	MatchPhases.test_timings = {arena = 30.0}
+	A._host_new_arena(false)
+	var waits_for_host := not A.barrier_passed()
+	A.report_loaded(1)
+	var waiting := A.waiting_for()
+	var waits_for_others := not A.barrier_passed()
+	A._rpc_loaded(1)  # no sender identity in a unit test: refused
+	A._host_mark("ub")
+	var still := not A.barrier_passed() and str(A.waiting_for()) == str(["uc"]) and A.waiting_text() == "n-uc"
+	A._began_at -= A.timeout_ms()
+	var timed_out := A.barrier_passed() and A.late.size() == 1 and A.late[0] == "uc" and int(A.stats.timeouts) == 1
+	check(A.serial == 1 and replaced == [1] and requested == [1] and waits_for_host and waiting.size() == 2 and waits_for_others and still
+		and timed_out and (not dev or A.timeout_ms() == 30000) and not A.in_play("uc") and A.in_play(me) and A.in_play("ub")
+		and A.world_current() and WorldSync.map_identity().ends_with("#a1"),
+		"arena: the round waits for the host, then every connected player (not the away one) until the timeout (%d ms), then starts with the late player out of play" % A.timeout_ms())
+	A._host_mark("uc")
+	check(A.late.is_empty() and int(A.stats.late_loads) == 1 and A.in_play("uc") and A.barrier_passed(),
+		"arena: a late player joins the round when its arena is ready")
+	A._host_new_arena(false)
+	A.report_loaded(1)  # a stale report of the previous arena
+	var stale := int(A.stats.stale_reports) == 1 and A.local_serial == 1 and not A.world_current() and requested == [1, 2]
+	A.report_loaded(2)
+	A._host_mark("ub")
+	A._host_mark("uc")
+	check(stale and A.barrier_passed() and A.late.is_empty() and A.world_current() and replaced == [1, 2],
+		"arena: a stale report is ignored; everyone loaded releases the round at once")
+	# The match load: its own barrier (Session LOADING) and no reload.
+	Session.state = Session.State.LOADING
+	A._host_new_arena(true)
+	var initial_waits := not A.barrier_passed() and A.in_play("uc") and A.world_current()
+	Session.state = Session.State.ACTIVE
+	A._on_match_state(Session.State.ACTIVE)
+	check(initial_waits and A.barrier_passed() and A.loaded.size() == 3 and not A.loaded.has("ud") and replaced == [1, 2] and requested == [1, 2]
+		and A.local_serial == 3, "arena: the match load passes with the session barrier and replaces no world")
+	# A client: an older replica is ignored, a newer one replaces the world (a reload while active).
+	Session.is_host = false
+	var capture: Dictionary = A._capture_state()
+	A._restore_state(capture.merged({a = 2}, true), false)
+	var older_ignored := A.serial == 3
+	A._restore_state(capture.merged({a = 4, r = 9, i = false, l = [], d = false}, true), false)
+	check(older_ignored and A.serial == 4 and A.round_id == 9 and replaced == [1, 2, 4] and requested == [1, 2, 4] and not A.world_current()
+		and not A.in_play(me), "arena: a client ignores an older arena and reloads for a newer one")
+	# A new host continues the arena: its own window, and its world reloads if older.
+	Session.is_host = true
+	A._restore_state(capture.merged({a = 4, r = 9, i = false, l = ["ub"], d = false}, true), true)
+	var host_kept := A._placed.has("ub") and not A.loaded.has(me) and A._pending == 4 and requested == [1, 2, 4]
+	A.report_loaded(4)
+	check(host_kept and A.loaded.has(me) and A.world_current() and A.barrier_passed() == false and str(A.waiting_for()) == str(["uc"]),
+		"arena: a new host keeps the placed players and waits for its own world and the rest")
+	Session.state = Session.State.LOBBY
+	A._on_match_state(Session.State.LOBBY)
+	check(A.local_serial == 0 and WorldSync.arena_tag == "", "arena: the lobby clears the arena tag")
+	A.arena_replaced.disconnect(on_replaced)
+	A.arena_requested.disconnect(on_requested)
+	A._reset_state()
+	Combat._reset()
+	MatchPhases.test_timings = saved_timings
+	if Online.provider:
+		Online.provider.local_user_id = saved_user
+	Session.roster = saved_roster
+	GameState.ids.restore(saved_ids)
+	Session.state = was_state
+	Session.is_host = was_host

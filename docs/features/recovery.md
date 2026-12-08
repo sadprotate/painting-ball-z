@@ -142,7 +142,9 @@ everything (`SessionRecovery.abort`, phase TERMINATED/reset).
   (SESSION, MatchSetup, PBZ-177: Team/FFA, shared income, rotation, solo option; after `groups`, the new host reapplies
   Team/FFA to the restored teams; match.md), `match_phases` (SESSION, MatchPhases, PBZ-051: phase, serial, round,
   timer; after `game_ids`; the timer pauses while a host change freezes the session and the new host continues
-  from its own estimate of the time left; match.md "Match phases"), `players` (WORLD, WorldSync: position,
+  from its own estimate of the time left; match.md "Match phases"), `match_arena` (SESSION, MatchArena, PBZ-179: arena serial,
+  round, scene, loaded and late players; after `match_phases`; a new host continues the arena with its own timeout window
+  and loads it if its own world is older; clients report their loaded arena again; match.md "Arena lifecycle"), `players` (WORLD, WorldSync: position,
   rotation, velocity, crouch, flashlight; sprint, stamina and the third-person flag removed by PBZ-010), `entities` (WORLD,
   WorldSync: every `NetEntity.get_state()` — doors, switches, props incl. holder, voice devices). Chat
   history is not part of snapshots; a returning client keeps its own (hello `chat` count), a new one
@@ -152,7 +154,9 @@ everything (`SessionRecovery.abort`, phase TERMINATED/reset).
   mismatches and validator failures skip the section.
 - Envelope: `{format, game, protocol, epoch, seq, match_id, map, reason, created_unix, sections}`,
   `var_to_bytes` without objects. Receivers reject other formats/games/protocols, another epoch, a
-  sequence not newer than the last, and malformed sections.
+  sequence not newer than the last, and malformed sections. `map` is the arena identity
+  (`WorldSync.map_identity()`: scene + `#a<serial>`, PBZ-179): world sections of another arena are never applied
+  (a late-join or reconnection snapshot falls back to its session scope; a takeover keeps its own world replica).
 - Transfer: ≤ 900-byte payload + 21-byte header per chunk (fits one EOS packet), SHA-256 prefix,
   ≤ 256 KB / 300 chunks, one transfer at a time per receiver (newer id replaces, older is stale),
   15 s incomplete timeout → the client asks again; the host resends on no ack / integrity failure up

@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`51/177 completed | 28.8% | 0 in progress | 0 blocked | 126 pending | human validation pending: 38 tasks`
+`52/177 completed | 29.4% | 0 in progress | 0 blocked | 125 pending | human validation pending: 39 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 51 | |
+| Completed | 52 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 126 | Includes deferred tasks |
+| Pending (remaining) | 125 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 38 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 39 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 28.8% | |
+| Overall completion | 29.4% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M04 |
-| Current task | PBZ-179 |
-| Last completed task | PBZ-051 |
-| Next eligible task | PBZ-179 |
+| Current task | PBZ-052 |
+| Last completed task | PBZ-179 |
+| Next eligible task | PBZ-052 |
 | Latest checkpoint commit | M03 checkpoint (the commit after `61e33ef`; Milestones "M03") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -51,7 +51,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M01 | Foundation and run bootstrap | 12 | 12 | 100.0% |
 | M02 | Movement and player representation | 15 | 15 | 100.0% |
 | M03 | Weapons and combat primitives | 23 | 23 | 100.0% |
-| M04 | Session lifecycle and economy | 23 | 1 | 4.3% |
+| M04 | Session lifecycle and economy | 23 | 2 | 8.7% |
 | M05 | Procedural generation foundation | 20 | 0 | 0.0% |
 | M06 | Hazards, portals and objectives | 19 | 0 | 0.0% |
 | M07 | Multiplayer recovery and integration | 12 | 0 | 0.0% |
@@ -59,7 +59,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **51** | **28.8%** |
+| **Total** | | **177** | **52** | **29.4%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -123,8 +123,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-048 | M03 | PBZ-047 | CMB-14 | completed | CMB-14: a ball that comes back to its shooter (armed once clear of its reach) pushes it with the shared formula and is a SELF outcome: chain interrupted, no elimination or reward. Unit 110/0, compile 201/0, arena 50/0; ENet self-hit duel PASS plain and impaired (host and client) | `243f82b` | Self-hit feel; portal self-hits after PBZ-102 (human playtest) |
 | PBZ-049 | M03 | PBZ-048 | CMB-15, CMB-16, CMB-17 | completed | CMB-15/16/17: environmental deaths credited to the last opposing hitter of the life (no short timeout), cleared by 3 s on stable ground, team change, death or recovery; friendly/self/stale never attribute; uncredited otherwise; one announced event per life. Unit 111/0, compile 202/0; ENet falls duel PASS plain and impaired; play pair PASS | `080e257` | Long falls through generated arenas, hazards and portals (M05/M06); fairness feel (human playtest) |
 | PBZ-050 | M03 | PBZ-049 | CMB-19, SCORE-01 | completed | CMB-19/SCORE-01: one host score event per enemy hit and credited elimination with unique GameState ids, round, actor, victim life, shot, configured parts and multi-kill bonuses; nothing for friendly/self/stale/missed/uncredited. Unit 112/0, compile 203/0; ENet chains duel PASS plain and impaired with score checks (46 events, ids = announced deaths, totals 120/102); falls duel PASS | `61e33ef` | Score feel and announcer pacing come with feedback (PBZ-057) |
-| PBZ-051 | M04 | PBZ-050 | SES-01, SES-02 | completed | SES-01/SES-02: host-owned match phases (loading, overview, countdown, combat/endless, results, shop, cycle results) with chained host-time deadlines and GameState round/cycle ids; no initial shop; movement, fire and interactions only in live play (OUT_OF_ROUND refusals, held players corrected to their anchor); recovery pauses the timer, a new host continues it. Unit 113/0, compile 205/0; ENet phase duel PASS plain and impaired (two-map cycle, exact phase lengths, client timers within 15 ms); gameplay_ui, chains, migration, recovery PASS | (this commit) | Phase pacing and the placeholder HUD line (human playtest); phase timing over real EOS |
-| PBZ-179 | M04 | PBZ-051 | SES-02, GEN-15, GEN-17, NET-06 | pending | — | — | — |
+| PBZ-051 | M04 | PBZ-050 | SES-01, SES-02 | completed | SES-01/SES-02: host-owned match phases (loading, overview, countdown, combat/endless, results, shop, cycle results) with chained host-time deadlines and GameState round/cycle ids; no initial shop; movement, fire and interactions only in live play (OUT_OF_ROUND refusals, held players corrected to their anchor); recovery pauses the timer, a new host continues it. Unit 113/0, compile 205/0; ENet phase duel PASS plain and impaired (two-map cycle, exact phase lengths, client timers within 15 ms); gameplay_ui, chains, migration, recovery PASS | `4c70192` | Phase pacing and the placeholder HUD line (human playtest); phase timing over real EOS |
+| PBZ-179 | M04 | PBZ-051 | SES-02, GEN-15, GEN-17, NET-06 | completed | SES-02/GEN-15/GEN-17/NET-06: MatchArena gives every round after the first a new arena behind a load barrier (host, then every connected player not away) with the 45 s timeout; late loaders are out of play and join when ready; the host places loaded players at their spawns with a carried teleport sequence so old-arena states are ignored; a new arena resets projectiles, ammunition, chains, attribution and lives; snapshot envelopes carry the arena identity. Unit 114/0, compile 206/0; ENet arena duel PASS plain and impaired (timeout release at 2.00 s, late join at the spawn, round 3 without a timeout, identical arena identities); phases (plain, impaired), gameplay_ui, chains, recovery, migration, falls PASS | (this commit) | Slow client and arena reload over real EOS (human playtest); reconnection and host changes in a later arena (M07) |
 | PBZ-052 | M04 | PBZ-179 | SES-01, EQ-01 | pending | — | — | — |
 | PBZ-053 | M04 | PBZ-052 | SES-04 | pending | — | — | — |
 | PBZ-054 | M04 | PBZ-053 | EQ-10, SES-04 | pending | — | — | — |
@@ -324,6 +324,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-049 | CMB-15, CMB-16, CMB-17 | unit `test_fall_attribution` (30 s fall keeps the opponent; 2.8 s + jump + 2.8 s still attributed, cleared after 3 s continuous; latest opponent replaces; friendly, self and stale impacts never attribute; knock-off credited, lone fall uncredited, unique events, new life clean; dead life not announced twice; team change and departure leave it uncredited), unit 111/0, compile 202/0; ENet falls duel on the 8 m east wall PASS (first run after two parse fixes) plain and impaired 80 +- 30 ms, 5 % loss: knocked off credited, dropped 1 s after a hit credited, attribution cleared 3.01 s after a hit then uncredited; one void death and event per life; the client received the same three announcements; inherited `play` pair (void vs technical recovery) PASS | PASS |
 | PBZ-050 | CMB-19, SCORE-01 | unit `test_score_events` (hit parts 1/+2/+2/+3/+3 from BalanceConfig; multi-kill 15, 20, 25, fourth 15, gap 15, after death ring-out 20; five body hits 1, 3, 4, 1, 1 + 15 sharing the death's event id with life, shot, round; three headshots 3, 8, 6 + second kill 15 + 5; misses, friendly, self, departed, stale and uncredited deaths silent; ring-out 20; eleven unique ids, 82 points), unit 112/0, compile 203/0; ENet chains duel PASS plain and impaired 80 +- 30 ms, 5 % loss with score checks: 46 events (39 hits, 7 eliminations), unique ids, parts at their configured values, elimination ids equal the announced deaths, totals host 120 / client 102 as counted by hand; falls duel PASS (two ring-outs scored) | PASS |
 | PBZ-051 | SES-01, SES-02 | unit `test_match_phases` (transitions and durations from BalanceConfig, overrides, ten-map timeline 48 min 40 s with nine shops, timer due/pause/resume, zero-length and untimed phases, wire round trip (208 bytes, one unchunked message) and 14 malformed forms refused, developer test timings, hold check, live gates and OUT_OF_ROUND stamps, a ball resolving after the round's end counts nothing, takeover by its own estimate, its freeze or a newer capture but never an older one, time left before the first heartbeat; the first run failed on the test's own `Dictionary.merged` without overwrite and a 200-byte budget set below the measured form, both corrected in the test), unit 113/0, compile 205/0; ENet phase duel `host_phases:client_phases` (3 / 1 / 4 / 1.5 / 2 s phases, two maps) PASS plain and impaired 80 +- 30 ms, 5 % loss: host order loading to cycle results, every timed phase exactly its length (chained deadlines) and noticed within 7 ms, round serials 1 and 2 with two authoritative ends, cycle results wait for the host; both players held (0 m, 0 shots) outside combat; the client's forged move corrected to its anchor, its forged countdown shot refused OUT_OF_ROUND; client timers within 15 ms of the host's; return to the lobby ends the match on both. The first pair runs found two defects, both fixed: hold corrections teleported to the last accepted state and moved the anchor there, so repeated forged moves crept 0.25 m per correction (0.55 m after three; now back to the anchor itself), and a client showed no time left before its first heartbeat (now counts from the time left sent with the phase). Spot checks with the developer test timings: ENet `gameplay_ui` (app and HUD), `chains`, `migration` (the combat phase continues after both host changes with its time left) and `recovery` PASS | PASS |
+| PBZ-179 | SES-02, GEN-15, GEN-17, NET-06 | unit `test_match_arena` (wire form and 16 malformed forms refused, eight players in one message; `--arena-timeout`; the barrier waits for the host, then every connected player except the away one, until the timeout, then releases the round with the late player out of play; a late load joins; a stale report is ignored; the match load passes with the session barrier and replaces nothing; a client ignores an older arena and reloads for a newer one; a new host keeps the placed players and waits for its own world; the lobby clears the tag), unit 114/0, compile 206/0; ENet arena duel `host_arena:client_arena` (three maps, overview 1 s, countdown 0.5 s, round 3 s, results and shop 0.5 s, 2 s arena timeout, the client loads arena 2 3 s late) PASS plain and impaired 80 +- 30 ms, 5 % loss: arena 1 the match load; round 2 began 2.00 s after the request (the timeout) with the client late and out of play; it then loaded, was placed 0.00 m from its spawn, moved 7.3 m and fired, the host's view of it 0.00 m away; round 3 began 54-57 ms after the request (no timeout); three distinct worlds `#a1`, `#a2`, `#a3` with the same identities on both peers; the client's life +1 per arena and its hopper full again; no hold correction from old-arena states; the lobby cleared the arena. The first measurement of the round 3 wait polled and read 0 ms; it now uses signal stamps. Spot checks with the arena reload: ENet `phases` and `phases_impaired` (map 2 now reloads its arena), `gameplay_ui`, `chains`, `recovery`, `migration`, `falls` PASS. A review of the reconnection path found that a reconnecting PC learning the first arena after its world attached would not tag its world (its snapshot's world sections would have been dropped); fixed, then the arena duel, `recovery` and `migration` PASS again. Reconnection and host changes in a later arena: M07 recovery tasks; slow client over real EOS: HUMAN TEST REQUIRED | PASS |
 
 ## Technical decisions
 
@@ -382,6 +383,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-049 | Every environmental death is announced through Combat (attacker "" when uncredited), replacing the owner-side void notice; attribution needs an enemy ball fired during the victim's current life and a live opponent in the session at the death; technical recovery clears it; transient like the chains (reset at a host change: uncredited, never wrongly credited) |
 | PBZ-050 | One score event per authoritative outcome (a hit with its bonus parts, an elimination with its multi-kill parts); the elimination's score event reuses the announced death's event id; double headshot each time the consecutive headshots reach 2; ring-outs count for multi-kills; host-only until the ledgers replicate totals (PBZ-056) |
 | PBZ-051 | Phases are a host-owned PhaseMachine in the MatchPhases autoload (GameSystem section `match_phases`): loading, overview, countdown, combat (or endless), results, shop, cycle results; each timed phase starts at the previous deadline in host time (chained), so a late frame never stretches the cycle; the match starts straight into round 1 (no initial shop) and the shop follows every round but the cycle's last. Only combat and endless are live: players are held (movement, fire, interactions); the host refuses shots stamped outside live play (OUT_OF_ROUND, code 12) and corrects held players beyond 0.25 m after a one-second grace. Recovery pauses the timer; a new host continues with its own estimate of the time left, its own freeze, or a newer capture, never an older one. The round's end (round_ended) closes chains, attribution and multi-kill runs; balls resolving later count nothing. Round results 8 s (`results_seconds`, provisional). Developer test timings (`--phase-seconds`, `--cycle-maps`) apply only in developer mode. The arena stays the same between rounds until PBZ-179 |
+| PBZ-179 | Every round after the first gets a new arena from the host (MatchArena autoload, GameSystem section `match_arena` after `match_phases`): every peer drops its match world and builds the new one without leaving the match; the first round's arena is the match load with the inherited all-loaded barrier. LOADING ends when the host and every connected player not away have loaded it, or after `arena_load_timeout_seconds` (45 s): the round then starts and late loaders join when ready, like returning participants (never a late join); until then they are out of play (no movement states accepted, not hit or pushed). The host places each loaded player at its fixed spawn once with a teleport sequence carried over from the old world, so states sent from the old arena are ignored without a new wire field. A new arena resets projectiles, ammunition, chains, attribution and multi-kill runs and begins a new life. Snapshot envelopes carry the arena identity (scene + `#a<serial>`): world state of another arena is never applied. Until M05 the arena is a new instance of the match scene. Also removed a duplicated BALANCE.md row left by PBZ-051 |
 
 ## Outstanding questions
 

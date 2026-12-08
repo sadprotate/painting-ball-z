@@ -33,6 +33,8 @@ const TEST_MAP := "res://tests/fixtures/test_map/test_map.tscn"
 var _args := {}
 var _chat: Array[String] = []
 var _world: Node
+## PBZ-179: arena serial -> seconds this test instance waits before loading that arena (a slow PC).
+var _arena_delays: Dictionary = {}
 
 
 func _ready() -> void:
@@ -45,14 +47,18 @@ func _ready() -> void:
 	# it exercises (development-only override, the same on every instance of a run). PBZ-178: the
 	# shot soak (`_shots`) and PBZ-039 duel (`_hits`) too; PBZ-041: the chain duel (`_chains`); PBZ-045: knockback (`_knock`);
 	# PBZ-047: friendly knockback (`_friendly`); PBZ-048: self-hits (`_self`); PBZ-049: environmental attribution (`_falls`);
-	# PBZ-051: match phases (`_phases`).
+	# PBZ-051: match phases (`_phases`); PBZ-179: the arena lifecycle (`_arena`).
 	var role_name := str(_args.get("--e2e-role", ""))
-	# PBZ-051: every role but the phase duel starts playing at once (developer test timings: no
-	# overview or countdown, an hour-long round); the phase duel runs short real phases.
-	MatchPhases.test_timings = PHASES_TIMINGS.duplicate() if role_name.ends_with("_phases") else {overview = 0.0, countdown = 0.0, round = 3600.0}
+	# PBZ-051: every role but the phase and arena duels starts playing at once (developer test
+	# timings: no overview or countdown, an hour-long round); those two run short real phases.
+	MatchPhases.test_timings = {overview = 0.0, countdown = 0.0, round = 3600.0}
+	if role_name.ends_with("_phases"):
+		MatchPhases.test_timings = PHASES_TIMINGS.duplicate()
+	elif role_name.ends_with("_arena"):
+		MatchPhases.test_timings = ARENA_TIMINGS.duplicate()
 	if not (role_name.ends_with("_play") or role_name.ends_with("_auto") or role_name.ends_with("_move") or role_name.ends_with("_fire") or role_name.ends_with("_shots")
 			or role_name.ends_with("_hits") or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly")
-			or role_name.ends_with("_self") or role_name.ends_with("_falls") or role_name.ends_with("_phases")):
+			or role_name.ends_with("_self") or role_name.ends_with("_falls") or role_name.ends_with("_phases") or role_name.ends_with("_arena")):
 		Session.match_scene_override = TEST_MAP
 	if _args.has("--e2e-with-app"):
 		# Full UI and real world loading (App calls Session.report_loaded itself).
@@ -64,8 +70,9 @@ func _ready() -> void:
 			or str(_args.get("--e2e-role", "")).ends_with("_groups") or str(_args.get("--e2e-role", "")).ends_with("_auto") \
 			or role_name.ends_with("_move") or role_name.ends_with("_fire") or role_name.ends_with("_shots") or role_name.ends_with("_hits") \
 			or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly") or role_name.ends_with("_self") \
-			or role_name.ends_with("_falls") or role_name.ends_with("_phases"):
+			or role_name.ends_with("_falls") or role_name.ends_with("_phases") or role_name.ends_with("_arena"):
 		Session.state_changed.connect(_load_world_without_app)
+		MatchArena.arena_requested.connect(_load_arena_without_app)  # PBZ-179: a new round's arena
 	else:
 		Session.state_changed.connect(func(s: Session.State) -> void:
 			if s == Session.State.LOADING:
@@ -132,6 +139,8 @@ func _ready() -> void:
 		"client_falls": ok = await _client_falls()
 		"host_phases": ok = await _host_phases()
 		"client_phases": ok = await _client_phases()
+		"host_arena": ok = await _host_arena()
+		"client_arena": ok = await _client_arena()
 		"host_shots": ok = await _host_shots()
 		"client_shots": ok = await _client_shots()
 	_log("RESULT %s %s" % [role, "PASS" if ok else "FAIL"])
@@ -346,6 +355,25 @@ func _load_world_without_app(state: Session.State) -> void:
 	elif state in [Session.State.LOBBY, Session.State.MAIN_MENU, Session.State.FAILED] and _world != null:
 		_world.queue_free()
 		_world = null
+
+
+## PBZ-179: a new round's arena replaces the world (after `_arena_delays` seconds for that arena).
+func _load_arena_without_app(arena: Dictionary) -> void:
+	var serial := int(arena.get("serial", 0))
+	if _world != null:
+		_world.queue_free()
+		_world = null
+	await get_tree().process_frame
+	var delay := float(_arena_delays.get(serial, 0.0))
+	if delay > 0.0:
+		_log("arena %d: loading it %.1f s late" % [serial, delay])
+		await get_tree().create_timer(delay).timeout
+	if MatchArena.serial != serial or _world != null or Session.state != Session.State.ACTIVE:
+		return  # another arena, or the match ended meanwhile
+	_log("loading arena %d (%s)" % [serial, str(arena.get("scene", ""))])
+	_world = (load(str(arena.get("scene", ""))) as PackedScene).instantiate()
+	add_child(_world)
+	MatchArena.report_loaded.call_deferred(serial)
 
 
 func _host_play() -> bool:
@@ -4985,8 +5013,8 @@ func _client_falls() -> bool:
 ## Short real phases for the duel (seconds) and two maps per cycle (developer test timings).
 const PHASES_TIMINGS := {overview = 3.0, countdown = 1.0, round = 4.0, results = 1.5, shop = 2.0, maps = 2}
 const PHASES_HOST_ORDER := "loading,overview,countdown,combat,results,shop,loading,overview,countdown,combat,results,cycle results"
-## Without the loading entries: the second round's loading ends in the frame it begins (the arena
-## stays; PBZ-179), so a client may only see its overview.
+## Without the loading entries: a client may report its second arena loaded before its phase
+## state arrives (PBZ-179), so it may only see the overview.
 const PHASES_SEEN_ORDER := "overview,countdown,combat,results,shop,overview,countdown,combat,results,cycle results"
 
 
@@ -5141,3 +5169,161 @@ func _client_phases() -> bool:
 	await get_tree().create_timer(0.5).timeout
 	_mark("phases_lobby", PhaseMachine.name_of(MatchPhases.phase()))
 	return ok
+
+
+# --- PBZ-179: per-round arena lifecycle (SES-02, GEN-15, GEN-17, NET-06) ----------------------------
+
+## Short real phases, three maps, a 2 s arena load timeout (developer test timings).
+const ARENA_TIMINGS := {overview = 1.0, countdown = 0.5, round = 3.0, results = 0.5, shop = 0.5, maps = 3, arena = 2.0}
+## The client loads arena 2 this much later than asked: beyond the timeout, so round 2 begins
+## without it and it joins during the overview or countdown.
+const ARENA_LATE_SECONDS := 3.0
+
+
+## This peer now: [arena it holds, world instance, map identity, entities, own distance to its
+## spawn, own life].
+func _arena_sample() -> Array:
+	var me := WorldSync.local_player()
+	var world := WorldSync.world
+	var spawn_distance := -1.0
+	if me != null and world != null:
+		spawn_distance = me.global_position.distance_to(world.spawn_transform(world.assigned_spawn(me.user_id)).origin)
+	return [MatchArena.local_serial, world.get_instance_id() if world != null else 0, WorldSync.map_identity(),
+		WorldSync.entities.size(), spawn_distance, GameState.life_of(Session.local_user_id())]
+
+
+## "<arena>;<map identity>;<entities>" of samples, joined by commas (compared between peers).
+func _arena_keys(samples: Array) -> String:
+	return ",".join(samples.map(func(e: Array) -> String: return "%d;%s;%d" % [int(e[0]), str(e[2]), int(e[3])]))
+
+
+## PBZ-179 (SES-02, GEN-15, GEN-17, NET-06): a three-map cycle in which every round replaces the
+## arena. The host checks that each round's world is a new instance with its entities registered
+## again, the host held at its spawn and the client given a new life; that round 2 waited only the
+## 2 s timeout for the client (which loads 3 s late), began without it (not in play) and took it in
+## once loaded (placed at its spawn), after which it moved normally; that round 3 waited for
+## nobody; that both peers held the same arena identities; that nothing of an old arena moved
+## anyone (no correction); and that the lobby ends the arenas.
+func _host_arena() -> bool:
+	var replaced: Array = []
+	MatchArena.arena_replaced.connect(func(serial: int) -> void: replaced.append(serial))
+	# Exact moments (this PC's clock) at which each arena was requested and its overview began.
+	var requested_at := {}
+	var overview_at := {}
+	MatchArena.arena_requested.connect(func(arena: Dictionary) -> void:
+			requested_at[int(arena.serial)] = Time.get_ticks_msec()
+	)
+	MatchPhases.phase_changed.connect(func(phase: PhaseMachine.Phase, _previous: PhaseMachine.Phase) -> void:
+			if phase == PhaseMachine.Phase.OVERVIEW:
+				overview_at[MatchArena.serial] = Time.get_ticks_msec()
+	)
+	if not await _host_until_active(false, false): return false
+	var client := ""
+	for user: String in Session.roster:
+		if user != Session.local_user_id():
+			client = user
+	var corrections: int = WorldSync.stats.corrections
+	var samples: Array = [_arena_sample()]
+	var lives: Array = [GameState.life_of(client)]
+	var ok := await _step("arena: the match load is arena 1", func() -> bool:
+			return MatchArena.serial == 1 and MatchArena.initial and MatchArena.local_serial == 1 and WorldSync.map_identity().ends_with("#a1"), 5)
+	# Round 2: the client loads its arena 3 s late, beyond the 2 s timeout.
+	if not await _step("arena: arena 2 requested", func() -> bool: return MatchArena.serial == 2, 30): return false
+	if not await _step("arena: the host holds arena 2", func() -> bool: return MatchArena.local_serial == 2 and WorldSync.local_player() != null, 10): return false
+	samples.append(_arena_sample())
+	lives.append(GameState.life_of(client))
+	if not await _step("arena: round 2 overview", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.OVERVIEW, 8): return false
+	var waited := int(overview_at.get(2, 0)) - int(requested_at.get(2, 0))
+	var late_at_start: Array = MatchArena.late.duplicate()
+	var out_of_play := not MatchArena.in_play(client)
+	_log("arena: round 2 began %d ms after its arena was requested; late %s; %s" % [waited, str(late_at_start), MatchArena.describe()])
+	ok = await _step("arena: the 2 s timeout released round 2 without the late client", func() -> bool:
+			return (late_at_start.size() == 1 and str(late_at_start[0]) == client and out_of_play and requested_at.has(2) and waited >= 1900
+				and waited < 3000), 1) and ok
+	if not await _step("arena: the late client loaded and joined round 2", func() -> bool:
+			return MatchArena.in_play(client) and MatchArena.late.is_empty() and int(MatchArena.stats.late_loads) == 1, 6): return false
+	var proxy := WorldSync.players.get(client) as PlayerCharacter
+	var spawn := WorldSync.world.spawn_transform(WorldSync.world.assigned_spawn(client)).origin
+	var at_join := proxy.global_position.distance_to(spawn) if proxy != null else -1.0
+	_log("arena: the client joined %.2f m from its spawn, during the %s" % [at_join, PhaseMachine.name_of(MatchPhases.phase())])
+	ok = await _step("arena: the late client was placed at its spawn", func() -> bool: return at_join >= 0.0 and at_join < 0.5, 1) and ok
+	var moved_to := (await _mark_wait("arena_moved", 20)).strip_edges()
+	await get_tree().create_timer(0.5).timeout
+	var reported: Variant = str_to_var(moved_to)
+	proxy = WorldSync.players.get(client) as PlayerCharacter
+	var gap := proxy.global_position.distance_to(reported) if reported is Vector3 and proxy != null else -1.0
+	_log("arena: the client moved to %s in round 2; the host's view is %.2f m from it" % [moved_to, gap])
+	ok = await _step("arena: the late client moves normally once in play", func() -> bool:
+			return reported is Vector3 and (reported as Vector3).distance_to(spawn) > 1.0 and gap >= 0.0 and gap < 0.5, 1) and ok
+	# Round 3: everyone loads at once.
+	if not await _step("arena: arena 3 requested", func() -> bool: return MatchArena.serial == 3, 20): return false
+	if not await _step("arena: round 3 overview", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.OVERVIEW, 8): return false
+	var third_wait := int(overview_at.get(3, 0)) - int(requested_at.get(3, 0))
+	samples.append(_arena_sample())
+	lives.append(GameState.life_of(client))
+	_log("arena: round 3 began %d ms after its arena was requested; %s" % [third_wait, MatchArena.describe()])
+	ok = await _step("arena: round 3 waited for nobody's timeout", func() -> bool:
+			return third_wait >= 0 and third_wait < 1500 and requested_at.has(3) and MatchArena.late.is_empty() and int(MatchArena.stats.timeouts) == 1, 1) and ok
+	if not await _step("arena: cycle results after three maps", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.CYCLE_RESULTS, 20): return false
+	var worlds := {}
+	for e: Array in samples:
+		worlds[int(e[1])] = true
+	var held_at_spawn := float(samples[1][4]) >= 0.0 and float(samples[1][4]) < 0.5 and float(samples[2][4]) >= 0.0 and float(samples[2][4]) < 0.5
+	_log("arena: host %s; client lives %s; replaced %s; placed %d; corrections %d" % [_arena_keys(samples), str(lives), str(replaced),
+		int(MatchArena.stats.placed), WorldSync.stats.corrections - corrections])
+	ok = await _step("arena: three arenas, each a new world with its entities, the host at its spawn, the client a new life each", func() -> bool:
+			return (_arena_keys(samples) == "1;%s#a1;%d,2;%s#a2;%d,3;%s#a3;%d" % [Session.world_scene(), int(samples[0][3]),
+				Session.world_scene(), int(samples[0][3]), Session.world_scene(), int(samples[0][3])]
+				and worlds.size() == 3 and held_at_spawn and lives[1] == lives[0] + 1 and lives[2] == lives[1] + 1
+				and replaced == [2, 3] and int(MatchArena.stats.placed) == 2), 1) and ok
+	ok = await _step("arena: nothing of an old arena moved anyone (no correction)", func() -> bool:
+			return WorldSync.stats.corrections == corrections, 1) and ok
+	var client_report := (await _mark_wait("arena_samples", 20)).strip_edges().split("|")
+	_log("arena: client reported %s" % str(client_report))
+	ok = await _step("arena: the client held the same arenas", func() -> bool:
+			return client_report.size() == 2 and client_report[0] == _arena_keys(samples) and client_report[1] == "ok", 1) and ok
+	Session.return_to_lobby()
+	ok = await _step("arena: the lobby ends the arenas", func() -> bool:
+			return Session.state == Session.State.LOBBY and WorldSync.arena_tag == "" and MatchArena.local_serial == 0, 10) and ok
+	ok = ((await _mark_wait("arena_lobby", 20)).strip_edges() == "|0") and ok
+	return ok
+
+
+func _client_arena() -> bool:
+	_arena_delays = {2: ARENA_LATE_SECONDS}
+	if not await _client_until_active(false, false): return false
+	var samples: Array = []
+	var ok := await _step("arena: round 1 combat", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.COMBAT, 10)
+	WorldSync.local_player().input.scripted = true
+	var fired: Array = await _push_and_fire(WorldSync.local_player(), 1.0)
+	var used := int(fired[1]) > 0 and Markers.local_ammo != null
+	samples.append(_arena_sample())
+	if not await _step("arena: arena 2 requested", func() -> bool: return MatchArena.serial == 2, 30): return false
+	var refilled := Markers.local_ammo == null  # PBZ-179: the hopper and the tank are full again
+	if not await _step("arena: this client holds arena 2 after its late load", func() -> bool:
+			return MatchArena.local_serial == 2 and WorldSync.local_player() != null, 10): return false
+	ok = await _step("arena: in play in round 2", func() -> bool: return MatchArena.in_play(Session.local_user_id()), 5) and ok
+	samples.append(_arena_sample())
+	if not await _step("arena: round 2 combat", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.COMBAT, 6): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var moved: Array = await _push_and_fire(me, 1.0)
+	_log("arena: moved %.2f m in round 2 after the late load, fired %d" % moved)
+	ok = ok and float(moved[0]) > 1.0
+	await get_tree().create_timer(0.3).timeout
+	_mark("arena_moved", var_to_str(me.global_position))
+	if not await _step("arena: arena 3", func() -> bool: return MatchArena.local_serial == 3 and WorldSync.local_player() != null, 20): return false
+	samples.append(_arena_sample())
+	if not await _step("arena: cycle results", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.CYCLE_RESULTS, 20): return false
+	var worlds := {}
+	for e: Array in samples:
+		worlds[int(e[1])] = true
+	_log("arena: client %s; ammo used %s, full again %s; worlds %d; spawn distances %.2f, %.2f" % [_arena_keys(samples), str(used), str(refilled),
+		worlds.size(), float(samples[1][4]), float(samples[2][4])])
+	ok = ok and used and refilled and worlds.size() == 3 and float(samples[2][4]) >= 0.0 and float(samples[2][4]) < 0.5
+	_mark("arena_samples", "%s|%s" % [_arena_keys(samples), "ok" if ok else "fail"])
+	if not await _step("arena: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY, 30): return false
+	await get_tree().create_timer(0.5).timeout
+	_mark("arena_lobby", "%s|%d" % [WorldSync.arena_tag, MatchArena.local_serial])
+	return ok
+

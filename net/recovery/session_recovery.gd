@@ -333,7 +333,11 @@ func _take_over(new_epoch: int, env: Dictionary, departed: String, departed_leav
 		_fail("This PC could not start hosting.")
 		return
 	StateSync.registry.authority_changed(true)
-	if not env.is_empty() and WorldSync.world != null:
+	if not env.is_empty() and WorldSync.world != null and str(env.get("map", "")) != WorldSync.map_identity():
+		# PBZ-179: the handover snapshot holds another arena than this PC's world (a migration
+		# during an arena change): MatchArena continues the arena; this replica's world stays.
+		AppLog.info("recovery", "World continues from this PC's replica (the handover snapshot is of arena '%s')." % env.get("map", ""))
+	elif not env.is_empty() and WorldSync.world != null:
 		var restored := StateSync.registry.restore(env.sections, ctx, [StateRegistry.Scope.WORLD])
 		AppLog.info("recovery", "World restored from the handover snapshot: %s." % ", ".join(restored.restored))
 	elif env.is_empty() and WorldSync.world != null:

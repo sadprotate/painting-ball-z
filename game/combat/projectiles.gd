@@ -93,6 +93,7 @@ func _ready() -> void:
 	Session.state_changed.connect(_on_state)
 	Session.host_changed.connect(func(_user: String) -> void: _reset())
 	WorldSync.player_teleported.connect(func(user: String) -> void: histories.erase(user))
+	(func() -> void: MatchArena.arena_replaced.connect(func(_serial: int) -> void: _reset())).call_deferred()  # PBZ-179: balls of the old arena
 
 
 func _reset() -> void:

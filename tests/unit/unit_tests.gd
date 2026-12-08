@@ -5291,3 +5291,147 @@ func test_protection() -> void:
 	GameState.ids.restore(saved_ids)
 	Session.state = was_state
 	Session.is_host = was_host
+
+
+func test_score_ledger() -> void:
+	var L := ScoreLedger
+	var E := BalanceIds.ScoreEvent
+	var S := ScoreLedger.Stat
+	var saved_ids := GameState.ids.capture()
+	var was_host := Session.is_host
+	var was_state := Session.state
+	var saved_roster := Session.roster.duplicate(true)
+	var saved_teams := Groups.teams.duplicate()
+	var saved_enabled := Groups.config.teams_enabled
+	Session.roster.clear()
+	for user: String in ["ua", "ub", "uc"]:
+		Session.roster[user] = {user_id = user, name = "n-" + user, order = 0}
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	GameState.ids.reset()
+	GameState.ids.begin_round()
+	L._reset_state()
+	Groups.config.teams_enabled = true
+	Groups.teams = {"ua": 0, "ub": 1, "uc": 0}
+	var ev := func(kind: int, actor: String, parts: Dictionary) -> Dictionary:
+		return {id = GameState.host_next_event(), round = GameState.round_id(), kind = kind, actor = actor, victim = "ub", parts = parts,
+			points = CombatScoring.total(parts)}
+	var body: Dictionary = ev.call(E.HIT, "ua", {E.HIT: 1})
+	var ok_all := L.host_record(body)
+	ok_all = L.host_record(ev.call(E.HIT, "ua", {E.HIT: 1, E.HEADSHOT_BONUS: 2})) and ok_all
+	ok_all = L.host_record(ev.call(E.DIRECT_ELIMINATION, "ua", {E.DIRECT_ELIMINATION: 15})) and ok_all
+	ok_all = L.host_record(ev.call(E.ENVIRONMENTAL_ELIMINATION, "ua", {E.ENVIRONMENTAL_ELIMINATION: 20, E.DOUBLE_KILL: 5})) and ok_all
+	ok_all = L.host_record(ev.call(E.HIT, "ub", {E.HIT: 1})) and ok_all
+	check(ok_all and L.points("ua") == 44 and L.stat("ua", S.HITS) == 2 and L.stat("ua", S.HEADSHOTS) == 1 and L.stat("ua", S.KILLS) == 1
+		and L.stat("ua", S.RING_OUTS) == 1 and L.stat("ua", S.MULTI_KILLS) == 1 and L.stat("ua", S.STREAK) == 2
+		and L.stat("ua", S.BEST_STREAK) == 2 and L.points("ub") == 1 and L.points("ua", true) == 44,
+		"score ledger: points and statistics from the events (hits, headshots, kills, ring-outs, multi-kills, streak)")
+	check(L.team_points(0) == 44 and L.team_points(1) == 1 and L.team_points(0, true) == 44 and L.team_points(5) == 0,
+		"score ledger: team points from the actor's team")
+	var before := L.points("ua")
+	var counted := L.stats.duplicate()
+	check(not L.host_record(body) and not L.host_record(body.merged({id = int(body.id) + 1}, true)) and L.points("ua") == before
+		and int(L.stats.duplicates) == int(counted.duplicates) + 2, "score ledger: an event counts once; an older id is refused")
+	var objective: Dictionary = ev.call(E.OBJECTIVE_SECOND, "uc", {E.OBJECTIVE_SECOND: 1})
+	var removal: Dictionary = ev.call(E.OBJECTIVE_REMOVAL, "uc", {E.OBJECTIVE_REMOVAL: 8})
+	check(L.host_record(objective) and L.host_record(removal) and L.stat("uc", S.OBJECTIVE) == 1 and L.stat("uc", S.REMOVALS) == 1
+		and L.points("uc") == 9 and L.team_points(0) == 53, "score ledger: objective points and removals (M06 sources)")
+	var death := GameState.host_next_event()
+	L._on_eliminated("ua", "ub", &"hits", death)
+	L._on_eliminated("ua", "ub", &"hits", death)
+	check(L.stat("ua", S.DEATHS) == 1 and L.stat("ua", S.STREAK) == 0 and L.stat("ua", S.BEST_STREAK) == 2
+		and int(L.stats.duplicate_deaths) == int(counted.duplicate_deaths) + 1, "score ledger: a death counts once and ends the streak, the best streak stays")
+	Groups.teams["ua"] = 1
+	L.host_record(ev.call(E.HIT, "ua", {E.HIT: 1}))
+	check(L.team_points(0) == 53 and L.team_points(1) == 2, "score ledger: points go to the team at the event's time (earned points stay)")
+	var other: Dictionary = ev.call(E.HIT, "ub", {E.HIT: 1})
+	other.round = GameState.round_id() + 1
+	check(not L.host_record(other) and int(L.stats.other_round) == int(counted.other_round) + 1 and L.points("ub") == 1, "score ledger: another round's event is refused")
+	check(not L.host_record({id = GameState.host_next_event(), round = GameState.round_id(), kind = E.HIT, actor = "", parts = {}})
+		and not L.host_record({id = 0, round = GameState.round_id(), kind = E.HIT, actor = "ua", parts = {}}), "score ledger: malformed events refused")
+	check(L.standings() == ["ua", "uc", "ub"] and L.standings(true)[0] == "ua", "score ledger: standings by points")
+	# A new round clears the round values; the cycle keeps them. A new cycle clears everything.
+	GameState.ids.begin_round()
+	L._host_sync_round()
+	check(L.points("ua") == 0 and L.stat("ua", S.STREAK) == 0 and L.points("ua", true) == 45 and L.stat("ua", S.KILLS, true) == 1
+		and L.team_points(0) == 0 and L.team_points(0, true) == 53 and L.round_id == GameState.round_id(),
+		"score ledger: a new round clears the round values, the cycle keeps its totals")
+	L.host_record(ev.call(E.HIT, "ub", {E.HIT: 1}))
+	check(L.points("ub") == 1 and L.points("ub", true) == 2, "score ledger: the cycle accumulates across rounds")
+	Session.roster.erase("uc")
+	L._on_roster()
+	check(not L.rows.has("uc") and L.team_points(0, true) == 53, "score ledger: a departed player's rows go, its team keeps the points")
+	Session.roster["uc"] = {user_id = "uc", name = "n-uc", order = 0}
+	# Replication: capture, validation, size, clients and a new host.
+	var data: Dictionary = L._capture_state()
+	check(L.validate(data) == "" and L.validate(bytes_to_var(var_to_bytes(data))) == "", "score ledger: the capture validates (also after encoding)")
+	var bad: Array = [null, {}, data.merged({h = PackedInt64Array([1, 2, 3])}, true), data.merged({h = PackedInt64Array([-1, 0, 0, 0, 0])}, true),
+		data.merged({u = PackedStringArray(["ua", "ua"])}, true), data.merged({u = PackedStringArray(["bad id"])}, true),
+		data.merged({s = (data.s as PackedByteArray).slice(1)}, true), data.merged({s = (data.s as PackedByteArray) + PackedByteArray([0])}, true),
+		data.merged({s = PackedByteArray([0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01])}, true), data.merged({t = PackedInt32Array([0, 1])}, true),
+		data.merged({t = PackedInt32Array([10, 1, 1])}, true), data.merged({t = PackedInt32Array([0, -1, 1])}, true),
+		data.merged({t = PackedInt32Array([1, 1, 1, 1, 2, 2])}, true), data.merged({u = [] as Array}, true), data.merged({s = [] as Array}, true)]
+	var refused := 0
+	for form: Variant in bad:
+		if L.validate(form) != "":
+			refused += 1
+	check(refused == bad.size(), "score ledger: %d of %d malformed forms refused" % [refused, bad.size()])
+	var values := PackedInt32Array([0, 1, 127, 128, 16383, 16384, ScoreLedger.MAX_VALUE])
+	check(L.unpack_uints(L.pack_uints(values), values.size()) == values and L.unpack_uints(L.pack_uints(values), values.size() + 1) == null
+		and L.unpack_uints(PackedByteArray([0x80, 0x80, 0x80, 0x80, 0x08]), 1) == null, "score ledger: varint codec round trip and bounds")
+	var big := {}
+	for i in 8:
+		var row := PackedInt32Array()
+		row.resize(ScoreLedger.ROW)
+		for k in ScoreLedger.ROW:
+			row[k] = 40000 + k * 977 if k == 0 or k == ScoreLedger.STATS else 300 + k
+		big["0123456789abcdef0123456789abcde%d" % i] = row
+	var saved_rows := L.rows
+	var saved_team_rows := L.teams
+	L.rows = big
+	L.teams = {}
+	for team in GroupConfig.MAX_TEAMS:
+		L.teams[team] = PackedInt32Array([30000, 900000])
+	var full: Dictionary = L._capture_state()
+	var size := var_to_bytes(full).size()
+	print("  score ledger, 8 players and 10 teams: %d bytes" % size)
+	check(L.validate(full) == "" and size + RPC_HEADROOM <= EOS_PACKET_LIMIT, "score ledger: 8 players with 32-character ids fit one EOS packet (%d bytes)" % size)
+	L.rows = saved_rows
+	L.teams = saved_team_rows
+	data = L._capture_state()
+	Session.is_host = false
+	L._reset_state()
+	L._restore_state(data.merged({h = PackedInt64Array([5, L.round_id, 0, 3, 3])}, true), false)
+	var followed := L.rows.size() == 2 and L.points("ua", true) == 45 and L.team_points(0, true) == 53
+	L._restore_state(data.merged({h = PackedInt64Array([4, 1, 0, 0, 0]), u = PackedStringArray(), s = PackedByteArray()}, true), false)
+	var stale_ignored := L.rows.size() == 2
+	L._on_new_host("ub")
+	var serial_reset := L.serial == 0
+	check(followed and stale_ignored and serial_reset, "score ledger: a client follows the host, ignores older messages, follows a new host from its first")
+	L._restore_state(data.merged({h = PackedInt64Array([6, L.round_id, 0, 3, 3])}, true), false)
+	Session.is_host = true
+	var own_applied := L.applied
+	L._restore_state(data.merged({h = PackedInt64Array([2, 1, 0, 99, 98]), u = PackedStringArray(), s = PackedByteArray(), t = PackedInt32Array()}, true), true)
+	var kept := L.rows.size() == 2 and L.serial == 7 and L.applied == 99 and L.deaths_through == 98 and own_applied == 3
+	L._restore_state(data.merged({h = PackedInt64Array([20, L.round_id, 0, 5, 5]), u = PackedStringArray(["ua"]),
+		s = L.pack_uints(L.rows["ua"])}, true), true)
+	check(kept and L.rows.size() == 1 and L.serial == 21 and L.applied == 99, "score ledger: a new host keeps its replica unless the capture is newer; never re-applies events")
+	# Combat feeds the ledger: a five-hit chain scores and eliminates once.
+	L._reset_state()
+	Combat._reset()
+	Groups.teams = {"ua": 0, "ub": 1, "uc": 0}
+	Combat.begin_life("ub")
+	var combat_points := int(Combat.stats.points)
+	for i in 5:
+		Combat.apply("ua", Combat.Outcome.ENEMY_HIT, "ub", false)
+	var gained := int(Combat.stats.points) - combat_points
+	check(gained > 0 and L.points("ua") == gained and L.stat("ua", S.HITS) == 5 and L.stat("ua", S.KILLS) == 1 and L.stat("ub", S.DEATHS) == 1
+		and L.team_points(0) == gained, "score ledger: Combat's events (%d points) feed it, the elimination counts a kill and a death" % gained)
+	L._reset_state()
+	Combat._reset()
+	Groups.teams = saved_teams
+	Groups.config.teams_enabled = saved_enabled
+	Session.roster = saved_roster
+	GameState.ids.restore(saved_ids)
+	Session.state = was_state
+	Session.is_host = was_host

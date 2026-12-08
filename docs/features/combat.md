@@ -260,7 +260,7 @@ Long real falls through generated arenas, hazards and portals: M05/M06 tasks. Hu
 
 ## Score events (PBZ-050)
 
-**Rule (BALANCE.md §7, CMB-19, SCORE-01):** the host records one score event per authoritative outcome, tied to the stable actor, the victim's life, the shot or death event and the round. Points are separate from money and aura.
+**Rule (BALANCE.md §7, CMB-19, SCORE-01):** the host records one score event per authoritative outcome, tied to the stable actor, the victim's life, the shot or death event and the round. Points are separate from money and aura. PBZ-056: `ScoreLedger` sums them, exactly once by event id, into the per-player and per-team round and cycle tables (match.md "Scoring ledgers").
 
 **Interface (host):** `Combat.scored(event)`, with event = {`id`, `round`, `kind`, `actor`, `victim`, `life`, `shot`, `cause`, `parts`, `points`, `at`}:
 - `id`: a unique `GameState` event id;

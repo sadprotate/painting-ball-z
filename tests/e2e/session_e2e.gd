@@ -4419,11 +4419,67 @@ func _host_chains() -> bool:
 	if not await _step("chains: one score event per enemy hit and per elimination, unique ids, configured parts", func() -> bool:
 			return (parts_ok and ids.size() == scores.size() and hit_events == int(Combat.stats.enemy_hits) - hits_before
 				and kill_ids == announced_ids), 1): return false
-	_mark("chains_done")
+	# PBZ-056: the host's ledger holds exactly these events and deaths.
+	var expected := _ledger_expectation(scores, kills)
+	_log("chains: ledger %s, expected %s" % [_ledger_signature(), str(expected)])
+	if not await _step("chains: the score ledger counts every event once (points, hits, headshots, kills, deaths)", func() -> bool:
+			return _ledger_matches(expected), 1): return false
+	var signature := _ledger_signature()
+	_mark("chains_done", signature)
 	var report := (await _mark_wait("chains_report", 20)).split("|")
 	_log("chains: client told of %s" % str(report))
-	return await _step("chains: the client was told of every elimination, as the host announced them", func() -> bool:
-			return report.size() == 3 and report[0] == ",".join(PackedStringArray(kills)) and report[2] == "0", 1)
+	return await _step("chains: the client was told of every elimination, as the host announced them, and shows the host's ledger", func() -> bool:
+			return report.size() == 4 and report[0] == ",".join(PackedStringArray(kills)) and report[2] == "0" and report[3] == signature, 1)
+
+
+## PBZ-056: per player [points, hits, headshots, kills, deaths] from the score events and the
+## announced eliminations ("attacker>victim:cause#event").
+func _ledger_expectation(scores: Array, kills: Array) -> Dictionary:
+	var expected := {}
+	for e: Dictionary in scores:
+		var row: Array = expected.get(e.actor, [0, 0, 0, 0, 0])
+		row[0] += int(e.points)
+		if int(e.kind) == BalanceIds.ScoreEvent.HIT:
+			row[1] += 1
+			if (e.parts as Dictionary).has(BalanceIds.ScoreEvent.HEADSHOT_BONUS):
+				row[2] += 1
+		elif int(e.kind) == BalanceIds.ScoreEvent.DIRECT_ELIMINATION:
+			row[3] += 1
+		expected[e.actor] = row
+	for k: String in kills:
+		var victim := k.get_slice(">", 1).get_slice(":", 0)
+		var row: Array = expected.get(victim, [0, 0, 0, 0, 0])
+		row[4] += 1
+		expected[victim] = row
+	return expected
+
+
+func _ledger_matches(expected: Dictionary) -> bool:
+	var S := ScoreLedger.Stat
+	for user: String in expected:
+		var row: Array = expected[user]
+		if ScoreLedger.points(user) != int(row[0]) or ScoreLedger.stat(user, S.HITS) != int(row[1]) or ScoreLedger.stat(user, S.HEADSHOTS) != int(row[2]) \
+				or ScoreLedger.stat(user, S.KILLS) != int(row[3]) or ScoreLedger.stat(user, S.DEATHS) != int(row[4]):
+			return false
+	return ScoreLedger.rows.size() == expected.size()
+
+
+## PBZ-056: the ledger's tables as text ("user:round points/hits/headshots/kills/ring-outs/deaths/best streak/cycle points;...
+## teams team:round/cycle"), equal on every peer once replicated.
+func _ledger_signature() -> String:
+	var S := ScoreLedger.Stat
+	var parts := PackedStringArray()
+	var users: Array = ScoreLedger.rows.keys()
+	users.sort()
+	for user: String in users:
+		parts.append("%s:%d/%d/%d/%d/%d/%d/%d/%d" % [user, ScoreLedger.points(user), ScoreLedger.stat(user, S.HITS), ScoreLedger.stat(user, S.HEADSHOTS),
+			ScoreLedger.stat(user, S.KILLS), ScoreLedger.stat(user, S.RING_OUTS), ScoreLedger.stat(user, S.DEATHS),
+			ScoreLedger.stat(user, S.BEST_STREAK), ScoreLedger.points(user, true)])
+	var teams: Array = ScoreLedger.teams.keys()
+	teams.sort()
+	for team: int in teams:
+		parts.append("t%d:%d/%d" % [team, ScoreLedger.team_points(team), ScoreLedger.team_points(team, true)])
+	return "r%d;%s" % [ScoreLedger.round_id, ";".join(parts)]
 
 
 func _client_chains() -> bool:
@@ -4472,9 +4528,15 @@ func _client_chains() -> bool:
 			var seq := await _fire_once(me, func() -> void: _aim_ballistic(me, _chains_point(proxy, shot, head)))
 			if not await _step("chains %d: my shot %d resolved" % [n + 1, i + 1], func() -> bool: return seq >= 0 and own[0] > before, 3): return false
 		_mark("chains_fired_%d" % (n + 1))
-	await _mark_wait("chains_done", 60)
+	var signature := await _mark_wait("chains_done", 60)
 	await get_tree().create_timer(0.5).timeout
-	_mark("chains_report", "%s|%s|%d" % [",".join(PackedStringArray(kills)), ",".join(PackedStringArray(deaths)), int(Combat.stats.bad_announcements)])
+	# PBZ-056: the replicated ledger reaches the host's tables (published at most every 250 ms).
+	var deadline := Time.get_ticks_msec() + 3000
+	while _ledger_signature() != signature and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	_log("chains: my ledger %s" % _ledger_signature())
+	_mark("chains_report", "%s|%s|%d|%s" % [",".join(PackedStringArray(kills)), ",".join(PackedStringArray(deaths)), int(Combat.stats.bad_announcements),
+		_ledger_signature()])
 	return true
 
 

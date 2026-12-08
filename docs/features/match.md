@@ -1,6 +1,6 @@
 # Match lifecycle
 
-Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6, BALANCE.md §2. The lobby's match configuration (PBZ-177), the match phases (PBZ-051), the per-round arena lifecycle (PBZ-179), death and respawn (PBZ-053), the new life's refill and reset (PBZ-054) and spawn protection (PBZ-055);, the ten-map results, continuation/endless are added by their roadmap tasks (M04).
+Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6, BALANCE.md §2. The lobby's match configuration (PBZ-177), the match phases (PBZ-051), the per-round arena lifecycle (PBZ-179), death and respawn (PBZ-053), the new life's refill and reset (PBZ-054), spawn protection (PBZ-055) and the scoring ledgers (PBZ-056); the ten-map results, continuation/endless are added by their roadmap tasks (M04).
 
 ## Lobby match configuration (PBZ-177)
 
@@ -296,3 +296,44 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 - A hit on a protected player interrupts the shooter's chain like every other non-counting outcome.
 - Firing ends protection at the host's acceptance (GAME.md: "protection ends on host-confirmed fire"); the owner's line hides at once by prediction.
 - BALANCE.md §10's objective policy had said protected players could not collect loot. Reconciled to the confirmed owner decision of GAME.md §11 and BALANCE.md §4: they may.
+
+## Scoring ledgers (PBZ-056)
+
+**Purpose (GAME.md §6, §15, BALANCE.md §7, SCORE-01, SES-02):** the authoritative points and statistics of every player and team, for the current round (which decides the map winner, PBZ-059) and for the whole cycle (the cycle scoreboard and its tiebreaker, PBZ-068).
+
+**Files:** `game/match/score_ledger.gd` (`ScoreLedger` autoload, a GameSystem after `Respawns`); placeholder HUD line in `MatchHud`; F3 line "Score:".
+
+**Sources (host):**
+- `Combat.scored` (PBZ-050): one score event per authoritative outcome (enemy hit, direct elimination, credited environmental elimination), carrying its parts and points; objective events (removals, occupied seconds) will enter through `ScoreLedger.host_record` with the same form (M06).
+- `Combat.eliminated`: every gameplay death, credited or not.
+
+**Rules (host-authoritative):**
+- Exactly once: score events carry monotonic GameState event ids; the ledger applies only ids above the last one it applied (a duplicate or older event is refused, `stats.duplicates`), deaths likewise by their elimination event id. A new host continues above both (GameState adds its takeover gap).
+- An event counts only for the round it was emitted in (`round`; otherwise `stats.other_round`). A new round's LOADING clears the round values; the round rows stay readable through RESULTS and SHOP. A new cycle (GameState cycle: a restart; continuation, PBZ-069) clears every row.
+- Points go to the actor's rows and to the team the actor belongs to at that moment (`Groups.team_of`; none in free-for-all). Points earned stay with that team after a switch (GAME.md §14; team switching itself is PBZ-073).
+- Statistics per player, for the round and the cycle (`ScoreLedger.Stat`): points; enemy hits; headshots (hits with a headshot bonus); kills (direct eliminations); ring-outs (credited environmental eliminations); objective removals; deaths (every gameplay death); objective points; multi-kill bonuses (double or triple kill); best streak (most eliminations within one life) and the current life's streak (round only; a death or a new round ends it).
+- All values are non-negative and saturate at 2^31 - 1.
+- A player who leaves the roster loses its rows (an away, reserved player keeps them); its team keeps the points.
+- Not here: round winners, ties and the score freeze after the round's end (PBZ-059; Combat already ignores outcomes after the end), rewards and money (PBZ-060 onwards), the cycle scoreboard (PBZ-068), aura (PBZ-058).
+
+**Queries (every peer):** `stat(user, Stat, whole_cycle)`, `points(user, whole_cycle)`, `team_points(team, whole_cycle)`, `standings(whole_cycle)` (most points first; equal points by user id, a display order only), `hud_text()`, `describe()`.
+
+**Authority and replication:** GameSystem, reliable, at most every 250 ms while events arrive (`PUBLISH_INTERVAL_MS`), also to returning players. Wire form: `{h PackedInt64Array [serial, round, cycle, last event, last death], u PackedStringArray users, s PackedByteArray (unsigned LEB128, per user the 11 round values then the 11 cycle values), t PackedInt32Array [team, round points, cycle points]*}`; eight players with 32-character ids and ten teams encode to 936 bytes (under one EOS packet with the RPC header). Validation refuses a wrong header, out-of-range values, duplicate or malformed ids, truncated, over-long or trailing varints and malformed team entries. Clients ignore an older publication and follow a new host from its first one.
+
+**Recovery:** StateSync section `score_ledger` (SESSION, after `game_ids` and `match_phases`). A new host keeps its own replica (every publication carries the whole tables) unless the captured one is newer, and never re-applies an event or a death (it keeps the higher of both last ids).
+
+**Presentation (placeholder until the arcade HUD, PBZ-148, and the scoreboard, PBZ-128):** the owner's line at the top right, "Score 12 · Team 30" (team play) or "Score 12" (`ScoreLedger.hud_text()`), hidden outside a match.
+
+**Diagnostics:** F3 "Score: round 3 (cycle 0) · Ann 42/97 (k 2, r 1, hs 3, d 1), … · teams 0: 42/97, … · events N, points N, duplicates N, other round N, deaths N" (round/cycle points).
+
+**Tests:**
+- Unit `test_score_ledger`: points and statistics from the events (hits, headshots, kills, ring-outs, multi-kills, streak, objective points and removals); team points from the actor's team at the event's time; an event and a death count once (older ids refused); another round's event and malformed events refused; standings; a new round clears the round values while the cycle keeps its totals, a new cycle everything; a departed player's rows go while its team keeps the points; capture validation (also after encoding), 15 malformed forms refused, varint codec bounds; 936 bytes for eight players and ten teams; a client follows and ignores older messages and follows a new host; a new host keeps its replica unless the capture is newer and never re-applies events; Combat's five-hit chain feeds it (points equal Combat's, one kill and one death).
+- ENet chains duel (`host_chains`/`client_chains`, regression `chains`, ENet only also `chains_impaired`): at the end the host's ledger equals the points, hits, headshots, kills and deaths of all its score events and announced eliminations (host 120, client 102 points, in team play), and the client's replicated tables equal the host's.
+- Not covered here: recovery of the ledger across a host change or reconnection in a live session (M07, PBZ-113; unit-tested), team play in an e2e session, and the readability of the line: HUMAN TEST REQUIRED.
+
+**Decisions:** PBZ-056:
+- One ledger for players and teams, with round and cycle values side by side: the round decides the map, the cycle the scoreboard and tiebreaker; nothing has to be summed again at the cycle's end.
+- Team points are credited at the event's time rather than derived from current members, so a team switch never moves earned points (GAME.md §14).
+- Compact varint rows keep the full tables in one EOS packet, so every publication is complete and a new host can always keep its own replica.
+- Publication is limited to four per second while events arrive: the scoreboard and HUD need no per-hit update, and an eight-player firefight would otherwise send a full table per hit.
+- A departed player's rows are dropped (bounded tables; its team keeps its points).

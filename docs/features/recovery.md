@@ -144,7 +144,9 @@ everything (`SessionRecovery.abort`, phase TERMINATED/reset).
   timer; after `game_ids`; the timer pauses while a host change freezes the session and the new host continues
   from its own estimate of the time left; match.md "Match phases"), `match_arena` (SESSION, MatchArena, PBZ-179: arena serial,
   round, scene, loaded and late players; after `match_phases`; a new host continues the arena with its own timeout window
-  and loads it if its own world is older; clients report their loaded arena again; match.md "Arena lifecycle"), `respawns` (SESSION, Respawns, PBZ-053: every
+  and loads it if its own world is older; clients report their loaded arena again; match.md "Arena lifecycle"), `score_ledger` (SESSION, ScoreLedger, PBZ-056: the per-player and per-team round
+  and cycle tables with the last applied event and death ids; after `game_ids` and `match_phases`; a new host keeps its replica
+  unless the capture is newer and never re-applies an event; match.md "Scoring ledgers"), `respawns` (SESSION, Respawns, PBZ-053: every
   respawn countdown as time left; after `match_arena`; a new host keeps its own estimate and respawns nobody while frozen;
   match.md "Death and respawn"; PBZ-055: every spawn protection as time left, none ends while frozen, a reconnection
   never grants one; match.md "Spawn protection"), `players` (WORLD, WorldSync: position,

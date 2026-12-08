@@ -79,6 +79,7 @@ Design rules: host-authoritative, requests validated by sender identity, compact
 | Loot | Host decides pickups (first valid arrival), once-only reward IDs | Loot availability + transaction IDs | PBZ-109, PBZ-110 |
 | Wallets, shared income | Host-owned integers; idempotent transactions | Wallet section | PBZ-061, PBZ-062 |
 | Upgrades and shop | Client purchase request; host validates phase, price, prerequisites, wallet; atomic | Build + wallet section | PBZ-063–067 |
+| Scoring ledgers | Host, from Combat's score events and deaths, exactly once by event id | Section `score_ledger` (PBZ-056: whole tables, compact varint rows, at most every 250 ms; 936 bytes for eight players) | PBZ-056 |
 | Respawn and protection | Host timers; protection ends on host-confirmed fire | Section `respawns` (PBZ-053: countdowns as time left; PBZ-055: protections as time left, ended by the host's accepted shot) | PBZ-053–055 |
 | Hazards and portals | Host decides lethal outcomes and attribution; portal transforms deterministic from the descriptor | Descriptor + entities | PBZ-099–104 |
 | Rounds, cycles, results | Host phase machine with round/cycle IDs and host-clock timers; late messages from finished rounds rejected | Phase section | PBZ-051, PBZ-059, PBZ-068 |

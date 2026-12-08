@@ -1,0 +1,437 @@
+extends GameSystem
+## ScoreLedger (autoload, PBZ-056; GAME.md §6, §15, BALANCE.md §7, SCORE-01, SES-02; match.md
+## "Scoring ledgers"): the authoritative per-player and per-team score tables of the current round
+## and of the current cycle, kept by the host from the score events (Combat.scored; objectives add
+## theirs through host_record in M06) and the gameplay deaths (Combat.eliminated), replicated to
+## every client and recovered through reconnection, host transfer and host migration (StateSync
+## section "score_ledger").
+##
+## Host rules:
+##   - one score event counts once: events carry monotonic GameState event ids and the ledger
+##     applies only ids above the last applied one (a duplicate or replayed event is refused);
+##     deaths likewise by their elimination event id;
+##   - an event counts for the round it was emitted in (`round`); the round rows are cleared when a
+##     new round begins (its LOADING) and the cycle rows when a new cycle begins (GameState cycle:
+##     a match restart; PBZ-069 continuation);
+##   - points go to the actor's player rows and to the team the actor belongs to at that moment
+##     (Groups.team_of; none in free-for-all): points already earned stay with that team when the
+##     player later switches (GAME.md §14);
+##   - statistics: points, enemy hits, headshots, direct eliminations ("kills"), credited ring-outs
+##     (environmental eliminations), objective removals, deaths (every gameplay death, credited or
+##     not), objective points, multi-kill bonuses, the best streak (eliminations within one life)
+##     and the current life's streak. Points are additive from the event's parts (BALANCE.md §7).
+##   - a player who leaves the roster loses its rows (an away, reserved player keeps them); team
+##     rows keep everything their members earned.
+## Round winners, ties and the score freeze are PBZ-059; the cycle scoreboard PBZ-068.
+##
+## Replication (GameSystem, reliable, at most every PUBLISH_INTERVAL_MS while events arrive):
+## {h PackedInt64Array [serial, round, cycle, applied, deaths], u PackedStringArray users,
+##  s PackedByteArray (unsigned LEB128: per user STATS round values then STATS cycle values),
+##  t PackedInt32Array [team, round points, cycle points]*}. Eight players with 32-character ids fit
+## one EOS packet (unit test). A new host keeps its own replica unless the capture is newer.
+
+const SECTION := "score_ledger"
+enum Stat { POINTS, HITS, HEADSHOTS, KILLS, RING_OUTS, REMOVALS, DEATHS, OBJECTIVE, MULTI_KILLS, BEST_STREAK, STREAK }
+const STAT_NAMES: Array[String] = ["points", "hits", "headshots", "kills", "ring-outs", "removals", "deaths", "objective points",
+	"multi-kills", "best streak", "streak"]
+const STATS := 11
+const ROW := STATS * 2  # round values, then cycle values
+const MAX_VALUE := 0x7FFFFFFF
+const MAX_SERIAL := 1 << 40
+const MAX_TRACKED := Product.HARD_MAX_PLAYERS
+const PUBLISH_INTERVAL_MS := 250
+
+## Every peer: user -> PackedInt32Array(ROW): Stat values of the round, then of the cycle.
+var rows: Dictionary = {}
+## Every peer: team -> PackedInt32Array [round points, cycle points].
+var teams: Dictionary = {}
+## Every peer: the GameState round serial and cycle the round and cycle rows belong to.
+var round_id := 0
+var cycle := -1
+## Host: the last applied score event id and elimination event id (idempotency).
+var applied := 0
+var deaths_through := 0
+## Host publication serial (clients: the last one received).
+var serial := 0
+var stats := {events = 0, points = 0, duplicates = 0, other_round = 0, refused = 0, deaths = 0, duplicate_deaths = 0,
+	rounds = 0, cycles = 0, dropped = 0, takeovers = 0}
+var _dirty := false
+var _published_msec := -100000
+
+
+func _ready() -> void:
+	super._ready()
+	Combat.scored.connect(func(event: Dictionary) -> void: host_record(event))
+	Combat.eliminated.connect(_on_eliminated)
+	MatchPhases.phase_changed.connect(func(_p: PhaseMachine.Phase, _previous: PhaseMachine.Phase) -> void: _host_sync_round())
+	Session.roster_changed.connect(_on_roster)
+	Session.host_changed.connect(_on_new_host)
+
+
+func _section_key() -> String:
+	return SECTION
+
+
+func _section_depends() -> Array:
+	return ["session", "game_ids", "match_phases"]
+
+
+func _capture_state() -> Variant:
+	var users := PackedStringArray(rows.keys())
+	var values := PackedInt32Array()
+	for user in users:
+		values.append_array(rows[user])
+	var team_values := PackedInt32Array()
+	for team: int in teams:
+		team_values.append(team)
+		team_values.append_array(teams[team])
+	return {h = PackedInt64Array([serial, round_id, cycle, applied, deaths_through]), u = users, s = pack_uints(values),
+		t = team_values}
+
+
+func _validate_state(data: Variant) -> String:
+	return validate(data)
+
+
+static func validate(data: Variant) -> String:
+	if not data is Dictionary:
+		return "score state is not a dictionary"
+	var d := data as Dictionary
+	if typeof(d.get("h")) != TYPE_PACKED_INT64_ARRAY or (d.h as PackedInt64Array).size() != 5:
+		return "score header malformed"
+	var h: PackedInt64Array = d.h
+	if h[0] < 0 or h[0] > MAX_SERIAL or h[1] < 0 or h[1] > GameIds.MAX_SERIAL or h[2] < -1 or h[2] > GameIds.MAX_SERIAL \
+			or h[3] < 0 or h[3] > GameIds.MAX_SERIAL or h[4] < 0 or h[4] > GameIds.MAX_SERIAL:
+		return "score header out of range"
+	if typeof(d.get("u")) != TYPE_PACKED_STRING_ARRAY or (d.u as PackedStringArray).size() > MAX_TRACKED:
+		return "score users malformed"
+	var seen := {}
+	for user in d.u as PackedStringArray:
+		if not Wire.is_user_id(user) or seen.has(user):
+			return "score user malformed"
+		seen[user] = true
+	if typeof(d.get("s")) != TYPE_PACKED_BYTE_ARRAY or unpack_uints(d.s, (d.u as PackedStringArray).size() * ROW) == null:
+		return "score values malformed"
+	if typeof(d.get("t")) != TYPE_PACKED_INT32_ARRAY:
+		return "score teams malformed"
+	var t: PackedInt32Array = d.t
+	if t.size() % 3 != 0 or t.size() > 3 * GroupConfig.MAX_TEAMS:
+		return "score teams malformed"
+	var team_seen := {}
+	for i in range(0, t.size(), 3):
+		if t[i] < 0 or t[i] >= GroupConfig.MAX_TEAMS or team_seen.has(t[i]) or t[i + 1] < 0 or t[i + 2] < 0:
+			return "score team entry malformed"
+		team_seen[t[i]] = true
+	return ""
+
+
+func _restore_state(data: Variant, as_host: bool) -> void:
+	var d := data as Dictionary
+	var h: PackedInt64Array = d.h
+	if as_host:
+		# A new host keeps its own replica (every publication carries the whole tables) unless the
+		# capture is newer; either way it never applies an event or a death twice.
+		stats.takeovers += 1
+		if int(h[0]) > serial:
+			_adopt(d)
+		serial = maxi(serial, int(h[0])) + 1
+		applied = maxi(applied, int(h[3]))
+		deaths_through = maxi(deaths_through, int(h[4]))
+		_host_sync_round()
+		publish()
+		return
+	if int(h[0]) < serial:
+		return  # a late message
+	_adopt(d)
+
+
+func _adopt(d: Dictionary) -> void:
+	var h: PackedInt64Array = d.h
+	serial = int(h[0])
+	round_id = int(h[1])
+	cycle = int(h[2])
+	applied = maxi(applied, int(h[3]))
+	deaths_through = maxi(deaths_through, int(h[4]))
+	var users: PackedStringArray = d.u
+	var values: PackedInt32Array = unpack_uints(d.s, users.size() * ROW)
+	rows.clear()
+	for i in users.size():
+		rows[users[i]] = values.slice(i * ROW, (i + 1) * ROW)
+	teams.clear()
+	var t: PackedInt32Array = d.t
+	for i in range(0, t.size(), 3):
+		teams[t[i]] = PackedInt32Array([t[i + 1], t[i + 2]])
+
+
+func _reset_state() -> void:
+	rows.clear()
+	teams.clear()
+	round_id = 0
+	cycle = -1
+	applied = 0
+	deaths_through = 0
+	serial = 0  # the session ended: a new session starts from 0 on every peer
+	_dirty = false
+
+
+func _on_new_host(_user_id: String) -> void:
+	if not Session.is_host:
+		serial = 0  # follow the new host's publications from the first one
+
+
+# --- Host --------------------------------------------------------------------------------------
+
+## Host: applies one score event exactly once ({id, round, kind, actor, parts, points}, as
+## Combat.scored emits it). False when refused (not host, duplicate or older id, another round,
+## malformed).
+func host_record(event: Dictionary) -> bool:
+	if not Session.is_host:
+		return false
+	var id := int(event.get("id", 0))
+	var actor := str(event.get("actor", ""))
+	if id <= 0 or actor == "" or not event.get("parts", {}) is Dictionary:
+		stats.refused += 1
+		return false
+	if id <= applied:
+		stats.duplicates += 1
+		return false
+	_host_sync_round()
+	if int(event.get("round", -1)) != round_id:
+		stats.other_round += 1
+		return false
+	applied = id
+	var parts: Dictionary = event.parts
+	var points := clampi(int(event.get("points", 0)), 0, MAX_VALUE)
+	var row := _row(actor)
+	_add(row, Stat.POINTS, points)
+	match int(event.get("kind", BalanceIds.ScoreEvent.NONE)):
+		BalanceIds.ScoreEvent.HIT:
+			_add(row, Stat.HITS, 1)
+			if parts.has(BalanceIds.ScoreEvent.HEADSHOT_BONUS):
+				_add(row, Stat.HEADSHOTS, 1)
+		BalanceIds.ScoreEvent.DIRECT_ELIMINATION:
+			_add(row, Stat.KILLS, 1)
+			_streak(row)
+		BalanceIds.ScoreEvent.ENVIRONMENTAL_ELIMINATION:
+			_add(row, Stat.RING_OUTS, 1)
+			_streak(row)
+		BalanceIds.ScoreEvent.OBJECTIVE_REMOVAL:
+			_add(row, Stat.REMOVALS, 1)
+		BalanceIds.ScoreEvent.OBJECTIVE_SECOND:
+			_add(row, Stat.OBJECTIVE, points)
+	if parts.has(BalanceIds.ScoreEvent.DOUBLE_KILL) or parts.has(BalanceIds.ScoreEvent.TRIPLE_KILL):
+		_add(row, Stat.MULTI_KILLS, 1)
+	rows[actor] = row
+	var team := Groups.team_of(actor)
+	if team >= 0 and team < GroupConfig.MAX_TEAMS:
+		var team_row: PackedInt32Array = teams.get(team, PackedInt32Array([0, 0]))
+		team_row[0] = mini(team_row[0] + points, MAX_VALUE)
+		team_row[1] = mini(team_row[1] + points, MAX_VALUE)
+		teams[team] = team_row
+	stats.events += 1
+	stats.points += points
+	_changed()
+	return true
+
+
+## Host: a gameplay death (every peer emits Combat.eliminated; the host counts it once by its event
+## id): the victim's deaths grow and its streak ends.
+func _on_eliminated(victim: String, _attacker: String, _cause: StringName, event: int) -> void:
+	if not Session.is_host:
+		return
+	if event <= deaths_through:
+		stats.duplicate_deaths += 1
+		return
+	deaths_through = event
+	_host_sync_round()
+	var row := _row(victim)
+	_add(row, Stat.DEATHS, 1)
+	row[Stat.STREAK] = 0
+	rows[victim] = row
+	stats.deaths += 1
+	_changed()
+
+
+## Host: follows GameState's round and cycle: a new cycle clears every row, a new round the round
+## values (the round rows stay readable through RESULTS and SHOP until the next round loads).
+func _host_sync_round() -> void:
+	if not Session.is_host:
+		return
+	var new_cycle := GameState.ids.cycle
+	var new_round := GameState.round_id()
+	if new_round == round_id and new_cycle == cycle:
+		return
+	if new_cycle != cycle:
+		rows.clear()
+		teams.clear()
+		stats.cycles += 1
+	else:
+		for user: String in rows:
+			var row: PackedInt32Array = rows[user]
+			for i in STATS:
+				row[i] = 0
+			rows[user] = row
+		for team: int in teams:
+			var team_row: PackedInt32Array = teams[team]
+			team_row[0] = 0
+			teams[team] = team_row
+	stats.rounds += 1
+	round_id = new_round
+	cycle = new_cycle
+	_changed()
+
+
+func _on_roster() -> void:
+	if not Session.is_host:
+		return
+	var gone := false
+	for user: String in rows.keys():
+		if not Session.roster.has(user):
+			rows.erase(user)
+			stats.dropped += 1
+			gone = true
+	if gone:
+		_changed()
+
+
+func _row(user: String) -> PackedInt32Array:
+	if rows.has(user):
+		return rows[user]
+	var row := PackedInt32Array()
+	row.resize(ROW)
+	return row
+
+
+## Adds `amount` to a round value and its cycle value (saturating).
+static func _add(row: PackedInt32Array, stat: Stat, amount: int) -> void:
+	row[stat] = mini(row[stat] + amount, MAX_VALUE)
+	row[STATS + stat] = mini(row[STATS + stat] + amount, MAX_VALUE)
+
+
+## One more elimination in the actor's current life: its streak and best streaks.
+static func _streak(row: PackedInt32Array) -> void:
+	row[Stat.STREAK] = mini(row[Stat.STREAK] + 1, MAX_VALUE)
+	row[Stat.BEST_STREAK] = maxi(row[Stat.BEST_STREAK], row[Stat.STREAK])
+	row[STATS + Stat.BEST_STREAK] = maxi(row[STATS + Stat.BEST_STREAK], row[Stat.STREAK])
+
+
+func _changed() -> void:
+	_dirty = true
+	state_changed.emit()
+
+
+func _process(_delta: float) -> void:
+	if not _dirty or not Session.is_host:
+		return
+	var now := Time.get_ticks_msec()
+	if now - _published_msec < PUBLISH_INTERVAL_MS:
+		return
+	_dirty = false
+	_published_msec = now
+	serial = mini(serial + 1, MAX_SERIAL)
+	publish()
+
+
+# --- Queries (every peer) ----------------------------------------------------------------------
+
+## A player's statistic in the current round (or, `whole_cycle`, the cycle so far); 0 when unknown.
+## Stat.STREAK exists only for the round.
+func stat(user: String, which: Stat, whole_cycle := false) -> int:
+	if not rows.has(user):
+		return 0
+	return int((rows[user] as PackedInt32Array)[(STATS if whole_cycle else 0) + which])
+
+
+func points(user: String, whole_cycle := false) -> int:
+	return stat(user, Stat.POINTS, whole_cycle)
+
+
+## A team's points in the current round (or the cycle so far); 0 when unknown.
+func team_points(team: int, whole_cycle := false) -> int:
+	if not teams.has(team):
+		return 0
+	return int((teams[team] as PackedInt32Array)[1 if whole_cycle else 0])
+
+
+## Players with rows, most points first (equal points: by user id, a stable display order only; the
+## round and cycle tie rules are PBZ-059 and PBZ-068).
+func standings(whole_cycle := false) -> Array[String]:
+	var users: Array[String] = []
+	users.assign(rows.keys())
+	var offset := STATS if whole_cycle else 0
+	users.sort_custom(func(a: String, b: String) -> bool:
+		var pa := int((rows[a] as PackedInt32Array)[offset])
+		var pb := int((rows[b] as PackedInt32Array)[offset])
+		return pa > pb or (pa == pb and a < b)
+	)
+	return users
+
+
+## The owner's placeholder HUD line ("Score 12 · Team 30"), "" outside a match. PBZ-148 replaces it.
+func hud_text() -> String:
+	if MatchPhases.phase() == PhaseMachine.Phase.NONE or Session.local_user_id() == "":
+		return ""
+	var me := Session.local_user_id()
+	var team := Groups.team_of(me)
+	if team >= 0:
+		return "Score %d · Team %d" % [points(me), team_points(team)]
+	return "Score %d" % points(me)
+
+
+## "round 3 (cycle 0) · Ann 42 (k 2, r 1, h 1) · teams 0: 42 · events 18, duplicates 0" for F3.
+func describe() -> String:
+	var parts := PackedStringArray()
+	for user in standings():
+		var row: PackedInt32Array = rows[user]
+		parts.append("%s %d/%d (k %d, r %d, hs %d, d %d)" % [_name(user), row[Stat.POINTS], row[STATS + Stat.POINTS], row[Stat.KILLS],
+			row[Stat.RING_OUTS], row[Stat.HEADSHOTS], row[Stat.DEATHS]])
+	var team_parts := PackedStringArray()
+	for team: int in teams:
+		team_parts.append("%d: %d/%d" % [team, (teams[team] as PackedInt32Array)[0], (teams[team] as PackedInt32Array)[1]])
+	return "round %d (cycle %d) · %s · teams %s · events %d, points %d, duplicates %d, other round %d, deaths %d" % [round_id, cycle,
+		", ".join(parts) if not parts.is_empty() else "-", ", ".join(team_parts) if not team_parts.is_empty() else "-",
+		stats.events, stats.points, stats.duplicates, stats.other_round, stats.deaths]
+
+
+func _name(user_id: String) -> String:
+	return str(Session.roster.get(user_id, {}).get("name", user_id))
+
+
+# --- Codec -------------------------------------------------------------------------------------
+
+## Unsigned LEB128 of non-negative 31-bit values (negative values encode as 0).
+static func pack_uints(values: PackedInt32Array) -> PackedByteArray:
+	var out := PackedByteArray()
+	for v in values:
+		var x := maxi(v, 0)
+		while x >= 0x80:
+			out.append((x & 0x7F) | 0x80)
+			x >>= 7
+		out.append(x)
+	return out
+
+
+## Exactly `count` values from `bytes` (nothing left over), or null when malformed (truncated, too
+## long, a value beyond 31 bits, trailing bytes).
+static func unpack_uints(bytes: PackedByteArray, count: int) -> Variant:
+	if count < 0 or bytes.size() > count * 5:
+		return null
+	var out := PackedInt32Array()
+	out.resize(count)
+	var i := 0
+	for n in count:
+		var x := 0
+		var shift := 0
+		while true:
+			if i >= bytes.size() or shift > 28:
+				return null
+			var b: int = bytes[i]
+			i += 1
+			x |= (b & 0x7F) << shift
+			if b < 0x80:
+				break
+			shift += 7
+		if x > MAX_VALUE:
+			return null
+		out[n] = x
+	return out if i == bytes.size() else null

@@ -433,9 +433,9 @@ PBZ-080:
 - Host migration during a generated arena's load: the new-host paths are unit-tested; the e2e migration groups come with the M07 recovery tasks.
 - The loading screen's presentation of the stages (PBZ-147).
 
-## Seed library (PBZ-090)
+## Seed library (PBZ-090, PBZ-091)
 
-**Purpose (GAME.md §9.4, PROCEDURAL_GENERATION.md §12, GEN-03):** this player's persistent library of saved arenas. It is local to the profile and never replicated: a host uses it to choose seeds and rotations (PBZ-092), and any player can save the arena they are on. This task is the storage layer: schema, validation, compatibility and migration. The operations (copy, import, save, rename, favorite, delete) are PBZ-091 and the screens are PBZ-141.
+**Purpose (GAME.md §9.4, PROCEDURAL_GENERATION.md §12, GEN-03):** this player's persistent library of saved arenas. It is local to the profile and never replicated: a host uses it to choose seeds and rotations (PBZ-092), and any player can save the arena they are on. PBZ-090 is the storage layer (schema, validation, compatibility, migration); PBZ-091 the operations (save, rename, favorite, delete, copy, export, import). The screens are PBZ-138 (seed controls on the loading screen and cinematic) and PBZ-141 (library and endless configuration).
 
 **Code:** `game/seeds/seed_library.gd` (`SeedLibrary`; `SeedLibrary.shared()` is the profile's library, loaded on first use). It lives outside `game/generation` because it reads the clock (the generation folder must not; `test_gen_streams`).
 
@@ -460,23 +460,47 @@ PBZ-080:
 
 **Saving (`save_file`):** writes `seed_library.json.tmp`, then replaces the library file with it, so a crash leaves either the old file or the finished new one. Returns "" or the reason it could not save (read-only, a write error).
 
-**Tests:** unit `test_seed_library`:
-- entries survive a save and a fresh load exactly (labels, tokens with the whole descriptor, favorites, times, metadata), with labels and metadata cleaned and a duplicate id refused;
-- compatibility: exact for the saved arena with its spawn count and for a request, `ROSTER_EXCEEDS` for one more player, `VERSION_DIFFERS` and `PARAMETERS_DIFFER` with the "not a reproduction" text;
-- the file is versioned plain data, and an interrupted save is recovered from its temporary file;
-- 5 malformed entries are skipped and counted with the original kept, and odd fields are normalized;
-- 7 unreadable files (not JSON, another format, a list, a text schema, schema 0 without a migration, no entry list, over 1 MiB) are set aside and a new library is saved;
-- a newer schema is read-only and the file stays byte-identical;
-- an injected migration from schema 0 is applied, the original kept, and the save writes schema 1;
-- limits: a full library refuses entries, and a file's extra entries are skipped.
+**Operations (PBZ-091):** each one changes the library and saves it at once. If the save fails, the change is undone and the reason returned, so memory and file never disagree. Every operation returns "" or a player-facing reason (read-only library, unknown entry, write error).
+- `save_descriptor(descriptor, label, definition)`: saves the arena being played (its resolved descriptor; display metadata from its definition through `meta_of`: biome, topology family, diameter, gravity, spawn count) or a request. The same token is never saved twice: "Already saved as “…”." names the existing entry.
+- `rename(id, label)`: the label is cleaned like any label and becomes the seed text when nothing is left. `set_favorite(id, on)`. `delete(id)`: the screens confirm first.
+- `ordered_ids()`: display order, favorites first, then the newest (ties keep the saved order).
+- **Copy:** `copy_text(descriptor)` is the token alone and `copy_to_clipboard(descriptor)` puts it on the clipboard. The token carries the whole descriptor, so a pasted copy reproduces exactly. A seed copy never contains anything else: no lobby code, no player data. It is separate from the masked lobby code's copy (`ui/lobby_code_field.gd`).
+- **Export and import:** `export_text(ids)` gives one line per entry, its token then its label. `import_text(text, players)` adds every valid new line and saves once. It returns the added ids, the labels of entries already saved (duplicates are reported, never added twice, also within one paste), the errors per line and notes. `parse_import` reads without saving. Limits: `IMPORT_MAX_LINES` (100) lines and `IMPORT_MAX_CHARS` (32768) characters; tokens are bounded by `GenDescriptor.MAX_TOKEN_LENGTH`.
+- **A bare seed** (a single line without a token: a seed code, a number or a phrase of at most 64 characters, `GenDescriptor.parse_seed`) becomes a request with this version's generation settings for the given player count (clamped to 2–8). Its note says so: it reproduces an arena only if that arena was made the same way (PROCEDURAL_GENERATION.md §12: bare seeds use explicitly shown current defaults and never claim a reproduction).
+
+**Tests:**
+- Unit `test_seed_library`:
+  - entries survive a save and a fresh load exactly (labels, tokens with the whole descriptor, favorites, times, metadata), with labels and metadata cleaned and a duplicate id refused;
+  - compatibility: exact for the saved arena with its spawn count and for a request, `ROSTER_EXCEEDS` for one more player, `VERSION_DIFFERS` and `PARAMETERS_DIFFER` with the "not a reproduction" text;
+  - the file is versioned plain data, and an interrupted save is recovered from its temporary file;
+  - 5 malformed entries are skipped and counted with the original kept, and odd fields are normalized;
+  - 7 unreadable files (not JSON, another format, a list, a text schema, schema 0 without a migration, no entry list, over 1 MiB) are set aside and a new library is saved;
+  - a newer schema is read-only and the file stays byte-identical;
+  - an injected migration from schema 0 is applied, the original kept, and the save writes schema 1;
+  - limits: a full library refuses entries, and a file's extra entries are skipped.
+- Unit `test_seed_operations`:
+  - the played arena is saved with its five metadata fields, a request without; the same token is refused with the existing label, and nothing to save is reported;
+  - rename (cleaned; empty becomes the seed text) and favorite are in the file at once, and unknown ids are reported;
+  - display order puts favorites first, then the newest; delete is saved, and deleting twice is reported;
+  - a copy is the token alone and reproduces the exact descriptor;
+  - export then import into another library round-trips tokens and labels in order, and importing the same text twice adds nothing and reports 4 duplicates;
+  - a seed code, a number and a phrase become requests with this version's settings (player count clamped) and a note; importing a bare seed saves it with its note;
+  - 7 invalid inputs are reported (empty, a damaged token with its checksum, an unknown line among tokens, an overlong phrase, too many lines, too much text, an overlong token), and valid lines next to an invalid one are still imported;
+  - a failed save undoes save, rename, favorite, delete and import and reports each;
+  - a read-only library refuses all five operations.
 
 **Decisions:** PBZ-090:
 - **JSON, not ConfigFile.** The library is a list of records, and JSON is readable when a player shares or inspects it. It follows the settings file's conventions: a version, migration, and the unreadable file kept.
 - **The token is the stored identity.** No separate seed or version fields that could disagree with it: the descriptor already carries every generation input, versioned and checksummed.
 - **Files are kept, never discarded.** Unreadable, newer and partly invalid files are kept (renamed, read-only or copied) rather than rewritten, so a newer Painting Ball Z or a hand edit never loses entries.
 
+PBZ-091:
+- **Save at once, undo on failure.** No separate save step for players to forget; a failed write leaves the library as it was.
+- **Duplicates by token.** The same arena twice is refused with the existing label. A saved request and the saved arena it generated are different identities (the arena carries its resolution) and may both be kept.
+- **Plain-text export.** One "token label" line per entry, so a list of seeds can be shared in any chat or text file and imported in one paste.
+
 **Outstanding:**
-- The operations (PBZ-091), rotations (PBZ-092) and screens (PBZ-141).
+- Rotations (PBZ-092) and the screens (PBZ-138, PBZ-141). Clipboard use in a real window: HUMAN TEST REQUIRED with the screens (headless runs have no clipboard).
 - The open-failure path (a locked file) is reviewed but not exercised automatically.
 
 ## Graybox development arena (PBZ-176)

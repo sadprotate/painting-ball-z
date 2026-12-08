@@ -25,6 +25,9 @@ extends RefCounted
 ##   - a file from a newer schema (a newer Painting Ball Z) is read as far as it validates and is
 ##     read-only: it is never overwritten.
 ## Saving writes a temporary file and then replaces the library file.
+##
+## PBZ-091 operations (save, rename, favorite, delete, copy, export, import) save at once and undo
+## their change when the save fails; the screens are PBZ-138 and PBZ-141.
 
 signal changed
 
@@ -38,6 +41,9 @@ const MAX_FILE_BYTES := 1 << 20
 const MAX_LABEL := 40
 const MAX_ID := 24
 const ID_BYTES := 6
+## Pasted text accepted by an import (PBZ-091): lines and characters.
+const IMPORT_MAX_LINES := 100
+const IMPORT_MAX_CHARS := 32768
 ## Display metadata kept with an entry: key -> [type, min, max] (strings: max length). Anything
 ## else is dropped.
 const META_FIELDS := {
@@ -153,6 +159,229 @@ static func compat_text(entry: Dictionary, roster_count: int, profile: GenProfil
 
 func read_only_text() -> String:
 	return "The seed library was saved by a newer version of Painting Ball Z, so it is read-only here."
+
+
+# --- Operations (PBZ-091) -----------------------------------------------------------------------
+# Each operation changes the library and saves it at once; when the save fails the change is
+# undone, so memory and file never disagree. Every one returns "" or the player-facing reason.
+
+## Saves `descriptor` (the arena being played, resolved, or a request) as a new entry: `label`
+## (the seed text when empty) and, when the arena was built, display metadata from its
+## `definition`. The same token already saved is not added twice: the reason names its entry.
+func save_descriptor(descriptor: GenDescriptor, label := "", definition := {}) -> String:
+	if descriptor == null:
+		return "There is no arena to save."
+	var existing := index_of_token(descriptor.to_token())
+	if existing >= 0:
+		return "Already saved as \u201c%s\u201d." % str(entries[existing].label)
+	var entry := new_entry(descriptor, label, meta_of(definition))
+	var why := add(entry)
+	if why != "":
+		return why
+	return _commit(func() -> void: entries.remove_at(index_of(str(entry.id))))
+
+
+## Renames an entry (`label` cleaned; the seed text when it is empty after cleaning).
+func rename(id: String, label: String) -> String:
+	var k := index_of(id)
+	if k < 0:
+		return "That seed is no longer in the library."
+	if read_only:
+		return read_only_text()
+	var before := str(entries[k].label)
+	var clean := clean_label(label)
+	entries[k].label = clean if clean != "" else "Seed " + GenDescriptor.seed_text(descriptor_of(entries[k]).seed_value)
+	changed.emit()
+	return _commit(func() -> void: entries[index_of(id)].label = before)
+
+
+func set_favorite(id: String, favorite: bool) -> String:
+	var k := index_of(id)
+	if k < 0:
+		return "That seed is no longer in the library."
+	if read_only:
+		return read_only_text()
+	var before := bool(entries[k].favorite)
+	entries[k].favorite = favorite
+	changed.emit()
+	return _commit(func() -> void: entries[index_of(id)].favorite = before)
+
+
+## Deletes an entry (the screens confirm first).
+func delete(id: String) -> String:
+	var k := index_of(id)
+	if k < 0:
+		return "That seed is no longer in the library."
+	if read_only:
+		return read_only_text()
+	var entry := entries[k]
+	remove(id)
+	return _commit(func() -> void: entries.insert(mini(k, entries.size()), entry))
+
+
+func index_of_token(token: String) -> int:
+	for k in entries.size():
+		if str(entries[k].token) == token:
+			return k
+	return -1
+
+
+## The entries' ids for display: favorites first, then the newest; ties keep the saved order.
+func ordered_ids() -> PackedStringArray:
+	var order: Array[int] = []
+	order.assign(range(entries.size()))
+	order.sort_custom(_shown_before)
+	var out := PackedStringArray()
+	for k in order:
+		out.append(str(entries[k].id))
+	return out
+
+
+func _shown_before(a: int, b: int) -> bool:
+	var fa := bool(entries[a].favorite)
+	var fb := bool(entries[b].favorite)
+	if fa != fb:
+		return fa
+	var sa := int(entries[a].saved)
+	var sb := int(entries[b].saved)
+	return (sa > sb) if sa != sb else a < b
+
+
+## Display metadata of a built arena from its definition (GeneratedArena): biome, topology
+## family, diameter, gravity and spawn count; {} without a definition.
+static func meta_of(definition: Dictionary) -> Dictionary:
+	if definition.is_empty():
+		return {}
+	var topology: Variant = definition.get("topology")
+	var size: Variant = definition.get("size")
+	var spawns: Variant = definition.get("spawns")
+	return clean_meta({
+		biome = definition.get("biome"), family = (topology as Dictionary).get("family") if topology is Dictionary else null,
+		size = (size as Dictionary).get("diameter") if size is Dictionary else null, gravity = definition.get("gravity", 1.0),
+		spawns = (spawns as Array).size() if spawns is Array else null,
+	})
+
+
+# --- Copy and import ----------------------------------------------------------------------------
+
+## The text that shares one arena: its token, which carries the whole descriptor. A seed copy
+## never contains anything else (no lobby code, no player data).
+static func copy_text(descriptor: GenDescriptor) -> String:
+	return descriptor.to_token() if descriptor != null else ""
+
+
+## Copies the arena's token to the clipboard. "" or why not.
+static func copy_to_clipboard(descriptor: GenDescriptor) -> String:
+	var text := copy_text(descriptor)
+	if text == "":
+		return "There is no arena to copy."
+	DisplayServer.clipboard_set(text)
+	return ""
+
+
+## Several entries as shareable text: one line per entry, its token then its label.
+func export_text(ids: PackedStringArray) -> String:
+	var lines := PackedStringArray()
+	for id in ids:
+		var entry := find(id)
+		if not entry.is_empty():
+			lines.append("%s %s" % [str(entry.token), str(entry.label)])
+	return "\n".join(lines)
+
+
+## What pasted text means (nothing is saved): a list of
+## {descriptor, label, exact, note} or {line, error} per line.
+##   - A line with a `PBZ-` token is that exact descriptor; the rest of the line is the label.
+##   - A single line without a token is a seed (seed code, number or phrase: GenDescriptor.parse_seed)
+##     generated with this version's settings for `players`; `exact` is false and `note` says so,
+##     since a bare seed cannot claim to reproduce an arena made with other settings.
+## At most IMPORT_MAX_LINES lines and IMPORT_MAX_CHARS characters.
+static func parse_import(text: String, players: int) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if text.length() > IMPORT_MAX_CHARS:
+		out.append({line = 0, error = "The text is too long to import (at most %d characters)." % IMPORT_MAX_CHARS})
+		return out
+	var lines := PackedStringArray()
+	for raw in text.replace("\r", "\n").split("\n", false):
+		var line := raw.replace("\t", " ").strip_edges()
+		if line != "":
+			lines.append(line)
+	if lines.size() > IMPORT_MAX_LINES:
+		out.append({line = 0, error = "Too many lines to import (at most %d)." % IMPORT_MAX_LINES})
+		return out
+	if lines.is_empty():
+		out.append({line = 0, error = "Paste a seed token or type a seed."})
+		return out
+	for n in lines.size():
+		var line := lines[n]
+		var cut := line.find(" ")
+		var word := line if cut < 0 else line.substr(0, cut)
+		if word.to_upper().begins_with(GenDescriptor.TOKEN_PREFIX):
+			var why := GenDescriptor.token_error(word)
+			if why != "":
+				out.append({line = n + 1, error = "Line %d: %s." % [n + 1, why]})
+				continue
+			out.append({descriptor = GenDescriptor.from_token(word), label = clean_label(line.substr(cut + 1)) if cut >= 0 else "", exact = true, note = ""})
+		elif lines.size() == 1:
+			var value := GenDescriptor.parse_seed(line)
+			if value < 0:
+				out.append({line = 1, error = "That is neither a seed token nor a seed (at most %d characters)." % GenDescriptor.MAX_PHRASE})
+				continue
+			var count := clampi(players, GenDescriptor.MIN_PLAYERS, GenDescriptor.MAX_PLAYERS)
+			out.append({descriptor = GenDescriptor.create(value, count), label = "", exact = false,
+				note = "A seed without a token uses this version's generation settings for %d players: it reproduces an arena only if that arena was made the same way." % count})
+		else:
+			out.append({line = n + 1, error = "Line %d has no seed token." % (n + 1)})
+	return out
+
+
+## Imports pasted text into the library (parse_import): every valid new line becomes an entry and
+## the library is saved once. Returns {added: [ids], duplicates: [labels of the entries already
+## saved], errors: [texts], notes: [texts]}; nothing is added when the save fails (the error says why).
+func import_text(text: String, players: int) -> Dictionary:
+	var added := PackedStringArray()
+	var duplicates := PackedStringArray()
+	var errors := PackedStringArray()
+	var notes := PackedStringArray()
+	for item in parse_import(text, players):
+		if item.has("error"):
+			errors.append(str(item.error))
+			continue
+		var descriptor: GenDescriptor = item.descriptor
+		var existing := index_of_token(descriptor.to_token())
+		if existing >= 0:
+			duplicates.append(str(entries[existing].label))
+			continue
+		var entry := new_entry(descriptor, str(item.label))
+		var why := add(entry)
+		if why != "":
+			errors.append(why)
+			if read_only or entries.size() >= max_entries:
+				break
+			continue
+		added.append(str(entry.id))
+		if str(item.note) != "":
+			notes.append(str(item.note))
+	if not added.is_empty():
+		var undo := func() -> void:
+			for id in added:
+				entries.remove_at(index_of(id))
+		var why := _commit(undo)
+		if why != "":
+			errors.append(why)
+			added = PackedStringArray()
+			notes = PackedStringArray()
+	return {added = added, duplicates = duplicates, errors = errors, notes = notes}
+
+
+## Saves after a change; on failure runs `undo` (restores memory) and returns the reason.
+func _commit(undo: Callable) -> String:
+	var why := save_file()
+	if why != "":
+		undo.call()
+		changed.emit()
+		AppLog.warn("seeds", why)
+	return why
 
 
 # --- Validation ------------------------------------------------------------------------------------

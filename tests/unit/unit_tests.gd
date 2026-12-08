@@ -9889,6 +9889,136 @@ func test_seed_library() -> void:
 	_clear_dir(dir)
 
 
+## PBZ-091 (GEN-03): seed operations: save the arena being played (with its metadata) or a seed,
+## rename, favorite and delete, each saved at once and undone when the save fails; copy gives the
+## token alone; export and import round-trip the exact descriptors and labels; a bare seed imports
+## as a new generation with this version's settings, labelled as such; duplicates and invalid
+## input are reported; a read-only library refuses every change.
+func test_seed_operations() -> void:
+	var dir := Profile.data_dir.path_join("unit_seed_ops")
+	_clear_dir(dir)
+	DirAccess.make_dir_recursive_absolute(dir)
+	var file := dir.path_join(SeedLibrary.FILE)
+	var made := ArenaGenerator.standard().generate(GenDescriptor.create(9101, 6))
+	var lib := SeedLibrary.new(file)
+	lib.load_file()
+	var changes := [0]
+	lib.changed.connect(func() -> void: changes[0] += 1)
+	# Save: the played arena with its metadata, then a request; the same token twice is refused.
+	var saves := [lib.save_descriptor(made.descriptor, "Arena one", made.definition), lib.save_descriptor(GenDescriptor.create(77, 4)),
+		lib.save_descriptor(made.descriptor, "again", made.definition), lib.save_descriptor(null)]
+	var arena_id := str(lib.entries[0].id) if lib.entries.size() > 0 else ""
+	var request_id := str(lib.entries[1].id) if lib.entries.size() > 1 else ""
+	var meta: Dictionary = lib.entries[0].get("meta", {}) if lib.entries.size() > 0 else {}
+	var expected_meta := SeedLibrary.clean_meta({biome = made.definition["biome"], family = (made.definition["topology"] as Dictionary)["family"],
+		size = (made.definition["size"] as Dictionary)["diameter"], gravity = made.definition.get("gravity", 1.0), spawns = (made.definition["spawns"] as Array).size()})
+	check(saves[0] == "" and saves[1] == "" and str(saves[2]).contains("Arena one") and saves[3] != "" and lib.entries.size() == 2
+		and meta == expected_meta and meta.size() == 5 and _reloaded(file).size() == 2,
+		"seed operations: the played arena is saved with its metadata, a request without; the same token is not saved twice (%s)" % str(saves))
+	# Rename, favorite, delete: saved at once; unknown ids are reported.
+	lib.entries[0].saved = 100
+	lib.entries[1].saved = 200
+	var edits := [lib.rename(arena_id, "  Sky\tbridge  "), lib.set_favorite(arena_id, true), lib.rename(request_id, " \u0007 "), lib.rename("nothere", "x"),
+		lib.set_favorite("nothere", true)]
+	var stored := _reloaded(file)
+	var by_id := {}
+	for e: Dictionary in stored:
+		by_id[str(e.id)] = e
+	check(edits.slice(0, 3).all(func(e: String) -> bool: return e == "") and str(edits[3]).contains("no longer") and str(edits[4]).contains("no longer")
+		and str(by_id.get(arena_id, {}).get("label", "")) == "Sky bridge" and bool(by_id.get(arena_id, {}).get("favorite", false))
+		and str(by_id.get(request_id, {}).get("label", "")) == "Seed " + GenDescriptor.seed_text(77) and changes[0] >= 5,
+		"seed operations: rename (cleaned; empty becomes the seed text) and favorite are saved at once; unknown ids are reported (%s)" % str(edits))
+	var newest := lib.save_descriptor(GenDescriptor.create(78, 4), "Newest")
+	var order := lib.ordered_ids()
+	check(newest == "" and order.size() == 3 and order[0] == arena_id and order[1] == str(lib.entries[2].id) and order[2] == request_id,
+		"seed operations: display order is favorites first, then the newest")
+	var deleted := [lib.delete(request_id), lib.delete(request_id)]
+	check(deleted[0] == "" and str(deleted[1]).contains("no longer") and lib.index_of(request_id) < 0 and _reloaded(file).size() == 2,
+		"seed operations: delete is saved at once; deleting twice is reported")
+	# Copy: the token alone, which reproduces the exact descriptor.
+	var copied := SeedLibrary.copy_text(made.descriptor)
+	check(copied == made.descriptor.to_token() and GenDescriptor.from_token(copied).equals(made.descriptor) and not copied.contains(" ")
+		and SeedLibrary.copy_text(null) == "" and SeedLibrary.copy_to_clipboard(null) != "",
+		"seed operations: a copied seed is the token alone and reproduces the exact descriptor")
+	# Export and import round trip into another library; duplicates are reported, not added.
+	var exported := lib.export_text(lib.ordered_ids())
+	var other := SeedLibrary.new(dir.path_join("other.json"))
+	other.load_file()
+	var first_import := other.import_text(exported, 4)
+	var second_import := other.import_text(exported + "\n" + exported, 4)
+	var round_trip := other.entries.size() == lib.entries.size()
+	for k in mini(other.entries.size(), lib.entries.size()):
+		var src: Dictionary = lib.entries[lib.index_of(str(lib.ordered_ids()[k]))]
+		round_trip = round_trip and str(other.entries[k].token) == str(src.token) and str(other.entries[k].label) == str(src.label)
+	check(round_trip and (first_import.added as PackedStringArray).size() == 2 and (first_import.errors as PackedStringArray).is_empty()
+		and (first_import.notes as PackedStringArray).is_empty() and (second_import.added as PackedStringArray).is_empty()
+		and (second_import.duplicates as PackedStringArray).size() == 4 and _reloaded(dir.path_join("other.json")).size() == 2,
+		"seed operations: export and import round-trip exact tokens and labels; duplicates are reported, not added (%s)" % str(second_import))
+	# A bare seed: this version's settings for the given players, not claimed as a reproduction.
+	var parsed := [SeedLibrary.parse_import(GenDescriptor.seed_text(4242), 5), SeedLibrary.parse_import("12345", 9), SeedLibrary.parse_import("  lava party ", 1)]
+	var bare_ok := true
+	for item: Array[Dictionary] in parsed:
+		bare_ok = bare_ok and item.size() == 1 and item[0].has("descriptor") and item[0].exact == false and str(item[0].note).contains("generation settings")
+	var p0: GenDescriptor = parsed[0][0].descriptor
+	var p1: GenDescriptor = parsed[1][0].descriptor
+	var p2: GenDescriptor = parsed[2][0].descriptor
+	check(bare_ok and p0.seed_value == 4242 and p0.players == 5 and not p0.is_resolved() and p1.seed_value == 12345 and p1.players == GenDescriptor.MAX_PLAYERS
+		and p2.seed_value == GenDescriptor.parse_seed("lava party") and p2.players == GenDescriptor.MIN_PLAYERS
+		and str(parsed[0][0].note).contains("5 players"),
+		"seed operations: a bare seed (code, number or phrase) is a request with this version's settings, noted as not a reproduction")
+	var seed_import := other.import_text("lava party", 3)
+	check((seed_import.added as PackedStringArray).size() == 1 and (seed_import.notes as PackedStringArray).size() == 1,
+		"seed operations: importing a bare seed saves it with its note")
+	# Invalid input is reported line by line; nothing invalid is saved.
+	var damaged := copied.substr(0, 10) + ("0" if copied[10] != "0" else "1") + copied.substr(11)  # a full 5-bit character
+	var many := PackedStringArray()
+	for k in SeedLibrary.IMPORT_MAX_LINES + 1:
+		many.append(copied)
+	var bad := [SeedLibrary.parse_import("", 4), SeedLibrary.parse_import(damaged, 4), SeedLibrary.parse_import("PBZ-%s\nnot a token" % "0".repeat(10), 4),
+		SeedLibrary.parse_import("x".repeat(GenDescriptor.MAX_PHRASE + 1), 4), SeedLibrary.parse_import("\n".join(many), 4),
+		SeedLibrary.parse_import("y".repeat(SeedLibrary.IMPORT_MAX_CHARS + 1), 4), SeedLibrary.parse_import("PBZ-" + "Z".repeat(300), 4)]
+	var reported := 0
+	for item: Array[Dictionary] in bad:
+		if item.all(func(i: Dictionary) -> bool: return i.has("error") and str(i.error) != ""):
+			reported += 1
+	var mixed := other.import_text("%s\nnonsense line" % GenDescriptor.create(5150, 2).to_token(), 4)
+	check(reported == bad.size() and str(bad[1][0].error).contains("checksum") and (bad[2] as Array).size() == 2
+		and (mixed.added as PackedStringArray).size() == 1 and (mixed.errors as PackedStringArray).size() == 1
+		and str((mixed.errors as PackedStringArray)[0]).contains("Line 2"),
+		"seed operations: empty, damaged, unknown, overlong and oversized input is reported line by line; valid lines are still imported (%d of %d)" % [reported, bad.size()])
+	# A failed save undoes the change: memory and file never disagree.
+	var blocker := dir.path_join("blocker")
+	_write_text(blocker, "a file, not a folder")
+	var stuck := SeedLibrary.new(blocker.path_join(SeedLibrary.FILE))
+	stuck.load_file()
+	var stuck_save := stuck.save_descriptor(made.descriptor, "x", made.definition)
+	stuck.entries.append(SeedLibrary.clean_entry(SeedLibrary.new_entry(made.descriptor, "kept")))
+	var kept_id := str(stuck.entries[0].id)
+	var stuck_ops := [stuck_save, stuck.rename(kept_id, "renamed"), stuck.set_favorite(kept_id, true), stuck.delete(kept_id),
+		str(stuck.import_text(GenDescriptor.create(1, 2).to_token(), 2).errors)]
+	check(stuck_ops.all(func(e: String) -> bool: return e.contains("could not be saved")) and stuck.entries.size() == 1
+		and str(stuck.entries[0].label) == "kept" and stuck.entries[0].favorite == false,
+		"seed operations: a failed save undoes each change and reports it (%s)" % str(stuck_ops))
+	# A read-only library refuses every change.
+	_write_text(file, JSON.stringify({format = SeedLibrary.FORMAT, schema = SeedLibrary.SCHEMA + 1, entries = []}))
+	var newer := SeedLibrary.new(file)
+	newer.load_file()
+	newer.entries.append(SeedLibrary.clean_entry(SeedLibrary.new_entry(made.descriptor, "future")))
+	var future_id := str(newer.entries[0].id)
+	var refused := [newer.save_descriptor(GenDescriptor.create(2, 2)), newer.rename(future_id, "y"), newer.set_favorite(future_id, true), newer.delete(future_id),
+		str(newer.import_text(GenDescriptor.create(3, 2).to_token(), 2).errors)]
+	check(refused.all(func(e: String) -> bool: return e.contains("read-only")) and newer.entries.size() == 1 and str(newer.entries[0].label) == "future",
+		"seed operations: a read-only library refuses every change (%s)" % str(refused))
+	_clear_dir(dir)
+
+
+## The entries a fresh SeedLibrary reads from `file_path`.
+func _reloaded(file_path: String) -> Array[Dictionary]:
+	var again := SeedLibrary.new(file_path)
+	again.load_file()
+	return again.entries
+
+
 func _write_json(file_path: String, data: Variant) -> void:
 	_write_text(file_path, JSON.stringify(data))
 

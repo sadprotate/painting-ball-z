@@ -5652,6 +5652,102 @@ func test_score_ledger() -> void:
 	Session.is_host = was_host
 
 
+## PBZ-074 (GEN-01, GEN-03): canonical encoding and signatures (order-independent dictionaries,
+## quantized floats, tagged types, refused runtime values, SHA-256 known answers), the generation
+## descriptor's byte form and portable token (round trips, known-answer token: the same bytes in
+## every process, damaged and malformed input refused), seeds for people, profile digest and
+## compatibility (exact only with the same version, profile and enough spawns).
+func test_gen_descriptor() -> void:
+	var W := CanonicalWriter
+	var D := GenDescriptor
+	check(W.digest("abc".to_utf8_buffer(), 32).hex_encode() == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+		"canonical: SHA-256 known answer")
+	var ka := {"k": [1, 2.5, "x", Vector3(1, 2, 3)], "b": true, 7: PackedVector3Array([Vector3(0.5, -1, 2)])}
+	var reordered := {7: PackedVector3Array([Vector3(0.5, -1, 2)]), "b": true, "k": [1, 2.5, "x", Vector3(1, 2, 3)]}
+	check(W.signature_of(ka).hex_encode() == "d676f049c27f3db141e53391b209e723" and W.signature_of(reordered) == W.signature_of(ka),
+		"canonical: known-answer signature; dictionary insertion order does not matter")
+	check(W.signature_of({p = Vector3(1.0000001, 0, 0)}) == W.signature_of({p = Vector3(1, 0, 0)})
+		and W.signature_of({p = Vector3(1.002, 0, 0)}) != W.signature_of({p = Vector3(1, 0, 0)})
+		and W.signature_of(1) != W.signature_of(1.0) and W.signature_of("1") != W.signature_of(1) and W.signature_of([1, 2]) != W.signature_of([2, 1]),
+		"canonical: floats quantized to millimetres; types and array order distinguished")
+	check(W.signature_of({x = INF}).is_empty() and W.signature_of([Node]).is_empty() and W.signature_of({f = func() -> void: pass}).is_empty(),
+		"canonical: non-finite numbers, objects and callables are refused (no signature)")
+	var ints := [0, 1, -1, 63, 64, 127, 128, 300, -300, 1 << 40, -(1 << 40), 0x7FFFFFFFFFFFFFFF, -0x7FFFFFFFFFFFFFFF - 1]
+	var w := W.new()
+	for v: int in ints:
+		w.put_int(v)
+		w.put_u64(v)
+	var r := CanonicalReader.new(w.bytes())
+	var round_trip := true
+	for v: int in ints:
+		round_trip = round_trip and r.get_int() == v and r.get_u64() == v
+	var bad := CanonicalReader.new(PackedByteArray([0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01]))
+	bad.get_uint()
+	var short := CanonicalReader.new(PackedByteArray([5, 1]))
+	short.get_bytes(64)
+	check(round_trip and r.at_end() and not r.failed and bad.failed and short.failed, "canonical: integers round-trip; over-long and truncated input fails")
+	# The descriptor.
+	var d := D.new()
+	d.seed_value = 123456789
+	d.players = 4
+	d.profile_id = "standard"
+	d.profile_digest = PackedByteArray([1, 2, 3, 4, 5, 6, 7, 8])
+	var token := d.to_token()
+	var arena_sig := W.digest("arena".to_utf8_buffer())
+	var resolved := d.resolved(2, false, arena_sig)
+	check(d.to_bytes().hex_encode() == "010100000000075bcd1504087374616e6461726408010203040506070800000000"
+		and token == "PBZ-040G0000003NQK8N0G476X31DSJ62WK4100G40R40M30E20000000QG1KF3G"
+		and resolved.to_token() == "PBZ-040G0000003NQK8N0G476X31DSJ62WK4100G40R40M30E2000C010NSE67TNPTP1P4ZXBXB6BN2BXWFXE2318"
+		and d.request_id() == "457c5b21", "descriptor: known-answer bytes and tokens (the same in every process, GEN-01)")
+	var back := D.from_token(token)
+	var resolved_back := D.from_token(resolved.to_token())
+	var spaced := D.from_token("  pbz-" + token.substr(4).to_lower().insert(10, " ").insert(20, "-") + " ")
+	check(back != null and back.equals(d) and not back.is_resolved() and resolved_back != null and resolved_back.equals(resolved) and resolved_back.is_resolved()
+		and resolved_back.attempt == 2 and resolved_back.signature == arena_sig and resolved.request_bytes() == d.request_bytes()
+		and spaced != null and spaced.equals(d) and D.from_bytes(resolved.to_bytes()).equals(resolved) and D.from_bytes(d.to_bytes()).equals(d),
+		"descriptor: bytes and tokens round-trip (case, spaces and hyphens ignored); resolution does not change the request")
+	var mistyped := token.substr(0, 20) + ("0" if token[20] != "0" else "1") + token.substr(21)
+	var bad_players := d.copy()
+	bad_players.players = 9
+	var bad_override := d.copy()
+	bad_override.overrides = {"gravity": 3}
+	var refusals := [D.token_error(mistyped), D.token_error(token.substr(0, 30)), D.token_error("XYZ-" + token.substr(4)), D.token_error("PBZ-" + "Z".repeat(300)),
+		D.token_error(""), D.token_error("PBZ-U00000"), D.decode_error(bad_players.to_bytes()), D.decode_error(bad_override.to_bytes()),
+		D.decode_error(d.to_bytes() + PackedByteArray([0])), D.decode_error(PackedByteArray([2, 1])), D.decode_error("text")]
+	check(refusals.all(func(e: String) -> bool: return e != "") and D.from_token(mistyped) == null and refusals[0].contains("checksum"),
+		"descriptor: damaged, truncated, foreign, over-long, malformed and unsupported input refused (%s)" % str(refusals))
+	# Seeds for people.
+	check(D.seed_text(123456789) == "0000-0007-BF6HA" and D.seed_text(0) == "0000-0000-00000" and D.seed_text(D.SEED_MAX) == "FZZZ-ZZZZ-ZZZZY"
+		and D.parse_seed("0000-0007-BF6HA") == 123456789 and D.parse_seed("0000 0007 bf6ha") == 123456789 and D.parse_seed("FZZZ-ZZZZ-ZZZZY") == D.SEED_MAX
+		and D.parse_seed("123456789") == 123456789 and D.parse_seed("0") == 0 and D.parse_seed("9223372036854775807") == D.SEED_MAX
+		and D.parse_seed("9223372036854775808") == -1 and D.parse_seed("G000-0000-00000") == -1 and D.parse_seed("") == -1
+		and D.parse_seed("x".repeat(65)) == -1 and D.parse_seed("Banana") == 1248839001710866796 and D.parse_seed("  banana ") == D.parse_seed("BANANA"),
+		"seeds: 13-character codes, decimal numbers and phrases (hashed, case-insensitive); out-of-range input refused")
+	var r1 := D.random_seed()
+	var r2 := D.random_seed()
+	check(r1 >= 0 and r2 >= 0 and r1 != r2, "seeds: random seeds in range")
+	# Profile and compatibility.
+	var profile := GenProfile.current()
+	var current := D.create(42, 3)
+	var newer := current.copy()
+	newer.version = D.CURRENT_VERSION + 1
+	var other_profile := current.copy()
+	other_profile.profile_digest = PackedByteArray([9, 9, 9, 9, 9, 9, 9, 9])
+	var cfg := Balance.active()
+	var attempts := cfg.generation_attempts
+	cfg.generation_attempts = attempts + 1
+	var changed_digest := GenProfile.current().digest()
+	cfg.generation_attempts = attempts
+	check(profile.digest().size() == GenProfile.DIGEST_BYTES and profile.digest() == GenProfile.current().digest() and changed_digest != profile.digest()
+		and current.profile_digest == profile.digest() and current.compatibility(3) == D.Compat.EXACT and current.compatibility(4, 4) == D.Compat.EXACT
+		and current.compatibility(5, 4) == D.Compat.ROSTER_EXCEEDS and newer.compatibility(3) == D.Compat.VERSION_DIFFERS
+		and other_profile.compatibility(3) == D.Compat.PARAMETERS_DIFFER and D.from_token(newer.to_token()) != null,
+		"descriptor: exact reproduction only with the same generator version, profile and enough spawns; a newer version still decodes (GEN-03)")
+	check(D.create(-5, 12).seed_value >= 0 and D.create(-5, 12).players == D.MAX_PLAYERS and D.create(1, 0).players == D.MIN_PLAYERS
+		and resolved.describe().contains("0000-0007-BF6HA") and resolved.describe().contains("candidate 2"),
+		"descriptor: requests clamp to valid ranges; a readable description")
+
+
 ## PBZ-073: the Tab panel's Team column: each row shows the player's team; your own row's menu is
 ## enabled (manual selection), another player's only for the host; the menu lists every team with
 ## the current one disabled; nothing is offered while the match starts or loads.

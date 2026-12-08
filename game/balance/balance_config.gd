@@ -166,6 +166,11 @@ extends Resource
 @export_range(5.0, 180.0, 1.0, "suffix:s") var sequential_zone_seconds := 60.0
 @export_range(0.5, 20.0, 0.1, "suffix:m") var hill_radius := 3.5
 
+@export_group("Generation")
+## PBZ-074 (PROCEDURAL_GENERATION.md §2.3): deterministic candidate attempts before the validated
+## fallback derived from the same seed.
+@export_range(1, 32, 1) var generation_attempts := 8
+
 @export_group("Economy")
 @export var participation_reward := 120
 @export var winner_reward := 80
@@ -188,6 +193,13 @@ extends Resource
 @export_range(1.0, 600.0, 1.0, "suffix:s") var decal_fade_end_seconds := 60.0
 ## Active paint decal budget per graphics quality (low, medium, high).
 @export var decal_budgets: PackedInt32Array = [256, 512, 1024]
+
+## PBZ-074: every configuration value that changes what the generator builds, for the generation
+## profile digest (GenProfile): a saved seed reproduces only while it matches (GEN-03). Each
+## generation task that reads a configuration value adds it here.
+func generation_values() -> Dictionary:
+	return {attempts = generation_attempts}
+
 
 func _init() -> void:
 	if upgrades.is_empty():

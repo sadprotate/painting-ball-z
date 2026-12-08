@@ -5754,6 +5754,279 @@ func _routes_problem(def: Dictionary, movement: Dictionary) -> String:
 		return "routes record not reproduced (%s)" % why
 	return ""
 
+## PBZ-105 (PROCEDURAL_GENERATION.md §10, GAME.md §10, BALANCE.md §9, GEN-12, OBJ-01): objective
+## generation. The profile carries every objective value (bad ones refused); ObjectiveKit's
+## cylinder, schedule and record checks; on controlled terrain the stage places a single central
+## hill, nothing for "none" (combat only), multiple and sequential hills apart and clear of lava and
+## spawns, an elevated hill on a raised block, zones growing with the player count, and fewer
+## zones than drawn where the ground is short (a single hill, or none); generated arenas of every
+## family carry valid, reproducible zones standing on their ground; the arena marks them (a
+## sequential hill shows its active location) and refuses malformed records.
+func test_gen_objectives() -> void:
+	var cfg := Balance.active()
+	var values := cfg.generation_values()
+	var bad := cfg.duplicate() as BalanceConfig
+	bad.multiple_zone_count = Vector2i(1, 9)
+	bad.sequential_zone_count = 1
+	bad.hill_min_radius = 5.0
+	bad.elevated_hill_chance = 1.5
+	bad.sequential_zone_seconds = 1.0
+	var refused := " | ".join(bad.validate())
+	check(values.get("objective_mode_weights") == cfg.objective_mode_weights and values.get("multiple_zone_count") == [cfg.multiple_zone_count.x, cfg.multiple_zone_count.y]
+		and values.get("sequential_zone_count") == cfg.sequential_zone_count and values.get("sequential_zone_seconds") == cfg.sequential_zone_seconds
+		and values.get("hill_radius") == cfg.hill_radius and values.get("hill_radius_per_player") == cfg.hill_radius_per_player
+		and values.get("hill_min_radius") == cfg.hill_min_radius and values.get("elevated_hill_chance") == cfg.elevated_hill_chance
+		and refused.contains("multiple_zone_count") and refused.contains("sequential_zone_count") and refused.contains("hill radii")
+		and refused.contains("elevated_hill_chance") and refused.contains("sequential_zone_seconds") and cfg.validate().is_empty(),
+		"objectives: every objective value is in the generation profile, out-of-range values are refused (%s)" % refused)
+	# ObjectiveKit: the cylinder, the schedule, the record checks and the summary.
+	var z0 := ObjectiveKit.zone("zone0", Vector3(1, 2, 3), 3.5, 1.5, 5.0, 0, false, "walk")
+	var z1 := ObjectiveKit.zone("zone1", Vector3(20, 0, 3), 3.5, -0.5, 3.0, 1, true, "skilled")
+	var z2 := ObjectiveKit.zone("zone2", Vector3(-20, 0, 3), 3.5, -0.5, 3.0, 2, false, "baseline")
+	var inside := (ObjectiveKit.contains(z0, Vector3(1, 2, 3)) and ObjectiveKit.contains(z0, Vector3(1 + 3.49, 1.5, 3))
+		and ObjectiveKit.contains(z0, Vector3(1, 5.0, 3 - 3.49)))
+	var outside := (ObjectiveKit.contains(z0, Vector3(1 + 3.51, 2, 3)) or ObjectiveKit.contains(z0, Vector3(1, 5.01, 3))
+		or ObjectiveKit.contains(z0, Vector3(1, 1.49, 3)))
+	var sequential := {"mode": "sequential", "period": 60.0, "zones": [z0, z1, z2]}
+	var turns: Array = []
+	for t: float in [-5.0, 0.0, 30.0, 60.0, 119.9, 125.0, 180.0, 200.0]:
+		turns.append(([z0, z1, z2] as Array).filter(func(z: Dictionary) -> bool: return ObjectiveKit.active(sequential, z, t)).map(
+			func(z: Dictionary) -> int: return int(z["order"])))
+	var single := {"mode": "single", "period": 0.0, "zones": [z0]}
+	var multiple := {"mode": "multiple", "period": 0.0, "zones": [z0, z1]}
+	check(inside and not outside and str(turns) == str([[0], [0], [0], [1], [1], [2], [0], [0]])
+		and ObjectiveKit.active(single, z0, 500.0) and ObjectiveKit.active(multiple, z1, 0.0) and ObjectiveKit.active(multiple, z0, 170.0),
+		"objectives: a zone is its upright cylinder; every zone is active all round except a sequential hill's locations, each in its turn (%s)" % str(turns))
+	var broken: Array = [
+		{"mode": "single", "period": 0.0, "zones": []}, {"mode": "sequential", "period": 0.0, "zones": [z0, z1]},
+		{"mode": "multiple", "period": 60.0, "zones": [z0, z1]}, {"mode": "solo", "period": 0.0, "zones": [z0]},
+		{"mode": "multiple", "period": 0.0, "zones": [z0, z0.merged({"order": 1}, true)]},
+		{"mode": "single", "period": 0.0, "zones": [z0.merged({"tag": "none"}, true)]},
+		{"mode": "single", "period": 0.0, "zones": [z0.merged({"bottom": 2.5}, true)]},
+		{"mode": "single", "period": 0.0, "zones": [z0.merged({"order": 1}, true)]},
+		{"mode": "single", "period": 0.0, "zones": [z0.merged({"radius": 25.0}, true)]}, "zones"]
+	var refusals: Array = broken.map(func(o: Variant) -> String: return ObjectiveKit.objectives_error(o))
+	check(ObjectiveKit.objectives_error(ObjectiveKit.none()) == "" and ObjectiveKit.objectives_error(single) == ""
+		and ObjectiveKit.objectives_error(sequential) == "" and ObjectiveKit.objectives_error(multiple) == "" and not refusals.has("")
+		and ObjectiveKit.summary(ObjectiveKit.none()) == "" and ObjectiveKit.summary(single) == "hill"
+		and ObjectiveKit.summary(sequential) == "moving hill (3 spots)" and ObjectiveKit.summary(multiple) == "2 hills",
+		"objectives: valid records pass, malformed ones are refused, summaries name the mode (%s)" % " | ".join(PackedStringArray(refusals)))
+	# The stage on controlled terrain: the reach stage, then the objective stage.
+	var plate := func(size: float) -> Dictionary:
+		return TerrainKit.box(Vector3(0, -1, 0), Vector3(size, 2, size))
+	var stage_run := func(pieces: Array, hazards: Array, spawn_points: Array, overrides: Dictionary, players := 2) -> Array:
+		var ctx := GenContext.create(GenDescriptor.create(105, players), 0, false, 100000000)
+		ctx.values = values.duplicate()
+		ctx.values.merge(overrides, true)
+		var spawns: Array = []
+		for k in spawn_points.size():
+			var at: Vector3 = spawn_points[k]
+			spawns.append({"id": "spawn%d" % k, "slot": k, "position": at + Vector3(0, GenSpawnStage.LIFT, 0), "yaw": 0.0,
+				"refill": {"center": at + Vector3(0, 1.2, 0), "size": GenSpawnStage.REFILL_SIZE}, "view": at + Vector3(0, 3, 4)})
+		ctx.definition = {"terrain": pieces, "hazards": hazards, "features": [], "main_area": {"points": [Vector3.ZERO], "radius": 6.0},
+			"spawns": spawns, "gravity": 1.0, "bounds": {"center": Vector3.ZERO, "size": Vector3(60, 40, 60)}}
+		for stage: GenStage in [GenReachStage.new(), GenObjectiveStage.new()]:
+			ctx.stage = stage.stage_name
+			var why := stage.run(ctx)
+			if why != "":
+				return [why, {}, ""]
+		var note := ""
+		for line in ctx.notes:
+			if line.begins_with("objectives"):
+				note = line
+		return ["", ctx.definition.get("objectives", {}), note]
+	var only := func(mode: int) -> PackedFloat64Array:
+		var w := PackedFloat64Array([0.0, 0.0, 0.0, 0.0])
+		w[mode] = 1.0
+		return w
+	var flat := {"hill_radius": 3.5, "hill_radius_per_player": 0.1, "hill_min_radius": 2.5, "elevated_hill_chance": 1.0,
+		"objective_mode_weights": only.call(BalanceIds.ObjectiveMode.SINGLE)}
+	var one: Array = stage_run.call([plate.call(40.0)], [], [Vector3(-15, 0, -15)], flat)
+	var one_zone: Dictionary = (one[1] as Dictionary).get("zones", [{}])[0] if not (one[1] as Dictionary).get("zones", []).is_empty() else {}
+	var one_at: Vector3 = one_zone.get("center", Vector3.INF)
+	var crowd: Array = stage_run.call([plate.call(40.0)], [], [Vector3(-15, 0, -15)], flat, 8)
+	var crowd_radius := float(((crowd[1] as Dictionary).get("zones", [{}]) as Array)[0].get("radius", 0.0)) if crowd[0] == "" else 0.0
+	var none_run: Array = stage_run.call([plate.call(40.0)], [], [Vector3(-15, 0, -15)], {"objective_mode_weights": only.call(BalanceIds.ObjectiveMode.NONE)})
+	check(one[0] == "" and str((one[1] as Dictionary).get("mode")) == "single" and float((one[1] as Dictionary).get("period", -1.0)) == 0.0
+		and Vector2(one_at.x, one_at.z).length() <= 6.0 and is_equal_approx(one_at.y, 0.0) and float(one_zone["radius"]) == 3.5
+		and float(one_zone["bottom"]) == -0.5 and float(one_zone["top"]) == 3.0 and str(one_zone["tag"]) == "walk" and not one_zone["elevated"]
+		and int(one_zone["order"]) == 0 and str(one_zone["id"]) == "zone0" and is_equal_approx(crowd_radius, 4.1)
+		and none_run[0] == "" and none_run[1] == ObjectiveKit.none() and str(none_run[2]) == "objectives: none (combat only)",
+		"objectives: a single hill in the main area of flat ground (radius 3.5 m, 4.1 m for eight players; no raised ground for an elevated wish), none for a combat-only draw (%s | %s | %s)" % [
+			one[2], crowd[2], none_run[2]])
+	# Multiple and sequential hills around a lava pool, with a spawn at the main area's centre.
+	var lava := HazardKit.lava("lava0", Vector3(8, 0, 8), [Vector2(5, 5), Vector2(11, 5), Vector2(11, 11), Vector2(5, 11)], 0.5)
+	var spread_problem := func(record: Dictionary, count: int) -> String:
+		var zones: Array = record.get("zones", [])
+		if zones.size() != count:
+			return "%d zones" % zones.size()
+		for a in zones.size():
+			var za: Dictionary = zones[a]
+			var ca: Vector3 = za["center"]
+			var r := float(za["radius"])
+			if int(za["order"]) != a or str(za["id"]) != "zone%d" % a:
+				return "zone %d order or id" % a
+			if Vector2(ca.x, ca.z).length() < r + GenObjectiveStage.SPAWN_CLEARANCE - 0.01:
+				return "zone %d over the spawn" % a
+			if HazardKit.horizontal_distance(lava, Vector2(ca.x, ca.z)) < r + GenObjectiveStage.LAVA_GAP - 0.01:
+				return "zone %d by the lava" % a
+			for b in range(a + 1, zones.size()):
+				var cb: Vector3 = (zones[b] as Dictionary)["center"]
+				if Vector2(ca.x - cb.x, ca.z - cb.z).length() < 2.0 * r + GenObjectiveStage.ZONE_GAP - 0.01:
+					return "zones %d and %d overlap" % [a, b]
+		return ""
+	var many: Array = stage_run.call([plate.call(40.0)], [lava], [Vector3.ZERO], {"objective_mode_weights": only.call(BalanceIds.ObjectiveMode.MULTIPLE),
+		"multiple_zone_count": [3, 3], "elevated_hill_chance": 0.0})
+	var turn: Array = stage_run.call([plate.call(40.0)], [lava], [Vector3.ZERO], {"objective_mode_weights": only.call(BalanceIds.ObjectiveMode.SEQUENTIAL),
+		"sequential_zone_count": 3, "sequential_zone_seconds": 60.0, "elevated_hill_chance": 0.0})
+	var many_problem: String = spread_problem.call(many[1], 3) if many[0] == "" else str(many[0])
+	var turn_problem: String = spread_problem.call(turn[1], 3) if turn[0] == "" else str(turn[0])
+	check(many_problem == "" and str((many[1] as Dictionary).get("mode")) == "multiple" and float((many[1] as Dictionary).get("period", -1.0)) == 0.0
+		and turn_problem == "" and str((turn[1] as Dictionary).get("mode")) == "sequential" and float((turn[1] as Dictionary).get("period", -1.0)) == 60.0
+		and ObjectiveKit.objectives_error(many[1]) == "" and ObjectiveKit.objectives_error(turn[1]) == "",
+		"objectives: three simultaneous hills and a three-location sequential hill (60 s each), apart and clear of the lava and the spawn (%s %s | %s %s)" % [
+			many_problem, many[2], turn_problem, turn[2]])
+	# An elevated hill on a raised block; fewer zones than drawn where the ground is short.
+	var block := TerrainKit.box(Vector3(12, 1.25, 12), Vector3(7, 2.5, 7), 0.0, "stone", "structure")
+	var high: Array = stage_run.call([plate.call(40.0), block], [], [Vector3(-15, 0, -15)], {"hill_radius": 2.5, "hill_radius_per_player": 0.0,
+		"hill_min_radius": 2.5, "elevated_hill_chance": 1.0, "objective_mode_weights": only.call(BalanceIds.ObjectiveMode.SINGLE)})
+	var high_zone: Dictionary = ((high[1] as Dictionary).get("zones", [{}]) as Array)[0] if high[0] == "" and not (high[1] as Dictionary)["zones"].is_empty() else {}
+	var high_at: Vector3 = high_zone.get("center", Vector3.INF)
+	var cut: Array = stage_run.call([plate.call(10.0)], [], [Vector3(-4.5, 0, 0)], {"objective_mode_weights": only.call(BalanceIds.ObjectiveMode.MULTIPLE),
+		"multiple_zone_count": [2, 3]})
+	var bare: Array = stage_run.call([plate.call(3.0)], [], [Vector3.ZERO], {"objective_mode_weights": only.call(BalanceIds.ObjectiveMode.SINGLE)})
+	check(high[0] == "" and bool(high_zone.get("elevated", false)) and is_equal_approx(high_at.y, 2.5) and absf(high_at.x - 12.0) <= 2.0
+		and absf(high_at.z - 12.0) <= 2.0 and str(high_zone.get("tag")) != "walk"
+		and cut[0] == "" and str((cut[1] as Dictionary).get("mode")) == "single" and ((cut[1] as Dictionary)["zones"] as Array).size() == 1
+		and str(cut[2]).contains("(drawn multiple)") and bare[0] == "" and bare[1] == ObjectiveKit.none() and str(bare[2]).contains("none (drawn single)"),
+		"objectives: an elevated wish takes the raised block; ground short for the draw gives a single hill, or none (%s | %s | %s)" % [high[2], cut[2], bare[2]])
+	# Generated arenas, every family, the modes in turn.
+	var saved := [cfg.objective_mode_weights, cfg.elevated_hill_chance, cfg.topology_weights]
+	cfg.elevated_hill_chance = 0.5
+	var problems: PackedStringArray = []
+	var stats := {zones = 0, elevated = 0, hard = 0, cut = 0}
+	var modes := {}
+	var shown: Dictionary = {}
+	var arenas := 0
+	var started := Time.get_ticks_usec()
+	for index in GenTopologyStage.FAMILY_IDS.size():
+		var family: String = GenTopologyStage.FAMILY_IDS[index]
+		var weights := PackedFloat64Array()
+		weights.resize(GenTopologyStage.FAMILY_IDS.size())
+		weights.fill(0.0)
+		weights[index] = 1.0
+		cfg.topology_weights = weights
+		for s in 2:
+			var drawn := (index * 2 + s) % 4
+			cfg.objective_mode_weights = only.call(drawn)
+			var gen := ArenaGenerator.standard()  # after the weights: they are part of the profile
+			var desc := GenDescriptor.create(105000 + index * 41 + s * 13, 2 + (index * 3 + s) % 7)
+			var result := gen.generate(desc)
+			if not result.ok() or result.status == GenResult.Status.FALLBACK:
+				problems.append("%s seed %d: %s %s" % [family, desc.seed_value, GenResult.Status.keys()[result.status], result.error])
+				continue
+			arenas += 1
+			var def := result.definition
+			var record: Dictionary = def.get("objectives", {})
+			var why := _objectives_problem(def, ObjectiveKit.MODES[drawn])
+			if why != "":
+				problems.append("%s seed %d: %s" % [family, desc.seed_value, why])
+			modes[record.get("mode")] = int(modes.get(record.get("mode"), 0)) + 1
+			stats["cut"] += 1 if str(record.get("mode")) != ObjectiveKit.MODES[drawn] else 0
+			for zone: Dictionary in record.get("zones", []):
+				stats["zones"] += 1
+				stats["elevated"] += 1 if zone["elevated"] else 0
+				stats["hard"] += 1 if str(zone["tag"]) in ["skilled", "upgrade"] else 0
+			if s == 0 and str(gen.generate(desc).definition.get("objectives")) != str(record):
+				problems.append("%s seed %d: objectives not deterministic" % [family, desc.seed_value])
+			if not shown.has(record.get("mode")):
+				shown[record.get("mode")] = result
+	var elapsed := (Time.get_ticks_usec() - started) / 1000.0
+	cfg.objective_mode_weights = saved[0]
+	cfg.elevated_hill_chance = saved[1]
+	cfg.topology_weights = saved[2]
+	check(problems.is_empty() and arenas == 2 * GenTopologyStage.FAMILY_IDS.size() and int(stats["zones"]) >= 12 and shown.has("sequential") and shown.has("none"),
+		"objectives: generated arenas of every family carry valid zones on their ground, clear of lava, features and spawns, apart, reproducible (%d arenas %s, %d zones, %d elevated, %d on skilled or upgrade routes, %d fewer than drawn) %s" % [
+			arenas, str(modes), stats["zones"], stats["elevated"], stats["hard"], stats["cut"], "; ".join(problems)])
+	print("  objectives: modes in turn, %d arenas %s: %d zones (%d elevated, %d on skilled or upgrade routes), %d fewer than drawn; %.0f ms with replays" % [
+		arenas, str(modes), stats["zones"], stats["elevated"], stats["hard"], stats["cut"], elapsed])
+	# The arena: markers per zone, the sequential hill's active location shown, malformed records refused.
+	var marked := true
+	var marks: PackedStringArray = []
+	for mode: String in ["sequential", "none"]:
+		if not shown.has(mode):
+			continue
+		var result: GenResult = shown[mode]
+		var arena := (load(GeneratedArena.SCENE) as PackedScene).instantiate() as GeneratedArena
+		var why := arena.setup(result.descriptor, result.definition, result.summary())
+		var holder := arena.get_node_or_null("Objectives")
+		var zones: Array = arena.objectives.get("zones", [])
+		var visible: Array = []
+		if holder != null:
+			for child: Node in holder.get_children():
+				visible.append((child as Node3D).visible)
+		marked = (marked and why == "" and holder != null and holder.get_child_count() == zones.size()
+			and int((arena.get_meta(&"arena_stats") as Dictionary).get("zones", -1)) == zones.size())
+		if mode == "sequential" and holder != null and not zones.is_empty():
+			marked = marked and visible == zones.map(func(z: Dictionary) -> bool: return int(z["order"]) == 0) and arena.describe().contains("moving hill")
+			arena.set_zone_active(str(zones[1]["id"]), true)
+			arena.set_zone_active(str(zones[0]["id"]), false)
+			marked = marked and (holder.get_child(1) as Node3D).visible and not (holder.get_child(0) as Node3D).visible
+		if mode == "none":
+			marked = marked and not arena.describe().contains("hill")
+		marks.append("%s: %d markers %s" % [mode, holder.get_child_count() if holder else -1, str(visible)])
+		arena.free()
+	if shown.is_empty():
+		return
+	var sample: Dictionary = (shown.get("sequential", shown.values()[0]) as GenResult).definition.duplicate(true)
+	var unmarked := sample.duplicate(true)
+	unmarked.erase("objectives")
+	var wrong := sample.duplicate(true)
+	wrong["objectives"] = {"mode": "single", "period": 0.0, "zones": []}
+	check(marked and GeneratedArena.definition_error(sample) == "" and GeneratedArena.definition_error(unmarked) == ""
+		and GeneratedArena.definition_error(wrong).begins_with("objectives"),
+		"objectives: the arena marks every zone (a sequential hill shows its active location, set_zone_active switches), accepts a definition without objectives and refuses a malformed record (%s)" % "; ".join(marks))
+
+
+## "" when a generated definition's objectives (PBZ-105) are valid for the drawn mode (or fewer
+## zones), each zone standing on the terrain at its centre with its cylinder around that ground,
+## clear of lava, features and spawns, and the zones apart.
+func _objectives_problem(def: Dictionary, drawn: String) -> String:
+	var record: Dictionary = def.get("objectives", {})
+	var problem := ObjectiveKit.objectives_error(record)
+	if problem != "":
+		return problem
+	var zones: Array = record["zones"]
+	var cfg := Balance.active()
+	var most := {"none": 0, "single": 1, "sequential": cfg.sequential_zone_count, "multiple": cfg.multiple_zone_count.y}[drawn] as int
+	if zones.size() > most:
+		return "%d zones for a %s draw" % [zones.size(), drawn]
+	var geometry := GenGeometry.of(def["terrain"])
+	for k in zones.size():
+		var zone: Dictionary = zones[k]
+		var c: Vector3 = zone["center"]
+		var r := float(zone["radius"])
+		var ground: Variant = geometry.ground_at(c.x, c.z, c.y + 0.3, c.y - 0.3)
+		if ground == null or absf((ground as Vector3).y - c.y) > 0.05:
+			return "%s floats (%s)" % [zone["id"], str(ground)]
+		if float(zone["top"]) - c.y < GenObjectiveStage.MIN_TOP - 0.01 or c.y - float(zone["bottom"]) < GenObjectiveStage.ZONE_DEPTH - 0.01:
+			return "%s cylinder %s..%s" % [zone["id"], zone["bottom"], zone["top"]]
+		for pool: Dictionary in def["hazards"]:
+			if HazardKit.horizontal_distance(pool, Vector2(c.x, c.z)) < r + GenObjectiveStage.LAVA_GAP - 0.01:
+				return "%s by %s" % [zone["id"], pool["id"]]
+		for feature: Dictionary in def.get("features", []):
+			if GenObjectiveStage.feature_distance(feature, Vector2(c.x, c.z)) < r + GenObjectiveStage.FEATURE_GAP - 0.01:
+				return "%s by %s" % [zone["id"], feature["id"]]
+		for spawn: Dictionary in def["spawns"]:
+			var p: Vector3 = spawn["position"]
+			if Vector2(c.x - p.x, c.z - p.z).length() < r + GenObjectiveStage.SPAWN_CLEARANCE - 0.01:
+				return "%s over %s" % [zone["id"], spawn["id"]]
+		for other in range(k + 1, zones.size()):
+			var o: Vector3 = (zones[other] as Dictionary)["center"]
+			if Vector2(c.x - o.x, c.z - o.z).length() < 2.0 * r + GenObjectiveStage.ZONE_GAP - 0.01:
+				return "%s overlaps %s" % [zone["id"], zones[other]["id"]]
+	return ""
+
 ## PBZ-099 (GAME.md §4.4 and §9.2, CMB-15, GEN-08): lethal hazards. Every hazard kind is an elimination
 ## reason and an environmental cause with a death notice; a generated arena answers lethal_hazard
 ## exactly where the lethal volume is (feet on the ground inside the footprint, not just above

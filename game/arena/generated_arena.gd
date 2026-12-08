@@ -17,6 +17,10 @@ extends MatchWorld
 ##   - "Portals" (PBZ-100, PBZ-103): the portal network (PortalNetwork: frames and link transforms)
 ##     and its PortalViews: each pocket lined with a surface showing the view through the portal or
 ##     its group's colour (portal_surface.gdshader; final look PBZ-180); the frames are terrain pieces;
+##   - "Objectives" (PBZ-105): one node "Zone_<id>" per scoring zone (ObjectiveKit), in record
+##     order: a ring projected on the ground over the zone's disc and a faint upright wall around
+##     its cylinder (development look until PBZ-180), shown while the zone is active
+##     (set_zone_active; at build time its activation at the combat phase's start);
 ##   - "SpawnPoints": one Marker3D per spawn slot in slot order, facing the main area (PBZ-085);
 ##   - "RefillZones": the gas refill station of every slot (Area3D, group "refill_zone", meta
 ##     `spawn_slot`, its box; geometric checks only, so monitoring is off);
@@ -25,7 +29,7 @@ extends MatchWorld
 ## and the elimination boundary (`playable_bounds` = the definition's bounds) and gravity
 ## multiplier. Everything is seed-derived and identical on every peer; nothing here is networked.
 ## Teardown is freeing the node: meshes, shapes and bodies belong to it (only the biome materials
-## and the hazard and pad materials are shared and kept, bounded by the number of biomes).
+## and the hazard, pad and zone materials are shared and kept, bounded by the number of biomes).
 
 const SCENE := "res://world/generated/generated_arena.tscn"
 ## Lava surfaces sit this far above their ground (no z-fighting with the floor below).
@@ -36,6 +40,10 @@ const PAD_COLOUR := Color(0.2, 0.85, 0.9, 0.75)
 ## Pad decal: projected down from this height above the spawn over this depth.
 const PAD_HEIGHT := 0.6
 const PAD_DEPTH := 1.2
+
+## PBZ-105 objective zones (development look until PBZ-180): the ground ring and the faint wall.
+const ZONE_RING_COLOUR := Color(1.0, 0.82, 0.12, 0.9)
+const ZONE_WALL_COLOUR := Color(1.0, 0.86, 0.2, 0.14)
 
 ## PBZ-100 portal group colours: hue of the first group, hue step between groups (PBZ-103 surfaces).
 const PORTAL_HUE := 0.78
@@ -60,6 +68,7 @@ static var _water_material: StandardMaterial3D
 static var _airflow_material: StandardMaterial3D
 static var _arrow_material: StandardMaterial3D
 static var _pad_texture: GradientTexture2D
+static var _zone_material: StandardMaterial3D
 
 ## The resolved descriptor and definition this arena was built from.
 var descriptor: GenDescriptor
@@ -73,6 +82,8 @@ var features: Array = []
 var platforms: Array[MovingPlatform] = []
 ## PBZ-098: the collapse bridges in record order (index = CollapseBridge.index, the Collapses key).
 var bridges: Array[CollapseBridge] = []
+## PBZ-105: the scoring zones (ObjectiveKit; mode "none" on a combat-only arena).
+var objectives: Dictionary = ObjectiveKit.none()
 ## PBZ-100: the portals with their frames and link transforms (empty without portals).
 var portals := PortalNetwork.new()
 ## Respawn countdown camera positions by slot (PBZ-085 `view`; the countdown view, PBZ-139).
@@ -112,8 +123,11 @@ func setup(arena_descriptor: GenDescriptor, arena_definition: Dictionary, summar
 	add_child(_bridge_nodes(features, ArenaLook.materials(biome)))
 	portals = PortalNetwork.of(features)
 	add_child(_portal_nodes(portals))
+	objectives = definition.get("objectives", ObjectiveKit.none())
+	add_child(_objective_nodes(objectives))
 	_spawn_nodes(definition["spawns"])
-	set_meta(&"arena_stats", {pieces = pieces.size(), hazards = hazards.size(), features = features.size(), spawns = spawn_points_count()})
+	set_meta(&"arena_stats", {pieces = pieces.size(), hazards = hazards.size(), features = features.size(), spawns = spawn_points_count(),
+		zones = (objectives["zones"] as Array).size()})
 	build_usec = Time.get_ticks_usec() - started
 	return ""
 
@@ -135,6 +149,9 @@ static func definition_error(d: Dictionary) -> String:
 	problem = FeatureKit.features_error(listed)
 	if problem != "":
 		return "features: " + problem
+	problem = ObjectiveKit.objectives_error(d.get("objectives", ObjectiveKit.none()))  # PBZ-105; absent before it: none
+	if problem != "":
+		return problem
 	var bounds: Dictionary = d["bounds"]
 	if not bounds.get("center") is Vector3 or not bounds.get("size") is Vector3 or not (bounds["center"] as Vector3).is_finite() \
 			or not (bounds["size"] as Vector3).is_finite() or (bounds["size"] as Vector3).x <= 0.0 or (bounds["size"] as Vector3).y <= 0.0 \
@@ -171,14 +188,16 @@ func respawn_view(index: int) -> Transform3D:
 	return _looking_at(spawn_views[slot], target)
 
 
-## "rocky temple · 96 m · gravity ×0.5 · seed 0000-0007-BF6HA" (diagnostics; gravity shown when not 1).
+## "rocky temple · 96 m · gravity ×0.5 · 2 hills · seed 0000-0007-BF6HA" (diagnostics; gravity shown
+## when not 1, objectives when the arena has any: ObjectiveKit.summary).
 func describe() -> String:
 	if definition.is_empty():
 		return "not built"
 	var gravity := float(definition.get("gravity", 1.0))
-	return "%s %s · %s m%s · seed %s%s" % [str(definition["biome"]), str((definition["topology"] as Dictionary).get("family", "?")) if definition.get("topology") is Dictionary else "?",
+	var hills := ObjectiveKit.summary(objectives)
+	return "%s %s · %s m%s%s · seed %s%s" % [str(definition["biome"]), str((definition["topology"] as Dictionary).get("family", "?")) if definition.get("topology") is Dictionary else "?",
 		str((definition["size"] as Dictionary).get("diameter", "?")) if definition.get("size") is Dictionary else "?",
-		(" · gravity ×%s" % GenSelectionStage.gravity_text(gravity)) if gravity != 1.0 else "",
+		(" · gravity ×%s" % GenSelectionStage.gravity_text(gravity)) if gravity != 1.0 else "", (" · " + hills) if hills != "" else "",
 		GenDescriptor.seed_text(descriptor.seed_value) if descriptor != null else "?", " · fallback" if descriptor != null and descriptor.fallback else ""]
 
 
@@ -388,6 +407,51 @@ func _airflow_node(record: Dictionary) -> ForceVolume:
 	return volume
 
 
+## PBZ-105: the zone markers of `record` (ObjectiveKit), each shown while its zone is active.
+func _objective_nodes(record: Dictionary) -> Node3D:
+	var holder := Node3D.new()
+	holder.name = "Objectives"
+	for zone: Dictionary in record["zones"]:
+		var node := Node3D.new()
+		node.name = "Zone_%s" % zone["id"]
+		var c: Vector3 = zone["center"]
+		var radius := float(zone["radius"])
+		var bottom := float(zone["bottom"])
+		var top := float(zone["top"])
+		node.position = Vector3(c.x, (bottom + top) * 0.5, c.z)
+		var ring := Decal.new()
+		ring.name = "Ring"
+		ring.size = Vector3(radius * 2.0, top - bottom, radius * 2.0)
+		ring.texture_albedo = pad_texture()
+		ring.modulate = ZONE_RING_COLOUR
+		ring.cull_mask = TerrainBuilder.RENDER_LAYER  # the ground only, never characters standing in it
+		node.add_child(ring)
+		var wall := MeshInstance3D.new()
+		wall.name = "Wall"
+		var mesh := CylinderMesh.new()
+		mesh.top_radius = radius
+		mesh.bottom_radius = radius
+		mesh.height = top - bottom
+		mesh.cap_top = false
+		mesh.cap_bottom = false
+		mesh.radial_segments = 48
+		mesh.rings = 1
+		wall.mesh = mesh
+		wall.material_override = zone_material()
+		wall.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.add_child(wall)
+		node.visible = ObjectiveKit.active(record, zone, 0.0)
+		holder.add_child(node)
+	return holder
+
+
+## PBZ-105: shows or hides the marker of zone `id` (the objective runtime follows its activation).
+func set_zone_active(id: String, on: bool) -> void:
+	var node := get_node_or_null("Objectives/Zone_%s" % id) as Node3D
+	if node != null:
+		node.visible = on
+
+
 func _spawn_nodes(records: Array) -> void:
 	var points := Node3D.new()
 	points.name = "SpawnPoints"
@@ -484,6 +548,17 @@ static func arrow_material() -> StandardMaterial3D:
 		_arrow_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		_arrow_material.albedo_color = ARROW_COLOUR
 	return _arrow_material
+
+
+## PBZ-105: the shared faint wall of the objective zones.
+static func zone_material() -> StandardMaterial3D:
+	if _zone_material == null:
+		_zone_material = StandardMaterial3D.new()
+		_zone_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_zone_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_zone_material.albedo_color = ZONE_WALL_COLOUR
+		_zone_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return _zone_material
 
 
 ## A soft ring (transparent centre and outside) for the refill station decals.

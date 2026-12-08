@@ -85,6 +85,8 @@ func _ready() -> void:
 		if role_name.ends_with("_lava_gen"):
 			MatchPhases.test_timings = LAVA_TIMINGS.duplicate()
 			Balance.active().lava_chance = 1.0  # PBZ-099: on both peers
+			# PBZ-105 (OBJ-01): a combat-only arena (no objective zones), on both peers.
+			Balance.active().objective_mode_weights = PackedFloat64Array([1.0, 0.0, 0.0, 0.0])
 		MatchArena.test_seed = GEN_SEED
 		if role_name.ends_with("_plat_gen"):
 			Balance.active().platform_chance = 1.0  # PBZ-097: on both peers, so their generation profiles agree
@@ -7577,6 +7579,15 @@ func _host_lava_gen() -> bool:
 	ok = await _step("lava (host): one uncredited lava death of the host, nothing more", func() -> bool:
 			return (deaths.size() == 3 and deaths[2][0] == mine and deaths[2][1] == "" and deaths[2][2] == "lava"
 				and int(WorldSync.stats.hazard_eliminations) == lava_deaths + 3 and scores.size() == 1), 1) and ok
+	# PBZ-105 (OBJ-01): no objective generated; combat scoring still decides the round.
+	var world := WorldSync.world as GeneratedArena
+	var host_points := ScoreLedger.points(mine)
+	var client_points := ScoreLedger.points(client)
+	_log("lava (OBJ-01): objectives %s; round points host %d, client %d" % [str(world.objectives), host_points, client_points])
+	ok = await _step("lava (OBJ-01): a combat-only arena (no zone, no marker); the host's hits and credited lava death scored, the round's leader", func() -> bool:
+			return (str(world.objectives.get("mode")) == "none" and (world.objectives["zones"] as Array).is_empty()
+				and world.get_node("Objectives").get_child_count() == 0 and host_points > client_points
+				and ScoreLedger.leaders({mine: [host_points], client: [client_points]}) == [mine]), 1) and ok
 	_mark("lava_done")
 	var seen := (await _mark_wait("lava_seen", 20)).strip_edges()
 	var expected := ",".join(PackedStringArray(deaths.map(func(d: Array) -> String: return _lava_death_text(d, mine))))

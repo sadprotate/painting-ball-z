@@ -11,7 +11,8 @@ extends GenStage
 ## places none.
 ##   - Docks: as a platform's (GenPlatformStage), but the bridge rises at most MAX_SLOPE per
 ##     horizontal metre (a walkable ramp; its tiles pitch with it).
-##   - Tiles: the bridge from edge to edge in equal tiles of at most TILE_LENGTH.
+##   - Tiles: the bridge from edge to edge in equal tiles of at most TILE_LENGTH, counted on the
+##     record's own quantized ends (PBZ-105: a length of exactly n × TILE_LENGTH is n tiles).
 ##   - Trigger: a share of the bridges (collapse_timer_share) collapse whole on a fixed schedule
 ##     ("timer": first warning and the stand between collapses drawn from collapse_up_range), the
 ##     others break tile by tile under a player ("step"). Every bridge shakes
@@ -31,6 +32,9 @@ const SURFACE := "crumble"
 const MATERIAL := "rock"
 ## Longest tile along the bridge (m).
 const TILE_LENGTH := 2.0
+## Tile count tolerance: a quantized length within this share of a tile above a multiple of
+## TILE_LENGTH does not add a tile.
+const TILE_EPSILON := 0.0001
 ## Largest rise per horizontal metre of the bridge.
 const MAX_SLOPE := 0.25
 ## Step-triggered tiles in one arena at most (Collapses.MAX_TRIGGERS).
@@ -157,7 +161,7 @@ func _bridge(ctx: GenContext, site: Dictionary, grid: GenWalkGrid, reach: GenRea
 			continue
 		var from := Vector3(near_edge.x, h, near_edge.y)
 		var to := Vector3(far_edge.x, far_h, far_edge.y)
-		var tiles := ceili(from.distance_to(to) / TILE_LENGTH)
+		var tiles := ceili(TerrainKit.qv(from).distance_to(TerrainKit.qv(to)) / TILE_LENGTH - TILE_EPSILON)
 		if tiles > mini(tile_room, FeatureKit.MAX_COLLAPSE_TILES):
 			continue
 		# The volume a platform sweeps between slab centres half a width inside both edges, on the

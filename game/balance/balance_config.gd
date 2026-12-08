@@ -163,11 +163,18 @@ extends Resource
 
 @export_group("Objectives")
 ## Selection weights in percent per BalanceIds.ObjectiveMode (none, single, sequential, multiple).
+## PBZ-105 (GenObjectiveStage, generation.md "Objective zones"): conditional on compatible
+## geometry; a draw the arena cannot fit becomes fewer zones, a single hill or none.
 @export var objective_mode_weights: PackedFloat64Array = [35.0, 30.0, 20.0, 15.0]
 @export var multiple_zone_count := Vector2i(2, 3)
-@export_range(1, 10, 1) var sequential_zone_count := 3
+@export_range(2, 8, 1) var sequential_zone_count := 3
 @export_range(5.0, 180.0, 1.0, "suffix:s") var sequential_zone_seconds := 60.0
-@export_range(0.5, 20.0, 0.1, "suffix:m") var hill_radius := 3.5
+@export_range(0.5, 12.0, 0.1, "suffix:m") var hill_radius := 3.5
+## PBZ-105: radius added per player beyond two, the smallest radius narrow ground may shrink a
+## zone to, and the chance that a zone seeks elevated ground (a roof, a plateau, a peak).
+@export_range(0.0, 1.0, 0.05, "suffix:m") var hill_radius_per_player := 0.1
+@export_range(0.5, 12.0, 0.1, "suffix:m") var hill_min_radius := 2.5
+@export_range(0.0, 1.0, 0.01) var elevated_hill_chance := 0.25
 
 @export_group("Generation")
 ## PBZ-074 (PROCEDURAL_GENERATION.md §2.3): deterministic candidate attempts before the validated
@@ -288,6 +295,9 @@ func generation_values() -> Dictionary:
 		collapse_up_range = collapse_up_range, collapse_warning = collapse_warning_seconds, collapse_reset = collapse_reset_seconds,
 		portal_chance = portal_chance, portal_max_groups = portal_max_groups, portal_ring_share = portal_ring_share,
 		portal_heavy_chance = portal_heavy_chance, portal_heavy_groups = portal_heavy_groups,
+		objective_mode_weights = objective_mode_weights, multiple_zone_count = [multiple_zone_count.x, multiple_zone_count.y],
+		sequential_zone_count = sequential_zone_count, sequential_zone_seconds = sequential_zone_seconds, hill_radius = hill_radius,
+		hill_radius_per_player = hill_radius_per_player, hill_min_radius = hill_min_radius, elevated_hill_chance = elevated_hill_chance,
 		gravity_multipliers = gravity_multipliers, gravity_weights = gravity_weights, movement = reach_movement()}
 
 
@@ -717,7 +727,7 @@ func validate() -> PackedStringArray:
 	if lava_max_pools < 0 or lava_max_pools > 16:
 		errors.append("lava_max_pools must be between 0 and 16")
 	for chance_key: String in ["ice_chance", "ice_snow_chance", "water_chance", "wind_chance", "fan_chance", "pad_chance", "platform_chance",
-			"collapse_chance", "collapse_timer_share", "portal_chance", "portal_ring_share", "portal_heavy_chance"]:
+			"collapse_chance", "collapse_timer_share", "portal_chance", "portal_ring_share", "portal_heavy_chance", "elevated_hill_chance"]:
 		var value := float(get(chance_key))
 		if not is_finite(value) or value < 0.0 or value > 1.0:
 			errors.append("%s must be between 0 and 1" % chance_key)
@@ -751,6 +761,17 @@ func validate() -> PackedStringArray:
 			errors.append("%s must be between 0 and 16" % count_key)
 	if objective_mode_weights.size() != BalanceIds.ObjectiveMode.size():
 		errors.append("objective_mode_weights needs one weight per objective mode")
+	if multiple_zone_count.x < 2 or multiple_zone_count.y < multiple_zone_count.x or multiple_zone_count.y > ObjectiveKit.MAX_ZONES:
+		errors.append("multiple_zone_count must satisfy 2 <= minimum <= maximum <= %d" % ObjectiveKit.MAX_ZONES)
+	if sequential_zone_count < 2 or sequential_zone_count > ObjectiveKit.MAX_ZONES:
+		errors.append("sequential_zone_count must be between 2 and %d" % ObjectiveKit.MAX_ZONES)
+	if not is_finite(sequential_zone_seconds) or sequential_zone_seconds < 5.0 or sequential_zone_seconds > ObjectiveKit.MAX_PERIOD:
+		errors.append("sequential_zone_seconds must be between 5 and %d" % int(ObjectiveKit.MAX_PERIOD))
+	if (not is_finite(hill_radius) or not is_finite(hill_min_radius) or not is_finite(hill_radius_per_player) or hill_min_radius < 0.5
+			or hill_radius < hill_min_radius or hill_radius_per_player < 0.0
+			or hill_radius + hill_radius_per_player * 6.0 > ObjectiveKit.MAX_RADIUS):  # eight players: six beyond two
+		errors.append("hill radii must satisfy 0.5 <= hill_min_radius <= hill_radius, a non-negative growth per player and at most %d m"
+			% int(ObjectiveKit.MAX_RADIUS))
 	_check_ascending(errors, "marker_rates", marker_rates, true)
 	_check_ascending(errors, "barrel_speeds", barrel_speeds, true)
 	_check_ascending_int(errors, "hopper_capacities", hopper_capacities)

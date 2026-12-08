@@ -3,7 +3,8 @@ extends RefCounted
 ## PBZ-087 (PROCEDURAL_GENERATION.md §16, GEN-04; generation.md "Rejections, fallback and
 ## diagnostics"): runs a range of seeds through a generator and aggregates what happened, for the
 ## sweep tool (tools/gen_sweep.gd) and regression tests: statuses, retries, rejections per stage and
-## per reason, fallback and failed seeds, time per arena and work per stage. Seeds are
+## per reason, fallback and failed seeds, time per arena and work per stage, and (PBZ-105) the
+## objective modes of the accepted arenas with their zones. Seeds are
 ## first … first + count − 1, generation player counts cycling through low … high. A diagnostic
 ## harness, not generation code: it times each call (GenResult.elapsed_usec) from outside
 ## game/generation, whose code reads no clock (PBZ-088).
@@ -31,6 +32,13 @@ var times := PackedFloat64Array()
 var time_seeds := PackedInt64Array()
 var work_names: Array[String] = []
 var work_totals: Array[int] = []
+## PBZ-105: accepted arenas per objective mode (ObjectiveKit.MODES order), those whose geometry fit
+## fewer zones than drawn, and the zones placed (elevated; on skilled or upgrade routes).
+var objective_modes: Array[int] = [0, 0, 0, 0]
+var objectives_cut := 0
+var zones := 0
+var elevated_zones := 0
+var hard_zones := 0
 
 
 static func run(generator: ArenaGenerator, first: int, count: int, low := 2, high := 8) -> GenSweep:
@@ -72,6 +80,17 @@ func add(seed_value: int, players: int, result: GenResult) -> void:
 				work_totals.append(0)
 				at = work_names.size() - 1
 			work_totals[at] += int(result.stage_work[stage])
+		var record: Dictionary = result.definition.get("objectives", ObjectiveKit.none())
+		var mode := ObjectiveKit.MODES.find(str(record.get("mode", "")))
+		if mode >= 0:
+			objective_modes[mode] += 1
+		for zone: Dictionary in record.get("zones", []):
+			zones += 1
+			elevated_zones += 1 if zone["elevated"] else 0
+			hard_zones += 1 if str(zone["tag"]) in ["skilled", "upgrade"] else 0
+		for note in result.notes:
+			if note.begins_with("objectives:") and note.contains("(drawn "):
+				objectives_cut += 1
 
 
 ## Mean, 95th percentile and worst time per arena (ms).
@@ -109,6 +128,11 @@ func report(label: String, slow := 5) -> String:
 	for k in work_names.size():
 		work.append("%s %d" % [work_names[k], int(work_totals[k] / maxi(generated + fallback, 1))])
 	lines.append("  work per accepted arena: %s" % ", ".join(work))
+	var modes: PackedStringArray = []
+	for k in ObjectiveKit.MODES.size():
+		modes.append("%s %d" % [ObjectiveKit.MODES[k], objective_modes[k]])
+	lines.append("  objectives: %s · fewer than drawn %d · zones %d (elevated %d, skilled or upgrade routes %d)" % [" · ".join(modes),
+		objectives_cut, zones, elevated_zones, hard_zones])
 	if not fallback_seeds.is_empty():
 		lines.append("  fallback seeds: %s" % "; ".join(fallback_seeds))
 	if not failed_seeds.is_empty():

@@ -20,12 +20,16 @@ extends SceneTree
 ## GenReach.MIN_CELLS dim.
 ## PBZ-104: with portals, the tags of the route stage's model (pockets closed, walking through
 ## portals).
+## PBZ-105: objective zones are drawn as gold rings (their radius) in every mode; a sequential
+## hill's later locations in a paler gold.
 
 const BACKGROUND := Color(0.08, 0.1, 0.22)
 const LAVA := Color(1.0, 0.42, 0.05)
 const LAVA_CORE := Color(1.0, 0.82, 0.2)
 const SPAWN := Color(0.15, 0.95, 1.0)
 const SPAWN_CORE := Color(0.05, 0.1, 0.2)
+const ZONE := Color(1.0, 0.8, 0.1)
+const ZONE_LATER := Color(1.0, 0.92, 0.6)
 const TAG_COLOURS: Array[Color] = [Color(0.6, 0.64, 0.7), Color(0.3, 0.85, 0.35), Color(0.97, 0.85, 0.2), Color(1.0, 0.5, 0.15), Color(0.92, 0.18, 0.3)]
 const UNUSABLE := Color(0.22, 0.22, 0.28)
 const SMALL_REGION := Color(0.4, 0.4, 0.46)
@@ -225,8 +229,21 @@ func _draw_reach(sheet: Image, def: Dictionary, origin: Vector2i, px: int, gravi
 	_draw_spawns(sheet, def, origin, px, centre, span)
 
 
-## Spawn slots: a cyan square (pad) with a dark centre at each slot's position.
+## Spawn slots: a cyan square (pad) with a dark centre at each slot's position; first (PBZ-105)
+## the objective zones' rings.
 func _draw_spawns(sheet: Image, def: Dictionary, origin: Vector2i, px: int, centre: Vector3, span: float) -> void:
+	var record: Dictionary = def.get("objectives", ObjectiveKit.none())
+	for zone: Dictionary in record.get("zones", []):
+		var c: Vector3 = zone["center"]
+		var r := float(zone["radius"]) / span * px
+		var steps := maxi(24, ceili(TAU * r))
+		var colour := ZONE if str(record["mode"]) != "sequential" or int(zone["order"]) == 0 else ZONE_LATER
+		for k in steps:
+			var angle := TAU * k / steps
+			var x := int((c.x - centre.x) / span * px + px * 0.5 + cos(angle) * r)
+			var y := int((c.z - centre.z) / span * px + px * 0.5 + sin(angle) * r)
+			if x >= 0 and x < px and y >= 0 and y < px:
+				sheet.set_pixel(origin.x + x, origin.y + y, colour)
 	for spawn: Dictionary in def.get("spawns", []):
 		var p: Vector3 = spawn["position"]
 		var cx := int((p.x - centre.x) / span * px + px * 0.5)

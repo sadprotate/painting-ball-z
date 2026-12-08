@@ -305,7 +305,8 @@ Long real falls through generated arenas, hazards and portals: M05/M06 tasks (la
   - (A) the client walks into the lava alone: one uncredited lava death, a new life, nothing more during the next 1.5 s;
   - (B) the host hits the client across the pool; the client jumps every 0.7 s for 11 s and stays attributed. PBZ-104: the client stands on the side of the ring whose ground continues level for 5 m beyond it (the first of eight directions, the host opposite), so the hit never pushes it off the arena; at seed 4107 the old fixed side pushed it into the void (a correctly credited void death, but not the case under test); placed again, it walks into the lava: one death credited to the host 12.3–12.7 s after the hit, one 20-point environmental elimination event;
   - (C) the host walks into the lava: one uncredited death;
-  - the client received the same three announcements (victim, attacker, cause, event).
+  - the client received the same three announcements (victim, attacker, cause, event);
+  - PBZ-105 (OBJ-01): objective weights are forced to none on both peers; the arena has no objective zone or marker, and the host's hits and credited lava death score so that the host leads the round (seed 4106: host 21 points, client 0; PASS).
 
   3 runs, 1 of them under 80 ± 30 ms lag and 5 % loss: all PASS after the fix below, 0 duplicate deaths. The first impaired run failed because the host's proxy jumped to the placement before the client had received its teleport. The client then walked from its spawn; placements now wait for the client's own post-teleport states.
 - The `falls` and `protect` pairs (void deaths, protected deaths uncredited) still PASS.

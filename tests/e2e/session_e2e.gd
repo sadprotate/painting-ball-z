@@ -5054,7 +5054,15 @@ func _host_phases() -> bool:
 	var refusals: Array = []
 	Markers.shot_refused.connect(func(user: String, _seq: int, reason: int) -> void: refusals.append([user, reason]))
 	var corrections: int = WorldSync.stats.corrections
+	# PBZ-052: upgrades granted in the lobby (a developer grant) never reach the first round.
+	var granted := {}
+	var grant := func() -> void:
+		if Session.state == Session.State.LOBBY and Session.roster.size() == 2 and granted.is_empty():
+			for user: String in Session.roster:
+				granted[user] = Builds.set_levels(user, {BalanceIds.Upgrade.MARKER_TIER: 3, BalanceIds.Upgrade.JUMP_CHARGES: 1})
+	Session.roster_changed.connect(grant)
 	if not await _host_until_active(false, false): return false
+	Session.roster_changed.disconnect(grant)
 	var me := WorldSync.local_player()
 	me.input.scripted = true
 	var client := ""
@@ -5063,6 +5071,15 @@ func _host_phases() -> bool:
 			client = user
 	var ok := await _step("overview after the arena loaded (no initial shop)", func() -> bool:
 			return MatchPhases.phase() == PhaseMachine.Phase.OVERVIEW, 5)
+	var start_loadout := Loadout.from_levels({})
+	var equal := granted.size() == 2 and granted.values().all(func(v: Variant) -> bool: return bool(v))
+	for user: String in Session.roster:
+		var loadout := Builds.loadout(user)
+		equal = equal and Builds.levels_of(user).is_empty() and loadout.describe() == start_loadout.describe() \
+			and loadout.hopper_capacity() == start_loadout.hopper_capacity()
+	_log("phases: builds granted in the lobby %s; at the first overview %s" % [str(granted), str(Builds.levels)])
+	ok = await _step("phases: every player begins the first round with the starting build (no initial upgrades)", func() -> bool:
+			return equal, 1) and ok
 	ok = ok and not MatchPhases.controls_live() and not MatchPhases.fire_allowed(Session.host_msec())
 	var held: Array = await _push_and_fire(me, 0.8)
 	_log("phases: host during the overview moved %.3f m, fired %d" % held)
@@ -5128,10 +5145,21 @@ func _client_phases() -> bool:
 			timers[phase_name] = MatchPhases.left_ms())
 	var refused: Array = []
 	Markers.local_refused.connect(func(seq: int, reason: int) -> void: refused.append([seq, reason]))
+	var lobby_tier := [0]
+	var watch := func(user: String) -> void:
+		if user == Session.local_user_id() and Session.state == Session.State.LOBBY:
+			lobby_tier[0] = maxi(int(lobby_tier[0]), Builds.loadout(user).marker_tier)
+	Builds.changed.connect(watch)
 	if not await _client_until_active(false, false): return false
+	Builds.changed.disconnect(watch)
 	var me := WorldSync.local_player()
 	me.input.scripted = true
 	var ok := await _step("phases: overview", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.OVERVIEW, 5)
+	var fresh := (int(lobby_tier[0]) == 3 and Builds.levels_of(Session.local_user_id()).is_empty() and me.loadout.marker_tier == 0
+		and (Markers.local_ammo == null or Markers.local_ammo.paint == me.loadout.hopper_capacity()))
+	_log("phases: lobby marker tier %d; at the overview build %s, marker tier %d" % [int(lobby_tier[0]),
+		str(Builds.levels_of(Session.local_user_id())), me.loadout.marker_tier])
+	ok = await _step("phases: the first round begins with the starting build and a full hopper", func() -> bool: return fresh, 1) and ok
 	await get_tree().create_timer(1.2).timeout  # past the host's grace second of the hold
 	var held: Array = await _push_and_fire(me, 0.5)
 	_log("phases: client during the overview moved %.3f m, fired %d" % held)

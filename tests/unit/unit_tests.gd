@@ -3237,6 +3237,24 @@ func test_builds() -> void:
 	Builds._restore_section(section, {as_host = true})
 	check(Builds.loadout("p1").marker_tier == 2 and Builds.level_of("p1", BalanceIds.Upgrade.JUMP_CHARGES) == 1, "builds: the new host restores every build")
 	check(Builds.set_levels("p1", {}) and Builds.levels_of("p1").is_empty() and not Builds.levels.has("p1"), "builds: an empty build is the starting build")
+	# PBZ-052: a match launch (start or restart) returns everyone to the starting build, on the host only.
+	Builds.set_levels("p1", {BalanceIds.Upgrade.MARKER_TIER: 3})
+	Builds.set_levels("p2", {BalanceIds.Upgrade.JUMP_CHARGES: 1})
+	var was_state := Session.state
+	Session.state = Session.State.STARTING
+	Session.is_host = false
+	Builds._on_state(Session.State.STARTING)
+	var client_kept := Builds.levels.size() == 2
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	Builds._on_state(Session.State.ACTIVE)
+	var active_kept := Builds.levels.size() == 2
+	Session.state = Session.State.STARTING
+	events.clear()
+	Builds._on_state(Session.State.STARTING)
+	check(client_kept and active_kept and Builds.levels.is_empty() and events.size() == 2 and Builds.loadout("p1").marker_tier == 0
+		and Builds.host_reset_all() == 0, "builds: a match launch starts everyone from the starting build (host only, once per launch)")
+	Session.state = was_state
 	Builds.changed.disconnect(record)
 	Builds.reset()
 	Session._reset_session()

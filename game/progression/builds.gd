@@ -8,6 +8,10 @@ extends Node
 ## Recovery: the "builds" session section; the new host adopts it after a transfer or migration and
 ## resends every build; clients rely on that replication. A reserved player's build is kept; a
 ## player who leaves the roster loses it; leaving the session clears everything.
+## PBZ-052 (GAME.md §3, SES-01, EQ-01): every match launch (start from the lobby or host restart:
+## a new cycle) returns every player to the starting build first, so a match always begins from
+## equal conditions with no initial upgrades. Continuing another ten maps (PBZ-069) keeps builds: it
+## never relaunches the match.
 
 signal changed(user_id: String)
 
@@ -63,6 +67,20 @@ func set_levels(user_id: String, new_levels: Dictionary) -> bool:
 	if Session.is_in_session() and Session.link_up():
 		_send_to_clients(user_id, encode(clean))
 	return true
+
+
+## Host, PBZ-052: everyone back to the starting build, replicated like any build change (a match
+## launch). Returns the number of builds cleared.
+func host_reset_all() -> int:
+	if not Session.is_host:
+		return 0
+	var cleared := 0
+	for user: String in levels.keys():
+		if set_levels(user, {}):
+			cleared += 1
+	if cleared > 0:
+		AppLog.info("match", "Every player starts from the starting build (%d build%s cleared)." % [cleared, "" if cleared == 1 else "s"])
+	return cleared
 
 
 ## Clears every build (end of the session; PBZ-072 also resets on return to the lobby).
@@ -179,9 +197,11 @@ func _on_host_changed(_user_id: String) -> void:
 		_on_roster()
 
 
-func _on_state(_state: Session.State) -> void:
+func _on_state(state: Session.State) -> void:
 	if not Session.is_in_session():
 		reset()
+	elif state == Session.State.STARTING and Session.is_host:
+		host_reset_all()  # PBZ-052: a match launch starts everyone from the starting build
 
 
 # --- Recovery section -----------------------------------------------------------------------------

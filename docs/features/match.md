@@ -48,6 +48,7 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 | `game/match/match_phases.gd` (autoload `MatchPhases`, a `GameSystem` after `MatchSetup`) | The session's machine: host transitions and timers, replication, recovery, gates, HUD text, developer test timings; section `match_phases` |
 
 **Sequence (host):**
+- A match launch (Session STARTING: start or restart) returns every player to the starting build (PBZ-052, progression.md "Equal start"); hoppers and tanks are full (equipment.md). Everyone starts with the same basic equipment and movement, and nothing can be bought before round one (the shop exists only between rounds).
 - A match load (Session LOADING: start or restart) begins a round: `GameState.host_begin_round()` (a restart, or a new match after a return to the lobby, begins a new cycle; the round serial stays monotonic for the session), phase LOADING.
 - LOADING ends when the round's arena is ready (`MatchPhases.arena_ready` = `MatchArena.barrier_passed`): the match load through the inherited all-loaded barrier (Session ACTIVE), every later round when every connected player has loaded its new arena or after `arena_load_timeout_seconds` ("Arena lifecycle (PBZ-179)").
 - OVERVIEW (`overview_seconds`, 20 s; the cinematic itself is PBZ-052/M08) → COUNTDOWN (`start_countdown_seconds`, 3 s) → COMBAT (`round_seconds`, 180 s) → RESULTS (`results_seconds`, 8 s; a new key, Initial value, BALANCE.md §2) → SHOP (`shop_max_seconds`, 90 s; ready-up and purchases: PBZ-063 to PBZ-067) → LOADING of the next round.
@@ -78,6 +79,7 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 - Unit `test_match_phases`: transitions; lengths from BalanceConfig and overrides; the ten-map timeline; due/pause/resume/zero-length/no-timer; wire round trip and 14 malformed forms refused; test timings from arguments; the hold check; gates (no movement or fire before live play, shots stamped before it refused); a ball resolving after the round's end counts nothing and the end clears chains and multi-kill runs; a new host continues with its own estimate, its freeze value, a newer capture, never an older one, and resumes.
 - ENet duel `host_phases`/`client_phases` (regression `phases`, ENet only also `phases_impaired`), two maps with overview 3 s, countdown 1 s, round 4 s, results 1.5 s, shop 2 s:
   - the order loading, overview, countdown, combat, results, shop, loading, …, cycle results, with no initial shop;
+  - PBZ-052: upgrades granted to both players in the lobby are gone at the first overview: the starting build and a full hopper on host and client;
   - every timed phase lasted exactly its length and was noticed within 0.1 s;
   - rounds 1 and 2 of cycle 0, and two authoritative ends;
   - the cycle results wait for the host's choice;

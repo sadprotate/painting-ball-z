@@ -167,6 +167,10 @@ func _ready() -> void:
 		"client_arena": ok = await _client_arena()
 		"host_gen": ok = await _host_gen()
 		"client_gen": ok = await _client_gen()
+		"host_mis_gen": ok = await _host_mis_gen()
+		"client_mis_gen": ok = await _client_mis_gen()
+		"host_fail_gen": ok = await _host_fail_gen()
+		"client_fail_gen": ok = await _client_fail_gen()
 		"host_respawn": ok = await _host_respawn()
 		"client_respawn": ok = await _client_respawn()
 		"host_protect": ok = await _host_protect()
@@ -406,8 +410,8 @@ func _build_world_without_app(record: Dictionary, serial: int) -> void:
 				_log("the match world could not be built: %s" % error)
 				return
 			if world is GeneratedArena:
-				_log("built %s in %.0f ms (generation) + %.0f ms (nodes): %s" % [(world as GeneratedArena).describe(), loader.generate_ms,
-					loader.build_ms, (world as GeneratedArena).generation_summary])
+				_log("built %s in %.0f ms (generation) + %.0f ms (layout) + %.0f ms (nodes): %s" % [(world as GeneratedArena).describe(),
+					loader.generate_ms, loader.transfer_ms, loader.build_ms, (world as GeneratedArena).generation_summary])
 			_world = world
 			add_child(_world)
 			if serial > 0:
@@ -6233,6 +6237,149 @@ func _client_gen() -> bool:
 	if not await _step("gen: the lobby freed the last arena", func() -> bool:
 			return (WorldSync.world == null and last != 0 and not is_instance_id_valid(last) and _loader == null), 5): return false
 	_mark("gen_lobby", "freed")
+	return ok
+
+
+# --- PBZ-089: descriptor replication, layout transfer and load failure (GEN-01, GEN-04, GEN-17) ---
+
+## The arena this peer holds: [arena serial, seed, signature hex, built from the host's layout].
+func _gen_identity() -> Array:
+	var world := WorldSync.world as GeneratedArena
+	if world == null or world.descriptor == null:
+		return [MatchArena.local_serial, -1, "", false]
+	return [MatchArena.local_serial, world.descriptor.seed_value, world.descriptor.signature.hex_encode(), world.from_layout]
+
+
+## "<arena>;<seed>;<signature>" of identities, joined by commas (compared between peers).
+func _identity_keys(rows: Array) -> String:
+	return ",".join(rows.map(func(e: Array) -> String: return "%d;%d;%s" % [int(e[0]), int(e[1]), str(e[2])]))
+
+
+## PBZ-089 (GEN-04, GEN-17): the host's first generation fails (simulated), so arena 1 gets a new
+## random seed in place, announced to everyone, and is resolved; the client, made to mismatch on
+## arenas 1 and 2, receives the host's layout of each (its stage shows as "receiving the layout"
+## on the host) and builds them; arena 3 is its own generation. Same seeds and signatures on both.
+func _host_mis_gen() -> bool:
+	ArenaLoader.test_fail_generation = 1
+	var transfers := {}
+	MatchArena.arena_changed.connect(func() -> void:
+			for user: String in MatchArena.progress:
+				if user != Session.local_user_id() and int(MatchArena.progress[user]) == ArenaLoader.Stage.TRANSFERRING:
+					transfers[MatchArena.serial] = true)
+	if not await _host_until_active(false, false): return false
+	var rows: Array = [_gen_identity()]
+	var ok := await _step("mis: arena 1 got a new seed after the simulated failure and was resolved", func() -> bool:
+			return (MatchArena.serial == 1 and MatchArena.regenerations == 1 and int(MatchArena.stats.regenerations) == 1
+				and int(rows[0][1]) != GEN_SEED and int(rows[0][1]) >= 0 and not MatchArena.resolution(1).is_empty()
+				and ArenaLoader.test_fail_generation == 0), 5)
+	for k in [2, 3]:
+		if not await _step("mis: the host holds arena %d" % k, func() -> bool:
+				return MatchArena.local_serial == k and WorldSync.world is GeneratedArena and WorldSync.local_player() != null, 40): return false
+		rows.append(_gen_identity())
+	if not await _step("mis: cycle results", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.CYCLE_RESULTS, 40): return false
+	_log("mis: host %s; layouts sent %d; transfer stages seen for arenas %s" % [_identity_keys(rows), int(MatchArena.stats.layouts_sent),
+		str(transfers.keys())])
+	ok = await _step("mis: two layouts sent (arenas 1 and 2) and the client's stage showed each transfer", func() -> bool:
+			return (int(MatchArena.stats.layouts_sent) == 2 and int(MatchArena.stats.layouts_refused) == 0 and transfers.has(1) and transfers.has(2)
+				and not transfers.has(3) and int(rows[1][1]) == GEN_SEED + 1 and int(rows[2][1]) == GEN_SEED + 2), 1) and ok
+	var client_report := (await _mark_wait("mis_rows", 30)).strip_edges().split("|")
+	_log("mis: client reported %s" % str(client_report))
+	ok = await _step("mis: the client holds the same arenas (seeds and signatures), arenas 1 and 2 built from the host's layout", func() -> bool:
+			return client_report.size() == 3 and client_report[0] == _identity_keys(rows) and client_report[1] == "layout:1,2" and client_report[2] == "ok", 1) and ok
+	Session.return_to_lobby()
+	ok = ((await _mark_wait("mis_lobby", 30)).strip_edges() == "ok") and ok
+	return ok
+
+
+func _client_mis_gen() -> bool:
+	ArenaLoader.test_mismatch = [1, 2]
+	var lines: Array = []
+	Session.chat_received.connect(func(entry: Dictionary) -> void: lines.append("%s:%s" % [entry.get("kind", ""), entry.get("text", "")]))
+	if not await _client_until_active(false, false): return false
+	var rows: Array = [_gen_identity()]
+	var ok := await _step("mis: arena 1 was built from the host's layout", func() -> bool:
+			return MatchArena.local_serial == 1 and bool(rows[0][3]) and int(MatchArena.stats.layouts_received) >= 1, 5)
+	for k in [2, 3]:
+		if not await _step("mis: this client holds arena %d" % k, func() -> bool:
+				return MatchArena.local_serial == k and WorldSync.world is GeneratedArena and WorldSync.local_player() != null, 40): return false
+		rows.append(_gen_identity())
+	var announced := lines.any(func(l: String) -> bool: return l.begins_with("system:") and l.contains("a new seed is used"))
+	var from_layout := PackedStringArray()
+	for row: Array in rows:
+		if bool(row[3]):
+			from_layout.append(str(row[0]))
+	_log("mis: client %s; built from the layout: %s; new seed announced %s; layouts received %d, errors %d" % [_identity_keys(rows),
+		",".join(from_layout), str(announced), int(MatchArena.stats.layouts_received), int(MatchArena.stats.layout_errors)])
+	ok = ok and announced and ArenaLoader.test_mismatch.is_empty() and int(MatchArena.stats.layouts_received) == 2 and int(MatchArena.stats.layout_errors) == 0
+	_mark("mis_rows", "%s|layout:%s|%s" % [_identity_keys(rows), ",".join(from_layout), "ok" if ok else "fail"])
+	if not await _step("mis: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+	_mark("mis_lobby", "ok" if ok else "fail")
+	return ok
+
+
+## PBZ-089 (GEN-14, GEN-17): the host refuses layout transfers and the client is made to mismatch
+## on arena 2: its load fails explicitly (a notice on the client, its "failed" stage on the host),
+## it reconnects keeping its place (the same player, never a new join), reproduces the resolved
+## arena 2 and plays on; arena 3 loads normally; the same arenas on both.
+func _host_fail_gen() -> bool:
+	MatchArena.test_refuse_layout = true
+	MatchPhases.test_timings["round"] = 12.0
+	var failed_seen := {}
+	MatchArena.arena_changed.connect(func() -> void:
+			for user: String in MatchArena.progress:
+				if int(MatchArena.progress[user]) == ArenaLoader.Stage.FAILED:
+					failed_seen[MatchArena.serial] = true)
+	if not await _host_until_active(false, false): return false
+	var client_user := _other_user()
+	var rows: Array = [_gen_identity()]
+	if not await _step("fail: the host holds arena 2", func() -> bool:
+			return MatchArena.local_serial == 2 and WorldSync.world is GeneratedArena and WorldSync.local_player() != null, 40): return false
+	rows.append(_gen_identity())
+	var ok := await _step("fail: the client's failed load was reported, its layout request refused", func() -> bool:
+			return failed_seen.has(2) and int(MatchArena.stats.layouts_refused) == 1, 30)
+	ok = await _step("fail: the client came back (same player, place kept) and loaded arena 2", func() -> bool:
+			return (MatchArena.serial == 2 and MatchArena.loaded.has(client_user) and not Session.is_away(client_user) and Session.roster.size() == 2
+				and WorldSync.players.has(client_user)), 60) and ok
+	if not await _step("fail: the host holds arena 3", func() -> bool:
+			return MatchArena.local_serial == 3 and WorldSync.world is GeneratedArena and WorldSync.local_player() != null, 60): return false
+	rows.append(_gen_identity())
+	if not await _step("fail: cycle results", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.CYCLE_RESULTS, 60): return false
+	_log("fail: host %s; layouts refused %d; failed stages seen for arenas %s" % [_identity_keys(rows), int(MatchArena.stats.layouts_refused),
+		str(failed_seen.keys())])
+	var client_report := (await _mark_wait("fail_rows", 30)).strip_edges().split("|")
+	_log("fail: client reported %s" % str(client_report))
+	ok = await _step("fail: the client holds the same arenas (seeds and signatures)", func() -> bool:
+			return client_report.size() == 2 and client_report[0] == _identity_keys(rows) and client_report[1] == "ok", 1) and ok
+	Session.return_to_lobby()
+	ok = ((await _mark_wait("fail_lobby", 30)).strip_edges() == "ok") and ok
+	return ok
+
+
+func _client_fail_gen() -> bool:
+	ArenaLoader.test_mismatch = [2]
+	MatchPhases.test_timings["round"] = 12.0
+	var lines: Array = []
+	var states: Array = []
+	Session.chat_received.connect(func(entry: Dictionary) -> void: lines.append("%s:%s" % [entry.get("kind", ""), entry.get("text", "")]))
+	Session.state_changed.connect(func(s: Session.State) -> void: states.append(s))
+	if not await _client_until_active(false, false): return false
+	var rows: Array = [_gen_identity()]
+	var ok := await _step("fail: the arena 2 load failed explicitly and this PC reconnects", func() -> bool:
+			return int(MatchArena.stats.reconnects) == 1 and int(MatchArena.stats.layout_errors) == 1, 40)
+	ok = await _step("fail: back in the match holding arena 2, reproduced from the resolved descriptor", func() -> bool:
+			return (Session.state == Session.State.ACTIVE and not Session.recovery.is_active() and MatchArena.local_serial == 2
+				and WorldSync.world is GeneratedArena and WorldSync.local_player() != null), 60) and ok
+	rows.append(_gen_identity())
+	if not await _step("fail: this client holds arena 3", func() -> bool:
+			return MatchArena.local_serial == 3 and WorldSync.world is GeneratedArena and WorldSync.local_player() != null, 60): return false
+	rows.append(_gen_identity())
+	var noticed := lines.any(func(l: String) -> bool: return l.begins_with("notice:") and l.contains("Reconnecting to the host"))
+	_log("fail: client %s; notice %s; states %s; reconnects %d" % [_identity_keys(rows), str(noticed),
+		str(states.map(func(s: Session.State) -> String: return Session.State.keys()[s])), int(MatchArena.stats.reconnects)])
+	ok = ok and noticed and not states.has(Session.State.FAILED) and not bool(rows[1][3]) and ArenaLoader.test_mismatch.is_empty()
+	_mark("fail_rows", "%s|%s" % [_identity_keys(rows), "ok" if ok else "fail"])
+	if not await _step("fail: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY, 60): return false
+	_mark("fail_lobby", "ok" if ok else "fail")
 	return ok
 
 

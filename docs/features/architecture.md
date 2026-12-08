@@ -41,7 +41,7 @@ The four classes below are kept current as roadmap tasks land. "Inherited" means
 - Inherited human tests MFT deferred (real EOS with three to eight players, physical monitors and DPI, group host migration and others; `docs/run/PREPARATION.md`). They are not passed.
 - Whether `CharacterBody3D` with Jolt stays stable at the very high speeds that uncapped upgrades and launch pads allow (PBZ-161).
 - Projectile hit registration against owner-simulated, interpolated players (PBZ-178).
-- Determinism of procedural generation across machines with floating-point geometry (PROCEDURAL_GENERATION.md; PBZ-074, PBZ-089).
+- Determinism of procedural generation across machines with floating-point geometry (PROCEDURAL_GENERATION.md; PBZ-074). PBZ-089 detects a difference (the full resolved descriptor is compared) and recovers by the host's layout, so a nondeterministic PC still plays the host's arena; how often that happens between real PCs is untested.
 
 ## How Painting Ball Z systems integrate
 

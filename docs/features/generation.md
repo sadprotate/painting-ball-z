@@ -89,7 +89,7 @@ Actual implementation. Intended rules: GAME.md §§12–13 and PROCEDURAL_GENERA
 3. Fallback: the same stages on the fallback streams of the same request (`ctx.fallback`: stages choose their simplest valid options; the fallback layout and diagnostics: "Rejections, fallback and diagnostics (PBZ-087)"). Its resolved descriptor records `fallback` and the number of candidates tried as its attempt.
 4. Otherwise `FAILED`: `error` names the attempts and the last rejection; the descriptor stays the unresolved request; the definition is empty. The caller returns to a recoverable state; a different seed is never substituted.
 
-**Result (`GenResult`):** `status` (GENERATED, FALLBACK, FAILED), the resolved `descriptor` (attempt, fallback flag, 16-byte signature of the definition), `definition`, `rejections`, `rejection_lines()`, `stage_runs`, `work_spent`, the accepted attempt's `stage_work`, `stream_draws` and stage `notes`, `describe()`. Player-facing texts `FALLBACK_NOTICE` and `FAILURE_NOTICE` (announced by the arena flow, PBZ-088/PBZ-089); timing, notices, summaries and reports since PBZ-087.
+**Result (`GenResult`):** `status` (GENERATED, FALLBACK, FAILED), the resolved `descriptor` (attempt, fallback flag, 16-byte signature of the definition), `definition`, `rejections`, `rejection_lines()`, `stage_runs`, `work_spent`, the accepted attempt's `stage_work`, `stream_draws` and stage `notes`, `describe()`. Player-facing texts `FALLBACK_NOTICE` and `FAILURE_NOTICE` (the host announces a fallback arena in chat, PBZ-089); timing, notices, summaries and reports since PBZ-087.
 
 **Reproduction (`reproduce(resolved)`):** rebuilds only the recorded candidate (or the fallback) on a fresh context and compares the signature: a mismatch (or a rejection of the recorded candidate on this machine) is `FAILED` with both short signatures. Candidates are independent by construction (their streams depend only on the request and the attempt), so no earlier attempt needs to run. Clients and the seed library use it (PBZ-089, PBZ-090).
 
@@ -100,7 +100,7 @@ Actual implementation. Intended rules: GAME.md §§12–13 and PROCEDURAL_GENERA
 **Decisions:** PBZ-076:
 - The fallback runs the same stages with `ctx.fallback` rather than a separate builder: one code path, the same validation and signature rules; PBZ-087 completed the conservative fallback choices and the diagnostics around them.
 - The work budget is a generation profile value (it can change which candidate passes), so changing it changes the profile digest and saved seeds report other settings instead of silently differing.
-- Failure is a returned status, never an assertion or a loop: the caller (arena flow: the loader reports it since PBZ-088, PBZ-089 recovers) decides how the session recovers.
+- Failure is a returned status, never an assertion or a loop: the caller decides how the session recovers (arena flow: the host gives the arena a new seed, a client receives the host's layout, PBZ-089).
 
 ## Size and biome selection (PBZ-077)
 
@@ -292,7 +292,7 @@ PBZ-080:
 
 **Rejection and fallback (pipeline of PBZ-076, completed):** candidates 0 … `generation_attempts`−1 run on their own streams; a rejected candidate records `{attempt, fallback, stage, reason}` and nothing it built survives. Then the fallback of the same request: the same stages with `ctx.fallback` and the same validation, each choosing its simplest valid option: selection the most likely size class for the player count, its middle diameter and the grassland biome; topology the plain open family (a round flat floor); hazards none; spawns and reach as for any candidate (spawn slots with walking access and refill stations, reachability without traps). It is a full arena with the same signature and reproduction rules; its resolved descriptor records `fallback` and the number of candidates tried. Only when the fallback is rejected too does the request fail (`FAILED`, no definition, never another seed). Bounds: at most `generation_attempts` + 1 candidates of at most `generation_work_budget` work units each; every loop is finite.
 
-**Diagnostics (`GenResult`):** `elapsed_usec`: the wall time of the `generate()`/`reproduce()` call, set by the caller that timed it (`ArenaLoader`, `GenSweep`; 0 = not timed), never part of the definition, the signature or determinism: code under `game/generation` reads no clock at all (`test_gen_streams`). `candidate_work`: the work units of each candidate run, in order (deterministic). `notice()`: the player-facing text for the result (`FALLBACK_NOTICE` "This seed's arena failed its checks, so its simpler fallback layout is used.", `FAILURE_NOTICE` "The arena could not be generated from this seed.", or "" for a generated arena); the arena flow shows it to every player and logs the summary (PBZ-088, PBZ-089). `rejections_by_stage()`: [[stage, count]] in first-seen order. `summary()`: one line, "seed 0000-0000-0001R · 4 players · candidate 2 (2 rejected: reach ×1, topology ×1) · work 412 k · 182 ms" (FALLBACK or "FAILED: <error>" instead of the candidate; the time only when the caller timed the call). `report()`: the summary, every rejection with its candidate and that candidate's work, the accepted candidate's stage notes and work per stage. `rejection_lines()` and `describe()` as before.
+**Diagnostics (`GenResult`):** `elapsed_usec`: the wall time of the `generate()`/`reproduce()` call, set by the caller that timed it (`ArenaLoader`, `GenSweep`; 0 = not timed), never part of the definition, the signature or determinism: code under `game/generation` reads no clock at all (`test_gen_streams`). `candidate_work`: the work units of each candidate run, in order (deterministic). `notice()`: the player-facing text for the result (`FALLBACK_NOTICE` "This seed's arena failed its checks, so its simpler fallback layout is used.", `FAILURE_NOTICE` "The arena could not be generated from this seed.", or "" for a generated arena); the host announces a fallback arena to every player in chat and every peer logs the summary (PBZ-088, PBZ-089). `rejections_by_stage()`: [[stage, count]] in first-seen order. `summary()`: one line, "seed 0000-0000-0001R · 4 players · candidate 2 (2 rejected: reach ×1, topology ×1) · work 412 k · 182 ms" (FALLBACK or "FAILED: <error>" instead of the candidate; the time only when the caller timed the call). `report()`: the summary, every rejection with its candidate and that candidate's work, the accepted candidate's stage notes and work per stage. `rejection_lines()` and `describe()` as before.
 
 **Sweeps (`GenSweep.run(generator, first, count, low, high)`):** seeds first … first + count − 1, generation player counts cycling low … high; counts generated, fallback and failed arenas and rejected candidates; rejections per stage and per reason kind (`reason_kind`: the reason with its numbers replaced by "#", so counts and coordinates do not split one cause: "trap region # (# m², (#, #, #))"), in first-seen order; up to 12 fallback and failed seeds with their last rejection or error; time per arena (mean, 95th percentile, worst and the slowest seeds); work per stage over accepted arenas. `report(label)` prints it.
 
@@ -307,7 +307,7 @@ PBZ-080:
 - Diagnostics measure but never decide: only work units (deterministic) bound a candidate; wall time is measured by the callers outside the generation code (the first PBZ-087 version timed candidates inside `ArenaGenerator`, which `test_gen_streams`' no-clock scan rightly refused; fixed in PBZ-088 by moving all timing to `ArenaLoader` and `GenSweep` and reporting work per candidate instead), so a slow machine can never produce a different arena.
 - Sweep reasons are grouped by stage and by kind with numbers masked: a thousand trap rejections with different coordinates are one line, and a new reason stands out.
 
-**Outstanding checks:** the fallback notice shown to every player and the summary in the log and F3/F5 (arena flow, PBZ-088/PBZ-089, F5 PBZ-153); the representative and adversarial sweep with investigation of failed candidates (PBZ-157); whether players notice or mind fallback arenas: HUMAN TEST REQUIRED.
+**Outstanding checks:** the summary and report in F5 (PBZ-153); the representative and adversarial sweep with investigation of failed candidates (PBZ-157); whether players notice or mind fallback arenas: HUMAN TEST REQUIRED.
 
 ## Arena instantiation and teardown (PBZ-088)
 
@@ -328,7 +328,7 @@ PBZ-080:
 
 **Loading (`ArenaLoader`, a Node the world loader adds):** `start(record)` with an arena record (`MatchArena.current_arena()`: serial, round, scene, descriptor, match). With a descriptor: `ArenaGenerator.standard()` (created on the main thread) runs on a `WorkerThreadPool` task, reproducing a resolved descriptor or generating a request; the generator touches only its own data. When the task ends, the arena scene is instantiated and `setup` builds its nodes on the main thread. Without one: the scene is loaded with `ResourceLoader.load_threaded_request` (hand-made maps such as the graybox arena). `finished(world, error)` delivers the world (not yet in the tree) and the loader frees itself; errors: an invalid descriptor, a generated scene without one, a failed generation (`GenResult.FAILURE_NOTICE` with the reason), a definition that cannot be built, a missing scene. `cancel()` (a newer arena, the lobby, leaving): generation cannot be interrupted, so the loader stays until its task ends (bounded by the generation budget), waits for it, frees anything built and delivers nothing; leaving the tree (exit) waits for a running task. `generate_ms`, `build_ms`, `result` (the `GenResult`).
 
-**World loaders:** App and the e2e harness build every world through `ArenaLoader`: a round change's arena (`MatchArena.arena_requested`) and the match load (Session LOADING: the current match's arena record, `MatchArena.match_arena()`, which only returns the record of `Session.match_id`; with a generated match scene and no record yet, the load waits for it (`arena_changed`); otherwise the match scene). The App logs "Arena built: <summary> · generation N ms (worker) · nodes N ms." and the fallback notice as a warning (shown to every player by PBZ-089 from the host's result). A world that cannot be built leaves the match with the error (inherited behaviour; PBZ-089 handles generation failures and mismatches, GEN-17).
+**World loaders:** App and the e2e harness build every world through `ArenaLoader`: a round change's arena (`MatchArena.arena_requested`) and the match load (Session LOADING: the current match's arena record, `MatchArena.match_arena()`, which only returns the record of `Session.match_id`; with a generated match scene and no record yet, the load waits for it (`arena_changed`); otherwise the match scene). The App logs "Arena built: <summary> · generation N ms (worker)[ · layout N ms] · nodes N ms." and, for a fallback arena, the fallback notice as a warning (the host announces it to every player, PBZ-089). An arena of the session is verified against the host's resolution, and its failures are reported and recovered by MatchArena ("Descriptor replication and signature verification" below). A hand-made match scene that cannot be loaded leaves the match with the error (inherited behaviour).
 
 **Teardown:** dropping the world (`queue_free`, WorldSync detaches it) frees every node, mesh, shape and body of the arena; only the biome toon materials and the lava and pad materials are shared and kept (bounded by the number of biomes). An arena being generated is cancelled instead. Nothing generated is replicated or recovered beyond the arena record: every peer rebuilds the same arena from it.
 
@@ -338,12 +338,100 @@ PBZ-080:
 
 **Decisions:** PBZ-088:
 - Generation on a worker thread and node building on the main thread: the generator is pure data and safe off the main thread; physics shapes and nodes are created where the physics server expects them, and building takes tens of milliseconds, within a loading screen.
-- Every peer generates the arena from the replicated request in PBZ-088 (deterministic: the e2e pair compares the signatures); PBZ-089 replicates the host's resolved descriptor so clients only reproduce the accepted candidate and detect mismatches.
+- Every peer generates the arena from the replicated request (deterministic: the e2e pair compares the signatures); PBZ-089 added the host's resolution, the client's verification and the layout transfer.
 - The arena record carries the match id so a match load never builds the previous match's arena when its record arrives before or after the session's load message.
 - Generated arenas became the project's match scene; the graybox arena stays a fixture for the measured gameplay tests (`--match-scene=res://world/graybox/graybox_arena.tscn`; the e2e gameplay roles set it).
 - Lava surfaces and station pads get a simple development look here so arenas are playable; their final art is PBZ-139 and PBZ-180.
 
-**Outstanding checks:** the GPU look of generated arenas (lava, pads, biomes in game) NOT RUN (headless only, see presentation.md); reconnection and host migration on generated arenas (the record carries everything needed to rebuild the arena, but the e2e recovery and migration groups still play the test map: PBZ-089 and the M07 recovery tasks); real EOS sessions on generated arenas, loading time on slower PCs and with eight players: HUMAN TEST REQUIRED; failure and mismatch handling (PBZ-089, GEN-17).
+**Outstanding checks:** the GPU look of generated arenas (lava, pads, biomes in game) NOT RUN (headless only, see presentation.md); host migration on generated arenas (reconnection is covered by the `fail_gen` pair since PBZ-089; the e2e migration groups still play the test map: M07 recovery tasks); real EOS sessions on generated arenas, loading time on slower PCs and with eight players: HUMAN TEST REQUIRED.
+
+## Descriptor replication and signature verification (PBZ-089)
+
+**Purpose (PROCEDURAL_GENERATION.md §2.2 and §15, GAME.md §9.4, GEN-01, GEN-04, GEN-14, GEN-17):** the host's own generation decides every arena, and every client plays exactly that arena (the same resolved descriptor and signature) or none. A client whose generation differs receives the host's layout once. A load that still fails is reported explicitly and recovered by a reconnection that keeps the player's place, never by playing a different arena.
+
+**Code:**
+- `game/arena/arena_loader.gd` (`ArenaLoader`: verification stages and the `Arbiter` authority; MatchArena for an arena of the session, that is a record with a serial and a match id while in a session; any other record is a standalone load that builds what it generates).
+- `game/match/match_arena.gd` (`host_resolved`, `resolution`, `progress`, layout transfer, `load_failed`).
+- `game/arena/arena_layout.gd` (`ArenaLayout`: the layout's wire form).
+- `GeneratedArena.from_layout`.
+- The world loaders (`ui/app.gd`, the e2e harness).
+
+**Sequence:**
+1. **Request.** The host's new arena record carries the generation request (seed, players, generator version, profile), replicated at once. Every peer starts generating it immediately, so clients generate in parallel with the host.
+2. **Host resolution.** The host's loader hands its result to `MatchArena.host_resolved(serial, result)`. A successful result of the current request becomes the record's descriptor (resolved: candidate, fallback flag, signature), replicated reliably (also to reconnecting players and in snapshots); the host then builds its arena. A fallback arena is announced to every player in chat: "This seed's arena failed its checks, so its simpler fallback layout is used (seed …)".
+3. **Host failure.** Nobody can hold an arena before its resolution, so a seed the host cannot generate is replaced in place by a new random seed and regenerated. Every replacement is announced: "The arena of seed … could not be generated, so a new seed is used." After `MatchArena.MAX_REGENERATIONS` (3) new seeds the load fails, and the host returns everyone to the lobby with the error (`load_failed`). A host loader still holding an older request regenerates the current one.
+4. **Client check.** After generating, a client waits for the resolution of its arena serial (stage CHECKING, at most `ArenaLoader.RESOLUTION_TIMEOUT_MSEC`, 60 s).
+   - Same request: the client builds its own result only when its resolved descriptor bytes are identical to the host's (candidate, fallback flag and signature).
+   - Different request (the host replaced the seed): it reproduces the resolved descriptor, at most `MAX_RESTARTS` (4) times.
+   - Anything else (another candidate or signature, a local generation failure, a failed reproduction): it logs both identities ("candidate 0, signature …; the host's candidate 1, signature …") and requests the host's layout (stage TRANSFERRING).
+5. **Layout transfer:** one request per load.
+   - Host side: requests are rate-limited per player (3, then 1 every 10 s). The host answers with the current resolved arena's layout, taken from its loader's result or, for a new host, from its own world. It sends `SnapshotTransfer` chunks, 4 per frame (`LAYOUT_CHUNKS_PER_FRAME`), or a refusal with a reason.
+   - Client reassembly: each request gets a fresh receiver, and a host change re-sends the request to the new host.
+   - `ArenaLayout.decode` checks the layout:
+     - sizes are bounded before anything is decompressed (at most 1 MiB encoded and 256 KB transferred);
+     - only plain values are decoded, never objects;
+     - the definition must pass `GeneratedArena.definition_error`;
+     - its canonical signature must equal the resolution's.
+   - The client then builds the arena from the resolved descriptor and the received definition (`from_layout`; F3 "built from the host's layout"), at most `LAYOUT_TIMEOUT_MSEC` (20 s) after the request.
+6. **Client failure.** Any of these fails the load, through `MatchArena.load_failed`: no resolution in time, an invalid resolution, a refused, invalid or late layout, or a request that keeps changing.
+   - The client reports its failed stage to the host, which logs it.
+   - It shows a notice: "This PC could not load the arena (…). Reconnecting to the host."
+   - After 0.25 s it reconnects through the recovery loop as a returning participant, keeping its place. The reconnected match load reproduces the arena from the resolved record.
+   - A second failure of the same arena (match id and serial, remembered across the reconnection), or a failure during the match load (no reconnection is possible there: inherited rule), leaves instead: "This PC could not load the session's arena: …" (title "Arena not loaded"; Retry and Rejoin as usual). This rules out reconnection loops, endless loading and playing a different arena.
+7. **Promotion while loading.** A client that becomes the host while checking or receiving decides the arena with its own result.
+   - An unresolved request is resolved by it, so a migration during loading resumes the same descriptor.
+   - A resolved arena is kept when its result matches. Otherwise a new arena replaces it for everyone, since the new host has nobody to receive a layout from.
+
+**Per-player status:**
+- Each peer reports its loading stage to the host (rate-limited): generating, checking, receiving the layout or failed (`ArenaLoader.Stage`).
+- The stages are kept in the arena record (`p`, match.md); a player who has loaded has none.
+- The loading line shows them: "waiting for Bob (receiving the layout), Ann (generating)". F3 shows "resolved" and the layout and new-seed counters.
+
+**Measured (development PC):**
+- Layouts: 1.4–18.4 KB compressed (3.9–166 KB encoded), at most 21 chunks, over 48 seeds (6 per topology family); temples and cities compress best, mountains least.
+- Every encoded definition decoded to the same signature.
+- In the e2e pair (two runs; arena 1 has a random replacement seed) the client received layouts of 3.5 to 7.9 KB within one second of its request.
+
+**Test aids:** set only by tests, never by the game.
+- `ArenaLoader.test_mismatch`: arena serials whose client check counts as a mismatch.
+- `ArenaLoader.test_fail_generation`: the host's next generations fail.
+- `MatchArena.test_refuse_layout`: the host refuses every layout request.
+
+**Tests:**
+- Unit `test_arena_layout`:
+  - an arena survives encoding, chunking and decoding with its signature;
+  - 11 hostile forms are refused (empty, header only, declared sizes 0, above the limit and above the content, truncated, garbage, oversized, a list, a non-arena dictionary, an encoded object);
+  - another signature and no signature are refused, and an oversized definition is not encoded.
+- Unit `test_arena_verification` (a scripted arbiter):
+  - a client builds its own result once the identical resolution arrives, after waiting for it;
+  - a mismatch builds the host's layout after one request;
+  - a real signature mismatch with a refused layout fails through the arbiter;
+  - a replaced request is reproduced;
+  - the host's failed seed is replaced through `host_resolved`, and the host gives up when told;
+  - a promoted client decides with its own result;
+  - no resolution, no layout and an invalid resolution end with errors.
+- Unit `test_arena_resolution` (MatchArena):
+  - the host's result resolves the request, and a fallback is announced;
+  - the host serves its layout in chunks, and refuses another arena or under the test refusal;
+  - stages appear in the loading line;
+  - a client verifies a received layout, and another arena's layout, a broken chunk and no host connection are errors;
+  - the failure policy reconnects at most once and never during the match load;
+  - a failed seed is replaced in place 3 times before the host gives up, and another request is regenerated;
+  - a resolved arena the host cannot build is replaced by a new arena.
+- Unit `test_match_arena`: the `p` wire form, 7 more malformed forms refused (29 in all), the largest record 1008 bytes.
+- ENet e2e pairs `mis_gen` and `fail_gen` (testing_diagnostics.md).
+
+**Decisions:** PBZ-089:
+- **Generate in parallel, then verify.** Clients generate the request in parallel and compare the full resolved descriptor afterwards, instead of waiting for the host and then reproducing. In the normal case this adds no latency.
+- **Seed replacement.** A failed host seed is replaced in place before resolution, because nobody can hold the arena yet. A resolved arena is replaced by a new arena serial.
+- **Layout wire form.** `var_to_bytes` plus Zstandard in `SnapshotTransfer` chunks, rather than a custom format: only plain values are decoded, and the canonical signature verifies the result. Measured layouts need at most 21 chunks.
+- **Failure recovery.** A failed client reconnects through the inherited recovery loop, once per arena. A failure during the match load leaves, following the inherited rule that there is no recovery during the match load.
+- **Timeouts are constants.** The waits are technical network limits (like StateSync's acknowledgement timeout), not balance values.
+
+**Outstanding checks:**
+- The layout transfer over real EOS P2P, and a real mismatch between two different PCs: HUMAN TEST REQUIRED (playtest stage 2, desktop and laptop). The chunks are `SnapshotTransfer`'s, which already carry snapshots over EOS.
+- Host migration during a generated arena's load: the new-host paths are unit-tested; the e2e migration groups come with the M07 recovery tasks.
+- The loading screen's presentation of the stages (PBZ-147).
 
 ## Graybox development arena (PBZ-176)
 

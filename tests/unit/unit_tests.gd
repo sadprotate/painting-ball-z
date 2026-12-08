@@ -5114,7 +5114,8 @@ func test_match_phases() -> void:
 ## with the late players recorded), late loads, in-play gates, older and newer replicas.
 func test_match_arena() -> void:
 	var A := MatchArena
-	var good := {a = 3, r = 7, s = "res://maps/graybox_arena.tscn", i = false, l = ["ua", "ub"], d = true, t = ["uc"], g = PackedByteArray(), m = 77}
+	var good := {a = 3, r = 7, s = "res://maps/graybox_arena.tscn", i = false, l = ["ua", "ub"], d = true, t = ["uc"], g = PackedByteArray(), m = 77,
+		p = {"uc": ArenaLoader.Stage.TRANSFERRING}}
 	var request_bytes := GenDescriptor.create(GenDescriptor.SEED_MAX, 8).to_bytes()
 	var broken_bytes := request_bytes.duplicate()
 	broken_bytes[0] = 99
@@ -5122,22 +5123,35 @@ func test_match_arena() -> void:
 		and MatchArena.validate(good.merged({s = GeneratedArena.SCENE, g = request_bytes}, true)) == "",
 		"arena: a well-formed state is accepted (a scene, or the generated arena with its descriptor)")
 	var many: Array = []
+	var many_progress := {}
 	for i in 65:
 		many.append("u%d" % i)
+		many_progress["u%d" % i] = ArenaLoader.Stage.GENERATING
 	var hostile: Array = [null, [], "x", good.merged({a = -1}, true), good.merged({a = 1.5}, true), good.merged({r = 1 << 41}, true),
 		good.merged({s = 5}, true), good.merged({s = "user://x.tscn"}, true), good.merged({s = "res://x.gd"}, true),
 		good.merged({s = "res://" + "a".repeat(300) + ".tscn"}, true), good.merged({i = 1}, true), good.merged({d = "yes"}, true),
 		good.merged({l = "ua"}, true), good.merged({t = [5]}, true), good.merged({l = [""]}, true), good.merged({l = many}, true),
 		good.merged({g = "PBZ-1"}, true), good.merged({g = broken_bytes}, true), good.merged({g = PackedByteArray(range(200))}, true),
-		good.merged({m = -1}, true), good.merged({m = 1.5}, true), {a = 3, r = 7, s = "", i = false, l = [], d = true, t = []}]
+		good.merged({m = -1}, true), good.merged({m = 1.5}, true), {a = 3, r = 7, s = "", i = false, l = [], d = true, t = []},
+		good.merged({p = "x"}, true), good.merged({p = {"uc": 9}}, true), good.merged({p = {"uc": ArenaLoader.Stage.DONE}}, true),
+		good.merged({p = {"": 2}}, true), good.merged({p = {"uc": "2"}}, true), good.merged({p = many_progress}, true),
+		{a = 3, r = 7, s = "", i = false, l = [], d = true, t = [], g = PackedByteArray(), m = 0}]
 	var refused := hostile.filter(func(h: Variant) -> bool: return MatchArena.validate(h) != "")
 	var eight: Array = []
 	for i in 8:
 		eight.append("0002%028d" % i)
-	var full := good.merged({l = eight, t = eight, s = GeneratedArena.SCENE, g = GenDescriptor.create(GenDescriptor.SEED_MAX, 8).resolved(7, true, PackedByteArray(range(16))).to_bytes()}, true)
-	check(refused.size() == hostile.size() and MatchArena.validate(full) == "" and var_to_bytes(full).size() < EOS_PACKET_LIMIT - RPC_HEADROOM,
-		"arena: %d of %d malformed forms refused; eight players fit one message (%d bytes)" % [refused.size(), hostile.size(),
-		var_to_bytes(full).size()])
+	var eight_progress := {}
+	for user: String in eight:
+		eight_progress[user] = ArenaLoader.Stage.TRANSFERRING
+	# Loaded players are neither late nor loading (MatchArena._host_mark), so the largest records are
+	# everyone loaded, or everyone late and still loading.
+	var resolved_bytes := GenDescriptor.create(GenDescriptor.SEED_MAX, 8).resolved(7, true, PackedByteArray(range(16))).to_bytes()
+	var all_loaded := good.merged({l = eight, t = [], p = {}, s = GeneratedArena.SCENE, g = resolved_bytes}, true)
+	var all_loading := good.merged({l = [], t = eight, p = eight_progress, s = GeneratedArena.SCENE, g = resolved_bytes}, true)
+	var largest := maxi(var_to_bytes(all_loaded).size(), var_to_bytes(all_loading).size())
+	check(refused.size() == hostile.size() and MatchArena.validate(all_loaded) == "" and MatchArena.validate(all_loading) == ""
+		and largest < EOS_PACKET_LIMIT - RPC_HEADROOM,
+		"arena: %d of %d malformed forms refused; eight players fit one message (at most %d bytes)" % [refused.size(), hostile.size(), largest])
 	check(MatchPhases.timings_from_args(PackedStringArray(["--arena-timeout=2.5"])) == {arena = 2.5}
 		and MatchPhases.timings_from_args(PackedStringArray(["--arena-timeout=-1", "--arena-timeout=x"])).is_empty(),
 		"arena: the developer load timeout from --arena-timeout")
@@ -9406,6 +9420,352 @@ func test_generated_arena() -> void:
 		"generated arena: a cancelled load finishes its generation in the background, delivers nothing and frees itself (%d frames)" % waited)
 
 
+## PBZ-089 (GEN-17): the wire form of an arena layout (ArenaLayout): an arena survives encoding,
+## chunking and decoding with its signature; hostile forms are refused before anything is built.
+func test_arena_layout() -> void:
+	var made := ArenaGenerator.standard().generate(GenDescriptor.create(8901, 6))
+	var sig := made.descriptor.signature
+	var raw_size := var_to_bytes(made.definition).size()
+	var bytes := ArenaLayout.encode(made.definition)
+	var chunks := SnapshotTransfer.split(bytes, 5)
+	var receiver := SnapshotTransfer.Receiver.new()
+	var status := SnapshotTransfer.Status.PROGRESS
+	for chunk in chunks:
+		status = receiver.push(chunk, 0)
+	var back := ArenaLayout.decode(receiver.result(), sig)
+	check(made.ok() and not bytes.is_empty() and status == SnapshotTransfer.Status.COMPLETE and back.has("definition")
+		and CanonicalWriter.signature_of(back.definition) == sig and bytes.size() < raw_size,
+		"layout: an arena survives encoding, chunking and decoding with its signature (%d bytes in %d chunks, %d encoded)" % [bytes.size(),
+		chunks.size(), raw_size])
+	var huge := bytes.duplicate()
+	huge.encode_u32(0, ArenaLayout.MAX_ENCODED + 1)
+	var zero := bytes.duplicate()
+	zero.encode_u32(0, 0)
+	var lies := bytes.duplicate()
+	lies.encode_u32(0, bytes.decode_u32(0) + 10)
+	var oversized := PackedByteArray()
+	oversized.resize(SnapshotTransfer.MAX_TOTAL + 1)
+	var hostile := {
+		empty = PackedByteArray(), header_only = PackedByteArray([0, 0, 0, 0]), huge = huge, zero = zero, lies = lies,
+		truncated = bytes.slice(0, bytes.size() >> 1), garbage = PackedByteArray(range(256)), oversized = oversized,
+		list = _layout_of(var_to_bytes([1, 2, 3])), not_arena = _layout_of(var_to_bytes({biome = 5})),
+		with_object = _layout_of(var_to_bytes_with_objects({biome = "rocky", thing = RefCounted.new()})),
+	}
+	var refused := PackedStringArray()
+	for key: String in hostile:
+		var got := ArenaLayout.decode(hostile[key], sig)
+		if got.has("error") and not got.has("definition"):
+			refused.append(key)
+	var wrong_sig := ArenaLayout.decode(bytes, PackedByteArray(range(16)))
+	var no_sig := ArenaLayout.decode(bytes, PackedByteArray())
+	var too_big := ArenaLayout.encode({blob = "x".repeat(ArenaLayout.MAX_ENCODED)})
+	check(refused.size() == hostile.size() and str(wrong_sig.get("error", "")).contains("signature") and no_sig.has("error") and too_big.is_empty(),
+		"layout: %d of %d hostile forms refused, another signature and none refused, an oversized definition not encoded (%s)" % [refused.size(),
+		hostile.size(), str(wrong_sig.get("error", ""))])
+
+
+## Header + Zstandard of `raw` (a hand-made layout for hostile cases).
+func _layout_of(raw: PackedByteArray) -> PackedByteArray:
+	var out := PackedByteArray()
+	out.resize(ArenaLayout.HEADER)
+	out.encode_u32(0, raw.size())
+	out.append_array(raw.compress(FileAccess.COMPRESSION_ZSTD))
+	return out
+
+
+## PBZ-089 (GEN-01, GEN-04, GEN-17): ArenaLoader's verification against the host's resolution,
+## with a scripted arbiter: a client builds its own result only when it equals the resolved
+## descriptor, after waiting for it; a mismatch gets the host's layout once; a refused or late
+## layout, or no resolution, fails the load through the arbiter; a replaced request is
+## reproduced; the host's loader follows host_resolved (a new seed, giving up) and a client
+## promoted while it waits decides the arena itself.
+func test_arena_verification() -> void:
+	var gen := ArenaGenerator.standard()
+	var request := GenDescriptor.create(8902, 4)
+	var host_made := gen.generate(request)
+	var host_bytes := host_made.descriptor.to_bytes()
+	var other := GenDescriptor.create(8903, 4)
+	var other_made := gen.generate(other)
+	var G := ArenaLoader.Stage.GENERATING
+	var C := ArenaLoader.Stage.CHECKING
+	var T := ArenaLoader.Stage.TRANSFERRING
+	var record := func(serial: int, d: GenDescriptor) -> Dictionary:
+		return {serial = serial, scene = GeneratedArena.SCENE, descriptor = d.to_bytes()}
+	# The client's own result, once the host's resolution arrives.
+	var f1 := FakeArbiter.new()
+	var waited := [0]
+	var r1 := await _verify_load(record.call(41, request), f1, func(_frame: int) -> void:
+			if f1.stages.has(C) and f1.resolved.is_empty():
+				waited[0] += 1
+				if waited[0] >= 5:
+					f1.resolved = host_bytes)
+	var w1 := r1.world as GeneratedArena
+	check(w1 != null and r1.error == "" and w1.descriptor.to_bytes() == host_bytes and not w1.from_layout and f1.requests == 0
+		and f1.stages == [G, C] and waited[0] >= 5 and f1.failures.is_empty(),
+		"verification: a client builds its own result once the host's identical resolution arrives (waited %d frames; %s)" % [waited[0], r1.error])
+	_free_world(r1)
+	# A mismatch (simulated): one layout request, the host's layout is built.
+	ArenaLoader.test_mismatch = [42]
+	var f2 := FakeArbiter.new()
+	f2.resolved = host_bytes
+	var r2 := await _verify_load(record.call(42, request), f2, func(_frame: int) -> void:
+			if f2.requests > 0 and f2.layout_answer.is_empty():
+				f2.layout_answer = {definition = host_made.definition, bytes = 4321})
+	var w2 := r2.world as GeneratedArena
+	check(w2 != null and w2.from_layout and r2.from_layout and w2.descriptor.to_bytes() == host_bytes and f2.requests == 1 and f2.stages == [G, C, T]
+		and ArenaLoader.test_mismatch.is_empty() and str(r2.mismatch).contains("simulated") and w2.generation_summary.contains("layout received"),
+		"verification: a mismatch builds the host's layout after one request (%s)" % (w2.generation_summary if w2 else str(r2.error)))
+	_free_world(r2)
+	# A real mismatch (the host resolved another signature) whose layout is refused: an explicit failure.
+	var f3 := FakeArbiter.new()
+	f3.resolved = request.resolved(host_made.descriptor.attempt, host_made.descriptor.fallback, PackedByteArray(range(16))).to_bytes()
+	f3.layout_answer = {serial = 43, error = "refused: test"}
+	var r3 := await _verify_load(record.call(43, request), f3)
+	check(r3.world == null and str(r3.error).contains("refused: test") and f3.requests == 1 and f3.failures.size() == 1
+		and int(f3.failures[0][0]) == 43 and str(r3.mismatch).contains("signature"),
+		"verification: a signature mismatch whose layout is refused fails the load through the arbiter (%s; %s)" % [r3.error, r3.mismatch])
+	# The host replaced the request (a new seed): the client reproduces the resolved arena.
+	var f4 := FakeArbiter.new()
+	f4.resolved = other_made.descriptor.to_bytes()
+	var r4 := await _verify_load(record.call(44, request), f4)
+	var w4 := r4.world as GeneratedArena
+	check(w4 != null and w4.descriptor.seed_value == 8903 and w4.descriptor.to_bytes() == f4.resolved and int(r4.restarts) == 1
+		and f4.stages == [G, C, G, C] and f4.requests == 0,
+		"verification: a client reproduces the host's replaced request (%s)" % str(r4.error))
+	_free_world(r4)
+	# The host: a failed generation (simulated) gets a new seed from host_resolved, then builds it.
+	ArenaLoader.test_fail_generation = 1
+	var f5 := FakeArbiter.new()
+	f5.host = true
+	f5.answers = [{retry = other.to_bytes()}]
+	var r5 := await _verify_load(record.call(45, request), f5)
+	var w5 := r5.world as GeneratedArena
+	check(w5 != null and w5.descriptor.seed_value == 8903 and w5.descriptor.is_resolved() and f5.host_results.size() == 2
+		and not bool(f5.host_results[0][1]) and str(f5.host_results[0][2]).contains("simulated") and bool(f5.host_results[1][1])
+		and ArenaLoader.test_fail_generation == 0 and f5.stages == [G, G],
+		"verification: the host's failed seed is replaced through host_resolved and the new one built (%s)" % str(f5.host_results))
+	_free_world(r5)
+	# The host gives up: an explicit error through the arbiter.
+	var f6 := FakeArbiter.new()
+	f6.host = true
+	f6.answers = [{error = "no playable arena (test)"}]
+	var r6 := await _verify_load(record.call(46, request), f6)
+	check(r6.world == null and r6.error == "no playable arena (test)" and f6.failures.size() == 1,
+		"verification: the host's loader stops when no playable arena is left")
+	# Promoted while waiting for the resolution: this PC decides the arena.
+	var f7 := FakeArbiter.new()
+	var r7 := await _verify_load(record.call(47, request), f7, func(_frame: int) -> void:
+			if f7.stages.has(C):
+				f7.host = true)
+	var w7 := r7.world as GeneratedArena
+	check(w7 != null and f7.host_results.size() == 1 and w7.descriptor.to_bytes() == host_bytes and f7.requests == 0,
+		"verification: a client promoted while it waits decides the arena with its own result (%s)" % str(r7.error))
+	_free_world(r7)
+	# No resolution, no layout: bounded waits.
+	var f8 := FakeArbiter.new()
+	var r8 := await _verify_load(record.call(48, request), f8, Callable(), 300)
+	ArenaLoader.test_mismatch = [49]
+	var f9 := FakeArbiter.new()
+	f9.resolved = host_bytes
+	var r9 := await _verify_load(record.call(49, request), f9, Callable(), 20000, 300)
+	var f10 := FakeArbiter.new()
+	f10.resolved = PackedByteArray([1, 2, 3])
+	var r10 := await _verify_load(record.call(50, request), f10)
+	ArenaLoader.test_mismatch = []
+	check(str(r8.error).contains("did not confirm") and str(r9.error).contains("did not arrive") and f9.requests == 1
+		and str(r10.error).contains("invalid") and f8.failures.size() == 1 and f9.failures.size() == 1 and f10.failures.size() == 1,
+		"verification: no resolution, no layout or an invalid resolution end the load with an error (%s | %s | %s)" % [r8.error, r9.error, r10.error])
+
+
+## Runs an ArenaLoader with `arbiter` on `record`; `on_frame(frame)` runs every frame while it loads.
+## {world, error, from_layout, restarts, mismatch, frames}.
+func _verify_load(record: Dictionary, arbiter: ArenaLoader.Arbiter, on_frame := Callable(), resolution_ms := 20000,
+		layout_ms := 20000) -> Dictionary:
+	var loader := ArenaLoader.new()
+	loader.arbiter = arbiter
+	loader.resolution_timeout_msec = resolution_ms
+	loader.layout_timeout_msec = layout_ms
+	var out := {world = null, error = "timed out", from_layout = false, restarts = 0, mismatch = "", done = false}
+	loader.finished.connect(func(w: MatchWorld, e: String) -> void:
+		out.world = w
+		out.error = e
+		out.from_layout = loader.from_layout
+		out.restarts = loader.restarts
+		out.mismatch = loader.mismatch
+		out.done = true)
+	add_child(loader)
+	loader.start(record)
+	var frames := 0
+	var deadline := Time.get_ticks_msec() + 30000
+	while not out.done and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+		frames += 1
+		if on_frame.is_valid():
+			on_frame.call(frames)
+	out.frames = frames
+	return out
+
+
+func _free_world(load_result: Dictionary) -> void:
+	if load_result.world is Node:
+		(load_result.world as Node).free()
+
+
+## PBZ-089 (GEN-04, GEN-14, GEN-17): MatchArena's resolution and transfer, host and client: the
+## host's own result resolves the arena (replicated, valid); the host serves its layout in chunks
+## that a client reassembles and verifies; another arena's layout and broken chunks are rejected;
+## each player's loading stage shows in the loading line; a failed seed is replaced in place a
+## bounded number of times, a resolved arena the host cannot build by a new arena; a client's
+## second failure of one arena leaves instead of reconnecting again.
+func test_arena_resolution() -> void:
+	var A := MatchArena
+	var saved_ids := GameState.ids.capture()
+	var was_host := Session.is_host
+	var was_state := Session.state
+	var saved_roster := Session.roster.duplicate(true)
+	var saved_user := Online.provider.local_user_id if Online.provider else ""
+	var saved_seed := MatchArena.test_seed
+	var saved_match := Session.match_id
+	var saved_timings := MatchPhases.test_timings.duplicate()
+	if Online.provider:
+		Online.provider.local_user_id = "ua"
+	var me := Session.local_user_id()
+	Session.roster.clear()
+	for entry: Array in [[me, 0], ["ub", 1], ["uc", 2]]:
+		Session.roster[str(entry[0])] = {user_id = str(entry[0]), name = "n-" + str(entry[0]), order = int(entry[1])}
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	Session.match_id = 5150
+	MatchArena.test_seed = 8910
+	MatchPhases.test_timings = {arena = 30.0}
+	A._reset_state()
+	var requested: Array = []
+	var on_requested := func(arena: Dictionary) -> void: requested.append(int(arena.serial))
+	A.arena_requested.connect(on_requested)
+	var resolved_before := int(A.stats.resolved)
+	var chat_before := Session.chat_history.size()
+	A._host_new_arena(false)
+	var first := A.serial
+	var request := GenDescriptor.from_bytes(A.descriptor)
+	var unresolved := A.resolution(first).is_empty()
+	var made := ArenaGenerator.standard().generate(request)
+	made.status = GenResult.Status.FALLBACK  # as if the fallback had been used: announced to everyone
+	var answer := A.host_resolved(first, made)
+	var announced := Session.chat_history.slice(chat_before).any(func(e: Dictionary) -> bool:
+			return str(e.get("kind", "")) == "system" and str(e.get("text", "")).contains("fallback"))
+	check(unresolved and answer.is_empty() and A.resolution(first) == made.descriptor.to_bytes() and A.resolution(first + 1).is_empty()
+		and int(A.stats.resolved) == resolved_before + 1 and MatchArena.validate(A._capture_state()) == "" and A.describe().contains("resolved")
+		and announced,
+		"resolution: the host's own result resolves the arena's request, a fallback is announced to everyone (%s)" % A.describe())
+	# The host's layout: chunks that reassemble into the resolved arena; refusals with a reason.
+	var chunks: Variant = A.host_layout_chunks(first)
+	var receiver := SnapshotTransfer.Receiver.new()
+	var layout_bytes := PackedByteArray()
+	if chunks is Array:
+		for chunk: PackedByteArray in chunks:
+			receiver.push(chunk, 0)
+		layout_bytes = receiver.result()
+	var decoded := ArenaLayout.decode(layout_bytes, made.descriptor.signature)
+	var stale_refused: Variant = A.host_layout_chunks(first + 1)
+	MatchArena.test_refuse_layout = true
+	var test_refused: Variant = A.host_layout_chunks(first)
+	MatchArena.test_refuse_layout = false
+	check(chunks is Array and decoded.has("definition") and stale_refused is String and test_refused is String,
+		"resolution: the host serves its resolved arena's layout in chunks; another arena or a refusal gives a reason (%s)" % str(stale_refused))
+	# Loading stages in the loading line; a loaded player has none.
+	A._host_progress("ub", ArenaLoader.Stage.TRANSFERRING)
+	A._host_progress("uc", ArenaLoader.Stage.GENERATING)
+	var line := A.waiting_text()
+	var valid_with_progress := MatchArena.validate(A._capture_state()) == ""
+	A._host_mark("ub")
+	check(line.contains("n-ub (receiving the layout)") and line.contains("n-uc (generating)") and valid_with_progress
+		and not A.progress.has("ub") and A.progress.has("uc"),
+		"resolution: each loading player's stage shows in the loading line (%s)" % line)
+	# A client: the replicated resolution, the layout completing into the arena, rejected transfers.
+	var host_state: Dictionary = A._capture_state()
+	Session.is_host = false
+	A._restore_state(host_state, false)
+	A._layout_wanted = first
+	A._layout_result = {}
+	A._layout_receiver = SnapshotTransfer.Receiver.new()
+	for chunk: Variant in (chunks if chunks is Array else []):
+		A.receive_layout_chunk(chunk)
+	var got := A.layout(first)
+	var not_this := A.layout(first + 1)
+	var wrong := ArenaGenerator.standard().generate(GenDescriptor.create(8911, 3))
+	A._layout_result = {}
+	A._layout_receiver = SnapshotTransfer.Receiver.new()
+	for chunk in SnapshotTransfer.split(ArenaLayout.encode(wrong.definition), 77):
+		A.receive_layout_chunk(chunk)
+	var wrong_got := A.layout(first)
+	A._layout_result = {}
+	A._layout_receiver = SnapshotTransfer.Receiver.new()
+	A.receive_layout_chunk(PackedByteArray([1, 2, 3]))
+	var broken_got := A.layout(first)
+	A.request_layout(first)
+	var offline := A.layout(first)
+	check(got.has("definition") and int(got.get("bytes", 0)) == layout_bytes.size() and not_this.is_empty()
+		and CanonicalWriter.signature_of(got.get("definition", {})) == made.descriptor.signature
+		and str(wrong_got.get("error", "")).contains("signature") and broken_got.has("error") and str(offline.get("error", "")).contains("no connection"),
+		"resolution: a client verifies the received layout against the resolution; another arena's, a broken chunk and no host are errors (%s | %s)" % [
+		str(wrong_got.get("error", "")), str(broken_got.get("error", ""))])
+	# The failure policy: never a second reconnection for the same arena, none during the match load.
+	A._failed_key = ""
+	var first_action := A.failure_action(first)
+	var second_action := A.failure_action(first)
+	Session.state = Session.State.LOADING
+	var match_load_action := A.failure_action(first + 5)
+	Session.state = Session.State.ACTIVE
+	A._failed_key = ""
+	check(first_action in ["reconnect", "leave"] and second_action == "leave" and match_load_action == "leave",
+		"resolution: a client's failed arena reconnects at most once, never during the match load (%s, %s, %s)" % [first_action, second_action, match_load_action])
+	# Host: a failed seed is replaced in place (same arena) at most MAX_REGENERATIONS times.
+	Session.is_host = true
+	A._host_new_arena(false)
+	var second := A.serial
+	var original := A.descriptor
+	var answers: Array = []
+	for k in MatchArena.MAX_REGENERATIONS + 1:
+		var failed := GenResult.new()
+		failed.descriptor = GenDescriptor.from_bytes(A.descriptor)
+		failed.error = "test failure %d" % k
+		answers.append(A.host_resolved(second, failed))
+	var retried := answers.slice(0, MatchArena.MAX_REGENERATIONS).all(func(a: Dictionary) -> bool: return a.has("retry"))
+	var new_seed: bool = retried and GenDescriptor.from_bytes(answers[0].retry).seed_value != GenDescriptor.from_bytes(original).seed_value
+	var another := A.host_resolved(second, wrong)
+	check(A.serial == second and retried and new_seed and (answers[-1] as Dictionary).has("error") and not GenDescriptor.from_bytes(A.descriptor).is_resolved()
+		and A.regenerations == MatchArena.MAX_REGENERATIONS + 1 and another.get("retry", PackedByteArray()) == A.descriptor,
+		"resolution: a failed seed gets a new seed in place %d times, then the host gives up; another request's result is regenerated (%s)" % [
+		MatchArena.MAX_REGENERATIONS, str(answers[-1].get("error", ""))])
+	# Host: a resolved arena it cannot build (a new host's mismatch) is replaced by a new arena.
+	A._host_new_arena(false)
+	var third := A.serial
+	var third_made := ArenaGenerator.standard().generate(GenDescriptor.from_bytes(A.descriptor))
+	A.host_resolved(third, third_made)
+	requested.clear()
+	var corrupt := GenResult.new()
+	corrupt.descriptor = GenDescriptor.from_bytes(A.descriptor)
+	corrupt.error = "signature mismatch (test)"
+	var replaced := A.host_resolved(third, corrupt)
+	var stale := A.host_resolved(third, third_made)
+	check(replaced.has("error") and A.serial == third + 1 and requested == [third + 1] and A.regenerations == 1 and A.resolution(third + 1).is_empty()
+		and stale.is_empty(),
+		"resolution: a resolved arena the host cannot build is replaced by a new arena for everyone (requested %s)" % str(requested))
+	A.arena_requested.disconnect(on_requested)
+	A._reset_state()
+	A._failed_key = ""
+	MatchArena.test_seed = saved_seed
+	MatchPhases.test_timings = saved_timings
+	Session.match_id = saved_match
+	Session.is_host = was_host
+	Session.state = was_state
+	Session.roster = saved_roster
+	if Online.provider:
+		Online.provider.local_user_id = saved_user
+	GameState.ids.restore(saved_ids)
+	WorldSync.clear_teleport_carry()
+
+
 ## Runs an ArenaLoader on `record`: [world or null, error, frames while loading, generation ms, nodes ms].
 func _load_arena(record: Dictionary) -> Array:
 	var loader := ArenaLoader.new()
@@ -9428,3 +9788,39 @@ func _load_arena(record: Dictionary) -> Array:
 	if not done[0]:
 		out[1] = "timed out"
 	return out
+
+
+## PBZ-089: a scripted arena authority for ArenaLoader tests (test_arena_verification).
+class FakeArbiter:
+	extends ArenaLoader.Arbiter
+	var host := false
+	var resolved := PackedByteArray()
+	var answers: Array = []  # host_resolved answers in order (then {})
+	var layout_answer: Dictionary = {}
+	var host_results: Array = []  # [descriptor bytes, ok, error] per host_resolved call
+	var stages: Array = []
+	var requests := 0
+	var failures: Array = []
+
+	func is_host() -> bool:
+		return host
+
+	func host_resolved(_arena_serial: int, made: GenResult) -> Dictionary:
+		host_results.append([made.descriptor.to_bytes() if made.descriptor != null else PackedByteArray(), made.ok(), made.error])
+		var next: Dictionary = answers.pop_front() if not answers.is_empty() else {}
+		return next
+
+	func resolution(_arena_serial: int) -> PackedByteArray:
+		return resolved
+
+	func request_layout(_arena_serial: int) -> void:
+		requests += 1
+
+	func layout(_arena_serial: int) -> Dictionary:
+		return layout_answer
+
+	func progress(_arena_serial: int, loading_stage: int) -> void:
+		stages.append(loading_stage)
+
+	func failed(arena_serial: int, error: String) -> void:
+		failures.append([arena_serial, error])

@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`88/177 completed | 49.7% | 0 in progress | 0 blocked | 89 pending | human validation pending: 62 tasks`
+`89/177 completed | 50.3% | 0 in progress | 0 blocked | 88 pending | human validation pending: 63 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 88 | |
+| Completed | 89 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 89 | Includes deferred tasks |
+| Pending (remaining) | 88 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 62 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 63 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 49.7% | |
+| Overall completion | 50.3% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M04 |
-| Current task | PBZ-089 |
-| Last completed task | PBZ-088 |
-| Next eligible task | PBZ-089 |
+| Current task | PBZ-090 |
+| Last completed task | PBZ-089 |
+| Next eligible task | PBZ-090 |
 | Latest checkpoint commit | M04 checkpoint (recorded with PBZ-078; regression on `08a45ef`; Milestones "M04") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -52,14 +52,14 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M02 | Movement and player representation | 15 | 15 | 100.0% |
 | M03 | Weapons and combat primitives | 23 | 23 | 100.0% |
 | M04 | Session lifecycle and economy | 23 | 23 | 100.0% |
-| M05 | Procedural generation foundation | 20 | 15 | 75.0% |
+| M05 | Procedural generation foundation | 20 | 16 | 80.0% |
 | M06 | Hazards, portals and objectives | 19 | 0 | 0.0% |
 | M07 | Multiplayer recovery and integration | 12 | 0 | 0.0% |
 | M08 | Presentation, art and interface | 21 | 0 | 0.0% |
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **88** | **49.7%** |
+| **Total** | | **177** | **89** | **50.3%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -161,8 +161,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-085 | M05 | PBZ-084 | GEN-05, EQ-07 | completed | test_gen_spawns PASS (slots on open walkable ground, clear capsule, off lava, own refill stations, clear views, walking routes re-checked on geometry, determinism); generation regression tests PASS; compile 246/0; 60-seed sweep all families generated | `5a57896` | Spawn, respawn view and refill in generated arenas in game (PBZ-088); spawn spread and fairness feel: HUMAN TEST REQUIRED |
 | PBZ-086 | M05 | PBZ-085 | GEN-05, GEN-11 | completed | test_gen_reach PASS; player_probe reach-model lanes 6/6 PASS; generation and balance regressions PASS; compile 248/0; 480-arena sweep all generated | `87a4237` | Gravity-specific validation once arenas select gravity (PBZ-093); traversal feel and whether tags match perceived difficulty: HUMAN TEST REQUIRED |
 | PBZ-087 | M05 | PBZ-086 | GEN-04 | completed | unit test_gen_diagnostics (fallback for 2–8 players validated and reproduced; notices, summaries, reports, times; mismatch; sweeps) + test_gen_stages, compile 249/0; gen_sweep 1000 seeds: 1000 generated, 0 fallback, 0 failed, 228 ms mean | `aff127e` | fallback notice to every player and summary in log/F3/F5 (PBZ-088/089, PBZ-153); fallback acceptance: HUMAN TEST REQUIRED |
-| PBZ-088 | M05 | PBZ-087 | GEN-15 | completed | unit test_generated_arena + test_match_arena, full unit 148 (gen_streams regression from PBZ-087 fixed), compile 252/0; ENet e2e gen (also with App), arena, falls, phases, gameplay_ui, session_ui PASS | (this commit) | GPU look of generated arenas NOT RUN (headless); real EOS on generated arenas, slow PCs and eight players: HUMAN TEST REQUIRED; reconnection/migration on generated arenas (PBZ-089, M07) |
-| PBZ-089 | M05 | PBZ-088 | GEN-01, GEN-14, GEN-17 | pending | — | — | — |
+| PBZ-088 | M05 | PBZ-087 | GEN-15 | completed | unit test_generated_arena + test_match_arena, full unit 148 (gen_streams regression from PBZ-087 fixed), compile 252/0; ENet e2e gen (also with App), arena, falls, phases, gameplay_ui, session_ui PASS | `4ca51fb` | GPU look of generated arenas NOT RUN (headless); real EOS on generated arenas, slow PCs and eight players: HUMAN TEST REQUIRED; reconnection/migration on generated arenas (PBZ-089, M07) |
+| PBZ-089 | M05 | PBZ-088 | GEN-01, GEN-14, GEN-17 | completed | unit test_arena_layout, test_arena_verification, test_arena_resolution, test_match_arena; full unit 151/0; compile 253/0; ENet e2e mis_gen (host seed replaced and announced, layouts of arenas 1 and 2), fail_gen (refused layout: notice, reconnection keeping the place, reproduction), gen (also with App), arena, phases PASS | (this commit) | layout transfer over real EOS P2P and a real mismatch between two PCs: HUMAN TEST REQUIRED; host migration during a generated arena load (M07 e2e groups); loading-screen presentation of the stages (PBZ-147) |
 | PBZ-090 | M05 | PBZ-089 | GEN-03 | pending | — | — | — |
 | PBZ-091 | M05 | PBZ-090 | GEN-03 | pending | — | — | — |
 | PBZ-092 | M05 | PBZ-091 | GEN-03, GEN-15 | pending | — | — | — |
@@ -362,6 +362,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-086 | GEN-05, GEN-11 | unit `test_gen_reach` (model values at 1×/2.5×/0.1×, purchasable maximum in the profile; synthetic layout tagged exactly at three gravities; walled courtyard = trap; flight paths; stage passes/rejects trap, stranded spawn, cornered main area; 4 generated arenas per family reproduce their record, no trap) PASS; player_probe reach-model lanes 6/6 PASS (model reaches cleared with margin at 1× and 2.5×), PLAYER_PROBE 0 failures; gen_spawns, gen_stages, gen_descriptor, gen_streams, gen_selection, gen_topology, terrain_kit, arena_look, gen_hazards (density sample 40 → 120 arenas), balance ×4 PASS; compile 248/0; sweep 60 seeds × 8 families all generated, 141–333 ms per arena; arena_map --reach=1 sheets at 1× and 2.5× reviewed | PASS |
 | PBZ-087 | GEN-04 | unit `test_gen_diagnostics` (vetoed pipeline → fallback for 2–8 players: open grassland floor, no lava, enough spawns, main share 1, identical and reproduced; fallback/failure/generated notices, summaries, per-stage counts, reports, times; reproduction mismatch; sweep counts, reason kinds, mixed standard sweep) + `test_gen_stages`, compile 249/0; `tools/gen_sweep.gd --seeds=1000`: 1000/1000 generated, 0 fallback, 0 failed, 5 rejected candidates (islands extent), 228 ms mean, 588 ms p95, 1.48 s worst | PASS |
 | PBZ-088 | GEN-15 | unit `test_generated_arena` (one arena per family: shapes, look, lava, bounds, gravity, spawn markers, stations, respawn views, ground collision; teardown leaves no collision or world; 5 rebuilds with unchanged object/node/resource/orphan counts; refused definitions; default respawn view; ArenaLoader worker generation with frames running, reproduction, scene load, refusals, cancel) + `test_match_arena` (descriptor and match in the record, developer seed sequence, current-match record), full unit suite 148 tests (`test_gen_streams` had failed since PBZ-087: clock reads in arena_generator.gd; fixed here, then PASS with gen_diagnostics, gen_stages, generated_arena), compile 252/0; ENet e2e `host_gen:client_gen` (3 generated arenas from seeds 4100–4102, same seeds and signatures on both peers, previous worlds freed, 0 stale colliders, players at spawn inside their stations) also with `--e2e-with-app`; `arena`, `falls`, `phases`, `gameplay_ui`, `session_ui` pairs | PASS |
+| PBZ-089 | GEN-01, GEN-14, GEN-17 | unit `test_arena_layout` (round trip through transfer chunks with the signature; 11 hostile forms, another and no signature refused; an oversized definition not encoded) + `test_arena_verification` (scripted arbiter: a client's own result after waiting for the identical resolution; a mismatch builds the host's layout after one request; a refused layout fails through the arbiter; a replaced request is reproduced; the host's failed seed replaced through host_resolved and the give-up; a promoted client decides; no resolution, no layout and an invalid resolution end with errors) + `test_arena_resolution` (host resolution and fallback announcement, layout chunks and refusals, loading stages in the loading line, client layout verification and rejections, failure policy once per arena and never in the match load, 3 in-place new seeds then give up, a resolved arena replaced by a new one) + `test_match_arena` (`p` forms, 29 malformed forms refused, largest record 1008 bytes), full unit suite 151 (test_generated_arena failed in the full suite at first: leftover session state made its standalone loads wait for a host resolution; fixed by giving only MatchArena records, with a match id, the session arbiter) tests, compile 253/0; ENet e2e `host_mis_gen:client_mis_gen` (host seed replaced and announced, layouts of arenas 1 and 2 sent and built, the client's transfer stage seen on the host, same seeds and signatures) and `host_fail_gen:client_fail_gen` (refused layout: notice, failed stage on the host, reconnection keeping the place, arena 2 reproduced, same arenas); `gen` (also with `--e2e-with-app`), `arena`, `phases` pairs | PASS |
 
 ## Technical decisions
 
@@ -457,6 +458,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-086 | Route graph over walk-grid regions with a conservative ballistic model (0.85 height, 0.75 distance, box flight paths; baseline = running jump, skilled = + air dodge, upgrade = purchasable maximum), checked against the real character; void edges count as escapes; traps ≥ 2 m² and main share < 0.5 reject; movement values joined the generation profile (all seeds re-rolled; test_gen_hazards' density sample raised to 120 arenas because 40 left its bound to chance) |
 | PBZ-087 | Fallback = the same stages with conservative choices (most likely size, middle diameter, grassland, plain open floor, no lava; spawns and reach validated as usual), signed and reproduced like any candidate; wall-clock diagnostics never influence the definition (work units bound candidates); sweep reasons grouped by stage and by kind with numbers masked | generation.md "Rejections, fallback and diagnostics (PBZ-087)" |
 | PBZ-088 | Generation on a WorkerThreadPool task and nodes on the main thread (ArenaLoader); every peer generates from the replicated request until PBZ-089 replicates the resolved result; the arena record carries the descriptor and the match id (section version 2) so a match load never builds the previous match's arena; generated arenas became game/match_scene, the graybox stays the gameplay e2e fixture; development lava and pad looks; generation code reads no clock (timing by ArenaLoader and GenSweep, which moved to game/arena; work per candidate instead of time) | generation.md "Arena instantiation and teardown (PBZ-088)" |
+| PBZ-089 | Clients generate the request in parallel and compare the full resolved descriptor with the host's afterwards (no added latency); a failed host seed is replaced in place before resolution (nobody can hold the arena yet), a resolved arena by a new serial; one layout transfer (var_to_bytes + Zstandard in SnapshotTransfer chunks, verified by the canonical signature), then an explicit error and one reconnection per arena through the recovery loop (a match-load failure leaves: inherited rule); per-player loading stages in the arena record (section version 3); the network waits are constants; the arena record size check became the real worst case (loaded players are neither late nor loading) | generation.md "Descriptor replication and signature verification (PBZ-089)" |
 
 ## Outstanding questions
 

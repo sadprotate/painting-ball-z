@@ -105,7 +105,7 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 | File | Content |
 | --- | --- |
 | `game/match/match_arena.gd` (autoload `MatchArena`, a `GameSystem` after `MatchPhases`) | The current arena, its load barrier and timeout, late loaders, placement at the spawns; section `match_arena` |
-| `ui/app.gd` (`_load_world`, `_on_arena_requested`), e2e harness (`_build_world_without_app`) | World loaders: drop the match world, build the new arena through `ArenaLoader` (PBZ-088), `MatchArena.report_loaded(serial)` |
+| `ui/app.gd` (`_load_world`, `_on_arena_requested`), e2e harness (`_build_world_without_app`) | World loaders: drop the match world, build the new arena through `ArenaLoader` (PBZ-088; verified against the host's resolution, PBZ-089), `MatchArena.report_loaded(serial)` |
 | `net/world_sync.gd` | `world_changed`, `arena_tag`, `map_identity()`, the teleport carry, the in-play gates on movement states |
 
 **Sequence:**
@@ -114,26 +114,47 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 - Barrier (`barrier_passed`, host; `MatchPhases.arena_ready`): the host's own world first (it simulates the round), then every connected player who is not away. Otherwise the timeout `arena_load_timeout_seconds` (45 s, BALANCE.md §2; developer `--arena-timeout=S`) releases the round: the players still loading are recorded as `late` (warning log), and the round starts without them.
 - A player whose world does not hold the current arena is not in play (`in_play`): the host ignores its movement states, and Combat neither hits nor pushes it. Its own PC sends no states until its world holds the arena (`world_current`). When it reports, it joins the round (`late_loads`, log) like a returning participant, never as a late join.
 - Placement: once the host's world holds the arena, each loaded client is teleported once to its fixed spawn (`MatchWorld.assigned_spawn`). The new teleport sequence continues from the previous world's records (`WorldSync.carry_teleports`), so states sent from the old arena carry an older sequence and are ignored. Nothing of an old arena moves anyone in the new one, and the match hold anchors at the spawn. The host spawns itself through its own world load.
-- A world load failure leaves the match ("The match scene could not be loaded.", inherited App behaviour). Return to the lobby or the end of the session clears the local arena and its tag.
+- PBZ-089 (generation.md "Descriptor replication and signature verification"):
+  - the host's own generation resolves each generated arena (`host_resolved`: the resolved descriptor replaces the request in the record; a fallback is announced to everyone);
+  - a seed the host cannot generate gets a new random seed in place, at most `MAX_REGENERATIONS` (3) times, then everyone returns to the lobby;
+  - clients build their own result only when it equals the resolution, else the host's layout (one transfer);
+  - every peer reports its loading stage to the host (`report_progress`).
+- A failed load (`load_failed`):
+  - on the host: everyone returns to the lobby with the error;
+  - on a client: a notice and a reconnection that keeps its place, or, the second time for the same arena or during the match load, leaving with the error;
+  - a hand-made match scene that cannot be loaded leaves the match (inherited App behaviour).
+- Return to the lobby or the end of the session clears the local arena and its tag.
 
 **Arena identity:** `WorldSync.map_identity()` is the scene path plus `#a<serial>` of the arena this peer's world holds; snapshot envelopes carry it as `map`. A late-join or reconnection snapshot of another arena is applied with its session scope only: the world comes from the joiner's own load. A host takeover whose handover snapshot names another arena continues the world from its own replica (log "World continues from this PC's replica …").
 
-**Authority and replication:** host-authoritative. Wire form `{a serial, r round serial, s scene, i initial, l loaded users, d released, t late users, g descriptor bytes, m match}` (`g`, `m` since PBZ-088, section version 2): reliable, under 1 KB with eight players and a resolved descriptor, one message. It is validated by `MatchArena.validate` (ranges, a `res://….tscn` scene, booleans, at most 64 valid user ids per list, an empty or decodable descriptor of at most 128 bytes, a match id), and older serials are ignored.
+**Authority and replication:** host-authoritative.
+- Wire form `{a serial, r round serial, s scene, i initial, l loaded users, d released, t late users, g descriptor bytes, m match, p loading stages}`:
+  - `g` and `m` since PBZ-088; `p` (user id → `ArenaLoader.Stage`, generating to failed) since PBZ-089, section version 3;
+  - `g` holds the request until the host resolves it, then the resolved descriptor.
+- Size: loaded players are neither late nor loading, so the largest record (eight players late and still loading, a resolved descriptor) is 1008 bytes, one reliable message.
+- Validation (`MatchArena.validate`): ranges, a `res://….tscn` scene, booleans, at most 64 valid user ids per list and in `p` with known stages, an empty or decodable descriptor of at most 128 bytes, a match id. Older serials are ignored.
+- Client requests (PBZ-089), each with the identity taken from the sender and a rate limit:
+  - `_rpc_progress(serial, stage)`;
+  - `_rpc_layout_request(serial)`, answered by paced `_rpc_layout_chunk` chunks or `_rpc_layout_refused(serial, reason)`.
 
 **Recovery:** section `match_arena` (SESSION, after `match_phases`).
 - A new host continues the same arena with its own timeout window, and the players the previous host had marked loaded keep their places.
 - The new host counts itself loaded if its world holds the arena; otherwise it loads the arena itself.
-- Clients report their loaded arena again to a new host (`re_reports`), so a migration during loading resumes the same arena.
+- Clients report their loaded arena again to a new host (`re_reports`), so a migration during loading resumes the same arena. PBZ-089: a client promoted while it loads resolves an unresolved request itself (the same descriptor), keeps a resolved one when its result matches, and otherwise replaces it with a new arena; a pending layout request goes to the new host.
 - A reconnecting PC tags its world with the current arena as soon as it holds both (its world and the arena state, in either order), so the world sections of its recovery snapshot apply; a player who was still loading when it dropped is placed at its spawn when it returns.
 
 **Diagnostics:**
-- F3: "Arena: arena 3 (round 3, seed 0000-0000-0080C) · this PC ready · loaded 2 · waiting for Bob · released · 1 late · map generated_arena.tscn#a3" (a hand-made scene shows its file name instead of the seed).
-- HUD loading line (placeholder until PBZ-148): "Round 3 of 10 · preparing the arena · waiting for Bob".
+- F3: "Arena: arena 3 (round 3, seed 0000-0000-0080C, resolved) · this PC ready · loaded 2 · waiting for Bob (receiving the layout) · released · 1 late · built from the host's layout · map generated_arena.tscn#a3" (a hand-made scene shows its file name instead of the seed; the host adds "layouts sent N · new seeds N").
+- HUD loading line (placeholder until PBZ-148): "Round 3 of 10 · preparing the arena · waiting for Bob (generating)".
 - Logs: `[match] Arena N for round serial R: …`, `Loading arena N …`, the timeout warning, and "… loaded arena N late and joins the round."
+- PBZ-089 logs:
+  - `Arena N resolved by the host: <summary>.`;
+  - the new-seed warning, the mismatch warning with both identities, and layout request, send, receive and refusal lines;
+  - "<name> could not load arena N." on the host, and the client's failure with its action (reconnect or leave).
 
 **Tests:**
 - Unit `test_match_arena` covers:
-  - the wire form, with 16 malformed forms refused and eight players fitting one message;
+  - the wire form, with 29 malformed forms refused (descriptor, match and loading stages included) and the largest record fitting one message;
   - `--arena-timeout`;
   - the barrier: it waits for the host, then for every connected player except the away one, until the timeout; it then releases the round with the late player out of play, and a late load joins;
   - a stale report is ignored;
@@ -152,7 +173,8 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
   - the lobby clears the arena.
 
   The impairment (`--net-impair`) delays movement messages only, not the reliable load reports. Since PBZ-088 it plays the graybox fixture (`--match-scene` set by the harness); generated arenas per round: the `gen` pair (generation.md "Arena instantiation and teardown").
-- Not covered here: a slow load through the real App loader (the App path runs only for the match load in `gameplay_ui`, whose rounds last an hour); reconnection and host changes in a later arena (the recovery and migration groups play in the first arena; the M07 recovery tasks cover the phases); a slow client PC over real EOS: HUMAN TEST REQUIRED.
+- PBZ-089: units `test_arena_resolution` and `test_arena_verification`, ENet pairs `mis_gen` and `fail_gen` (a reconnection in arena 2 after a failed load; generation.md "Descriptor replication and signature verification").
+- Not covered here: a slow load through the real App loader (the App path runs only for the match load in `gameplay_ui`, whose rounds last an hour); host changes in a later arena (the migration groups play in the first arena; the M07 recovery tasks cover the phases); a slow client PC over real EOS: HUMAN TEST REQUIRED.
 
 **Decisions:** PBZ-179:
 - One host-owned `GameSystem` beside the phase machine; MatchPhases only asks it whether LOADING may end.

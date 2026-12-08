@@ -26,7 +26,22 @@ extends GameSystem
 ## PBZ-088: the record also carries the match it belongs to (Session.match_id), so a world loader
 ## starting a match load can tell the current match's arena from the previous match's
 ## (current_arena(), match_arena()); ArenaLoader builds a generated arena from the descriptor on
-## every peer (PBZ-089 replicates the host's resolved result and handles mismatches).
+## every peer.
+##
+## PBZ-089 (GEN-01, GEN-04, GEN-14, GEN-17; generation.md "Descriptor replication and signature
+## verification"): the host's own generation decides each arena. Its ArenaLoader hands the result
+## to host_resolved(): the record's request becomes the resolved descriptor (candidate, fallback
+## flag, signature), replicated to everyone, with a fallback announced to every player. Until
+## then nobody can have built the arena, so a seed the host cannot generate is replaced in place
+## by a new random seed (at most MAX_REGENERATIONS times, announced; then everyone returns to the
+## lobby with the error). Clients generate the same request meanwhile and build their own result
+## only when it equals the resolved descriptor; otherwise they receive the host's layout once
+## (ArenaLayout, SnapshotTransfer chunks, paced). A load that still fails is explicit: a notice
+## and a reconnection that keeps the player's place (the recovery loop; the arena is then
+## reproduced from the resolved record), or, the second time for the same arena or when no
+## reconnection is possible, leaving with the error (load_failed). Each player's loading stage
+## (generating, checking, receiving the layout, failed) is reported to the host and replicated
+## for the loading line and F3.
 ##
 ## Recovery (section "match_arena", after "match_phases"): a new host continues with the same
 ## arena (a migration during loading resumes the same descriptor), restarts the timeout window,
@@ -48,11 +63,17 @@ const MAX_SERIAL := 1 << 40
 const MAX_SCENE_PATH := 256
 const MAX_TRACKED := 64
 const MAX_MATCH_ID := 1 << 31
+## PBZ-089: new seeds the host tries for one arena after failed generations before it gives up.
+const MAX_REGENERATIONS := 3
+## PBZ-089: layout chunks the host sends per frame (a layout is at most about 21 chunks).
+const LAYOUT_CHUNKS_PER_FRAME := 4
 
 ## PBZ-088 developer and test aid: the seed of the session's first generated arena (each later
 ## arena takes the next seed), from `--arena-seed=<seed code, number or phrase>` in developer mode;
 ## -1 = a random seed per arena (the normal rule).
 static var test_seed := _cli_seed()
+## PBZ-089 test aid (e2e; never set by the game): the host refuses every layout request.
+static var test_refuse_layout := false
 
 ## Arena instances in this session (0 = none yet); the current arena's id.
 var serial := 0
@@ -72,12 +93,28 @@ var loaded: Array[String] = []
 var released := false
 ## Users still loading when the timeout released the round.
 var late: Array[String] = []
+## PBZ-089: each loading player's stage (ArenaLoader.Stage: generating, checking, receiving the
+## layout, failed; the host's view, replicated; players who loaded the arena have none).
+var progress: Dictionary = {}
+## Host, PBZ-089: failed generations of the current arena replaced by a new seed.
+var regenerations := 0
 ## The arena this peer's own world holds (0 = none).
 var local_serial := 0
-var stats := {arenas = 0, reloads = 0, timeouts = 0, late_loads = 0, re_reports = 0, stale_reports = 0, placed = 0}
+var stats := {arenas = 0, reloads = 0, timeouts = 0, late_loads = 0, re_reports = 0, stale_reports = 0, placed = 0,
+	resolved = 0, regenerations = 0, layouts_sent = 0, layouts_refused = 0, layout_requests = 0, layouts_received = 0,
+	layout_errors = 0, load_failures = 0, reconnects = 0}
 var _began_at := 0.0  # host: this PC's ms at which loading of the current arena began
 var _pending := 0  # the arena this peer's world loader is building (0 = none)
 var _placed: Dictionary = {}  # host: users put at their spawn in the current arena
+var _layout_serial := 0  # host: the arena whose resolved definition is kept for transfers
+var _layout_definition: Dictionary = {}
+var _layout_bytes := PackedByteArray()  # host: its ArenaLayout form (encoded on the first request)
+var _layout_id := 0  # host: transfer ids
+var _layout_queue: Array = []  # host: [peer, chunk] still to send (paced)
+var _layout_wanted := 0  # client: the arena whose layout this PC requested
+var _layout_result: Dictionary = {}  # client: {serial, definition, bytes} or {serial, error}
+var _layout_receiver := SnapshotTransfer.Receiver.new()
+var _failed_key := ""  # client: "match:arena" whose load already failed once (kept across the reconnection)
 
 
 func _ready() -> void:
@@ -85,7 +122,9 @@ func _ready() -> void:
 	MatchPhases.arena_ready = barrier_passed
 	MatchPhases.phase_changed.connect(_on_phase)
 	Session.state_changed.connect(_on_match_state)
-	Session.host_changed.connect(func(_user: String) -> void: _report_again.call_deferred())
+	Session.host_changed.connect(func(_user: String) -> void:
+			_report_again.call_deferred()
+			_request_layout_again.call_deferred())
 	WorldSync.world_changed.connect(_on_world)
 
 
@@ -97,14 +136,14 @@ func _section_depends() -> Array:
 	return ["session", "game_ids", "match_phases"]
 
 
-## 2: PBZ-088 added the descriptor and the match.
+## 2: PBZ-088 added the descriptor and the match; 3: PBZ-089 the loading stages.
 func _section_version() -> int:
-	return 2
+	return 3
 
 
 func _capture_state() -> Variant:
 	return {a = serial, r = round_id, s = scene, i = initial, l = loaded.duplicate(), d = released, t = late.duplicate(),
-		g = descriptor, m = match_id}
+		g = descriptor, m = match_id, p = progress.duplicate()}
 
 
 func _validate_state(data: Variant) -> String:
@@ -133,6 +172,11 @@ static func validate(data: Variant) -> String:
 		for user: Variant in d[key]:
 			if not Wire.is_user_id(user):
 				return "arena player list malformed"
+	if not d.get("p") is Dictionary or (d.p as Dictionary).size() > MAX_TRACKED:
+		return "arena loading status malformed"
+	for user: Variant in d.p:
+		if not Wire.is_user_id(user) or not Wire.is_int_in((d.p as Dictionary)[user], ArenaLoader.Stage.GENERATING, ArenaLoader.Stage.FAILED):
+			return "arena loading status malformed"
 	return ""
 
 
@@ -150,11 +194,17 @@ func _restore_state(data: Variant, as_host: bool) -> void:
 	loaded.assign((d.l as Array).map(func(u: Variant) -> String: return str(u)))
 	released = bool(d.d)
 	late.assign((d.t as Array).map(func(u: Variant) -> String: return str(u)))
+	progress = (d.p as Dictionary).duplicate()
 	if as_host:
 		# A new host: its own timeout window; the players the previous host had placed keep their
 		# places (the recovery restores them); this PC counts as loaded if its world holds the arena.
+		# Its layout for transfers comes from its own world or loader (_host_layout).
 		_began_at = Time.get_ticks_msec()
 		_placed.clear()
+		_layout_serial = 0
+		_layout_definition = {}
+		_layout_bytes = PackedByteArray()
+		_layout_queue.clear()
 		for user: String in loaded:
 			_placed[user] = true
 		if local_serial == serial and serial > 0 and not loaded.has(Session.local_user_id()):
@@ -177,10 +227,19 @@ func _reset_state() -> void:
 	loaded.clear()
 	released = false
 	late.clear()
+	progress.clear()
+	regenerations = 0
 	local_serial = 0
 	_began_at = 0.0
 	_pending = 0
 	_placed.clear()
+	_layout_serial = 0
+	_layout_definition = {}
+	_layout_bytes = PackedByteArray()
+	_layout_queue.clear()
+	_layout_wanted = 0
+	_layout_result = {}
+	_layout_receiver = SnapshotTransfer.Receiver.new()
 	WorldSync.arena_tag = ""
 	WorldSync.clear_teleport_carry()
 
@@ -230,6 +289,15 @@ func match_arena() -> Dictionary:
 	return current_arena()
 
 
+## PBZ-089: the host's resolved descriptor bytes of arena `arena_serial` (empty while the host is
+## still generating it, for a hand-made scene and for another arena).
+func resolution(arena_serial: int) -> PackedByteArray:
+	if arena_serial != serial or arena_serial == 0 or descriptor.is_empty():
+		return PackedByteArray()
+	var d := GenDescriptor.from_bytes(descriptor)
+	return descriptor if d != null and d.is_resolved() else PackedByteArray()
+
+
 ## "seed 0000-0007-BF6HA" for a generated arena, else the scene's file name.
 func arena_name() -> String:
 	if descriptor.is_empty():
@@ -243,17 +311,25 @@ func describe() -> String:
 	if serial == 0:
 		return "none"
 	var names := waiting_text()
-	return "arena %d (round %d, %s%s) · this PC %s · loaded %d%s%s%s" % [serial, round_id, arena_name(),
-		", match load" if initial else "", "ready" if local_serial == serial else "loading", loaded.size(),
-		(" · waiting for " + names) if names != "" else "", " · released" if released else "",
-		(" · %d late" % late.size()) if not late.is_empty() else ""]
+	var world := WorldSync.world as GeneratedArena
+	var extra := ""
+	if local_serial == serial and world != null and world.from_layout:
+		extra += " · built from the host's layout"
+	if stats.layouts_sent > 0 or stats.regenerations > 0:
+		extra += " · layouts sent %d · new seeds %d" % [stats.layouts_sent, stats.regenerations]
+	return "arena %d (round %d, %s%s%s) · this PC %s · loaded %d%s%s%s%s" % [serial, round_id, arena_name(),
+		", match load" if initial else "", ", resolved" if not resolution(serial).is_empty() else "",
+		"ready" if local_serial == serial else "loading", loaded.size(), (" · waiting for " + names) if names != "" else "",
+		" · released" if released else "", (" · %d late" % late.size()) if not late.is_empty() else "", extra]
 
 
-## Players still loading, by name ("" when nobody), for the HUD's loading line.
+## Players still loading, by name with their stage ("" when nobody), for the HUD's loading line:
+## "Bob (receiving the layout), Ann (generating)".
 func waiting_text() -> String:
 	var names := PackedStringArray()
 	for user: String in waiting_for():
-		names.append(_name(user))
+		var at := int(progress.get(user, 0))
+		names.append(_name(user) + ((" (%s)" % ArenaLoader.stage_text(at)) if at > 0 else ""))
 	return ", ".join(names)
 
 
@@ -338,6 +414,111 @@ func _on_match_state(state: Session.State) -> void:
 		arena_changed.emit()
 
 
+## PBZ-089, every peer: this PC's loading stage of arena `arena_serial` (ArenaLoader.Stage), for
+## the host's per-player status.
+func report_progress(arena_serial: int, loading_stage: int) -> void:
+	if arena_serial != serial or arena_serial == 0:
+		return
+	if Session.is_host:
+		_host_progress(Session.local_user_id(), loading_stage)
+	elif Session.link_up():
+		_rpc_progress.rpc_id(1, arena_serial, loading_stage)
+
+
+## PBZ-089, client: asks the host for its layout of arena `arena_serial` (ArenaLoader, once per
+## load); layout() then delivers it or the error.
+func request_layout(arena_serial: int) -> void:
+	_layout_wanted = arena_serial
+	_layout_result = {}
+	_layout_receiver = SnapshotTransfer.Receiver.new()
+	stats.layout_requests += 1
+	if Session.is_host or not Session.link_up():
+		_layout_result = {serial = arena_serial, error = "no connection to the host"}
+		return
+	AppLog.info("match", "Requesting the host's layout of arena %d." % arena_serial)
+	_rpc_layout_request.rpc_id(1, arena_serial)
+
+
+## Client: {} while the layout of arena `arena_serial` is on its way, then {serial, definition,
+## bytes} or {serial, error}.
+func layout(arena_serial: int) -> Dictionary:
+	return _layout_result if int(_layout_result.get("serial", 0)) == arena_serial and arena_serial > 0 else {}
+
+
+## Client: one chunk of the requested layout; once complete it must decode to the resolved arena.
+func receive_layout_chunk(chunk: Variant) -> void:
+	if Session.is_host or _layout_wanted == 0 or _layout_wanted != serial or not _layout_result.is_empty() \
+			or not chunk is PackedByteArray or (chunk as PackedByteArray).size() > SnapshotTransfer.HEADER_SIZE + SnapshotTransfer.CHUNK_PAYLOAD:
+		return
+	var status := _layout_receiver.push(chunk, Time.get_ticks_msec())
+	if status == SnapshotTransfer.Status.REJECTED:
+		_layout_result = {serial = _layout_wanted, error = _layout_receiver.last_error}
+	elif status == SnapshotTransfer.Status.COMPLETE:
+		var bytes := _layout_receiver.result()
+		var host_view := GenDescriptor.from_bytes(resolution(_layout_wanted))
+		var got := ArenaLayout.decode(bytes, host_view.signature if host_view != null else PackedByteArray())
+		got.serial = _layout_wanted
+		got.bytes = bytes.size()
+		_layout_result = got
+	else:
+		return
+	if _layout_result.has("error"):
+		stats.layout_errors += 1
+		AppLog.warn("match", "The host's layout of arena %d was rejected: %s." % [_layout_wanted, _layout_result.error])
+	else:
+		stats.layouts_received += 1
+		AppLog.info("match", "Received the host's layout of arena %d (%d bytes)." % [_layout_wanted, int(_layout_result.bytes)])
+
+
+## PBZ-089, every peer: the world loader could not build arena `arena_serial` (ArenaLoader, after
+## the load finished). The host returns everyone to the lobby with the error (it cannot run the
+## round). A client says so and reconnects, keeping its place; the second failure of the same
+## arena, or a failure no reconnection can follow (the match load), leaves with the error.
+func load_failed(arena_serial: int, error: String) -> void:
+	stats.load_failures += 1
+	if arena_serial != serial or arena_serial == 0 or not Session.is_in_session():
+		return  # another arena meanwhile, or the session ended
+	if _pending == arena_serial:
+		_pending = 0
+	if Session.is_host:
+		var text := "The host could not build the arena (%s)." % error.trim_suffix(".")
+		AppLog.error("match", text)
+		if Session.state in [Session.State.STARTING, Session.State.LOADING, Session.State.ACTIVE]:
+			Session.system_message(text + " Everyone returns to the lobby.")
+			Session.return_to_lobby()
+		return
+	report_progress(arena_serial, ArenaLoader.Stage.FAILED)
+	var action := failure_action(arena_serial)
+	AppLog.error("match", "Arena %d could not be loaded on this PC: %s (%s)." % [arena_serial, error, action])
+	if action == "reconnect":
+		stats.reconnects += 1
+		Session.local_notice("This PC could not load the arena (%s). Reconnecting to the host." % error.trim_suffix("."))
+		await get_tree().create_timer(0.25, true, false, true).timeout  # the failed status reaches the host first
+		if Session.is_in_session() and not Session.is_host and serial == arena_serial:
+			Session.recovery_node.host_link_lost("the arena could not be loaded")
+	else:
+		Session.leave("This PC could not load the session's arena: %s." % error.trim_suffix("."), "Arena not loaded")
+
+
+## Client: "reconnect" the first time an arena of this match fails on this PC while a reconnection
+## can restore its place, else "leave" (never a reconnection loop).
+func failure_action(arena_serial: int) -> String:
+	var key := "%d:%d" % [match_id, arena_serial]
+	var first := _failed_key != key
+	_failed_key = key
+	var can_reconnect := Session.state == Session.State.ACTIVE and Session.reconnect_enabled() \
+			and Session.recovery.can_enter(RecoveryState.Phase.INTERRUPTED)
+	return "reconnect" if first and can_reconnect else "leave"
+
+
+## Client: a layout request still unanswered when the host changed goes to the new host.
+func _request_layout_again() -> void:
+	if Session.is_host or _layout_wanted == 0 or _layout_wanted != serial or not _layout_result.is_empty() or not Session.link_up():
+		return
+	_layout_receiver = SnapshotTransfer.Receiver.new()
+	_rpc_layout_request.rpc_id(1, _layout_wanted)
+
+
 ## Client: a new host does not know what this PC reported to the previous one.
 func _report_again() -> void:
 	if Session.is_host or serial == 0 or local_serial != serial or initial or not Session.link_up():
@@ -354,16 +535,21 @@ func _on_phase(phase: PhaseMachine.Phase, _previous: PhaseMachine.Phase) -> void
 
 
 ## Host: the arena of the round that is beginning. `is_initial`: loaded by the match load.
-func _host_new_arena(is_initial: bool) -> void:
+## `replacement` (PBZ-089): replaces a resolved arena this host cannot build (same round; its
+## regeneration count continues).
+func _host_new_arena(is_initial: bool, replacement := false) -> void:
 	serial = mini(serial + 1, MAX_SERIAL)
 	round_id = GameState.round_id()
 	scene = Session.world_scene()
 	match_id = Session.match_id
-	descriptor = _next_descriptor() if ArenaLoader.is_generated(scene) else PackedByteArray()
+	descriptor = _next_descriptor(replacement) if ArenaLoader.is_generated(scene) else PackedByteArray()
 	initial = is_initial
 	loaded.clear()
 	late.clear()
+	progress.clear()
 	_placed.clear()
+	if not replacement:
+		regenerations = 0
 	released = false
 	_began_at = Time.get_ticks_msec()
 	stats.arenas += 1
@@ -409,6 +595,7 @@ func _host_mark(user: String) -> void:
 	if loaded.has(user):
 		return
 	loaded.append(user)
+	progress.erase(user)
 	if late.has(user):
 		late.erase(user)
 		stats.late_loads += 1
@@ -450,15 +637,175 @@ func _name(user: String) -> String:
 
 ## Host, PBZ-088: the generation request of a new arena: a random seed (or the developer seed
 ## sequence) for the connected players (2–8; the size weighting input, GenDescriptor.players).
-func _next_descriptor() -> PackedByteArray:
+## `replacement` (PBZ-089): always a random seed (the replaced seed failed).
+func _next_descriptor(replacement := false) -> PackedByteArray:
 	var players := 0
 	for entry: Dictionary in Session.roster_list():
 		if not bool(entry.get("away", false)):
 			players += 1
 	var seed_value := GenDescriptor.random_seed()
-	if test_seed >= 0:
+	if test_seed >= 0 and not replacement:
 		seed_value = (test_seed + maxi(serial - 1, 0)) & GenDescriptor.SEED_MAX
 	return GenDescriptor.create(seed_value, clampi(players, GenDescriptor.MIN_PLAYERS, GenDescriptor.MAX_PLAYERS)).to_bytes()
+
+
+# --- Descriptor resolution and layout transfer (PBZ-089) ------------------------------------------
+
+## Host: its ArenaLoader generated `made` for arena `arena_serial`. {} = build it (the arena is
+## now resolved: replicated, a fallback announced); {retry = descriptor bytes} = generate that
+## request (this one failed and got a new seed, or the loader had an older request); {error} =
+## no playable arena (the loader fails and load_failed returns everyone to the lobby).
+func host_resolved(arena_serial: int, made: GenResult) -> Dictionary:
+	if not Session.is_host or arena_serial != serial or arena_serial == 0 or descriptor.is_empty():
+		return {}  # another arena meanwhile: its report is stale and the current one is loaded
+	var current := GenDescriptor.from_bytes(descriptor)
+	var usable := made != null and made.ok() and made.descriptor != null
+	var reason := "no result" if made == null else made.error
+	if made != null and made.descriptor != null and made.descriptor.request_bytes() != current.request_bytes():
+		return {retry = descriptor}  # the loader had another request: the current one (resolved: reproduced)
+	if current.is_resolved():
+		# Continued from a previous host (migration during loading) or loaded again: the recorded arena.
+		if usable and made.descriptor.to_bytes() == descriptor:
+			_keep_layout(made.definition)
+			return {}
+		return _host_replace(reason if not usable else "this PC's arena does not match the recorded signature", true)
+	if not usable:
+		return _host_replace(reason, false)
+	descriptor = made.descriptor.to_bytes()
+	_keep_layout(made.definition)
+	stats.resolved += 1
+	AppLog.info("match", "Arena %d resolved by the host: %s." % [serial, made.summary()])
+	if made.status == GenResult.Status.FALLBACK:
+		Session.system_message("%s (seed %s)" % [GenResult.FALLBACK_NOTICE.trim_suffix("."), GenDescriptor.seed_text(made.descriptor.seed_value)])
+	publish()
+	arena_changed.emit()
+	return {}
+
+
+## Host: the current arena's seed cannot be used: a new random seed, in place while nobody can
+## hold the arena yet (`was_resolved` false), else a new arena for everyone. After
+## MAX_REGENERATIONS new seeds: {error}.
+func _host_replace(reason: String, was_resolved: bool) -> Dictionary:
+	var old := GenDescriptor.from_bytes(descriptor)
+	var label := GenDescriptor.seed_text(old.seed_value) if old != null else "?"
+	regenerations += 1
+	if regenerations > MAX_REGENERATIONS or (was_resolved and Session.state != Session.State.ACTIVE):
+		var text := "No playable arena could be generated (seed %s: %s)" % [label, reason.trim_suffix(".")]
+		AppLog.error("match", text + ".")
+		return {error = text}
+	stats.regenerations += 1
+	AppLog.warn("match", "Arena %d: seed %s cannot be used (%s); a new seed replaces it (%d of %d)." % [serial, label, reason,
+		regenerations, MAX_REGENERATIONS])
+	Session.system_message("The arena of seed %s could not be generated, so a new seed is used." % label)
+	if was_resolved:
+		_host_new_arena(false, true)  # players may hold the recorded arena: everyone loads the new one
+		return {error = "the arena was replaced"}
+	descriptor = _next_descriptor(true)
+	progress.clear()
+	publish()
+	arena_changed.emit()
+	return {retry = descriptor}
+
+
+func _keep_layout(definition: Dictionary) -> void:
+	_layout_serial = serial
+	_layout_definition = definition
+	_layout_bytes = PackedByteArray()
+
+
+## Host: the current arena's layout bytes (ArenaLayout), from its loader's result or else from its
+## own world when that holds the resolved arena (a new host). Empty when it has none.
+func _host_layout() -> PackedByteArray:
+	if _layout_serial != serial:
+		var world := WorldSync.world as GeneratedArena
+		if resolution(serial).is_empty() or local_serial != serial or world == null or world.descriptor == null \
+				or world.descriptor.to_bytes() != descriptor:
+			return PackedByteArray()
+		_keep_layout(world.definition)
+	if _layout_bytes.is_empty():
+		_layout_bytes = ArenaLayout.encode(_layout_definition)
+	return _layout_bytes
+
+
+## Host: the chunks of the layout of arena `arena_serial` for one transfer, or why it is refused.
+func host_layout_chunks(arena_serial: int) -> Variant:
+	if test_refuse_layout:
+		return "the host refuses layout transfers (test)"
+	if arena_serial != serial or resolution(serial).is_empty():
+		return "that arena is not the host's current resolved arena"
+	var bytes := _host_layout()
+	if bytes.is_empty():
+		return "the host has no layout of this arena"
+	_layout_id += 1
+	var chunks := SnapshotTransfer.split(bytes, _layout_id)
+	if chunks.is_empty():
+		return "the layout is too large"
+	return chunks
+
+
+func _host_progress(user: String, loading_stage: int) -> void:
+	if loaded.has(user) or int(progress.get(user, 0)) == loading_stage:
+		return
+	progress[user] = loading_stage
+	if loading_stage == ArenaLoader.Stage.FAILED:
+		AppLog.warn("match", "%s could not load arena %d." % [_name(user), serial])
+	publish()
+	arena_changed.emit()
+
+
+## Host: layout chunks go out a few per frame, so a transfer never starves movement.
+func _process(_delta: float) -> void:
+	var sent := 0
+	while not _layout_queue.is_empty() and sent < LAYOUT_CHUNKS_PER_FRAME:
+		var item: Array = _layout_queue.pop_front()
+		sent += 1
+		if Session.is_host and multiplayer.has_multiplayer_peer() and multiplayer.get_peers().has(int(item[0])):
+			_rpc_layout_chunk.rpc_id(int(item[0]), item[1])
+
+
+## Client -> host: this PC's loading stage of arena `arena_serial`.
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_progress(arena_serial: Variant, loading_stage: Variant) -> void:
+	var user := request_user()
+	if user == "" or not allow_request(user, "arena_progress", 2.0, 8.0) or not Wire.is_int_in(arena_serial, 1, MAX_SERIAL) \
+			or not Wire.is_int_in(loading_stage, ArenaLoader.Stage.GENERATING, ArenaLoader.Stage.FAILED):
+		return
+	if int(arena_serial) == serial:
+		_host_progress(user, int(loading_stage))
+
+
+## Client -> host: send me your layout of arena `arena_serial` (my own generation did not match).
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_layout_request(arena_serial: Variant) -> void:
+	var user := request_user()
+	if user == "" or not Wire.is_int_in(arena_serial, 1, MAX_SERIAL):
+		return
+	var peer := multiplayer.get_remote_sender_id()
+	var answer: Variant = host_layout_chunks(int(arena_serial)) if allow_request(user, "arena_layout", 0.1, 3.0) else "too many layout requests"
+	if answer is String:
+		stats.layouts_refused += 1
+		AppLog.warn("match", "Layout of arena %d refused to %s: %s." % [int(arena_serial), _name(user), answer])
+		_rpc_layout_refused.rpc_id(peer, arena_serial, answer)
+		return
+	stats.layouts_sent += 1
+	var chunks: Array = answer
+	AppLog.info("match", "Sending the layout of arena %d to %s (%d bytes, %d chunks)." % [serial, _name(user), _layout_bytes.size(), chunks.size()])
+	for chunk: Variant in chunks:
+		_layout_queue.append([peer, chunk])
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_layout_chunk(chunk: Variant) -> void:
+	receive_layout_chunk(chunk)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_layout_refused(arena_serial: Variant, reason: Variant) -> void:
+	if Session.is_host or not Wire.is_int_in(arena_serial, 1, MAX_SERIAL) or int(arena_serial) != _layout_wanted or not _layout_result.is_empty():
+		return
+	stats.layout_errors += 1
+	_layout_result = {serial = _layout_wanted, error = "refused: %s" % str(reason).left(160)}
+	AppLog.warn("match", "The host refused the layout of arena %d: %s." % [_layout_wanted, str(reason).left(160)])
 
 
 static func _cli_seed() -> int:

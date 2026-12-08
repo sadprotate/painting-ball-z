@@ -41,6 +41,8 @@ var spawn_views := PackedVector3Array()
 ## The generation summary (GenResult.summary()) and the time the nodes took to build (µs).
 var generation_summary := ""
 var build_usec := 0
+## PBZ-089: built from the host's transferred layout instead of this PC's own generation.
+var from_layout := false
 
 
 ## Builds the arena's nodes from `arena_definition`; call before adding the arena to the tree.

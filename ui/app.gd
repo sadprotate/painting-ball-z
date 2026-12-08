@@ -489,14 +489,17 @@ func _on_world_built(world: MatchWorld, error: String) -> void:
 	_loader = null
 	if error != "" or world == null:
 		AppLog.error("app", "The match world could not be built: %s" % error)
+		if loader != null and loader.arbiter != null:
+			return  # PBZ-089: an arena of the session: MatchArena.load_failed reports it and reconnects or leaves
 		Session.leave(error if error != "" else "The match scene could not be loaded.")
 		return
 	if world is GeneratedArena:
 		var arena := world as GeneratedArena
-		AppLog.info("app", "Arena built: %s · generation %.0f ms (worker) · nodes %.0f ms." % [arena.generation_summary,
-			loader.generate_ms if loader else 0.0, loader.build_ms if loader else 0.0])
-		if loader and loader.result and loader.result.notice() != "":
-			AppLog.warn("app", loader.result.notice())
+		AppLog.info("app", "Arena built: %s · generation %.0f ms (worker)%s · nodes %.0f ms." % [arena.generation_summary,
+			loader.generate_ms if loader else 0.0, (" · layout %.0f ms" % loader.transfer_ms) if loader and loader.from_layout else "",
+			loader.build_ms if loader else 0.0])
+		if arena.descriptor.fallback:
+			AppLog.warn("app", GenResult.FALLBACK_NOTICE)
 	_world = world
 	_world_root.add_child(_world)
 	if _arena_serial > 0:

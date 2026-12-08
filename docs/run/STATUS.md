@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`111/177 completed | 62.7% | 0 in progress | 0 blocked | 66 pending | human validation pending: 85 tasks`
+`112/177 completed | 63.3% | 0 in progress | 0 blocked | 65 pending | human validation pending: 86 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 111 | |
+| Completed | 112 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 66 | Includes deferred tasks |
+| Pending (remaining) | 65 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 85 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 86 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 62.7% | |
+| Overall completion | 63.3% | |
 
 | Item | Value |
 | --- | --- |
-| Current milestone | M06 |
-| Current task | PBZ-111 |
-| Last completed task | PBZ-110 |
-| Next eligible task | PBZ-111 |
+| Current milestone | M07 |
+| Current task | PBZ-112 |
+| Last completed task | PBZ-111 |
+| Next eligible task | PBZ-112 |
 | Latest checkpoint commit | M05 checkpoint (recorded with PBZ-093; regression on `8a0c8d4`, pushed; Milestones "M05") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -53,13 +53,13 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M03 | Weapons and combat primitives | 23 | 23 | 100.0% |
 | M04 | Session lifecycle and economy | 23 | 23 | 100.0% |
 | M05 | Procedural generation foundation | 20 | 20 | 100.0% |
-| M06 | Hazards, portals and objectives | 19 | 18 | 94.7% |
+| M06 | Hazards, portals and objectives | 19 | 19 | 100.0% |
 | M07 | Multiplayer recovery and integration | 12 | 0 | 0.0% |
 | M08 | Presentation, art and interface | 21 | 0 | 0.0% |
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **111** | **62.7%** |
+| **Total** | | **177** | **112** | **63.3%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -185,8 +185,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-107 | M06 | PBZ-106 | OBJ-04 | completed | unit test_objective_relocation PASS (turns on the arena clock, exact split at a move, the fraction follows the hill, no stale occupancy, hitch credited per holder, previews and countdown); ENet relocate_gen PASS clean and impaired (7 awards zone0 then 3 zone1, 10121/10112 ms; impaired 10156/10141 ms; client preview, move, notice and HUD); hill_gen, test_objective_occupancy, test_gen_objectives PASS; compile 272/0 | `5685e48` | preview readability HUMAN TEST REQUIRED; live relocation across freeze or host change PBZ-114 |
 | PBZ-108 | M06 | PBZ-107 | CMB-18 | completed | unit test_objective_removal PASS (genuine exits outward, sideways, top; jitter, short stay, push before entry, old push, inward push, death, earlier life, team change refused; last pusher; relocation, teleport, stall no exits); ENet removal_gen PASS clean and impaired (one removal +8 for a Knockback 2 push, client alive outside; inward-push walk-out and unhit walk-out none); related units PASS; compile 273/0 | `511755f` | several attackers and sides on one hill, portals inside a zone, marker readability HUMAN TEST REQUIRED; live recovery PBZ-114 |
 | PBZ-109 | M06 | PBZ-108 | GEN-11, ECO-02 | completed | unit test_gen_loot PASS (profile and budget, out-of-range and negative plans refused, LootKit, controlled terrain placement by class, generated arenas, arena nodes); ENet loot_gen PASS clean and impaired (host and client pickups, simultaneous contact claimed once, nothing twice, client hides exactly the collected items); gen_sweep 200/200 with loot (97.0 % of budget placed); 12 generation ENet pairs PASS on the new arenas; full unit 173/173 after fixing test_gen_pads (swept platform paths) and test_objective_occupancy (session state isolation); compile 276/0 | `540cd1d` | loot placement and readability in play, hidden stashes, parkour treasures: HUMAN TEST REQUIRED; GPU look NOT RUN headless |
-| PBZ-110 | M06 | PBZ-109 | ECO-07, GEN-11 | completed | ENet loot_rounds_gen PASS clean and impaired (teammates with shared income over two rounds: each pickup claimed once and divided; away client not eligible, back with the same wallet, claims and hidden items; one notice per own pickup; no repeat pay; nothing after the round's end; the next arena fresh and paying once; round rewards once); ENet endless_gen with endless loot checks PASS; unit test_loot_pickups, test_wallet_accounting, test_shared_income PASS; compile 276/0 | (this commit) | several teams sharing income in a live session, notices' readability: HUMAN TEST REQUIRED; loot across a live host change PBZ-114, PBZ-120 |
-| PBZ-111 | M06 | PBZ-110 | GEN-14, GEN-15 | pending | — | — | — |
+| PBZ-110 | M06 | PBZ-109 | ECO-07, GEN-11 | completed | ENet loot_rounds_gen PASS clean and impaired (teammates with shared income over two rounds: each pickup claimed once and divided; away client not eligible, back with the same wallet, claims and hidden items; one notice per own pickup; no repeat pay; nothing after the round's end; the next arena fresh and paying once; round rewards once); ENet endless_gen with endless loot checks PASS; unit test_loot_pickups, test_wallet_accounting, test_shared_income PASS; compile 276/0 | `f7f87b7` | several teams sharing income in a live session, notices' readability: HUMAN TEST REQUIRED; loot across a live host change PBZ-114, PBZ-120 |
+| PBZ-111 | M06 | PBZ-110 | GEN-14, GEN-15 | completed | ENet full_gen PASS clean and with 80 ± 30 ms lag and 5 % loss (seed 4116 holding lava, pads, platforms, step bridges, portals, a hill and loot: hill points, a loot claim, a lava death and respawn and a bridge trigger survive a mid-map client reconnection with the same seed, signature and platforms on the arena clock; at round 2 (seed 4117) the old world freed, no stale collision, orphan nodes 0 → 0, bridges, hill and loot fresh, cycle points kept; lobby: world freed, no orphans) | (this commit) | HUMAN TEST REQUIRED: the same lifecycle with real EOS, more players and several reconnections |
 | PBZ-112 | M07 | PBZ-111 | NET-03, NET-06 | pending | — | — | — |
 | PBZ-113 | M07 | PBZ-112 | NET-03, ECO-11 | pending | — | — | — |
 | PBZ-114 | M07 | PBZ-113 | GEN-14, NET-06 | pending | — | — | — |
@@ -386,6 +386,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-108 | CMB-18 | unit `test_objective_removal` (one removal per genuine knockback exit: outward, sideways, out of the top; none for jitter within 2 s, a stay under 0.5 s, a push before entering, an old push, an inward push, a death, an earlier life, a team change; refusals counted by reason, pushes consumed; last pusher credited; relocation, host teleport and stall no exits; outward directions; angle configuration) PASS; ENet `removal_gen` (seed 4103: the client pushed out by one Knockback 2 shot, alive and outside: one removal +8 for zone0 and its life, ledger removals +1, REMOVAL feedback; walk-out after an inward push and unhit walk-out: none, counted inward and no hit; the client's ledger shows the removal) PASS clean and impaired (80 ± 30 ms, 5 % loss); units `test_objective_occupancy`, `test_objective_relocation`, `test_score_ledger`, `test_combat_feedback` PASS; compile probe 273 files, 0 failed | PASS (several attackers and sides on one hill, removal through portals in a zone, marker readability: HUMAN TEST REQUIRED; live recovery PBZ-114) |
 | PBZ-109 | GEN-11, ECO-02 | unit `test_gen_loot` (profile keys and budget formula, out-of-range and negative plans refused; LootKit volume, rewards, counts, twelve malformed records refused; controlled terrain: treasure on raised ground, stash under the roof, chests and loose on walking ground, apart and clear of spawn, lava and hill, within the budget, deterministic, no hard site and no site cases; 9 generated arenas valid, deterministic, clear, arena nodes and show_loot) PASS; ENet `loot_gen` (seed 4102: host pickup, client pickup, simultaneous contact claimed once by the first stable id, nothing twice, audit; the client hides exactly the collected items) PASS clean and impaired (80 ± 30 ms, 5 % loss); gen_sweep 200/200 (every arena with loot, 1 643 items, 97.0 % of the budget placed, no failure, mean 394 ms per arena); the 12 generation ENet pairs (gen, mis_gen, fail_gen, rot_gen, endless_gen, plat_gen, bridge_gen, lava_gen, portal_gen, hill_gen, relocate_gen, removal_gen) PASS on the new arenas; full unit suite 173/173 after two test fixes (`test_gen_pads` judged landings by a circle around a moving platform's path middle, now by its swept path; `test_objective_occupancy` assumed no session while earlier lobby tests leave `Session.state` at LOBBY, now sets and restores it); compile probe 276 files, 0 failed | PASS (loot placement and readability in play, hidden stashes, parkour treasures: HUMAN TEST REQUIRED; GPU look NOT RUN headless) |
 | PBZ-110 | ECO-07, GEN-11 | ENet `loot_rounds_gen` (teammates with shared income, two rounds, seed 4102: each pickup claimed once and divided 8/7; the client away after a dropped connection not eligible, back with the same wallet, claims and hidden items; one notice per own pickup; collected items pay nothing again; nothing collected after the round's end; the next arena (4 items) starts with every item shown and no claim and pays its stash once; round 1 rewards paid once) PASS clean and impaired (80 ± 30 ms, 5 % loss); ENet `endless_gen` with the endless loot checks (4 items, none shown, none collected) PASS; unit `test_loot_pickups` (six malformed announcements refused, a valid one heard once) PASS; units `test_wallet_accounting`, `test_shared_income` PASS; compile probe 276 files, 0 failed | PASS (several teams sharing income in a live session, notices' readability: HUMAN TEST REQUIRED; loot across a live host change PBZ-114, PBZ-120) |
+| PBZ-111 | GEN-14, GEN-15 | ENet `full_gen` (seed 4116 with every feature: hill occupancy, a loot pickup, an uncredited lava death and respawn, a bridge trigger; the client's reconnection keeps the same seed and signature, trigger time, claim, scores, death and platforms on the arena clock; at round 2 (seed 4117) the previous world freed, no stale collision, orphan nodes 0 → 0, bridges, hill and loot fresh on both peers, cycle points kept; lobby clean: 43 nodes, 0 orphans) PASS clean and with 80 ± 30 ms lag and 5 % loss; GEN-14/15 also covered by fail_gen, gen, rot_gen, endless_gen and the feature pairs (all PASS during PBZ-109); compile probe 276 files, 0 failed | PASS (host change during live combat with these features PBZ-114, PBZ-120; eight players and real EOS: HUMAN TEST REQUIRED) |
 
 ## Technical decisions
 
@@ -504,6 +505,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-108 | Objective removals (RemovalTracker, host, transient like chains): the victim's last enemy push (the knockback actually sent, on its life, landed while it was inside) within 2 s before an exit from a zone that stayed active, after at least 0.5 s inside, credits the pusher once (`OBJECTIVE_REMOVAL`, 8 points); refused for an ordinary departure, an old push, a short stay, a team change, a push pointing more than `removal_max_push_angle` (120°, added) into the zone from the exit's side (a voluntary exit), the same attacker, victim and zone within 2 s; relocation, deaths, host teleports and stalls are no exits; a credited push is consumed. Direction is judged against the exit's side so a push through the zone still counts | objectives.md "Removals (PBZ-108)" |
 | PBZ-109 | Loot (GenLootStage, last stage; LootPickups autoload): the budget and a plan (a parkour treasure with chance 0.6, 0–2 hidden stashes, 1–2 chests or lockers, trimmed to the budget) are drawn before the terrain is read; items go on reach-model sites with a route there and back, clear of lava, features, spawns and hills, 3 m apart and spread out: the treasure on hard ground (skilled or upgrade route, or raised), stashes under cover or on the outskirts with a faint light, chests and most loose pickups on walking ground; an unplaced special item's value becomes loose pickups, less loot when sites run out. The host collects by position every physics frame (walking is the request; simultaneous contact goes to the first stable id) through `Economy.host_claim_loot`; peers hide items from the replicated claims; no loot in endless. Treasure is a fifth kind (`loot_treasure_value`); `loot_treasure_chance`, `loot_max_stashes`, `loot_max_chests` added. New profile keys change every seed's arena (the digest keys the streams; generator version stays 1) | generation.md and objectives.md "Loot (PBZ-109)" |
 | PBZ-110 | Once per round, once only: the arena change is the only reset of the loot claims (each round has its own arena), so nothing respawns within a round and the previous arena's items are never claimable again; collection only in live combat (results, shop, loading and endless pay nothing); an away player is not eligible and a reconnection replays no claim or announcement; with shared income the collector's notice says "(shared)" and teammates get one too | objectives.md "Once per round, once only (PBZ-110)" |
+| PBZ-111 | Full arena lifecycle: no new state; each generated system already registers its section (Collapses, Objectives, economy claims) or derives its state from the record and the arena clock (platforms, portals, pads, lava). One all-features arena (searched seed) proves they coexist, survive a mid-map reconnection with the same arena and state, and tear down together; orphan nodes are asserted not to grow across round changes and the lobby return | generation.md "Full arena lifecycle (PBZ-111)" |
 
 ## Outstanding questions
 

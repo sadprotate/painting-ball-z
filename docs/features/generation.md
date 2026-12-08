@@ -1163,6 +1163,34 @@ Validation refuses a treasure chance outside 0–1, stashes or chests outside 0�
 - Host migration during a generated arena's load: the new-host paths are unit-tested; the e2e migration groups come with the M07 recovery tasks.
 - The loading screen's presentation of the stages (PBZ-147).
 
+## Full arena lifecycle (PBZ-111)
+
+**Purpose (GEN-14 "Reconnect/migration mid-map: same authoritative descriptor and signature, mutable platform/objective/loot state restored; no regeneration into different arena", GEN-15 "Repeated rounds/custom rotations/endless regenerate: old geometry, portals, effects, timers and state freed; correct next descriptor, no stale collisions or resources", PROCEDURAL_GENERATION.md §15):** the generated arena's systems (terrain, lava, launch pads, moving platforms, breaking bridges, portals, the hill, loot) work together through one combat round, a client's reconnection in the middle of it and the change to the next round's arena, and leave nothing behind.
+
+**What holds the state** (each system registered its own section or derives its state from the record and the arena clock when it was built; this task integrates and verifies them together):
+
+| State | Where | After a reconnection |
+| --- | --- | --- |
+| The arena (descriptor, signature) | MatchArena's arena record (PBZ-089) | the same resolved arena; the client keeps or rebuilds the same world, never another seed |
+| Moving platforms | derived from the record and the arena clock (PBZ-097) | where the clock puts them |
+| Breaking bridges | `Collapses` section: step triggers by arena time (PBZ-098) | the same triggers at the same arena times |
+| Hill | `Objectives` section (PBZ-106, PBZ-107) and the scoring ledgers | the same status and points |
+| Loot | the claims in the `economy` section (PBZ-061, PBZ-109, PBZ-110) | the same claims, collected items hidden |
+| Deaths, respawns | the ledgers and `Respawns` (PBZ-053, PBZ-056) | the same counts |
+| Portals, pads, lava | the record only (no mutable state) | rebuilt with the world when it is |
+
+**Round change and lobby:** the previous world is freed (`queue_free`; its instance is gone), none of its collision remains at its spawns and bounds, no orphan nodes are added; the next arena's bridges, hill and loot start fresh (`Collapses.arena`, `Objectives.arena` and `Economy.loot_arena` are the new serial, no trigger, no claim, every item shown); the round's points restart while the cycle's are kept. Back in the lobby the world is gone, no collision or bridge trigger is left and no orphan node is added (measured: 43 nodes, 0 orphan nodes in the lobby after two generated rounds).
+
+**Tests:**
+- ENet `full_gen` (`bash tests/e2e/run_pair.sh <godot> <dir> host_full_gen:client_full_gen --provider=enet`, regression `full_gen`, ENet only also `full_gen_impaired`): on both peers every feature is forced (lava, pads, platforms, step bridges with triggered tiles down 60 s, portals; one hill); the first developer seed from 4100 whose two-player arena at gravity ×1 holds every kind (seed 4116: cloud islands 174 m, 2 lava pools, a pad, a moving platform, a step bridge, 4 portals, a hill, 2 items on walking ground; 1.9 s to generate). Round 1: (A) the host holds the hill alone: 2 occupancy points; (B) it collects an item; (C) the client dies in the lava, uncredited, and respawns; (D) the host steps on a bridge tile (trigger at 3274 ms) and steps off. The client sees the same arena and state live, then (E) its connection drops and comes back: the same seed and signature (the world kept), the trigger at the same arena time, the claim and hidden item, the host's points and occupancy, its own death, its platform where the arena clock puts it. Round 2 (seed 4117, snow temple): the previous world freed, no stale collision, orphan nodes 0 → 0; no trigger, a fresh hill, no claim and every item shown on both peers; the round's points 0, the cycle's kept. Back in the lobby: the world freed, no stale collision, no orphan node, no trigger. PASS clean and with 80 ± 30 ms lag and 5 % loss.
+- Also covering GEN-14 and GEN-15 since M05: `fail_gen` (a client that cannot reproduce the arena reconnects and receives the resolved layout), `gen` and `rot_gen` (three-map cycles freeing each world without stale collision), `endless_gen` (endless regeneration), `bridge_gen`, `plat_gen`, `portal_gen`, `hill_gen`, `loot_rounds_gen`.
+- Not covered here: a host change during live combat with all these features (the recovery tasks PBZ-114 and PBZ-120), several reconnections at once, eight players (HUMAN TEST REQUIRED with real EOS).
+
+**Decisions:** PBZ-111:
+- **One all-features arena rather than a new combination test per pair:** the existing pairs test each feature deeply; this one proves they coexist on one arena and recover and tear down together. Small two-player arenas rarely fit every feature, so the seed is searched (40 at most, 1–2 s each).
+- **Triggered tiles stay down 60 s in this test** (`collapse_reset_seconds`, on both peers) so the trigger is still live when the reconnected client checks it; the default reset (8 s) is unchanged.
+- **Orphan nodes are asserted not to grow** across a round change and the return to the lobby, measured 0 throughout: a leaked world removed from the tree without being freed would show there.
+
 ## Seed library (PBZ-090, PBZ-091)
 
 **Purpose (GAME.md §9.4, PROCEDURAL_GENERATION.md §12, GEN-03):** this player's persistent library of saved arenas. It is local to the profile and never replicated: a host uses it to choose seeds and rotations (PBZ-092), and any player can save the arena they are on. PBZ-090 is the storage layer (schema, validation, compatibility, migration); PBZ-091 the operations (save, rename, favorite, delete, copy, export, import). The screens are PBZ-138 (seed controls on the loading screen and cinematic) and PBZ-141 (library and endless configuration).

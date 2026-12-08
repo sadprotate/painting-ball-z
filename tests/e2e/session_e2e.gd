@@ -63,6 +63,7 @@ func _ready() -> void:
 	# PBZ-108: objective removals across two peers (`_removal_gen`, LAVA_TIMINGS);
 	# PBZ-109: loot pickups across two peers (`_loot_gen`, LAVA_TIMINGS);
 	# PBZ-110: once-per-round loot through a reconnection and a second round (`_loot_rounds_gen`, LOOT_ROUND_TIMINGS);
+	# PBZ-111: the full generated arena lifecycle (`_full_gen`, FULL_TIMINGS);
 	# PBZ-055: spawn protection (`_protect`); PBZ-073: team switching (`_teamswitch`).
 	var role_name := str(_args.get("--e2e-role", ""))
 	# PBZ-051: every role but the phase and arena duels starts playing at once (developer test
@@ -118,6 +119,15 @@ func _ready() -> void:
 		if role_name.ends_with("_bridge_gen"):
 			Balance.active().collapse_chance = 1.0  # PBZ-098: breaking bridges, on both peers
 			Balance.active().collapse_timer_share = 0.0
+		if role_name.ends_with("_full_gen"):
+			# PBZ-111 (GEN-14, GEN-15): every feature, on both peers; a hill; triggered tiles stay down
+			# 60 s so the trigger outlives the client's reconnection.
+			MatchPhases.test_timings = FULL_TIMINGS.duplicate()
+			for knob in ["lava_chance", "pad_chance", "platform_chance", "collapse_chance", "portal_chance"]:
+				Balance.active().set(knob, 1.0)
+			Balance.active().collapse_timer_share = 0.0
+			Balance.active().collapse_reset_seconds = 60.0
+			Balance.active().objective_mode_weights = PackedFloat64Array([0.0, 1.0, 0.0, 0.0])
 	else:
 		Session.match_scene_override = GRAYBOX_MAP
 	if _args.has("--e2e-with-app"):
@@ -227,6 +237,8 @@ func _ready() -> void:
 		"host_removal_gen": ok = await _host_removal_gen()
 		"host_loot_gen": ok = await _host_loot_gen()
 		"host_loot_rounds_gen": ok = await _host_loot_round()
+		"host_full_gen": ok = await _host_full_gen()
+		"client_full_gen": ok = await _client_full_gen()
 		"client_loot_rounds_gen": ok = await _client_loot_round()
 		"client_loot_gen": ok = await _client_loot_gen()
 		"client_removal_gen": ok = await _client_removal_gen()
@@ -7854,6 +7866,212 @@ func _client_hill_gen() -> bool:
 	if not await _step("hill: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 60): return false
 	_mark("hill_lobby", "back")
 	return seen.size() == 3
+
+
+# --- PBZ-111: the full generated arena lifecycle across two peers (GEN-14, GEN-15) --------------------
+
+## PBZ-111 phase timings: two rounds; the first long enough for its steps and a reconnection.
+const FULL_TIMINGS := {overview = 0.0, countdown = 0.0, round = 75.0, results = 1.0, shop = 1.0, maps = 2, arena = 45.0,
+	respawn = 1.0, protection = 0.0}
+
+
+## PBZ-111: what definition `def` holds: lava pools, pads, moving platforms, step bridges, portals,
+## objective zones and loot items on walking or baseline ground.
+static func _full_census(def: Dictionary) -> Dictionary:
+	var features: Array = def.get("features", [])
+	var items: Array = (def.get("loot", LootKit.none()) as Dictionary)["items"]
+	return {lava = (def.get("hazards", []) as Array).size(), pads = FeatureKit.of_kind(features, "pad").size(),
+		platforms = FeatureKit.of_kind(features, "platform").size(),
+		bridges = FeatureKit.of_kind(features, "collapse").filter(func(f: Dictionary) -> bool: return str(f["trigger"]) == "step").size(),
+		portals = FeatureKit.of_kind(features, "portal").size(),
+		zones = ((def.get("objectives", ObjectiveKit.none()) as Dictionary)["zones"] as Array).size(),
+		loot = items.filter(func(i: Dictionary) -> bool: return str(i["tag"]) in ["walk", "baseline"]).size()}
+
+
+## PBZ-111: true when `census` has at least one of everything.
+static func _full_census_ok(census: Dictionary) -> bool:
+	return census.values().all(func(n: int) -> bool: return n >= 1)
+
+
+## PBZ-111: the first developer seed from GEN_SEED whose two-player arena at gravity ×1 (every
+## feature forced on both peers) holds every kind of feature, and whose next arena generates: the
+## same on every peer.
+static func _full_seed() -> int:
+	for s in 40:
+		var result := ArenaGenerator.standard().generate(GenDescriptor.create(GEN_SEED + s, 2))
+		if (result.ok() and is_equal_approx(float(result.definition["gravity"]), 1.0) and _full_census_ok(_full_census(result.definition))
+				and ArenaGenerator.standard().generate(GenDescriptor.create(GEN_SEED + s + 1, 2)).ok()):
+			return GEN_SEED + s
+	return GEN_SEED
+
+
+## PBZ-111: true when this peer's moving platforms stand where the arena clock puts them (within
+## one physics frame of motion).
+func _platforms_follow_clock() -> bool:
+	var world := WorldSync.world as GeneratedArena
+	if world == null or world.moving_platforms().is_empty():
+		return false
+	var t := MatchPhases.arena_ms() / 1000.0
+	for platform in world.moving_platforms():
+		var slack := FeatureKit.platform_peak_speed(platform.record) * 0.1 + 0.05
+		if platform.global_position.distance_to(FeatureKit.platform_top(platform.record, t)) > slack:
+			return false
+	return true
+
+
+## PBZ-111 (GEN-14, GEN-15; generation.md "Full arena lifecycle"): one generated arena with every
+## feature (lava, a launch pad, a moving platform, a breaking bridge, portals, a hill, loot), forced
+## on both peers, through a combat round, a reconnection and a round change. Round 1: (A) the host
+## holds the hill alone and scores occupancy; (B) it collects an item; (C) the client dies in the
+## lava (uncredited) and respawns; (D) the host steps on a bridge tile (the trigger kept 60 s);
+## (E) the client's connection drops and comes back: the same arena (seed and signature, no other
+## arena), the trigger at the same arena time, the claim, the scores and the death, its platforms
+## where the arena clock puts them. Round 2: the previous world freed with no stale collision, the
+## new arena's bridges, hill and loot fresh, the cycle's points kept. Back in the lobby: the world
+## freed, no stale collision, no trigger left.
+func _host_full_gen() -> bool:
+	MatchArena.test_seed = _full_seed()
+	if not await _host_until_active(false, false): return false
+	if not await _step("full: combat on a generated arena with every feature", func() -> bool:
+			return (MatchPhases.phase() == PhaseMachine.Phase.COMBAT and WorldSync.world is GeneratedArena and WorldSync.players.size() == 2
+				and WorldSync.local_player() != null and _full_census_ok(_full_census((WorldSync.world as GeneratedArena).definition))), 45): return false
+	var world := WorldSync.world as GeneratedArena
+	var census := _full_census(world.definition)
+	var mine := Session.local_user_id()
+	var client := _other_user()
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var home := me.global_position
+	_log("full: seed %d, %s; %s" % [MatchArena.test_seed, str(census), world.describe()])
+	if (await _mark_wait("fg_ready", 30)).strip_edges() != "1": return false
+	var ok := true
+	# (A) The host holds the hill alone.
+	var zone: Dictionary = (world.objective_record()["zones"] as Array)[0]
+	WorldSync.teleport_player(mine, (zone["center"] as Vector3) + Vector3(0, 0.05, 0), 0.0)
+	ok = await _step("full (A): the host holds the hill alone and scores", func() -> bool:
+			return ScoreLedger.stat(mine, ScoreLedger.Stat.OBJECTIVE) >= 2, 8) and ok
+	# (B) Loot.
+	var items := _loot_items()
+	var picks := _loot_walk_picks(items, 1)
+	if picks.is_empty():
+		return false
+	WorldSync.teleport_player(mine, (items[picks[0]]["point"] as Vector3) + Vector3(0, 0.05, 0), 0.0)
+	ok = await _step("full (B): the host collects an item", func() -> bool: return Economy.is_claimed(picks[0]), 3) and ok
+	# (C) The client dies in the lava (uncredited) and respawns.
+	var pool: Dictionary = world.hazards[0]
+	var client_deaths := ScoreLedger.stat(client, ScoreLedger.Stat.DEATHS)
+	WorldSync.teleport_player(client, (pool["center"] as Vector3) + Vector3(0, 0.1, 0), 0.0)
+	ok = await _step("full (C): the client dies in the lava", func() -> bool:
+			return ScoreLedger.stat(client, ScoreLedger.Stat.DEATHS) == client_deaths + 1, 5) and ok
+	ok = await _step("full (C): the client respawns", func() -> bool: return Respawns.alive(client) and not Respawns.is_respawning(client), 10) and ok
+	# (D) A bridge tile.
+	var bridge := _bridge0()
+	var k := int(bridge.record["tiles"]) / 2
+	var key := Collapses.key_of(bridge.index, k)
+	var tile := FeatureKit.collapse_tile(bridge.record, k)
+	WorldSync.teleport_player(mine, tile.origin + tile.basis.y * 0.05, 0.0)
+	ok = await _step("full (D): the host triggers a bridge tile", func() -> bool: return Collapses.triggers.has(key), 5) and ok
+	WorldSync.teleport_player(mine, home, 0.0)  # off the bridge before the tile gives way
+	var trigger_ms := int(Collapses.triggers.get(key, -1))
+	await get_tree().create_timer(0.5).timeout
+	var points := ScoreLedger.points(mine)
+	var held := ScoreLedger.stat(mine, ScoreLedger.Stat.OBJECTIVE)
+	var deaths := ScoreLedger.stat(client, ScoreLedger.Stat.DEATHS)
+	var identity := _gen_identity()
+	_log("full: hill %d points (%d occupancy), item %d, client deaths %d, trigger %d at %d ms; %s" % [points, held, picks[0], deaths, key, trigger_ms,
+		Collapses.describe()])
+	# (E) The client's connection drops and comes back.
+	var away_seen: Array = []
+	Session.roster_changed.connect(func() -> void:
+		if Session.is_away(client) and away_seen.is_empty():
+			away_seen.append(true))
+	_mark("fg_state", "%d|%s|%d|%d|%d|%d|%d|%d" % [int(identity[1]), str(identity[2]), key, trigger_ms, picks[0], points, held, deaths])
+	ok = await _step("full (E): the client dropped", func() -> bool: return not away_seen.is_empty(), 40) and ok
+	ok = await _step("full (E): the client back and synchronized", func() -> bool:
+			return Session.roster.has(client) and not Session.is_away(client) and Session.roster[client].loaded, 60) and ok
+	ok = ((await _mark_wait("fg_back", 60)).strip_edges() == "ok") and ok
+	# Round 2: the previous arena freed, the new one fresh.
+	var serial := MatchArena.serial
+	var old := WorldSync.world.get_instance_id()
+	var probe := _gen_probe_points()
+	var orphans := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	ok = await _step("full: the round ends", func() -> bool: return MatchPhases.phase() != PhaseMachine.Phase.COMBAT, 90) and ok
+	if not await _step("full: the next arena is played", func() -> bool:
+			return (MatchArena.serial == serial + 1 and MatchArena.local_serial == serial + 1 and MatchPhases.phase() == PhaseMachine.Phase.COMBAT
+				and WorldSync.world is GeneratedArena and WorldSync.local_player() != null), 45): return false
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var stale := _stale_hits(probe)
+	var orphans2 := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	_log("full: round 2 arena %d (seed %d); stale hits %d; orphan nodes %d -> %d; %s" % [MatchArena.serial, int(_gen_identity()[1]), stale, orphans,
+		orphans2, Collapses.describe()])
+	ok = await _step("full (F): the previous world freed, no stale collision, no more orphan nodes; the new arena's bridges, hill and loot fresh; the cycle's points kept", func() -> bool:
+			return (not is_instance_id_valid(old) and stale == 0 and orphans2 <= orphans and Collapses.arena == MatchArena.serial and Collapses.triggers.is_empty()
+				and Objectives.arena == MatchArena.serial and ScoreLedger.points(mine) == 0 and ScoreLedger.points(mine, true) >= points
+				and Economy.loot_arena == MatchArena.serial and _no_claims() and _loot_shown_count() == _loot_items().size()), 5) and ok
+	_mark("fg_round2", "%d|%d|%d" % [MatchArena.serial, int(_gen_identity()[1]), points])
+	ok = ((await _mark_wait("fg_round2_seen", 30)).strip_edges() == "ok") and ok
+	# Back in the lobby.
+	var old2 := WorldSync.world.get_instance_id()
+	var probe2 := _gen_probe_points()
+	Session.return_to_lobby()
+	ok = await _step("full (G): back in the lobby, the world freed, no stale collision, no more orphan nodes, no bridge trigger", func() -> bool:
+			return (Session.state == Session.State.LOBBY and WorldSync.world == null and not is_instance_id_valid(old2) and _stale_hits(probe2) == 0
+				and int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)) <= orphans2 and Collapses.triggers.is_empty()), 10) and ok
+	_log("full: in the lobby: %d nodes, %d orphan nodes" % [get_tree().get_node_count(), int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))])
+	ok = ((await _mark_wait("fg_lobby", 30)).strip_edges() == "back") and ok
+	return ok
+
+
+func _client_full_gen() -> bool:
+	if not await _client_until_active(false, false): return false
+	if not await _step("full: combat on a generated arena with every feature", func() -> bool:
+			return (MatchPhases.phase() == PhaseMachine.Phase.COMBAT and WorldSync.world is GeneratedArena and WorldSync.players.size() == 2
+				and WorldSync.local_player() != null and _full_census_ok(_full_census((WorldSync.world as GeneratedArena).definition))), 60): return false
+	WorldSync.local_player().input.scripted = true
+	var mine := Session.local_user_id()
+	var host := _other_user()
+	_mark("fg_ready")
+	var st := (await _mark_wait("fg_state", 90)).strip_edges().split("|")
+	if st.size() != 8: return false
+	var seed_value := int(st[0])
+	var signature := st[1]
+	var key := int(st[2])
+	var trigger_ms := int(st[3])
+	var item := int(st[4])
+	var points := int(st[5])
+	var held := int(st[6])
+	var deaths := int(st[7])
+	var state_ok := func() -> bool:
+		var identity := _gen_identity()
+		return (int(identity[1]) == seed_value and str(identity[2]) == signature and int(Collapses.triggers.get(key, -1)) == trigger_ms
+			and Economy.is_claimed(item) and not _loot_shown(item) and ScoreLedger.points(host) == points
+			and ScoreLedger.stat(host, ScoreLedger.Stat.OBJECTIVE) == held and ScoreLedger.stat(mine, ScoreLedger.Stat.DEATHS) == deaths
+			and Objectives.arena == MatchArena.serial and _platforms_follow_clock())
+	var ok := await _step("full: live, the same arena and state as the host", state_ok, 5)
+	var world := WorldSync.world.get_instance_id()
+	Session.recovery_node.dev_interrupt()
+	if not await _step("full (E): recovering", func() -> bool: return Session.recovery.is_active(), 5): return false
+	if not await _step("full (E): reconnected", func() -> bool:
+			return (not Session.recovery.is_active() and Session.state == Session.State.ACTIVE and Session.link_up()
+				and WorldSync.local_player() != null and WorldSync.world is GeneratedArena), 60): return false
+	ok = await _step("full (E): after the reconnection the same arena (seed, signature), trigger, claim, scores and death; platforms on the arena clock", state_ok, 15) and ok
+	_log("full (E): world %s after the reconnection; %s; %s" % ["kept" if is_instance_id_valid(world) and WorldSync.world.get_instance_id() == world else "rebuilt",
+		Collapses.describe(), LootPickups.describe()])
+	_mark("fg_back", "ok" if ok else "fail")
+	var r2 := (await _mark_wait("fg_round2", 150)).strip_edges().split("|")
+	if r2.size() != 3: return false
+	var old := world if is_instance_id_valid(world) else 0
+	ok = await _step("full (F): the next arena with its seed; bridges, hill and loot fresh; the cycle's points kept", func() -> bool:
+			return (MatchArena.local_serial == int(r2[0]) and int(_gen_identity()[1]) == int(r2[1]) and Collapses.triggers.is_empty()
+				and Objectives.arena == MatchArena.serial and Economy.loot_arena == MatchArena.serial and _no_claims()
+				and _loot_shown_count() == _loot_items().size() and ScoreLedger.points(host, true) >= int(r2[2])
+				and (old == 0 or not is_instance_id_valid(old))), 20) and ok
+	_mark("fg_round2_seen", "ok" if ok else "fail")
+	if not await _step("full: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 60): return false
+	ok = await _step("full (G): no bridge trigger left", func() -> bool: return Collapses.triggers.is_empty(), 5) and ok
+	_mark("fg_lobby", "back")
+	return ok
 
 
 # --- PBZ-110: once-per-round loot and once-only rewards across two peers (ECO-07, GEN-11) ----------

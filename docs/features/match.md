@@ -350,6 +350,7 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 - Free-for-all: the player with the single highest round score among the players in the roster (away, reserved players included; a missing row is 0) wins the map (`result == RESULT_PLAYER`; that player's `Stat.MAP_WINS` round value is 1, cycle value +1).
 - Team play: the team with the single highest round team score among the teams with points or members wins the map (`result` = the team index; the team's map wins +1); its members at the round's end receive the personal map win (a player who switched to it during the round included, one who left it excluded; GAME.md §14). A winning team with no member left still counts its win.
 - An exact tie for the highest score (0 to 0 included) is a draw (`RESULT_DRAW`): no map win for anyone; rewards then pay participation only (PBZ-060).
+- PBZ-060: the settlement emits `round_settled(round_id)` (host), from which `Economy` pays the round's rewards once (progression.md "Wallets and round rewards").
 - Cycle (`cycle_winners()`): most map wins, then most cycle points; an exact tie on both is shared (`by` = "wins", "points" or "shared"; several teams or players). The cycle scoreboard (PBZ-068) presents it; continuation (PBZ-069) keeps finalized cycles.
 - `leaders(scores)` is the one comparison: score lists compared in order, every key equal at the top returned, sorted (deterministic).
 

@@ -16,6 +16,8 @@ extends Control
 ## (HitFeedbackView: hitmarkers, chain counter, point pop-ups, announcements and their sounds).
 ## PBZ-058: the aura line under the score ("Fantastic!  14/22"; Auras.hud_text); tier announcements and
 ## the first-person edge glow are HitFeedbackView's.
+## PBZ-060: the money line under it ("Money 320", "Money 320 (+200)" while the round's rewards show;
+## Economy.hud_text).
 
 const NOTICE_SECONDS := 4.0
 const INDICATOR_REFRESH_SEC := 0.25
@@ -34,6 +36,7 @@ var _respawn: Label
 var _protection: Label
 var _score: Label
 var _aura: Label  # PBZ-058: the local player's aura line
+var _money: Label  # PBZ-060: the local player's money line
 ## PBZ-057: hitmarkers, chain counter, point pop-ups and announcements.
 var feedback: HitFeedbackView
 
@@ -76,6 +79,13 @@ func _ready() -> void:
 	_aura.position += Vector2(-16, 60)
 	_aura.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_aura)
+	_money = UIKit.label("", &"HudLabel")
+	_money.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_money.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	_money.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_money.position += Vector2(-16, 84)
+	_money.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_money)
 	_respawn = _centered_label(&"TitleLabel", Vector2(0, -120))
 	_protection = _centered_label(&"", Vector2(0, -80))
 	_prompt = _centered_label(&"", Vector2(0, 26))
@@ -123,6 +133,7 @@ func _process(delta: float) -> void:
 	_protection.text = Respawns.protection_text()
 	_score.text = ScoreLedger.hud_text()
 	_aura.text = Auras.hud_text()
+	_money.text = Economy.hud_text()
 	if _notice_left > 0.0:
 		_notice_left -= delta
 		_notice.modulate.a = clampf(_notice_left / 0.6, 0.0, 1.0)

@@ -5595,6 +5595,164 @@ func test_round_settlement() -> void:
 	Session.is_host = was_host
 
 
+func test_economy_rewards() -> void:
+	var L := ScoreLedger
+	var M := Economy
+	var E := BalanceIds.ScoreEvent
+	var P := Economy.Part
+	var b := Balance.active()
+	var saved_ids := GameState.ids.capture()
+	var was_host := Session.is_host
+	var was_state := Session.state
+	var saved_roster := Session.roster.duplicate(true)
+	var saved_teams := Groups.teams.duplicate()
+	var saved_enabled := Groups.config.teams_enabled
+	Session.roster.clear()
+	for user: String in ["ua", "ub", "uc"]:
+		Session.roster[user] = {user_id = user, name = "n-" + user, order = 0}
+	Session.roster["uc"].away = true  # a reserved, reconnecting player
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	GameState.ids.reset()
+	GameState.ids.begin_round()
+	L._reset_state()
+	M._reset_state()
+	Groups.config.teams_enabled = false
+	var paid: Array = []
+	var on_paid := func(round_id: int) -> void: paid.append(round_id)
+	M.rewards_paid.connect(on_paid)
+	var score := func(actor: String, kind: int, amount: int) -> void:
+		L.host_record({id = GameState.host_next_event(), round = GameState.round_id(), kind = kind, actor = actor, victim = "ub",
+			parts = {kind: amount}, points = amount})
+	var settle := func() -> void:
+		L.host_settle_round(GameState.round_id())
+	var next_round := func() -> void:
+		GameState.ids.begin_round()
+		L._host_sync_round()
+	# ECO-01: the guaranteed reward buys at least one first upgrade; a winner receives more.
+	var cheapest := -1
+	for id: int in BalanceIds.Upgrade.values():
+		var price := b.next_price(id as BalanceIds.Upgrade, 0) if id != BalanceIds.Upgrade.NONE else -1
+		if price > 0 and (cheapest < 0 or price < cheapest):
+			cheapest = price
+	check(cheapest > 0 and b.participation_reward >= cheapest and b.winner_reward > 0 and b.participation_reward + b.winner_reward >= 200,
+		"economy: the participation reward (%d) buys the cheapest first upgrade (%d); a winner receives at least 200" % [b.participation_reward, cheapest])
+	check(M.money("ua") == 0 and M.paid_round == 0 and not M.host_pay_round(GameState.round_id()),
+		"economy: no money before the first round is settled (no initial shop)")
+	# Round 1: ua wins with 45 combat points and 30 objective points; ub 10; uc nothing (away).
+	score.call("ua", E.HIT, 45)
+	score.call("ua", E.OBJECTIVE_SECOND, 30)
+	score.call("ub", E.HIT, 10)
+	settle.call()
+	var fighter_a := b.fighter_reward(45)
+	check(paid == [GameState.round_id()] and M.paid_round == GameState.round_id() and M.reward("ua", P.PARTICIPATION) == b.participation_reward
+		and M.reward("ua", P.WINNER) == b.winner_reward and M.reward("ua", P.FIGHTER) == fighter_a and fighter_a == 2
+		and M.money("ua") == b.participation_reward + b.winner_reward + fighter_a and M.money("ub") == b.participation_reward + b.fighter_reward(10)
+		and M.money("uc") == b.participation_reward and M.reward("uc", P.WINNER) == 0,
+		"economy: the settled round pays participation to everyone (an away player too), the winner bonus and the fighter reward from combat points only (%s)" % M.describe())
+	var before_a := M.money("ua")
+	check(not M.host_pay_round(GameState.round_id()) and not M.host_pay_round(GameState.round_id() + 1) and M.money("ua") == before_a and paid.size() == 1,
+		"economy: a round pays once; an unsettled round pays nothing")
+	# Round 2: nobody scores: a draw, participation only.
+	next_round.call()
+	settle.call()
+	check(M.money("ua") == before_a + b.participation_reward and M.reward("ua") == b.participation_reward and M.reward("ub", P.WINNER) == 0,
+		"economy: a draw pays participation only")
+	# Round 3: the fighter reward is capped.
+	next_round.call()
+	score.call("ub", E.DIRECT_ELIMINATION, 5000)
+	settle.call()
+	check(M.reward("ub", P.FIGHTER) == b.fighter_reward_cap and b.fighter_reward(5000) == b.fighter_reward_cap and M.reward("ub", P.WINNER) == b.winner_reward,
+		"economy: the fighter reward is capped (%d)" % M.reward("ub", P.FIGHTER))
+	# Team play: the winning team's members at the end, a member without points too, get the winner bonus.
+	Groups.config.teams_enabled = true
+	Groups.teams = {"ua": 0, "ub": 1, "uc": 0}
+	next_round.call()
+	score.call("ua", E.HIT, 4)
+	score.call("ub", E.HIT, 3)
+	settle.call()
+	check(M.reward("ua", P.WINNER) == b.winner_reward and M.reward("uc", P.WINNER) == b.winner_reward and M.reward("ub", P.WINNER) == 0,
+		"economy: team play pays the winner bonus to every member of the winning team, directly (not shared)")
+	Groups.config.teams_enabled = false
+	# Saturation at the money limit.
+	M.wallets["ua"] = b.money_limit - 10
+	next_round.call()
+	settle.call()
+	check(M.money("ua") == b.money_limit, "economy: a wallet saturates at the money limit")
+	# A departed player's wallet goes.
+	Session.roster.erase("ub")
+	M._on_roster()
+	check(not M.wallets.has("ub") and not M.rewards.has("ub"), "economy: a departed player's wallet goes")
+	Session.roster["ub"] = {user_id = "ub", name = "n-ub", order = 0}
+	# Replication.
+	var data: Dictionary = M._capture_state()
+	var bad: Array = [null, {}, data.merged({h = PackedInt64Array([1])}, true), data.merged({h = PackedInt64Array([-1, 0])}, true),
+		data.merged({u = PackedStringArray(["ua", "ua"])}, true), data.merged({u = PackedStringArray(["bad id", "uc"])}, true),
+		data.merged({m = PackedInt64Array([1])}, true), data.merged({m = PackedInt64Array([-1, 0])}, true),
+		data.merged({m = PackedInt64Array([M.MAX_MONEY + 1, 0])}, true), data.merged({r = PackedInt32Array([1, 2])}, true),
+		data.merged({r = PackedInt32Array([-1, 0, 0, 0, 0, 0])}, true), data.merged({m = [] as Array}, true)]
+	var refused := 0
+	for form: Variant in bad:
+		if M.validate(form) != "":
+			refused += 1
+	check((data.u as PackedStringArray).size() == 2 and M.validate(data) == "" and M.validate(bytes_to_var(var_to_bytes(data))) == ""
+		and refused == bad.size(), "economy: the capture validates; %d of %d malformed forms refused" % [refused, bad.size()])
+	var wallets_host := M.wallets.duplicate()
+	var round_host := M.paid_round
+	Session.is_host = false
+	M._reset_state()
+	paid.clear()
+	M._restore_state(data, false)
+	var followed := M.wallets == wallets_host and M.paid_round == round_host and paid == [round_host]
+	M._restore_state(data.merged({h = PackedInt64Array([0, 1]), u = PackedStringArray(), m = PackedInt64Array(), r = PackedInt32Array()}, true), false)
+	check(followed and M.wallets == wallets_host, "economy: a client follows (announcing the paid round once) and ignores an older message")
+	# A new host pays a settled round its replica has not paid, once.
+	Session.is_host = true
+	M._restore_state(data, true)
+	next_round.call()
+	var unpaid: Dictionary = M._capture_state()
+	score.call("ub", E.HIT, 5)
+	settle.call()  # the previous host settled and paid; this replica never received the payment
+	Session.is_host = false
+	M._reset_state()
+	M._restore_state(unpaid, false)
+	var replica_round := M.paid_round
+	var ub_before := M.money("ub")
+	Session.is_host = true
+	M._restore_state(unpaid.merged({h = PackedInt64Array([0, replica_round])}, true), true)
+	var late_paid := M.paid_round == GameState.round_id() and M.money("ub") == ub_before + b.participation_reward + b.winner_reward
+	M._restore_state(M._capture_state().merged({h = PackedInt64Array([0, M.paid_round])}, true), true)
+	check(replica_round != GameState.round_id() and late_paid and M.money("ub") == ub_before + b.participation_reward + b.winner_reward,
+		"economy: a new host pays a settled round its replica has not paid, once")
+	# A match launch starts everyone at 0.
+	M.host_reset_all()
+	check(M.wallets.is_empty() and M.paid_round == 0, "economy: a match launch starts everyone at 0")
+	# Size: eight players with 32-character ids.
+	var saved_wallets := M.wallets
+	var saved_rewards := M.rewards
+	M.wallets = {}
+	M.rewards = {}
+	for i in 8:
+		var user := "0123456789abcdef0123456789abcde%d" % i
+		M.wallets[user] = b.money_limit
+		M.rewards[user] = PackedInt32Array([120, 80, 40])
+	var full: Dictionary = M._capture_state()
+	var size := var_to_bytes(full).size()
+	print("  economy, 8 players: %d bytes" % size)
+	check(M.validate(full) == "" and size + RPC_HEADROOM <= EOS_PACKET_LIMIT, "economy: 8 players fit one EOS packet (%d bytes)" % size)
+	M.wallets = saved_wallets
+	M.rewards = saved_rewards
+	M.rewards_paid.disconnect(on_paid)
+	M._reset_state()
+	L._reset_state()
+	Groups.teams = saved_teams
+	Groups.config.teams_enabled = saved_enabled
+	Session.roster = saved_roster
+	GameState.ids.restore(saved_ids)
+	Session.state = was_state
+	Session.is_host = was_host
+
+
 func test_combat_feedback() -> void:
 	var F := CombatFeedback
 	var T := FeedbackCodec.Type

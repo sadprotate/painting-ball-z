@@ -1,6 +1,6 @@
 # Progression, economy and balance configuration
 
-Actual implementation. Intended rules: GAME.md §§9–11 and BALANCE.md. Wallets, shared income, the shop and permanent purchases are added to this document by their roadmap tasks (M04); so far it describes the central balance configuration (PBZ-011) and the per-player build store (PBZ-029) that they use.
+Actual implementation. Intended rules: GAME.md §§9–11 and BALANCE.md. Shared income, the shop and permanent purchases are added to this document by their roadmap tasks (M04); so far it describes the central balance configuration (PBZ-011), the per-player build store (PBZ-029) and the wallets with their round rewards (PBZ-060).
 
 ## Balance configuration (PBZ-011)
 
@@ -38,6 +38,37 @@ Actual implementation. Intended rules: GAME.md §§9–11 and BALANCE.md. Wallet
 **Tests:** unit `test_balance_fixed_rules`, `test_balance_formulas` (price sequence and total 2080, charge and marker tiers, impact table, cooldown 1.04 s, reload 0.56/0.83/1.11 s, speed/jump, effective fire rate, aura thresholds, bounty/score, fighter cap, loot budget), `test_balance_extremes_and_refusals` (levels up to 2⁶³−1 finite, unrepresentable and saturated refusals, velocity envelope, invalid ids/levels, affordability), `test_balance_validation_and_identity` (12 invalid configurations rejected, unique ids/keys, stable codes, fingerprint determinism and sensitivity, handshake refusal of different/missing fingerprints): PASS (PBZ-011, 57 unit tests 0 failures). ENet `host_play:client_play --e2e-with-app` PASS with the fingerprint in the handshake.
 
 **Decisions:** PBZ-011 — script defaults are the single source (resource file empty) so `BalanceConfig.new()` and the file cannot drift; the balance fingerprint joins the handshake under network protocol 6 (no Run 01 build distributed yet, architecture.md version policy); fixed-rule values are enforced by tests rather than by `validate()` so developer tools can shorten phases.
+
+## Wallets and round rewards (PBZ-060)
+
+**Purpose (GAME.md §3 steps 3 and 7, §13, BALANCE.md §10.1, ECO-01, ECO-02):** every player's money for the match and the guaranteed income of each round: participation for everyone, a winner bonus for the round's winners and a small fighter reward from combat.
+
+**Code:** autoload `Economy` (`game/progression/economy.gd`, a GameSystem after `Auras`; section `economy`). `wallets` = `user_id` → money; `rewards` = `user_id` → [participation, winner, fighter] of the last paid round; `paid_round` = that round's serial. Signal `rewards_paid(round_id)` on every peer (host: when paying; clients: when a publication brings a new paid round). Queries: `money(user)`, `reward(user, part)` (`Economy.Part`; all parts with -1), `hud_text()`, `describe()`; static `round_rewards(balance, winner, combat_points)`.
+
+**Rules (host):**
+- Paid once per settled round: `ScoreLedger.round_settled` (the round's authoritative end, match.md "Round settlement and ties") calls `host_pay_round`, refused for a round the ledger has not settled or that was already paid (`stats.duplicate`). Nothing before the first round's end (no initial shop) and nothing in endless (no settlement, PBZ-070).
+- Participation (`BalanceConfig.participation_reward`, 120) to every player in the roster at the settlement, away players with a reserved slot included (BALANCE.md §10.1).
+- Winner (`winner_reward`, 80) to `ScoreLedger.round_winners()`: the free-for-all winner or every member of the winning team at the round's end; nobody after a draw.
+- Fighter (`BalanceConfig.fighter_reward`: floor(score / `fighter_score_divisor`), at most `fighter_reward_cap`; 20 and 40) from the player's own round points without objective occupancy points (`Stat.OBJECTIVE`): hits, eliminations, multi-kill and shutdown bonuses and objective removals count; loot is money, never points; friendly and self hits and uncredited deaths score nothing.
+- Participation and winner rewards are always direct per player; the fighter reward goes to its earner until shared income (PBZ-062).
+- Wallets saturate at `BalanceConfig.money_limit` and never go negative. A match launch (`Session` STARTING on the host, like the builds) sets everyone to 0; a player who leaves the roster (expired reservation, kick) loses its wallet; the session's end clears everything.
+- ECO-01 with the initial values: 120 buys the cheapest first upgrade; a round winner receives at least 200 (unit test).
+
+**Authority and replication:** GameSystem, reliable, at once after every change. Wire form `{h PackedInt64Array [serial, paid round], u PackedStringArray users, m PackedInt64Array money, r PackedInt32Array (per user participation, winner, fighter)}`; eight players with 32-character ids encode to 584 bytes. Validation refuses a wrong header, malformed or duplicate ids, size mismatches, negative money or rewards and money above the hard limit. Clients ignore an older publication and follow a new host from its first one.
+
+**Recovery:** StateSync section `economy` (SESSION, after `game_ids`, `match_phases` and `score_ledger`). A new host keeps its replica unless the capture is newer; if the ledger's round is settled but this state has not paid it (the previous host's payment never arrived), it pays it now, once (`stats.late`). Purchases, loot and their transaction ids: PBZ-061 onwards.
+
+**Presentation (placeholder until the arcade HUD, PBZ-148, and the results screens, PBZ-140):** the money line at the top right under the aura line, "Money 320", and "Money 320 (+200)" while the paid round's results show. F3 "Economy: paid round 3 · Ann 320 (+200: 120/80/0), … · paid N, participation N, winner N, fighter N".
+
+**Tests:**
+- Unit `test_economy_rewards`: ECO-01 (participation buys the cheapest first upgrade, a winner receives at least 200); nothing before the first settlement; participation to everyone including an away player, the winner bonus, the fighter reward from combat points only (objective points excluded); a round pays once and an unsettled round nothing; a draw pays participation only; the fighter cap; team play pays the winner bonus to every member of the winning team; saturation; a departed player's wallet goes; 12 malformed forms refused; a client follows and ignores older messages; a new host pays a settled round its replica has not paid, once; a match launch resets; 584 bytes for eight players.
+- ENet phases duel (regression `phases`, `phases_impaired`): each of the two settled rounds paid the rewards that BALANCE.md §10.1 gives for the frozen ledger, once; the client (round 1 winner) holds more than the host; the client's wallets equal the host's and its HUD shows "Money N (+M)" at the results.
+- Not covered: the balance of the amounts in real games and the money line's readability: HUMAN TEST REQUIRED.
+
+**Decisions:** PBZ-060:
+- One `Economy` system for wallets and round rewards, paid from the ledger's settlement (the same frozen evidence as the result) rather than from separate counters.
+- The fighter score excludes only objective occupancy points: removals are combat (a valid enemy knockback exit) and bonuses come from combat events.
+- A match launch resets wallets with the builds; continuation keeping both is PBZ-069.
 
 ## Player builds (PBZ-029)
 

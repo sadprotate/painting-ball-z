@@ -148,7 +148,9 @@ everything (`SessionRecovery.abort`, phase TERMINATED/reset).
   applied event; a new host keeps its replica unless the capture is newer; match.md "Power aura and bounty"), `score_ledger` (SESSION, ScoreLedger, PBZ-056: the per-player and per-team round
   and cycle tables with the last applied event and death ids; after `game_ids` and `match_phases`; a new host keeps its replica
   unless the capture is newer and never re-applies an event; PBZ-059: the round's settlement and map wins, never settled twice, a
-  round its replica saw end unsettled is settled by the new host; match.md "Scoring ledgers", "Round settlement and ties"), `respawns` (SESSION, Respawns, PBZ-053: every
+  round its replica saw end unsettled is settled by the new host; match.md "Scoring ledgers", "Round settlement and ties"), `economy`
+  (SESSION, Economy, PBZ-060: wallets and the last paid round's rewards; after `score_ledger`; a new host keeps its replica unless
+  the capture is newer and pays a settled round its state has not paid, once; progression.md "Wallets and round rewards"), `respawns` (SESSION, Respawns, PBZ-053: every
   respawn countdown as time left; after `match_arena`; a new host keeps its own estimate and respawns nobody while frozen;
   match.md "Death and respawn"; PBZ-055: every spawn protection as time left, none ends while frozen, a reconnection
   never grants one; match.md "Spawn protection"), `players` (WORLD, WorldSync: position,

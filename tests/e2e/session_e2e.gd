@@ -4478,6 +4478,13 @@ func _settlement_signature() -> String:
 		ScoreLedger.result_text()]
 
 
+## PBZ-060: every player's money ("user:money;..."), equal on every peer once replicated.
+func _wallet_signature() -> String:
+	var users: Array = Session.roster.keys()
+	users.sort()
+	return ";".join(PackedStringArray(users.map(func(user: String) -> String: return "%s:%d" % [user, Economy.money(user)])))
+
+
 ## PBZ-059: notes the current round's settlement once (a client following the host's publications).
 func _note_settlement(seen: Array) -> void:
 	var signature := _settlement_signature() if ScoreLedger.is_frozen() else ""
@@ -5249,6 +5256,19 @@ func _host_phases() -> bool:
 		settlements.append([_settlement_signature(), ScoreLedger.result, _expected_result()]))
 	var settled_before: int = ScoreLedger.stats.settled
 	var after_end_before: int = ScoreLedger.stats.after_end
+	# PBZ-060: each round's rewards against BALANCE.md §10.1 applied to the frozen ledger.
+	var expected_money := {}
+	var reward_log: Array = []  # [round, mismatches, "user:participation/winner/fighter"...]
+	Economy.rewards_paid.connect(func(round_id: int) -> void:
+		var mismatches := 0
+		var rows := PackedStringArray()
+		for user: String in Session.roster:
+			var expect := Economy.round_rewards(Balance.active(), ScoreLedger.round_winners().has(user),
+				ScoreLedger.points(user) - ScoreLedger.stat(user, ScoreLedger.Stat.OBJECTIVE))
+			mismatches += 0 if Economy.rewards.get(user, PackedInt32Array()) == expect else 1
+			expected_money[user] = int(expected_money.get(user, 0)) + expect[0] + expect[1] + expect[2]
+			rows.append("%s:%d/%d/%d" % [user, expect[0], expect[1], expect[2]])
+		reward_log.append([round_id, mismatches, ",".join(rows)]))
 	var refusals: Array = []
 	Markers.shot_refused.connect(func(user: String, _seq: int, reason: int) -> void: refusals.append([user, reason]))
 	var corrections: int = WorldSync.stats.corrections
@@ -5308,6 +5328,14 @@ func _host_phases() -> bool:
 			return (injected and late_refused and settlements.size() == 2 and int(ScoreLedger.stats.settled) - settled_before == 2
 				and int(ScoreLedger.stats.after_end) - after_end_before == 1
 				and settlements.all(func(e: Array) -> bool: return int(e[1]) == int(e[2]))), 1) and ok
+	var b := Balance.active()
+	var me_user := Session.local_user_id()
+	_log("phases: rewards %s; wallets %s; expected %s" % [str(reward_log), _wallet_signature(), str(expected_money)])
+	ok = await _step("phases: each settled round paid participation to both, the winner bonus to the round's winners and the fighter reward, once (PBZ-060)", func() -> bool:
+			return (reward_log.size() == 2 and reward_log.all(func(e: Array) -> bool: return int(e[1]) == 0)
+				and Economy.money(client) == int(expected_money.get(client, -1)) and Economy.money(me_user) == int(expected_money.get(me_user, -1))
+				and Economy.money(client) >= 2 * b.participation_reward + b.winner_reward and Economy.money(me_user) >= 2 * b.participation_reward
+				and Economy.money(client) > Economy.money(me_user)), 1) and ok
 	ok = await _step("phases: round 1 went to the client's side; round 2, an exact tie, was a draw; the cycle leader by map wins", func() -> bool:
 			return (opponents and client in str(settlements[0][0]).get_slice(":", 2).split("+") and int(settlements[1][1]) == ScoreLedger.RESULT_DRAW
 				and (cycle_lead.teams if Groups.config.teams_enabled else cycle_lead.users) == [client_side] and cycle_lead.by == "wins"), 1) and ok
@@ -5345,11 +5373,13 @@ func _host_phases() -> bool:
 	_log("phases: client shots refused outside live play %d, accepted %d; hold corrections %d" % [out_of_round, client_shots,
 		WorldSync.stats.corrections - corrections])
 	ok = await _step("phases: the client saw the same phases and timers, was held, refused and corrected outside live play", func() -> bool:
-			return (client_report.size() == 3 and client_report[0] == PHASES_SEEN_ORDER and client_report[1] == "ok"
+			return (client_report.size() == 4 and client_report[0] == PHASES_SEEN_ORDER and client_report[1] == "ok"
 				and out_of_round == 1 and client_shots > 0 and WorldSync.stats.corrections > corrections), 1) and ok
 	var host_settlements := ";".join(PackedStringArray(settlements.map(func(e: Array) -> String: return str(e[0]))))
 	ok = await _step("phases: the client received each settlement as the host made it (and showed the result)", func() -> bool:
-			return client_report.size() == 3 and client_report[2] == host_settlements, 1) and ok
+			return client_report.size() == 4 and client_report[2] == host_settlements, 1) and ok
+	ok = await _step("phases: the client's wallets equal the host's (PBZ-060)", func() -> bool:
+			return client_report.size() == 4 and client_report[3] == _wallet_signature(), 1) and ok
 	Session.return_to_lobby()
 	ok = await _step("phases: return to the lobby ends the match", func() -> bool:
 			return Session.state == Session.State.LOBBY and MatchPhases.phase() == PhaseMachine.Phase.NONE, 10) and ok
@@ -5413,7 +5443,11 @@ func _client_phases() -> bool:
 	var after: Array = await _push_and_fire(me, 0.5)
 	ok = await _step("phases: held again after the round's end", func() -> bool: return float(after[0]) < 0.01 and int(after[1]) == 0, 1) and ok
 	var shown := ScoreLedger.hud_text()
-	_log("phases: client HUD after round 1: %s" % shown.replace("\n", " / "))
+	var money_line := Economy.hud_text()
+	_log("phases: client HUD after round 1: %s; %s" % [shown.replace("\n", " / "), money_line])
+	ok = await _step("phases: the round's rewards are shown with the money (PBZ-060)", func() -> bool:
+			return Economy.paid_round == ScoreLedger.round_id and money_line == "Money %d (+%d)" % [Economy.money(Session.local_user_id()),
+				Economy.reward(Session.local_user_id())] and Economy.reward(Session.local_user_id()) > 0, 1) and ok
 	ok = await _step("phases: the round's result is shown (PBZ-059)", func() -> bool:
 			return ScoreLedger.is_frozen() and ScoreLedger.result_text() != "" and shown.ends_with(ScoreLedger.result_text()), 1) and ok
 	if not await _step("phases: cycle results", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.CYCLE_RESULTS, 30): return false
@@ -5422,7 +5456,10 @@ func _client_phases() -> bool:
 		and absf(float(timers.get("shop", 0.0)) - 2000.0) < 300.0 and timers.get("cycle results", 0.0) == INF
 	ok = ok and timers_ok and GameState.ids.round_in_cycle == 1 and GameState.round_id() == 2 and GameState.ids.cycle == 0
 	_log("phases: settlements received %s" % str(settled_seen))
-	_mark("phases_seen", "%s|%s|%s" % [",".join(seen), "ok" if ok else "fail", ";".join(PackedStringArray(settled_seen))])
+	var wallet_deadline := Time.get_ticks_msec() + 3000
+	while Economy.paid_round != ScoreLedger.round_id and Time.get_ticks_msec() < wallet_deadline:
+		await get_tree().process_frame
+	_mark("phases_seen", "%s|%s|%s|%s" % [",".join(seen), "ok" if ok else "fail", ";".join(PackedStringArray(settled_seen)), _wallet_signature()])
 	if not await _step("phases: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY, 30): return false
 	await get_tree().create_timer(0.5).timeout
 	_mark("phases_lobby", PhaseMachine.name_of(MatchPhases.phase()))

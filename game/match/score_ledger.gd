@@ -45,6 +45,10 @@ extends GameSystem
 ## 32-character ids and ten teams fit one EOS packet (unit test). A new host keeps its own replica
 ## unless the capture is newer.
 
+## Host, PBZ-060: round `round_id` was settled (its result and map wins are final): its rewards
+## follow (Economy).
+signal round_settled(round_id: int)
+
 const SECTION := "score_ledger"
 enum Stat { POINTS, HITS, HEADSHOTS, KILLS, RING_OUTS, REMOVALS, DEATHS, OBJECTIVE, MULTI_KILLS, BEST_STREAK, STREAK, BEST_AURA, MAP_WINS }
 const STAT_NAMES: Array[String] = ["points", "hits", "headshots", "kills", "ring-outs", "removals", "deaths", "objective points",
@@ -391,6 +395,7 @@ func host_settle_round(ended: int) -> bool:
 	AppLog.info("match", "Round serial %d settled: %s." % [round_id, result_text()])
 	_published_msec = -100000  # publish the settlement at once
 	_changed()
+	round_settled.emit(round_id)
 	return true
 
 

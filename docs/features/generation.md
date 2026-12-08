@@ -1,6 +1,6 @@
 # Arenas and procedural generation
 
-Actual implementation. Intended rules: GAME.md §§12–13 and PROCEDURAL_GENERATION.md. Implemented: canonical encoding and signatures, the generation descriptor with its portable seed token (PBZ-074), named deterministic random streams and stable orderings (PBZ-075), the generation pipeline with bounded retries, fallback, failure reporting and reproduction (PBZ-076). Modular generation, validation, hazards, portals and the seed library are added by their roadmap tasks (M05, M06); until generated arenas replace it, the static graybox development arena (PBZ-176) is the match scene.
+Actual implementation. Intended rules: GAME.md §§12–13 and PROCEDURAL_GENERATION.md. Implemented: canonical encoding and signatures, the generation descriptor with its portable seed token (PBZ-074), named deterministic random streams and stable orderings (PBZ-075), the generation pipeline with bounded retries, fallback, failure reporting and reproduction (PBZ-076), player-count-weighted size and biome selection (PBZ-077). Modular generation, validation, hazards, portals and the seed library are added by their roadmap tasks (M05, M06); until generated arenas replace it, the static graybox development arena (PBZ-176) is the match scene.
 
 ## Canonical encoding and signatures (PBZ-074)
 
@@ -81,7 +81,7 @@ Actual implementation. Intended rules: GAME.md §§12–13 and PROCEDURAL_GENERA
 
 **Code:** `game/generation/arena_generator.gd` (`ArenaGenerator`), `gen_stage.gd` (`GenStage`), `gen_context.gd` (`GenContext`), `gen_result.gd` (`GenResult`); configuration through the generation profile (`BalanceConfig.generation_values()`: `generation_attempts` 8, `generation_work_budget` 1 000 000 work units per candidate).
 
-**Stages:** a `GenStage` (subclass overriding `run(ctx)`, or `GenStage.of(name, callable)`) reads the descriptor and the attempt's named streams (`ctx.rng(name)`), adds plain data to `ctx.definition` and returns "" or a short rejection reason. Stages hold no state; every attempt gets a fresh `GenContext`, so nothing a rejected candidate built leaks into the next. `ArenaGenerator.standard()` lists the stages in dependency order (selection, terrain, structures, features, spawns, objectives, loot, validation); each generation task adds its stage there when implemented (none yet at PBZ-076, so the standard pipeline still fails cleanly with "empty arena definition").
+**Stages:** a `GenStage` (subclass overriding `run(ctx)`, or `GenStage.of(name, callable)`) reads the descriptor and the attempt's named streams (`ctx.rng(name)`), adds plain data to `ctx.definition` and returns "" or a short rejection reason. Stages hold no state; every attempt gets a fresh `GenContext`, so nothing a rejected candidate built leaks into the next. `ArenaGenerator.standard()` lists the stages in dependency order (selection, terrain, structures, features, spawns, objectives, loot, validation); each generation task adds its stage there when implemented (selection since PBZ-077).
 
 **Order of `generate(request)`:**
 1. Request check (`request_error`): valid encoding, this generator version, the active generation profile (id and digest). A request that cannot be honoured fails at once, without running any stage (a saved seed of another version or profile is the seed library's decision, PBZ-090).
@@ -101,6 +101,29 @@ Actual implementation. Intended rules: GAME.md §§12–13 and PROCEDURAL_GENERA
 - The fallback runs the same stages with `ctx.fallback` rather than a separate builder: one code path, the same validation and signature rules; PBZ-087 completes the conservative fallback choices and the diagnostics around them.
 - The work budget is a generation profile value (it can change which candidate passes), so changing it changes the profile digest and saved seeds report other settings instead of silently differing.
 - Failure is a returned status, never an assertion or a loop: the caller (arena flow, PBZ-088/PBZ-089) decides how the session recovers.
+
+## Size and biome selection (PBZ-077)
+
+**Purpose (PROCEDURAL_GENERATION.md §3 step 1, §4.1 and §4.3, GAME.md §9, GEN-02, GEN-06):** the first stage of the standard pipeline: the arena's size class weighted by the generation player count (a weight, never a limit: a huge two-player world and a small eight-player arena stay possible), a traversal diameter within the class, and an original biome chosen independently of topology and size.
+
+**Code:** `game/generation/stages/gen_selection_stage.gd` (`GenSelectionStage`, stage name `selection`); ids `BalanceIds.SizeClass` and `BalanceIds.Biome`; configuration (generation profile, `BalanceConfig` group "Generation"):
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `size_weights_2`, `size_weights_3_4`, `size_weights_5_6`, `size_weights_7_8` | 65/25/9/1, 40/40/17/3, 20/45/30/5, 10/30/45/15 | size class weights (small, medium, large, huge) per player-count band (PROCEDURAL_GENERATION.md §4.1) |
+| `size_diameters` | 35, 55, 85, 125, 180 m | class boundaries: class *i* spans entries *i* and *i*+1 (BALANCE.md §9 trial ranges) |
+| `size_diameter_step` | 0.5 m | diameters are drawn in these steps |
+| `biome_weights` | 1 each | grassland (sunny Earth-like), snow, rocky, alien, cloud |
+`validate()` refuses tables of the wrong length, non-positive totals, and diameters that are not positive and strictly ascending. All of these values are in `generation_values()`, so they belong to the profile digest.
+
+**Behaviour:** band = 2, 3–4, 5–6, 7–8 players (`size_band`); class = `weighted_index` on stream `size`, diameter = `range_float` within the class on stream `size`, snapped to the step and clamped to the class; biome = `weighted_index` on stream `biome` (a separate stream: biome and size never influence each other). Stages read the profile values from `ctx.values` (set by `ArenaGenerator` from the profile the request was checked against), never from `Balance.active()` directly. Fallback: the most likely class for the band (the first on a tie), its middle diameter, grassland.
+
+**Definition:** `size = {class: "small"|"medium"|"large"|"huge", diameter: metres}`, `biome: "grassland"|"snow"|"rocky"|"alien"|"cloud"` (stable text ids `SIZE_IDS`, `BIOME_IDS`; never enum numbers). "Floating motes", "ancient temples" and "cities" of GAME.md §9 are topology and structure families (PBZ-079–PBZ-082), not biomes; the biome is the visual and material profile (PBZ-083).
+
+**Tests:** unit `test_gen_selection`: bands and ids; 1500 seeds per band (2, 4, 6, 8 players) through the standard pipeline: class frequencies within 4σ + 0.5 % of the table, a huge two-player and a small eight-player arena occur, diameters inside their class in steps, deterministic per seed; biomes within 3 % of uniform and at least three biomes per size class; fallback per band (small 45 m, small 45 m on the 40/40 tie, medium 70 m, large 105 m, grassland); forced weights decide; the digest changes with the tables and the step; invalid tables refused. The source scan of PBZ-075 covers `stages/`.
+
+**Decisions:** PBZ-077:
+- The size class is a probability per band and the diameter a uniform draw inside the class: simple, faithful to §4.1, and the physical meaning of a diameter is left to each topology (PBZ-079–PBZ-082 interpret it as usable extent, island spread or vertical range).
+- Five biomes with equal provisional weights; the biome is chosen on its own stream so a snowy donut or a rocky floating world is as likely as any other combination (§4.3).
 
 ## Graybox development arena (PBZ-176)
 

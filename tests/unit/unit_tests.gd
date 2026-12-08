@@ -5652,6 +5652,107 @@ func test_score_ledger() -> void:
 	Session.is_host = was_host
 
 
+## PBZ-077 (GEN-02, GEN-06): size classes follow the player-count-weighted table without hard
+## limits (rare extremes occur), diameters stay inside their class in configured steps, biomes are
+## chosen by their weights independently of size, the fallback is the most likely class with the
+## grassland biome, and the tables are validated and part of the generation profile.
+func test_gen_selection() -> void:
+	var cfg := Balance.active()
+	var S := GenSelectionStage
+	check(S.size_band(2) == 0 and S.size_band(3) == 1 and S.size_band(4) == 1 and S.size_band(5) == 2 and S.size_band(6) == 2
+		and S.size_band(7) == 3 and S.size_band(8) == 3 and S.size_band(1) == 0 and S.size_band(12) == 3
+		and S.SIZE_IDS.size() == BalanceIds.SizeClass.size() and S.BIOME_IDS.size() == BalanceIds.Biome.size(),
+		"selection: player-count bands 2, 3–4, 5–6, 7–8; one id per size class and biome")
+	var gen := ArenaGenerator.standard()
+	var samples := 1500
+	var tables: Array = [cfg.size_weights_2, cfg.size_weights_3_4, cfg.size_weights_5_6, cfg.size_weights_7_8]
+	var biome_counts := {}
+	var biomes_per_class := {}
+	var within := true
+	var stepped := true
+	var deterministic := true
+	var report: PackedStringArray = []
+	var distribution_ok := true
+	for band in 4:
+		var players: int = [2, 4, 6, 8][band]
+		var counts := {}
+		for i in samples:
+			var result := gen.generate(GenDescriptor.create(1000003 * (band + 1) + i * 7919, players))
+			if not result.ok():
+				within = false
+				report.append(result.error)
+				break
+			var size: Dictionary = result.definition["size"]
+			var class_index := S.SIZE_IDS.find(size["class"])
+			var diameter: float = size["diameter"]
+			within = within and class_index >= 0 and diameter >= cfg.size_diameters[class_index] and diameter <= cfg.size_diameters[class_index + 1]
+			stepped = stepped and is_equal_approx(snappedf(diameter, cfg.size_diameter_step), diameter)
+			counts[size["class"]] = int(counts.get(size["class"], 0)) + 1
+			biome_counts[result.definition.biome] = int(biome_counts.get(result.definition.biome, 0)) + 1
+			if not biomes_per_class.has(size["class"]):
+				biomes_per_class[size["class"]] = {}
+			biomes_per_class[size["class"]][result.definition.biome] = true
+			if i < 20:
+				deterministic = deterministic and gen.generate(GenDescriptor.create(1000003 * (band + 1) + i * 7919, players)).descriptor.equals(result.descriptor)
+		var weights: PackedFloat64Array = tables[band]
+		var total := 0.0
+		for w in weights:
+			total += w
+		for c in S.SIZE_IDS.size():
+			var p := weights[c] / total
+			var observed := float(counts.get(S.SIZE_IDS[c], 0)) / samples
+			distribution_ok = distribution_ok and absf(observed - p) <= 4.0 * sqrt(p * (1.0 - p) / samples) + 0.005
+		report.append("%d players %s" % [players, str(counts)])
+	var two_huge := report[0].contains("huge")
+	var eight_small := report[3].contains("small")
+	var uniform := biome_counts.size() == S.BIOME_IDS.size()
+	for biome: String in biome_counts:
+		uniform = uniform and absf(float(biome_counts[biome]) / (4 * samples) - 0.2) < 0.03
+	var mixed := biomes_per_class.keys().all(func(c: String) -> bool: return (biomes_per_class[c] as Dictionary).size() >= 3)
+	check(within and stepped and deterministic and distribution_ok and two_huge and eight_small,
+		"selection: size classes follow the weighted table per player count, rare extremes occur, diameters stay in class in steps (%s)" % " · ".join(report))
+	check(uniform and mixed, "selection: biomes follow their weights and do not depend on the size class (%s)" % str(biome_counts))
+	# Fallback: the most likely class for the player count, its middle diameter, grassland.
+	var stages: Array[GenStage] = [GenSelectionStage.new(), GenStage.of("gate", func(ctx: GenContext) -> String: return "" if ctx.fallback else "forced")]
+	var fb_gen := ArenaGenerator.create(stages)
+	var fallbacks: Array = []
+	for players in [2, 4, 6, 8]:
+		var fb := fb_gen.generate(GenDescriptor.create(42, players))
+		fallbacks.append([fb.status, fb.definition["size"]["class"], fb.definition["size"]["diameter"], fb.definition["biome"]])
+	var F := GenResult.Status.FALLBACK
+	check(fallbacks == [[F, "small", 45.0, "grassland"], [F, "small", 45.0, "grassland"], [F, "medium", 70.0, "grassland"], [F, "large", 105.0, "grassland"]],
+		"selection: the fallback uses the most likely size class (first on a tie), its middle diameter and grassland (%s)" % str(fallbacks))
+	# Configuration drives selection and the profile; invalid tables are refused.
+	var saved_2 := cfg.size_weights_2
+	var saved_biomes := cfg.biome_weights
+	var saved_step := cfg.size_diameter_step
+	var saved_diameters := cfg.size_diameters
+	var digest := GenProfile.current().digest()
+	cfg.size_weights_2 = PackedFloat64Array([0.0, 0.0, 0.0, 100.0])
+	cfg.biome_weights = PackedFloat64Array([0.0, 0.0, 0.0, 0.0, 1.0])
+	var forced := ArenaGenerator.standard()
+	var all_forced := true
+	for i in 30:
+		var r := forced.generate(GenDescriptor.create(i, 2))
+		all_forced = all_forced and r.definition["size"]["class"] == "huge" and r.definition["biome"] == "cloud"
+	var forced_digest := GenProfile.current().digest()
+	cfg.size_diameter_step = 2.0
+	var step_digest := GenProfile.current().digest()
+	cfg.size_weights_2 = PackedFloat64Array([1.0, 1.0, 1.0])
+	cfg.biome_weights = PackedFloat64Array([0.0, 0.0, 0.0, 0.0, 0.0])
+	cfg.size_diameters = PackedFloat64Array([35.0, 55.0, 50.0, 125.0, 180.0])
+	var errors := cfg.validate()
+	cfg.size_weights_2 = saved_2
+	cfg.biome_weights = saved_biomes
+	cfg.size_diameter_step = saved_step
+	cfg.size_diameters = saved_diameters
+	var joined := " | ".join(errors)
+	check(all_forced and forced_digest != digest and step_digest != forced_digest and GenProfile.current().digest() == digest
+		and joined.contains("size_weights_2 needs one weight") and joined.contains("biome_weights must have a positive total")
+		and joined.contains("size_diameters must be positive and strictly ascending") and cfg.validate().is_empty(),
+		"selection: the configured weights decide, belong to the generation profile and are validated (%s)" % joined)
+
+
 ## PBZ-076 (GEN-04): the generation pipeline: stages in order on fresh contexts, deterministic
 ## retries with recorded rejections, the fallback from the same seed after exhaustion, a clean FAILED
 ## result when the fallback fails too, bounded work, refused requests, and reproduction of a resolved

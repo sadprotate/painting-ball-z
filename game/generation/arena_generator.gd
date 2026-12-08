@@ -36,10 +36,10 @@ static func create(stage_list: Array[GenStage], with_profile: GenProfile = null)
 	return g
 
 
-## The standard pipeline, in dependency order (PROCEDURAL_GENERATION.md §3). Each generation task
-## adds its stage here when it is implemented.
+## The standard pipeline, in dependency order (PROCEDURAL_GENERATION.md §3): selection (PBZ-077);
+## each later generation task adds its stage here when it is implemented.
 static func standard() -> ArenaGenerator:
-	var stage_list: Array[GenStage] = []
+	var stage_list: Array[GenStage] = [GenSelectionStage.new()]
 	return create(stage_list)
 
 
@@ -107,6 +107,7 @@ func request_error(request: GenDescriptor) -> String:
 ## tried; its streams do not depend on it). On success fills `result` and returns true.
 func _try(request: GenDescriptor, attempt_index: int, is_fallback: bool, result: GenResult) -> bool:
 	var ctx := GenContext.create(request, 0 if is_fallback else attempt_index, is_fallback, work_budget)
+	ctx.values = profile.values
 	var reason := ""
 	var failed_stage := ""
 	for stage in stages:

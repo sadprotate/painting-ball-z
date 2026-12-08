@@ -173,6 +173,19 @@ extends Resource
 ## PBZ-076: work units one candidate may spend (stages spend them in content-dependent loops), so a
 ## pathological seed is rejected instead of hanging generation.
 @export_range(10000, 50000000, 10000) var generation_work_budget := 1000000
+## PBZ-077 (PROCEDURAL_GENERATION.md §4.1, BALANCE.md §9): size class weights in percent per
+## BalanceIds.SizeClass (small, medium, large, huge) for each generation player-count band.
+@export var size_weights_2: PackedFloat64Array = [65.0, 25.0, 9.0, 1.0]
+@export var size_weights_3_4: PackedFloat64Array = [40.0, 40.0, 17.0, 3.0]
+@export var size_weights_5_6: PackedFloat64Array = [20.0, 45.0, 30.0, 5.0]
+@export var size_weights_7_8: PackedFloat64Array = [10.0, 30.0, 45.0, 15.0]
+## Effective traversal diameter boundaries in metres: size class i spans entries i and i + 1
+## (small 35–55, medium 55–85, large 85–125, huge 125–180; trial ranges).
+@export var size_diameters: PackedFloat64Array = [35.0, 55.0, 85.0, 125.0, 180.0]
+## Diameters are drawn in steps of this many metres.
+@export_range(0.1, 10.0, 0.1, "suffix:m") var size_diameter_step := 0.5
+## Biome selection weights per BalanceIds.Biome (grassland, snow, rocky, alien, cloud).
+@export var biome_weights: PackedFloat64Array = [1.0, 1.0, 1.0, 1.0, 1.0]
 
 @export_group("Economy")
 @export var participation_reward := 120
@@ -201,7 +214,9 @@ extends Resource
 ## profile digest (GenProfile): a saved seed reproduces only while it matches (GEN-03). Each
 ## generation task that reads a configuration value adds it here.
 func generation_values() -> Dictionary:
-	return {attempts = generation_attempts, work_budget = generation_work_budget}
+	return {attempts = generation_attempts, work_budget = generation_work_budget,
+		size_weights = [size_weights_2, size_weights_3_4, size_weights_5_6, size_weights_7_8],
+		size_diameters = size_diameters, size_diameter_step = size_diameter_step, biome_weights = biome_weights}
 
 
 func _init() -> void:
@@ -599,6 +614,19 @@ func validate() -> PackedStringArray:
 	if not gravity_multipliers.has(1.0):
 		errors.append("gravity_multipliers must include 1.0")
 	_check_weights(errors, "objective_mode_weights", objective_mode_weights)
+	for table: Array in [["size_weights_2", size_weights_2], ["size_weights_3_4", size_weights_3_4],
+			["size_weights_5_6", size_weights_5_6], ["size_weights_7_8", size_weights_7_8]]:
+		_check_weights(errors, table[0], table[1])
+		if (table[1] as PackedFloat64Array).size() != BalanceIds.SizeClass.size():
+			errors.append("%s needs one weight per size class" % table[0])
+	_check_ascending(errors, "size_diameters", size_diameters, true)
+	if size_diameters.size() != BalanceIds.SizeClass.size() + 1:
+		errors.append("size_diameters needs one boundary more than there are size classes")
+	if size_diameter_step <= 0.0:
+		errors.append("size_diameter_step must be positive")
+	_check_weights(errors, "biome_weights", biome_weights)
+	if biome_weights.size() != BalanceIds.Biome.size():
+		errors.append("biome_weights needs one weight per biome")
 	if objective_mode_weights.size() != BalanceIds.ObjectiveMode.size():
 		errors.append("objective_mode_weights needs one weight per objective mode")
 	_check_ascending(errors, "marker_rates", marker_rates, true)

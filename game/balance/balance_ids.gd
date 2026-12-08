@@ -75,6 +75,25 @@ enum ObjectiveMode {
 	MULTIPLE = 3,
 }
 
+## PBZ-077: arena size classes (PROCEDURAL_GENERATION.md §4.1, BALANCE.md §9). Generated
+## definitions store the stable text ids of GenSelectionStage.SIZE_IDS, never these numbers.
+enum SizeClass {
+	SMALL = 0,
+	MEDIUM = 1,
+	LARGE = 2,
+	HUGE = 3,
+}
+
+## PBZ-077: original arena biomes (GAME.md §9, PROCEDURAL_GENERATION.md §4.3): the visual and
+## material profile, independent of topology (GenSelectionStage.BIOME_IDS).
+enum Biome {
+	GRASSLAND = 0,
+	SNOW = 1,
+	ROCKY = 2,
+	ALIEN = 3,
+	CLOUD = 4,
+}
+
 ## Purchase refusal reasons (shop requests, EQ-11). Codes are stable; text comes from reason_text().
 enum Refusal {
 	OK = 0,

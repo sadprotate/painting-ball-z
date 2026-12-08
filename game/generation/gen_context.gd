@@ -11,6 +11,10 @@ var attempt := 0
 var fallback := false
 var streams: GenStreams
 var definition := {}
+## The generation profile's values (BalanceConfig.generation_values()): stages read configuration
+## only from here, so what they build always matches the profile digest the request was checked
+## against.
+var values := {}
 var stage := ""
 ## Work units left (PBZ-076 bound): stages spend them in content-dependent loops.
 var work_left := 0

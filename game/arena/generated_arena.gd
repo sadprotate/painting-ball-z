@@ -40,6 +40,10 @@ const AIRFLOW_COLOUR := Color(0.9, 0.96, 1.0, 0.1)
 const ARROW_COLOUR := Color(0.95, 0.98, 1.0, 0.55)
 const ARROW_SIZE := Vector3(1.2, 1.6, 0.03)
 const ARROW_LIFT := 0.08
+## PBZ-096 pads: an arrow on the pad pointing at the target and a ring around the landing point.
+const PAD_ARROW_LIFT := 0.02
+const LANDING_RING := Vector2(1.1, 1.4)
+const LANDING_LIFT := 0.04
 
 static var _lava_material: StandardMaterial3D
 static var _water_material: StandardMaterial3D
@@ -52,8 +56,8 @@ var descriptor: GenDescriptor
 var definition: Dictionary = {}
 ## The lethal records (HazardKit) for the runtime (PBZ-099).
 var hazards: Array = []
-## The environmental feature records (FeatureKit, PBZ-094/095): ice sheets, water basins, wind
-## zones and fans.
+## The environmental feature records (FeatureKit, PBZ-094/095/096): ice sheets, water basins, wind
+## zones, fans and launch pads.
 var features: Array = []
 ## Respawn countdown camera positions by slot (PBZ-085 `view`; the countdown view, PBZ-139).
 var spawn_views := PackedVector3Array()
@@ -216,7 +220,50 @@ func _feature_nodes(records: Array) -> Node3D:
 		root.add_child(volume)
 	for record: Dictionary in arena_airflow(records):
 		root.add_child(_airflow_node(record))
+	for record: Dictionary in FeatureKit.of_kind(records, "pad"):
+		root.add_child(_pad_node(record))
 	return root
+
+
+## PBZ-096: the LaunchPad trigger of a pad record ("Pad_<id>": its box, the record's launch as
+## local direction and speed) with an arrow on the pad and a ring at the landing point
+## (development look until PBZ-180).
+func _pad_node(record: Dictionary) -> LaunchPad:
+	var size: Vector3 = record["size"]
+	var launch: Vector3 = record["launch"]
+	var pad := LaunchPad.new()
+	pad.name = "Pad_%s" % str(record["id"])
+	pad.transform = FeatureKit.pad_transform(record)
+	pad.direction = pad.transform.basis.inverse() * launch.normalized()
+	pad.speed = launch.length()
+	pad.set_meta(&"feature_id", str(record["id"]))
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = size
+	shape.shape = box
+	pad.add_child(shape)
+	var arrow_mesh := PrismMesh.new()
+	arrow_mesh.size = ARROW_SIZE
+	var arrow := MeshInstance3D.new()
+	arrow.name = "Arrow"
+	arrow.mesh = arrow_mesh
+	arrow.material_override = arrow_material()
+	arrow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	arrow.transform = Transform3D(Basis(Vector3.RIGHT, -PI * 0.5), Vector3(0.0, -size.y * 0.5 + PAD_ARROW_LIFT, 0.0))
+	pad.add_child(arrow)
+	var ring_mesh := TorusMesh.new()
+	ring_mesh.inner_radius = LANDING_RING.x
+	ring_mesh.outer_radius = LANDING_RING.y
+	var ring := MeshInstance3D.new()
+	ring.name = "Landing"
+	ring.mesh = ring_mesh
+	ring.material_override = arrow_material()
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring.scale = Vector3(1.0, 0.05, 1.0)
+	ring.top_level = true
+	ring.position = (record["target"] as Vector3) + Vector3.UP * LANDING_LIFT
+	pad.add_child(ring)
+	return pad
 
 
 ## The wind zone and fan records of `records`, in list order.

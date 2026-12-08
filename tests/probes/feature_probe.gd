@@ -14,6 +14,11 @@
 ##     off the housing leaves the updraft onto the ground;
 ##   - wind: standing in a zone drifts little (ground braking); a jump is carried downwind
 ##     (about strength × air time); walking upwind crosses the whole zone.
+## Then PBZ-096 launch pads (pads forced on): at 1× (a city pad landing off the main region when
+## one exists), 0.5× and 2.5× gravity the character walks onto a pad from behind and from the
+## side: it is launched (the host's pad search finds the pad at the launch point), stays in bounds
+## and lands on its feet within the landing area (LANDING_RADIUS, LANDING_STEP). At 0.1× the
+## speed range gives no valid arc (too flat to lift or too high for the bounds): none expected.
 ## Exit 0 = all checks passed.
 extends Node3D
 
@@ -30,7 +35,8 @@ var _checks := 0
 
 
 func _ready() -> void:
-	var result := _generate({ice_chance = 1.0, water_chance = 1.0}, func(features: Array) -> bool:
+	var result := _generate({ice_chance = 1.0, water_chance = 1.0}, func(def: Dictionary) -> bool:
+		var features: Array = def["features"]
 		return not FeatureKit.of_kind(features, "water").is_empty() and FeatureKit.of_kind(features, "ice").any(func(f: Dictionary) -> bool: return FeatureKit.reach(f) >= 2.5))
 	if result == null:
 		print("FEATURE_PROBE 1 checks, 1 failures [\"no arena with a basin and an ice sheet in %d seeds\"]" % SEARCH_SEEDS)
@@ -45,14 +51,17 @@ func _ready() -> void:
 	await _run()
 	arena.queue_free()
 	await _frames(2)
-	var airy := _generate({ice_chance = 0.0, ice_snow_chance = 0.0, water_chance = 0.0, wind_chance = 1.0, fan_chance = 1.0}, func(features: Array) -> bool:
+	var airy := _generate({ice_chance = 0.0, ice_snow_chance = 0.0, water_chance = 0.0, wind_chance = 1.0, fan_chance = 1.0}, func(def: Dictionary) -> bool:
+		var features: Array = def["features"]
 		return not FeatureKit.of_kind(features, "wind").is_empty() and not FeatureKit.of_kind(features, "fan").is_empty())
-	_check(airy != null, "an open arena with a wind zone and a fan", "none in %d seeds" % SEARCH_SEEDS)
+	_check(airy != null, "an open arena with a wind zone and a fan", GenDescriptor.seed_text(airy.descriptor.seed_value) if airy != null else "none in %d seeds" % SEARCH_SEEDS)
 	if airy != null:
 		await _enter(airy)
 		await _frames(10)
 		await _run_airflow()
 		arena.queue_free()
+		await _frames(2)
+	await _run_pads()
 	print("FEATURE_PROBE %d checks, %d failures %s" % [_checks, _failures.size(), str(_failures)])
 	player.queue_free()
 	await Audio.shutdown()
@@ -70,20 +79,20 @@ func _enter(result: GenResult) -> void:
 	print("  arena %s: %s" % [GenDescriptor.seed_text(result.descriptor.seed_value), ", ".join(PackedStringArray(arena.features.map(func(f: Dictionary) -> String: return str(f["id"]))))])
 
 
-## The first open arena (4 players, normal gravity) whose features satisfy `wanted`, with the
-## balance values of `chances` forced; every forced value is restored afterwards.
-func _generate(chances: Dictionary, wanted: Callable) -> GenResult:
+## The first arena of `family` (4 players, gravity × `gravity`) whose definition satisfies `wanted`,
+## with the balance values of `chances` forced; every forced value is restored afterwards.
+func _generate(chances: Dictionary, wanted: Callable, family := "open", gravity := 1.0) -> GenResult:
 	var cfg := Balance.active()
 	var saved := {topology_weights = cfg.topology_weights, gravity_weights = cfg.gravity_weights}
 	for key: String in chances:
 		saved[key] = cfg.get(key)
 		cfg.set(key, chances[key])
-	cfg.topology_weights = _one_hot(GenTopologyStage.FAMILY_IDS.size(), GenTopologyStage.FAMILY_IDS.find("open"))
-	cfg.gravity_weights = _one_hot(cfg.gravity_multipliers.size(), cfg.gravity_multipliers.find(1.0))
+	cfg.topology_weights = _one_hot(GenTopologyStage.FAMILY_IDS.size(), GenTopologyStage.FAMILY_IDS.find(family))
+	cfg.gravity_weights = _one_hot(cfg.gravity_multipliers.size(), cfg.gravity_multipliers.find(gravity))
 	var found: GenResult = null
 	for s in SEARCH_SEEDS:
 		var result := ArenaGenerator.standard().generate(GenDescriptor.create(9400 + s, 4))
-		if result.ok() and wanted.call(result.definition["features"]):
+		if result.ok() and wanted.call(result.definition):
 			found = result
 			break
 	for key: String in saved:
@@ -246,6 +255,87 @@ func _run_airflow() -> void:
 	player.input.move = Vector2.ZERO
 	_check(crossed, "wind: walking upwind crosses the whole %.1f m zone" % (half_length * 2.0),
 		"reached %.2f m from the centre along the wind" % (player.global_position - c).dot(d))
+
+
+## PBZ-096: flights from generated pads at several gravities.
+func _run_pads() -> void:
+	var has_pad := func(def: Dictionary) -> bool: return not FeatureKit.of_kind(def["features"], "pad").is_empty()
+	var lands_away := func(def: Dictionary) -> bool:
+		for pad: Dictionary in FeatureKit.of_kind(def["features"], "pad"):
+			if _pad_tag(def, pad) != "walk":
+				return true
+		return false
+	for m: float in [1.0, 0.5, 2.5]:
+		var result: GenResult = null
+		if m == 1.0:
+			result = _generate({pad_chance = 1.0}, lands_away, "city", m)
+		if result == null:
+			result = _generate({pad_chance = 1.0}, has_pad, "open", m)
+		_check(result != null, "pads at gravity ×%s: an arena with a pad" % GenSelectionStage.gravity_text(m),
+			GenDescriptor.seed_text(result.descriptor.seed_value) if result != null else "none in %d seeds" % SEARCH_SEEDS)
+		if result == null:
+			continue
+		await _enter(result)
+		await _frames(5)
+		player.refresh_movement_stats({}, m)
+		var pads := FeatureKit.of_kind(arena.features, "pad")
+		pads.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return _pad_tag(result.definition, a) != "walk" and _pad_tag(result.definition, b) == "walk")
+		var pad: Dictionary = pads[0]
+		for side: bool in [false, true]:
+			var flight := await _fly(pad, side)
+			_check(flight["launched"] and flight["found"] and flight["in_bounds"] and flight["landed"] and flight["miss"] <= GenPadStage.LANDING_RADIUS
+				and absf(flight["dy"]) <= GenPadStage.LANDING_STEP + 0.15,
+				"pad at gravity ×%s (%.1f m/s, landing on %s), entered from the %s: launched, in bounds, lands in the landing area"
+					% [GenSelectionStage.gravity_text(m), (pad["launch"] as Vector3).length(), _pad_tag(result.definition, pad), "side" if side else "back"],
+				"launched %s (host finds pad %s), %.1f s in the air, landed %s %.2f m from the target, height %.2f m, in bounds %s"
+					% [flight["launched"], flight["found"], flight["air"], flight["landed"], flight["miss"], flight["dy"], flight["in_bounds"]])
+		arena.queue_free()
+		await _frames(2)
+	player.refresh_movement_stats({}, 1.0)
+
+
+## The reach tag ("walk" = the main region) of a pad record's landing region.
+static func _pad_tag(def: Dictionary, pad: Dictionary) -> String:
+	for region: Dictionary in def.get("reach", {}).get("regions", []):
+		if region["id"] == pad["region"]:
+			return str(region["tag"])
+	return "?"
+
+
+## Walks onto `pad` along its launch direction (or across it from the side) and flies:
+## {launched, found (host pad search at the launch point), air (s), landed, miss (m from the
+## target, horizontal), dy (landing height − target height), in_bounds}.
+func _fly(pad: Dictionary, from_side: bool) -> Dictionary:
+	var top: Vector3 = pad["center"]
+	var target: Vector3 = pad["target"]
+	var launch: Vector3 = pad["launch"]
+	var ahead := Vector3(launch.x, 0.0, launch.z).normalized()
+	var approach := ahead.cross(Vector3.UP) if from_side else ahead
+	player.teleport(top - approach * 2.2 + Vector3.UP * 0.05, atan2(-approach.x, -approach.z))
+	await _frames(10)
+	player.input.move = Vector2(0, 1)
+	var out := {launched = false, found = false, air = 0.0, landed = false, miss = INF, dy = INF, in_bounds = true}
+	for f in 120:
+		await get_tree().physics_frame
+		if not player.grounded and player.velocity.y > 1.0:
+			out["launched"] = true
+			var near := MovementEnvironment.pads_near(get_world_3d().direct_space_state, player.global_position, WorldSync.PAD_REACH)
+			out["found"] = near.any(func(p: LaunchPad) -> bool: return str(p.get_meta(&"feature_id", "")) == str(pad["id"]))
+			break
+	player.input.move = Vector2.ZERO
+	if not out["launched"]:
+		return out
+	for f in int((GenPadStage.MAX_FLIGHT + 2.0) * 60.0):
+		await get_tree().physics_frame
+		out["air"] = float(out["air"]) + 1.0 / 60.0
+		out["in_bounds"] = bool(out["in_bounds"]) and arena.playable_bounds.has_point(player.global_position)
+		if player.grounded:
+			out["landed"] = true
+			break
+	var at := player.global_position
+	out["miss"] = Vector2(at.x - target.x, at.z - target.z).length()
+	out["dy"] = at.y - target.y
+	return out
 
 
 ## Teleports to `at` (facing -Z), gives the character SLIDE_SPEED forward and lets it brake without

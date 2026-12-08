@@ -211,6 +211,11 @@ extends Resource
 @export_range(0, 16, 1) var wind_max_zones := 2
 @export_range(0.0, 1.0, 0.01) var fan_chance := 0.3
 @export_range(0, 16, 1) var fan_max_units := 3
+## PBZ-096 (PROCEDURAL_GENERATION.md §6 "Launch pads", BALANCE.md §9): chance that an arena has
+## directional launch pads at all and the most one arena may have (fewer without a valid pad site
+## and destination; GenPadStage). Their launch speeds come from launch_pad_speed_range.
+@export_range(0.0, 1.0, 0.01) var pad_chance := 0.35
+@export_range(0, 16, 1) var pad_max_units := 2
 
 @export_group("Economy")
 @export var participation_reward := 120
@@ -246,7 +251,8 @@ func generation_values() -> Dictionary:
 		ice_chance = ice_chance, ice_snow_chance = ice_snow_chance, ice_max_patches = ice_max_patches,
 		water_chance = water_chance, water_max_pools = water_max_pools,
 		wind_chance = wind_chance, wind_max_zones = wind_max_zones, fan_chance = fan_chance, fan_max_units = fan_max_units,
-		force_range = fan_acceleration_range,
+		force_range = fan_acceleration_range, pad_chance = pad_chance, pad_max_units = pad_max_units,
+		pad_speed_range = launch_pad_speed_range,
 		gravity_multipliers = gravity_multipliers, gravity_weights = gravity_weights, movement = reach_movement()}
 
 
@@ -675,14 +681,17 @@ func validate() -> PackedStringArray:
 		errors.append("lava_chance must be between 0 and 1")
 	if lava_max_pools < 0 or lava_max_pools > 16:
 		errors.append("lava_max_pools must be between 0 and 16")
-	for chance_key: String in ["ice_chance", "ice_snow_chance", "water_chance", "wind_chance", "fan_chance"]:
+	for chance_key: String in ["ice_chance", "ice_snow_chance", "water_chance", "wind_chance", "fan_chance", "pad_chance"]:
 		var value := float(get(chance_key))
 		if not is_finite(value) or value < 0.0 or value > 1.0:
 			errors.append("%s must be between 0 and 1" % chance_key)
 	if (not fan_acceleration_range.is_finite() or fan_acceleration_range.x <= 0.0 or fan_acceleration_range.y < fan_acceleration_range.x
 			or fan_acceleration_range.y > FeatureKit.MAX_STRENGTH):
 		errors.append("fan_acceleration_range must be finite with 0 < minimum <= maximum <= %d" % int(FeatureKit.MAX_STRENGTH))
-	for count_key: String in ["ice_max_patches", "water_max_pools", "wind_max_zones", "fan_max_units"]:
+	if (not launch_pad_speed_range.is_finite() or launch_pad_speed_range.x <= 0.0 or launch_pad_speed_range.y < launch_pad_speed_range.x
+			or launch_pad_speed_range.y > FeatureKit.MAX_LAUNCH):
+		errors.append("launch_pad_speed_range must be finite with 0 < minimum <= maximum <= %d" % int(FeatureKit.MAX_LAUNCH))
+	for count_key: String in ["ice_max_patches", "water_max_pools", "wind_max_zones", "fan_max_units", "pad_max_units"]:
 		var count := int(get(count_key))
 		if count < 0 or count > 16:
 			errors.append("%s must be between 0 and 16" % count_key)

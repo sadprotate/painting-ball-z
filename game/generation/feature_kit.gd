@@ -24,8 +24,13 @@ extends RefCounted
 ##     `strength` (m/s², upward). The housing is a terrain piece; the updraft a ForceVolume.
 ## Wind and fans act on players only, never on paintballs (GAME.md §9.2); strengths are clamped
 ## to BalanceConfig.fan_acceleration_range by ForceVolume at runtime.
+##   - pad (PBZ-096, GenPadStage): `center` (x, z of the pad's middle; y = its top surface),
+##     `size` (trigger side along local x, trigger height, side along local z), `yaw` (local -z
+##     points at the target horizontally), `launch` (world launch velocity, m/s), `target` (the
+##     landing point at the feet), `region` (the reach region "r<k>" of the landing area). The pad
+##     itself is a terrain piece; the trigger a LaunchPad that replaces the velocity with `launch`.
 
-const KINDS: Array[String] = ["ice", "water", "wind", "fan"]
+const KINDS: Array[String] = ["ice", "water", "wind", "fan", "pad"]
 ## Airflow kinds: a ForceVolume box over `center` (FeatureKit.airflow_transform).
 const AIRFLOW: Array[String] = ["wind", "fan"]
 const MAX_FEATURES := 64
@@ -38,6 +43,8 @@ const MAX_SIDE := 40.0
 ## Airflow height and strength limits (m, m/s²).
 const MAX_AIR_HEIGHT := 20.0
 const MAX_STRENGTH := 100.0
+## Launch speed limit of pad records (m/s).
+const MAX_LAUNCH := 100.0
 
 
 ## An ice sheet record (quantized like terrain pieces).
@@ -63,6 +70,12 @@ static func wind(id: String, ground_center: Vector3, size: Vector3, yaw: float, 
 static func fan(id: String, base_center: Vector3, size: Vector3, yaw: float, strength: float) -> Dictionary:
 	return {"id": id, "kind": "fan", "center": TerrainKit.qv(base_center), "size": TerrainKit.qv(size), "yaw": TerrainKit.q(yaw),
 		"strength": TerrainKit.q(strength)}
+
+
+## A launch pad record (quantized like terrain pieces): `top_center` y is the pad's top surface.
+static func pad(id: String, top_center: Vector3, size: Vector3, yaw: float, launch: Vector3, target: Vector3, region: String) -> Dictionary:
+	return {"id": id, "kind": "pad", "center": TerrainKit.qv(top_center), "size": TerrainKit.qv(size), "yaw": TerrainKit.q(yaw),
+		"launch": TerrainKit.qv(launch), "target": TerrainKit.qv(target), "region": region}
 
 
 ## "" for a valid feature record, otherwise the reason.
@@ -98,12 +111,26 @@ static func feature_error(feature: Variant) -> String:
 	if not size is Vector3 or not (size as Vector3).is_finite():
 		return "feature %s: size invalid" % id
 	var s: Vector3 = size
-	var height_limit := MAX_AIR_HEIGHT if kind in AIRFLOW else MAX_DEPTH
+	var height_limit := MAX_AIR_HEIGHT if kind in AIRFLOW or kind == "pad" else MAX_DEPTH
 	if s.x <= 0.0 or s.z <= 0.0 or s.x > MAX_SIDE or s.z > MAX_SIDE or s.y <= 0.0 or s.y > height_limit:
 		return "feature %s: size out of range" % id
 	var yaw: Variant = f.get("yaw")
 	if not (yaw is float or yaw is int) or not is_finite(float(yaw)):
 		return "feature %s: yaw invalid" % id
+	if kind == "pad":
+		var launch: Variant = f.get("launch")
+		var target: Variant = f.get("target")
+		var region: Variant = f.get("region")
+		if not launch is Vector3 or not (launch as Vector3).is_finite() or (launch as Vector3).length() > MAX_LAUNCH or (launch as Vector3).y <= 0.0:
+			return "feature %s: launch invalid" % id
+		if not target is Vector3 or not (target as Vector3).is_finite():
+			return "feature %s: target invalid" % id
+		var tv: Vector3 = target
+		if maxf(absf(tv.x), maxf(absf(tv.y), absf(tv.z))) > TerrainKit.MAX_EXTENT:
+			return "feature %s: target out of range" % id
+		if not region is String or (region as String).length() > MAX_ID_LENGTH:
+			return "feature %s: region invalid" % id
+		return ""
 	if kind in AIRFLOW:
 		var strength: Variant = f.get("strength")
 		if not (strength is float or strength is int) or not is_finite(float(strength)) or float(strength) <= 0.0 or float(strength) > MAX_STRENGTH:
@@ -134,7 +161,7 @@ static func of_kind(features: Array, kind: String) -> Array:
 
 ## Largest horizontal distance from a feature's centre to its footprint: the ice polygon, or the
 ## rectangle of a water basin (inner, widened by `rim` on every side: its rim and steps), a wind
-## zone or a fan.
+## zone, a fan or a launch pad's trigger.
 static func reach(feature: Dictionary, rim := 0.0) -> float:
 	var c: Vector3 = feature["center"]
 	if str(feature["kind"]) == "ice":
@@ -169,6 +196,19 @@ static func airflow_local_direction(feature: Dictionary) -> Vector3:
 ## World-space unit direction of a wind zone's or fan's airflow.
 static func airflow_direction(feature: Dictionary) -> Vector3:
 	return Basis(Vector3.UP, float(feature["yaw"])) * airflow_local_direction(feature)
+
+
+## The trigger box of a launch pad record: transform of the box's centre (its size is `size`).
+static func pad_transform(feature: Dictionary) -> Transform3D:
+	var c: Vector3 = feature["center"]
+	var s: Vector3 = feature["size"]
+	return Transform3D(Basis(Vector3.UP, float(feature["yaw"])), c + Vector3.UP * s.y * 0.5)
+
+
+## Where a pad record's flight is `t` seconds after leaving its centre under `gravity` (m/s²).
+static func flight_point(feature: Dictionary, gravity: float, t: float) -> Vector3:
+	var v: Vector3 = feature["launch"]
+	return (feature["center"] as Vector3) + v * t + Vector3.DOWN * 0.5 * gravity * t * t
 
 
 ## True when `pos` lies in the water of a basin record (inside the box, faces included).

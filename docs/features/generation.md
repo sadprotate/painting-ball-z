@@ -62,7 +62,7 @@ Actual implementation. Intended rules: GAME.md §§12–13 and PROCEDURAL_GENERA
 - `fork(label)`: a child stream keyed by SHA-256 of `pbz-fork:` + this key + label; never consumes the parent, so per-item streams (a structure, a tile) do not depend on how many values were drawn before.
 - `draws` counts consumed 32-bit values (diagnostics).
 
-**Streams (`GenStreams`):** `for_attempt(descriptor, attempt, fallback)`; a stream's key is the SHA-256 of `pbz-stream:` + request bytes (length-prefixed; `GenDescriptor.request_bytes()`, never the resolution) + attempt (LEB128) + fallback flag + name (length-prefixed UTF-8). Approved names (`NAMES`): size, biome, gravity, topology, terrain, structures, hazards, features, spawns, objectives, loot, decoration; an unknown name is reported as an error. Streams are created on first use; creation order does not matter. Every candidate attempt and the fallback have their own streams (a retry re-rolls everything, reproducibly). `draw_counts()` and `describe()` ("candidate 0 · draws: size 4, loot 4") serve diagnostics (PBZ-087: generation reports).
+**Streams (`GenStreams`):** `for_attempt(descriptor, attempt, fallback)`; a stream's key is the SHA-256 of `pbz-stream:` + request bytes (length-prefixed; `GenDescriptor.request_bytes()`, never the resolution) + attempt (LEB128) + fallback flag + name (length-prefixed UTF-8). Approved names (`NAMES`): size, biome, gravity, topology, terrain, structures, hazards, features, spawns, pads (PBZ-096), objectives, loot, decoration; an unknown name is reported as an error. Streams are created on first use; creation order does not matter. Every candidate attempt and the fallback have their own streams (a retry re-rolls everything, reproducibly). `draw_counts()` and `describe()` ("candidate 0 · draws: size 4, loot 4") serve diagnostics (PBZ-087: generation reports).
 
 **Stable ordering (`GenOrder`):** `sorted_keys(dictionary)` (by canonical key encoding, whatever the insertion order), `stable_sorted(items, less)` (Godot's `sort_custom` is not stable: ties keep their original position), `vector_less(a, b)` (x, y, z on millimetre-quantized values). Generation code orders collections with them before drawing over them or writing them into an arena definition.
 
@@ -81,7 +81,7 @@ Actual implementation. Intended rules: GAME.md §§12–13 and PROCEDURAL_GENERA
 
 **Code:** `game/generation/arena_generator.gd` (`ArenaGenerator`), `gen_stage.gd` (`GenStage`), `gen_context.gd` (`GenContext`), `gen_result.gd` (`GenResult`); configuration through the generation profile (`BalanceConfig.generation_values()`: `generation_attempts` 8, `generation_work_budget` 1 000 000 work units per candidate).
 
-**Stages:** a `GenStage` (subclass overriding `run(ctx)`, or `GenStage.of(name, callable)`) reads the descriptor and the attempt's named streams (`ctx.rng(name)`), adds plain data to `ctx.definition` and returns "" or a short rejection reason. Stages hold no state; every attempt gets a fresh `GenContext`, so nothing a rejected candidate built leaks into the next. `ArenaGenerator.standard()` lists the stages in dependency order (selection, terrain, structures, features, spawns, objectives, loot, validation); each generation task adds its stage there when implemented (selection since PBZ-077, topology since PBZ-079, hazards since PBZ-084, spawns since PBZ-085, reach since PBZ-086).
+**Stages:** a `GenStage` (subclass overriding `run(ctx)`, or `GenStage.of(name, callable)`) reads the descriptor and the attempt's named streams (`ctx.rng(name)`), adds plain data to `ctx.definition` and returns "" or a short rejection reason. Stages hold no state; every attempt gets a fresh `GenContext`, so nothing a rejected candidate built leaks into the next. `ArenaGenerator.standard()` lists the stages in dependency order (selection, terrain, structures, features, spawns, objectives, loot, validation); each generation task adds its stage there when implemented (selection since PBZ-077, topology since PBZ-079, hazards since PBZ-084, features since PBZ-094, spawns since PBZ-085, reach since PBZ-086, pads since PBZ-096).
 
 **Order of `generate(request)`:**
 1. Request check (`request_error`): valid encoding, this generator version, the active generation profile (id and digest). A request that cannot be honoured fails at once, without running any stage (a saved seed of another version or profile is the seed library's decision, PBZ-090).
@@ -390,7 +390,7 @@ Shapes and clearances are generator constants (generator version), as for lava.
 
 **Purpose (PROCEDURAL_GENERATION.md §5 "Validate routes with actual baseline movement under the selected gravity", §8, §9 "Build a graph or equivalent validation model representing usable surfaces and movement transitions", GEN-05, GEN-11):** prove that every spawn exits to the main fighting area and that the usable arena is connected for starting players, reject arenas with traps, and tag every walkable region with the easiest movement that reaches it (accessibility tags for diagnostics and for objective and parkour loot placement, PBZ-10x). Tags are not gameplay restrictions.
 
-**Code:** `game/generation/gen_reach.gd` (`GenReach`: movement model, transitions, route modes), `game/generation/stages/gen_reach_stage.gd` (`GenReachStage`, stage `reach`, no random stream; sixth in `ArenaGenerator.standard()`), `BalanceConfig.reach_movement()` (the movement values in the generation profile, `movement`), `GenContext.cache` (per-candidate derived data: the spawn stage's walk grid and the reach graph, never part of the definition), `GenWalkGrid.layer_edge` and `component_center` (computed while labelling); `tools/arena_map.gd --reach=1 [--gravity=<m>]` colours top surfaces by tag. The player probe's "reach model" lanes check the model against the real character.
+**Code:** `game/generation/gen_reach.gd` (`GenReach`: movement model, transitions, route modes), `game/generation/stages/gen_reach_stage.gd` (`GenReachStage`, stage `reach`, no random stream; sixth in `ArenaGenerator.standard()`), `BalanceConfig.reach_movement()` (the movement values in the generation profile, `movement`), `GenContext.cache` (per-candidate derived data: the spawn stage's walk grid and the reach graph, never part of the definition; the pad stage, PBZ-096, reads both), `GenWalkGrid.layer_edge` and `component_center` (computed while labelling); `tools/arena_map.gd --reach=1 [--gravity=<m>]` colours top surfaces by tag. The player probe's "reach model" lanes check the model against the real character.
 
 **Regions and transitions:** regions are the walk grid's components of at least `MIN_CELLS` 4 usable layers (1 m²; smaller ones are cover tops, posts and slivers) plus the main component (the main region: where every spawn lies). Inside a region the player walks. Between regions, boundary points (layers with a 4-neighbour column holding no layer joined to them, thinned to one per region and 1 m square) are paired within `MAX_REACH` 8 m (spatial buckets of 2 m, nearest buckets first); a pair is a transition of the easiest mode whose ballistic reach covers its rise and horizontal distance at the arena's gravity, if a box-shaped flight path (up from the takeoff to head height above the higher end, across at chest height, down onto the landing) misses every terrain triangle. Per ordered region pair the easiest mode found is kept; up to 16 blocked paths per pair and 2 per point and target region are tried before giving up. Falls count as transitions (no fall damage).
 
@@ -414,6 +414,77 @@ Shapes and clearances are generator constants (generator version), as for lava.
 - Tags for regions reachable only with upgrades or not at all are kept, not rejected: GAME.md asks for difficult optional spaces and no uniformly accessible maps.
 
 **Outstanding checks:** objective and loot placement using the tags (PBZ-10x); routes over moving platforms, pads, fans and portals when those features exist (M05/M06 tasks); in-game traversal feel and whether the tags match what players find hard: HUMAN TEST REQUIRED.
+
+## Launch pads (PBZ-096)
+
+**Purpose (PROCEDURAL_GENERATION.md §6 "Launch pads: propel players in configured direction; validate destinations for mandatory routes", GAME.md §9.2, GEN-08, MOV-10):** generated arenas get directional launch pads that throw players along a precomputed ballistic arc onto a validated landing area. The landing is preferably a roof, ledge or island, an otherwise harder route, and never a place without a way back. Pads use the `LaunchPad` physics of PBZ-022: the velocity is replaced once per entry, so the flight does not depend on how the player arrived.
+
+**Code:**
+- `game/generation/stages/gen_pad_stage.gd` (`GenPadStage`, stage `pads`, stream `pads`; seventh in `ArenaGenerator.standard()`, after reach). It provides `solve_launch`, `descent_time`, `flight_clear`, `landing_area_ok`, `landing_regions`, `landing_layer`, `pad_piece` and `pad_reach`.
+- `FeatureKit` (`pad`, `pad_transform`, `flight_point`, `MAX_LAUNCH`).
+- `GenFeatureStage.site_of` and `rect_level` (the shared site test, now public); `GeneratedArena._pad_node`.
+- `GenStreams.NAMES` gains `pads`: one more independent stream, which shifts no other stream.
+
+**Configuration** (generation profile, `BalanceConfig` group "Generation", BALANCE.md §9, provisional):
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `pad_chance` | 0.35 | chance that an arena has launch pads at all |
+| `pad_max_units` | 2 | most pads in one arena |
+| `launch_pad_speed_range` | 12–22 m/s | launch speeds (BALANCE.md §3.2; now part of the generation profile as `pad_speed_range` and validated: finite, 0 < minimum ≤ maximum ≤ 100) |
+
+**Placement (`GenPadStage`):**
+- **Draws.** Whether there are pads, then 1 to min(1 + diameter / 40 m, `pad_max_units`). Each pad gets up to 16 sites on its own fork (`pad <n>`). A pad without a site and destination is skipped; the fallback places none.
+- **Site.** The fan test (`rect_level`): level natural ground under the pad's reach plus 1 m, clear of lava, the other features, access points and raised pieces. It must also be on the main region, so everyone walks to it, 3 m beyond the pad's reach from every spawn and clear of earlier pads' landing areas.
+- **Destination.** Per site, up to 12 points off the main region are tried first: a random point around a random eligible region's representative point. Eligible regions have at least 16 cells (4 m²) and a route back to the main region at SKILLED or easier (GenReach `return_mode`), so a pad never leads to a place that can only be left by dying. Then up to 12 points on the main region, 8–40 m away. A point needs:
+  - a usable open-sky top layer;
+  - 8–40 m horizontal distance;
+  - a landing area of 1.5 m radius on the same component within 0.3 m of its height, open to the sky (`landing_area_ok`);
+  - 2 m + the landing radius from lava, each feature's reach + 1.5 m + the landing radius, and 4 m from every spawn.
+- **Launch.** `solve_launch` aims from the pad's top at the landing point under the arena's gravity (base × multiplier). The speed is 1.12 × the least speed that reaches it, raised to the range minimum and refused above the maximum. The flatter arc is tried first, then the steeper one. An arc lifting less than `LaunchPad.MIN_LIFT` is refused, so the pad never alters it at runtime. The velocity is quantized like every record value.
+- **Flight check (`flight_clear`).** Segments every 0.5 m along the arc are checked against every terrain triangle: at the feet, chest and head on the centre line, and at the feet and chest half a trigger (0.8 m) to either side, because a character may enter the trigger anywhere. The check runs until the arc comes down to 0.4 m above the landing height (the flat landing area covers the rest). The head stays 5 m below the bounds' top (out of bounds is elimination), and the flight lasts at most 20 s.
+- **Record and piece.**
+  - Record {`id` "pad<k>", `kind` "pad", `center` (y = the pad's top), `size` (trigger 1.6 × 1.0 × 1.6 m), `yaw` (local −z toward the target), `launch` (world velocity), `target` (landing point at the feet), `region` (reach region id of the landing area)}.
+  - Piece: a 2 m square, 0.1 m high box (a step; surface `metal`, material `accent`).
+  - The pads' pieces are appended after the walk grid and reach graph were built from the terrain. A step-high box on main-region ground changes no region, and later placement stages keep clear of features.
+
+**Runtime:**
+- `GeneratedArena` builds one `LaunchPad` per record ("Pad_<id>"): the trigger box, direction = the record's launch in the pad's frame, speed = its length.
+- The look: an arrow on the pad pointing at the target, and a flat ring around the landing point (development look until PBZ-180).
+- Entering the trigger replaces the velocity once per entry and emits `launched` (PBZ-022). The flight is predictable: a character entering anywhere in the trigger lands within the trigger's half side of the target.
+- The host's existing pad search (`WorldSync._pad_launch_near`, `MovementEnvironment.pads_near` within `PAD_REACH`) allows the launch velocity. Pads are static map content with no state of their own to replicate or recover.
+
+**Gravity:** pads follow the arena's gravity.
+- At ×2.5 the 22 m/s maximum reaches only about 10 m, so pads are rare.
+- At ×0.1 practically none generate. The 12 m/s minimum gives either an arc too flat to lift (below `MIN_LIFT`) or one rising far above the bounds' headroom. Jumps there already reach about 18 m, so pads are not needed.
+
+**Measured:**
+- Default profile, mixed families, seeds 1–150 (2–8 players): pads in 33 arenas (44 pads; arenas by gravity ×1 23, ×0.5 5, ×1.5 4, ×0.1 1, ×2.5 0). Other features in the same run: ice 35 arenas, water 9, wind 15, fans 23.
+- Pads forced on, 12 seeds per family (mixed gravity): pads open 16, irregular 14, temple 13 (4 landing off the main region), city 12 (3 off it: roofs), donut 10, islands 2, rough mountains 1, soft mountains 0 (flat ground needed). Open, irregular and donut arenas are one walking surface, so their pads land across it. Forced on, 16 seeds per gravity: ×0.1 2 pads, ×0.5 15, ×1 16, ×1.5 10, ×2.5 4.
+- Cost: the same 60 arenas with and without the pad stage, 15–34 ms more per arena on average. A first version scanning every walk-grid cell for landing candidates cost 50–75 ms; it was replaced by sampling.
+- `tools/gen_sweep.gd --seeds=300` (default profile, mixed, PC also running a game): 300 generated, no fallback or failure, 4 rejected candidates (3 topology, 1 spawns); pad stage work 171 units per arena; time per arena mean 483 ms, 95th percentile 1.36 s, worst 3.82 s.
+
+**Tests:**
+- Unit `test_gen_pads`:
+  - densities and the speed range are in the generation profile, and out-of-range values and an inverted range are refused;
+  - the solver lands on its target within 1 cm for both arcs over five cases, including ×0.5, ×1.5 and ×0.1 gravity, within the range and the lift; unreachable and too-close targets are refused;
+  - pads forced on, 5 arenas per family. Ids, pieces (a step at the record height), speed and lift hold. The quantized launch reaches the target within 5 cm. The flight is clear of the terrain without the pads' pieces. The pad stands on the main region; the landing area is level open ground with a way back. All clearances hold, and generation is deterministic. Totals: 28 pads over 40 arenas, 2 landing off the main region;
+  - chance 0 places none;
+  - 8 malformed records are refused;
+  - built arena: one `LaunchPad` per record with the record's launch velocity, sampled at the pad and found by the host's pad search, a solid pad at the record height and the landing ring at the target.
+- Probe `feature_probe` (regression `features_course`, timeout now 400 s): at ×1 (a city arena, landing on a ledge tagged baseline, 21.1 m/s), ×0.5 (19.7 m/s, 2.0 s flight) and ×2.5 (21.4 m/s, 0.4 s) the character walks onto the pad from behind and from the side. It is launched, the host's pad search finds the pad at the launch point, it stays in bounds and lands on its feet 0.18–0.28 m (behind) and 0.87–0.92 m (side) from the target at its height. At ×0.1 none are expected (see Gravity).
+
+**Decisions:** PBZ-096:
+- **After reach.** Pads are a stage after reach rather than part of the features stage, because their destinations are validated on the reach graph. A pad's landing region must have a way back without upgrades, so pads open optional routes without creating traps. Pads do not change region tags: they are optional, and mandatory routes stay proven without them.
+- **Solved launch.** The launch velocity is solved for the arena's gravity (a configured direction per pad) rather than fixed per pad, so a pad always lands where it was validated.
+- **Flatter arc first.** It means less time in the air. The trigger-wide side checks and the landing radius cover entry anywhere in the trigger.
+- **Sampled destinations.** Destinations are sampled around region points and at random distances instead of scanning every walk-grid cell. The pad stage costs 15–34 ms per arena on average over 60 seeds (A/B with and without it, same arenas).
+- **Densities.** The densities are provisional (BALANCE.md §9).
+
+**Outstanding:**
+- Finished pad look and launch sound (PBZ-180, M09 audio).
+- Feel of pads in play: HUMAN TEST REQUIRED.
+- Real EOS: HUMAN TEST REQUIRED.
 
 ## Rejections, fallback and diagnostics (PBZ-087)
 

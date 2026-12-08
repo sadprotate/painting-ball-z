@@ -148,12 +148,8 @@ func run(ctx: GenContext) -> String:
 	if pool_target == 0 and ice_target == 0 and wind_target == 0 and fan_target == 0:
 		ctx.note("features: none")
 		return ""
-	var geo := GenGeometry.of(terrain)
-	var box := GenGeometry.terrain_aabb(terrain)
-	var site := {geo = geo, terrain = terrain, box = box, ctx = ctx,
-		hazards = ctx.definition["hazards"], access = GenHazardStage.access_points(ctx.definition.get("topology", {})),
-		raised = GenHazardStage.obstacles(terrain),
-		main = ctx.definition.get("main_area", {})}
+	var site := site_of(ctx)
+	var box: AABB = site["box"]
 	var pieces: Array = []
 	var pools := 0
 	for n in pool_target:
@@ -166,7 +162,7 @@ func run(ctx: GenContext) -> String:
 			var yaw := pool_rng.range_float(-PI, PI)
 			var c := Vector2(pool_rng.range_float(box.position.x, box.end.x), pool_rng.range_float(box.position.z, box.end.z))
 			var record := FeatureKit.water("water%d" % pools, Vector3(c.x, 0.0, c.y), Vector3(width, WATER_DEPTH, length), yaw)
-			var level := _rect_level(site, record, basin_half_extents(record) + Vector2(WATER_MARGIN, WATER_MARGIN), features, true)
+			var level := rect_level(site, record, basin_half_extents(record) + Vector2(WATER_MARGIN, WATER_MARGIN), features, true)
 			if is_nan(level):
 				if ctx.exhausted():
 					return "work budget exhausted"
@@ -188,7 +184,7 @@ func run(ctx: GenContext) -> String:
 			var strength := lerpf(force_range.x, force_range.y, wind_rng.range_float(WIND_STRENGTH_SHARE.x, WIND_STRENGTH_SHARE.y))
 			var c := Vector2(wind_rng.range_float(box.position.x, box.end.x), wind_rng.range_float(box.position.z, box.end.z))
 			var record := FeatureKit.wind("wind%d" % zones, Vector3(c.x, 0.0, c.y), Vector3(width, WIND_HEIGHT, length), yaw, strength)
-			var level := _rect_level(site, record, Vector2(width, length) * 0.5 + Vector2(WIND_MARGIN, WIND_MARGIN), features, false)
+			var level := rect_level(site, record, Vector2(width, length) * 0.5 + Vector2(WIND_MARGIN, WIND_MARGIN), features, false)
 			if is_nan(level):
 				if ctx.exhausted():
 					return "work budget exhausted"
@@ -206,7 +202,7 @@ func run(ctx: GenContext) -> String:
 			var strength := clampf(arena_gravity * fan_rng.range_float(FAN_SHARE.x, FAN_SHARE.y), force_range.x, force_range.y)
 			var c := Vector2(fan_rng.range_float(box.position.x, box.end.x), fan_rng.range_float(box.position.z, box.end.z))
 			var record := FeatureKit.fan("fan%d" % fans, Vector3(c.x, 0.0, c.y), Vector3(FAN_SIDE, FAN_HEIGHT, FAN_SIDE), yaw, strength)
-			var level := _rect_level(site, record, Vector2(FAN_SIDE, FAN_SIDE) * 0.5 + Vector2(FAN_MARGIN, FAN_MARGIN), features, false)
+			var level := rect_level(site, record, Vector2(FAN_SIDE, FAN_SIDE) * 0.5 + Vector2(FAN_MARGIN, FAN_MARGIN), features, false)
 			if is_nan(level):
 				if ctx.exhausted():
 					return "work budget exhausted"
@@ -273,6 +269,16 @@ static func fan_piece(record: Dictionary) -> Dictionary:
 	return TerrainKit.box(at, Vector3(s.x, FAN_BASE + EMBED, s.z), float(record["yaw"]), FAN_SURFACE, FAN_MATERIAL)
 
 
+## The shared site context of the feature placement stages (features, PBZ-096 pads) over the
+## definition's current terrain: its geometry and bounds, raised pieces, lava, access points and
+## main area. `geometry`: the terrain's geometry when already built (the walk grid's).
+static func site_of(ctx: GenContext, geometry: GenGeometry = null) -> Dictionary:
+	var terrain: Array = ctx.definition["terrain"]
+	return {geo = geometry if geometry != null else GenGeometry.of(terrain), terrain = terrain, box = GenGeometry.terrain_aabb(terrain), ctx = ctx,
+		hazards = ctx.definition["hazards"], access = GenHazardStage.access_points(ctx.definition.get("topology", {})),
+		raised = GenHazardStage.obstacles(terrain), main = ctx.definition.get("main_area", {})}
+
+
 ## The terrain pieces a feature record adds (wind zones add none).
 static func feature_pieces(record: Dictionary) -> Array:
 	match str(record["kind"]):
@@ -282,6 +288,8 @@ static func feature_pieces(record: Dictionary) -> Array:
 			return basin_pieces(record)
 		"fan":
 			return [fan_piece(record)]
+		"pad":
+			return [GenPadStage.pad_piece(record)]
 	return []
 
 
@@ -293,6 +301,8 @@ static func feature_ground(record: Dictionary) -> float:
 			return y - ICE_TOP
 		"fan":
 			return y - FAN_BASE
+		"pad":
+			return y - GenPadStage.PAD_BASE
 	return y
 
 
@@ -305,6 +315,8 @@ static func site_reach(record: Dictionary) -> float:
 			return feature_reach(record) + WATER_MARGIN
 		"wind":
 			return FeatureKit.reach(record) + WIND_MARGIN
+		"pad":
+			return GenPadStage.pad_reach() + GenPadStage.PAD_MARGIN
 	return FeatureKit.reach(record) + FAN_MARGIN
 
 
@@ -352,10 +364,14 @@ static func basin_half_extents(record: Dictionary) -> Vector2:
 	return Vector2(s.x * 0.5 + RIM_WIDTH + STEP_DEPTH * 2.0, s.z * 0.5 + RIM_WIDTH)
 
 
-## Horizontal reach of a feature with everything built around it (basins: rim and steps).
+## Horizontal reach of a feature with everything built around it (basins: rim and steps; pads:
+## the pad piece under the trigger).
 static func feature_reach(record: Dictionary) -> float:
-	if str(record["kind"]) == "water":
-		return basin_half_extents(record).length()
+	match str(record["kind"]):
+		"water":
+			return basin_half_extents(record).length()
+		"pad":
+			return GenPadStage.pad_reach()
 	return FeatureKit.reach(record)
 
 
@@ -385,7 +401,7 @@ static func _clear(site: Dictionary, c: Vector2, reach: float, features: Array, 
 ## the rectangle of half extents `half` (local x, local z: the footprint widened by its margin),
 ## sampled on a SAMPLE_STEP grid in the record's frame and along its edge, clear of other features
 ## (and of the main area when `avoid_main`) and of raised pieces within site_reach.
-static func _rect_level(site: Dictionary, record: Dictionary, half: Vector2, features: Array, avoid_main: bool) -> float:
+static func rect_level(site: Dictionary, record: Dictionary, half: Vector2, features: Array, avoid_main: bool) -> float:
 	var c3: Vector3 = record["center"]
 	var c := Vector2(c3.x, c3.z)
 	if not _clear(site, c, site_reach(record), features, avoid_main):

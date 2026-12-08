@@ -8,10 +8,10 @@ extends RefCounted
 ## subsystem's values, and every retry (attempt) and the fallback get fresh, reproducible values.
 ## Streams are created on first use; the order of creation does not matter.
 
-## The approved stream names (PROCEDURAL_GENERATION.md §2.3 plus gravity, terrain detail and
-## environmental features); an unknown name is a programming error.
+## The approved stream names (PROCEDURAL_GENERATION.md §2.3 plus gravity, terrain detail,
+## environmental features and launch pads, PBZ-096); an unknown name is a programming error.
 const NAMES: Array[String] = ["size", "biome", "gravity", "topology", "terrain", "structures",
-	"hazards", "features", "spawns", "objectives", "loot", "decoration"]
+	"hazards", "features", "spawns", "pads", "objectives", "loot", "decoration"]
 const DOMAIN := "pbz-stream:"
 
 var request := PackedByteArray()

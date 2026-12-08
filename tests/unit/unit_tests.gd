@@ -6693,7 +6693,7 @@ func test_gen_streams() -> void:
 	check(fork_a.next_u32() == fork_b.next_u32() and fork_c.next_u32() != fork_values[0] and parent.draws == 7,
 		"streams: forks depend only on the stream key and label, never consume the parent")
 	check(s0.draw_counts() == {"size": 4, "loot": 4} and s0.describe().contains("candidate 0") and s0.describe().contains("loot 4")
-		and GenStreams.for_attempt(d, 0, true).describe().begins_with("fallback") and GenStreams.NAMES.size() == 12,
+		and GenStreams.for_attempt(d, 0, true).describe().begins_with("fallback") and GenStreams.NAMES.size() == 13 and GenStreams.NAMES.has("pads"),
 		"streams: draw counts and description for diagnostics")
 	# Stable orderings.
 	var keys_a := {"b": 1, 3: 2, "a": 3, Vector3(1, 0, 0): 4}
@@ -9251,8 +9251,12 @@ func test_gen_diagnostics() -> void:
 	var mismatch := ArenaGenerator.standard().reproduce(stale)
 	check(mismatch.status == GenResult.Status.FAILED and mismatch.summary().contains("signature mismatch"),
 		"diagnostics: a reproduction mismatch is a failure with its reason (%s)" % mismatch.summary().left(160))
-	# Sweeps: counts add up, rejections grouped by stage and by reason kind, fallbacks listed.
-	var sweep := GenSweep.run(fallback_gen, 900, 3, 2, 8)
+	# Sweeps: counts add up, rejections grouped by stage and by reason kind, fallbacks listed. Only
+	# the veto may reject here (selection, then veto): the real stages' own rejections depend on
+	# the generation profile (PBZ-096: a new profile value made seed 900's last candidate an
+	# islands topology rejection), and the real pipeline's fallback is checked above.
+	var veto_only: Array[GenStage] = [GenSelectionStage.new(), veto]
+	var sweep := GenSweep.run(ArenaGenerator.create(veto_only), 900, 3, 2, 8)
 	var text := sweep.report("veto")
 	check(sweep.arenas == 3 and sweep.fallback == 3 and sweep.generated == 0 and sweep.failed == 0 and sweep.retries == 3 * attempts
 		and str(sweep.stage_names) == str(["veto"]) and str(sweep.reason_names) == str(["veto: vetoed candidate # at (#, #)"]) and sweep.reason_counts[0] == 3 * attempts
@@ -10032,6 +10036,196 @@ func _features_problem(def: Dictionary) -> String:
 			var layer := grid.top_layer(grid.cell_at(Vector2(c.x, c.z)))
 			if layer < 0 or absf(grid.layer_height[layer] - c.y) > 0.05 or grid.component[layer] != main_component:
 				return "%s: floor not walkable from the main area (layer %d)" % [basin["id"], layer]
+	return ""
+
+
+## PBZ-096 (GEN-08, MOV-10): directional launch pads: the densities and the speed range are in the
+## generation profile; the ballistic solver hits its target within the speed range and lift; pads
+## forced on in every family keep their site, destination, flight and clearance rules; malformed
+## records are refused; the built arena launches with the record's velocity.
+func test_gen_pads() -> void:
+	var cfg := Balance.active()
+	var values := cfg.generation_values()
+	var bad := cfg.duplicate() as BalanceConfig
+	bad.pad_chance = 2.0
+	bad.pad_max_units = 17
+	bad.launch_pad_speed_range = Vector2(30.0, 10.0)
+	var refused := " | ".join(bad.validate())
+	check(values.get("pad_chance") == cfg.pad_chance and values.get("pad_max_units") == cfg.pad_max_units
+		and values.get("pad_speed_range") == cfg.launch_pad_speed_range and refused.contains("pad_chance") and refused.contains("pad_max_units")
+		and refused.contains("launch_pad_speed_range"),
+		"pads: densities and the speed range in the generation profile, out-of-range values refused")
+	# Solver: both arcs reach the target within the range and lift; impossible ones are refused.
+	var speeds := cfg.launch_pad_speed_range
+	var solved := 0
+	var solver_ok := true
+	for case: Array in [[Vector3.ZERO, Vector3(12, 0, 5), 18.0], [Vector3(1, 2, 3), Vector3(-8, 6, 20), 18.0], [Vector3.ZERO, Vector3(20, -3, 0), 9.0],
+			[Vector3.ZERO, Vector3(0, 1, -9), 27.0], [Vector3.ZERO, Vector3(30, 0, 30), 1.8]]:
+		var from: Vector3 = case[0]
+		var to: Vector3 = case[1]
+		var g: float = case[2]
+		for high: bool in [false, true]:
+			var v := GenPadStage.solve_launch(from, to, g, speeds, high)
+			if v == Vector3.ZERO:
+				continue
+			solved += 1
+			var t := GenPadStage.descent_time(from, v, g, to.y)
+			var at := from + v * t + Vector3.DOWN * 0.5 * g * t * t
+			solver_ok = (solver_ok and at.distance_to(to) < 0.01 and v.length() >= speeds.x - 0.001 and v.length() <= speeds.y + 0.001
+				and v.normalized().y >= LaunchPad.MIN_LIFT)
+	var refused_far := GenPadStage.solve_launch(Vector3.ZERO, Vector3(80, 0, 0), 18.0, speeds, false) == Vector3.ZERO
+	var refused_near := GenPadStage.solve_launch(Vector3.ZERO, Vector3(0.2, 0, 0), 18.0, speeds, false) == Vector3.ZERO
+	check(solver_ok and solved >= 7 and refused_far and refused_near,
+		"pads: the solver lands on its target (%d arcs) within the speed range and lift; unreachable and too-close targets refused" % solved)
+	# Forced on, 5 arenas per family.
+	var saved := [cfg.pad_chance, cfg.topology_weights]
+	cfg.pad_chance = 1.0
+	var problems: PackedStringArray = []
+	var pads := 0
+	var away := 0
+	var sample: GenResult = null
+	for index in GenTopologyStage.FAMILY_IDS.size():
+		var family: String = GenTopologyStage.FAMILY_IDS[index]
+		var weights := PackedFloat64Array()
+		weights.resize(GenTopologyStage.FAMILY_IDS.size())
+		weights.fill(0.0)
+		weights[index] = 1.0
+		cfg.topology_weights = weights
+		var gen := ArenaGenerator.standard()
+		for s in 5:
+			var d := GenDescriptor.create(63000 + index * 101 + s * 13, 2 + (index + s) % 7)
+			var result := gen.generate(d)
+			if not result.ok() or result.status == GenResult.Status.FALLBACK:
+				problems.append("%s seed %d: %s %s" % [family, d.seed_value, GenResult.Status.keys()[result.status], result.error])
+				continue
+			var stats := {pads = 0, away = 0}
+			var why := _pads_problem(result.definition, stats)
+			if why != "":
+				problems.append("%s seed %d: %s" % [family, d.seed_value, why])
+			pads += int(stats["pads"])
+			away += int(stats["away"])
+			if sample == null and int(stats["pads"]) > 0:
+				sample = result
+			if s == 0 and str(gen.generate(d).definition) != str(result.definition):
+				problems.append("%s seed %d: not deterministic" % [family, d.seed_value])
+	cfg.topology_weights = saved[1]
+	check(problems.is_empty() and sample != null and pads > 0,
+		"pads: every family generates with pads forced on; sites, launches, flights, landing areas and clearances hold (%d pads, %d off the main region) %s" % [pads, away, "; ".join(problems)])
+	print("  pads: forced on, 40 arenas: %d pads, %d landing off the main region" % [pads, away])
+	# None: chance 0.
+	cfg.pad_chance = 0.0
+	var none := ArenaGenerator.standard().generate(GenDescriptor.create(63005, 4))
+	cfg.pad_chance = saved[0]
+	check(none.ok() and FeatureKit.of_kind(none.definition["features"], "pad").is_empty(), "pads: chance 0 places none")
+	if sample == null:
+		return
+	# Records: malformed ones are refused.
+	var good: Dictionary = FeatureKit.of_kind(sample.definition["features"], "pad")[0]
+	var hostile: Array = []
+	for change: Array in [["launch", Vector3(5, 0, 0)], ["launch", Vector3(0, 120, 0)], ["launch", Vector3(NAN, 5, 0)], ["target", Vector3(0, INF, 0)],
+			["target", Vector3(0, 0, 1.0e6)], ["region", 3], ["size", Vector3(1.6, 25, 1.6)], ["launch", null]]:
+		var record := good.duplicate()
+		if change[1] == null:
+			record.erase(change[0])
+		else:
+			record[change[0]] = change[1]
+		hostile.append(record)
+	var all_refused := FeatureKit.feature_error(good) == ""
+	for record: Dictionary in hostile:
+		all_refused = all_refused and FeatureKit.feature_error(record) != ""
+	check(all_refused, "pads: a valid pad record accepted, %d malformed ones refused" % hostile.size())
+	# Built: one LaunchPad per record with the record's launch, found by the environment queries.
+	var arena := (load(GeneratedArena.SCENE) as PackedScene).instantiate() as GeneratedArena
+	var setup_why := arena.setup(sample.descriptor, sample.definition, sample.summary())
+	add_child(arena)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var space := arena.get_world_3d().direct_space_state
+	var built_ok := setup_why == ""
+	var records := FeatureKit.of_kind(sample.definition["features"], "pad")
+	for record: Dictionary in records:
+		var node := arena.get_node_or_null("Features/Pad_%s" % str(record["id"])) as LaunchPad
+		var top: Vector3 = record["center"]
+		var env := MovementEnvironment.sample(space, top)
+		var near := MovementEnvironment.pads_near(space, top + Vector3(0.5, 0.0, 0.5), WorldSync.PAD_REACH)
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(top + Vector3.UP * 0.5, top + Vector3.DOWN * 0.5))
+		built_ok = (built_ok and node != null and node.launch_velocity().distance_to(record["launch"]) < 0.01 and env.pad == node and near.has(node)
+			and not hit.is_empty() and absf((hit.position as Vector3).y - top.y) < 0.01
+			and (node.get_node("Landing") as Node3D).global_position.distance_to((record["target"] as Vector3) + Vector3.UP * GeneratedArena.LANDING_LIFT) < 0.01)
+	arena.queue_free()
+	await get_tree().process_frame
+	check(built_ok, "pads: the built arena holds one LaunchPad per record (%d) launching with its velocity, found by the host's pad search, on a solid pad, with its landing ring" % records.size())
+
+
+## "" when the pads of a generated definition keep every PBZ-096 rule, otherwise the first broken
+## one; counts pads and pads landing off the main region into `stats`.
+func _pads_problem(def: Dictionary, stats: Dictionary) -> String:
+	var features: Array = def["features"]
+	var records := FeatureKit.of_kind(features, "pad")
+	if records.is_empty():
+		return ""
+	var problem := FeatureKit.features_error(features)
+	if problem != "":
+		return problem
+	var terrain: Array = def["terrain"]
+	var own: Array = []
+	for record: Dictionary in records:
+		own.append(GenPadStage.pad_piece(record))
+	var before := terrain.filter(func(piece: Dictionary) -> bool: return not own.has(piece))
+	var geometry := GenGeometry.of(before)
+	var grid := GenWalkGrid.build(before, def["hazards"])
+	var reach := GenReach.analyze(grid, grid.main_component(def["main_area"]), Balance.active().reach_movement(), float(def["gravity"]))
+	var gravity := Balance.active().gravity * float(def["gravity"])
+	var speeds := Balance.active().launch_pad_speed_range
+	var ceiling := GenGeometry.bounds_aabb(def["bounds"]).end.y - GenPadStage.HEADROOM
+	var step := PlayerConfig.load_default().step_height
+	for k in records.size():
+		var record: Dictionary = records[k]
+		if str(record["id"]) != "pad%d" % k:
+			return "ids out of order: %s" % record["id"]
+		if not terrain.has(own[k]):
+			return "%s: pad piece missing" % record["id"]
+		var top: Vector3 = record["center"]
+		var target: Vector3 = record["target"]
+		var launch: Vector3 = record["launch"]
+		if TerrainKit.aabb(own[k]).end.y - GenFeatureStage.feature_ground(record) > step or absf(TerrainKit.aabb(own[k]).end.y - top.y) > 0.01:
+			return "%s: pad not a step at its record height" % record["id"]
+		if launch.length() < speeds.x - 0.01 or launch.length() > speeds.y + 0.01 or launch.normalized().y < LaunchPad.MIN_LIFT:
+			return "%s: launch %s out of range" % [record["id"], str(launch)]
+		var t := GenPadStage.descent_time(top, launch, gravity, target.y)
+		if is_nan(t) or FeatureKit.flight_point(record, gravity, t).distance_to(target) > 0.05:
+			return "%s: the flight misses its target" % record["id"]
+		var flat := Vector2(target.x - top.x, target.z - top.z).length()
+		if flat < GenPadStage.DISTANCE.x - 0.01 or flat > GenPadStage.DISTANCE.y + 0.01:
+			return "%s: target %.1f m away" % [record["id"], flat]
+		if not GenPadStage.flight_clear(geometry, top, launch, target, gravity, ceiling):
+			return "%s: the flight is blocked" % record["id"]
+		var pad_layer := grid.top_layer(grid.cell_at(Vector2(top.x, top.z)))
+		if pad_layer < 0 or reach.region_of_layer(pad_layer) != reach.main_region:
+			return "%s: not on the main region" % record["id"]
+		var land_layer := grid.top_layer(grid.cell_at(Vector2(target.x, target.z)))
+		if land_layer < 0 or not GenPadStage.landing_area_ok(grid, land_layer) or absf(grid.layer_height[land_layer] - target.y) > 0.01:
+			return "%s: landing area not level open ground" % record["id"]
+		var region := reach.region_of_layer(land_layer)
+		if region < 0 or (region != reach.main_region and reach.return_mode[region] > GenReach.SKILLED):
+			return "%s: no way back from the landing area" % record["id"]
+		stats["away"] = int(stats["away"]) + (1 if region != reach.main_region else 0)
+		for spawn: Dictionary in def["spawns"]:
+			var at: Vector3 = spawn["position"]
+			if Vector2(top.x, top.z).distance_to(Vector2(at.x, at.z)) < GenPadStage.pad_reach() + GenPadStage.PAD_SPAWN_GAP - 0.01:
+				return "%s: too close to spawn %s" % [record["id"], spawn["id"]]
+			if Vector2(target.x, target.z).distance_to(Vector2(at.x, at.z)) < GenPadStage.SPAWN_GAP - 0.01:
+				return "%s: lands on spawn %s" % [record["id"], spawn["id"]]
+		for lava: Dictionary in def["hazards"]:
+			if HazardKit.horizontal_distance(lava, Vector2(target.x, target.z)) < GenPadStage.LAVA_GAP + GenPadStage.LANDING_RADIUS - 0.01:
+				return "%s: lands by %s" % [record["id"], lava["id"]]
+		for other: Dictionary in features:
+			if other == record:
+				continue
+			var c: Vector3 = other["center"]
+			if Vector2(target.x, target.z).distance_to(Vector2(c.x, c.z)) < GenFeatureStage.feature_reach(other) + GenPadStage.FEATURE_GAP + GenPadStage.LANDING_RADIUS - 0.01:
+				return "%s: lands on %s" % [record["id"], other["id"]]
+	stats["pads"] = int(stats["pads"]) + records.size()
 	return ""
 
 

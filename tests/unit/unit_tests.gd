@@ -5652,6 +5652,126 @@ func test_score_ledger() -> void:
 	Session.is_host = was_host
 
 
+## PBZ-075 (GEN-01): portable named random streams (xoshiro128** reference vectors; known-answer
+## values computed by an independent implementation, so the same in every process), independence of
+## streams, attempts and the fallback, bounded unbiased ranges, weights, shuffles and forks, stable
+## orderings, and no global RNG, engine hash or clock in generation code.
+func test_gen_streams() -> void:
+	var reference := GenRandom.from_state([1, 2, 3, 4])
+	var ref_values: Array[int] = []
+	for i in 6:
+		ref_values.append(reference.next_u32())
+	check(ref_values == [11520, 0, 5927040, 70819200, 2031721883, 1637235492], "streams: xoshiro128** reference vectors (%s)" % str(ref_values))
+	var d := GenDescriptor.new()
+	d.seed_value = 123456789
+	d.players = 4
+	d.profile_id = "standard"
+	d.profile_digest = PackedByteArray([1, 2, 3, 4, 5, 6, 7, 8])
+	var first := func(streams: GenStreams, stream_name: String, count: int) -> Array[int]:
+		var values: Array[int] = []
+		for i in count:
+			values.append(streams.stream(stream_name).next_u32())
+		return values
+	var s0 := GenStreams.for_attempt(d, 0)
+	var size0: Array[int] = first.call(s0, "size", 4)
+	var loot0: Array[int] = first.call(s0, "loot", 4)
+	var size1: Array[int] = first.call(GenStreams.for_attempt(d, 1), "size", 4)
+	var size_fb: Array[int] = first.call(GenStreams.for_attempt(d, 0, true), "size", 4)
+	var spawns := GenStreams.for_attempt(d, 0).stream("spawns")
+	var dice: Array[int] = []
+	for i in 8:
+		dice.append(spawns.range_int(1, 6))
+	var biome_float := GenStreams.for_attempt(d, 0).stream("biome").next_float()
+	var forked := GenStreams.for_attempt(d, 0).stream("structures").fork("tile 3")
+	var fork_values: Array[int] = [forked.next_u32(), forked.next_u32()]
+	var deck: Array = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+	GenStreams.for_attempt(d, 0).stream("decoration").shuffle(deck)
+	check(size0 == [1321991855, 2189142352, 3872840088, 2969739894] and loot0 == [655248907, 1739873905, 2873512908, 3630787476]
+		and size1 == [2315609422, 785113576, 1625359090, 905455081] and size_fb == [1573136222, 3754342753, 3420399191, 1753114428]
+		and dice == [3, 3, 6, 2, 1, 2, 5, 3] and absf(biome_float - 0.8855737281367876) < 1e-15 and fork_values == [3714477468, 947718018]
+		and deck == [3, 8, 1, 2, 4, 9, 6, 5, 7, 0],
+		"streams: known-answer values per stream, attempt and fallback (independent implementation; the same in every process, GEN-01)")
+	# Independence: another stream's draws, creation order and the global RNG change nothing.
+	var busy := GenStreams.for_attempt(d, 0)
+	seed(99)
+	for i in 50:
+		busy.stream("biome").next_u32()
+		busy.stream("hazards").range_int(0, 1000)
+		randi()
+	var size_after: Array[int] = first.call(busy, "size", 4)
+	var other := d.copy()
+	other.seed_value = 123456790
+	var other_players := d.copy()
+	other_players.players = 5
+	var resolved_same: Array[int] = first.call(GenStreams.for_attempt(d.resolved(3, false, PackedByteArray([7])), 0), "size", 4)
+	check(size_after == size0 and resolved_same == size0 and first.call(GenStreams.for_attempt(other, 0), "size", 4) != size0
+		and first.call(GenStreams.for_attempt(other_players, 0), "size", 4) != size0 and loot0 != size0 and size1 != size0 and size_fb != size0,
+		"streams: independent of other streams' draws, creation order, the global RNG and the resolution; seed, players, attempt and fallback change them")
+	# Ranges, floats, weights, picks and shuffles.
+	var r := GenStreams.for_attempt(d, 2).stream("topology")
+	var buckets := [0, 0, 0, 0, 0, 0]
+	var in_range := true
+	for i in 6000:
+		var v := r.range_int(10, 15)
+		in_range = in_range and v >= 10 and v <= 15
+		buckets[clampi(v - 10, 0, 5)] += 1
+	var floats_ok := true
+	for i in 2000:
+		var f := r.next_float()
+		var g := r.range_float(-2.0, 3.0)
+		floats_ok = floats_ok and f >= 0.0 and f < 1.0 and g >= -2.0 and g < 3.0
+	check(in_range and buckets.all(func(count: int) -> bool: return count > 850 and count < 1150) and floats_ok and r.range_int(5, 5) == 5
+		and r.range_int(0, 0xFFFFFFFF) >= 0, "streams: inclusive unbiased integer ranges; floats in [0, 1) and in range (%s)" % str(buckets))
+	var picks := [0, 0, 0, 0]
+	for i in 4000:
+		var w := r.weighted_index([1.0, 0.0, 3.0, -2.0])
+		picks[clampi(w, 0, 3)] += 1
+	var before := r.draws
+	var none := r.weighted_index([0.0, -1.0, NAN])
+	var none_draws := r.draws - before
+	var perm := range(20)
+	r.shuffle(perm)
+	var sorted_perm := perm.duplicate()
+	sorted_perm.sort()
+	check(picks[1] == 0 and picks[3] == 0 and picks[0] > 850 and picks[0] < 1150 and none == -1 and none_draws == 2
+		and r.weighted_index([]) == -1 and sorted_perm == range(20) and perm != range(20) and r.pick([]) == null and r.pick(["only"]) == "only",
+		"streams: weights (zero, negative and NaN never chosen; one float per call), shuffles are permutations, picks (%s)" % str(picks))
+	# Forks: deterministic, labelled, independent of the parent's position.
+	var parent := GenStreams.for_attempt(d, 0).stream("structures")
+	var fork_a := parent.fork("tile 3")
+	for i in 7:
+		parent.next_u32()
+	var fork_b := parent.fork("tile 3")
+	var fork_c := parent.fork("tile 4")
+	check(fork_a.next_u32() == fork_b.next_u32() and fork_c.next_u32() != fork_values[0] and parent.draws == 7,
+		"streams: forks depend only on the stream key and label, never consume the parent")
+	check(s0.draw_counts() == {"size": 4, "loot": 4} and s0.describe().contains("candidate 0") and s0.describe().contains("loot 4")
+		and GenStreams.for_attempt(d, 0, true).describe().begins_with("fallback") and GenStreams.NAMES.size() == 12,
+		"streams: draw counts and description for diagnostics")
+	# Stable orderings.
+	var keys_a := {"b": 1, 3: 2, "a": 3, Vector3(1, 0, 0): 4}
+	var keys_b := {Vector3(1, 0, 0): 4, "a": 3, 3: 2, "b": 1}
+	var people := [{"n": "x", "k": 2}, {"n": "y", "k": 1}, {"n": "z", "k": 2}, {"n": "w", "k": 1}]
+	var by_k := GenOrder.stable_sorted(people, func(p: Dictionary, q: Dictionary) -> bool: return p.k < q.k)
+	var names := by_k.map(func(p: Dictionary) -> String: return p.n)
+	var points := [Vector3(1, 0, 0), Vector3(0, 5, 0), Vector3(0, 5, -1), Vector3(1.0000001, 0, 0)]
+	var ordered := GenOrder.stable_sorted(points, GenOrder.vector_less)
+	check(GenOrder.sorted_keys(keys_a) == GenOrder.sorted_keys(keys_b) and GenOrder.sorted_keys(keys_a).size() == 4 and names == ["y", "w", "x", "z"]
+		and ordered[0] == Vector3(0, 5, -1) and ordered[1] == Vector3(0, 5, 0) and ordered[2] == Vector3(1, 0, 0) and ordered[3] == Vector3(1.0000001, 0, 0)
+		and not GenOrder.vector_less(Vector3(1, 0, 0), Vector3(1.0000001, 0, 0)),
+		"order: canonical dictionary keys whatever the insertion order; stable sorts keep ties in place; positions compared in millimetres")
+	# No global RNG, engine hash, unstable shuffle or clock in generation code.
+	var forbidden := RegEx.create_from_string("\\b(randi|randf|randi_range|randf_range|randfn|randomize|seed|hash|rand_from_seed)\\(|RandomNumberGenerator|\\.shuffle\\(\\)|\\.pick_random\\(|\\.hash\\(|Time\\.|OS\\.get_ticks|get_instance_id\\(|Engine\\.get_(process|physics)_frames")
+	var offenders: PackedStringArray = []
+	for path in _gd_files(["res://game/generation"]):
+		var lines := FileAccess.get_file_as_string(path).split("\n")
+		for i in lines.size():
+			var code := lines[i].get_slice("#", 0)
+			if forbidden.search(code) != null:
+				offenders.append("%s:%d" % [path.get_file(), i + 1])
+	check(offenders.is_empty(), "streams: generation code uses no global RNG, engine hash, unstable shuffle or clock (%s)" % ", ".join(offenders))
+
+
 ## PBZ-074 (GEN-01, GEN-03): canonical encoding and signatures (order-independent dictionaries,
 ## quantized floats, tagged types, refused runtime values, SHA-256 known answers), the generation
 ## descriptor's byte form and portable token (round trips, known-answer token: the same bytes in

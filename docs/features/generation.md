@@ -1,6 +1,6 @@
 # Arenas and procedural generation
 
-Actual implementation. Intended rules: GAME.md §§12–13 and PROCEDURAL_GENERATION.md. Implemented: canonical encoding and signatures, the generation descriptor with its portable seed token (PBZ-074). Modular generation, validation, hazards, portals and the seed library are added by their roadmap tasks (M05, M06); until generated arenas replace it, the static graybox development arena (PBZ-176) is the match scene.
+Actual implementation. Intended rules: GAME.md §§12–13 and PROCEDURAL_GENERATION.md. Implemented: canonical encoding and signatures, the generation descriptor with its portable seed token (PBZ-074), named deterministic random streams and stable orderings (PBZ-075). Modular generation, validation, hazards, portals and the seed library are added by their roadmap tasks (M05, M06); until generated arenas replace it, the static graybox development arena (PBZ-176) is the match scene.
 
 ## Canonical encoding and signatures (PBZ-074)
 
@@ -48,6 +48,32 @@ Actual implementation. Intended rules: GAME.md §§12–13 and PROCEDURAL_GENERA
 - Quantize floats at encoding (1 mm, 1e-4 rad) rather than hashing raw doubles: the generator's float math is deterministic on the same build and architecture, and quantization keeps signatures stable against last-bit differences.
 - Generation values live in the balance configuration (one source of truth; its fingerprint already gates joining) and reach the descriptor only through the profile digest.
 - Seeds are 63 bits so they stay non-negative in GDScript integers and decimal entry is unambiguous.
+
+## Random streams and stable ordering (PBZ-075)
+
+**Purpose (PROCEDURAL_GENERATION.md §2.3, GEN-01):** every random choice the generator makes comes from a named stream derived only from the descriptor's request, so the same request builds the same arena in every process, a new draw in one subsystem never shifts another subsystem's values, and nothing depends on Godot's global RNG, an engine hash, a clock or collection order.
+
+**Code:** `game/generation/gen_random.gd` (`GenRandom`), `game/generation/gen_streams.gd` (`GenStreams`), `game/generation/gen_order.gd` (`GenOrder`).
+
+**Generator (`GenRandom`):** xoshiro128** (Blackman and Vigna, public domain) on 32-bit words kept in 64-bit integers; state = the first 16 bytes (four big-endian words) of a 32-byte SHA-256 key (an all-zero state becomes 1, 0, 0, 0).
+- `next_u32()`; `next_float()`: [0, 1) with 53 bits from two values (`(a >> 5) · 2^26 + (b >> 6)`, divided by 2^53).
+- `range_int(low, high)`: inclusive, unbiased by rejection (`2^32 − 2^32 mod span`), at most 64 rejections (probability below 2^−64; keeps the loop finite); spans above 2^32 or empty report an error and return `low`.
+- `range_float`, `chance(p)` (always one float), `weighted_index(weights)` (non-positive and non-finite weights never chosen, −1 if none, always one float), `pick`, `shuffle` (Fisher–Yates from the end, one `range_int(0, i)` per position).
+- `fork(label)`: a child stream keyed by SHA-256 of `pbz-fork:` + this key + label; never consumes the parent, so per-item streams (a structure, a tile) do not depend on how many values were drawn before.
+- `draws` counts consumed 32-bit values (diagnostics).
+
+**Streams (`GenStreams`):** `for_attempt(descriptor, attempt, fallback)`; a stream's key is the SHA-256 of `pbz-stream:` + request bytes (length-prefixed; `GenDescriptor.request_bytes()`, never the resolution) + attempt (LEB128) + fallback flag + name (length-prefixed UTF-8). Approved names (`NAMES`): size, biome, gravity, topology, terrain, structures, hazards, features, spawns, objectives, loot, decoration; an unknown name is reported as an error. Streams are created on first use; creation order does not matter. Every candidate attempt and the fallback have their own streams (a retry re-rolls everything, reproducibly). `draw_counts()` and `describe()` ("candidate 0 · draws: size 4, loot 4") serve diagnostics (PBZ-087).
+
+**Stable ordering (`GenOrder`):** `sorted_keys(dictionary)` (by canonical key encoding, whatever the insertion order), `stable_sorted(items, less)` (Godot's `sort_custom` is not stable: ties keep their original position), `vector_less(a, b)` (x, y, z on millimetre-quantized values). Generation code orders collections with them before drawing over them or writing them into an arena definition.
+
+**Rule (enforced by a unit-test scan of `game/generation/`):** no `randi`/`randf`/`randomize`/`seed`/`RandomNumberGenerator`, `hash()`, `Array.shuffle()`/`pick_random()`, `Time`, `OS.get_ticks*`, instance ids or frame counters in generation code (comments excepted). The host's random seed choice (`GenDescriptor.random_seed()`, `Crypto`) is an input, not generation.
+
+**Tests:** unit `test_gen_streams`: xoshiro128** published reference vectors (state 1, 2, 3, 4); known-answer values for the PBZ-074 fixture descriptor (size, loot, attempt 1, fallback, a die roll sequence, a float, a fork, a shuffle) computed by an independent Python implementation of the same key derivation (identical in every process, GEN-01); independence from other streams' draws, creation order, the global RNG and the resolution; seed, players, attempt and fallback change the values; ranges inclusive and roughly uniform (6000 draws), floats in range, weights, shuffles as permutations, picks; forks deterministic and non-consuming; draw counts; canonical dictionary keys, stable sorts and quantized position order; the source scan.
+
+**Decisions:** PBZ-075:
+- xoshiro128** on 32-bit words rather than a 64-bit generator: GDScript integers are signed 64-bit, so 32-bit words never overflow and every operation is exact; the 53-bit float needs two draws.
+- SHA-256 key derivation per (request, attempt, fallback, name) instead of seeding one generator and splitting it: streams are independent by construction, and adding a stream or a draw changes nothing else.
+- Retries re-roll every stream (size and biome included): a candidate rejected because of its size or topology must be able to change them; the resolved attempt index makes the result reproducible.
 
 ## Graybox development arena (PBZ-176)
 

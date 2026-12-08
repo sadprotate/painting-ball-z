@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`74/177 completed | 41.8% | 0 in progress | 0 blocked | 103 pending | human validation pending: 52 tasks`
+`75/177 completed | 42.4% | 0 in progress | 0 blocked | 102 pending | human validation pending: 52 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 74 | |
+| Completed | 75 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 103 | Includes deferred tasks |
+| Pending (remaining) | 102 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
 | Human validation pending | 52 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 41.8% | |
+| Overall completion | 42.4% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M04 |
-| Current task | PBZ-075 |
-| Last completed task | PBZ-074 |
-| Next eligible task | PBZ-075 |
+| Current task | PBZ-076 |
+| Last completed task | PBZ-075 |
+| Next eligible task | PBZ-076 |
 | Latest checkpoint commit | M03 checkpoint (the commit after `61e33ef`; Milestones "M03") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -52,14 +52,14 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M02 | Movement and player representation | 15 | 15 | 100.0% |
 | M03 | Weapons and combat primitives | 23 | 23 | 100.0% |
 | M04 | Session lifecycle and economy | 23 | 23 | 100.0% |
-| M05 | Procedural generation foundation | 20 | 1 | 5.0% |
+| M05 | Procedural generation foundation | 20 | 2 | 10.0% |
 | M06 | Hazards, portals and objectives | 19 | 0 | 0.0% |
 | M07 | Multiplayer recovery and integration | 12 | 0 | 0.0% |
 | M08 | Presentation, art and interface | 21 | 0 | 0.0% |
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **74** | **41.8%** |
+| **Total** | | **177** | **75** | **42.4%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -146,8 +146,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-070 | M04 | PBZ-069 | SES-09, ECO-12 | completed | unit test_endless + continuation/purchases/wallet/economy tests, compile 217/0, ENet spot phases/phases_impaired (endless arena after the second cycle)/migration/recovery/arena 5/5 PASS | `3e4b4b5` | none |
 | PBZ-072 | M04 | PBZ-070 | SES-11, ECO-12 | completed | unit test_lobby_reset + endless/match_phases/continuation/auras, compile 218/0, ENet spot phases/phases_impaired (lobby residue and fresh match on both peers)/migration/recovery/arena 5/5 PASS | `35ab7de` | restart and abandon with real players (TESTING.md stage 3) |
 | PBZ-073 | M04 | PBZ-072 | NET-08, NET-09, ECO-06 | completed | unit test_team_switch/test_team_menu + groups/chains/attribution/shared income tests, compile 218/0, ENet teamswitch/teamswitch_impaired (new)/chains/friendly/groups 5/5 PASS | `08a45ef` | Tab team menu with mouse and controller, switching under fire with real players, reconnect after a switch (TESTING.md stage 3) |
-| PBZ-074 | M05 | PBZ-073 | GEN-01, GEN-03 | completed | unit test_gen_descriptor (known-answer signatures, bytes and tokens; round trips; refusals; seeds; profile; compatibility) + test_balance_* 4/4, compile 222/0 | (this commit) | none |
-| PBZ-075 | M05 | PBZ-074 | GEN-01 | pending | — | — | — |
+| PBZ-074 | M05 | PBZ-073 | GEN-01, GEN-03 | completed | unit test_gen_descriptor (known-answer signatures, bytes and tokens; round trips; refusals; seeds; profile; compatibility) + test_balance_* 4/4, compile 222/0 | `64bbce0` | none |
+| PBZ-075 | M05 | PBZ-074 | GEN-01 | completed | unit test_gen_streams (reference vectors, known-answer stream values matching an independent implementation, independence, ranges, weights, forks, stable ordering, source scan) + test_gen_descriptor, compile 225/0 | (this commit) | none |
 | PBZ-076 | M05 | PBZ-075 | GEN-04 | pending | — | — | — |
 | PBZ-077 | M05 | PBZ-076 | GEN-02, GEN-06 | pending | — | — | — |
 | PBZ-078 | M05 | PBZ-077 | GEN-06 | pending | — | — | — |
@@ -347,6 +347,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-072 | SES-11, ECO-12 | unit `test_lobby_reset` (a match in full swing shows eight residue entries; none after the return to the lobby, wallets, builds and results still readable; a client clears its auras alone; after the launch resets and the match load nothing earned or bought remains, a new cycle's first map) + `test_endless`, `test_match_phases`, `test_continuation`, `test_auras`; compile 218/0; ENet spot: phases and phases_impaired extended (after the endless arena the lobby holds no live match state on host and client; a new match's overview has no money, upgrade, score, result or aura on either peer, client 'Money 0', a new cycle; back to the lobby) + migration, recovery, arena: 5/5 PASS | PASS |
 | PBZ-073 | NET-08, NET-09, ECO-06 | unit `test_team_switch` (refusals while starting, for parties, colours, unknown and no team, counted; an accepted switch keeps the player ready; chains between new teammates end both ways while one on a remaining opponent is kept; old team keeps its points, later points to the new team, fighter points per team at event time; wallet, build, aura and life unchanged; the round's win to the winning team's members at its end, the switched player included; a second switch within 1 s refused, later accepted; a client sees team_switched from the host's state), `test_team_menu` (Tab Team column: own row enabled, another's only for the host, every team listed with the current one disabled, nothing while the match starts), `test_groups_host` updated for the lifted lobby-only rule, `test_group_rules`/`group_packets`/`group_chat`/`accuracy_chains`/`chain_interruptions`/`fall_attribution`/`shared_income`; compile 218/0; ENet: new duel `teamswitch` and `teamswitch_impaired` (opponents, two-hit chain, the client's own switch: teammates and team colour on both peers, chat line, chain ended, wallet/build/aura/life/place/ammunition/charges unchanged, old team points kept, new to the new team, immediate second request refused, host ball on the teammate friendly; host assigns back, next hit a new chain) + chains, friendly, groups: 5/5 PASS | PASS |
 | PBZ-074 | GEN-01, GEN-03 | unit `test_gen_descriptor` (SHA-256 known answer; known-answer canonical signature, the same for a reordered dictionary; millimetre quantization, distinct types and array order; non-finite numbers, objects and callables refused; integer round trips, over-long and truncated input fails; known-answer descriptor bytes, unresolved and resolved tokens and request id, identical in every process run; byte and token round trips ignoring case, spaces and hyphens; damaged, truncated, foreign, over-long, malformed and unsupported input refused; seed codes, decimals and phrases; random seeds; profile digest stable and changed by a generation value; compatibility exact, roster over spawns, newer version, other parameters) + `test_balance_*` 4/4; compile 222/0. Multiplayer not affected (no runtime caller yet) | PASS |
+| PBZ-075 | GEN-01 | unit `test_gen_streams` (xoshiro128** reference vectors; known-answer stream values for the PBZ-074 fixture descriptor per stream, attempt and fallback, a die sequence, a float, a fork and a shuffle, matching an independent Python implementation, so identical in every process; independence from other streams, creation order, global RNG and resolution; ranges inclusive and uniform over 6000 draws; weights, shuffles, picks; non-consuming forks; draw counts; canonical keys, stable sorts, millimetre position order; source scan: no global RNG, engine hash, unstable shuffle or clock in game/generation) + `test_gen_descriptor` PASS; compile 225/0. Multiplayer not affected (no runtime caller yet) | PASS |
 
 ## Technical decisions
 
@@ -428,6 +429,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-072 | No central cleanup manager: each system keeps its own reset on the Session states and `MatchCleanup` only audits them (tests, F3), so it cannot drift from the real reset paths. Auras now reset at the lobby and at a launch (a match's first arena emits no arena_replaced); a client clears its aura copy at the lobby itself. Wallets, builds and results stay readable in the lobby until the next launch, the single point where progression resets. |
 | PBZ-073 | A switch reuses the lobby's team rules and the existing event-time accounting (ScoreLedger team points, Economy fighter buckets and shared-income recipients) instead of a second path; new are only the match gate (ACTIVE, not frozen), a 1 s per-player interval (traffic and chat bound only: friends may experiment, owner decision) and ending chains between new teammates both ways. A ball in flight is judged at impact, so no in-flight state is rewritten. Parties, colours and balancing stay lobby-only. The inherited unit check asserting the lobby-only team rule was updated to the lifted rule (roadmap scope). |
 | PBZ-074 | Signatures are SHA-256 (HashingContext) truncated to 16 bytes (profiles 8), over a canonical encoding that quantizes floats (1 mm, 1e-4 rad), sorts dictionary keys by their encoded bytes and refuses runtime references; never Godot's hash(). Seeds are 63-bit. The portable token is Crockford base32 with a 4-byte checksum. Generation-affecting values live in BalanceConfig (group Generation, generation_values()) and reach descriptors only through the profile digest, so a changed value makes saved seeds report PARAMETERS_DIFFER instead of silently changing. |
+| PBZ-075 | Generation randomness is xoshiro128** on 32-bit words (exact in GDScript's 64-bit integers), one stream per (request bytes, attempt, fallback, name) keyed by SHA-256, plus non-consuming labelled forks; retries re-roll every stream. GenOrder supplies stable sorts (sort_custom is unstable) and canonical key order. A unit-test scan forbids global RNG, hash(), Array.shuffle/pick_random, clocks and instance ids in game/generation. |
 
 ## Outstanding questions
 

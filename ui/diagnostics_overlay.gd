@@ -96,6 +96,8 @@ func _process(delta: float) -> void:
 		"Score: %s" % ScoreLedger.describe(),
 		"Cycle results: %s" % CycleResults.describe(),
 		"Match cleanup: %s" % (MatchCleanup.describe() if Session.state == Session.State.LOBBY else "in a match"),
+		"Team switches (host): %d, refused %d · chains ended by a switch %d" % [Groups.stats.match_switches, Groups.stats.switch_refused,
+			Combat.stats.chains_invalidated],
 		"Feedback: %s" % CombatFeedback.describe(),
 		"Auras: %s" % Auras.describe(),
 		"Economy: %s" % Economy.describe(),

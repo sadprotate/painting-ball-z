@@ -48,7 +48,7 @@ func _ready() -> void:
 	# shot soak (`_shots`) and PBZ-039 duel (`_hits`) too; PBZ-041: the chain duel (`_chains`); PBZ-045: knockback (`_knock`);
 	# PBZ-047: friendly knockback (`_friendly`); PBZ-048: self-hits (`_self`); PBZ-049: environmental attribution (`_falls`);
 	# PBZ-051: match phases (`_phases`); PBZ-179: the arena lifecycle (`_arena`); PBZ-053: respawns (`_respawn`);
-	# PBZ-055: spawn protection (`_protect`).
+	# PBZ-055: spawn protection (`_protect`); PBZ-073: team switching (`_teamswitch`).
 	var role_name := str(_args.get("--e2e-role", ""))
 	# PBZ-051: every role but the phase and arena duels starts playing at once (developer test
 	# timings: no overview or countdown, an hour-long round); those two run short real phases.
@@ -67,7 +67,7 @@ func _ready() -> void:
 	if not (role_name.ends_with("_play") or role_name.ends_with("_auto") or role_name.ends_with("_move") or role_name.ends_with("_fire") or role_name.ends_with("_shots")
 			or role_name.ends_with("_hits") or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly")
 			or role_name.ends_with("_self") or role_name.ends_with("_falls") or role_name.ends_with("_phases") or role_name.ends_with("_arena")
-			or role_name.ends_with("_respawn") or role_name.ends_with("_protect")):
+			or role_name.ends_with("_respawn") or role_name.ends_with("_protect") or role_name.ends_with("_teamswitch")):
 		Session.match_scene_override = TEST_MAP
 	if _args.has("--e2e-with-app"):
 		# Full UI and real world loading (App calls Session.report_loaded itself).
@@ -80,7 +80,7 @@ func _ready() -> void:
 			or role_name.ends_with("_move") or role_name.ends_with("_fire") or role_name.ends_with("_shots") or role_name.ends_with("_hits") \
 			or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly") or role_name.ends_with("_self") \
 			or role_name.ends_with("_falls") or role_name.ends_with("_phases") or role_name.ends_with("_arena") or role_name.ends_with("_respawn") \
-			or role_name.ends_with("_protect"):
+			or role_name.ends_with("_protect") or role_name.ends_with("_teamswitch"):
 		Session.state_changed.connect(_load_world_without_app)
 		MatchArena.arena_requested.connect(_load_arena_without_app)  # PBZ-179: a new round's arena
 	else:
@@ -149,6 +149,8 @@ func _ready() -> void:
 		"client_falls": ok = await _client_falls()
 		"host_phases": ok = await _host_phases()
 		"client_phases": ok = await _client_phases()
+		"host_teamswitch": ok = await _host_teamswitch()
+		"client_teamswitch": ok = await _client_teamswitch()
 		"host_arena": ok = await _host_arena()
 		"client_arena": ok = await _client_arena()
 		"host_respawn": ok = await _host_respawn()
@@ -5742,6 +5744,126 @@ func _client_phases() -> bool:
 	if not await _step("phases: back in the lobby after the fresh match", func() -> bool: return Session.state == Session.State.LOBBY, 30): return false
 	await get_tree().create_timer(0.5).timeout
 	_mark("phases_lobby2", PhaseMachine.name_of(MatchPhases.phase()))
+	return ok
+
+
+# --- PBZ-073: team switching in a running match (NET-08, NET-09, ECO-06) ------------------------------
+
+## Host: the state a switch must leave alone for `user`: [money, build, aura units, life, position].
+func _switch_kept(user: String) -> Array:
+	var body := WorldSync.players.get(user) as PlayerCharacter
+	return [Economy.money(user), str(Builds.levels_of(user)), Auras.units_of(user), GameState.life_of(user),
+		body.global_position if body != null else Vector3.INF]
+
+
+func _switch_same(a: Array, b: Array) -> bool:
+	return a[0] == b[0] and a[1] == b[1] and a[2] == b[2] and a[3] == b[3] and (a[4] as Vector3).distance_to(b[4]) < 0.05
+
+
+## PBZ-073: opponents on the lane; the host builds a two-hit chain on the client; the client switches
+## to the host's team through its own request: on both peers teammates at once, the client's colour
+## the host's team colour, a chat line; on the host the chain on the new teammate ended, the client's
+## wallet, build, aura, life and place unchanged, its old team keeps the points earned before and
+## later points go to the new team; a host ball on the teammate is now a friendly hit; the client's
+## immediate second request is refused. After the interval the host assigns the client back: opponents
+## again, the next host hit starts a new chain at one.
+func _host_teamswitch() -> bool:
+	if not await _host_until_active(): return false
+	Combat.knockback_enabled = false  # the client stays on the lane
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var mine := Session.local_user_id()
+	var client := ""
+	for user: String in Session.roster:
+		if user != mine:
+			client = user
+	var proxy := WorldSync.players[client] as PlayerCharacter
+	var ok := await _step("switch: host and client are opponents", func() -> bool: return not Groups.are_teammates(mine, client), 2)
+	var host_team := Groups.team_of(mine)
+	var client_team := Groups.team_of(client)
+	for u: String in [mine, client]:
+		Builds.set_levels(u, HITS_LEVELS)
+	Markers.host_refill(mine)
+	WorldSync.teleport_player(mine, HITS_HOST_POS, -PI / 2.0)
+	WorldSync.teleport_player(client, HITS_CLIENT_POS, PI / 2.0)
+	if not await _step("switch: both placed on the lane", func() -> bool:
+			return (me.global_position.distance_to(HITS_HOST_POS) < 0.3 and proxy.global_position.distance_to(HITS_CLIENT_POS) < 0.3
+				and proxy.velocity.length() < 0.1), 5): return false
+	await get_tree().create_timer(0.5).timeout
+	for k in 2:
+		var seq := await _fire_once(me, func() -> void: _aim_ballistic(me, proxy.global_position + Vector3.UP * CHAINS_TORSO))
+		if not await _step("switch: host hit %d on the opponent" % (k + 1), func() -> bool:
+				return seq >= 0 and int(Combat.chains.chain_of(mine).get("hits", 0)) == k + 1, 4): return false
+	var points_before := _inject_points(client, 6)
+	var old_team_points := ScoreLedger.team_points(client_team)
+	var new_team_points := ScoreLedger.team_points(host_team)
+	var kept := _switch_kept(client)
+	var invalidated: int = Combat.stats.chains_invalidated
+	var switches: int = Groups.stats.match_switches
+	var refused: int = Groups.stats.switch_refused
+	var chat_before := Session.chat_history.size()
+	_mark("switch_go", str(host_team))
+	if not await _step("switch: the client's own request made them teammates", func() -> bool: return Groups.are_teammates(mine, client), 10): return false
+	_log("switch: after the switch %s; teams %s; %s" % [str(_switch_kept(client)), str(Groups.teams), Combat.describe()])
+	ok = await _step("switch: the chain on the new teammate ended; wallet, build, aura, life and place unchanged (NET-08)", func() -> bool:
+			return (Combat.chains.chain_of(mine).is_empty() and int(Combat.stats.chains_invalidated) - invalidated == 1
+				and _switch_same(_switch_kept(client), kept) and int(Groups.stats.match_switches) - switches == 1
+				and Session.chat_history.slice(chat_before).any(func(e: Dictionary) -> bool: return str(e.get("text", "")).contains("switched to"))), 2) and ok
+	var points_after := _inject_points(client, 5)
+	ok = await _step("switch: the old team keeps its points; later points count for the new team (ECO-06)", func() -> bool:
+			return (points_before and points_after and ScoreLedger.team_points(client_team) == old_team_points
+				and ScoreLedger.team_points(host_team) == new_team_points + 5), 2) and ok
+	ok = await _step("switch: the client's immediate second request is refused", func() -> bool:
+			return int(Groups.stats.switch_refused) - refused >= 1 and Groups.team_of(client) == host_team, 6) and ok
+	var friendly := int(Combat.stats.friendly_hits)
+	var seq_f := await _fire_once(me, func() -> void: _aim_ballistic(me, proxy.global_position + Vector3.UP * CHAINS_TORSO))
+	ok = await _step("switch: a host ball on the new teammate is a friendly hit, no chain (NET-09: relationship at impact)", func() -> bool:
+			return seq_f >= 0 and int(Combat.stats.friendly_hits) == friendly + 1 and Combat.chains.chain_of(mine).is_empty(), 4) and ok
+	await get_tree().create_timer(float(Groups.MATCH_SWITCH_INTERVAL_MS) / 1000.0).timeout
+	var assigned := Groups.assign_team(client, client_team)
+	ok = await _step("switch: the host assigns the client back; opponents again", func() -> bool:
+			return assigned == "" and Groups.team_of(client) == client_team and not Groups.are_teammates(mine, client), 3) and ok
+	var seq_e := await _fire_once(me, func() -> void: _aim_ballistic(me, proxy.global_position + Vector3.UP * CHAINS_TORSO))
+	ok = await _step("switch: the next hit on the opponent starts a new chain at one", func() -> bool:
+			return seq_e >= 0 and int(Combat.chains.chain_of(mine).get("hits", 0)) == 1, 4) and ok
+	_log("switch: host %s; groups switches %d, refused %d" % [Combat.describe(), int(Groups.stats.match_switches), int(Groups.stats.switch_refused)])
+	ok = ((await _mark_wait("switch_seen", 20)).strip_edges() == "ok") and ok
+	_mark("switch_done")  # the client stays until the host's last shot is resolved
+	return ok
+
+
+func _client_teamswitch() -> bool:
+	if not await _client_until_active(): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var mine := Session.local_user_id()
+	var host := ""
+	for user: String in Session.roster:
+		if user != mine:
+			host = user
+	var seen: Array = []
+	Groups.team_switched.connect(func(user: String, previous: int, team: int) -> void: seen.append([user, previous, team]))
+	var host_team := int((await _mark_wait("switch_go", 60)).strip_edges())
+	var my_team := Groups.team_of(mine)
+	var ammo := [Markers.local_ammo.paint, Markers.local_ammo.gas] if Markers.local_ammo != null else []
+	var charges := [me.dodge_charges, me.air_jumps_left]
+	var wallet := Economy.money(mine)
+	var place := me.global_position
+	var first := Groups.request_team(host_team)
+	if not await _step("switch: teammates of the host after this client's request", func() -> bool:
+			return first == "" and Groups.are_teammates(mine, host), 10): return false
+	var second := Groups.request_team(my_team)  # at once: refused by the host's interval
+	var ok := await _step("switch: here too: the host's team colour, a chat line; no refill, no teleport, wallet kept", func() -> bool:
+			return (second == "" and Groups.team_of(mine) == host_team and Groups.skin_color(mine) == Groups.skin_color(host)
+				and seen.size() >= 1 and seen[0] == [mine, my_team, host_team]
+				and (ammo.is_empty() or [Markers.local_ammo.paint, Markers.local_ammo.gas] == ammo)
+				and [me.dodge_charges, me.air_jumps_left] == charges and Economy.money(mine) == wallet and me.global_position.distance_to(place) < 0.05
+				and Session.chat_history.any(func(e: Dictionary) -> bool: return str(e.get("text", "")).contains("switched to"))), 3)
+	ok = await _step("switch: the host moved this client back; opponents again", func() -> bool:
+			return Groups.team_of(mine) == my_team and not Groups.are_teammates(mine, host) and seen.size() >= 2 and seen[-1] == [mine, host_team, my_team], 20) and ok
+	_log("switch: client saw %s; teams %s" % [str(seen), str(Groups.teams)])
+	_mark("switch_seen", "ok" if ok else "fail")
+	await _mark_wait("switch_done", 30)
 	return ok
 
 

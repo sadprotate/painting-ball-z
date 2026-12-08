@@ -3,7 +3,9 @@ extends Control
 ## Player Stats & Management (docs/features/administration.md): connected/maximum players,
 ## names with you/host marks, ping to the host (measured by the host; "—" when unknown),
 ## speaking and microphone state, your volume and mute per player, vote kick and, for the host,
-## global mute, kick and match controls. Not a scoreboard: no scores, kills, deaths or ranks.
+## global mute, kick and match controls. PBZ-073: with teams, a Team column: your own row switches
+## your team (also during a match), the host's menu on another row moves that player (groups.md
+## "Team switching in a match"). Not yet the scoreboard (PBZ-139): no scores, kills or ranks.
 ## Opened with Tab in a match (Escape menu: "Players"), from the lobby with the Players button;
 ## Tab or Escape closes it. The cursor is released and gameplay input is blocked while it is
 ## open (App); the world keeps running. Every action is validated again by the host.
@@ -21,6 +23,7 @@ enum HostAction { GLOBAL_MUTE, MAKE_HOST, KICK }
 
 const NAME_WIDTH := 210
 const PING_WIDTH := 100
+const TEAM_WIDTH := 150
 const VOICE_WIDTH := 170
 const VOLUME_WIDTH := 120
 
@@ -33,7 +36,7 @@ var _next_cycle: Button
 var _endless: Button
 var _to_lobby: Button
 var _close_button: Button
-var _rows: Dictionary = {}  # user_id -> {ping, voice, mute, vote, host_menu}
+var _rows: Dictionary = {}  # user_id -> {ping, team, voice, mute, vote, host_menu}
 var _update_left := 0.0
 
 
@@ -56,6 +59,8 @@ func _ready() -> void:
 	box.add_child(UIKit.label("Ping: round trip to the host, measured by the host." + (" Volume and mute apply only to what you hear." if voice_on else ""), &"DimLabel", true))
 	var columns := UIKit.hbox(8)
 	var headings: Array = [["Player", NAME_WIDTH], ["Ping", PING_WIDTH]]
+	if Groups.config.teams_enabled:
+		headings.append(["Team", TEAM_WIDTH])
 	if voice_on:
 		headings.append_array([["Voice", VOICE_WIDTH], ["Your volume", VOLUME_WIDTH + 52]])
 	for column: Array in headings:
@@ -136,6 +141,17 @@ func _rebuild() -> void:
 		ping.custom_minimum_size.x = PING_WIDTH
 		row.add_child(ping)
 		var widgets := {ping = ping}
+		if Groups.config.teams_enabled:
+			# PBZ-073: the player's team; a menu to switch (own row) or assign (host).
+			var team := MenuButton.new()
+			team.flat = false
+			team.focus_mode = Control.FOCUS_ALL
+			team.custom_minimum_size.x = TEAM_WIDTH
+			team.clip_text = true
+			team.get_popup().about_to_popup.connect(_fill_teams.bind(team, user_id))
+			team.get_popup().id_pressed.connect(_switch_team.bind(user_id))
+			row.add_child(team)
+			widgets.team = team
 		if Product.voice_enabled():
 			var voice := UIKit.label("", &"DimLabel")
 			voice.custom_minimum_size.x = VOICE_WIDTH
@@ -204,6 +220,13 @@ func _update() -> void:
 			continue
 		var widgets: Dictionary = _rows[user_id]
 		(widgets.ping as Label).text = _ping_text(entry)
+		if widgets.has("team"):
+			var team_button := widgets.team as MenuButton
+			var team := Groups.team_of(user_id)
+			team_button.text = Groups.team_name(team) if team >= 0 else "—"
+			var problem := _team_problem(user_id)
+			team_button.disabled = problem != ""
+			team_button.tooltip_text = problem if problem != "" else ("Switch your team" if user_id == Session.local_user_id() else "Move this player to another team")
 		if widgets.has("voice"):
 			(widgets.voice as Label).text = _voice_text(user_id)
 		if widgets.has("mute"):
@@ -253,6 +276,37 @@ static func _voice_text(user_id: String) -> String:
 	if Voice.player_prefs(user_id).muted:
 		return "Muted by you%s" % (" (speaking)" if speaking else "")
 	return "Speaking" if speaking else "Silent"
+
+
+# --- Teams (PBZ-073) -----------------------------------------------------------------------------
+
+## Why the team of `user_id` cannot be changed from here ("" = it can; the host decides again).
+static func _team_problem(user_id: String) -> String:
+	if not (Session.state in [Session.State.LOBBY, Session.State.ACTIVE]):
+		return Groups.SWITCH_NOT_NOW
+	if user_id == Session.local_user_id():
+		return "" if Groups.config.manual_selection else "Teams are assigned for you."
+	if Session.is_host and Groups.config.host_assignment:
+		return ""
+	return "Only this player or the host can change this team."
+
+
+func _fill_teams(button: MenuButton, user_id: String) -> void:
+	var popup := button.get_popup()
+	popup.clear()
+	for t in Groups.config.team_count:
+		var current := t == Groups.team_of(user_id)
+		var full := not current and not GroupRules.team_has_space(Groups.config, Groups.teams, Groups.players(), t, Groups.lobby_capacity(), user_id)
+		popup.add_item("%s%s%s" % [Groups.team_name(t), " (current)" if current else "", " (full)" if full else ""], t)
+		popup.set_item_disabled(popup.get_item_index(t), current or full)
+
+
+func _switch_team(team: int, user_id: String) -> void:
+	Audio.play_ui(&"click")
+	if user_id == Session.local_user_id():
+		_report(Groups.request_team(team), "Switching to %s." % Groups.team_name(team))
+	else:
+		_report(Groups.assign_team(user_id, team), "Moving %s to %s." % [_player_name(user_id), Groups.team_name(team)])
 
 
 # --- Actions ------------------------------------------------------------------------------------

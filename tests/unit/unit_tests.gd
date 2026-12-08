@@ -2891,8 +2891,14 @@ func test_groups_host() -> void:
 	Session.roster.erase("p3")
 	g._host_reconcile()
 	check(not g.teams.has("p3") and g.party_members(p3_party) == ["p4"], "departed player removed from tables")
+	# PBZ-073 lifts the inherited lobby-only team rule: in a match only team changes, once it runs
+	# (test_team_switch covers the switch itself); parties and colours stay lobby-only.
+	Session.state = Session.State.STARTING
+	var while_starting: String = g._host_request("p2", Groups.Op.SET_TEAM, 1, null)
 	Session.state = Session.State.ACTIVE
-	check(g._host_request("p2", Groups.Op.SET_TEAM, 1, null) == Groups.LOBBY_ONLY, "changes only in the lobby")
+	check(while_starting == Groups.SWITCH_NOT_NOW and g._host_request("p2", Groups.Op.CREATE_PARTY, null, null) == Groups.MATCH_PARTIES_ONLY_LOBBY
+		and g._host_request("p2", Groups.Op.SET_COLOR, 2, null) == Groups.MATCH_PARTIES_ONLY_LOBBY,
+		"in a match: team changes only once it runs; parties and colours only in the lobby")
 	g.config.auto_assign = false
 	Session._add_roster_entry("late", 9, "Late", false)
 	g._host_reconcile()
@@ -5642,6 +5648,158 @@ func test_score_ledger() -> void:
 	Groups.config.teams_enabled = saved_enabled
 	Session.roster = saved_roster
 	GameState.ids.restore(saved_ids)
+	Session.state = was_state
+	Session.is_host = was_host
+
+
+## PBZ-073: the Tab panel's Team column: each row shows the player's team; your own row's menu is
+## enabled (manual selection), another player's only for the host; the menu lists every team with
+## the current one disabled; nothing is offered while the match starts or loads.
+func test_team_menu() -> void:
+	var was_host := Session.is_host
+	var was_state := Session.state
+	var saved_roster := Session.roster.duplicate(true)
+	var saved_teams := Groups.teams.duplicate()
+	var saved_enabled := Groups.config.teams_enabled
+	var me := Session.local_user_id()
+	Session.roster.clear()
+	Session.roster[me] = {user_id = me, name = "Me", order = 0, host = false, peer_id = 2}
+	Session.roster["ub"] = {user_id = "ub", name = "Other", order = 1, host = true, peer_id = 1}
+	Groups.config.teams_enabled = true
+	Groups.teams = {me: 0, "ub": 1}
+	Session.is_host = false
+	Session.state = Session.State.ACTIVE
+	var panel := PlayerManagementPanel.new()
+	add_child(panel)
+	var mine := panel._rows.get(me, {}).get("team") as MenuButton
+	var other := panel._rows.get("ub", {}).get("team") as MenuButton
+	var built := mine != null and other != null
+	check(built and mine.text == Groups.team_name(0) and not mine.disabled and other.text == Groups.team_name(1) and other.disabled
+		and other.tooltip_text != "", "team menu: each row shows its team; your own row switches, another's only for the host")
+	if built:
+		Session.is_host = true
+		panel._update()
+		var host_can := not other.disabled
+		panel._fill_teams(other, "ub")
+		var popup := other.get_popup()
+		var listed := popup.item_count == Groups.config.team_count and popup.is_item_disabled(popup.get_item_index(1)) and not popup.is_item_disabled(popup.get_item_index(0))
+		Session.state = Session.State.STARTING
+		panel._update()
+		check(host_can and listed and mine.disabled and other.disabled and mine.tooltip_text == Groups.SWITCH_NOT_NOW,
+			"team menu: the host may move another player; every team listed, the current one disabled; nothing while the match starts")
+	panel.free()
+	Groups.teams = saved_teams
+	Groups.config.teams_enabled = saved_enabled
+	Session.roster = saved_roster
+	Session.state = was_state
+	Session.is_host = was_host
+
+
+## PBZ-073 (NET-08, NET-09, ECO-06): a team switch in a running match through the host: refused
+## while the match starts or loads, for parties and colours, for a full or unknown team and twice
+## within the interval; accepted, it changes only the relationship: chains on a new teammate end
+## (both ways) while chains on players who stay opponents are kept; the old team keeps its points
+## and later points go to the new team (fighter points per team at event time); wallet, build, aura,
+## life and the ready flag stay; clients see `team_switched` from the host's state.
+func test_team_switch() -> void:
+	var O := Groups.Op
+	var E := BalanceIds.ScoreEvent
+	var U := BalanceIds.Upgrade
+	var saved_ids := GameState.ids.capture()
+	var was_host := Session.is_host
+	var was_state := Session.state
+	var saved_roster := Session.roster.duplicate(true)
+	var saved_teams := Groups.teams.duplicate()
+	var saved_enabled := Groups.config.teams_enabled
+	var saved_capacities := Groups.config.team_capacities.duplicate()
+	var saved_phase := MatchPhases.machine.phase
+	Session.roster.clear()
+	for user: String in ["ua", "ub", "uc"]:
+		Session.roster[user] = {user_id = user, name = "n-" + user, order = 0, ready = true}
+	Session.is_host = true
+	Groups.config.teams_enabled = true
+	Groups.teams = {"ua": 0, "ub": 1, "uc": 1}
+	Groups._last_switch.clear()
+	var stats_before: Dictionary = Groups.stats.duplicate()
+	Session.state = Session.State.STARTING
+	var while_starting := Groups._host_request("ub", O.SET_TEAM, 0, null)
+	Session.state = Session.State.ACTIVE
+	var party := Groups._host_request("ub", O.CREATE_PARTY, null, null)
+	var colour := Groups._host_request("ub", O.SET_COLOR, 3, null)
+	var unknown := Groups._host_request("ub", O.SET_TEAM, Groups.config.team_count, null)
+	var no_team := Groups._host_request("ub", O.SET_TEAM, -1, null)
+	check(while_starting == Groups.SWITCH_NOT_NOW and party == Groups.MATCH_PARTIES_ONLY_LOBBY and colour == Groups.MATCH_PARTIES_ONLY_LOBBY
+		and unknown != "" and no_team != "" and Groups.team_of("ub") == 1 and int(Groups.stats.switch_refused) - int(stats_before.switch_refused) == 3,
+		"team switch: refused while the match starts, for parties and colours, for an unknown or no team")
+	GameState.ids.reset()
+	GameState.ids.begin_round(true)
+	ScoreLedger._reset_state()
+	ScoreLedger._host_sync_round()
+	Economy._reset_state()
+	Builds.reset()
+	Auras._reset_state()
+	Combat._reset()
+	MatchPhases.machine.phase = PhaseMachine.Phase.COMBAT
+	Economy.host_credit("ub", 300)
+	Builds.set_levels("ub", {U.MOVE_SPEED: 2})
+	Auras._apply_units({"ub": 40}, false)
+	var life := GameState.host_begin_life("ub")
+	Combat.chains.enemy_hit("ua", "ub")
+	Combat.chains.enemy_hit("ua", "ub")
+	Combat.chains.enemy_hit("ub", "ua")
+	Combat.chains.enemy_hit("uc", "ua")
+	var hit := func(actor: String, victim: String) -> bool:
+		return ScoreLedger.host_record({id = GameState.host_next_event(), round = GameState.round_id(), kind = E.HIT, actor = actor, victim = victim,
+			parts = {E.HIT: 4}, points = 4})
+	var before_switch: bool = hit.call("ub", "ua")
+	var switched: Array = []
+	Groups.team_switched.connect(func(user: String, previous: int, team: int) -> void: switched.append([user, previous, team]), CONNECT_ONE_SHOT)
+	var invalidated_before: int = Combat.stats.chains_invalidated
+	var accepted := Groups._host_request("ub", O.SET_TEAM, 0, null)
+	var after_switch: bool = hit.call("ub", "uc")
+	check(accepted == "" and Groups.team_of("ub") == 0 and Groups.are_teammates("ua", "ub") and not Groups.are_teammates("ub", "uc")
+		and switched == [["ub", 1, 0]] and int(Groups.stats.match_switches) - int(stats_before.match_switches) == 1 and bool(Session.roster.ub.ready),
+		"team switch: accepted in the running match; the player stays ready (no lobby unready)")
+	check(Combat.chains.chain_of("ua").is_empty() and Combat.chains.chain_of("ub").is_empty() and int(Combat.chains.chain_of("uc").get("hits", 0)) == 1
+		and int(Combat.stats.chains_invalidated) - invalidated_before == 2 and Combat.is_enemy("uc", "ua") and not Combat.is_enemy("ua", "ub"),
+		"team switch: chains between new teammates end both ways; a chain on a player who stays an opponent is kept (NET-08)")
+	check(before_switch and after_switch and ScoreLedger.team_points(1) == 4 and ScoreLedger.team_points(0) == 4 and ScoreLedger.points("ub") == 8
+		and Economy.fighter_points.get("ub", {}) == {1: 4, 0: 4},
+		"team switch: the old team keeps the points earned before; later points count for the new team; fighter points per team at event time (ECO-06)")
+	check(Economy.money("ub") == 300 and Builds.level_of("ub", U.MOVE_SPEED) == 2 and Auras.units_of("ub") == 40 and GameState.life_of("ub") == life
+		and Economy.audit(), "team switch: wallet, build, aura and life unchanged (no refill, respawn or reset)")
+	var team_hit: bool = hit.call("ua", "uc")
+	var settled := ScoreLedger.host_settle_round(GameState.round_id())
+	check(team_hit and settled and ScoreLedger.round_winners().has("ua") and ScoreLedger.round_winners().has("ub") and not ScoreLedger.round_winners().has("uc"),
+		"team switch: the round's win goes to the winning team's members at the round's end, the switched player included (%s)" % str(ScoreLedger.round_winners()))
+	var again := Groups._host_request("ub", O.SET_TEAM, 1, null)
+	Groups._last_switch["ub"] = Time.get_ticks_msec() - Groups.MATCH_SWITCH_INTERVAL_MS
+	var later := Groups._host_request("ub", O.SET_TEAM, 1, null)
+	check(again == Groups.SWITCH_WAIT and later == "" and Groups.team_of("ub") == 1 and not Groups.are_teammates("ua", "ub"),
+		"team switch: a second switch within the interval is refused, after it accepted (switching back)")
+	# A client learns switches from the host's state.
+	Session.is_host = false
+	var seen: Array = []
+	var on_seen := func(user: String, previous: int, team: int) -> void: seen.append([user, previous, team])
+	Groups.team_switched.connect(on_seen)
+	var state := Groups.encode_state()
+	Groups.teams = {"ua": 0, "ub": 0, "uc": 1}
+	Groups._rpc_state(state)
+	Groups.team_switched.disconnect(on_seen)
+	check(seen == [["ub", 0, 1]] and Groups.team_of("ub") == 1, "team switch: a client sees the switch from the host's state (%s)" % str(seen))
+	Session.is_host = true
+	Combat._reset()
+	Auras._reset_state()
+	ScoreLedger._reset_state()
+	Economy._reset_state()
+	Builds.reset()
+	GameState.ids.restore(saved_ids)
+	Groups._last_switch.clear()
+	Groups.teams = saved_teams
+	Groups.config.teams_enabled = saved_enabled
+	Groups.config.team_capacities = saved_capacities
+	MatchPhases.machine.phase = saved_phase
+	Session.roster = saved_roster
 	Session.state = was_state
 	Session.is_host = was_host
 

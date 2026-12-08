@@ -1719,6 +1719,12 @@ func _chat_allowed(user_id: String) -> bool:
 	return true
 
 
+## Host: a system line in everyone's chat (PBZ-073: team switches in a match). Clients: nothing.
+func system_announce(text: String) -> void:
+	if is_host and is_in_session():
+		_system_chat(text)
+
+
 func _system_chat(text: String, broadcast: bool = true) -> void:
 	var entry := {kind = "system", user_id = "", name = "", text = text}
 	if broadcast and is_host:

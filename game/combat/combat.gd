@@ -118,7 +118,7 @@ var stats := {enemy_hits = 0, misses = 0, friendly_hits = 0, self_hits = 0, gone
 	eliminations = 0, duplicate_deaths = 0, lives_begun = 0, chains_ended = 0, announced = 0, received = 0, bad_announcements = 0,
 	knockbacks = 0, friendly_knockbacks = 0, self_knockbacks = 0, knockback_clamps = 0,
 	attributed = 0, attributions_cleared = 0, environmental = 0, environmental_credited = 0, score_events = 0, points = 0,
-	after_round = 0, rounds_ended = 0, arenas = 0, protected_hits = 0, protected_impacts = 0}
+	after_round = 0, rounds_ended = 0, arenas = 0, protected_hits = 0, protected_impacts = 0, chains_invalidated = 0}
 ## PBZ-050, host: points of combat outcomes and multi-kill runs.
 var scoring := CombatScoring.new()
 ## PBZ-049, host: the last opposing hitter of each victim's current life.
@@ -330,10 +330,17 @@ static func on_stable_ground(player: PlayerCharacter) -> bool:
 
 
 ## Host, PBZ-049: a team change clears attributions whose attacker is no longer an opponent.
+## Host: relationships changed (PBZ-073 team switch, a lobby change): attribution to a player who is
+## no longer an enemy is forgotten, and so is every accuracy chain on a player who became a teammate;
+## chains on players who stay opponents are kept. A ball already in flight keeps its shooter and is
+## judged by the relationship at its impact.
 func _on_relationships() -> void:
 	if Session.is_host:
 		stats.attributions_cleared += attribution.forget_where(func(victim: String, attacker: String) -> bool:
 			return not is_enemy(attacker, victim))
+		for attacker: String in chains.forget_where(func(holder: String, target: String) -> bool: return not is_enemy(holder, target)):
+			stats.chains_invalidated += 1
+			chain_changed.emit(attacker, {target = "", hits = 0, heads = 0, eliminated = false, cause = &"", outcome = Outcome.FRIENDLY})
 
 
 ## PBZ-045/047/048: whether the impact `result` of a ball of `user` pushes its target: a body or

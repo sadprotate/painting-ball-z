@@ -82,6 +82,7 @@ pair falls host_falls:client_falls
 pair phases host_phases:client_phases
 # PBZ-179 (SES-02, GEN-15, GEN-17): a new arena per round, its load barrier and timeout, a late loader.
 pair arena host_arena:client_arena
+pair teamswitch host_teamswitch:client_teamswitch
 # PBZ-053 (SES-04): death, 3 s countdown at the fixed spawn, no control, no target or obstacle, the next life at the respawn.
 pair respawn host_respawn:client_respawn
 # PBZ-055 (SES-05, SES-06): 3 s spawn protection, ended by fire or a death; blocked hits; uncredited hazard death.
@@ -102,6 +103,7 @@ if [ "$P" = "enet" ]; then
 	pair falls_impaired host_falls:client_falls --net-impair=80,30,0.05
 	pair phases_impaired host_phases:client_phases --net-impair=80,30,0.05
 	pair arena_impaired host_arena:client_arena --net-impair=80,30,0.05
+	pair teamswitch_impaired host_teamswitch:client_teamswitch --net-impair=80,30,0.05
 	pair respawn_impaired host_respawn:client_respawn --net-impair=80,30,0.05
 	pair protect_impaired host_protect:client_protect --net-impair=80,30,0.05
 	# PBZ-178 (NET-12, CMB-20): shot broadcast with four players at 20 shots/s under the same impairment;

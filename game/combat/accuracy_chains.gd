@@ -68,6 +68,17 @@ func end_player(user: String) -> int:
 	return ended
 
 
+## PBZ-073: every chain whose (attacker, target) `invalid` returns true for ends (a team switch made
+## them teammates). Returns the attackers whose chain ended.
+func forget_where(invalid: Callable) -> PackedStringArray:
+	var ended := PackedStringArray()
+	for attacker: String in _chains.keys():
+		if bool(invalid.call(attacker, str(_chains[attacker].target))):
+			_chains.erase(attacker)
+			ended.append(attacker)
+	return ended
+
+
 func size() -> int:
 	return _chains.size()
 

@@ -1,6 +1,6 @@
 # Match lifecycle
 
-Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6, BALANCE.md §2. The lobby's match configuration (PBZ-177), the match phases (PBZ-051), the per-round arena lifecycle (PBZ-179), death and respawn (PBZ-053), the new life's refill and reset (PBZ-054), spawn protection (PBZ-055), the scoring ledgers (PBZ-056), the power aura and bounty (PBZ-058), the round settlement (PBZ-059), the cycle results (PBZ-068), continuation (PBZ-069), the endless arena (PBZ-070) and the return to the lobby with fresh matches (PBZ-072); team switching is added by its roadmap task (PBZ-073).
+Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6, BALANCE.md §2. The lobby's match configuration (PBZ-177), the match phases (PBZ-051), the per-round arena lifecycle (PBZ-179), death and respawn (PBZ-053), the new life's refill and reset (PBZ-054), spawn protection (PBZ-055), the scoring ledgers (PBZ-056), the power aura and bounty (PBZ-058), the round settlement (PBZ-059), the cycle results (PBZ-068), continuation (PBZ-069), the endless arena (PBZ-070) and the return to the lobby with fresh matches (PBZ-072); team switching during a match: groups.md "Team switching in a match" (PBZ-073).
 
 ## Lobby match configuration (PBZ-177)
 

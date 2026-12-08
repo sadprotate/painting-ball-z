@@ -1,6 +1,6 @@
 # Match lifecycle
 
-Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6, BALANCE.md §2. The match phases, timers, respawn, the ten-map cycle, continuation/endless and results are added to this document by their roadmap tasks (M04); until then it describes the lobby's match configuration (PBZ-177) they read.
+Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6, BALANCE.md §2. The lobby's match configuration (PBZ-177) and the match phases (PBZ-051); respawn, the ten-map results, continuation/endless are added by their roadmap tasks (M04).
 
 ## Lobby match configuration (PBZ-177)
 
@@ -36,3 +36,61 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 - HUMAN TEST REQUIRED: lobby controls with mouse and controller; real EOS two-identity lobby with FFA.
 
 **Decisions:** PBZ-177 — the options live in a `GameSystem` (one section, generic replication) instead of new session fields, so the session protocol is unchanged; FFA is a per-session override of the inherited Groups project setting rather than a second team system; any option change unreadies everyone; the solo override requires developer mode on the host, so a release build cannot start alone even if a modified client asks.
+
+## Match phases (PBZ-051)
+
+**Purpose (GAME.md §3, BALANCE.md §2, SES-01, SES-02):** the host runs every match through timed phases with round and cycle identities; every peer follows them, and players move, fire and score only in live play. There is no initial shop: a match starts straight into its first round.
+
+**Files:**
+| File | Content |
+| --- | --- |
+| `game/match/phase_machine.gd` (`PhaseMachine`, RefCounted) | Pure phase state and transitions on host milliseconds: `Phase` (NONE, LOADING, OVERVIEW, COUNTDOWN, COMBAT, RESULTS, SHOP, CYCLE_RESULTS, ENDLESS; appended only), `following()`, `duration_of()`, `enter`, `due`, `pause`/`resume`, `left_ms`, `capture`/`validate`/`restore` |
+| `game/match/match_phases.gd` (autoload `MatchPhases`, a `GameSystem` after `MatchSetup`) | The session's machine: host transitions and timers, replication, recovery, gates, HUD text, developer test timings; section `match_phases` |
+
+**Sequence (host):**
+- A match load (Session LOADING: start or restart) begins a round: `GameState.host_begin_round()` (a restart, or a new match after a return to the lobby, begins a new cycle; the round serial stays monotonic for the session), phase LOADING.
+- LOADING ends when the arena is ready on every peer (`MatchPhases.arena_ready`; for now Session ACTIVE, the inherited all-loaded barrier). PBZ-179 adds the per-round arena barrier and its timeout (`arena_load_timeout_seconds`).
+- OVERVIEW (`overview_seconds`, 20 s; the cinematic itself is PBZ-052/M08) → COUNTDOWN (`start_countdown_seconds`, 3 s) → COMBAT (`round_seconds`, 180 s) → RESULTS (`results_seconds`, 8 s; a new key, Initial value, BALANCE.md §2) → SHOP (`shop_max_seconds`, 90 s; ready-up and purchases: PBZ-063 to PBZ-067) → LOADING of the next round.
+- After the cycle's last map (`maps_per_cycle`, 10) RESULTS leads to CYCLE_RESULTS, which has no timer and waits for the host's choice (PBZ-068 to PBZ-070). An endless arena (PBZ-070, `PhaseMachine.endless`) runs its countdown into ENDLESS, also without a timer.
+- Each timed phase's successor starts at its exact deadline (`ends_at`), so frame timing never stretches a round and a host hitch catches up (at most 16 transitions per frame, never an endless loop). A zero-length phase ends at once.
+- Leaving COMBAT emits `round_ended(round_id)` (host): the round's authoritative end. Return to the lobby enters NONE.
+- Ten maps from the configuration: 48 min 40 s with results (47 min 20 s without, as BALANCE.md §2 computes), nine shops, then the cycle results (unit test).
+
+**Gates:**
+- `MatchPhases.controls_live()` (every peer): COMBAT or ENDLESS, and always outside a session (offline tools). Otherwise the local character holds like the recovery freeze (`PlayerCharacter._physics_process`: no movement, firing, reload, gas refill or interaction; looking around stays free).
+- Host: `fire_allowed(stamp)` refuses shots outside live play or stamped before it began: `ShotClock.Refusal.OUT_OF_ROUND` (code 12, "outside live play", equipment.md "Firing"); interaction requests are refused while the match holds.
+- Host: remote players hold in place (`WorldSync.hold_problem`): during the first `HOLD_GRACE_MSEC` (1 s) of a hold the anchor follows their states (sent before they learnt of it), then a state more than `HOLD_TOLERANCE` (0.25 m) away is corrected back to the anchor itself (not to the last accepted state, which may lie within the tolerance: repeated forged moves cannot creep); a host teleport moves the anchor without a new grace.
+- Combat ignores balls that resolve outside live play (`after_round`: no push, score or elimination) and, at `round_ended`, ends every chain, fall attribution and multi-kill run (combat.md).
+
+**Authority and replication:** host-authoritative; clients send nothing. `publish()` replicates the wire form `{p phase, n serial, r round serial, m maps, x endless, d duration ms, s start and e end (host ms), l ms left, z paused}` (reliable, about 210 bytes, under 256: one unchunked message) at every change; clients validate it (`PhaseMachine.validate`: integer and boolean types, known phase, ranges, time left within the duration) and ignore older serials. The serial counts phase entries for the session (also across lobby returns). `phase_changed(phase, previous)` fires on every peer for each new phase. Clients show the timer through their host clock estimate (`left_ms()`; unknown until the first heartbeat ping).
+
+**Recovery:** StateSync section `match_phases` (version 1, session scope, depends on `session` and `game_ids`).
+- While a recovery freezes the session (host transfer, migration, restoring), the timer pauses on the host (`pause`/`resume`, published) and on each client, from that client's own estimate of the phase's end in its own clock (`_local_end`, kept while the host clock is known).
+- A client that takes over (`_take_over`) continues the phase from its own estimate of the time left. It uses the captured value only if the capture is newer than its replica, and never an older capture. The timer stays paused until the freeze ends. A transfer or migration therefore neither restarts nor skips a phase; only the delay before the loss was detected counts against it.
+- The new host's own clock replaces the old host's (`_adopt_clock`); the next replication gives every client the new deadline.
+- Reconnecting clients receive the current phase with the other replicated state. Session end resets the machine.
+
+**HUD and diagnostics:** placeholder top-centre line (`MatchPhases.hud_text()`, until PBZ-148): "Round 3 of 10 · starts in 0:17", "Round 3 of 10 · 2", "Round 3 of 10 · 2:41", "Round 3 of 10 · round over", "Shop · next round in 1:28", "Cycle complete". F3 "Match phase: combat #7 r3 · 141.2 s left · 10 maps" (and "test timings" when in effect). Log lines `[match] Round 1 of 10 begins (…)`, `Phase -> …`, `Round 1 ended (…)`.
+
+**Developer test timings:** `MatchPhases.test_timings` = phase lengths in seconds by name (`overview`, `countdown`, `round`, `results`, `shop`) and `maps` per cycle, from the user arguments `--phase-seconds=<overview>,<countdown>,<round>,<results>,<shop>` (empty = configured) and `--cycle-maps=N` (1–100), or set directly by probes and the e2e runner. Effective only in developer mode on the host (`MatchSetup.developer_mode()`), so a release build always runs the configured timings. Every automated match role except the phase duel starts playing at once (overview 0, countdown 0, an hour-long round).
+
+**Tests:**
+- Unit `test_match_phases`: transitions; lengths from BalanceConfig and overrides; the ten-map timeline; due/pause/resume/zero-length/no-timer; wire round trip and 14 malformed forms refused; test timings from arguments; the hold check; gates (no movement or fire before live play, shots stamped before it refused); a ball resolving after the round's end counts nothing and the end clears chains and multi-kill runs; a new host continues with its own estimate, its freeze value, a newer capture, never an older one, and resumes.
+- ENet duel `host_phases`/`client_phases` (regression `phases`, ENet only also `phases_impaired`), two maps with overview 3 s, countdown 1 s, round 4 s, results 1.5 s, shop 2 s:
+  - the order loading, overview, countdown, combat, results, shop, loading, …, cycle results, with no initial shop;
+  - every timed phase lasted exactly its length and was noticed within 0.1 s;
+  - rounds 1 and 2 of cycle 0, and two authoritative ends;
+  - the cycle results wait for the host's choice;
+  - host and client cannot move or fire during the overview or after the round's end, and both move and fire in combat;
+  - the client's forged move during the hold is corrected, and its forged shot in the countdown is refused (OUT_OF_ROUND);
+  - the client saw the same phases with its timers within 0.3 s;
+  - return to the lobby ends the match on both.
+  Results: docs/run/STATUS.md "Focused tests".
+- Recovery of a running phase across a real host change: unit-tested here; the M07 recovery tasks verify it end to end (with real players: HUMAN TEST REQUIRED).
+
+**Decisions:** PBZ-051:
+- One host-owned `GameSystem` with a pure machine, so phases recover like every other section.
+- Deadlines in host time, chained exactly; timers pause while a host change freezes the session.
+- Results get their own 8 s phase (BALANCE.md had no value: Initial).
+- LOADING waits on a replaceable readiness check that PBZ-179 fills.
+- Live-play gates on the owner and the host: the owner for responsiveness, the host so a modified client gains nothing.

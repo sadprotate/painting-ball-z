@@ -4704,3 +4704,162 @@ func test_score_events() -> void:
 	Combat._reset()
 	GameState.ids.restore(saved_ids)
 	Session.is_host = was_host
+
+
+## PBZ-051 (GAME.md §3, BALANCE.md §2, SES-01, SES-02): the phase machine's transitions and timers
+## from BalanceConfig, a full ten-map cycle timeline, the wire form, developer test timings, the
+## host's hold check, the live-play gates (shots, Combat after the round's end) and a new host
+## continuing a phase from its own estimate of the time left.
+func test_match_phases() -> void:
+	var b := Balance.active()
+	var P := PhaseMachine.Phase
+	check(PhaseMachine.following(P.LOADING, false, 0, 10) == P.OVERVIEW and PhaseMachine.following(P.OVERVIEW, false, 0, 10) == P.COUNTDOWN
+		and PhaseMachine.following(P.COUNTDOWN, false, 0, 10) == P.COMBAT and PhaseMachine.following(P.COUNTDOWN, true, 0, 10) == P.ENDLESS
+		and PhaseMachine.following(P.COMBAT, false, 0, 10) == P.RESULTS and PhaseMachine.following(P.RESULTS, false, 8, 10) == P.SHOP
+		and PhaseMachine.following(P.RESULTS, false, 9, 10) == P.CYCLE_RESULTS and PhaseMachine.following(P.SHOP, false, 3, 10) == P.LOADING
+		and PhaseMachine.following(P.CYCLE_RESULTS, false, 9, 10) == P.NONE and PhaseMachine.following(P.ENDLESS, true, 0, 10) == P.NONE
+		and PhaseMachine.following(P.NONE, false, 0, 10) == P.NONE,
+		"phases: loading, overview, countdown, combat (endless arena: endless), results, shop until the last map, then cycle results; decisions wait")
+	var durations: Array = [P.LOADING, P.OVERVIEW, P.COUNTDOWN, P.COMBAT, P.RESULTS, P.SHOP, P.CYCLE_RESULTS, P.ENDLESS].map(
+		func(p: int) -> int: return PhaseMachine.duration_of(p as PhaseMachine.Phase, b))
+	check(durations == [-1, 20000, 3000, 180000, 8000, 90000, -1, -1] and b.maps_per_cycle == 10,
+		"phases: lengths from BalanceConfig (overview 20 s, countdown 3 s, round 180 s, results 8 s, shop 90 s; no timer for loading, cycle results, endless); got %s" % str(durations))
+	check(PhaseMachine.duration_of(P.OVERVIEW, b, {overview = 0.0}) == 0 and PhaseMachine.duration_of(P.COMBAT, b, {round = 2.5}) == 2500
+		and PhaseMachine.duration_of(P.SHOP, b, {round = 2.5}) == 90000, "phases: test timings override by name")
+	# A full ten-map cycle from the configuration: no initial shop, nine shops, cycle results after map 10.
+	var m := PhaseMachine.new()
+	var now := 1000.0
+	var round_in_cycle := 0
+	var shops := 0
+	var timeline := PackedStringArray()
+	m.enter(P.LOADING, 1, PhaseMachine.duration_of(P.LOADING, b), now)
+	for _guard in 200:
+		if m.phase == P.CYCLE_RESULTS:
+			break
+		var next := PhaseMachine.following(m.phase, false, round_in_cycle, b.maps_per_cycle)
+		var start := m.ends_at if m.has_deadline() else now
+		if next == P.LOADING:
+			round_in_cycle += 1
+		if next == P.SHOP:
+			shops += 1
+		m.enter(next, round_in_cycle + 1, PhaseMachine.duration_of(next, b), start)
+		now = start
+		if timeline.size() < 7:
+			timeline.append(PhaseMachine.name_of(m.phase))
+	check(m.phase == P.CYCLE_RESULTS and round_in_cycle == 9 and shops == 9 and now - 1000.0 == 2920000.0
+		and ",".join(timeline) == "overview,countdown,combat,results,shop,loading,overview",
+		"phases: ten maps with nine shops take 48 min 40 s with results (47 min 20 s without, BALANCE.md §2); got %d maps, %d shops, %.0f s, %s" % [
+			round_in_cycle + 1, shops, (now - 1000.0) / 1000.0, ",".join(timeline)])
+	# Timer: due at the deadline, paused (recovery) and resumed with the time it had left.
+	var t := PhaseMachine.new()
+	t.enter(P.COMBAT, 3, 180000, 5000.0)
+	check(not t.due(184999.0) and t.due(185000.0) and t.left_ms(95000.0) == 90000.0 and is_nan(t.left_ms(NAN)) and t.left_ms(1000.0) == 180000.0
+		and t.is_live() and t.serial == 1, "phases: a timer is due at its deadline; time left never exceeds the phase")
+	var paused := t.pause(95000.0)
+	check(paused and not t.pause(96000.0) and t.left_ms(500000.0) == 90000.0 and not t.due(1.0e9), "phases: a paused timer holds its time left")
+	check(t.resume(200000.0) and not t.resume(200001.0) and t.left_ms(200000.0) == 90000.0 and t.due(290000.0) and not t.due(289999.0)
+		and t.started_at == 110000.0, "phases: a resumed timer continues with the time it had left")
+	var z := PhaseMachine.new()
+	z.enter(P.OVERVIEW, 1, 0, 10.0)
+	var w := PhaseMachine.new()
+	w.enter(P.CYCLE_RESULTS, 10, PhaseMachine.NO_DEADLINE, 0.0)
+	check(z.due(10.0) and not w.due(1.0e12) and w.left_ms(5.0) == INF and not w.pause(5.0) and not w.is_live(),
+		"phases: a zero-length phase is due at once; a phase without a timer never is")
+	# Wire form.
+	var wire := t.capture(200000.0)
+	var copy := PhaseMachine.new()
+	check(PhaseMachine.validate(wire) == "" and copy.restore(wire) and copy.phase == P.COMBAT and copy.serial == 1 and copy.round_id == 3
+		and copy.duration_ms == 180000 and copy.ends_at == 290000.0 and not copy.is_paused() and var_to_bytes(wire).size() < 256,
+		"phases: wire round trip (%d bytes)" % var_to_bytes(wire).size())
+	t.pause(250000.0)
+	var paused_copy := PhaseMachine.new()
+	check(paused_copy.restore(t.capture(999999.0)) and paused_copy.is_paused() and paused_copy.paused_left == 40000.0,
+		"phases: a paused timer replicates its time left")
+	var hostile: Array = [null, [], {}, wire.merged({p = 99}, true), wire.merged({n = -1}, true), wire.merged({m = 0}, true), wire.merged({d = -5}, true),
+		wire.merged({l = 180001}, true), wire.merged({z = 1}, true), wire.merged({d = -1, l = 5}, true), wire.merged({s = -3}, true), wire.merged({e = 1.5}, true),
+		wire.merged({x = "no"}, true), wire.merged({r = 1 << 41}, true)]
+	var refused := hostile.filter(func(h: Variant) -> bool: return PhaseMachine.validate(h) != "")
+	check(refused.size() == hostile.size() and not copy.restore(hostile[3]) and copy.phase == P.COMBAT,
+		"phases: %d of %d malformed forms refused, state unchanged" % [refused.size(), hostile.size()])
+	# Developer test timings from user arguments.
+	check(MatchPhases.timings_from_args(PackedStringArray(["--phase-seconds=0,,3600,x,2", "--cycle-maps=2"])) == {overview = 0.0, round = 3600.0, shop = 2.0, maps = 2}
+		and MatchPhases.timings_from_args(PackedStringArray(["--cycle-maps=500", "--phase-seconds=-1"])) == {maps = 100}
+		and MatchPhases.timings_from_args(PackedStringArray(["--other"])).is_empty(), "phases: test timings from --phase-seconds and --cycle-maps")
+	# The host's hold check: one grace second follows the player, then 0.25 m.
+	var rec := {}
+	check(WorldSync.hold_problem(rec, Vector3.ZERO, true, 1000) == "" and WorldSync.hold_problem(rec, Vector3(2, 0, 0), true, 1500) == ""
+		and WorldSync.hold_problem(rec, Vector3(2.2, 0, 0), true, 2100) == "" and WorldSync.hold_problem(rec, Vector3(3, 0, 0), true, 2200) != ""
+		and WorldSync.hold_problem(rec, Vector3(9, 0, 0), false, 2300) == "" and not rec.has("hold_at")
+		and WorldSync.hold_problem(rec, Vector3(9, 0, 0), true, 2400) == "",
+		"phases: held states may move during the grace second, then within 0.25 m; live play clears the hold")
+	# Gates and a host change, through the autoload (host in a session).
+	var saved_ids := GameState.ids.capture()
+	var was_host := Session.is_host
+	var was_state := Session.state
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	var clock := Session.host_msec()
+	MatchPhases.machine.enter(P.OVERVIEW, GameState.round_id(), 20000, clock)
+	var held := not MatchPhases.controls_live() and not MatchPhases.fire_allowed(clock)
+	MatchPhases.machine.enter(P.COMBAT, GameState.round_id(), 180000, clock)
+	check(held and MatchPhases.controls_live() and MatchPhases.fire_allowed(clock) and not MatchPhases.fire_allowed(clock - 1.0),
+		"phases: players move and fire only in live play, shots stamped before it began are refused")
+	Combat._reset()
+	for user: String in ["pa", "pb"]:
+		Session.roster[user] = {name = user}
+		Combat.begin_life(user)
+	var O := Combat.Outcome
+	Combat.apply("pa", O.ENEMY_HIT, "pb", false, 1)
+	Combat.scoring.kill_parts("pa", BalanceIds.ScoreEvent.DIRECT_ELIMINATION, clock, b)
+	var live_chain := Combat.chains.size() == 1 and Combat.scoring.run_of("pa") == 1
+	MatchPhases.machine.enter(P.RESULTS, GameState.round_id(), 8000, clock)
+	var hits := int(Combat.stats.enemy_hits)
+	var late := int(Combat.stats.after_round)
+	Combat._on_shot_resolved("pa", 2, {kind = ProjectileFlight.Kind.BODY, target = "pb", fired = clock, velocity = Vector3.FORWARD})
+	Combat._on_round_ended(GameState.round_id())
+	check(live_chain and int(Combat.stats.enemy_hits) == hits and int(Combat.stats.after_round) == late + 1 and Combat.chains.size() == 0
+		and Combat.scoring.run_of("pa") == 0, "phases: a ball resolving after the round's end counts nothing; the end clears chains and multi-kill runs")
+	# A client follows the host, then takes over: the phase continues with its own estimate of the time left.
+	Session.is_host = false
+	MatchPhases._reset_state()
+	var host_phase := {p = P.COMBAT, n = 41, r = 5, m = 10, x = false, d = 180000, s = 1000, e = 181000, l = 120000, z = false}
+	MatchPhases._follow(host_phase)
+	MatchPhases._local_end = Time.get_ticks_msec() + 60000.0
+	Session.is_host = true
+	MatchPhases._take_over(host_phase)
+	var est := MatchPhases.machine.paused_left
+	var kept := MatchPhases.machine.phase == P.COMBAT and MatchPhases.machine.serial == 41 and absf(est - 60000.0) < 100.0
+	Session.is_host = false
+	MatchPhases._follow(host_phase.merged({n = 42}, true))
+	MatchPhases.machine.paused_left = 45000.0  # this client's own freeze held it here
+	Session.is_host = true
+	MatchPhases._take_over(host_phase.merged({n = 42}, true))
+	var frozen_left := MatchPhases.machine.paused_left
+	MatchPhases._take_over(host_phase.merged({n = 43, l = 30000}, true))  # the captured phase is newer than this replica
+	var captured_left := MatchPhases.machine.paused_left
+	Session.is_host = false
+	MatchPhases._follow(host_phase.merged({n = 44, p = P.RESULTS, d = 8000, l = 8000}, true))
+	MatchPhases._local_end = Time.get_ticks_msec() + 5000.0
+	Session.is_host = true
+	MatchPhases._take_over(host_phase.merged({n = 43}, true))  # an older capture than the replica: the replica stays
+	var newer_kept := MatchPhases.machine.phase == P.RESULTS and MatchPhases.machine.serial == 44 and absf(MatchPhases.machine.paused_left - 5000.0) < 100.0
+	MatchPhases._process(0.0)  # not frozen: the timer resumes
+	check(kept and frozen_left == 45000.0 and captured_left == 30000.0 and newer_kept and not MatchPhases.machine.is_paused()
+		and absf(MatchPhases.left_ms() - 5000.0) < 100.0,
+		"phases: a new host continues with the time left by its own estimate (%.0f ms), its freeze (%.0f), else the capture (%.0f); never an older capture" % [
+			est, frozen_left, captured_left])
+	# Before its first heartbeat a client counts from the time left the host sent with the phase.
+	Session.is_host = false
+	Session.host_clock.reset()
+	MatchPhases._reset_state()
+	MatchPhases._follow(host_phase.merged({n = 50, p = P.OVERVIEW, d = 20000, l = 15000}, true))
+	check(absf(MatchPhases.left_ms() - 15000.0) < 100.0 and MatchPhases.hud_text().contains("0:15"),
+		"phases: before the first heartbeat a client counts from the time left the host sent (%.0f ms, '%s')" % [MatchPhases.left_ms(),
+		MatchPhases.hud_text()])
+	MatchPhases._reset_state()
+	for user: String in ["pa", "pb"]:
+		Session.roster.erase(user)
+	Combat._reset()
+	GameState.ids.restore(saved_ids)
+	Session.state = was_state
+	Session.is_host = was_host

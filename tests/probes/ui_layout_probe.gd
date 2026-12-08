@@ -21,6 +21,7 @@ var _shots := ""
 
 
 func _ready() -> void:
+	MatchPhases.test_timings = {overview = 0.0, countdown = 0.0, round = 3600.0}  # PBZ-051: play at once (developer test timings)
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--shots="):
 			_shots = arg.get_slice("=", 1)

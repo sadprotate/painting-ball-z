@@ -65,6 +65,10 @@ extends Node
 ## for that death, so one death gives one score event), the round, the actor's stable id, the
 ## victim's life and the shot. Friendly, self, stale and missed shots and uncredited deaths record
 ## nothing. The ledgers (PBZ-056) and feedback (PBZ-057) consume `scored`; money and aura are separate.
+## PBZ-051: only live play counts (MatchPhases.controls_live: COMBAT, ENDLESS). Balls that resolve
+## after the round's authoritative end (or before the start) neither push, score nor eliminate
+## (`after_round`); the round's end (MatchPhases.round_ended) ends every chain, attribution and
+## multi-kill run, so nothing carries into the next round.
 ## Every peer: `eliminated` announces each combat elimination (the host emits it directly, clients
 ## from `_rpc_eliminated`, reliable).
 ## Chains are transient, like the projectiles they count: they reset with the match world, at any
@@ -106,7 +110,8 @@ var chains := AccuracyChains.new()
 var stats := {enemy_hits = 0, misses = 0, friendly_hits = 0, self_hits = 0, gone_hits = 0, stale_hits = 0, interrupted = 0,
 	eliminations = 0, duplicate_deaths = 0, lives_begun = 0, chains_ended = 0, announced = 0, received = 0, bad_announcements = 0,
 	knockbacks = 0, friendly_knockbacks = 0, self_knockbacks = 0, knockback_clamps = 0,
-	attributed = 0, attributions_cleared = 0, environmental = 0, environmental_credited = 0, score_events = 0, points = 0}
+	attributed = 0, attributions_cleared = 0, environmental = 0, environmental_credited = 0, score_events = 0, points = 0,
+	after_round = 0, rounds_ended = 0}
 ## PBZ-050, host: points of combat outcomes and multi-kill runs.
 var scoring := CombatScoring.new()
 ## PBZ-049, host: the last opposing hitter of each victim's current life.
@@ -127,6 +132,7 @@ func _ready() -> void:
 	Groups.changed.connect(_on_relationships)
 	Session.state_changed.connect(_on_state)
 	Session.host_changed.connect(func(_user: String) -> void: _reset())
+	(func() -> void: MatchPhases.round_ended.connect(_on_round_ended)).call_deferred()  # PBZ-051 (a later autoload)
 	_reset()
 
 
@@ -143,13 +149,22 @@ func _on_state(state: Session.State) -> void:
 		_reset()
 
 
+## Host, PBZ-051: the round's authoritative end. Chains, fall attributions and multi-kill runs end;
+## lives and their deaths stay recorded (a late announcement is still a duplicate).
+func _on_round_ended(_round_id: int) -> void:
+	stats.rounds_ended += 1
+	chains = AccuracyChains.new(Balance.active().hits_to_eliminate, Balance.active().headshots_to_eliminate)
+	attribution.clear()
+	scoring.clear()
+
+
 ## "chains 2 · enemy hits 14, misses 3, friendly 0, self 0 · 2 interrupted · eliminations 2 (...)" for F3 and tests.
 func describe() -> String:
-	return "chains %d · enemy hits %d, misses %d, friendly %d, self %d, stale %d · %d interrupted · eliminations %d, environmental %d (credited %d), duplicates %d (announced %d, received %d, refused %d) · knockbacks %d (friendly %d, self %d, clamped %d) · attributions %d (cleared %d) · score events %d, points %d" % [
+	return "chains %d · enemy hits %d, misses %d, friendly %d, self %d, stale %d · %d interrupted · eliminations %d, environmental %d (credited %d), duplicates %d (announced %d, received %d, refused %d) · knockbacks %d (friendly %d, self %d, clamped %d) · attributions %d (cleared %d) · score events %d, points %d · after round %d" % [
 		chains.size(), stats.enemy_hits, stats.misses, stats.friendly_hits, stats.self_hits, stats.stale_hits, stats.interrupted,
 		stats.eliminations, stats.environmental, stats.environmental_credited, stats.duplicate_deaths, stats.announced, stats.received,
 		stats.bad_announcements, stats.knockbacks, stats.friendly_knockbacks, stats.self_knockbacks, stats.knockback_clamps,
-		attribution.size(), stats.attributions_cleared, stats.score_events, stats.points]
+		attribution.size(), stats.attributions_cleared, stats.score_events, stats.points, stats.after_round]
 
 
 ## Host: `target` is an opponent of `attacker` (neither itself nor a teammate; FFA: everyone else).
@@ -177,6 +192,9 @@ static func outcome_of(user: String, result: Dictionary, present: bool, teammate
 
 func _on_shot_resolved(user: String, seq: int, result: Dictionary) -> void:
 	if not Session.is_host or not enabled or not Session.roster.has(user):
+		return
+	if not MatchPhases.controls_live():
+		stats.after_round += 1  # PBZ-051: resolved after the round's end (or before the start)
 		return
 	var target := str(result.get("target", ""))
 	var outcome := outcome_of(user, result, WorldSync.players.has(target), Groups.are_teammates(user, target),
@@ -225,8 +243,8 @@ func _score(kind: BalanceIds.ScoreEvent, actor: String, victim: String, life: in
 ## Host, PBZ-045: a player impact as it happens (arrival order): an enemy hit pushes the target
 ## along the ball's velocity at the contact. Friendly and self impacts: PBZ-047, PBZ-048.
 func _on_impact(user: String, _seq: int, result: Dictionary) -> void:
-	if not Session.is_host or not enabled or not knockback_enabled:
-		return
+	if not Session.is_host or not enabled or not knockback_enabled or not MatchPhases.controls_live():
+		return  # PBZ-051: no pushes outside live play
 	var target := str(result.get("target", ""))
 	if not pushes(user, result, WorldSync.players.has(target)):
 		return

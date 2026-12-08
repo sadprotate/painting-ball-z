@@ -22,6 +22,8 @@ Use one authoritative gameplay configuration registry or typed resources, consis
 | Arena cinematic | 20 s | Fixed |
 | Start countdown | 3 s | Initial |
 | Shopping maximum | 90 s | Fixed working design |
+| Round results display | 8 s | Initial (PBZ-051: not specified before; frozen round result between the round and the shop) |
+| Round results display | 8 s | Initial (PBZ-051: not specified before; frozen round result between the round and the shop) |
 | Initial shopping | None | Fixed |
 | Initial wallet | 0 spendable before round one | Policy consistent with no initial shop |
 | Respawn countdown | 3 s | Fixed |

@@ -444,8 +444,11 @@ func host_fire(user: String, peer: int, seq: int, stamp: int, origin: Vector3, d
 	var loadout := Builds.loadout(user)
 	var reason := ShotClock.Refusal.NOT_PLAYING
 	if player != null and Session.state == Session.State.ACTIVE and not Session.is_frozen() and not Session.is_away(user):
-		reason = clock.check(seq, float(stamp), now, loadout.shot_interval() * 1000.0, float(Product.online("shot_max_age_ms", 1000.0)),
-			float(Product.online("shot_max_lead_ms", 150.0)))
+		if not MatchPhases.fire_allowed(float(stamp)):
+			reason = ShotClock.Refusal.OUT_OF_ROUND  # PBZ-051: before the start, after the round's end, between rounds
+		else:
+			reason = clock.check(seq, float(stamp), now, loadout.shot_interval() * 1000.0, float(Product.online("shot_max_age_ms", 1000.0)),
+				float(Product.online("shot_max_lead_ms", 150.0)))
 	if reason == ShotClock.Refusal.OK:
 		reason = _check_aim(player, origin, direction, maxf(0.0, now - float(stamp)) * 0.001)
 	var ammo := ammo_of(user)

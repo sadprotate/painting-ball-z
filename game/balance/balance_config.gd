@@ -22,6 +22,8 @@ extends Resource
 @export_range(0.0, 120.0, 0.5, "suffix:s") var overview_seconds := 20.0
 @export_range(0.0, 30.0, 0.5, "suffix:s") var start_countdown_seconds := 3.0
 @export_range(0.0, 600.0, 1.0, "suffix:s") var shop_max_seconds := 90.0
+## PBZ-051: how long the frozen round result shows before the shop (or the cycle results).
+@export_range(0.0, 60.0, 0.5, "suffix:s") var results_seconds := 8.0
 @export_range(0.0, 30.0, 0.1, "suffix:s") var respawn_seconds := 3.0
 @export_range(0.0, 30.0, 0.1, "suffix:s") var protection_seconds := 3.0
 ## Time on stable non-hazard ground that clears environmental attribution (BALANCE.md §7.1).

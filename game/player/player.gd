@@ -280,9 +280,11 @@ func _process(delta: float) -> void:
 func _physics_process(delta: float) -> void:
 	if not is_local:
 		return
-	if Session.is_frozen():
+	if Session.is_frozen() or not MatchPhases.controls_live():
 		# Session freeze (late join, reconnection, host change; recovery.md "Freeze"): no
-		# movement or interaction until the authoritative state is back.
+		# movement or interaction until the authoritative state is back. PBZ-051: likewise before
+		# the round starts and after it ends (MatchPhases: overview, countdown, results, shop).
+		# Looking around stays free (_process).
 		velocity = Vector3.ZERO
 		input.clear()
 		return

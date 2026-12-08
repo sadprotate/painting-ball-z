@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`50/177 completed | 28.2% | 0 in progress | 0 blocked | 127 pending | human validation pending: 37 tasks`
+`51/177 completed | 28.8% | 0 in progress | 0 blocked | 126 pending | human validation pending: 38 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 50 | |
+| Completed | 51 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 127 | Includes deferred tasks |
+| Pending (remaining) | 126 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 37 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 38 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 28.2% | |
+| Overall completion | 28.8% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M04 |
-| Current task | PBZ-051 |
-| Last completed task | PBZ-050 |
-| Next eligible task | PBZ-051 |
+| Current task | PBZ-179 |
+| Last completed task | PBZ-051 |
+| Next eligible task | PBZ-179 |
 | Latest checkpoint commit | M03 checkpoint (the commit after `61e33ef`; Milestones "M03") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -51,7 +51,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M01 | Foundation and run bootstrap | 12 | 12 | 100.0% |
 | M02 | Movement and player representation | 15 | 15 | 100.0% |
 | M03 | Weapons and combat primitives | 23 | 23 | 100.0% |
-| M04 | Session lifecycle and economy | 23 | 0 | 0.0% |
+| M04 | Session lifecycle and economy | 23 | 1 | 4.3% |
 | M05 | Procedural generation foundation | 20 | 0 | 0.0% |
 | M06 | Hazards, portals and objectives | 19 | 0 | 0.0% |
 | M07 | Multiplayer recovery and integration | 12 | 0 | 0.0% |
@@ -59,7 +59,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **50** | **28.2%** |
+| **Total** | | **177** | **51** | **28.8%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -123,7 +123,7 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-048 | M03 | PBZ-047 | CMB-14 | completed | CMB-14: a ball that comes back to its shooter (armed once clear of its reach) pushes it with the shared formula and is a SELF outcome: chain interrupted, no elimination or reward. Unit 110/0, compile 201/0, arena 50/0; ENet self-hit duel PASS plain and impaired (host and client) | `243f82b` | Self-hit feel; portal self-hits after PBZ-102 (human playtest) |
 | PBZ-049 | M03 | PBZ-048 | CMB-15, CMB-16, CMB-17 | completed | CMB-15/16/17: environmental deaths credited to the last opposing hitter of the life (no short timeout), cleared by 3 s on stable ground, team change, death or recovery; friendly/self/stale never attribute; uncredited otherwise; one announced event per life. Unit 111/0, compile 202/0; ENet falls duel PASS plain and impaired; play pair PASS | `080e257` | Long falls through generated arenas, hazards and portals (M05/M06); fairness feel (human playtest) |
 | PBZ-050 | M03 | PBZ-049 | CMB-19, SCORE-01 | completed | CMB-19/SCORE-01: one host score event per enemy hit and credited elimination with unique GameState ids, round, actor, victim life, shot, configured parts and multi-kill bonuses; nothing for friendly/self/stale/missed/uncredited. Unit 112/0, compile 203/0; ENet chains duel PASS plain and impaired with score checks (46 events, ids = announced deaths, totals 120/102); falls duel PASS | `61e33ef` | Score feel and announcer pacing come with feedback (PBZ-057) |
-| PBZ-051 | M04 | PBZ-050 | SES-01, SES-02 | pending | — | — | — |
+| PBZ-051 | M04 | PBZ-050 | SES-01, SES-02 | completed | SES-01/SES-02: host-owned match phases (loading, overview, countdown, combat/endless, results, shop, cycle results) with chained host-time deadlines and GameState round/cycle ids; no initial shop; movement, fire and interactions only in live play (OUT_OF_ROUND refusals, held players corrected to their anchor); recovery pauses the timer, a new host continues it. Unit 113/0, compile 205/0; ENet phase duel PASS plain and impaired (two-map cycle, exact phase lengths, client timers within 15 ms); gameplay_ui, chains, migration, recovery PASS | (this commit) | Phase pacing and the placeholder HUD line (human playtest); phase timing over real EOS |
 | PBZ-179 | M04 | PBZ-051 | SES-02, GEN-15, GEN-17, NET-06 | pending | — | — | — |
 | PBZ-052 | M04 | PBZ-179 | SES-01, EQ-01 | pending | — | — | — |
 | PBZ-053 | M04 | PBZ-052 | SES-04 | pending | — | — | — |
@@ -323,6 +323,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-048 | CMB-14 | unit `test_self_hits` (straight up falls back on the head after ~4 s; never through its own body: downwards, through its arms, ahead, backing away; arms only beyond the shooter's reach; fired at 85 deg hits its shooter waiting 4 m away; shared formula with its own levels; SELF interrupts the chain, six self-hits never eliminate), unit 110/0, compile 201/0, arena probe 50/0; ENet self-hit duel PASS (second run, after two test-fixture fixes: a captured local and a cadence refusal) plain and impaired 80 +- 30 ms, 5 % loss: host and client balls at 85 deg came back on their shooter's head 8.4 m away, pushed (0.437, -4.981, 0) 5.000 m/s, chain of two interrupted, no elimination, same life, client applied its push exactly | PASS |
 | PBZ-049 | CMB-15, CMB-16, CMB-17 | unit `test_fall_attribution` (30 s fall keeps the opponent; 2.8 s + jump + 2.8 s still attributed, cleared after 3 s continuous; latest opponent replaces; friendly, self and stale impacts never attribute; knock-off credited, lone fall uncredited, unique events, new life clean; dead life not announced twice; team change and departure leave it uncredited), unit 111/0, compile 202/0; ENet falls duel on the 8 m east wall PASS (first run after two parse fixes) plain and impaired 80 +- 30 ms, 5 % loss: knocked off credited, dropped 1 s after a hit credited, attribution cleared 3.01 s after a hit then uncredited; one void death and event per life; the client received the same three announcements; inherited `play` pair (void vs technical recovery) PASS | PASS |
 | PBZ-050 | CMB-19, SCORE-01 | unit `test_score_events` (hit parts 1/+2/+2/+3/+3 from BalanceConfig; multi-kill 15, 20, 25, fourth 15, gap 15, after death ring-out 20; five body hits 1, 3, 4, 1, 1 + 15 sharing the death's event id with life, shot, round; three headshots 3, 8, 6 + second kill 15 + 5; misses, friendly, self, departed, stale and uncredited deaths silent; ring-out 20; eleven unique ids, 82 points), unit 112/0, compile 203/0; ENet chains duel PASS plain and impaired 80 +- 30 ms, 5 % loss with score checks: 46 events (39 hits, 7 eliminations), unique ids, parts at their configured values, elimination ids equal the announced deaths, totals host 120 / client 102 as counted by hand; falls duel PASS (two ring-outs scored) | PASS |
+| PBZ-051 | SES-01, SES-02 | unit `test_match_phases` (transitions and durations from BalanceConfig, overrides, ten-map timeline 48 min 40 s with nine shops, timer due/pause/resume, zero-length and untimed phases, wire round trip (208 bytes, one unchunked message) and 14 malformed forms refused, developer test timings, hold check, live gates and OUT_OF_ROUND stamps, a ball resolving after the round's end counts nothing, takeover by its own estimate, its freeze or a newer capture but never an older one, time left before the first heartbeat; the first run failed on the test's own `Dictionary.merged` without overwrite and a 200-byte budget set below the measured form, both corrected in the test), unit 113/0, compile 205/0; ENet phase duel `host_phases:client_phases` (3 / 1 / 4 / 1.5 / 2 s phases, two maps) PASS plain and impaired 80 +- 30 ms, 5 % loss: host order loading to cycle results, every timed phase exactly its length (chained deadlines) and noticed within 7 ms, round serials 1 and 2 with two authoritative ends, cycle results wait for the host; both players held (0 m, 0 shots) outside combat; the client's forged move corrected to its anchor, its forged countdown shot refused OUT_OF_ROUND; client timers within 15 ms of the host's; return to the lobby ends the match on both. The first pair runs found two defects, both fixed: hold corrections teleported to the last accepted state and moved the anchor there, so repeated forged moves crept 0.25 m per correction (0.55 m after three; now back to the anchor itself), and a client showed no time left before its first heartbeat (now counts from the time left sent with the phase). Spot checks with the developer test timings: ENet `gameplay_ui` (app and HUD), `chains`, `migration` (the combat phase continues after both host changes with its time left) and `recovery` PASS | PASS |
 
 ## Technical decisions
 
@@ -380,6 +381,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-048 | Self-hits are not limited to portals: any ball that comes back hits its shooter once armed (a whole step clear of its volumes and beyond its standing height from its eye), tested on the ball's own clock without rewind; BALANCE.md §4 and §7 say 'including one returning through a portal' |
 | PBZ-049 | Every environmental death is announced through Combat (attacker "" when uncredited), replacing the owner-side void notice; attribution needs an enemy ball fired during the victim's current life and a live opponent in the session at the death; technical recovery clears it; transient like the chains (reset at a host change: uncredited, never wrongly credited) |
 | PBZ-050 | One score event per authoritative outcome (a hit with its bonus parts, an elimination with its multi-kill parts); the elimination's score event reuses the announced death's event id; double headshot each time the consecutive headshots reach 2; ring-outs count for multi-kills; host-only until the ledgers replicate totals (PBZ-056) |
+| PBZ-051 | Phases are a host-owned PhaseMachine in the MatchPhases autoload (GameSystem section `match_phases`): loading, overview, countdown, combat (or endless), results, shop, cycle results; each timed phase starts at the previous deadline in host time (chained), so a late frame never stretches the cycle; the match starts straight into round 1 (no initial shop) and the shop follows every round but the cycle's last. Only combat and endless are live: players are held (movement, fire, interactions); the host refuses shots stamped outside live play (OUT_OF_ROUND, code 12) and corrects held players beyond 0.25 m after a one-second grace. Recovery pauses the timer; a new host continues with its own estimate of the time left, its own freeze, or a newer capture, never an older one. The round's end (round_ended) closes chains, attribution and multi-kill runs; balls resolving later count nothing. Round results 8 s (`results_seconds`, provisional). Developer test timings (`--phase-seconds`, `--cycle-maps`) apply only in developer mode. The arena stays the same between rounds until PBZ-179 |
 
 ## Outstanding questions
 

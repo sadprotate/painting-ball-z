@@ -1,0 +1,343 @@
+extends GameSystem
+## MatchPhases (autoload, PBZ-051; GAME.md §3, BALANCE.md §2, SES-01, SES-02; match.md "Match
+## phases"): the host-owned phase machine of a match (PhaseMachine) with its round and cycle
+## identities (GameState) and timers, replicated to every client and carried through reconnection,
+## host transfer and host migration (StateSync section "match_phases").
+##
+## Host: a match load (Session LOADING: start or restart) begins a round (GameState.host_begin_round;
+## a restart begins a new cycle) in LOADING; the arena ready (for now: Session ACTIVE, every peer
+## loaded; PBZ-179 adds the per-round arena barrier) leads to OVERVIEW, COUNTDOWN and COMBAT; each
+## timer from BalanceConfig ends its phase at the host's clock: COMBAT -> RESULTS (`round_ended`:
+## the authoritative end, scoring stops) -> SHOP -> LOADING of the next round, and after the
+## cycle's last map RESULTS -> CYCLE_RESULTS, which waits for the host's choice (PBZ-068 to 070).
+## Return to the lobby ends the match (NONE). No initial shop: the first round starts at once.
+##
+## Gates (every peer): players move and fire only while `controls_live()` (COMBAT, ENDLESS; always
+## outside a session); the host refuses shots outside it (`fire_allowed`, ShotClock OUT_OF_ROUND),
+## holds remote players in place (WorldSync) and Combat ignores outcomes that resolve after the
+## round's end.
+##
+## Timers are host-clock deadlines; clients show them through their host clock estimate. While a
+## recovery freezes the session (host change) the timer pauses: each client keeps its own estimate
+## of the time left, and a client taking over as host continues from it, so a host change neither
+## restarts a phase nor skips it (the detection delay before the freeze still counts).
+
+## Every peer: a new phase began (`serial` changed).
+signal phase_changed(phase: PhaseMachine.Phase, previous: PhaseMachine.Phase)
+## Host: the live round `round_id` ended at its authoritative end (COMBAT timer); later outcomes do
+## not count.
+signal round_ended(round_id: int)
+
+const SECTION := "match_phases"
+## Bounded catch-up per frame (zero-length phases advance together; never an endless loop).
+const MAX_STEPS_PER_FRAME := 16
+const TIMING_NAMES: Array[String] = ["overview", "countdown", "round", "results", "shop"]
+
+var machine := PhaseMachine.new()
+## Development only (effective in developer mode on the host): phase lengths in seconds by name
+## (overview, countdown, round, results, shop) and `maps` per cycle, for automated tests. User
+## arguments --phase-seconds=<overview>,<countdown>,<round>,<results>,<shop> (empty = configured)
+## and --cycle-maps=N, or set directly by probes and the e2e runner.
+var test_timings: Dictionary = timings_from_args(OS.get_cmdline_user_args())
+## Host: the arena of the current round is ready on every peer (PBZ-179 replaces it with its
+## barrier); LOADING waits for it.
+var arena_ready: Callable = func() -> bool: return Session.state == Session.State.ACTIVE
+var stats := {transitions = 0, rounds = 0, rounds_ended = 0, pauses = 0, takeovers = 0}
+var _local_end := NAN  # client: the phase's end in this PC's clock (ms), for a takeover
+var _local_pause := false  # client: paused here by its own freeze (display), not by the host
+var _times_local := false  # the machine's times are in this peer's own clock (host)
+
+
+func _ready() -> void:
+	super._ready()
+	Session.state_changed.connect(_on_match_state)
+
+
+func _section_key() -> String:
+	return SECTION
+
+
+## After the identifiers: the phase belongs to the restored round.
+func _section_depends() -> Array:
+	return ["session", "game_ids"]
+
+
+func _capture_state() -> Variant:
+	return machine.capture(Session.host_msec())
+
+
+func _validate_state(data: Variant) -> String:
+	return PhaseMachine.validate(data)
+
+
+func _restore_state(data: Variant, as_host: bool) -> void:
+	if as_host:
+		_take_over(data)
+	else:
+		_follow(data)
+
+
+func _reset_state() -> void:
+	machine.reset()
+	_local_end = NAN
+	_local_pause = false
+	_times_local = Session.is_host
+
+
+func _on_authority(as_host: bool) -> void:
+	if as_host and not _times_local:
+		_adopt_clock(_local_left(), machine.duration_ms)
+	_times_local = as_host
+
+
+# --- Queries (every peer) ----------------------------------------------------------------------
+
+func phase() -> PhaseMachine.Phase:
+	return machine.phase
+
+
+## Players move and fire now: COMBAT or ENDLESS, and always outside a session (offline tools).
+func controls_live() -> bool:
+	return not Session.is_in_session() or machine.is_live()
+
+
+## Host: a shot stamped at host ms `stamp` belongs to live play (stamped after the live phase began).
+func fire_allowed(stamp: float) -> bool:
+	if not Session.is_in_session():
+		return true
+	return machine.is_live() and not machine.is_paused() and stamp >= machine.started_at
+
+
+## ms left in the current phase on this peer: INF without a timer, NAN while unknown. A client
+## whose host clock is not known yet (the first heartbeat) counts from the time left the host sent
+## with the phase, from its arrival (late by the message's one-way delay).
+func left_ms() -> float:
+	if Session.is_host or not Session.is_in_session() or Session.host_clock.is_ready() or not machine.has_deadline():
+		return machine.left_ms(Session.host_msec())
+	return _local_left()
+
+
+## Maps per cycle in effect (the host's configuration).
+func maps_per_cycle() -> int:
+	return int(_timings().get("maps", Balance.active().maps_per_cycle))
+
+
+## Placeholder HUD line (until PBZ-148): "Round 3 of 10 · 2:41", "" outside a match.
+func hud_text() -> String:
+	var left := left_ms()
+	var seconds := int(ceilf(left / 1000.0)) if is_finite(left) else 0
+	var clock := "%d:%02d" % [floori(seconds / 60.0), seconds % 60] if is_finite(left) else ""
+	var round_label := "Round %d of %d" % [GameState.ids.round_in_cycle + 1, machine.maps]
+	match machine.phase:
+		PhaseMachine.Phase.LOADING:
+			return "%s · preparing the arena" % round_label
+		PhaseMachine.Phase.OVERVIEW:
+			return "%s · starts in %s" % [round_label, clock]
+		PhaseMachine.Phase.COUNTDOWN:
+			return "%s · %d" % [round_label, maxi(1, int(ceilf(left / 1000.0)))] if is_finite(left) else round_label
+		PhaseMachine.Phase.COMBAT:
+			return "%s · %s" % [round_label, clock]
+		PhaseMachine.Phase.RESULTS:
+			return "%s · round over" % round_label
+		PhaseMachine.Phase.SHOP:
+			return "Shop · next round in %s" % clock
+		PhaseMachine.Phase.CYCLE_RESULTS:
+			return "Cycle complete"
+		PhaseMachine.Phase.ENDLESS:
+			return "Endless arena"
+	return ""
+
+
+## "combat #7 r3 · 141.2 s left · 10 maps" for F3 and logs.
+func describe() -> String:
+	return "%s · %d maps%s" % [machine.describe(Session.host_msec()), machine.maps, " · test timings" if not _timings().is_empty() else ""]
+
+
+# --- Host --------------------------------------------------------------------------------------
+
+func _on_match_state(state: Session.State) -> void:
+	if state == Session.State.LOBBY and machine.phase != PhaseMachine.Phase.NONE:
+		if Session.is_host:
+			_host_enter(PhaseMachine.Phase.NONE, Session.host_msec())
+		else:
+			var previous := machine.phase
+			machine.phase = PhaseMachine.Phase.NONE
+			phase_changed.emit(machine.phase, previous)
+	elif state == Session.State.LOADING and Session.is_host:
+		# A match load (start or restart): the first round of a match; a restart begins a new cycle.
+		_host_begin_round(GameState.ids.round_serial > 0)
+
+
+func _process(_delta: float) -> void:
+	if not Session.is_in_session() or machine.phase == PhaseMachine.Phase.NONE:
+		return
+	if not Session.is_host:
+		_track_local_end()
+		return
+	var now := Session.host_msec()
+	if Session.is_frozen():
+		if machine.pause(now):  # a host change in progress: the timer holds
+			stats.pauses += 1
+			publish()
+		return
+	if machine.resume(now):
+		publish()
+	for _step in MAX_STEPS_PER_FRAME:
+		if not _host_step(now):
+			break
+
+
+## Host: advances one phase when its timer ran out (LOADING: when the arena is ready). False when
+## the phase continues or waits for a decision. A timed phase's successor starts at its exact
+## deadline, so frame timing never stretches a round (and a hitch catches up).
+func _host_step(now: float) -> bool:
+	var start := now
+	if machine.phase == PhaseMachine.Phase.LOADING:
+		if not arena_ready.call():
+			return false
+	elif not machine.due(now):
+		return false
+	else:
+		start = machine.ends_at
+	var next := PhaseMachine.following(machine.phase, machine.endless, GameState.ids.round_in_cycle, machine.maps)
+	if next == PhaseMachine.Phase.NONE:
+		return false
+	if machine.phase == PhaseMachine.Phase.COMBAT:
+		stats.rounds_ended += 1
+		AppLog.info("match", "Round %d ended (round serial %d)." % [GameState.ids.round_in_cycle + 1, machine.round_id])
+		round_ended.emit(machine.round_id)
+	if next == PhaseMachine.Phase.LOADING:
+		_host_begin_round(false, start)
+	else:
+		_host_enter(next, start)
+	return true
+
+
+## Host: the next round (GameState ids; `new_cycle` starts the next cycle at its first map), in
+## LOADING from host ms `start` (default now).
+func _host_begin_round(new_cycle: bool, start := NAN) -> void:
+	var serial := GameState.host_begin_round(new_cycle)
+	if serial <= 0:
+		return
+	stats.rounds += 1
+	machine.maps = maps_per_cycle()
+	AppLog.info("match", "Round %d of %d begins (cycle %d, round serial %d)." % [GameState.ids.round_in_cycle + 1, machine.maps,
+		GameState.ids.cycle, serial])
+	_host_enter(PhaseMachine.Phase.LOADING, start if not is_nan(start) else Session.host_msec())
+
+
+func _host_enter(next: PhaseMachine.Phase, now: float) -> void:
+	var previous := machine.phase
+	machine.enter(next, GameState.round_id(), PhaseMachine.duration_of(next, Balance.active(), _timings()), now)
+	_times_local = true
+	stats.transitions += 1
+	AppLog.info("match", "Phase -> %s" % machine.describe(now))
+	phase_changed.emit(next, previous)
+	publish()
+
+
+## Test timings in effect (developer mode only, so a release build always runs the configured ones).
+func _timings() -> Dictionary:
+	return test_timings if not test_timings.is_empty() and MatchSetup.developer_mode() else {}
+
+
+## {overview, countdown, round, results, shop (seconds), maps} from --phase-seconds=... and
+## --cycle-maps=N; malformed values are ignored.
+static func timings_from_args(args: PackedStringArray) -> Dictionary:
+	var out := {}
+	for arg: String in args:
+		if arg.begins_with("--phase-seconds="):
+			var parts := arg.get_slice("=", 1).split(",")
+			for i in mini(parts.size(), TIMING_NAMES.size()):
+				var value := parts[i].strip_edges()
+				if value.is_valid_float() and value.to_float() >= 0.0:
+					out[TIMING_NAMES[i]] = value.to_float()
+		elif arg.begins_with("--cycle-maps="):
+			var maps := arg.get_slice("=", 1).strip_edges()
+			if maps.is_valid_int():
+				out["maps"] = clampi(maps.to_int(), 1, 100)
+	return out
+
+
+# --- Replication and recovery -------------------------------------------------------------------
+
+## Client: the host's phase. Older serials (a late message) are ignored.
+func _follow(data: Variant) -> void:
+	if int(data.n) < machine.serial:
+		return
+	var previous := machine.phase
+	var new_phase := int(data.n) != machine.serial
+	machine.restore(data)
+	_local_pause = false
+	_local_end = NAN
+	if machine.has_deadline() and not machine.is_paused():
+		_local_end = Time.get_ticks_msec() + float(data.l)  # until the host clock is known
+	_track_local_end()
+	if new_phase:
+		phase_changed.emit(machine.phase, previous)
+
+
+## Client: keeps the phase's end in this PC's clock while the host clock is known; during its own
+## freeze (host lost or changing) the time left holds here, and it is what this peer continues
+## from if it takes over.
+func _track_local_end() -> void:
+	if not machine.has_deadline():
+		return
+	if Session.is_frozen():
+		if not machine.is_paused() and not is_nan(_local_end):
+			machine.paused_left = clampf(_local_end - Time.get_ticks_msec(), 0.0, float(machine.duration_ms))
+			_local_pause = true
+		return
+	if _local_pause:
+		_local_pause = false  # the host's own deadline again (it kept running, or a new host sends its own)
+		machine.paused_left = -1.0
+	if not machine.is_paused() and Session.host_clock.is_ready():
+		_local_end = machine.ends_at - Session.host_clock.offset()
+
+
+## ms left by this peer's own estimate (a paused timer, or the end in its clock), NAN when unknown.
+func _local_left() -> float:
+	if not machine.has_deadline():
+		return NAN
+	if machine.is_paused():
+		return machine.paused_left
+	return maxf(0.0, _local_end - Time.get_ticks_msec()) if not is_nan(_local_end) else NAN
+
+
+## The new host (transfer or migration): `data` is the previous host's captured phase. The phase
+## continues with the time this peer knew was left when the session froze (its replica, if as new
+## or newer); otherwise with the captured time left. The timer stays paused until the freeze ends.
+func _take_over(data: Variant) -> void:
+	var left := NAN
+	if machine.serial >= int(data.n) and machine.phase != PhaseMachine.Phase.NONE:
+		left = _local_left()
+		if machine.serial == int(data.n):
+			var kept := machine.paused_left
+			machine.restore(data)
+			machine.paused_left = kept
+		if is_nan(left) and machine.serial == int(data.n):
+			left = float(data.l)
+	else:
+		machine.restore(data)
+		left = float(data.l)
+	stats.takeovers += 1
+	_adopt_clock(left, machine.duration_ms)
+	AppLog.info("match", "Phase continues after the host change: %s" % machine.describe(Session.host_msec()))
+
+
+## Host: the machine's times in this peer's clock, `left` ms remaining (NAN: the whole phase),
+## paused until the session's freeze ends.
+func _adopt_clock(left: float, duration: int) -> void:
+	_times_local = true
+	_local_end = NAN
+	_local_pause = false
+	var now := float(Time.get_ticks_msec())
+	if duration < 0:
+		machine.started_at = now
+		machine.ends_at = now
+		machine.paused_left = -1.0
+		return
+	var value := clampf(left if not is_nan(left) else float(duration), 0.0, float(duration))
+	machine.paused_left = value
+	machine.ends_at = now + value
+	machine.started_at = machine.ends_at - float(duration)

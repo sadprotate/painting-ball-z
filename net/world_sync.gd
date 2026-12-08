@@ -91,6 +91,11 @@ const REQUEST_RATE := 10.0  # per second
 const REQUEST_BURST := 10.0
 ## Format version of capture_snapshot() (bump when its fields change incompatibly).
 const SNAPSHOT_VERSION := 1
+## PBZ-051: while the match holds (MatchPhases: before the start, after the round's end), a remote
+## player's states may still move for this long after the hold began (they were sent before the
+## owner learnt of it), then they must stay within HOLD_TOLERANCE of where the hold found it.
+const HOLD_GRACE_MSEC := 1000
+const HOLD_TOLERANCE := 0.25
 
 var _records: Dictionary = {}  # host only: user_id -> validation record
 ## PBZ-026 (NET-12): development-only impairment of this peer's outgoing gameplay messages
@@ -318,10 +323,17 @@ func _rpc_state(bytes: PackedByteArray) -> void:
 	# PBZ-022: the upward limit is the rise envelope (jumps, pads, fans), applied in _validate.
 	s.vel = Vector3(hv.x, clampf(v.y, -MAX_FALL_SPEED, Balance.active().max_safe_speed), hv.y)
 	var problem := _validate(rec, s, move, user_id)
+	var back: Vector3 = rec.pos
+	if problem == "":
+		problem = hold_problem(rec, s.pos, not MatchPhases.controls_live(), Time.get_ticks_msec())
+		if problem != "":
+			# PBZ-051: back to the hold's anchor itself. The last accepted state may lie up to the
+			# tolerance away, and a correction there would let repeated forged moves creep.
+			back = rec.get("hold_pos", rec.pos)
 	if problem != "":
 		stats.corrections += 1
 		AppLog.warn("sync", "Correcting %s: %s." % [_name(user_id), problem])
-		teleport_player(user_id, rec.pos, player.rotation.y)
+		teleport_player(user_id, back, player.rotation.y)
 		return
 	rec.seq = s.seq
 	rec.has_seq = true
@@ -332,6 +344,24 @@ func _rpc_state(bytes: PackedByteArray) -> void:
 	if not _check_position(user_id, s.pos, height):
 		return
 	_relay[user_id] = PlayerStateCodec.encode(s)
+
+
+## PBZ-051, host: "" or why a state moved while the match holds (`held`): during the first
+## HOLD_GRACE_MSEC of a hold the anchor follows the player, then it must stay within HOLD_TOLERANCE.
+## A live state clears the hold; a teleport moves its anchor (teleport_player).
+static func hold_problem(rec: Dictionary, pos: Vector3, held: bool, now_msec: int) -> String:
+	if not held:
+		rec.erase("hold_at")
+		return ""
+	if not rec.has("hold_at"):
+		rec.hold_at = now_msec
+	if now_msec - int(rec.hold_at) < HOLD_GRACE_MSEC:
+		rec.hold_pos = pos
+		return ""
+	var anchor: Vector3 = rec.get("hold_pos", pos)
+	if pos.distance_to(anchor) > HOLD_TOLERANCE:
+		return "moved %.2f m while the match holds" % pos.distance_to(anchor)
+	return ""
 
 
 ## PBZ-025 (MOV-13), host: the position class of an accepted state. Void → gameplay elimination;
@@ -754,6 +784,8 @@ func teleport_player(user_id: String, pos: Vector3, yaw: float, reason: String =
 	rec.impulses = []
 	rec.impulse_seq = 0
 	rec.impulse_seen = 0
+	if rec.has("hold_at"):
+		rec.hold_pos = pos  # PBZ-051: a held player stays where the host put it (no new grace)
 	_relay.erase(user_id)
 	player_teleported.emit(user_id)
 	if user_id == Session.local_user_id():
@@ -853,9 +885,10 @@ func _host_interact(user_id: String, entity: Node, point: Vector3) -> void:
 	var player: PlayerCharacter = players.get(user_id)
 	if player == null or not entity.is_in_group(&"interactable"):
 		return
-	if Session.is_frozen() or not Session.roster.get(user_id, {}).get("loaded", false) or not _request_allowed(user_id):
+	if Session.is_frozen() or not MatchPhases.controls_live() or not Session.roster.get(user_id, {}).get("loaded", false) \
+			or not _request_allowed(user_id):
 		stats.refused += 1
-		return  # the session is frozen, this player is still synchronizing, or requests too fast
+		return  # the session is frozen, the match holds (PBZ-051), this player is still synchronizing, or requests too fast
 	var problem := check_reach(player, entity, point)
 	if problem == "" and entity.interaction_prompt(player) == "":
 		problem = "not available"  # e.g. already held by someone else (first request won)

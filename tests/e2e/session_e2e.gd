@@ -44,11 +44,15 @@ func _ready() -> void:
 	# movement soak roles use it; every other role keeps the inherited test map, whose doors, props and voice devices
 	# it exercises (development-only override, the same on every instance of a run). PBZ-178: the
 	# shot soak (`_shots`) and PBZ-039 duel (`_hits`) too; PBZ-041: the chain duel (`_chains`); PBZ-045: knockback (`_knock`);
-	# PBZ-047: friendly knockback (`_friendly`); PBZ-048: self-hits (`_self`); PBZ-049: environmental attribution (`_falls`).
+	# PBZ-047: friendly knockback (`_friendly`); PBZ-048: self-hits (`_self`); PBZ-049: environmental attribution (`_falls`);
+	# PBZ-051: match phases (`_phases`).
 	var role_name := str(_args.get("--e2e-role", ""))
+	# PBZ-051: every role but the phase duel starts playing at once (developer test timings: no
+	# overview or countdown, an hour-long round); the phase duel runs short real phases.
+	MatchPhases.test_timings = PHASES_TIMINGS.duplicate() if role_name.ends_with("_phases") else {overview = 0.0, countdown = 0.0, round = 3600.0}
 	if not (role_name.ends_with("_play") or role_name.ends_with("_auto") or role_name.ends_with("_move") or role_name.ends_with("_fire") or role_name.ends_with("_shots")
 			or role_name.ends_with("_hits") or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly")
-			or role_name.ends_with("_self") or role_name.ends_with("_falls")):
+			or role_name.ends_with("_self") or role_name.ends_with("_falls") or role_name.ends_with("_phases")):
 		Session.match_scene_override = TEST_MAP
 	if _args.has("--e2e-with-app"):
 		# Full UI and real world loading (App calls Session.report_loaded itself).
@@ -59,7 +63,8 @@ func _ready() -> void:
 			or str(_args.get("--e2e-role", "")).ends_with("_cycles") or str(_args.get("--e2e-role", "")).ends_with("_authz") or str(_args.get("--e2e-role", "")).ends_with("_group") or str(_args.get("--e2e-role", "")).ends_with("_adverse") \
 			or str(_args.get("--e2e-role", "")).ends_with("_groups") or str(_args.get("--e2e-role", "")).ends_with("_auto") \
 			or role_name.ends_with("_move") or role_name.ends_with("_fire") or role_name.ends_with("_shots") or role_name.ends_with("_hits") \
-			or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly") or role_name.ends_with("_self") 			or role_name.ends_with("_falls"):
+			or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly") or role_name.ends_with("_self") \
+			or role_name.ends_with("_falls") or role_name.ends_with("_phases"):
 		Session.state_changed.connect(_load_world_without_app)
 	else:
 		Session.state_changed.connect(func(s: Session.State) -> void:
@@ -125,6 +130,8 @@ func _ready() -> void:
 		"client_self": ok = await _client_self()
 		"host_falls": ok = await _host_falls()
 		"client_falls": ok = await _client_falls()
+		"host_phases": ok = await _host_phases()
+		"client_phases": ok = await _client_phases()
 		"host_shots": ok = await _host_shots()
 		"client_shots": ok = await _client_shots()
 	_log("RESULT %s %s" % [role, "PASS" if ok else "FAIL"])
@@ -173,7 +180,7 @@ func _host() -> bool:
 	if Session.start_match() != "":
 		_log("start_match refused")
 		return false
-	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 30): return false
+	if not await _step("match active", func() -> bool: return _match_live(), 30): return false
 	if not await _step("match options locked during the match", func() -> bool:
 			return MatchSetup.host_set_options(MatchOptions.new()) == MatchSetup.LOCKED and not MatchSetup.options.teams(), 1): return false
 	if not await _step("ping measured", func() -> bool: return not Session.pings.is_empty(), 10): return false
@@ -215,7 +222,7 @@ func _client() -> bool:
 			return not MatchSetup.options.teams() and not MatchSetup.options.shared_income and not Groups.config.teams_enabled, 20): return false
 	if not await _step("client cannot change match options", func() -> bool: return MatchSetup.host_set_options(MatchOptions.new()).contains("host"), 1): return false
 	Session.set_ready(true)
-	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 40): return false
+	if not await _step("match active", func() -> bool: return _match_live(), 40): return false
 	if not await _step("client sees the options locked", func() -> bool: return MatchSetup.locked() and not MatchSetup.options.teams(), 1): return false
 	if not await _step("developer keys only with --dev-tools", func() -> bool: return DevTools.requested() or _dev_tools_node() == null, 1): return false
 	# Round 6: host → client probe loss and the F3 top line (client side).
@@ -356,7 +363,7 @@ func _host_play() -> bool:
 	if not await _step("all ready", func() -> bool: return Session.all_ready(), 20): return false
 	if Session.start_match() != "":
 		return false
-	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 30): return false
+	if not await _step("match active", func() -> bool: return _match_live(), 30): return false
 	if not await _step("both characters spawned", func() -> bool: return WorldSync.players.size() == 2 and WorldSync.local_player() != null, 10): return false
 	var me := WorldSync.local_player()
 	me.input.scripted = true
@@ -484,7 +491,7 @@ func _client_play() -> bool:
 	if code == "" or Session.join_by_code(code) != "": return false
 	if not await _step("joined lobby", func() -> bool: return Session.state == Session.State.LOBBY, 60): return false
 	Session.set_ready(true)
-	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 40): return false
+	if not await _step("match active", func() -> bool: return _match_live(), 40): return false
 	if not await _step("both characters spawned", func() -> bool: return WorldSync.players.size() == 2 and WorldSync.local_player() != null, 10): return false
 	var me := WorldSync.local_player()
 	me.input.scripted = true
@@ -779,7 +786,7 @@ func _host_voice() -> bool:
 	Session.set_ready(true)
 	if not await _step("all ready", func() -> bool: return Session.all_ready(), 20): return false
 	if Session.start_match() != "": return false
-	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 30): return false
+	if not await _step("match active", func() -> bool: return _match_live(), 30): return false
 	if not await _step("both characters spawned", func() -> bool: return WorldSync.players.size() == 2 and WorldSync.local_player() != null, 10): return false
 	var me := WorldSync.local_player()
 	me.input.scripted = true
@@ -905,7 +912,7 @@ func _client_voice() -> bool:
 			return Voice.speakers.has(host) and Voice.speakers[host].tap(VoiceTap.Kind.GLOBAL) != null, 3): return false
 	_mark("client_heard_host")
 	Session.set_ready(true)
-	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 40): return false
+	if not await _step("match active", func() -> bool: return _match_live(), 40): return false
 	if not await _step("both characters spawned", func() -> bool: return WorldSync.players.size() == 2 and WorldSync.local_player() != null, 10): return false
 	WorldSync.local_player().input.scripted = true
 	await _wait_mark("placed_near")
@@ -987,7 +994,7 @@ func _host_admin() -> bool:
 	Session.set_ready(true)
 	if not await _step("all ready", func() -> bool: return Session.all_ready(), 20): return false
 	if Session.start_match() != "": return false
-	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 30): return false
+	if not await _step("match active", func() -> bool: return _match_live(), 30): return false
 	if not await _step("both characters spawned", func() -> bool: return WorldSync.players.size() == 2 and WorldSync.local_player() != null, 10): return false
 	var me := WorldSync.local_player()
 	me.input.scripted = true
@@ -1077,7 +1084,7 @@ func _client_admin() -> bool:
 		_mark("client_spoke_unmuted")
 	elif not await _step("no microphone without voice", func() -> bool: return Voice.transport == null and not Voice.mic.is_requested(&"session"), 3): return false
 	Session.set_ready(true)
-	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 40): return false
+	if not await _step("match active", func() -> bool: return _match_live(), 40): return false
 	if not await _step("both characters spawned", func() -> bool: return WorldSync.players.size() == 2 and WorldSync.local_player() != null, 10): return false
 	var old_match := Session.match_id
 	var door_name := _first_door().name
@@ -1338,7 +1345,7 @@ func _join_and_ready(id_mark: String) -> bool:
 	if code == "" or Session.join_by_code(code) != "": return false
 	if not await _step("joined lobby", func() -> bool: return Session.state == Session.State.LOBBY, 60): return false
 	Session.set_ready(true)
-	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 60): return false
+	if not await _step("match active", func() -> bool: return _match_live(), 60): return false
 	return await _step("character spawned", func() -> bool: return WorldSync.local_player() != null, 10)
 
 
@@ -1354,7 +1361,7 @@ func _host_recover() -> bool:
 	Session.set_ready(true)
 	if not await _step("all ready", func() -> bool: return Session.all_ready(), 30): return false
 	if Session.start_match() != "": return false
-	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE and WorldSync.players.size() == 3, 30): return false
+	if not await _step("match active", func() -> bool: return _match_live() and WorldSync.players.size() == 3, 30): return false
 	var seen := {reserved = false, second_reserved = false}
 	Session.roster_changed.connect(func() -> void:
 		if Session.is_away(early) and Session.reservation_left(early) > 0.0 and WorldSync.players.has(early):
@@ -1434,7 +1441,7 @@ func _host_devkeys() -> bool:
 	Session.set_ready(true)
 	if not await _step("all ready", func() -> bool: return Session.all_ready(), 30): return false
 	if Session.start_match() != "": return false
-	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 40): return false
+	if not await _step("match active", func() -> bool: return _match_live(), 40): return false
 	await _mark_wait("f8_done", 120)
 	await _press_key(KEY_F8)
 	if not await _step("F8 on the host: refused with a notice", func() -> bool: return _chat.any(func(t: String) -> bool: return t.contains("interruption needs a client")) \
@@ -2353,7 +2360,7 @@ func _cycles(first_host: bool) -> bool:
 		Session.set_ready(true)
 		if not await _step("all ready", func() -> bool: return Session.all_ready(), 30): return false
 		if Session.start_match() != "": return false
-		if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE and WorldSync.players.size() == 2, 40): return false
+		if not await _step("match active", func() -> bool: return _match_live() and WorldSync.players.size() == 2, 40): return false
 		var mbase := {}
 		for i in n_match:
 			_toggle_first_door()
@@ -2647,7 +2654,7 @@ func _host_migrate() -> bool:
 	Session.set_ready(true)
 	if not await _step("all ready", func() -> bool: return Session.all_ready(), 30): return false
 	if Session.start_match() != "": return false
-	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE and WorldSync.players.size() == 3, 40): return false
+	if not await _step("match active", func() -> bool: return _match_live() and WorldSync.players.size() == 3, 40): return false
 	var door_open := _toggle_first_door()
 	var ball := _first_prop()
 	ball.host_interact(WorldSync.players[follow])
@@ -2850,7 +2857,7 @@ func _host_groups() -> bool:
 	Session.set_ready(true)
 	if not await _step("all ready", func() -> bool: return Session.all_ready(), 40): return false
 	if Session.start_match() != "": return false
-	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE and WorldSync.players.size() == 3, 40): return false
+	if not await _step("match active", func() -> bool: return _match_live() and WorldSync.players.size() == 3, 40): return false
 	if not await _step("teams, party and colours kept in the match", func() -> bool:
 			return Groups.team_of(me) == 0 and Groups.team_of(a) == 1 and Groups.team_of(b) == 1 and Groups.color_of(b) == b_color \
 				and Groups.party_leader(Groups.party_of(b)) == a, 5): return false
@@ -2906,7 +2913,7 @@ func _client_party_groups() -> bool:
 	if not await _step("global line from B", func() -> bool: return _chat.has("global from B"), 30): return false
 	await _mark_wait("chat_checked", 30)
 	Session.set_ready(true)
-	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE and WorldSync.players.size() == 3, 60): return false
+	if not await _step("match active", func() -> bool: return _match_live() and WorldSync.players.size() == 3, 60): return false
 	if not await _step("colours on the character models (A's view)", func() -> bool:
 			return _model_color_ok(host_id) and _model_color_ok(b) and _model_color_ok(me), 10): return false
 	_mark("a_match_checked")
@@ -2959,7 +2966,7 @@ func _client_solo_groups() -> bool:
 	Session.send_chat("global from B")
 	await _mark_wait("chat_checked", 40)
 	Session.set_ready(true)
-	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE and WorldSync.players.size() == 3, 60): return false
+	if not await _step("match active", func() -> bool: return _match_live() and WorldSync.players.size() == 3, 60): return false
 	if not await _step("colours on the character models (B's view)", func() -> bool:
 			return _model_color_ok(host_id) and _model_color_ok(a) and _model_color_ok(me), 10): return false
 	if not await _step("leadership passed to me when A crashed", func() -> bool:
@@ -3020,7 +3027,7 @@ func _speak(seconds: float, amplitude: float) -> void:
 
 ## `same_team` (PBZ-047): the host places the client on its own team in the lobby (the client
 ## waits for that before it readies: a team change unreadies).
-func _host_until_active(same_team := false) -> bool:
+func _host_until_active(same_team := false, wait_live := true) -> bool:
 	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
 	Session.host_lobby({name = "E2E objects", public = false, capacity = 4, late_join = false})
 	if not await _step("lobby created", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
@@ -3041,11 +3048,11 @@ func _host_until_active(same_team := false) -> bool:
 	Session.set_ready(true)
 	if not await _step("all ready", func() -> bool: return Session.all_ready(), 20): return false
 	if Session.start_match() != "": return false
-	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 30): return false
+	if not await _step("match active", func() -> bool: return _match_live() if wait_live else Session.state == Session.State.ACTIVE, 30): return false
 	return await _step("both characters spawned", func() -> bool: return WorldSync.players.size() == 2 and WorldSync.local_player() != null, 10)
 
 
-func _client_until_active(same_team := false) -> bool:
+func _client_until_active(same_team := false, wait_live := true) -> bool:
 	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
 	var code := await _read_code()
 	if code == "" or Session.join_by_code(code) != "": return false
@@ -3059,7 +3066,7 @@ func _client_until_active(same_team := false) -> bool:
 						host_user = user
 				return Groups.are_teammates(Session.local_user_id(), host_user), 10): return false
 	Session.set_ready(true)
-	if not await _step("match active", func() -> bool: return Session.state == Session.State.ACTIVE, 40): return false
+	if not await _step("match active", func() -> bool: return _match_live() if wait_live else Session.state == Session.State.ACTIVE, 40): return false
 	return await _step("both characters spawned", func() -> bool: return WorldSync.players.size() == 2 and WorldSync.local_player() != null, 10)
 
 
@@ -4971,3 +4978,166 @@ func _client_falls() -> bool:
 	await _mark_wait("falls_done", 90)
 	_mark("falls_seen", ",".join(seen))
 	return true
+
+
+# --- PBZ-051: match phases (SES-01, SES-02) --------------------------------------------------------
+
+## Short real phases for the duel (seconds) and two maps per cycle (developer test timings).
+const PHASES_TIMINGS := {overview = 3.0, countdown = 1.0, round = 4.0, results = 1.5, shop = 2.0, maps = 2}
+const PHASES_HOST_ORDER := "loading,overview,countdown,combat,results,shop,loading,overview,countdown,combat,results,cycle results"
+## Without the loading entries: the second round's loading ends in the frame it begins (the arena
+## stays; PBZ-179), so a client may only see its overview.
+const PHASES_SEEN_ORDER := "overview,countdown,combat,results,shop,overview,countdown,combat,results,cycle results"
+
+
+## True once the match runs and players may move (PBZ-051: the live phase reached this peer).
+func _match_live() -> bool:
+	return Session.state == Session.State.ACTIVE and MatchPhases.controls_live()
+
+
+## Seconds of scripted forward movement and fire; returns [distance moved, shots fired].
+func _push_and_fire(me: PlayerCharacter, seconds: float) -> Array:
+	var start := me.global_position
+	var fired: int = Markers.local_fired
+	var until := Time.get_ticks_msec() + int(seconds * 1000.0)
+	while Time.get_ticks_msec() < until:
+		me.input.move = Vector2(0, 1)
+		me.input.fire = true
+		await get_tree().physics_frame
+	me.input.move = Vector2.ZERO
+	me.input.fire = false
+	return [me.global_position.distance_to(start), Markers.local_fired - fired]
+
+
+## PBZ-051 (GAME.md §3, BALANCE.md §2, SES-01, SES-02): a two-map cycle with short real phases.
+## The match starts straight into the first round (no initial shop): loading, overview, countdown,
+## combat, results, shop, then the second round and the cycle results, which wait. The host checks
+## the order, the round and cycle ids, that every timed phase lasted exactly its length (chained
+## deadlines) and was noticed within 0.1 s, that nobody moves or fires outside live play, that the
+## client's forged shot before the start was refused (OUT_OF_ROUND) and its forged move corrected,
+## and that the client saw the same phases with the same timers. Return to the lobby ends the match.
+func _host_phases() -> bool:
+	var seen: Array = []  # [phase, phase start (host ms), noticed (host ms), round in cycle, round serial, cycle]
+	MatchPhases.phase_changed.connect(func(p: PhaseMachine.Phase, _previous: PhaseMachine.Phase) -> void:
+		seen.append([PhaseMachine.name_of(p), MatchPhases.machine.started_at, Session.host_msec(), GameState.ids.round_in_cycle,
+			GameState.round_id(), GameState.ids.cycle]))
+	var ended: Array = []
+	MatchPhases.round_ended.connect(func(round_id: int) -> void: ended.append(round_id))
+	var refusals: Array = []
+	Markers.shot_refused.connect(func(user: String, _seq: int, reason: int) -> void: refusals.append([user, reason]))
+	var corrections: int = WorldSync.stats.corrections
+	if not await _host_until_active(false, false): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var client := ""
+	for user: String in Session.roster:
+		if user != Session.local_user_id():
+			client = user
+	var ok := await _step("overview after the arena loaded (no initial shop)", func() -> bool:
+			return MatchPhases.phase() == PhaseMachine.Phase.OVERVIEW, 5)
+	ok = ok and not MatchPhases.controls_live() and not MatchPhases.fire_allowed(Session.host_msec())
+	var held: Array = await _push_and_fire(me, 0.8)
+	_log("phases: host during the overview moved %.3f m, fired %d" % held)
+	ok = await _step("phases: the host cannot move or fire during the overview", func() -> bool:
+			return float(held[0]) < 0.01 and int(held[1]) == 0, 1) and ok
+	if not await _step("phases: combat", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.COMBAT, 10): return false
+	var live: Array = await _push_and_fire(me, 1.0)
+	_log("phases: host in combat moved %.2f m, fired %d" % live)
+	ok = await _step("phases: the host moves and fires in combat", func() -> bool: return float(live[0]) > 1.0 and int(live[1]) > 0, 1) and ok
+	if not await _step("phases: cycle results after two maps", func() -> bool:
+			return MatchPhases.phase() == PhaseMachine.Phase.CYCLE_RESULTS, 40): return false
+	await get_tree().create_timer(2.0).timeout
+	ok = await _step("phases: the cycle results wait for the host's choice", func() -> bool:
+			return MatchPhases.phase() == PhaseMachine.Phase.CYCLE_RESULTS and seen.size() == 12, 1) and ok
+	var names: Array = seen.map(func(e: Array) -> String: return e[0])
+	_log("phases: host order %s" % ",".join(names))
+	ok = await _step("phases: order loading, overview, countdown, combat, results, shop, ..., cycle results", func() -> bool:
+			return ",".join(names) == PHASES_HOST_ORDER, 1) and ok
+	var lengths := {overview = 3000.0, countdown = 1000.0, combat = 4000.0, results = 1500.0, shop = 2000.0}
+	var exact := true
+	var lag := 0.0
+	for i in seen.size() - 1:
+		var entry: Array = seen[i]
+		var span: float = float(seen[i + 1][1]) - float(entry[1])
+		if lengths.has(entry[0]) and absf(span - float(lengths[entry[0]])) > 0.5:
+			exact = false
+			_log("phases: %s lasted %.1f ms" % [entry[0], span])
+		lag = maxf(lag, float(entry[2]) - float(entry[1]))
+	_log("phases: longest delay between a phase's start and its notice %.0f ms" % lag)
+	ok = await _step("phases: every timed phase lasted exactly its length, noticed within 0.1 s", func() -> bool:
+			return exact and lag < 100.0, 1) and ok
+	var ids_ok := true
+	for i in seen.size():
+		var round_index := 0 if i < 6 else 1
+		if int(seen[i][3]) != round_index or int(seen[i][4]) != round_index + 1 or int(seen[i][5]) != 0:
+			ids_ok = false
+	ok = await _step("phases: rounds 1 and 2 of cycle 0 (round serials 1, 2); two authoritative ends", func() -> bool:
+			return ids_ok and ended == [1, 2], 1) and ok
+	var client_report := (await _mark_wait("phases_seen", 30)).strip_edges().split("|")
+	_log("phases: client reported %s" % str(client_report))
+	var out_of_round := refusals.filter(func(r: Array) -> bool: return r[0] == client and r[1] == ShotClock.Refusal.OUT_OF_ROUND).size()
+	var client_shots: int = Markers.shots.get(client, 0)
+	_log("phases: client shots refused outside live play %d, accepted %d; hold corrections %d" % [out_of_round, client_shots,
+		WorldSync.stats.corrections - corrections])
+	ok = await _step("phases: the client saw the same phases and timers, was held, refused and corrected outside live play", func() -> bool:
+			return (client_report.size() == 2 and client_report[0] == PHASES_SEEN_ORDER and client_report[1] == "ok"
+				and out_of_round == 1 and client_shots > 0 and WorldSync.stats.corrections > corrections), 1) and ok
+	Session.return_to_lobby()
+	ok = await _step("phases: return to the lobby ends the match", func() -> bool:
+			return Session.state == Session.State.LOBBY and MatchPhases.phase() == PhaseMachine.Phase.NONE, 10) and ok
+	ok = ((await _mark_wait("phases_lobby", 20)).strip_edges() == "none") and ok
+	return ok
+
+
+func _client_phases() -> bool:
+	var seen := PackedStringArray()
+	var timers: Dictionary = {}  # phase name -> ms left when this client saw it begin (first time)
+	MatchPhases.phase_changed.connect(func(p: PhaseMachine.Phase, _previous: PhaseMachine.Phase) -> void:
+		var phase_name := PhaseMachine.name_of(p)
+		if phase_name != "loading":
+			seen.append(phase_name)
+		if not timers.has(phase_name):
+			timers[phase_name] = MatchPhases.left_ms())
+	var refused: Array = []
+	Markers.local_refused.connect(func(seq: int, reason: int) -> void: refused.append([seq, reason]))
+	if not await _client_until_active(false, false): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var ok := await _step("phases: overview", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.OVERVIEW, 5)
+	await get_tree().create_timer(1.2).timeout  # past the host's grace second of the hold
+	var held: Array = await _push_and_fire(me, 0.5)
+	_log("phases: client during the overview moved %.3f m, fired %d" % held)
+	ok = await _step("phases: the client cannot move or fire during the overview", func() -> bool:
+			return float(held[0]) < 0.01 and int(held[1]) == 0, 1) and ok
+	# A modified client: it moves itself during the hold; the host puts it back.
+	var anchor := me.global_position
+	for _i in 20:
+		me.global_position += Vector3(0.05, 0, 0)
+		await get_tree().physics_frame
+	_log("phases: the forged move ended %s m from the anchor %s (teleport %d)" % [str(me.global_position - anchor), str(anchor), WorldSync._local_tp])
+	ok = await _step("phases: a forged move during the hold is corrected", func() -> bool:
+			return me.global_position.distance_to(anchor) < 0.3, 3) and ok
+	_log("phases: after the correction %s m from the anchor (teleport %d)" % [str(me.global_position - anchor), WorldSync._local_tp])
+	# A modified client fires during the countdown; the host refuses it.
+	if not await _step("phases: countdown", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.COUNTDOWN, 5): return false
+	Markers.fire_local(me, Session.host_msec())
+	ok = await _step("phases: a forged shot before the start is refused", func() -> bool:
+			return refused.size() == 1 and int(refused[0][1]) == ShotClock.Refusal.OUT_OF_ROUND, 3) and ok
+	if not await _step("phases: combat", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.COMBAT, 5): return false
+	var live: Array = await _push_and_fire(me, 1.0)
+	_log("phases: client in combat moved %.2f m, fired %d" % live)
+	ok = await _step("phases: the client moves and fires in combat", func() -> bool: return float(live[0]) > 1.0 and int(live[1]) > 0, 1) and ok
+	if not await _step("phases: results", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.RESULTS, 6): return false
+	await get_tree().create_timer(0.3).timeout
+	var after: Array = await _push_and_fire(me, 0.5)
+	ok = await _step("phases: held again after the round's end", func() -> bool: return float(after[0]) < 0.01 and int(after[1]) == 0, 1) and ok
+	if not await _step("phases: cycle results", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.CYCLE_RESULTS, 30): return false
+	_log("phases: client order %s; time left at each start %s" % [",".join(seen), str(timers)])
+	var timers_ok: bool = absf(float(timers.get("combat", 0.0)) - 4000.0) < 300.0 and absf(float(timers.get("overview", 0.0)) - 3000.0) < 300.0 \
+		and absf(float(timers.get("shop", 0.0)) - 2000.0) < 300.0 and timers.get("cycle results", 0.0) == INF
+	ok = ok and timers_ok and GameState.ids.round_in_cycle == 1 and GameState.round_id() == 2 and GameState.ids.cycle == 0
+	_mark("phases_seen", "%s|%s" % [",".join(seen), "ok" if ok else "fail"])
+	if not await _step("phases: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY, 30): return false
+	await get_tree().create_timer(0.5).timeout
+	_mark("phases_lobby", PhaseMachine.name_of(MatchPhases.phase()))
+	return ok

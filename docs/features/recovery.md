@@ -140,7 +140,9 @@ everything (`SessionRecovery.abort`, phase TERMINATED/reset).
   (SESSION, GameState, PBZ-012: cycle, round, round serial, lives, event serial; architecture.md
   "Authoritative identifiers"; later Painting Ball Z systems add theirs through `GameSystem`), `match_setup`
   (SESSION, MatchSetup, PBZ-177: Team/FFA, shared income, rotation, solo option; after `groups`, the new host reapplies
-  Team/FFA to the restored teams; match.md), `players` (WORLD, WorldSync: position,
+  Team/FFA to the restored teams; match.md), `match_phases` (SESSION, MatchPhases, PBZ-051: phase, serial, round,
+  timer; after `game_ids`; the timer pauses while a host change freezes the session and the new host continues
+  from its own estimate of the time left; match.md "Match phases"), `players` (WORLD, WorldSync: position,
   rotation, velocity, crouch, flashlight; sprint, stamina and the third-person flag removed by PBZ-010), `entities` (WORLD,
   WorldSync: every `NetEntity.get_state()` — doors, switches, props incl. holder, voice devices). Chat
   history is not part of snapshots; a returning client keeps its own (hello `chat` count), a new one

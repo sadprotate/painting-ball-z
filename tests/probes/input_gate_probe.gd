@@ -12,6 +12,7 @@ var _failures := PackedStringArray()
 
 
 func _ready() -> void:
+	MatchPhases.test_timings = {overview = 0.0, countdown = 0.0, round = 3600.0}  # PBZ-051: play at once (developer test timings)
 	Settings.set_value("voice", "consent", "granted")  # no microphone notice dialog in the probe
 	get_window().grab_focus()
 	add_child(load("res://ui/app.tscn").instantiate())

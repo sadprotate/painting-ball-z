@@ -4260,3 +4260,59 @@ func test_headshot_chains() -> void:
 	var switched := chains.enemy_hit("a", "c", true)
 	check(int(switched.hits) == 1 and int(switched.heads) == 1 and not bool(switched.eliminated),
 		"headshot chains: headshots on another enemy start a new chain")
+
+
+## PBZ-043 (CMB-04, CMB-05): misses, friendly hits, self-hits and hits on departed players interrupt
+## the shooter's chain; a hit on another enemy starts a new chain; other shooters are untouched.
+func test_chain_interruptions() -> void:
+	var O := Combat.Outcome
+	var body := ProjectileFlight.Kind.BODY
+	check(Combat.outcome_of("a", {kind = ProjectileFlight.Kind.WORLD}, true, false) == O.MISS
+		and Combat.outcome_of("a", {kind = ProjectileFlight.Kind.OUT}, true, false) == O.MISS
+		and Combat.outcome_of("a", {kind = ProjectileFlight.Kind.EXPIRED}, true, false) == O.MISS
+		and Combat.outcome_of("a", {kind = body, target = "b", forced = true}, true, false) == O.MISS
+		and Combat.outcome_of("a", {kind = body}, true, false) == O.MISS
+		and Combat.outcome_of("a", {kind = body, target = "a"}, true, false) == O.SELF
+		and Combat.outcome_of("a", {kind = ProjectileFlight.Kind.HEAD, target = "b"}, false, false) == O.GONE
+		and Combat.outcome_of("a", {kind = body, target = "b"}, true, true) == O.FRIENDLY
+		and Combat.outcome_of("a", {kind = ProjectileFlight.Kind.HEAD, target = "b"}, true, false) == O.ENEMY_HIT,
+		"chain interruptions: world, out, expired, forced and target-less results are misses; self, departed, friendly and enemy hits told apart")
+	var was_host := Session.is_host
+	Session.is_host = true
+	Combat._reset()
+	var trail := PackedStringArray()
+	var record := func(attacker: String, chain: Dictionary) -> void:
+		if attacker == "a":
+			trail.append("%d/%d" % [int(chain.hits), int(chain.heads)])
+	Combat.chain_changed.connect(record)
+	for i in 4:
+		Combat.apply("a", O.ENEMY_HIT, "b", false)
+	Combat.apply("x", O.ENEMY_HIT, "b", false)  # another shooter
+	Combat.apply("a", O.MISS, "", false)
+	var after_miss := Combat.apply("a", O.ENEMY_HIT, "b", false)
+	check(",".join(trail) == "1/0,2/0,3/0,4/0,0/0,1/0" and int(after_miss.hits) == 1 and int(Combat.chains.chain_of("x").hits) == 1,
+		"chain interruptions: four hits, miss, hit: the miss resets the chain and a new one begins at one; other shooters untouched (CMB-04); got %s" % ",".join(trail))
+	trail.clear()
+	Combat.chains.clear()
+	for outcome in [O.MISS, O.FRIENDLY, O.SELF, O.GONE]:
+		Combat.apply("a", O.ENEMY_HIT, "b", true)
+		Combat.apply("a", O.ENEMY_HIT, "b", true)
+		Combat.apply("a", outcome, "c", true)
+	check(",".join(trail) == "1/1,2/2,0/0,1/1,2/2,0/0,1/1,2/2,0/0,1/1,2/2,0/0" and Combat.chains.chain_of("a").is_empty(),
+		"chain interruptions: a miss, friendly hit, self-hit or hit on a departed player resets both counters (two heads never become three); got %s" % ",".join(trail))
+	trail.clear()
+	for i in 4:
+		Combat.apply("a", O.ENEMY_HIT, "b", false)
+	var switched := Combat.apply("a", O.ENEMY_HIT, "c", false)
+	var back := Combat.apply("a", O.ENEMY_HIT, "b", false)
+	check(str(switched.target) == "c" and int(switched.hits) == 1 and int(back.hits) == 1 and not bool(back.eliminated),
+		"chain interruptions: hitting another enemy starts a new chain; the previous target's chain does not resume (CMB-05)")
+	Combat.chains.clear()
+	var eliminations := int(Combat.stats.eliminations)
+	for i in 6:
+		Combat.apply("a", O.FRIENDLY, "b", i < 3)
+	check(Combat.chains.chain_of("a").is_empty() and int(Combat.stats.eliminations) == eliminations,
+		"chain interruptions: friendly hits never build a chain or eliminate (CMB-05)")
+	Combat.chain_changed.disconnect(record)
+	Combat._reset()
+	Session.is_host = was_host

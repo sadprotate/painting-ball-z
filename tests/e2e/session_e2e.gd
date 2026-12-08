@@ -4176,24 +4176,26 @@ func _duel_strafe(me: PlayerCharacter, seconds: float) -> void:
 	me.input.move = Vector2.ZERO
 
 
-# --- PBZ-041/042: accuracy chains and eliminations (CMB-01, CMB-02, CMB-03) -------------------------
+# --- PBZ-041 to PBZ-043: accuracy chains and eliminations (CMB-01 to CMB-04) ---------------------
 
 ## Torso height aimed at in the chain duels (m above the feet).
 const CHAINS_TORSO := 0.95
-## [shooter ("host"/"client"), shots (b = body, h = head), chain after each hit (hits/heads, ! =
-## eliminated), elimination cause].
+## [shooter ("host"/"client"), shots (b = body, h = head, x = a miss beside the target), chain after
+## each change (hits/heads, ! = eliminated, 0/0 = interrupted), elimination cause].
 const CHAINS_PHASES := [
 	["host", "bbbbb", "1/0,2/0,3/0,4/0,5/0!", "hits"],  # PBZ-041, CMB-01
 	["client", "bbbbb", "1/0,2/0,3/0,4/0,5/0!", "hits"],
 	["host", "hhh", "1/1,2/2,3/3!", "headshots"],  # PBZ-042, CMB-02
 	["client", "hhbhb", "1/1,2/2,3/0,4/1,5/0!", "hits"],  # CMB-03
+	["host", "bbbbxbbbbb", "1/0,2/0,3/0,4/0,0/0,1/0,2/0,3/0,4/0,5/0!", "hits"],  # PBZ-043, CMB-04
+	["client", "hhxhhh", "1/1,2/2,0/0,1/1,2/2,3/3!", "headshots"],
 ]
 
 
-## PBZ-041 (CMB-01), PBZ-042 (CMB-02, CMB-03): on the duel lane (HITS_* positions and build) each
-## phase of CHAINS_PHASES places both players, then the shooter fires single shots at the standing
-## target's torso (b) or head (h), each after the previous one resolved (a client's shots cross the
-## network). The host checks the shooter's chain after every hit and that the target stays on the
+## PBZ-041 (CMB-01), PBZ-042 (CMB-02, CMB-03), PBZ-043 (CMB-04): on the duel lane (HITS_* positions
+## and build) each phase of CHAINS_PHASES places both players, then the shooter fires single shots at
+## the standing target's torso (b) or head (h), or 2.5 m beside it (x, a miss that resets the chain),
+## each after the previous one resolved (a client's shots cross the network). The host checks the shooter's chain after every hit and that the target stays on the
 ## lane until the last shot, which eliminates it exactly once with the phase's cause (one Combat
 ## event; the chain closed; the target at its spawn). After the first phase the client confirms its
 ## own elimination (told by the host, back at its spawn); at the end it reports every elimination it
@@ -4248,8 +4250,8 @@ func _host_chains() -> bool:
 			await get_tree().create_timer(0.5).timeout
 			for i in series.length():
 				var before := int(resolved.get(mine, 0))
-				var height := head if series[i] == "h" else CHAINS_TORSO
-				var seq := await _fire_once(me, func() -> void: _aim_ballistic(me, proxy.global_position + Vector3.UP * height))
+				var shot := series[i]
+				var seq := await _fire_once(me, func() -> void: _aim_ballistic(me, _chains_point(proxy, shot, head)))
 				if not await _step("chains %d: host shot %d resolved" % [n + 1, i + 1], func() -> bool:
 						return seq >= 0 and int(resolved.get(mine, 0)) > before, 3): return false
 				if i == series.length() - 2 and not await _step("chains %d: the client still stands before the last shot" % (n + 1), func() -> bool:
@@ -4322,11 +4324,18 @@ func _client_chains() -> bool:
 		await get_tree().create_timer(0.3).timeout
 		for i in series.length():
 			var before: int = own[0]
-			var height := head if series[i] == "h" else CHAINS_TORSO
-			var seq := await _fire_once(me, func() -> void: _aim_ballistic(me, proxy.global_position + Vector3.UP * height))
+			var shot := series[i]
+			var seq := await _fire_once(me, func() -> void: _aim_ballistic(me, _chains_point(proxy, shot, head)))
 			if not await _step("chains %d: my shot %d resolved" % [n + 1, i + 1], func() -> bool: return seq >= 0 and own[0] > before, 3): return false
 		_mark("chains_fired_%d" % (n + 1))
 	await _mark_wait("chains_done", 60)
 	await get_tree().create_timer(0.5).timeout
 	_mark("chains_report", "%s|%s|%d" % [",".join(PackedStringArray(kills)), ",".join(PackedStringArray(deaths)), int(Combat.stats.bad_announcements)])
 	return true
+
+
+## The aim point of one chain-duel shot: the target's head (h) or torso (b), or 2.5 m beside its
+## torso along the lane's side axis (x, a miss).
+func _chains_point(target: PlayerCharacter, shot: String, head: float) -> Vector3:
+	var height := head if shot == "h" else CHAINS_TORSO
+	return target.global_position + Vector3.UP * height + (Vector3(0, 0, 2.5) if shot == "x" else Vector3.ZERO)

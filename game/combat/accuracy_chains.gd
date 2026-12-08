@@ -10,6 +10,7 @@ extends RefCounted
 ## counters, a body hit advances the hit counter and resets the headshot counter; `heads_needed`
 ## (BalanceConfig.headshots_to_eliminate) consecutive headshots eliminate too. When both limits are
 ## reached by the same hit the cause is the headshots. A headshot never counts as two hits.
+## PBZ-043 (CMB-04, CMB-05): `interrupt` ends the attacker's chain (a miss, friendly or self-hit).
 
 const CAUSE_HITS := &"hits"
 const CAUSE_HEADSHOTS := &"headshots"
@@ -43,6 +44,11 @@ func enemy_hit(attacker: String, target: String, head := false) -> Dictionary:
 	else:
 		_chains[attacker] = chain
 	return out
+
+
+## PBZ-043: the attacker's chain ends (both counters back to nothing). True when there was one.
+func interrupt(attacker: String) -> bool:
+	return _chains.erase(attacker)
 
 
 ## The attacker's current chain {target, hits, heads}, {} without one.

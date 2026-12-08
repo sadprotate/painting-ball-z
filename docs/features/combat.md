@@ -85,9 +85,9 @@ Real EOS delivery: HUMAN TEST REQUIRED.
 - Misses go only to the shooter (others end those balls at world geometry themselves).
 - No round identity until rounds exist (PBZ-051): host-side resets already discard voided rounds.
 
-## Accuracy chains and eliminations (PBZ-041, PBZ-042)
+## Accuracy chains and eliminations (PBZ-041 to PBZ-043)
 
-**Rule (GAME.md §4.2, BALANCE.md §7, CMB-01 to CMB-03):** five consecutive enemy hits on one target eliminate it, and so do three consecutive headshots. Configuration: `BalanceConfig.hits_to_eliminate` (5) and `headshots_to_eliminate` (3), both fixed rules.
+**Rule (GAME.md §4.2, BALANCE.md §7, CMB-01 to CMB-05):** five consecutive enemy hits on one target eliminate it, and so do three consecutive headshots. Configuration: `BalanceConfig.hits_to_eliminate` (5) and `headshots_to_eliminate` (3), both fixed rules.
 
 **Headshot counter (PBZ-042):**
 - A chain counts hits and consecutive headshots.
@@ -95,6 +95,19 @@ Real EOS delivery: HUMAN TEST REQUIRED.
 - Reaching `headshots_to_eliminate` eliminates with cause &"headshots"; reaching `hits_to_eliminate` eliminates with cause &"hits". When one hit reaches both limits (for example body, body, head, head, head), the cause is &"headshots".
 - Worked examples (unit test): head, head, body, head gives hits 4 and heads 1; adding a body hit is a five-hit elimination. Head, head, head is a headshot elimination. Head, head, body, head, head is a five-hit elimination with heads 2.
 - Headshot points and bonuses are scoring (PBZ-050).
+
+**Interruptions (PBZ-043, CMB-04, CMB-05; owner policy of 2026-12-07):**
+- Only an enemy hit continues a chain. `Combat.outcome_of(user, result, present, teammates)` sorts each resolved shot:
+  - MISS: a world contact, leaving the arena, expiry, a forced miss (ledger overflow) or a muzzle-blocked shot (it ends on the wall);
+  - SELF: the shooter's own volumes (only portals can cause it, PBZ-048);
+  - GONE: a player no longer in the match world;
+  - FRIENDLY: a teammate;
+  - ENEMY_HIT: anyone else.
+- Every outcome other than ENEMY_HIT interrupts the shooter's chain completely (`AccuracyChains.interrupt`, both counters to nothing) and is counted (`stats.misses`, `friendly_hits`, `self_hits`, `gone_hits`, `interrupted`). A chain that existed reports `chain_changed` with zero counts and the outcome.
+- Friendly and self-hits never count as enemy hits, so they can never build a chain or eliminate. Their knockback is PBZ-047/PBZ-048.
+- Target change: a hit on another enemy starts a new chain on it at one; the previous target's chain is gone and does not resume.
+- An interruption touches only the shooter's own chain, never another attacker's.
+- `Combat.apply(user, outcome, target, head)` (host) applies one outcome in firing order; the unit test drives it directly.
 
 **Combat (autoload, `game/combat/combat.gd`, host):**
 - It takes every resolved shot from `Projectiles.shot_resolved`, so shots count in firing order per shooter, never in arrival order.
@@ -108,21 +121,25 @@ Real EOS delivery: HUMAN TEST REQUIRED.
 - Any elimination of a player (hits or void) and its departure (`WorldSync.player_removed`) end the chains aimed at it and its own (`AccuracyChains.end_player`). A second attacker's unfinished chain therefore cannot carry into the next life.
 - `WorldSync.eliminate_void` now goes through the same `eliminate(user, cause)` path (`ELIMINATION_REASONS`: "void", "hits", "headshots").
 
-Misses, friendly and self-hits leave chains untouched until PBZ-043; life binding and duplicate rejection are PBZ-044.
+Life binding and duplicate rejection are PBZ-044.
 
 **Recovery:** chains are transient, like the projectiles they count. They reset with the match world, when a session ends and at any host change. Shots in flight are voided at a host change, so a chain could not continue consistently. A reset can only lose progress toward an elimination, never create one. Elimination event ids come from GameState, which is recovered (architecture.md "Authoritative identifiers").
 
-**Diagnostics:** F3 "Combat: chains · enemy hits · eliminations (announced, received, refused)" (`Combat.describe()`). `Combat.enabled = false` (host) ignores resolved shots. Only tests set it (the PBZ-039 duel keeps its targets on the lane); the F5 developer menu (PBZ-153) may expose it.
+**Diagnostics:** F3 "Combat: chains · enemy hits, misses, friendly, self · interrupted · eliminations (announced, received, refused)" (`Combat.describe()`). `Combat.enabled = false` (host) ignores resolved shots. Only tests set it (the PBZ-039 duel keeps its targets on the lane); the F5 developer menu (PBZ-153) may expose it.
 
 **Tests:**
 - Unit `test_accuracy_chains`: four hits do not eliminate; the fifth eliminates once and closes the chain, and a later hit starts at one; a hit on another enemy starts a new chain at one; a death ends the chains aimed at the player and its own while other chains continue; enemy relation.
+- Unit `test_chain_interruptions` (PBZ-043): outcome classification of every result kind; four hits, a miss, then a hit gives 1, 2, 3, 4, 0, 1, with another shooter's chain untouched (CMB-04); head, head, then a miss, friendly, self or departed hit resets both counters every time; another enemy starts a new chain and the old one does not resume; friendly hits never build a chain or eliminate (CMB-05).
 - Unit `test_headshot_chains` (PBZ-042): head ×3 counts 1/1, 2/2, 3/3 and eliminates on the third; head, head, body, head, body counts hits 1-5 and heads 1, 2, 0, 1, 0, eliminated at the fifth (cause hits); head, head, body, head, head is a five-hit elimination; both limits at once count as headshots; headshots on another enemy start a new chain.
 - ENet duel `host_chains`/`client_chains` (regression `chains`, ENet only also `chains_impaired`). Each phase places both players on the lane; the shooter fires single shots at the standing target, each after the previous one resolved. The host checks the chain after every hit, that the target stands until the last shot, and one elimination with the expected cause (chain closed, target at its spawn):
   - host, five body shots: 1/0 … 5/0, cause hits (the client confirms: told by the host, back at its spawn);
   - client, five body shots across the network: the same, the host eliminated;
   - host, head ×3: 1/1, 2/2, 3/3, cause headshots (CMB-02);
-  - client, head, head, body, head, body: 1/1, 2/2, 3/0, 4/1, 5/0, cause hits (CMB-03).
-  - The client was told of all four eliminations exactly as the host announced them.
+  - client, head, head, body, head, body: 1/1, 2/2, 3/0, 4/1, 5/0, cause hits (CMB-03);
+  - host, four body hits, a miss 2.5 m beside the client, five body hits: 1/0 … 4/0, 0/0, 1/0 … 5/0, cause hits, the client standing until the last shot (CMB-04);
+  - client, head, head, miss, head, head, head: 1/1, 2/2, 0/0, 1/1, 2/2, 3/3, cause headshots.
+  - The client was told of all six eliminations exactly as the host announced them.
+  - Friendly hits and target switches need teams or a third player: covered by the unit tests here; the E2E checks come with friendly knockback (PBZ-047).
 
 Real EOS: HUMAN TEST REQUIRED.
 

@@ -7,7 +7,8 @@ extends MatchWorld
 ##   - "Look": the biome's environment, sun and outline (ArenaLook, PBZ-083);
 ##   - "Terrain": render meshes and collision of the terrain pieces (TerrainBuilder, PBZ-078);
 ##   - "Hazards": one lava surface per lethal record (HazardKit, PBZ-084; no collision: the ground
-##     below carries players; contact resolution is PBZ-099, the final lava look PBZ-180);
+##     below carries players; contact eliminates through lethal_hazard, PBZ-099; the final lava look
+##     PBZ-180);
 ##   - "Features" (PBZ-094): one WaterVolume per water basin (FeatureKit; its box on the environment
 ##     layer, sampled by MovementEnvironment like every water area) with its water surface; ice
 ##     sheets and basin rims are terrain pieces (slippery surface "ice", stone rims);
@@ -56,7 +57,7 @@ static var _pad_texture: GradientTexture2D
 ## The resolved descriptor and definition this arena was built from.
 var descriptor: GenDescriptor
 var definition: Dictionary = {}
-## The lethal records (HazardKit) for the runtime (PBZ-099).
+## The lethal records (HazardKit) for the runtime (PBZ-099: lethal_hazard).
 var hazards: Array = []
 ## The environmental feature records (FeatureKit, PBZ-094/095/096/097): ice sheets, water basins,
 ## wind zones, fans, launch pads and moving platforms.
@@ -403,6 +404,12 @@ func _spawn_nodes(records: Array) -> void:
 	add_child(points)
 	add_child(zones)
 	add_child(pads)
+
+
+## PBZ-099: the lethal record whose volume holds the feet at `pos` (HazardKit.lethal_at: from the
+## lava's floor to HazardKit.LETHAL_HEIGHT over its surface, inside its footprint), or {}.
+func lethal_hazard(pos: Vector3) -> Dictionary:
+	return HazardKit.lethal_at(hazards, pos)
 
 
 ## The shared lava look (development look until PBZ-180): bright paint-lava that glows.

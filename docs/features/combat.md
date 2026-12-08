@@ -217,7 +217,7 @@ Real EOS and how knockback feels: HUMAN TEST REQUIRED.
 ## Environmental attribution (PBZ-049)
 
 **Rule (GAME.md §4.4, BALANCE.md §7.1, CMB-15 to CMB-17; owner policy of 2026-12-07):**
-- A fall out of the arena (and, from M06, a lethal hazard) is a gameplay death of one life. It is credited to the last opposing player whose impact pushed that life, however long the fall takes: there is no short timeout.
+- A fall out of the arena or contact with a lethal hazard (lava, PBZ-099: "Lethal hazards" below) is a gameplay death of one life. It is credited to the last opposing player whose impact pushed that life, however long the fall takes: there is no short timeout.
 - The attribution is kept until:
   - the victim dies (any cause) or leaves the match world;
   - the victim is technically recovered (`WorldSync.player_recovered`, not a death);
@@ -232,12 +232,12 @@ Real EOS and how knockback feels: HUMAN TEST REQUIRED.
 - `Combat._on_impact` calls `record_impact` after every push.
 - `Combat._physics_process` feeds `ground` for each attributed victim from `Combat.on_stable_ground(player)`: the player is grounded (the host's own simulation, or a remote player's reported `FLAG_GROUNDED`) and the surface under its feet is `SurfaceDefinition.stable`. That field is true by default (moving platforms count). The crumbling stone of collapse bridges sets it false (surface `crumble`, PBZ-098: a tile can give way under a victim pushed onto it; generation.md "Breaking and collapsing bridges"); walkable hazard surfaces will too (M06).
 - `Groups.changed` → `_on_relationships` clears attributions whose attacker is no longer an opponent.
-- `WorldSync.player_eliminated` with an environmental cause (`Combat.ENVIRONMENTAL_CAUSES` = [&"void"]) → `_environmental_death(victim, cause)`, before the chains and the life end:
+- `WorldSync.player_eliminated` with an environmental cause (`Combat.ENVIRONMENTAL_CAUSES` = [&"void", &"lava"] since PBZ-099) → `_environmental_death(victim, cause)`, before the chains and the life end:
   - a life that already died is refused (`duplicate_deaths`, one death per life);
   - the attacker is credited if still an opponent and in the session (`Session.roster`, reserved players included);
   - one `GameState` event per death; announced to every peer by `_rpc_eliminated` (the attacker may be "" for an environmental cause); `eliminated(victim, attacker, cause, event)` on every peer.
 - Stats: `attributed`, `attributions_cleared`, `environmental`, `environmental_credited`; F3 "environmental (credited)", "attributions (cleared)".
-- HUD (placeholder until PBZ-148): "X knocked you into the void." / "You fell into the void." / "You knocked X into the void." The former owner-side void notice from `WorldSync.player_eliminated` is gone, so each death gives one notice.
+- HUD (placeholder until PBZ-148): "X knocked you into the void." / "You fell into the void." / "You knocked X into the void." (PBZ-099: "the lava" for lava) The former owner-side void notice from `WorldSync.player_eliminated` is gone, so each death gives one notice.
 - Attribution is transient like the chains: reset with the match world and at a host change. A fall in progress during a migration then becomes uncredited, never wrongly credited (documented safe reconciliation; the recovery tasks, M07, verify it).
 - A respawning player (PBZ-053) is neither hit nor pushed. Spawn protection (PBZ-055, match.md "Spawn protection") blocks other players' pushes, so a protected player cannot be attributed, and a hazard death during protection is uncredited (`_environmental_death`).
 
@@ -256,7 +256,43 @@ Real EOS and how knockback feels: HUMAN TEST REQUIRED.
   - pushed along the wall top, attribution cleared after 3.01 s standing there, then dropped outside: uncredited.
   - Each was one void death of one life with its own event; the client received the same three announcements. PASS plain and with 80 ± 30 ms lag and 5 % loss.
 
-Long real falls through generated arenas, hazards and portals: M05/M06 tasks. Human-perceived fairness: HUMAN TEST REQUIRED.
+Long real falls through generated arenas, hazards and portals: M05/M06 tasks (lava: PBZ-099 below; portals: PBZ-100 onward). Human-perceived fairness: HUMAN TEST REQUIRED.
+
+## Lethal hazards (PBZ-099)
+
+**Rule (GAME.md §4.4 and §9.2 "Lava and other lethal surfaces: environmental elimination with attacker attribution", PROCEDURAL_GENERATION.md §6, CMB-15, GEN-08):** contact with lava eliminates the player. It is a gameplay death of one life, credited exactly like a fall to the last opposing hitter of that life (environmental attribution above): without a timeout, cleared only by its usual rules. A lone walk into lava is uncredited. There is no damage over time and no other damage system.
+
+**Resolution (host-authoritative):**
+- `WorldSync._check_position` runs on every accepted player state (the host's own character at its send rate; each client's state as it arrives). After the void and invalid checks it asks `MatchWorld.lethal_hazard(pos)` for the hazard record whose lethal volume holds the feet. A hand-made map has none; `GeneratedArena` answers from its hazard records (`HazardKit.lethal_at`).
+- **Lethal volume (lava).** The footprint prism from the pool's floor (surface − depth) to 0.3 m over its surface (`HazardKit.LETHAL_HEIGHT`; generation.md "Hazards and the void boundary"). Feet on the ground inside the footprint die. A jump whose feet stay more than 0.3 m over the surface crosses safely; the walkable ring around the pool is safe.
+- **Elimination.** `WorldSync.eliminate_hazard(user, hazard)` → `eliminate(user, kind)`, with the hazard's kind (&"lava") as the cause and teleport reason. The kinds are `WorldSync.HAZARD_REASONS` (= `HazardKit.KINDS`), part of `ELIMINATION_REASONS`, so the owner treats the teleport as a death (new life, `player_eliminated`).
+- **One death per contact.** The teleport to the spawn makes the dying body's later states stale (old teleport sequence), and a respawning player cannot die again.
+- **Credit.** `Combat._on_player_eliminated` gives every cause in `ENVIRONMENTAL_CAUSES` (&"void", &"lava") to `_environmental_death`. It credits the attribution if the attacker is still an opponent in the session and the victim was not protected, and records one ENVIRONMENTAL_ELIMINATION score event ("RING OUT" in the feedback stream, a ring-out in the ledger). One event is announced to every peer; `Combat.CAUSES` accepts &"lava" in announcements.
+- **Notice.** HUD placeholder until PBZ-148: "You fell into the lava." / "X knocked you into the lava." (`MatchHud.HAZARD_PLACES`).
+- **Diagnostics.** `WorldSync.stats.hazard_eliminations`, apart from `void_eliminations` and `hit_eliminations`; the log names the pool ("fell into lava (lava0)").
+- Nothing new is replicated or recovered: the pools are part of the arena's definition. Death, attribution and respawn use the existing sections and their documented host-change behaviour.
+
+**Tests:**
+- Unit `test_lethal_hazards`:
+  - every hazard kind is an elimination reason, an environmental cause, an announcement cause and has a death notice;
+  - an open arena with lava forced (the first with lava of seeds 99000 + 7k): lethal on the ground at the centre and at 80 % of the way to every footprint point; not lethal just above `LETHAL_HEIGHT` or 0.5 m beyond each point; a hand-made map has none;
+  - through Combat: a lava death 12 s after an enemy hit, never 3 s of stable ground in a row (2.5 and 2.9 s), is credited to the hitter with one environmental elimination event. A lone lava death is uncredited and scores nothing; each death has its own event; the new life has no attribution.
+- ENet pair `host_lava_gen`/`client_lava_gen` (regression `lava_gen`; ENet only also `lava_gen_impaired`). Lava is forced on both peers; the test uses the first seed from 4100 with a pool of at least 3 m at ×1 gravity: seed 4106, a 4.8 m pool. The host places players on the pool's level ring, confirmed by the client's own states after the teleport. Then:
+  - (A) the client walks into the lava alone: one uncredited lava death, a new life, nothing more during the next 1.5 s;
+  - (B) the host hits the client across the pool; the client jumps every 0.7 s for 11 s and stays attributed; placed again, it walks into the lava: one death credited to the host 12.3–12.7 s after the hit, one 20-point environmental elimination event;
+  - (C) the host walks into the lava: one uncredited death;
+  - the client received the same three announcements (victim, attacker, cause, event).
+
+  3 runs, 1 of them under 80 ± 30 ms lag and 5 % loss: all PASS after the fix below, 0 duplicate deaths. The first impaired run failed because the host's proxy jumped to the placement before the client had received its teleport. The client then walked from its spawn; placements now wait for the client's own post-teleport states.
+- The `falls` and `protect` pairs (void deaths, protected deaths uncredited) still PASS.
+
+**Decisions:** PBZ-099:
+- **Feet in the volume, on the host.** Lava resolution is a position class of the states the host already validates, like the void: no physics area, no client report to trust, and the same plausibility checks apply. At 20 states per second a walking player is caught within 0.4 m of the edge, inside every pool (at least 2.5 m radius). A long fast leap that crosses a pool between two states is treated as a jump over it.
+- **Point tests, not swept segments.** A straight segment between two states would cut under a jump's arc and could kill a player who jumped over the edge.
+- **The hazard kind is the cause.** Later lethal surfaces need only a `HazardKit` kind, an entry in `HAZARD_REASONS`, `ENVIRONMENTAL_CAUSES` and `CAUSES`, and a notice place. The unit test checks that they stay in step.
+- **"RING OUT" for every credited environmental kill** in the feedback stream and ledger. A cause-specific kill feed belongs to PBZ-148.
+
+**Outstanding:** lava death effect and sound (PBZ-180, M09 audio), the kill feed's cause wording (PBZ-148); the fairness of the 0.3 m lethal height in play: HUMAN TEST REQUIRED; real EOS: HUMAN TEST REQUIRED.
 
 ## Score events (PBZ-050)
 

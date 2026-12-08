@@ -81,8 +81,8 @@ extends Node
 ## reset can only lose progress, never create an elimination) and when a session ends.
 
 ## Every peer: a gameplay elimination. cause: &"hits" (five consecutive hits) or &"headshots" (three
-## consecutive headshots) with the attacker; PBZ-049: an environmental cause (&"void") with the
-## credited attacker or "" (uncredited).
+## consecutive headshots) with the attacker; PBZ-049: an environmental cause (&"void"; PBZ-099:
+## &"lava") with the credited attacker or "" (uncredited).
 signal eliminated(victim: String, attacker: String, cause: StringName, event: int)
 ## Host, PBZ-050: one score event per authoritative outcome: {id (unique GameState event id), round,
 ## kind (BalanceIds.ScoreEvent: HIT, DIRECT_ELIMINATION or ENVIRONMENTAL_ELIMINATION), actor, victim,
@@ -96,9 +96,10 @@ signal knocked(attacker: String, target: String, delta_v: Vector3)
 ## it was interrupted {target = "", hits = 0, heads = 0, eliminated = false, cause = &"", outcome}.
 signal chain_changed(attacker: String, chain: Dictionary)
 
-## PBZ-049: environmental causes (WorldSync.ELIMINATION_REASONS other than combat; hazards add theirs).
-const ENVIRONMENTAL_CAUSES: Array[StringName] = [&"void"]
-const CAUSES: Array[StringName] = [AccuracyChains.CAUSE_HITS, AccuracyChains.CAUSE_HEADSHOTS, &"void"]
+## PBZ-049: environmental causes (WorldSync.ELIMINATION_REASONS other than combat); PBZ-099: the
+## lethal hazards' kinds (WorldSync.HAZARD_REASONS).
+const ENVIRONMENTAL_CAUSES: Array[StringName] = [&"void", &"lava"]
+const CAUSES: Array[StringName] = [AccuracyChains.CAUSE_HITS, AccuracyChains.CAUSE_HEADSHOTS, &"void", &"lava"]
 
 ## PBZ-043: what a resolved shot means for its shooter's chain (PBZ-044: STALE, a shot fired at an
 ## earlier life of its target).
@@ -433,7 +434,7 @@ func _rpc_eliminated(event: int, victim: String, attacker: String, cause: String
 	eliminated.emit(victim, attacker, StringName(cause), event)
 
 
-## Host: every death (combat or void) ends the player's chains, attribution and life; the next life
+## Host: every death (combat, void or hazard) ends the player's chains, attribution and life; the next life
 ## begins at the respawn after the countdown (PBZ-053, Respawns). PBZ-049: an environmental death is
 ## credited and announced first.
 func _on_player_eliminated(user_id: String, cause: StringName) -> void:

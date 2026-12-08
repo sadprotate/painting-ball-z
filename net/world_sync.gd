@@ -19,6 +19,7 @@ signal player_removed(user_id: String)
 ## Emitted on the host and on the affected player's machine.
 signal player_recovered(user_id: String, reason: String)
 ## PBZ-025 (GAME.md §4.3, MOV-13): a gameplay elimination (cause &"void": fell out of the arena;
+## PBZ-099: a lethal hazard's kind, &"lava";
 ## PBZ-041/042: &"hits" or &"headshots", consecutive enemy hits, from Combat). Host: for every player; clients: for
 ## their own character. Distinct from player_recovered, which is a technical safety net and never a death.
 signal player_eliminated(user_id: String, cause: StringName)
@@ -35,7 +36,7 @@ var arena_tag := ""
 var players: Dictionary = {}  # user_id -> PlayerCharacter
 var stats := {states_sent = 0, states_received = 0, relays_sent = 0, corrections = 0, recoveries = 0,
 	interactions = 0, refused = 0, prop_packets = 0, impulses = 0, impulse_clamps = 0, void_eliminations = 0,
-	hit_eliminations = 0, respawning_deaths = 0}
+	hazard_eliminations = 0, hit_eliminations = 0, respawning_deaths = 0}
 ## World entities by wire index (sorted by net_id).
 var entities: Array[Node] = []
 
@@ -83,8 +84,10 @@ const MAX_PENDING_IMPULSES := 64
 const IMPULSE_PENDING_SEC := 3.0
 ## PBZ-025: teleport reason of a void elimination (clients tell it from technical recovery).
 const VOID_REASON := "void"
+## PBZ-099: teleport reasons of lethal hazard eliminations: the hazard kinds (HazardKit).
+const HAZARD_REASONS: Array[String] = ["lava"]
 ## PBZ-041: teleport reasons that are gameplay eliminations (the cause); every other reason is recovery.
-const ELIMINATION_REASONS: Array[String] = [VOID_REASON, "hits", "headshots"]
+const ELIMINATION_REASONS: Array[String] = [VOID_REASON, "lava", "hits", "headshots"]
 ## PBZ-025 technical recovery: a body embedded in world geometry this long, or a client sending only
 ## malformed (nonfinite) states this long, returns to a spawn point. EMBED_MARGIN shrinks the
 ## tested capsule (radius, and each end) so standing, slopes, steps, walls and ceilings never count.
@@ -430,8 +433,9 @@ static func hold_problem(rec: Dictionary, pos: Vector3, held: bool, now_msec: in
 
 
 ## PBZ-025 (MOV-13), host: the position class of an accepted state. Void → gameplay elimination;
-## invalid, or embedded in world geometry for STUCK_RECOVERY_SEC → technical recovery. Returns
-## whether the state stands (false: the player was moved).
+## invalid, or embedded in world geometry for STUCK_RECOVERY_SEC → technical recovery. PBZ-099: feet
+## in a lethal hazard's volume → gameplay elimination. Returns whether the state stands (false: the
+## player was moved).
 func _check_position(user_id: String, pos: Vector3, height: float) -> bool:
 	match world.classify(pos):
 		MatchWorld.Zone.VOID:
@@ -440,6 +444,10 @@ func _check_position(user_id: String, pos: Vector3, height: float) -> bool:
 		MatchWorld.Zone.INVALID:
 			recover_player(user_id, "invalid position")
 			return false
+	var hazard := world.lethal_hazard(pos)
+	if not hazard.is_empty():
+		eliminate_hazard(user_id, hazard)
+		return false
 	var rec: Dictionary = _records.get(user_id, {})
 	# PBZ-097: moving platforms are not tested (a rider's state is older than the host's platform).
 	var embedded := embedded_in_world(_space(), pos, height, player_config().radius, _platform_rids())
@@ -941,7 +949,19 @@ func eliminate_void(user_id: String) -> void:
 	eliminate(user_id, &"void")
 
 
-## Host: a gameplay elimination (cause in ELIMINATION_REASONS: &"void" PBZ-025, &"hits" PBZ-041,
+## PBZ-099 (GAME.md §4.4 and §9.2, CMB-15), host: a player's feet entered a lethal hazard's volume
+## (MatchWorld.lethal_hazard; lava: its footprint from its floor to HazardKit.LETHAL_HEIGHT over its
+## surface). A gameplay elimination whose cause is the hazard's kind, credited like a fall to the last
+## opposing hitter (Combat, PBZ-049). One per contact: the teleport makes the later states of the
+## dying body stale, and a respawning player cannot die again.
+func eliminate_hazard(user_id: String, hazard: Dictionary) -> void:
+	if not Session.is_host or world == null or not players.has(user_id):
+		return
+	AppLog.info("sync", "%s fell into %s (%s)." % [_name(user_id), str(hazard.get("kind", "?")), str(hazard.get("id", "?"))])
+	eliminate(user_id, StringName(str(hazard.get("kind", ""))))
+
+
+## Host: a gameplay elimination (cause in ELIMINATION_REASONS: &"void" PBZ-025, &"lava" PBZ-099, &"hits" PBZ-041,
 ## &"headshots" PBZ-042),
 ## announced with player_eliminated (the owner gets it with the teleport). PBZ-053: the player goes
 ## to its fixed assigned spawn (GAME.md §11: never another one), where it counts down to its respawn
@@ -957,6 +977,8 @@ func eliminate(user_id: String, cause: StringName) -> void:
 		return
 	if cause == &"void":
 		stats.void_eliminations += 1
+	elif String(cause) in HAZARD_REASONS:
+		stats.hazard_eliminations += 1
 	else:
 		stats.hit_eliminations += 1
 	release_objects_of(user_id)

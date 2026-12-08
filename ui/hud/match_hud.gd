@@ -170,16 +170,21 @@ func _on_player_recovered(user_id: String, reason: String) -> void:
 		show_notice("Returned to a spawn point (%s)." % reason)
 
 
+## PBZ-099: the place named in an environmental death's notice, per Combat.ENVIRONMENTAL_CAUSES.
+const HAZARD_PLACES := {&"void": "the void", &"lava": "the lava"}
+
+
 ## PBZ-041/049: gameplay eliminations of the local player (placeholder text until the kill feed and
-## announcer, PBZ-148); environmental deaths name the credited opponent, if any.
+## announcer, PBZ-148); environmental deaths name the credited opponent, if any, and (PBZ-099) the
+## hazard.
 func _on_combat_elimination(victim: String, attacker: String, cause: StringName, _event: int) -> void:
 	var me := Session.local_user_id()
 	var environmental := cause in Combat.ENVIRONMENTAL_CAUSES
 	if victim == me:
 		if attacker == "":
-			show_notice("You fell into the void." if cause == &"void" else "You were eliminated.")
+			show_notice("You fell into %s." % HAZARD_PLACES.get(cause, "a hazard") if environmental else "You were eliminated.")
 		elif environmental:
-			show_notice("%s knocked you into the void." % _player_name(attacker))
+			show_notice("%s knocked you into %s." % [_player_name(attacker), HAZARD_PLACES.get(cause, "a hazard")])
 		else:
 			show_notice("Eliminated by %s." % _player_name(attacker))
 	# PBZ-057: the local player's own eliminations are announced by HitFeedbackView ("KILL", "RING OUT").

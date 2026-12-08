@@ -96,6 +96,8 @@ pair endless_gen host_endless_gen:client_endless_gen
 E2E_TIMEOUT=300 pair plat_gen host_plat_gen:client_plat_gen
 # PBZ-098 (GEN-09): breaking bridges: one host trigger from a client's feet, the same tile course on both peers, the fall accepted.
 E2E_TIMEOUT=300 pair bridge_gen host_bridge_gen:client_bridge_gen
+# PBZ-099 (CMB-15, GEN-08): lava deaths: alone uncredited, after an enemy hit 11 s earlier credited once, the host's own; one death per contact.
+E2E_TIMEOUT=300 pair lava_gen host_lava_gen:client_lava_gen
 pair teamswitch host_teamswitch:client_teamswitch
 # PBZ-053 (SES-04): death, 3 s countdown at the fixed spawn, no control, no target or obstacle, the next life at the respawn.
 pair respawn host_respawn:client_respawn
@@ -122,6 +124,7 @@ if [ "$P" = "enet" ]; then
 	pair protect_impaired host_protect:client_protect --net-impair=80,30,0.05
 	E2E_TIMEOUT=300 pair plat_gen_impaired host_plat_gen:client_plat_gen --net-impair=80,30,0.05
 	E2E_TIMEOUT=300 pair bridge_gen_impaired host_bridge_gen:client_bridge_gen --net-impair=80,30,0.05
+	E2E_TIMEOUT=300 pair lava_gen_impaired host_lava_gen:client_lava_gen --net-impair=80,30,0.05
 	# PBZ-178 (NET-12, CMB-20): shot broadcast with four players at 20 shots/s under the same impairment;
 	# the eight-player variant is in docs/features/testing_diagnostics.md.
 	E2E_TIMEOUT=300 group shots host_shots client_shots,client_shots,client_shots --e2e-clients=3 --e2e-soak-sec=8 --net-impair=80,30,0.05

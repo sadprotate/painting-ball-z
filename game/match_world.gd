@@ -201,6 +201,13 @@ func is_out_of_bounds(pos: Vector3) -> bool:
 	return not playable_bounds.has_point(pos)
 
 
+## PBZ-099 (GAME.md §4.4 and §9.2): the lethal hazard record (HazardKit) whose volume holds the
+## player position `pos` (its feet), or an empty dictionary. A hand-made map has none; a generated
+## arena answers from its hazard records (GeneratedArena).
+func lethal_hazard(_pos: Vector3) -> Dictionary:
+	return {}
+
+
 ## PBZ-025: the zone of a player position (see Zone).
 func classify(pos: Vector3) -> Zone:
 	if not pos.is_finite() or absf(pos.x) > TECHNICAL_LIMIT or absf(pos.y) > TECHNICAL_LIMIT or absf(pos.z) > TECHNICAL_LIMIT:

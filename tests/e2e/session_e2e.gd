@@ -56,6 +56,7 @@ func _ready() -> void:
 	# PBZ-051: match phases (`_phases`); PBZ-179: the arena lifecycle (`_arena`); PBZ-053: respawns (`_respawn`);
 	# PBZ-097: moving platforms across two peers (`_plat_gen`, a generated arena like every `_gen` role);
 	# PBZ-098: breaking bridges across two peers (`_bridge_gen`, the same timings);
+	# PBZ-099: lava deaths and their attribution across two peers (`_lava_gen`, LAVA_TIMINGS);
 	# PBZ-055: spawn protection (`_protect`); PBZ-073: team switching (`_teamswitch`).
 	var role_name := str(_args.get("--e2e-role", ""))
 	# PBZ-051: every role but the phase and arena duels starts playing at once (developer test
@@ -79,6 +80,9 @@ func _ready() -> void:
 		Session.match_scene_override = TEST_MAP
 	elif role_name.ends_with("_gen"):
 		MatchPhases.test_timings = (PLAT_TIMINGS if role_name.ends_with("_plat_gen") or role_name.ends_with("_bridge_gen") else GEN_TIMINGS).duplicate()
+		if role_name.ends_with("_lava_gen"):
+			MatchPhases.test_timings = LAVA_TIMINGS.duplicate()
+			Balance.active().lava_chance = 1.0  # PBZ-099: on both peers
 		MatchArena.test_seed = GEN_SEED
 		if role_name.ends_with("_plat_gen"):
 			Balance.active().platform_chance = 1.0  # PBZ-097: on both peers, so their generation profiles agree
@@ -186,6 +190,8 @@ func _ready() -> void:
 		"client_plat_gen": ok = await _client_plat_gen()
 		"host_bridge_gen": ok = await _host_bridge_gen()
 		"client_bridge_gen": ok = await _client_bridge_gen()
+		"host_lava_gen": ok = await _host_lava_gen()
+		"client_lava_gen": ok = await _client_lava_gen()
 		"host_respawn": ok = await _host_respawn()
 		"client_respawn": ok = await _client_respawn()
 		"host_protect": ok = await _host_protect()
@@ -7369,3 +7375,208 @@ func _client_bridge_gen() -> bool:
 	if not await _step("bridge: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 60): return false
 	_mark("bridge_lobby", "back")
 	return fell and not Collapses.triggers.has(key)
+
+
+# --- PBZ-099: lethal hazards across two peers (CMB-15, GEN-08) ------------------------------------
+
+## The lava duel's test timings: one long round, a 1 s respawn and no spawn protection (a protected
+## player's death is uncredited, GAME.md §11).
+const LAVA_TIMINGS := {overview = 0.0, countdown = 0.0, round = 240.0, results = 0.5, shop = 0.5, maps = 1, arena = 30.0,
+	respawn = 1.0, protection = 0.0}
+## Seconds between the host's hit and the client's walk into the lava (CMB-15: more than ten).
+const LAVA_DELAY := 11.0
+## Where players stand around a pool: this far beyond its largest radius, on the level ring its site
+## keeps (2 m beyond the nominal radius, generation.md "Hazards and the void boundary").
+const LAVA_RING := 1.2
+const LAVA_MIN_RADIUS := 3.0
+
+
+## The first developer seed from GEN_SEED whose two-player arena at gravity ×1 has a lava pool of at
+## least LAVA_MIN_RADIUS (lava forced on every peer): the same on every peer.
+static func _lava_seed() -> int:
+	for s in 60:
+		var result := ArenaGenerator.standard().generate(GenDescriptor.create(GEN_SEED + s, 2))
+		if result.ok() and is_equal_approx(float(result.definition["gravity"]), 1.0) and (result.definition["hazards"] as Array).any(
+				func(h: Dictionary) -> bool: return HazardKit.radius(h) >= LAVA_MIN_RADIUS):
+			return GEN_SEED + s
+	return GEN_SEED
+
+
+## The first pool of at least LAVA_MIN_RADIUS of the arena this peer holds, or {}.
+func _lava_pool() -> Dictionary:
+	var world := WorldSync.world as GeneratedArena
+	if world == null:
+		return {}
+	for pool: Dictionary in world.hazards:
+		if HazardKit.radius(pool) >= LAVA_MIN_RADIUS:
+			return pool
+	return {}
+
+
+## A point of the level ring around `pool` in the direction `angle` (rad), at its surface height.
+static func _ring_point(pool: Dictionary, angle: float) -> Vector3:
+	var c: Vector3 = pool["center"]
+	var d := HazardKit.radius(pool) + LAVA_RING
+	return Vector3(c.x + cos(angle) * d, c.y, c.z + sin(angle) * d)
+
+
+## The yaw facing the pool's centre from `at`.
+static func _facing_pool(at: Vector3, pool: Dictionary) -> float:
+	var c: Vector3 = pool["center"]
+	var along := Vector3(c.x - at.x, 0.0, c.z - at.z).normalized()
+	return atan2(-along.x, -along.z)
+
+
+## Host: places `user` (body `body`) on the pool's ring at `angle`, facing the lava (no reason: a
+## placement keeps the player's attribution), and waits until it stands there: for the client, by its
+## own states after the teleport (the host's proxy jumps there at once, before the client knows).
+func _lava_place(user: String, body: PlayerCharacter, pool: Dictionary, angle: float) -> bool:
+	var spot := _ring_point(pool, angle)
+	WorldSync.teleport_player(user, spot, _facing_pool(spot, pool))
+	var own := user == Session.local_user_id()
+	return await _step("lava: %s stands on the ring around the pool" % ("the host" if own else "the client"), func() -> bool:
+			return ((own or bool(WorldSync._records.get(user, {}).get("has_seq", false))) and body.grounded
+				and Vector2(body.global_position.x - spot.x, body.global_position.z - spot.z).length() < 0.3 and body.velocity.length() < 0.5), 5)
+
+
+## A death as mark text: victim and attacker as "host", "client" or "", cause, event.
+static func _lava_death_text(d: Array, host: String) -> String:
+	var who := func(user: String) -> String: return "" if user == "" else ("host" if user == host else "client")
+	return "%s:%s:%s:%d" % [who.call(d[0]), who.call(d[1]), d[2], int(d[3])]
+
+
+## PBZ-099 (GAME.md §4.4 and §9.2, CMB-15, GEN-08): lava kills on both peers' terms, decided by the
+## host. On a generated arena with lava (forced on both peers, gravity ×1): (A) the client walks into
+## a pool alone: one uncredited lava death, nothing more while its body is still in the lava;
+## (B) the host hits the client across the pool, the client keeps jumping for 11 s (never 3 s of
+## stable ground) and then walks into the lava: one lava death credited to the host more than ten
+## seconds after its hit, with one environmental elimination event; (C) the host walks into the lava
+## itself: one uncredited death. The client receives the same three announcements.
+func _host_lava_gen() -> bool:
+	MatchArena.test_seed = _lava_seed()
+	if not await _host_until_active(false, false): return false
+	if not await _step("lava: combat on a generated arena with lava", func() -> bool:
+			return (MatchPhases.phase() == PhaseMachine.Phase.COMBAT and not _lava_pool().is_empty() and WorldSync.players.size() == 2
+				and WorldSync.local_player() != null), 40): return false
+	var pool := _lava_pool()
+	var mine := Session.local_user_id()
+	var client := _other_user()
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var proxy: PlayerCharacter = WorldSync.players.get(client)
+	var deaths: Array = []
+	Combat.eliminated.connect(func(victim: String, attacker: String, cause: StringName, event: int) -> void:
+		deaths.append([victim, attacker, String(cause), event]))
+	var scores: Array = []
+	Combat.scored.connect(func(event: Dictionary) -> void:
+		if int(event.kind) == BalanceIds.ScoreEvent.ENVIRONMENTAL_ELIMINATION:
+			scores.append(event))
+	var hits := [0]
+	Combat.knocked.connect(func(attacker: String, target: String, _dv: Vector3) -> void:
+		if attacker == mine and target == client:
+			hits[0] += 1)
+	WorldSync.player_eliminated.connect(func(user: String, _cause: StringName) -> void:
+		if user == mine:
+			me.input.move = Vector2.ZERO)
+	_log("lava: seed %d, %s radius %.1f m at %s (%d pools), gravity ×%s" % [MatchArena.test_seed, str(pool["id"]), HazardKit.radius(pool),
+		str(pool["center"]), (WorldSync.world as GeneratedArena).hazards.size(),
+		GenSelectionStage.gravity_text((WorldSync.world as GeneratedArena).gravity_multiplier_value())])
+	if (await _mark_wait("lava_ready", 30)).strip_edges() != "1": return false
+	var lava_deaths := int(WorldSync.stats.hazard_eliminations)
+	var ok := true
+	# (A) The client walks into the lava alone.
+	var life := GameState.life_of(client)
+	if not await _lava_place(client, proxy, pool, 0.0): return false
+	_mark("lava_go_a")
+	if not await _step("lava (alone): the client walks into the lava", func() -> bool: return deaths.size() >= 1, 10): return false
+	await get_tree().create_timer(1.5).timeout
+	_log("lava (alone): %s" % str(deaths))
+	ok = await _step("lava (alone): one uncredited lava death of the client, a new life, nothing more", func() -> bool:
+			return (deaths.size() == 1 and deaths[0][0] == client and deaths[0][1] == "" and deaths[0][2] == "lava"
+				and int(WorldSync.stats.hazard_eliminations) == lava_deaths + 1 and GameState.life_of(client) == life + 1 and scores.is_empty()), 1) and ok
+	# (B) A hit across the pool, eleven seconds of hopping, then the walk in.
+	if not await _step("lava: the client lives again", func() -> bool: return Respawns.alive(client) and not Respawns.is_respawning(client), 10): return false
+	life = GameState.life_of(client)
+	Builds.set_levels(mine, HITS_LEVELS)
+	Markers.host_refill(mine)
+	if not await _lava_place(client, proxy, pool, 0.5 * PI): return false
+	if not await _lava_place(mine, me, pool, 1.5 * PI): return false
+	var before := int(hits[0])
+	var seq := await _fire_once(me, func() -> void: _aim_ballistic(me, proxy.global_position + Vector3.UP * CHAINS_TORSO))
+	if not await _step("lava: the host's ball hits the client across the pool", func() -> bool: return seq >= 0 and int(hits[0]) > before, 3): return false
+	if not await _step("lava: the client is attributed to the host", func() -> bool: return Combat.attribution.attacker_of(client, life) == mine, 1): return false
+	var hit_at := float(Combat.attribution.entry_of(client).get("at", Session.host_msec()))
+	_mark("lava_hop_b")
+	await get_tree().create_timer(LAVA_DELAY).timeout
+	ok = await _step("lava: still attributed %.0f s after the hit (the client kept jumping)" % LAVA_DELAY, func() -> bool:
+			return Combat.attribution.attacker_of(client, life) == mine, 1) and ok
+	_mark("lava_stop_b")
+	await get_tree().create_timer(0.8).timeout
+	if not await _lava_place(client, proxy, pool, 0.5 * PI): return false
+	_mark("lava_go_b")
+	if not await _step("lava (credited): the client walks into the lava", func() -> bool: return deaths.size() >= 2, 10): return false
+	var after := (Session.host_msec() - hit_at) / 1000.0
+	await get_tree().create_timer(1.5).timeout
+	_log("lava (credited): %s %.1f s after the hit; score events %s" % [str(deaths[-1]), after, str(scores)])
+	ok = await _step("lava (credited): one lava death credited to the host more than 10 s after its hit, one environmental elimination event, nothing more",
+			func() -> bool:
+				return (deaths.size() == 2 and deaths[1][0] == client and deaths[1][1] == mine and deaths[1][2] == "lava" and after >= 10.0
+					and scores.size() == 1 and str(scores[0].actor) == mine and str(scores[0].victim) == client
+					and int(WorldSync.stats.hazard_eliminations) == lava_deaths + 2), 1) and ok
+	# (C) The host walks into the lava itself.
+	if not await _step("lava: the client lives again", func() -> bool: return Respawns.alive(client) and not Respawns.is_respawning(client), 10): return false
+	if not await _lava_place(mine, me, pool, PI): return false
+	me.input.move = Vector2(0, 1)
+	var walked := await _step("lava (host): the host walks into the lava", func() -> bool: return deaths.size() >= 3, 10)
+	me.input.move = Vector2.ZERO
+	if not walked: return false
+	await get_tree().create_timer(1.5).timeout
+	ok = await _step("lava (host): one uncredited lava death of the host, nothing more", func() -> bool:
+			return (deaths.size() == 3 and deaths[2][0] == mine and deaths[2][1] == "" and deaths[2][2] == "lava"
+				and int(WorldSync.stats.hazard_eliminations) == lava_deaths + 3 and scores.size() == 1), 1) and ok
+	_mark("lava_done")
+	var seen := (await _mark_wait("lava_seen", 20)).strip_edges()
+	var expected := ",".join(PackedStringArray(deaths.map(func(d: Array) -> String: return _lava_death_text(d, mine))))
+	_log("lava: the client saw %s; expected %s; %s" % [seen, expected, Combat.describe()])
+	ok = await _step("lava: the client received the same three announcements", func() -> bool: return seen == expected, 1) and ok
+	Session.return_to_lobby()
+	ok = await _step("lava: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 10) and ok
+	ok = ((await _mark_wait("lava_lobby", 20)).strip_edges() == "back") and ok
+	return ok
+
+
+func _client_lava_gen() -> bool:
+	if not await _client_until_active(false, false): return false
+	if not await _step("lava: combat on a generated arena with lava", func() -> bool:
+			return (MatchPhases.phase() == PhaseMachine.Phase.COMBAT and not _lava_pool().is_empty() and WorldSync.players.size() == 2
+				and WorldSync.local_player() != null), 40): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var host := _other_user()
+	var seen := PackedStringArray()
+	Combat.eliminated.connect(func(victim: String, attacker: String, cause: StringName, event: int) -> void:
+		seen.append(_lava_death_text([victim, attacker, String(cause), event], host)))
+	WorldSync.player_eliminated.connect(func(user: String, _cause: StringName) -> void:
+		if user == Session.local_user_id():
+			me.input.move = Vector2.ZERO)
+	_mark("lava_ready")
+	# (A) Walk into the lava when placed.
+	if (await _mark_wait("lava_go_a", 60)) == "null": return false
+	me.input.move = Vector2(0, 1)
+	# (B) Hop until told to stop, then walk in when placed again.
+	if (await _mark_wait("lava_hop_b", 60)) == "null": return false
+	var stop := _dir().path_join("mark_lava_stop_b.txt")
+	var limit := Time.get_ticks_msec() + 30000
+	var hops := 0
+	while not FileAccess.file_exists(stop) and Time.get_ticks_msec() < limit:
+		me.input.press("jump")
+		hops += 1
+		await get_tree().create_timer(0.7).timeout
+	if (await _mark_wait("lava_go_b", 30)) == "null": return false
+	me.input.move = Vector2(0, 1)
+	if (await _mark_wait("lava_done", 60)) == "null": return false
+	_mark("lava_seen", ",".join(seen))
+	_log("lava: %d hops; saw %s" % [hops, ",".join(seen)])
+	if not await _step("lava: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 60): return false
+	_mark("lava_lobby", "back")
+	return seen.size() == 3

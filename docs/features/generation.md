@@ -209,7 +209,7 @@ PBZ-080:
 
 ## Hazards and the void boundary (PBZ-084)
 
-**Purpose (PROCEDURAL_GENERATION.md §2.2 "environmental death boundaries, hazard definitions", §3 step 4 and §6 "Floating islands, holes, cliffs" and "Lava / lethal surfaces", GAME.md §5.6 and §9.2, GEN-05, CMB-16):** every arena has one clear environmental death boundary, and some arenas lethal surfaces, as deterministic data placed after the terrain. Runtime resolution of lava contact and its attribution is PBZ-099; the arena instantiation that hands the boundary to `MatchWorld` and builds the lava's look is PBZ-088 (presentation PBZ-180).
+**Purpose (PROCEDURAL_GENERATION.md §2.2 "environmental death boundaries, hazard definitions", §3 step 4 and §6 "Floating islands, holes, cliffs" and "Lava / lethal surfaces", GAME.md §5.6 and §9.2, GEN-05, CMB-16):** every arena has one clear environmental death boundary, and some arenas lethal surfaces, as deterministic data placed after the terrain. Runtime resolution of lava contact and its attribution: combat.md "Lethal hazards" (PBZ-099, through `GeneratedArena.lethal_hazard`); the arena instantiation that hands the boundary to `MatchWorld` and builds the lava's look is PBZ-088 (presentation PBZ-180).
 
 **Code:** `game/generation/stages/gen_hazard_stage.gd` (`GenHazardStage`, stage `hazards`, stream `hazards`; third in `ArenaGenerator.standard()`), `game/generation/hazard_kit.gd` (`HazardKit`: records, validation, lethal volume and distance queries, shared by later placement stages and the runtime), `GenGeometry.lowest_walkable`, `playable_bounds`, `bounds_aabb`, `piece_of_face`. Configuration: `lava_chance` (0.35) and `lava_max_pools` (4) in BalanceConfig (generation profile, validated; BALANCE.md §9).
 
@@ -227,7 +227,7 @@ PBZ-080:
 - Lava density (`lava_chance`, `lava_max_pools`) is a balance value in the generation profile; pool geometry constants are generator constants (generator version), as for topologies.
 - Lethal volumes are data with exact semantics (prism, 0.3 m above the surface) shared by generator and runtime through `HazardKit`, so spawn and objective placement can avoid exactly what kills.
 
-**Outstanding checks:** in-game lava contact and attribution (PBZ-099), the final lava look and the void presentation (PBZ-180; a development lava look since PBZ-088), hazard density and pool size: HUMAN TEST REQUIRED.
+**Outstanding checks:** the final lava look and the void presentation (PBZ-180; a development lava look since PBZ-088), hazard density and pool size: HUMAN TEST REQUIRED.
 
 ## Ice and water (PBZ-094)
 

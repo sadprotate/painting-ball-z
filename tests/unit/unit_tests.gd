@@ -4908,6 +4908,118 @@ func test_fall_attribution() -> void:
 	MatchPhases.test_timings = saved_respawn
 
 
+## PBZ-099 (GAME.md §4.4 and §9.2, CMB-15, GEN-08): lethal hazards. Every hazard kind is an elimination
+## reason and an environmental cause with a death notice; a generated arena answers lethal_hazard
+## exactly where the lethal volume is (feet on the ground inside the footprint, not just above
+## LETHAL_HEIGHT, not on the walkable ring around it), a hand-made map never. Through Combat a lava
+## death is credited to the last opposing hitter after twelve seconds without three continuous
+## seconds of stable ground (no short timeout), a lone one is uncredited, each with its own event,
+## and only the credited one scores (one environmental elimination event).
+func test_lethal_hazards() -> void:
+	var kinds_ok := WorldSync.HAZARD_REASONS == HazardKit.KINDS
+	for kind: String in HazardKit.KINDS:
+		kinds_ok = (kinds_ok and kind in WorldSync.ELIMINATION_REASONS and StringName(kind) in Combat.ENVIRONMENTAL_CAUSES
+			and StringName(kind) in Combat.CAUSES and MatchHud.HAZARD_PLACES.has(StringName(kind)))
+	check(kinds_ok and MatchHud.HAZARD_PLACES.has(&"void"),
+		"lethal hazards: every hazard kind (%s) is an elimination reason, an environmental cause and has a death notice" % ", ".join(HazardKit.KINDS))
+	# A generated arena with lava (forced, open floors).
+	var cfg := Balance.active()
+	var saved_weights := cfg.topology_weights
+	var saved_chance := cfg.lava_chance
+	cfg.lava_chance = 1.0
+	var weights := PackedFloat64Array()
+	weights.resize(GenTopologyStage.FAMILY_IDS.size())
+	weights.fill(0.0)
+	weights[GenTopologyStage.FAMILY_IDS.find("open")] = 1.0
+	cfg.topology_weights = weights
+	var result: GenResult = null
+	for s in 20:
+		var candidate := ArenaGenerator.standard().generate(GenDescriptor.create(99000 + s * 7, 4))
+		if candidate.ok() and not (candidate.definition["hazards"] as Array).is_empty():
+			result = candidate
+			break
+	cfg.topology_weights = saved_weights
+	cfg.lava_chance = saved_chance
+	if result == null:
+		check(false, "lethal hazards: an open arena with lava in 20 seeds")
+		return
+	var arena := (load(GeneratedArena.SCENE) as PackedScene).instantiate() as GeneratedArena
+	var why := arena.setup(result.descriptor, result.definition, result.summary())
+	var problems := PackedStringArray()
+	for pool: Dictionary in arena.hazards:
+		var c: Vector3 = pool["center"]
+		var ground := c.y - 0.05
+		var ring: Array = pool["points"]
+		var inside := [Vector3(c.x, ground, c.z)]
+		var outside := [Vector3(c.x, c.y + HazardKit.LETHAL_HEIGHT + 0.05, c.z)]
+		for i in ring.size():
+			var q: Vector2 = ring[i]
+			var mid := Vector2(c.x, c.z).lerp(q, 0.8)
+			inside.append(Vector3(mid.x, ground, mid.y))
+			var out := Vector2(c.x, c.z) + (q - Vector2(c.x, c.z)).normalized() * (Vector2(c.x, c.z).distance_to(q) + 0.5)
+			outside.append(Vector3(out.x, ground, out.y))
+		for at: Vector3 in inside:
+			if arena.lethal_hazard(at).get("id") != pool["id"]:
+				problems.append("%s: not lethal at %s" % [pool["id"], str(at)])
+		for at: Vector3 in outside:
+			if not arena.lethal_hazard(at).is_empty():
+				problems.append("%s: lethal at %s" % [pool["id"], str(at)])
+	var hand_made := MatchWorld.new()
+	var hand_made_none := hand_made.lethal_hazard(Vector3.ZERO).is_empty()
+	hand_made.free()
+	check(why == "" and problems.is_empty() and hand_made_none,
+		"lethal hazards: %d lava pool(s) of seed %d lethal on the ground inside their footprint, not just above it nor 0.5 m beyond its edge; a hand-made map has none %s" % [
+			arena.hazards.size(), result.descriptor.seed_value, "; ".join(problems)])
+	arena.free()
+	# Attribution through Combat.
+	var saved_teams := Groups.teams.duplicate()
+	var saved_enabled := Groups.config.teams_enabled
+	var saved_ids := GameState.ids.capture()
+	var was_host := Session.is_host
+	var saved_timings := MatchPhases.test_timings.duplicate()
+	MatchPhases.test_timings = {respawn = 0.0, protection = 0.0}
+	Groups.config.teams_enabled = true
+	Groups.teams = {la = 0, lb = 0, lc = 1}
+	Session.is_host = true
+	Combat._reset()
+	for user: String in ["la", "lb", "lc"]:
+		Session.roster[user] = {name = user}
+		Combat.begin_life(user)
+	var deaths: Array = []
+	var scores: Array = []
+	var listen := func(victim: String, attacker: String, cause: StringName, event: int) -> void: deaths.append([victim, attacker, cause, event])
+	var on_score := func(event: Dictionary) -> void: scores.append(event)
+	Combat.eliminated.connect(listen)
+	Combat.scored.connect(on_score)
+	var now := Session.host_msec()
+	var life_la := GameState.life_of("la")
+	var attributed: bool = Combat.record_impact("lc", "la", now)
+	# Twelve seconds in the air and on the ground, never three seconds of stable ground in a row.
+	var cleared := false
+	for step: Array in [[false, 1000.0], [true, 4000.0], [true, 6500.0], [false, 6600.0], [true, 9000.0], [true, 11900.0], [false, 12000.0]]:
+		cleared = Combat.attribution.ground("la", bool(step[0]), now + float(step[1])) or cleared
+	var held: bool = not cleared and Combat.attribution.attacker_of("la", life_la) == "lc"
+	Combat._on_player_eliminated("la", &"lava")  # la walked into lava twelve seconds after lc's hit
+	Combat._on_player_eliminated("lb", &"lava")  # lb walked in alone
+	var kinds: Array = scores.map(func(e: Dictionary) -> int: return int(e.kind))
+	var ring_outs: Array = scores.filter(func(e: Dictionary) -> bool: return int(e.kind) == BalanceIds.ScoreEvent.ENVIRONMENTAL_ELIMINATION)
+	check(attributed and held and deaths.size() == 2 and deaths[0][0] == "la" and deaths[0][1] == "lc" and deaths[0][2] == &"lava"
+		and deaths[1][0] == "lb" and deaths[1][1] == "" and deaths[1][2] == &"lava" and int(deaths[0][3]) > 0 and int(deaths[1][3]) > int(deaths[0][3])
+		and ring_outs.size() == 1 and str(ring_outs[0].actor) == "lc" and str(ring_outs[0].victim) == "la" and StringName(ring_outs[0].cause) == &"lava"
+		and kinds.size() == 1 and GameState.life_of("la") == life_la + 1 and Combat.attribution.attacker_of("la", life_la + 1) == "",
+		"lethal hazards: lava twelve seconds after an enemy hit (never 3 s of stable ground) credited to the hitter with one environmental elimination event; a lone lava death uncredited and scoreless; own events; a new life without attribution; got %s, score kinds %s" % [str(deaths), str(kinds)])
+	Combat.eliminated.disconnect(listen)
+	Combat.scored.disconnect(on_score)
+	for user: String in ["la", "lb", "lc"]:
+		Session.roster.erase(user)
+	Combat._reset()
+	GameState.ids.restore(saved_ids)
+	Session.is_host = was_host
+	Groups.teams = saved_teams
+	Groups.config.teams_enabled = saved_enabled
+	MatchPhases.test_timings = saved_timings
+
+
 ## PBZ-050 (CMB-19, SCORE-01): one score event per authoritative outcome with a unique id and the
 ## configured parts: hits with headshot, double/triple hit and double-headshot bonuses; one
 ## elimination event per death sharing the announced event id; multi-kill bonuses inside the window

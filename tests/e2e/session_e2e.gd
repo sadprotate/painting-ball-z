@@ -44,10 +44,11 @@ func _ready() -> void:
 	# movement soak roles use it; every other role keeps the inherited test map, whose doors, props and voice devices
 	# it exercises (development-only override, the same on every instance of a run). PBZ-178: the
 	# shot soak (`_shots`) and PBZ-039 duel (`_hits`) too; PBZ-041: the chain duel (`_chains`); PBZ-045: knockback (`_knock`);
-	# PBZ-047: friendly knockback (`_friendly`).
+	# PBZ-047: friendly knockback (`_friendly`); PBZ-048: self-hits (`_self`).
 	var role_name := str(_args.get("--e2e-role", ""))
 	if not (role_name.ends_with("_play") or role_name.ends_with("_auto") or role_name.ends_with("_move") or role_name.ends_with("_fire") or role_name.ends_with("_shots")
-			or role_name.ends_with("_hits") or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly")):
+			or role_name.ends_with("_hits") or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly")
+			or role_name.ends_with("_self")):
 		Session.match_scene_override = TEST_MAP
 	if _args.has("--e2e-with-app"):
 		# Full UI and real world loading (App calls Session.report_loaded itself).
@@ -58,7 +59,7 @@ func _ready() -> void:
 			or str(_args.get("--e2e-role", "")).ends_with("_cycles") or str(_args.get("--e2e-role", "")).ends_with("_authz") or str(_args.get("--e2e-role", "")).ends_with("_group") or str(_args.get("--e2e-role", "")).ends_with("_adverse") \
 			or str(_args.get("--e2e-role", "")).ends_with("_groups") or str(_args.get("--e2e-role", "")).ends_with("_auto") \
 			or role_name.ends_with("_move") or role_name.ends_with("_fire") or role_name.ends_with("_shots") or role_name.ends_with("_hits") \
-			or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly"):
+			or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly") or role_name.ends_with("_self"):
 		Session.state_changed.connect(_load_world_without_app)
 	else:
 		Session.state_changed.connect(func(s: Session.State) -> void:
@@ -120,6 +121,8 @@ func _ready() -> void:
 		"client_knock": ok = await _client_knock()
 		"host_friendly": ok = await _host_friendly()
 		"client_friendly": ok = await _client_friendly()
+		"host_self": ok = await _host_self()
+		"client_self": ok = await _client_self()
 		"host_shots": ok = await _host_shots()
 		"client_shots": ok = await _client_shots()
 	_log("RESULT %s %s" % [role, "PASS" if ok else "FAIL"])
@@ -4636,4 +4639,159 @@ func _client_friendly() -> bool:
 	await _mark_wait("friendly_done", 90)
 	await get_tree().create_timer(0.5).timeout
 	_mark("friendly_applied", "%s|eliminations %d" % [";".join(applied), seen.size()])
+	return true
+
+
+# --- PBZ-048: self-hits (CMB-14) -------------------------------------------------------------------
+
+## Where both stand while a ball is up: the shooter on the lane facing +x, the other player aside.
+const SELF_SHOOTER_POS := Vector3(-5, 0, 36)
+const SELF_ASIDE_POS := Vector3(-12, 0, 30)
+const SELF_PITCH_DEG := 85.0
+
+
+## Host: the feet position at which the descending ball `seq` of `user` passes through the head
+## centre of a standing player (Vector3.INF when the flight is unknown).
+func _self_landing(user: String, seq: int) -> Vector3:
+	var config := PlayerConfig.load_default()
+	for flight: ProjectileFlight in Projectiles._flights:
+		if flight.user == user and flight.seq == seq:
+			var rise := SELF_SHOOTER_POS.y + config.stickman().head_center_height(config.standing_height) - flight.origin.y
+			var gy := -flight.gravity.y
+			var t := (flight.velocity.y + sqrt(maxf(0.0, flight.velocity.y * flight.velocity.y - 2.0 * gy * rise))) / gy
+			var at := flight.position_at(flight.stamp + t * 1000.0)
+			return Vector3(at.x, SELF_SHOOTER_POS.y, at.z)
+	return Vector3.INF
+
+
+## PBZ-048 (GAME.md §4.3, CMB-14): first the host, then the client fires one ball at 85° from the
+## lane; the host then moves the shooter under the ball's descent (its pose history restarts). The
+## ball comes back on the shooter's head: one self-hit, pushing the shooter by exactly the shared
+## formula (its own levels) along the ball's velocity at the contact (downwards); a SELF outcome:
+## counted once, no elimination, the shooter keeps its life. Before it, the shooter hits the other
+## player twice: the self-hit interrupts that chain. The client applies exactly the push sent to it.
+func _host_self() -> bool:
+	if not await _host_until_active(): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var mine := Session.local_user_id()
+	var client := ""
+	for user: String in Session.roster:
+		if user != mine:
+			client = user
+	var ends: Dictionary = {}  # user -> flight results on itself
+	var pushes: Dictionary = {}  # user -> velocity changes sent to itself by its own ball
+	Projectiles.flight_ended.connect(func(user: String, seq: int, result: Dictionary) -> void:
+		_log("self: ball %d of %s ended %s at %s on '%s'" % [seq, _role_of(user, mine), ProjectileFlight.KIND_NAMES[int(result.kind)],
+			str(result.get("point", Vector3.ZERO)), _role_of(str(result.get("target", "")), mine) if str(result.get("target", "")) != "" else ""])
+		if str(result.get("target", "")) == user:
+			ends[user] = ends.get(user, []) + [result])
+	Combat.knocked.connect(func(attacker: String, target: String, dv: Vector3) -> void:
+		if attacker == target:
+			pushes[target] = pushes.get(target, []) + [dv])
+	var announced: Array = []
+	Combat.eliminated.connect(func(victim: String, _attacker: String, _cause: StringName, _event: int) -> void: announced.append(victim))
+	var ok := true
+	for shooter: String in [mine, client]:
+		var other := client if shooter == mine else mine
+		Builds.set_levels(shooter, HITS_LEVELS)
+		Markers.host_refill(shooter)
+		var life := GameState.life_of(shooter)
+		var self_hits := int(Combat.stats.self_hits)
+		# Two enemy hits first (without pushes, so the target stays put): the chain the self-hit must interrupt.
+		Combat.knockback_enabled = false
+		WorldSync.teleport_player(shooter, HITS_HOST_POS, -PI / 2.0)
+		WorldSync.teleport_player(other, HITS_CLIENT_POS, PI / 2.0)
+		var proxy := WorldSync.players[other] as PlayerCharacter
+		if not await _step("self %s: both on the lane" % _role_of(shooter, mine), func() -> bool:
+				return proxy.global_position.distance_to(HITS_CLIENT_POS) < 0.1 and proxy.velocity.length() < 0.05, 5): return false
+		if shooter == mine:
+			for k in 2:
+				await get_tree().create_timer(0.3).timeout
+				await _fire_once(me, func() -> void: _aim_ballistic(me, proxy.global_position + Vector3.UP * CHAINS_TORSO))
+		else:
+			_mark("self_chain")
+			await _mark_wait("self_chained", 30)
+		if not await _step("self %s: the shooter holds a chain of two hits" % _role_of(shooter, mine), func() -> bool:
+				return int(Combat.chains.chain_of(shooter).get("hits", 0)) == 2, 5): return false
+		Combat.knockback_enabled = true
+		# The ball at 85°, then the shooter waits under its descent.
+		var slow := HITS_LEVELS.duplicate()
+		slow.erase(BalanceIds.Upgrade.BARREL_TIER)  # the starting barrel (24 m/s): back within the ball's lifetime
+		Builds.set_levels(shooter, slow)
+		Markers.host_refill(shooter)
+		WorldSync.teleport_player(shooter, SELF_SHOOTER_POS, -PI / 2.0)
+		WorldSync.teleport_player(other, SELF_ASIDE_POS, 0.0)
+		await get_tree().create_timer(0.4).timeout
+		var seq := -1
+		if shooter == mine:
+			seq = await _fire_once(me, func() -> void:
+				me.rotation.y = -PI / 2.0
+				me.pitch = deg_to_rad(SELF_PITCH_DEG))
+		else:
+			_mark("self_fire")
+			seq = int(await _mark_wait("self_fired", 30))
+		if not await _step("self %s: ball %d in flight" % [_role_of(shooter, mine), seq], func() -> bool:
+				return seq >= 0 and _self_landing(shooter, seq).is_finite(), 3):
+			_log("self: flights %s; %s; %s" % [str(Projectiles._flights.map(func(f: ProjectileFlight) -> String: return "%s/%d" % [_role_of(f.user, mine), f.seq])),
+				Projectiles.describe(), Markers.describe()])
+			return false
+		var feet := _self_landing(shooter, seq)
+		await get_tree().create_timer(0.3).timeout
+		WorldSync.teleport_player(shooter, feet, 0.0)
+		_log("self %s: ball %d fired up at %.0f°, the shooter waits at %s" % [_role_of(shooter, mine), seq, SELF_PITCH_DEG, str(feet)])
+		if not await _step("self %s: the ball came back on its shooter" % _role_of(shooter, mine), func() -> bool:
+				return ends.has(shooter) and pushes.has(shooter), 8): return false
+		var hit: Dictionary = ends[shooter][-1]
+		var dv: Vector3 = pushes[shooter][-1]
+		var base := Balance.active().safe_impact_delta_v(0, 0)
+		var expect: Vector3 = (hit.velocity as Vector3).normalized() * base
+		_log("self %s: %s, ball %s at the contact, pushed %s (%.3f m/s); %s" % [_role_of(shooter, mine),
+			ProjectileFlight.KIND_NAMES[int(hit.kind)], str(hit.velocity), str(dv), dv.length(), Combat.describe()])
+		ok = await _step("self %s: one self-hit on the head, the shared formula along the falling ball" % _role_of(shooter, mine), func() -> bool:
+				return (ends[shooter].size() == 1 and pushes[shooter].size() == 1 and int(hit.kind) == ProjectileFlight.Kind.HEAD
+					and dv.distance_to(expect) < 0.001 and dv.y < -0.9 * base), 1) and ok
+		ok = await _step("self %s: a SELF outcome: chain interrupted, no elimination, same life" % _role_of(shooter, mine), func() -> bool:
+				return (int(Combat.stats.self_hits) == self_hits + 1 and Combat.chains.chain_of(shooter).is_empty()
+					and announced.is_empty() and GameState.life_of(shooter) == life), 3) and ok
+	_mark("self_done")
+	var report := (await _mark_wait("self_applied", 20)).split(";", false)
+	var applied_ok := report.size() == 1 and pushes.has(client)
+	if applied_ok:
+		var parts := report[0].split(",")
+		applied_ok = parts.size() == 3 and Vector3(float(parts[0]), float(parts[1]), float(parts[2])).distance_to(pushes[client][0]) < 0.001
+	_log("self: the client applied %s; sent %s" % [str(report), str(pushes.get(client, []))])
+	return ok and await _step("self: the client applied exactly the push its own ball gave it", func() -> bool:
+			return applied_ok and int(Combat.stats.self_knockbacks) == 2, 1)
+
+
+func _role_of(user: String, host_user: String) -> String:
+	return "host" if user == host_user else "client"
+
+
+func _client_self() -> bool:
+	if not await _client_until_active(): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var applied := PackedStringArray()
+	me.impulsed.connect(func(dv: Vector3, _clamped: bool) -> void: applied.append("%.5f,%.5f,%.5f" % [dv.x, dv.y, dv.z]))
+	var host := ""
+	for user: String in WorldSync.players:
+		if user != Session.local_user_id():
+			host = user
+	var proxy := WorldSync.players[host] as PlayerCharacter
+	await _mark_wait("self_chain", 120)
+	applied.clear()  # the host's two hits pushed this player; only its own ball counts below
+	for k in 2:
+		await get_tree().create_timer(0.3).timeout
+		await _fire_once(me, func() -> void: _aim_ballistic(me, proxy.global_position + Vector3.UP * CHAINS_TORSO))
+	_mark("self_chained")
+	await _mark_wait("self_fire", 30)
+	var seq := await _fire_once(me, func() -> void:
+		me.rotation.y = -PI / 2.0
+		me.pitch = deg_to_rad(SELF_PITCH_DEG))
+	_mark("self_fired", str(seq))
+	await _mark_wait("self_done", 30)
+	await get_tree().create_timer(0.5).timeout
+	_mark("self_applied", ";".join(applied))
 	return true

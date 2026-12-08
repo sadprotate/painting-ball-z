@@ -4474,3 +4474,73 @@ func test_friendly_knockback() -> void:
 	Session.is_host = was_host
 	Groups.teams = saved_teams
 	Groups.config.teams_enabled = saved_enabled
+
+
+## PBZ-048 (CMB-14): a ball that comes back to its shooter hits it once armed (clear of its volumes
+## and beyond its reach); fired downwards, through its own arms or while backing away it never
+## does; the self-hit pushes with the shared formula and is a SELF outcome: no chain, no elimination.
+func test_self_hits() -> void:
+	var config := PlayerConfig.load_default()
+	var g := Vector3(0, -12, 0)
+	var still := func(at: Vector3, speed := Vector3.ZERO) -> PoseHistory:
+		var h := PoseHistory.new()
+		for i in 600:
+			var t := float(i) * 1000.0 / 60.0
+			h.record(t, at + speed * t * 0.001, 0.0, 0.0, 0.0)
+		return h
+	var eye := Vector3(0, config.eye_height, 0)
+	var fly := func(velocity: Vector3, targets: Dictionary, until := 8000.0) -> Dictionary:
+		var flight := ProjectileFlight.launch("s", 1, 0.0, eye, velocity, g, 8.0, 0.0, Balance.active().projectile_radius)
+		return flight.advance(null, until, null, targets, config)
+	var up: Dictionary = fly.call(Vector3(0, 24, 0), {"s": still.call(Vector3.ZERO)})
+	check(int(up.get("kind", -1)) == ProjectileFlight.Kind.HEAD and str(up.get("target", "")) == "s" and absf(float(up.get("time", 0.0)) - 4000.0) < 200.0,
+		"self hits: a ball fired straight up falls back on its shooter's head after about 4 s; got %s" % str(up))
+	var down: Dictionary = fly.call(Vector3(0.5, -24, 0), {"s": still.call(Vector3.ZERO)}, 3000.0)
+	var through_arms: Dictionary = fly.call(Vector3(17, -17, 0), {"s": still.call(Vector3.ZERO)}, 3000.0)
+	var ahead: Dictionary = fly.call(Vector3(24, 0, 0), {"s": still.call(Vector3.ZERO), "t": still.call(Vector3(10, 0, 0))})
+	var backing: Dictionary = fly.call(Vector3(24, 0, 0), {"s": still.call(Vector3.ZERO, Vector3(-10, 0, 0))}, 3000.0)
+	check(str(down.get("target", "")) == "" and str(through_arms.get("target", "")) == "" and str(ahead.get("target", "")) == "t"
+		and str(backing.get("target", "")) == "",
+		"self hits: its own body never stops a shot fired downwards, through its arms, ahead or while backing away; got %s / %s / %s / %s" % [
+			str(down.get("target")), str(through_arms.get("target")), str(ahead.get("target")), str(backing.get("target"))])
+	var arming := ProjectileFlight.launch("s", 2, 0.0, eye, Vector3(24, 0, 0), g, 8.0)
+	var history: PoseHistory = still.call(Vector3.ZERO)
+	arming.advance(null, 40.0, null, {"s": history}, config)
+	var near := arming.self_armed
+	arming.advance(null, 120.0, null, {"s": history}, config)
+	check(not near and arming.self_armed, "self hits: the ball arms only once beyond its shooter's reach (%.2f m)" % config.standing_height)
+	# Fired at 85°, the ball comes down 8 m away: the shooter teleported there (its history restarts) is hit.
+	var arc := Vector3(24 * cos(deg_to_rad(85.0)), 24 * sin(deg_to_rad(85.0)), 0)
+	var head_y := config.stickman().head_center_height(config.standing_height)
+	var down_t := (arc.y + sqrt(arc.y * arc.y - 2.0 * 12.0 * (head_y - config.eye_height))) / 12.0
+	var spot := Vector3(arc.x * down_t, 0, 0)
+	var moved := PoseHistory.new()
+	for i in 600:
+		var t := float(i) * 1000.0 / 60.0
+		moved.record(t, Vector3.ZERO if t < 300.0 else spot, 0.0, 0.0, 0.0)
+	var landed: Dictionary = fly.call(arc, {"s": moved})
+	check(str(landed.get("target", "")) == "s" and int(landed.get("kind", -1)) == ProjectileFlight.Kind.HEAD,
+		"self hits: fired at 85°, the ball comes down on its shooter waiting %.1f m away; got %s" % [spot.x, str(landed)])
+	check(Combat.pushes("s", {kind = ProjectileFlight.Kind.HEAD, target = "s"}, true)
+		and Combat.outcome_of("s", {kind = ProjectileFlight.Kind.HEAD, target = "s"}, true, false) == Combat.Outcome.SELF,
+		"self hits: a self-hit pushes and is a SELF outcome")
+	var was_host := Session.is_host
+	Session.is_host = true
+	Builds.set_levels("s", {BalanceIds.Upgrade.KNOCKBACK: 4, BalanceIds.Upgrade.RESISTANCE: 4})
+	var incoming := Vector3(0.2, -24, 0)
+	var push: Vector3 = Combat.impact_for("s", "s", incoming)
+	Builds.set_levels("s", {})
+	check(absf(push.length() - Balance.active().base_impact_delta_v) < 0.0001 and push.normalized().is_equal_approx(incoming.normalized()),
+		"self hits: the shared formula with the shooter's own Knockback and Resistance, along the ball (downwards)")
+	Combat._reset()
+	var eliminations := int(Combat.stats.eliminations)
+	for i in 2:
+		Combat.apply("s", Combat.Outcome.ENEMY_HIT, "e", true)
+	Combat.apply("s", Combat.Outcome.SELF, "s", true)
+	var chain_after := Combat.chains.chain_of("s")
+	for i in 6:
+		Combat.apply("s", Combat.Outcome.SELF, "s", i % 2 == 0)
+	check(chain_after.is_empty() and Combat.chains.chain_of("s").is_empty() and int(Combat.stats.eliminations) == eliminations,
+		"self hits: a self-hit interrupts the shooter's chain (two headshots never become three); repeated self-hits never eliminate")
+	Combat._reset()
+	Session.is_host = was_host

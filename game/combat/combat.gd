@@ -39,9 +39,15 @@ extends Node
 ## chain), so teammates can never eliminate each other however many hits or headshots land, and it
 ## earns no score, money or aura (scoring events, PBZ-050, come only from enemy outcomes). The
 ## relationship is the one at the impact (a team switch in between counts as of the impact).
+## PBZ-048 (GAME.md §4.3, BALANCE.md §4, CMB-14): a ball that comes back to its shooter (falling
+## back, through portals later; ProjectileFlight arms it once clear of its shooter) pushes the shooter
+## with the same formula (its own Knockback and Resistance levels) and is a SELF outcome like a
+## friendly hit: it interrupts the chain, never eliminates, earns nothing. One terminal result per
+## ball, so one impact. A self-push into a fall or hazard is credited only under the last-opponent
+## policy (PBZ-049).
 ## Every peer: `eliminated` announces each combat elimination (the host emits it directly, clients
 ## from `_rpc_eliminated`, reliable).
-## Not yet: self knockback (PBZ-048), scoring events (PBZ-050).
+## Not yet: environmental attribution (PBZ-049), scoring events (PBZ-050).
 ## Chains are transient, like the projectiles they count: they reset with the match world, at any
 ## host change (shots in flight are voided there, so a chain could not continue consistently; a
 ## reset can only lose progress, never create an elimination) and when a session ends.
@@ -50,7 +56,7 @@ extends Node
 ## consecutive headshots).
 signal eliminated(victim: String, attacker: String, cause: StringName, event: int)
 ## Host, PBZ-045: a player impact pushed `target` by `delta_v` (as sent, after the safety limit);
-## PBZ-047: teammates' impacts too (Combat.is_enemy tells them apart).
+## PBZ-047/048: teammates' and the shooter's own impacts too (Combat.is_enemy tells them apart).
 signal knocked(attacker: String, target: String, delta_v: Vector3)
 ## Host: a shooter's chain changed: after an enemy hit {target, hits, heads, eliminated, cause}; when
 ## it was interrupted {target = "", hits = 0, heads = 0, eliminated = false, cause = &"", outcome}.
@@ -72,7 +78,7 @@ var knockback_enabled := true
 var chains := AccuracyChains.new()
 var stats := {enemy_hits = 0, misses = 0, friendly_hits = 0, self_hits = 0, gone_hits = 0, stale_hits = 0, interrupted = 0,
 	eliminations = 0, duplicate_deaths = 0, lives_begun = 0, chains_ended = 0, announced = 0, received = 0, bad_announcements = 0,
-	knockbacks = 0, friendly_knockbacks = 0, knockback_clamps = 0}
+	knockbacks = 0, friendly_knockbacks = 0, self_knockbacks = 0, knockback_clamps = 0}
 var _clamp_logged_msec := -100000
 var _life_since: Dictionary = {}  # host: user -> host ms at which this host began its current life
 var _dead: Dictionary = {}  # host: GameIds.life_key of eliminated lives -> true, oldest first
@@ -102,10 +108,10 @@ func _on_state(state: Session.State) -> void:
 
 ## "chains 2 · enemy hits 14, misses 3, friendly 0, self 0 · 2 interrupted · eliminations 2 (...)" for F3 and tests.
 func describe() -> String:
-	return "chains %d · enemy hits %d, misses %d, friendly %d, self %d, stale %d · %d interrupted · eliminations %d, duplicates %d (announced %d, received %d, refused %d) · knockbacks %d (friendly %d, clamped %d)" % [
+	return "chains %d · enemy hits %d, misses %d, friendly %d, self %d, stale %d · %d interrupted · eliminations %d, duplicates %d (announced %d, received %d, refused %d) · knockbacks %d (friendly %d, self %d, clamped %d)" % [
 		chains.size(), stats.enemy_hits, stats.misses, stats.friendly_hits, stats.self_hits, stats.stale_hits, stats.interrupted,
 		stats.eliminations, stats.duplicate_deaths, stats.announced, stats.received, stats.bad_announcements, stats.knockbacks,
-		stats.friendly_knockbacks, stats.knockback_clamps]
+		stats.friendly_knockbacks, stats.self_knockbacks, stats.knockback_clamps]
 
 
 ## Host: `target` is an opponent of `attacker` (neither itself nor a teammate; FFA: everyone else).
@@ -174,17 +180,20 @@ func _on_impact(user: String, _seq: int, result: Dictionary) -> void:
 	if not pushes(user, result, WorldSync.players.has(target)):
 		return
 	var friendly := Groups.are_teammates(user, target)
-	if knock(user, target, result.get("velocity", Vector3.ZERO)) != Vector3.ZERO and friendly:
-		stats.friendly_knockbacks += 1
+	if knock(user, target, result.get("velocity", Vector3.ZERO)) != Vector3.ZERO:
+		if target == user:
+			stats.self_knockbacks += 1
+		elif friendly:
+			stats.friendly_knockbacks += 1
 
 
-## PBZ-045/047: whether the impact `result` of a ball of `user` pushes its target: a body or head
-## hit on a player in the match world (`present`), an enemy or a teammate alike (friendly boosting,
-## CMB-13); the shooter itself is PBZ-048.
-static func pushes(user: String, result: Dictionary, present: bool) -> bool:
+## PBZ-045/047/048: whether the impact `result` of a ball of `user` pushes its target: a body or
+## head hit on a player in the match world (`present`): an enemy, a teammate (friendly boosting,
+## CMB-13) or the shooter itself (CMB-14) alike.
+static func pushes(_user: String, result: Dictionary, present: bool) -> bool:
 	var kind := int(result.get("kind", -1))
 	var target := str(result.get("target", ""))
-	return (kind == ProjectileFlight.Kind.BODY or kind == ProjectileFlight.Kind.HEAD) and present and target != "" and target != user
+	return (kind == ProjectileFlight.Kind.BODY or kind == ProjectileFlight.Kind.HEAD) and present and target != ""
 
 
 ## PBZ-046: the velocity change of one impact of `attacker` on `target` along `incoming`: the

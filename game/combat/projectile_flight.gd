@@ -11,8 +11,15 @@ extends RefCounted
 ## PBZ-039 (CMB-09): each step also sweeps the ball (radius `radius`) through every other player's
 ## stickman volumes, posed `rewind_ms` before the step's middle (PoseHistory.sweep, lag
 ## compensation); the earlier contact along the step wins, the world on a tie, so a ball never
-## reaches a player through a wall. Head sphere = HEAD, any other volume = BODY. The shooter is
-## never a target. `muzzle_blocked` keeps a shot from starting behind a wall.
+## reaches a player through a wall. Head sphere = HEAD, any other volume = BODY.
+## `muzzle_blocked` keeps a shot from starting behind a wall.
+## PBZ-048 (GAME.md §4.3, CMB-14): a ball can come back to its shooter (fired upwards and falling;
+## through portals, PBZ-102). The shooter is tested on its own ball's time, not rewound: its pose
+## history shares the ball's host-mapped clock and is held at the newest state, so the shooter is
+## where the host last knew it. The ball arms against its shooter only after a whole step stays
+## clear of it: no contact with its volumes and the step's end farther from its eye than its
+## standing height (every volume of the stickman, arms included, lies within that reach). Its own
+## body therefore never stops a shot it fires (from the eye, inside the head), downwards included.
 
 enum Kind { WORLD, BODY, HEAD, OUT, EXPIRED }
 const KIND_NAMES: Array[String] = ["world", "body", "head", "out", "expired"]
@@ -28,6 +35,8 @@ var lifetime_ms := 8000.0
 ## Targets are posed this much earlier than the step (the shooter's view delay at launch).
 var rewind_ms := 0.0
 var radius := 0.0
+## PBZ-048: the ball has cleared its shooter and can now hit it.
+var self_armed := false
 ## Host time (ms) evaluated so far.
 var t := 0.0
 var _started := false
@@ -109,6 +118,9 @@ func advance(space: PhysicsDirectSpaceState3D, to_ms: float, world: MatchWorld, 
 				wall_fraction = a.distance_to(wall.position) / length if length > 1e-6 else 0.0
 		if not targets.is_empty() and config != null:
 			var body := PoseHistory.sweep(targets, config, user, origin, velocity, gravity, stamp, t, t1, rewind_ms, radius)
+			var own := _self_contact(targets.get(user) as PoseHistory, config, t, t1, b)
+			if not own.is_empty() and (body.is_empty() or float(own.t) < float(body.t)):
+				body = own
 			if not body.is_empty() and float(body.t) < wall_fraction:
 				var kind := Kind.HEAD if int(body.part) == StickmanHitboxes.Part.HEAD else Kind.BODY
 				var result := _result(kind, body.point, body.normal, t + (t1 - t) * float(body.t))
@@ -126,6 +138,20 @@ func advance(space: PhysicsDirectSpaceState3D, to_ms: float, world: MatchWorld, 
 		t = t1
 	if t >= end_time():
 		return _result(Kind.EXPIRED, position_at(t), Vector3.ZERO, t)
+	return {}
+
+
+## PBZ-048: the contact of this step with the shooter itself once the ball is armed; arms the ball
+## (for the next step) when the step stayed clear of the shooter's volumes and its end `b` is
+## beyond the shooter's reach. {} otherwise.
+func _self_contact(history: PoseHistory, config: PlayerConfig, t0: float, t1: float, b: Vector3) -> Dictionary:
+	if history == null or history.size() == 0:
+		return {}
+	var hit := PoseHistory.sweep({user: history}, config, "", origin, velocity, gravity, stamp, t0, t1, 0.0, radius)
+	if self_armed:
+		return hit
+	if hit.is_empty() and b.distance_to(history.eye(t1, config)) > config.standing_height:
+		self_armed = true
 	return {}
 
 

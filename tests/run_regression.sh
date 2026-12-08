@@ -74,6 +74,8 @@ pair chains host_chains:client_chains
 pair knock host_knock:client_knock
 # PBZ-047 (CMB-13): teammates push each other with the same formula but never build a chain or eliminate.
 pair friendly host_friendly:client_friendly
+# PBZ-048 (CMB-14): a ball falling back on its shooter pushes it, interrupts its chain and never eliminates.
+pair self host_self:client_self
 # Batch 06 Tasks 27-28 (ENet only: local stalls, cuts and simulated participants; not EOS evidence).
 if [ "$P" = "enet" ]; then
 	E2E_TIMEOUT=700 pair adverse host_adverse:client_adverse
@@ -86,6 +88,7 @@ if [ "$P" = "enet" ]; then
 	pair chains_impaired host_chains:client_chains --net-impair=80,30,0.05
 	pair knock_impaired host_knock:client_knock --net-impair=80,30,0.05
 	pair friendly_impaired host_friendly:client_friendly --net-impair=80,30,0.05
+	pair self_impaired host_self:client_self --net-impair=80,30,0.05
 	# PBZ-178 (NET-12, CMB-20): shot broadcast with four players at 20 shots/s under the same impairment;
 	# the eight-player variant is in docs/features/testing_diagnostics.md.
 	E2E_TIMEOUT=300 group shots host_shots client_shots,client_shots,client_shots --e2e-clients=3 --e2e-soak-sec=8 --net-impair=80,30,0.05

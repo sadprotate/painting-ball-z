@@ -3,7 +3,7 @@ extends RefCounted
 ## PBZ-078 (PROCEDURAL_GENERATION.md §4.2 and §15, GEN-06; generation.md "Modular terrain
 ## pieces"): builds the nodes of an arena definition's terrain pieces (TerrainKit). Render meshes
 ## and collision come from the same geometry: each piece's triangles (TerrainKit.local_triangles)
-## are merged into one ArrayMesh per material and 64 m chunk (shared materials, few draw calls,
+## are merged into one ArrayMesh per material and 64 m chunk of the piece's bounds centre (shared materials, few draw calls,
 ## frustum culling per chunk), and each piece gets one collision shape with exactly that surface:
 ## BoxShape3D for boxes, ConvexPolygonShape3D for wedges and convex prisms, otherwise a
 ## ConcavePolygonShape3D of the very same triangles. Shapes are grouped in one StaticBody3D per
@@ -47,7 +47,10 @@ static func build(pieces: Array, materials: Dictionary = {}) -> Node3D:
 		var xf := TerrainKit.transform_of(piece)
 		var local := TerrainKit.local_triangles(piece)
 		triangles += TerrainKit.triangle_count(piece)
-		var centre := xf.origin
+		var bounds := AABB(xf * local[0], Vector3.ZERO)
+		for v in local:
+			bounds = bounds.expand(xf * v)
+		var centre := bounds.get_center()
 		var key := "%s|%d|%d" % [piece.material, floori(centre.x / CHUNK_SIZE), floori(centre.z / CHUNK_SIZE)]
 		if not surfaces.has(key):
 			surfaces[key] = [str(piece.material), [], []]

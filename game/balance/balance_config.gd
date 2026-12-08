@@ -186,6 +186,10 @@ extends Resource
 @export_range(0.1, 10.0, 0.1, "suffix:m") var size_diameter_step := 0.5
 ## Biome selection weights per BalanceIds.Biome (grassland, snow, rocky, alien, cloud).
 @export var biome_weights: PackedFloat64Array = [1.0, 1.0, 1.0, 1.0, 1.0]
+## PBZ-079 (PROCEDURAL_GENERATION.md §4.2): topology family weights per BalanceIds.Topology (open,
+## irregular, donut, islands, soft mountains, rough mountains, temple, city); families not yet
+## implemented are skipped.
+@export var topology_weights: PackedFloat64Array = [14.0, 12.0, 12.0, 14.0, 12.0, 12.0, 12.0, 12.0]
 
 @export_group("Economy")
 @export var participation_reward := 120
@@ -216,7 +220,8 @@ extends Resource
 func generation_values() -> Dictionary:
 	return {attempts = generation_attempts, work_budget = generation_work_budget,
 		size_weights = [size_weights_2, size_weights_3_4, size_weights_5_6, size_weights_7_8],
-		size_diameters = size_diameters, size_diameter_step = size_diameter_step, biome_weights = biome_weights}
+		size_diameters = size_diameters, size_diameter_step = size_diameter_step, biome_weights = biome_weights,
+		topology_weights = topology_weights}
 
 
 func _init() -> void:
@@ -627,6 +632,9 @@ func validate() -> PackedStringArray:
 	_check_weights(errors, "biome_weights", biome_weights)
 	if biome_weights.size() != BalanceIds.Biome.size():
 		errors.append("biome_weights needs one weight per biome")
+	_check_weights(errors, "topology_weights", topology_weights)
+	if topology_weights.size() != BalanceIds.Topology.size():
+		errors.append("topology_weights needs one weight per topology family")
 	if objective_mode_weights.size() != BalanceIds.ObjectiveMode.size():
 		errors.append("objective_mode_weights needs one weight per objective mode")
 	_check_ascending(errors, "marker_rates", marker_rates, true)

@@ -94,6 +94,19 @@ enum Biome {
 	CLOUD = 4,
 }
 
+## PBZ-079: arena topology families (PROCEDURAL_GENERATION.md §4.2; GenTopologyStage.FAMILY_IDS).
+## A family is selectable once its generation task implements it.
+enum Topology {
+	OPEN = 0,
+	IRREGULAR = 1,
+	DONUT = 2,
+	ISLANDS = 3,
+	SOFT_MOUNTAINS = 4,
+	ROUGH_MOUNTAINS = 5,
+	TEMPLE = 6,
+	CITY = 7,
+}
+
 ## Purchase refusal reasons (shop requests, EQ-11). Codes are stable; text comes from reason_text().
 enum Refusal {
 	OK = 0,

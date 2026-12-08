@@ -5652,6 +5652,99 @@ func test_score_ledger() -> void:
 	Session.is_host = was_host
 
 
+## PBZ-079 (GEN-06): the open, irregular and donut families build valid terrain sized by the
+## selected diameter inside their playable bounds, with the main area and every ramp foot on the
+## floor, a real central void for donuts, variation across seeds, only implemented families chosen
+## by weight, and a plain open fallback.
+func test_gen_topology() -> void:
+	var cfg := Balance.active()
+	var saved := cfg.topology_weights
+	var T := GenTopologyStage
+	var problems: PackedStringArray = []
+	var report: PackedStringArray = []
+	for family: String in ["open", "irregular", "donut"]:
+		var weights := PackedFloat64Array()
+		weights.resize(T.FAMILY_IDS.size())
+		weights.fill(0.0)
+		weights[T.FAMILY_IDS.find(family)] = 1.0
+		cfg.topology_weights = weights
+		var gen := ArenaGenerator.standard()
+		var variety := {}
+		var features := 0
+		var started := Time.get_ticks_usec()
+		var runs := 0
+		for i in 24:
+			var result := gen.generate(GenDescriptor.create(5000 + i * 104729, 2 + i % 7))
+			runs += 1
+			if not result.ok():
+				problems.append("%s seed %d: %s" % [family, i, result.error])
+				continue
+			var def := result.definition
+			var topology: Dictionary = def["topology"]
+			var terrain: Array = def["terrain"]
+			var diameter: float = def["size"]["diameter"]
+			var box := GenGeometry.terrain_aabb(terrain)
+			var extent := maxf(box.size.x, box.size.z)
+			var bounds: Dictionary = def["bounds"]
+			var playable := AABB(bounds["center"] - bounds["size"] * 0.5, bounds["size"])
+			if topology["family"] != family or TerrainKit.terrain_error(terrain) != "":
+				problems.append("%s seed %d: wrong family or invalid terrain" % [family, i])
+			if extent < diameter * 0.75 or extent > diameter * 1.3 or not playable.encloses(box):
+				problems.append("%s seed %d: extent %.1f for diameter %.1f or bounds" % [family, i, extent, diameter])
+			var geo := GenGeometry.of(terrain)
+			for p: Vector3 in def["main_area"]["points"]:
+				if geo.ground_at(p.x, p.z, 50.0, -50.0) == null:
+					problems.append("%s seed %d: main area point %s over a void" % [family, i, p])
+			for p: Vector3 in topology["ramp_feet"]:
+				var ground: Variant = geo.ground_at(p.x, p.z, 50.0, -50.0)
+				if ground == null or absf((ground as Vector3).y) > 0.06:
+					problems.append("%s seed %d: ramp foot %s not on the floor (%s)" % [family, i, p, ground])
+			features += (topology["ramp_feet"] as Array).size() + int(topology.get("mounds", 0))
+			match family:
+				"open":
+					variety[topology["shape"]] = true
+				"irregular":
+					variety[topology["terraces"]] = true
+				"donut":
+					variety[topology["ring_width"]] = true
+					var island: float = topology["island"]
+					var radius: float = (island + float(topology["void"])) * 0.5 if island > 0.0 else float(topology["void"]) * 0.5
+					var misses := 0
+					for k in 24:
+						if geo.ground_at(cos(TAU * k / 24.0) * radius, sin(TAU * k / 24.0) * radius, 50.0, -50.0) == null:
+							misses += 1
+					if misses < 12:
+						problems.append("donut seed %d: central void covered (%d of 24 rays missed)" % [i, misses])
+		report.append("%s: %d variants, %d features, %.1f ms per arena" % [family, variety.size(), features, (Time.get_ticks_usec() - started) / 1000.0 / runs])
+		if variety.size() < 2 or features == 0:
+			problems.append("%s shows no variation (%d variants, %d features)" % [family, variety.size(), features])
+	cfg.topology_weights = saved
+	print("INFO topology: %s" % " · ".join(report))
+	check(problems.is_empty(), "topology: open, irregular and donut arenas are valid, sized, bounded, with ground at their main area and ramp feet on the floor, and varied (%s | %s)"
+		% [" · ".join(report), "; ".join(problems.slice(0, 6))])
+	# Default weights: only implemented families, in proportion.
+	var counts := {}
+	var gen := ArenaGenerator.standard()
+	for i in 240:
+		var result := gen.generate(GenDescriptor.create(900000 + i * 7919, 2 + i % 7))
+		var family: String = result.definition["topology"]["family"] if result.ok() else "failed"
+		counts[family] = int(counts.get(family, 0)) + 1
+	var implemented := T.builders()
+	var share_ok := counts.keys().all(func(f: String) -> bool: return implemented.has(f))
+	var weight_total := 0.0
+	for f: String in implemented:
+		weight_total += saved[T.FAMILY_IDS.find(f)]
+	for f: String in implemented:
+		share_ok = share_ok and absf(float(counts.get(f, 0)) / 240.0 - saved[T.FAMILY_IDS.find(f)] / weight_total) < 0.1
+	check(share_ok, "topology: only implemented families are chosen, by weight (%s)" % str(counts))
+	# Fallback: the plain round open floor.
+	var stages: Array[GenStage] = [GenSelectionStage.new(), GenTopologyStage.new(), GenStage.of("gate", func(ctx: GenContext) -> String: return "" if ctx.fallback else "forced")]
+	var fb := ArenaGenerator.create(stages).generate(GenDescriptor.create(77, 6))
+	check(fb.status == GenResult.Status.FALLBACK and fb.definition["topology"]["family"] == "open" and fb.definition["topology"]["shape"] == "round"
+		and (fb.definition["terrain"] as Array).size() == 1 and fb.definition["topology"]["mounds"] == 0,
+		"topology: the fallback is the plain round open floor")
+
+
 ## PBZ-078 (GEN-06): terrain pieces are validated plain data whose geometry is closed and
 ## outward-wound with the exact volume of each shape; the builder merges meshes per material chunk
 ## and gives every piece one collision shape grouped by surface.
@@ -5886,7 +5979,8 @@ func test_gen_selection() -> void:
 		and S.size_band(7) == 3 and S.size_band(8) == 3 and S.size_band(1) == 0 and S.size_band(12) == 3
 		and S.SIZE_IDS.size() == BalanceIds.SizeClass.size() and S.BIOME_IDS.size() == BalanceIds.Biome.size(),
 		"selection: player-count bands 2, 3–4, 5–6, 7–8; one id per size class and biome")
-	var gen := ArenaGenerator.standard()
+	var selection_only: Array[GenStage] = [GenSelectionStage.new()]
+	var gen := ArenaGenerator.create(selection_only)
 	var samples := 1500
 	var tables: Array = [cfg.size_weights_2, cfg.size_weights_3_4, cfg.size_weights_5_6, cfg.size_weights_7_8]
 	var biome_counts := {}
@@ -5953,7 +6047,8 @@ func test_gen_selection() -> void:
 	var digest := GenProfile.current().digest()
 	cfg.size_weights_2 = PackedFloat64Array([0.0, 0.0, 0.0, 100.0])
 	cfg.biome_weights = PackedFloat64Array([0.0, 0.0, 0.0, 0.0, 1.0])
-	var forced := ArenaGenerator.standard()
+	var forced_stages: Array[GenStage] = [GenSelectionStage.new()]
+	var forced := ArenaGenerator.create(forced_stages)
 	var all_forced := true
 	for i in 30:
 		var r := forced.generate(GenDescriptor.create(i, 2))

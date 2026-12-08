@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`78/177 completed | 44.1% | 0 in progress | 0 blocked | 99 pending | human validation pending: 52 tasks`
+`79/177 completed | 44.6% | 0 in progress | 0 blocked | 98 pending | human validation pending: 53 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 78 | |
+| Completed | 79 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 99 | Includes deferred tasks |
+| Pending (remaining) | 98 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 52 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 53 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 44.1% | |
+| Overall completion | 44.6% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M04 |
-| Current task | PBZ-079 |
-| Last completed task | PBZ-078 |
-| Next eligible task | PBZ-079 |
+| Current task | PBZ-080 |
+| Last completed task | PBZ-079 |
+| Next eligible task | PBZ-080 |
 | Latest checkpoint commit | M04 checkpoint (recorded with PBZ-078; regression on `08a45ef`; Milestones "M04") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -52,14 +52,14 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M02 | Movement and player representation | 15 | 15 | 100.0% |
 | M03 | Weapons and combat primitives | 23 | 23 | 100.0% |
 | M04 | Session lifecycle and economy | 23 | 23 | 100.0% |
-| M05 | Procedural generation foundation | 20 | 5 | 25.0% |
+| M05 | Procedural generation foundation | 20 | 6 | 30.0% |
 | M06 | Hazards, portals and objectives | 19 | 0 | 0.0% |
 | M07 | Multiplayer recovery and integration | 12 | 0 | 0.0% |
 | M08 | Presentation, art and interface | 21 | 0 | 0.0% |
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **78** | **44.1%** |
+| **Total** | | **177** | **79** | **44.6%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -151,8 +151,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-075 | M05 | PBZ-074 | GEN-01 | completed | unit test_gen_streams (reference vectors, known-answer stream values matching an independent implementation, independence, ranges, weights, forks, stable ordering, source scan) + test_gen_descriptor, compile 225/0 | `bd19b95` | none |
 | PBZ-076 | M05 | PBZ-075 | GEN-04 | completed | unit test_gen_stages (order, retries, fallback, failure, work bound, refusals, reproduction, profile limits) + test_gen_descriptor, test_gen_streams, test_balance_* 4/4, compile 229/0 | `d393d2f` | none |
 | PBZ-077 | M05 | PBZ-076 | GEN-02, GEN-06 | completed | unit test_gen_selection (weighted size classes per band with rare extremes, diameters, biome independence, fallback, configuration and profile) + gen/balance tests, compile 230/0 | `30cefc5` | none |
-| PBZ-078 | M05 | PBZ-077 | GEN-06 | completed | unit test_terrain_kit (closed, outward, exact volumes, validation, builder) + test_terrain_collision (physics rays agree with render mesh within 2 mm, walls, gaps) + test_gen_streams, compile 232/0 | (this commit) | none |
-| PBZ-079 | M05 | PBZ-078 | GEN-06 | pending | — | — | — |
+| PBZ-078 | M05 | PBZ-077 | GEN-06 | completed | unit test_terrain_kit (closed, outward, exact volumes, validation, builder) + test_terrain_collision (physics rays agree with render mesh within 2 mm, walls, gaps) + test_gen_streams, compile 232/0 | `bd3e111` | none |
+| PBZ-079 | M05 | PBZ-078 | GEN-06 | completed | unit test_gen_topology (per-family validity, extent, bounds, main area, ramp feet, donut void, variation; implemented-only weighting; fallback) + gen/terrain/balance tests, compile 235/0, arena map reviewed | (this commit) | visual quality of generated layouts (human) |
 | PBZ-080 | M05 | PBZ-079 | GEN-06, GEN-11 | pending | — | — | — |
 | PBZ-081 | M05 | PBZ-080 | GEN-06, GEN-11 | pending | — | — | — |
 | PBZ-082 | M05 | PBZ-081 | GEN-06 | pending | — | — | — |
@@ -352,6 +352,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-076 | GEN-04 | unit `test_gen_stages` (stages in order on fresh contexts, signed definition and resolved descriptor; deterministic retries with recorded stage and reason, no leakage from rejected candidates; forced exhaustion → fallback of the same seed after the configured attempts; fallback rejected → FAILED with every rejection, same seed; runaway stage stopped exactly at the per-candidate work budget; over-budget, unencodable and empty definitions rejected; invalid, other-version and other-settings requests fail without running stages; reproduce() runs only the recorded candidate or fallback and refuses signature mismatch and unresolved descriptors; attempts and budget follow the generation profile) + `test_gen_descriptor`, `test_gen_streams`, `test_balance_*` 4/4 PASS; compile 229/0. No runtime caller yet (standard pipeline has no stages until PBZ-077) | PASS |
 | PBZ-077 | GEN-02, GEN-06 | unit `test_gen_selection` (bands 2/3–4/5–6/7–8; 1500 seeds per band through the standard pipeline: size-class frequencies within 4σ+0.5 % of the table, huge two-player and small eight-player arenas occur, diameters inside class in 0.5 m steps, deterministic; biomes within 3 % of uniform, ≥3 biomes per size class; fallback = most likely class, middle diameter, grassland; forced weights decide; profile digest follows tables and step; invalid tables refused) + `test_gen_stages`, `test_gen_streams`, `test_gen_descriptor`, `test_balance_*` 4/4 PASS; compile 230/0. Visual biome profiles are PBZ-083 | PASS |
 | PBZ-078 | GEN-06 | unit `test_terrain_kit` (box, rotated box, wedge, convex hexagon, concave L, rotated bumpy heightfield, clockwise square: closed surfaces with every directed edge matched once in reverse, outward winding, exact volumes; hulls only where exact; quantization; refusals of sizes, positions, NaN, ids, acoustic, self-intersecting/flat/degenerate polygons, heightfield grids and bases, kinds, piece and triangle budgets; builder: meshes hold every triangle, bodies per surface/acoustic, exact shape per kind) + `test_terrain_collision` (physics: 200+ downward rays inside every piece hit collision and render mesh within 2 mm; sideways rays at box, prism and concave notch walls agree; gaps and the notch miss both) + `test_gen_streams` scan PASS; compile 232/0. Measured: rays within float error of an exactly shared edge of a rotated concave shape can slip through in Jolt (0/475 at 0.01 mm) | PASS |
+| PBZ-079 | GEN-06 | unit `test_gen_topology` (per family 24 seeds over 2–8 players: family, valid terrain, extent 0.75–1.3 × diameter, inside bounds, ground under main-area points, ramp feet on the floor via headless rays, donut voids, variation and features; default weights pick only implemented families in proportion over 240 seeds; plain round open fallback) PASS, about 4–5 ms per arena; `test_gen_selection` (selection-only sweep), `test_gen_stages`, `test_terrain_kit`, `test_balance_validation_and_identity` PASS; compile 235/0; visual: `tools/arena_map.gd` contact sheet (4 seeds × 3 families) reviewed | PASS |
 
 ## Technical decisions
 
@@ -437,6 +438,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-076 | ArenaGenerator runs ordered GenStage objects on a fresh GenContext per candidate; rejection, exhausted work budget (generation_work_budget, a profile value), empty or unencodable definitions reject; the fallback reuses the same stages with ctx.fallback on fallback streams (resolved attempt = candidates tried); total failure returns FAILED without substituting a seed; reproduce() rebuilds only the recorded candidate and checks the signature. PBZ-087 completes the fallback layout choices and diagnostics. |
 | PBZ-077 | Size class is a weighted draw per player-count band (PROCEDURAL_GENERATION §4.1 table in BalanceConfig size_weights_*), diameter uniform within the class (BALANCE §9 boundaries, 0.5 m steps); biome (grassland, snow, rocky, alien, cloud; equal provisional weights) on its own stream. Floating motes, temples and cities are topology/structure families, not biomes. Stages read configuration only from ctx.values (the checked profile). Fallback: most likely class, middle diameter, grassland. |
 | PBZ-078 | Terrain = plain-data pieces (box, wedge, prism, heightfield; 1 mm quantized; surface, material, optional acoustic) with one geometry source (TerrainKit.local_triangles: closed, outward-wound); TerrainBuilder merges flat-shaded meshes per material and 64 m chunk and gives each piece an exact collision shape (box, convex hull, or the same triangles as a backface-colliding concave shape) in one StaticBody3D per surface/acoustic pair. Development colours until PBZ-083. |
+| PBZ-079 | Topology families are registered builders (open, irregular, donut now) chosen by topology_weights among implemented ones; floors float at y = 0 (edges and voids are falls); every raised level has a 20° straight ramp ending in its wall; helper pieces never share coplanar tops with floors. Shape parameters are named generator constants (algorithm identity), balance-relevant choices stay in the profile; generator version stays 1 until the first distributed build. Main area = points + radius. Builder chunks by piece bounds centre. |
 
 ## Outstanding questions
 

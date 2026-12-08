@@ -4338,6 +4338,9 @@ func test_chain_interruptions() -> void:
 
 ## PBZ-044 (CMB-07): one death per life, chains bound to a life, shots fired at an earlier life stale.
 func test_life_bound_deaths() -> void:
+	# PBZ-053: these deaths respawn at once (developer timing), as before the countdown existed.
+	var saved_respawn := MatchPhases.test_timings.duplicate()
+	MatchPhases.test_timings = {respawn = 0.0}
 	var O := Combat.Outcome
 	var hit := {kind = ProjectileFlight.Kind.BODY, target = "b", fired = 1000.0}
 	check(Combat.outcome_of("a", hit, true, false, 1500.0) == O.STALE and Combat.outcome_of("a", hit, true, false, 900.0) == O.ENEMY_HIT
@@ -4377,6 +4380,7 @@ func test_life_bound_deaths() -> void:
 	Combat._reset()
 	GameState.ids.restore(saved)
 	Session.is_host = was_host
+	MatchPhases.test_timings = saved_respawn
 
 
 ## PBZ-045 (CMB-10, CMB-11): the incoming direction is the ball's velocity at the contact (its arc
@@ -4569,6 +4573,9 @@ func test_self_hits() -> void:
 ## change; environmental deaths are credited to it once per life, uncredited without an eligible
 ## opponent; friendly, self and stale impacts never replace it.
 func test_fall_attribution() -> void:
+	# PBZ-053: these deaths respawn at once (developer timing), as before the countdown existed.
+	var saved_respawn := MatchPhases.test_timings.duplicate()
+	MatchPhases.test_timings = {respawn = 0.0}
 	var fa := FallAttribution.new(3.0)
 	fa.hit("v", "a", 1, 1000.0)
 	for i in 1800:  # a 30 s fall, sampled at 60 Hz
@@ -4643,6 +4650,7 @@ func test_fall_attribution() -> void:
 	Session.is_host = was_host
 	Groups.teams = saved_teams
 	Groups.config.teams_enabled = saved_enabled
+	MatchPhases.test_timings = saved_respawn
 
 
 ## PBZ-050 (CMB-19, SCORE-01): one score event per authoritative outcome with a unique id and the
@@ -4651,6 +4659,9 @@ func test_fall_attribution() -> void:
 ## (none after the third, reset by the window and the actor's death); ring-outs credited, uncredited
 ## and non-enemy outcomes silent.
 func test_score_events() -> void:
+	# PBZ-053: these deaths respawn at once (developer timing), as before the countdown existed.
+	var saved_respawn := MatchPhases.test_timings.duplicate()
+	MatchPhases.test_timings = {respawn = 0.0}
 	var b := Balance.active()
 	var E := BalanceIds.ScoreEvent
 	var parts_of := func(chain: Dictionary, head: bool) -> Dictionary: return CombatScoring.hit_parts(chain, head, b)
@@ -4722,6 +4733,7 @@ func test_score_events() -> void:
 	Combat._reset()
 	GameState.ids.restore(saved_ids)
 	Session.is_host = was_host
+	MatchPhases.test_timings = saved_respawn
 
 
 ## PBZ-051 (GAME.md §3, BALANCE.md §2, SES-01, SES-02): the phase machine's transitions and timers
@@ -4991,6 +5003,112 @@ func test_match_arena() -> void:
 	MatchPhases.test_timings = saved_timings
 	if Online.provider:
 		Online.provider.local_user_id = saved_user
+	Session.roster = saved_roster
+	GameState.ids.restore(saved_ids)
+	Session.state = was_state
+	Session.is_host = was_host
+
+
+## PBZ-053: respawn countdowns: wire form and refusals, the countdown and the life beginning at
+## the respawn, zero countdown at once, departures and new arenas, clients following and a new host
+## keeping its own estimate, the HUD line, the developer timing.
+func test_respawns() -> void:
+	var R := Respawns
+	var good := {n = 4, u = {"ua": 2500, "ub": 0}}
+	var hostile: Array = [null, [], {n = -1, u = {}}, {n = 1, u = []}, {n = 1, u = {"ua": -5}}, {n = 1, u = {"ua": 60001}},
+		{n = 1, u = {"": 100}}, {n = 1, u = {5: 100}}, {n = 1.5, u = {}}, {n = 1, u = {"ua": 1.5}}]
+	var refused := hostile.filter(func(h: Variant) -> bool: return Respawns.validate(h) != "")
+	check(Respawns.validate(good) == "" and refused.size() == hostile.size(), "respawns: wire form accepted, %d of %d malformed forms refused" % [
+		refused.size(), hostile.size()])
+	check(MatchPhases.timings_from_args(PackedStringArray(["--respawn-seconds=0"])) == {respawn = 0.0}
+		and MatchPhases.timings_from_args(PackedStringArray(["--respawn-seconds=-2"])).is_empty(), "respawns: the developer countdown from --respawn-seconds")
+	var saved_ids := GameState.ids.capture()
+	var was_host := Session.is_host
+	var was_state := Session.state
+	var saved_roster := Session.roster.duplicate(true)
+	var saved_timings := MatchPhases.test_timings.duplicate()
+	Session.roster.clear()
+	for entry: Array in [["ua", 0], ["ub", 1]]:
+		Session.roster[str(entry[0])] = {user_id = str(entry[0]), name = "n-" + str(entry[0]), order = int(entry[1])}
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	R._reset_state()
+	Combat._reset()
+	var events: Array = []
+	var on_start := func(user: String) -> void: events.append("start " + user)
+	var on_end := func(user: String) -> void: events.append("end " + user)
+	R.respawn_started.connect(on_start)
+	R.respawned.connect(on_end)
+	MatchPhases.test_timings = {respawn = 3.0}
+	var dev := MatchSetup.developer_mode()
+	Combat.begin_life("ua")
+	var life := GameState.life_of("ua")
+	R.host_begin("ua")
+	R.host_begin("ua")  # already counting: no second countdown
+	var counting := R.is_respawning("ua") and not R.alive("ua") and R.alive("ub") and absi(R.left_ms("ua") - 3000) < 50
+	R._process(0.0)
+	var not_yet := R.is_respawning("ua") and GameState.life_of("ua") == life
+	R.counting["ua"] = Time.get_ticks_msec() - 1
+	R._process(0.0)
+	check((not dev or counting) and not_yet and not R.is_respawning("ua") and GameState.life_of("ua") == life + 1
+		and events == ["start ua", "end ua"] and int(R.stats.countdowns) >= 1 and int(R.stats.respawns) >= 1,
+		"respawns: a death counts down %d ms with the same life; the next life begins at the respawn" % R.left_ms("ua"))
+	MatchPhases.test_timings = {respawn = 0.0}
+	events.clear()
+	R.host_begin("ub")
+	check(dev == false or (not R.is_respawning("ub") and events == ["end ub"]), "respawns: a zero countdown respawns at once")
+	MatchPhases.test_timings = {respawn = 3.0}
+	R.host_begin("ua")
+	R.host_begin("ub")
+	Session.state = Session.State.STARTING
+	R._on_match_state(Session.State.STARTING)
+	var launch_cleared := R.counting.is_empty()
+	Session.state = Session.State.ACTIVE
+	R.host_begin("ua")
+	R.host_begin("ub")
+	Session.roster.erase("ub")
+	R._on_roster()
+	var departed := R.is_respawning("ua") and not R.is_respawning("ub")
+	MatchArena.arena_replaced.emit(9)
+	check(launch_cleared and departed and R.counting.is_empty(), "respawns: a match launch, a departure and a new arena end countdowns")
+	Session.roster["ub"] = {user_id = "ub", name = "n-ub", order = 1}
+	# A frozen host respawns nobody until the freeze ends.
+	R.host_begin("ua")
+	R.counting["ua"] = Time.get_ticks_msec() - 1
+	var was_recovering := Session.recovery.phase
+	Session.recovery.phase = RecoveryState.Phase.HOST_TRANSFER
+	var frozen := Session.is_frozen()
+	R._process(0.0)
+	var held := R.is_respawning("ua")
+	Session.recovery.phase = was_recovering
+	R._process(0.0)
+	check(not frozen or (held and not R.is_respawning("ua")), "respawns: nobody respawns while the session is frozen")
+	# A client follows the host's countdowns; older messages are ignored.
+	Session.is_host = false
+	R._reset_state()
+	events.clear()
+	R._restore_state({n = 5, u = {"ua": 2000}}, false)
+	var followed := R.is_respawning("ua") and absi(R.left_ms("ua") - 2000) < 50
+	R._restore_state({n = 4, u = {}}, false)
+	var stale_ignored := R.is_respawning("ua")
+	R._restore_state({n = 6, u = {"ub": 1500}}, false)
+	check(followed and stale_ignored and not R.is_respawning("ua") and R.is_respawning("ub") and events == ["start ua", "end ua", "start ub"],
+		"respawns: a client follows the countdowns, ignoring older messages")
+	# A new host keeps its own estimate and adds only what a newer capture has beyond its replica.
+	R.counting["ub"] = Time.get_ticks_msec() + 700
+	Session.is_host = true
+	R._restore_state({n = 7, u = {"ub": 2900, "ua": 1200}}, true)
+	var own := absi(R.left_ms("ub") - 700) < 50 and absi(R.left_ms("ua") - 1200) < 50
+	R.counting.erase("ua")
+	R._restore_state({n = 3, u = {"ua": 1200}}, true)
+	check(own and not R.is_respawning("ua") and R.serial == 7, "respawns: a new host keeps its own estimate; an older capture adds nothing")
+	R.counting.clear()
+	check(R.hud_text() == "" or R.hud_text() == "GO", "respawns: no countdown line without a countdown")
+	R.respawn_started.disconnect(on_start)
+	R.respawned.disconnect(on_end)
+	R._reset_state()
+	Combat._reset()
+	MatchPhases.test_timings = saved_timings
 	Session.roster = saved_roster
 	GameState.ids.restore(saved_ids)
 	Session.state = was_state

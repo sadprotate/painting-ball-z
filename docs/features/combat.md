@@ -110,7 +110,7 @@ Real EOS delivery: HUMAN TEST REQUIRED.
 - `Combat.apply(user, outcome, target, head)` (host) applies one outcome in firing order; the unit test drives it directly.
 
 **Lives and unique deaths (PBZ-044, CMB-07):**
-- Every death is bound to one life (`GameState` lives, architecture.md "Authoritative identifiers"). The host begins a player's first life when it first enters the match world (`WorldSync.player_added`, life 0) and the next one at every death, combat or void (`_on_player_eliminated`). Until the death state exists, the new life begins at once; PBZ-053 moves it to the respawn after the countdown. A returning player keeps its life. `Combat.begin_life(user)` records the host time it began (`_life_since`).
+- Every death is bound to one life (`GameState` lives, architecture.md "Authoritative identifiers"). The host begins a player's first life when it first enters the match world (`WorldSync.player_added`, life 0) and the next one at the respawn after every death, combat or void (`_on_player_eliminated` starts the countdown, `Respawns` begins the life when it ends; PBZ-053, match.md "Death and respawn"; developer timing `respawn = 0`: at once). A returning player keeps its life. `Combat.begin_life(user)` records the host time it began (`_life_since`).
 - Chains are bound to one life of their target (`AccuracyChains` chain `{target, life, hits, heads}`); a hit on another life starts a new chain.
 - Flight results carry `fired` (the shot's stamp). An enemy hit from a shot fired before the target's current life began is STALE: counted (`stats.stale_hits`), it interrupts like a hit on another target and never counts. Balls in flight at a death therefore cannot touch the next life, and a later attacker's final shot at a dying target gives no second death.
 - A life dies at most once: `_dead` remembers eliminated lives (`GameIds.life_key`; `MAX_DEAD_LIVES` 1024, oldest forgotten), and `_eliminate` refuses an elimination of a dead or non-current life (`stats.duplicate_deaths`). One death, one credit.
@@ -124,7 +124,7 @@ Real EOS delivery: HUMAN TEST REQUIRED.
 - Each enemy hit goes to `AccuracyChains.enemy_hit(attacker, target, head)` (`game/combat/accuracy_chains.gd`, plain data). A hit on the chain's target continues the chain; a hit on another enemy starts a new chain at one. `chain_changed(attacker, {target, hits, heads, eliminated, cause})` reports each change.
 - The eliminating hit closes the chain, so the shooter's next shot starts from nothing. The elimination:
   - takes one `GameState.host_next_event()` id;
-  - calls `WorldSync.eliminate(victim, cause)`: counted in `stats.hit_eliminations`, teleport reason "hits" or "headshots", `player_eliminated(victim, cause)` on the host and on the victim's machine; until the death state exists (PBZ-044, PBZ-053) the victim returns to its spawn at once, as void falls do;
+  - calls `WorldSync.eliminate(victim, cause)`: counted in `stats.hit_eliminations`, teleport reason "hits" or "headshots", `player_eliminated(victim, cause)` on the host and on the victim's machine; the victim goes to its fixed assigned spawn and counts down to its respawn there, as after void falls (PBZ-053);
   - is announced to every client with `_rpc_eliminated(event, victim, attacker, cause)` (reliable). Clients check the ids and the cause.
 - Every peer emits `eliminated(victim, attacker, cause, event)`. The HUD shows "Eliminated by …" / "You eliminated …" as placeholder text until the kill feed and announcer (PBZ-148).
 - Any elimination of a player (hits or void) and its departure (`WorldSync.player_removed`) end the chains aimed at it and its own (`AccuracyChains.end_player`). A second attacker's unfinished chain therefore cannot carry into the next life.
@@ -239,7 +239,7 @@ Real EOS and how knockback feels: HUMAN TEST REQUIRED.
 - Stats: `attributed`, `attributions_cleared`, `environmental`, `environmental_credited`; F3 "environmental (credited)", "attributions (cleared)".
 - HUD (placeholder until PBZ-148): "X knocked you into the void." / "You fell into the void." / "You knocked X into the void." The former owner-side void notice from `WorldSync.player_eliminated` is gone, so each death gives one notice.
 - Attribution is transient like the chains: reset with the match world and at a host change. A fall in progress during a migration then becomes uncredited, never wrongly credited (documented safe reconciliation; the recovery tasks, M07, verify it).
-- Spawn protection (PBZ-053 onwards) blocks other players' pushes, so a protected player cannot be attributed; a hazard death during protection is uncredited.
+- A respawning player (PBZ-053) is neither hit nor pushed. Spawn protection (PBZ-055) blocks other players' pushes, so a protected player cannot be attributed; a hazard death during protection is uncredited.
 
 **Tests:**
 - Unit `test_fall_attribution`:

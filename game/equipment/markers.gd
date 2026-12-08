@@ -447,6 +447,8 @@ func host_fire(user: String, peer: int, seq: int, stamp: int, origin: Vector3, d
 	if player != null and Session.state == Session.State.ACTIVE and not Session.is_frozen() and not Session.is_away(user):
 		if not MatchPhases.fire_allowed(float(stamp)):
 			reason = ShotClock.Refusal.OUT_OF_ROUND  # PBZ-051: before the start, after the round's end, between rounds
+		elif Respawns.is_respawning(user):
+			reason = ShotClock.Refusal.RESPAWNING  # PBZ-053: no control during the countdown
 		else:
 			reason = clock.check(seq, float(stamp), now, loadout.shot_interval() * 1000.0, float(Product.online("shot_max_age_ms", 1000.0)),
 				float(Product.online("shot_max_lead_ms", 150.0)))

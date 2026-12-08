@@ -19,10 +19,11 @@ extends RefCounted
 ## NOT_IN_ZONE (PBZ-035): a gas refill away from the player's spawn refill zone; OUT_OF_ROUND
 ## (PBZ-051): fired outside live play (before the start, after the round's end, between rounds).
 enum Refusal { OK, REPEATED, TOO_FAST, TOO_OLD, AHEAD, NOT_PLAYING, BAD_AIM, BAD_ORIGIN, EMPTY, NO_GAS, BEFORE_REFILL, NOT_IN_ZONE,
-	OUT_OF_ROUND }
+	OUT_OF_ROUND, RESPAWNING }
 const REFUSAL_TEXT: Array[String] = ["accepted", "repeated or out-of-order shot", "faster than the marker allows",
 	"too old", "stamped ahead of the host's clock", "player not in play", "invalid aim direction", "fired from an implausible position",
-	"hopper empty", "gas tank empty", "stamped before the last refill", "not in its refill zone", "outside live play"]
+	"hopper empty", "gas tank empty", "stamped before the last refill", "not in its refill zone", "outside live play",
+	"counting down to a respawn"]
 ## Whole-millisecond stamps: spacing may be up to this much shorter than the exact interval.
 const SPACING_TOLERANCE_MS := 1.0
 

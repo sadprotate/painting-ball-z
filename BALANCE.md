@@ -25,7 +25,7 @@ Use one authoritative gameplay configuration registry or typed resources, consis
 | Round results display | 8 s | Initial (PBZ-051: not specified before; frozen round result between the round and the shop) |
 | Initial shopping | None | Fixed |
 | Initial wallet | 0 spendable before round one | Policy consistent with no initial shop |
-| Respawn countdown | 3 s | Fixed |
+| Respawn countdown | 3 s | Fixed (`respawn_seconds`, applied by PBZ-053) |
 | Spawn protection after respawn | 3 s, ends upon firing | Fixed |
 | Fall attribution: stable-ground recovery time | 3 s | Initial (owner-approved policy, §7.1) |
 | Arena loading wait before the overview (GEN-17) | 45 s | Initial (owner-approved policy; `arena_load_timeout_seconds`, applied by PBZ-179: late loaders join when ready) |

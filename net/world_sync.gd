@@ -35,7 +35,7 @@ var arena_tag := ""
 var players: Dictionary = {}  # user_id -> PlayerCharacter
 var stats := {states_sent = 0, states_received = 0, relays_sent = 0, corrections = 0, recoveries = 0,
 	interactions = 0, refused = 0, prop_packets = 0, impulses = 0, impulse_clamps = 0, void_eliminations = 0,
-	hit_eliminations = 0}
+	hit_eliminations = 0, respawning_deaths = 0}
 ## World entities by wire index (sorted by net_id).
 var entities: Array[Node] = []
 
@@ -353,7 +353,7 @@ func _rpc_state(bytes: PackedByteArray) -> void:
 	var problem := _validate(rec, s, move, user_id)
 	var back: Vector3 = rec.pos
 	if problem == "":
-		problem = hold_problem(rec, s.pos, not MatchPhases.controls_live(), Time.get_ticks_msec())
+		problem = hold_problem(rec, s.pos, not MatchPhases.controls_live() or Respawns.is_respawning(user_id), Time.get_ticks_msec())
 		if problem != "":
 			# PBZ-051: back to the hold's anchor itself. The last accepted state may lie up to the
 			# tolerance away, and a correction there would let repeated forged moves creep.
@@ -856,18 +856,21 @@ func eliminate_void(user_id: String) -> void:
 
 ## Host: a gameplay elimination (cause in ELIMINATION_REASONS: &"void" PBZ-025, &"hits" PBZ-041,
 ## &"headshots" PBZ-042),
-## announced with player_eliminated (the owner gets it with the teleport). Until the death and
-## respawn rules exist (life resolution PBZ-044, environmental attribution PBZ-049, countdown and
-## protection PBZ-053) the player returns to its assigned spawn at once; those tasks replace this step.
+## announced with player_eliminated (the owner gets it with the teleport). PBZ-053: the player goes
+## to its fixed assigned spawn (GAME.md §11: never another one), where it counts down to its respawn
+## (Respawns, started by Combat); a respawning player cannot be eliminated again.
 func eliminate(user_id: String, cause: StringName) -> void:
 	if not Session.is_host or world == null or not players.has(user_id) or not String(cause) in ELIMINATION_REASONS:
+		return
+	if Respawns.is_respawning(user_id):
+		stats.respawning_deaths += 1
 		return
 	if cause == &"void":
 		stats.void_eliminations += 1
 	else:
 		stats.hit_eliminations += 1
 	release_objects_of(user_id)
-	var spawn := world.recovery_spawn(user_id)
+	var spawn := world.spawn_transform(world.assigned_spawn(user_id))
 	teleport_player(user_id, spawn.origin, spawn.basis.get_euler().y, String(cause))
 	if user_id != Session.local_user_id():
 		player_eliminated.emit(user_id, cause)
@@ -915,8 +918,8 @@ func _host_interact(user_id: String, entity: Node, point: Vector3) -> void:
 	var player: PlayerCharacter = players.get(user_id)
 	if player == null or not entity.is_in_group(&"interactable"):
 		return
-	if Session.is_frozen() or not MatchPhases.controls_live() or not Session.roster.get(user_id, {}).get("loaded", false) \
-			or not _request_allowed(user_id):
+	if Session.is_frozen() or not MatchPhases.controls_live() or Respawns.is_respawning(user_id) \
+			or not Session.roster.get(user_id, {}).get("loaded", false) or not _request_allowed(user_id):
 		stats.refused += 1
 		return  # the session is frozen, the match holds (PBZ-051), this player is still synchronizing, or requests too fast
 	var problem := check_reach(player, entity, point)

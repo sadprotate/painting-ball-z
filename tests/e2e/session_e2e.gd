@@ -47,18 +47,23 @@ func _ready() -> void:
 	# it exercises (development-only override, the same on every instance of a run). PBZ-178: the
 	# shot soak (`_shots`) and PBZ-039 duel (`_hits`) too; PBZ-041: the chain duel (`_chains`); PBZ-045: knockback (`_knock`);
 	# PBZ-047: friendly knockback (`_friendly`); PBZ-048: self-hits (`_self`); PBZ-049: environmental attribution (`_falls`);
-	# PBZ-051: match phases (`_phases`); PBZ-179: the arena lifecycle (`_arena`).
+	# PBZ-051: match phases (`_phases`); PBZ-179: the arena lifecycle (`_arena`); PBZ-053: respawns (`_respawn`).
 	var role_name := str(_args.get("--e2e-role", ""))
 	# PBZ-051: every role but the phase and arena duels starts playing at once (developer test
 	# timings: no overview or countdown, an hour-long round); those two run short real phases.
-	MatchPhases.test_timings = {overview = 0.0, countdown = 0.0, round = 3600.0}
+	# PBZ-053: and respawns at once, so the combat duels keep their targets in play; the respawn
+	# duel uses the configured countdown.
+	MatchPhases.test_timings = {overview = 0.0, countdown = 0.0, round = 3600.0, respawn = 0.0}
 	if role_name.ends_with("_phases"):
 		MatchPhases.test_timings = PHASES_TIMINGS.duplicate()
 	elif role_name.ends_with("_arena"):
 		MatchPhases.test_timings = ARENA_TIMINGS.duplicate()
+	elif role_name.ends_with("_respawn"):
+		MatchPhases.test_timings = RESPAWN_TIMINGS.duplicate()
 	if not (role_name.ends_with("_play") or role_name.ends_with("_auto") or role_name.ends_with("_move") or role_name.ends_with("_fire") or role_name.ends_with("_shots")
 			or role_name.ends_with("_hits") or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly")
-			or role_name.ends_with("_self") or role_name.ends_with("_falls") or role_name.ends_with("_phases") or role_name.ends_with("_arena")):
+			or role_name.ends_with("_self") or role_name.ends_with("_falls") or role_name.ends_with("_phases") or role_name.ends_with("_arena")
+			or role_name.ends_with("_respawn")):
 		Session.match_scene_override = TEST_MAP
 	if _args.has("--e2e-with-app"):
 		# Full UI and real world loading (App calls Session.report_loaded itself).
@@ -70,7 +75,7 @@ func _ready() -> void:
 			or str(_args.get("--e2e-role", "")).ends_with("_groups") or str(_args.get("--e2e-role", "")).ends_with("_auto") \
 			or role_name.ends_with("_move") or role_name.ends_with("_fire") or role_name.ends_with("_shots") or role_name.ends_with("_hits") \
 			or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly") or role_name.ends_with("_self") \
-			or role_name.ends_with("_falls") or role_name.ends_with("_phases") or role_name.ends_with("_arena"):
+			or role_name.ends_with("_falls") or role_name.ends_with("_phases") or role_name.ends_with("_arena") or role_name.ends_with("_respawn"):
 		Session.state_changed.connect(_load_world_without_app)
 		MatchArena.arena_requested.connect(_load_arena_without_app)  # PBZ-179: a new round's arena
 	else:
@@ -141,6 +146,8 @@ func _ready() -> void:
 		"client_phases": ok = await _client_phases()
 		"host_arena": ok = await _host_arena()
 		"client_arena": ok = await _client_arena()
+		"host_respawn": ok = await _host_respawn()
+		"client_respawn": ok = await _client_respawn()
 		"host_shots": ok = await _host_shots()
 		"client_shots": ok = await _client_shots()
 	_log("RESULT %s %s" % [role, "PASS" if ok else "FAIL"])
@@ -5354,4 +5361,189 @@ func _client_arena() -> bool:
 	await get_tree().create_timer(0.5).timeout
 	_mark("arena_lobby", "%s|%d" % [WorldSync.arena_tag, MatchArena.local_serial])
 	return ok
+
+
+# --- PBZ-053: death and respawn (SES-04) ---------------------------------------------------------------
+
+## Instant play with the configured 3 s respawn countdown (developer test timings).
+const RESPAWN_TIMINGS := {overview = 0.0, countdown = 0.0, round = 3600.0, respawn = 3.0}
+const RESPAWN_HUD := "Respawning in 3,Respawning in 2,Respawning in 1,GO,"
+
+
+## PBZ-053 (GAME.md §11, SES-04): the client dies twice: in the void (environmental), then by five
+## hits of the host (direct). Each time the host checks that it waits at its fixed assigned spawn for
+## exactly the countdown with the same life, blinking, as no target (two balls through it: no hit, no
+## push) and no obstacle (the host stands inside it), that it cannot die again meanwhile, and that the
+## next life begins at the respawn and can be hit again. The client checks it was held (no movement,
+## no fire), that a forged shot was refused RESPAWNING, the HUD countdown 3, 2, 1, GO, and that it
+## moves again after the respawn.
+func _host_respawn() -> bool:
+	if not await _host_until_active(): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var mine := Session.local_user_id()
+	var client := ""
+	for user: String in Session.roster:
+		if user != mine:
+			client = user
+	var proxy := WorldSync.players[client] as PlayerCharacter
+	var world := WorldSync.world
+	var spawn := world.spawn_transform(world.assigned_spawn(client)).origin
+	var started: Array = []
+	var ended: Array = []
+	Respawns.respawn_started.connect(func(user: String) -> void:
+		if user == client:
+			started.append(Time.get_ticks_msec())
+	)
+	Respawns.respawned.connect(func(user: String) -> void:
+		if user == client:
+			ended.append(Time.get_ticks_msec())
+	)
+	var deaths: Array = []
+	Combat.eliminated.connect(func(victim: String, attacker: String, cause: StringName, _event: int) -> void:
+		if victim == client:
+			deaths.append([attacker, String(cause)])
+	)
+	var phase := ["countdown"]
+	var on_client: Array = []  # [phase, result kind] of the host's balls on the client
+	Projectiles.shot_resolved.connect(func(user: String, _seq: int, result: Dictionary) -> void:
+		if user == mine and str(result.get("target", "")) == client:
+			on_client.append([phase[0], int(result.get("kind", -1))])
+	)
+	var pushes := [0]
+	Combat.knocked.connect(func(_attacker: String, target: String, _dv: Vector3) -> void:
+		if target == client:
+			pushes[0] += 1
+	)
+	Builds.set_levels(mine, HITS_LEVELS)
+	Markers.host_refill(mine)
+	var flat := Vector3(-spawn.x, 0.0, -spawn.z).normalized()
+	var spot := spawn + flat * 8.0
+	WorldSync.teleport_player(mine, spot, atan2(flat.x, flat.z))
+	await get_tree().create_timer(0.3).timeout
+	_mark("respawn_ready")
+	var life := GameState.life_of(client)
+	# (1) An environmental death: the client drops into the void.
+	WorldSync.teleport_player(client, FALLS_OUT_POS, 0.0)
+	if not await _step("respawn: the void death starts the countdown", func() -> bool:
+			return Respawns.is_respawning(client) and started.size() == 1 and deaths.size() == 1, 8): return false
+	await get_tree().physics_frame
+	var at_spawn := proxy.global_position.distance_to(spawn)
+	var held_life: bool = GameState.life_of(client) == life and Combat.is_dead(client, life)
+	var aim := func() -> void: _aim_ballistic(me, proxy.global_position + Vector3.UP * CHAINS_TORSO)
+	var fired := 0
+	for _i in 2:
+		if await _fire_once(me, aim) >= 0:
+			fired += 1
+	await get_tree().create_timer(0.3).timeout
+	var deaths_before := deaths.size()
+	var refused: int = WorldSync.stats.respawning_deaths
+	WorldSync.eliminate_void(client)  # a second death while respawning is refused
+	var once: bool = deaths.size() == deaths_before and WorldSync.stats.respawning_deaths == refused + 1
+	var toggles := 0
+	var was := proxy.rig.visible
+	var blink_until := Time.get_ticks_msec() + 600
+	while Time.get_ticks_msec() < blink_until:
+		await get_tree().process_frame
+		if proxy.rig.visible != was:
+			toggles += 1
+			was = proxy.rig.visible
+	WorldSync.teleport_player(mine, proxy.global_position, 0.0)  # the host stands inside it
+	await get_tree().create_timer(0.3).timeout
+	var inside := Vector2(me.global_position.x - proxy.global_position.x, me.global_position.z - proxy.global_position.z).length()
+	var during: bool = Respawns.is_respawning(client) and proxy.respawning and proxy.collision_layer == 0
+	_log("respawn: at the spawn %.2f m, same life %s, %d balls fired through it: results on it %s, pushes %d, second death refused %s, %d blinks, host inside it %.2f m, still respawning %s" % [
+		at_spawn, str(held_life), fired, str(on_client), pushes[0], str(once), toggles, inside, str(during)])
+	var ok := await _step("respawn: waiting at the fixed spawn with the same life, blinking, no target, no obstacle, no second death", func() -> bool:
+			return (at_spawn < 0.5 and held_life and fired == 2 and on_client.is_empty() and pushes[0] == 0 and once and toggles >= 2
+				and inside < 0.2 and during), 1)
+	WorldSync.teleport_player(mine, spot, atan2(flat.x, flat.z))
+	if not await _step("respawn: respawned", func() -> bool: return ended.size() == 1, 5): return false
+	var waited: int = int(ended[0]) - int(started[0])
+	_log("respawn: the void countdown lasted %d ms; life %d -> %d" % [waited, life, GameState.life_of(client)])
+	ok = await _step("respawn: after exactly the countdown, a new life, collision and visibility back", func() -> bool:
+			return (waited >= 2950 and waited < 3400 and GameState.life_of(client) == life + 1 and not proxy.respawning
+				and proxy.collision_layer == PlayerCharacter.PLAYER_LAYER and proxy.rig.visible), 1) and ok
+	# (2) A direct elimination: the host hits it until five consecutive hits eliminate it.
+	phase[0] = "live"
+	await get_tree().create_timer(0.3).timeout
+	Combat.knockback_enabled = false
+	var shots := 0
+	while deaths.size() < 2 and shots < 10:
+		if await _fire_once(me, aim) >= 0:
+			shots += 1
+		await get_tree().create_timer(0.35).timeout
+	Combat.knockback_enabled = true
+	var hit_after := on_client.filter(func(e: Array) -> bool: return e[0] == "live").size()
+	_log("respawn: %d shots after the respawn, %d on the client; deaths %s" % [shots, hit_after, str(deaths)])
+	ok = await _step("respawn: the respawned client is a target again; five hits eliminate it", func() -> bool:
+			return deaths.size() == 2 and deaths[1][0] == mine and deaths[1][1] == "hits" and hit_after >= 5, 3) and ok
+	var second_life := GameState.life_of(client)
+	if not await _step("respawn: the direct elimination starts the countdown", func() -> bool:
+			return started.size() == 2 and Respawns.is_respawning(client), 3): return false
+	await get_tree().physics_frame
+	var at_spawn2 := proxy.global_position.distance_to(spawn)
+	if not await _step("respawn: respawned again", func() -> bool: return ended.size() == 2, 5): return false
+	var waited2: int = int(ended[1]) - int(started[1])
+	_log("respawn: the direct countdown lasted %d ms at %.2f m from the spawn" % [waited2, at_spawn2])
+	ok = await _step("respawn: the second countdown at the fixed spawn, then a new life", func() -> bool:
+			return at_spawn2 < 0.5 and waited2 >= 2950 and waited2 < 3400 and GameState.life_of(client) == second_life + 1, 1) and ok
+	_mark("respawn_done")
+	var seen := (await _mark_wait("respawn_seen", 30)).strip_edges().split("|")
+	_log("respawn: the client reported %s" % str(seen))
+	return await _step("respawn: the client was held, its forged shot refused, the HUD counted down, it moves again", func() -> bool:
+			return seen.size() == 4 and seen[0] == "held" and seen[1] == "refused" and seen[2] == RESPAWN_HUD and seen[3] == "moves", 1) and ok
+
+
+func _client_respawn() -> bool:
+	if not await _client_until_active(): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var mine := Session.local_user_id()
+	var counts := [0, 0]
+	Respawns.respawn_started.connect(func(user: String) -> void:
+		if user == mine:
+			counts[0] += 1
+	)
+	Respawns.respawned.connect(func(user: String) -> void:
+		if user == mine:
+			counts[1] += 1
+	)
+	var refused: Array = []
+	Markers.local_refused.connect(func(_seq: int, reason: int) -> void: refused.append(reason))
+	var hud: Array = []
+	var sample := func() -> void:
+		if int(counts[0]) < 1:
+			return
+		var text := Respawns.hud_text()
+		if hud.is_empty():
+			hud.append(text)
+		elif str(hud[-1]) != text and not (int(counts[1]) >= 1 and str(hud[-1]) == ""):
+			hud.append(text)
+	get_tree().process_frame.connect(sample)
+	await _mark_wait("respawn_ready", 60)
+	if not await _step("respawn: counting down after the first death", func() -> bool: return counts[0] == 1, 10): return false
+	# The countdown (reliable session message) may arrive before the teleport to the spawn (a gameplay
+	# message, delayed by the impairment): measure from the spawn.
+	var spawn := WorldSync.world.spawn_transform(WorldSync.world.assigned_spawn(mine)).origin
+	if not await _step("respawn: at the spawn", func() -> bool: return me.global_position.distance_to(spawn) < 0.5, 3): return false
+	var tried: Array = await _push_and_fire(me, 0.6)
+	var held: bool = float(tried[0]) < 0.05 and int(tried[1]) == 0 and me.respawning and me.collision_layer == 0
+	Markers.fire_local(me, Session.host_msec())  # a modified client fires anyway
+	var forged_refused := await _step("respawn: the forged shot is refused", func() -> bool:
+			return refused.has(ShotClock.Refusal.RESPAWNING), 3)
+	_log("respawn: while counting down moved %.3f m, fired %d; refusals %s" % [float(tried[0]), int(tried[1]), str(refused)])
+	if not await _step("respawn: respawned", func() -> bool: return counts[1] == 1, 6): return false
+	await get_tree().create_timer(1.0).timeout
+	get_tree().process_frame.disconnect(sample)
+	_log("respawn: HUD %s" % ",".join(hud))
+	if not await _step("respawn: second countdown", func() -> bool: return counts[0] == 2, 40): return false
+	if not await _step("respawn: respawned again", func() -> bool: return counts[1] == 2, 6): return false
+	await get_tree().create_timer(0.3).timeout
+	var live: Array = await _push_and_fire(me, 0.8)
+	_log("respawn: after the respawn moved %.2f m" % float(live[0]))
+	await _mark_wait("respawn_done", 30)
+	_mark("respawn_seen", "%s|%s|%s|%s" % ["held" if held else "moved", "refused" if forged_refused else "accepted", ",".join(hud),
+		"moves" if float(live[0]) > 1.0 else "stuck"])
+	return held and forged_refused and ",".join(hud) == RESPAWN_HUD and float(live[0]) > 1.0
 

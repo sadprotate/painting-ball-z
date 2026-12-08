@@ -1,0 +1,271 @@
+extends GameSystem
+## Respawns (autoload, PBZ-053; GAME.md §11, BALANCE.md §2, SES-04; match.md "Death and
+## respawn"): the respawn countdown after every gameplay death.
+##
+## Host: a death (Combat: direct elimination or environmental) puts the player at its fixed
+## assigned spawn (WorldSync.eliminate) and starts its countdown (`respawn_seconds`, 3 s; developer
+## `--respawn-seconds=S`, 0 = at once). While it counts down the player is respawning on every
+## peer: no control (held like the match hold: no movement, firing, reload, refill or interaction;
+## looking around stays free), not a target (Projectiles records no pose for it, Combat ignores it),
+## not an obstacle (no collision or contact push with other characters) and not a scoring
+## participant; its character blinks. A respawning player cannot die again. At the end the host
+## begins the player's next life (Combat.begin_life: a life begins at the respawn, so shots fired
+## during the countdown are stale) and control returns (`respawned`; PBZ-054 refills, PBZ-055
+## protects). A new arena ends every countdown (everyone begins a new life there); a player who
+## leaves the roster drops its countdown; a reserved (away) player's countdown runs on.
+##
+## Replication (GameSystem, reliable): {n serial, u {user: ms left}} at every change; clients keep
+## the end in their own clock. Recovery: section "respawns" (after "match_arena"); a new host keeps
+## its own estimate of each countdown and takes the capture only when it is newer than its replica,
+## for players its replica did not count; a frozen session pauses nothing but respawns nobody until
+## the freeze ends.
+
+## Every peer: a countdown began (the player died and waits at its spawn).
+signal respawn_started(user_id: String)
+## Every peer: the countdown ended; control returns (host: the new life began).
+signal respawned(user_id: String)
+
+const SECTION := "respawns"
+const MAX_LEFT_MS := 60000
+const MAX_TRACKED := 64
+const MAX_SERIAL := 1 << 40
+## Blinking of a respawning character (toggles per second / 2).
+const BLINK_HZ := 6.0
+## "GO" after the local player's countdown (seconds).
+const GO_SECONDS := 0.7
+
+## Every peer: user -> this PC's Time.get_ticks_msec() at which the countdown ends.
+var counting: Dictionary = {}
+## Host publication serial (clients: the last one received).
+var serial := 0
+var stats := {countdowns = 0, respawns = 0, instant = 0, cleared = 0, takeovers = 0}
+var _go_until := 0
+var _blink_on := true
+
+
+func _ready() -> void:
+	super._ready()
+	Session.state_changed.connect(_on_match_state)
+	Session.roster_changed.connect(_on_roster)
+	MatchArena.arena_replaced.connect(func(_arena: int) -> void: _clear_all())
+	WorldSync.player_added.connect(func(player: PlayerCharacter) -> void: _present(player.user_id))
+
+
+func _section_key() -> String:
+	return SECTION
+
+
+func _section_depends() -> Array:
+	return ["session", "game_ids", "match_phases", "match_arena"]
+
+
+func _capture_state() -> Variant:
+	var now := Time.get_ticks_msec()
+	var left := {}
+	for user: String in counting:
+		left[user] = clampi(int(counting[user]) - now, 0, MAX_LEFT_MS)
+	return {n = serial, u = left}
+
+
+func _validate_state(data: Variant) -> String:
+	return validate(data)
+
+
+static func validate(data: Variant) -> String:
+	if not data is Dictionary:
+		return "respawn state is not a dictionary"
+	var d := data as Dictionary
+	if not Wire.is_int_in(d.get("n"), 0, MAX_SERIAL):
+		return "respawn serial out of range"
+	if not d.get("u") is Dictionary or (d.u as Dictionary).size() > MAX_TRACKED:
+		return "respawn list malformed"
+	for user: Variant in d.u:
+		if not Wire.is_user_id(user) or not Wire.is_int_in(d.u[user], 0, MAX_LEFT_MS):
+			return "respawn entry malformed"
+	return ""
+
+
+func _restore_state(data: Variant, as_host: bool) -> void:
+	var d := data as Dictionary
+	var now := Time.get_ticks_msec()
+	var left: Dictionary = d.u
+	if as_host:
+		# A new host keeps its own estimate of every countdown it followed; a newer capture adds the
+		# players its replica did not count (an older one changes nothing).
+		stats.takeovers += 1
+		if int(d.n) > serial:
+			for user: String in left:
+				if not counting.has(user):
+					_start_local(user, now + int(left[user]))
+		serial = maxi(serial, int(d.n))
+		publish()
+		return
+	if int(d.n) < serial:
+		return  # a late message
+	serial = int(d.n)
+	for user: String in counting.keys():
+		if not left.has(user):
+			_end_local(user)
+	for user: String in left:
+		if not counting.has(user):
+			_start_local(user, now + int(left[user]))
+
+
+func _reset_state() -> void:
+	for user: String in counting.keys():
+		_end_local(user, false)
+	counting.clear()
+	serial = 0  # the session ended: a new session starts from 0 on every peer
+	_go_until = 0
+
+
+# --- Queries (every peer) ----------------------------------------------------------------------
+
+func is_respawning(user: String) -> bool:
+	return counting.has(user)
+
+
+## Not counting down (always true outside a match).
+func alive(user: String) -> bool:
+	return not counting.has(user)
+
+
+## Milliseconds left of `user`'s countdown (0 when not counting down).
+func left_ms(user: String) -> int:
+	return maxi(0, int(counting.get(user, Time.get_ticks_msec())) - Time.get_ticks_msec())
+
+
+## The configured countdown (ms; developer test timings may change it: "respawn").
+func countdown_ms() -> int:
+	return roundi(MatchPhases.timing("respawn", Balance.active().respawn_seconds) * 1000.0)
+
+
+## The local player's countdown line: "Respawning in 3" … "Respawning in 1", then "GO" briefly;
+## "" otherwise (placeholder until the arcade HUD, PBZ-148).
+func hud_text() -> String:
+	var me := Session.local_user_id()
+	if counting.has(me):
+		# Never "0": a client's own clock may reach the end a moment before the host's respawn arrives.
+		return "Respawning in %d" % maxi(1, ceili(left_ms(me) / 1000.0))
+	if Time.get_ticks_msec() < _go_until:
+		return "GO"
+	return ""
+
+
+## F3: "respawning: Bob 2.1 s · 4 respawns".
+func describe() -> String:
+	var parts := PackedStringArray()
+	for user: String in counting:
+		parts.append("%s %.1f s" % [_name(user), left_ms(user) / 1000.0])
+	return "%s · %d respawns" % ["respawning: " + ", ".join(parts) if not parts.is_empty() else "nobody respawning",
+		int(stats.respawns)]
+
+
+# --- Host --------------------------------------------------------------------------------------
+
+## Host: `user` died (Combat, after the death was credited and its chains ended). Starts its
+## countdown; with a zero countdown the next life begins at once. A respawning player cannot die
+## again (WorldSync refuses its eliminations).
+func host_begin(user: String) -> void:
+	if not Session.is_host or counting.has(user):
+		return
+	var ms := countdown_ms()
+	if ms <= 0:
+		stats.instant += 1
+		Combat.begin_life(user)
+		respawned.emit(user)
+		return
+	stats.countdowns += 1
+	AppLog.info("match", "%s respawns in %.1f s at the assigned spawn." % [_name(user), ms / 1000.0])
+	_start_local(user, Time.get_ticks_msec() + ms)
+	_publish_change()
+
+
+func _process(_delta: float) -> void:
+	var now := Time.get_ticks_msec()
+	if Session.is_host and not Session.is_frozen() and not counting.is_empty():
+		var due: Array[String] = []
+		for user: String in counting:
+			if now >= int(counting[user]):
+				due.append(user)
+		for user: String in due:
+			_respawn(user)
+	var blink := fmod(now / 1000.0 * BLINK_HZ, 1.0) < 0.5
+	if blink != _blink_on:
+		_blink_on = blink
+		for user: String in counting:
+			var player := WorldSync.players.get(user) as PlayerCharacter
+			if player != null and player.rig != null:
+				player.rig.visible = blink
+
+
+func _respawn(user: String) -> void:
+	stats.respawns += 1
+	Combat.begin_life(user)
+	AppLog.info("match", "%s respawned (life %d)." % [_name(user), GameState.life_of(user)])
+	_end_local(user)
+	_publish_change()
+
+
+func _publish_change() -> void:
+	serial = mini(serial + 1, MAX_SERIAL)
+	publish()
+
+
+func _on_roster() -> void:
+	for user: String in counting.keys():
+		if not Session.roster.has(user):
+			_end_local(user, false)
+			if Session.is_host:
+				_publish_change()
+
+
+## A new arena or a new match: everyone begins a new life there (Combat), so every countdown ends
+## without a respawn; the host publishes it (the serial stays monotonic for the session).
+func _clear_all() -> void:
+	if counting.is_empty():
+		return
+	stats.cleared += counting.size()
+	for user: String in counting.keys():
+		_end_local(user, false)
+	if Session.is_host:
+		_publish_change()
+
+
+func _on_match_state(state: Session.State) -> void:
+	if state == Session.State.LOBBY or state == Session.State.STARTING:
+		_clear_all()  # a return to the lobby, a match launch (host) or a restart
+
+
+# --- Every peer: state and presentation ----------------------------------------------------------
+
+func _start_local(user: String, end_ticks: int) -> void:
+	counting[user] = end_ticks
+	_present(user)
+	respawn_started.emit(user)
+
+
+## `announce`: emit `respawned` (false when the countdown is dropped without a respawn: a new
+## arena, a departure, the end of the match).
+func _end_local(user: String, announce := true) -> void:
+	counting.erase(user)
+	_present(user)
+	if user == Session.local_user_id() and announce:
+		_go_until = Time.get_ticks_msec() + roundi(GO_SECONDS * 1000.0)
+	if announce:
+		respawned.emit(user)
+
+
+## The character of `user` (if present) as its countdown state says: not an obstacle and blinking
+## while respawning.
+func _present(user: String) -> void:
+	var player := WorldSync.players.get(user) as PlayerCharacter
+	if player == null:
+		return
+	player.set_respawning(counting.has(user))
+	if player.rig != null:
+		player.rig.visible = not counting.has(user) or _blink_on
+
+
+func _name(user: String) -> String:
+	return str(Session.roster.get(user, {}).get("name", "a player"))

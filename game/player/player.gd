@@ -61,6 +61,9 @@ var input := PlayerInput.new()
 ## Local player only: crosshair interaction (game/interaction/player_interactor.gd).
 var interactor: PlayerInteractor
 var rig: CharacterRig
+## PBZ-053 (Respawns): counting down to a respawn at the assigned spawn: held, not an obstacle for
+## other characters (no collision layer, no contact push or carry); set on every peer.
+var respawning := false
 var camera_rig: PlayerCamera
 ## Name above the character (null when nameplates are disabled, player.md "Nameplates").
 var nameplate: Nameplate
@@ -280,11 +283,11 @@ func _process(delta: float) -> void:
 func _physics_process(delta: float) -> void:
 	if not is_local:
 		return
-	if Session.is_frozen() or not MatchPhases.controls_live():
+	if Session.is_frozen() or not MatchPhases.controls_live() or respawning:
 		# Session freeze (late join, reconnection, host change; recovery.md "Freeze"): no
 		# movement or interaction until the authoritative state is back. PBZ-051: likewise before
 		# the round starts and after it ends (MatchPhases: overview, countdown, results, shop).
-		# Looking around stays free (_process).
+		# PBZ-053: and while counting down to a respawn. Looking around stays free (_process).
 		velocity = Vector3.ZERO
 		input.clear()
 		return
@@ -383,6 +386,16 @@ func refresh_movement_stats(levels: Dictionary = {}, gravity_multiplier: float =
 
 func horizontal_speed() -> float:
 	return Vector2(velocity.x, velocity.z).length()
+
+
+## PBZ-053: respawning (Respawns) on every peer: no collision with other characters, which pass
+## through; the world still holds it (its own mask is unchanged).
+func set_respawning(on: bool) -> void:
+	respawning = on
+	collision_layer = 0 if on else PLAYER_LAYER
+	if on:
+		riding = null
+		velocity = Vector3.ZERO
 
 
 func is_first_person() -> bool:
@@ -501,8 +514,8 @@ func _update_player_contacts(delta: float) -> void:
 	var best := INF
 	for node in get_tree().get_nodes_in_group(PLAYER_GROUP):
 		var other := node as PlayerCharacter
-		if other == null or other == self:
-			continue
+		if other == null or other == self or other.respawning:
+			continue  # PBZ-053: a respawning character is no obstacle
 		var offset := other.global_position - global_position
 		var flat := Vector2(offset.x, offset.z).length()
 		var other_top := other.global_position.y + other.body_height()

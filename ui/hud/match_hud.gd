@@ -10,7 +10,8 @@ extends Control
 ## follows the local player's VaporCloud; the final cloud is PBZ-136. It never hides the crosshair
 ## and never affects aiming.
 ## PBZ-051: a placeholder phase line at the top centre (round, timer, countdown; MatchPhases.hud_text)
-## until the arcade HUD (PBZ-148).
+## until the arcade HUD (PBZ-148). PBZ-053: a placeholder respawn countdown above the centre
+## ("Respawning in 3", 2, 1, "GO"; Respawns.hud_text).
 
 const NOTICE_SECONDS := 4.0
 const INDICATOR_REFRESH_SEC := 0.25
@@ -25,6 +26,7 @@ var _notice_left := 0.0
 var _indicators: Label
 var _indicator_timer := 0.0
 var _phase: Label
+var _respawn: Label
 
 
 func _ready() -> void:
@@ -49,6 +51,7 @@ func _ready() -> void:
 	_phase.position.y = 12
 	_phase.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_phase)
+	_respawn = _centered_label(&"TitleLabel", Vector2(0, -120))
 	_prompt = _centered_label(&"", Vector2(0, 26))
 	_notice = _centered_label(&"", Vector2(0, 0))
 	_notice.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
@@ -90,6 +93,7 @@ func _process(delta: float) -> void:
 	_prompt.text = "[%s]  %s" % [PlayerInput.action_label(&"interact"), prompt] if prompt != "" else ""
 	_voice.text = _voice_text()
 	_phase.text = MatchPhases.hud_text()
+	_respawn.text = Respawns.hud_text()
 	if _notice_left > 0.0:
 		_notice_left -= delta
 		_notice.modulate.a = clampf(_notice_left / 0.6, 0.0, 1.0)

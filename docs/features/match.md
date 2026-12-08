@@ -1,6 +1,6 @@
 # Match lifecycle
 
-Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6, BALANCE.md §2. The lobby's match configuration (PBZ-177), the match phases (PBZ-051) and the per-round arena lifecycle (PBZ-179); respawn, the ten-map results, continuation/endless are added by their roadmap tasks (M04).
+Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6, BALANCE.md §2. The lobby's match configuration (PBZ-177), the match phases (PBZ-051), the per-round arena lifecycle (PBZ-179) and death and respawn (PBZ-053); protection, the ten-map results, continuation/endless are added by their roadmap tasks (M04).
 
 ## Lobby match configuration (PBZ-177)
 
@@ -160,3 +160,61 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 - The host always waits for its own world, because it simulates the round.
 - States from an old arena are rejected through the teleport sequence rather than a new wire field, so the movement packet format is unchanged.
 - Envelopes carry the arena identity, so world state of another arena is never applied.
+
+## Death and respawn (PBZ-053)
+
+**Purpose (GAME.md §11, BALANCE.md §2, SES-04):** a death never removes a player from the round: it waits at its fixed spawn for the respawn countdown, then plays on with a new life.
+
+**Files:** `game/match/respawns.gd` (autoload `Respawns`, a `GameSystem` after `MatchArena`; section `respawns`); hooks in `Combat._on_player_eliminated`, `WorldSync.eliminate`, `PlayerCharacter.set_respawning`, `Projectiles._record_poses`, `Markers.host_fire`, `MatchHud`.
+
+**Sequence (host):**
+- Every gameplay death (a direct elimination by hits or headshots, or an environmental one: the void, hazards later) goes through `WorldSync.eliminate`. It teleports the player to its fixed assigned spawn (`MatchWorld.assigned_spawn`: never another spawn, unlike technical recovery) with the death's reason.
+- Combat ends the life (credit, chains, attribution, multi-kill run) and starts the countdown (`Respawns.host_begin`): `respawn_seconds` (3 s, BalanceConfig; developer `--respawn-seconds=S`, 0 = at once).
+- At its end the host begins the next life (`Combat.begin_life`). The life begins at the respawn, so balls fired during the countdown are stale. Every peer emits `respawned`; PBZ-054 refills and PBZ-055 protects there.
+
+**While respawning (every peer, `Respawns.is_respawning`):**
+- No control: the owner holds like the match hold (no movement, fire, reload, refill or interaction; looking around stays free). The host anchors its states at the spawn (`WorldSync.hold_problem`), refuses its shots (`ShotClock.Refusal.RESPAWNING`, code 13, "counting down to a respawn") and its interactions.
+- Not a target: Projectiles records no pose for it (balls pass through: no hit, no push), and Combat treats it as absent.
+- Not an obstacle: `PlayerCharacter.set_respawning` clears its collision layer and the contact code skips it, so other characters walk through it; the world still holds it.
+- Not a scoring participant (objectives check it from M06).
+- It cannot die again: `WorldSync.eliminate` refuses (`stats.respawning_deaths`).
+- Its character blinks (`BLINK_HZ`, 6 Hz).
+- The owner's HUD shows "Respawning in 3", "2", "1", then "GO" (placeholder above the centre until PBZ-148). It never shows 0: a client's clock may reach the end a moment before the host's respawn arrives.
+
+**Ends without a respawn:** a new arena (everyone begins a new life there), a match launch or restart, a return to the lobby, a departure from the roster. A reserved (away) player's countdown runs on and it respawns while away.
+
+**Authority and replication:** host-authoritative; `{n serial, u {user: ms left}}` (reliable, at every change; the serial is monotonic for the session, so a restart's clearing is never older than the previous match's messages). Clients keep each end in their own clock; older messages are ignored.
+
+**Recovery:** section `respawns` (SESSION, after `match_arena`).
+- A new host keeps its own estimate of every countdown it followed, and takes a capture's entries only when the capture is newer than its replica.
+- Nobody respawns while the session is frozen (a host change); overdue respawns happen as the freeze ends.
+- Returning players receive the current countdowns with the other replicated state. A reconnection during a countdown restores it, with no extra protection: protection (PBZ-055) begins only at the respawn.
+
+**Diagnostics:** F3 "Respawns: respawning: Bob 2.1 s · 4 respawns"; logs `[match] Bob respawns in 3.0 s at the assigned spawn.`, `Bob respawned (life 4).`; the refusal log "counting down to a respawn".
+
+**Tests:**
+- Unit `test_respawns`:
+  - the wire form, with 10 malformed forms refused, and `--respawn-seconds`;
+  - a death counts down with the same life, and the next life begins at the respawn; a zero countdown respawns at once;
+  - a match launch, a departure and a new arena end countdowns;
+  - nobody respawns while frozen;
+  - a client follows and ignores older messages;
+  - a new host keeps its own estimate, and an older capture adds nothing.
+
+  The combat unit tests whose deaths respawn at once use the developer timing `respawn = 0`.
+- ENet duel `host_respawn`/`client_respawn` (regression `respawn`, ENet only also `respawn_impaired`): the client dies in the void (environmental), then by five hits (direct). Each time:
+  - it waits 3.0 s (3001–3008 ms measured on the host) at its fixed spawn (0.00 m) with the same life;
+  - it blinks, and two balls fired through it neither hit nor push it;
+  - the host stands inside it (0.00 m: no obstacle);
+  - a second void death meanwhile is refused;
+  - the next life begins at the respawn, with collision and visibility back, and the respawned client is hit again.
+
+  The client is held (0 m, no shot), its forged shot is refused (code 13), its HUD reads 3, 2, 1, GO, and it moves again. The first run found the HUD briefly showing "0" (fixed, see above).
+- Every other automated match role respawns at once (developer timing `respawn = 0`), so the combat duels keep their targets in play.
+- Not covered here: the countdown across a host change or reconnection (M07 recovery tasks; unit-tested), and the feel of the blinking and HUD with real players: HUMAN TEST REQUIRED.
+
+**Decisions:** PBZ-053:
+- A separate host-owned `GameSystem` instead of Combat state: Combat stays transient, and countdowns must survive host changes.
+- The life begins at the respawn, not at the death, so nothing fired during the countdown can count against the next life.
+- Deaths go to the fixed assigned spawn even if another player stands there. The respawning character is no obstacle, and at the respawn the inherited contact push separates them.
+- Countdowns are not paused by the match phases (a death just before the round's end counts down during the results; everyone is held then anyway).

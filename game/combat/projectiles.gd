@@ -390,6 +390,9 @@ func _record_poses() -> void:
 	var me := Session.local_user_id()
 	for user: String in WorldSync.players:
 		var player := WorldSync.players[user] as PlayerCharacter
+		if Respawns.is_respawning(user) or not MatchArena.in_play(user):
+			histories.erase(user)  # PBZ-053, PBZ-179: not a target (balls pass through)
+			continue
 		if not histories.has(user):
 			histories[user] = PoseHistory.new()
 		(histories[user] as PoseHistory).record(now if user == me else now - behind, player.global_position,

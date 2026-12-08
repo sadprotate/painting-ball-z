@@ -16,7 +16,7 @@ extends Node
 ## chain ends). Interruptions never touch other shooters' chains.
 ## PBZ-044 (CMB-07): every death is bound to one life (GameState lives). The host begins a
 ## player's first life when it first enters the match world and a new one at every elimination
-## (void or combat; until the death state of PBZ-053 the player respawns at once). Chains belong to
+## (void or combat; PBZ-053: when its respawn countdown ends, Respawns). Chains belong to
 ## one life of their target; an enemy hit from a shot fired before the target's current life began
 ## is STALE (it interrupts, never counts), so shots in flight at a death cannot touch the next life;
 ## a life dies at most once (`_dead`), so simultaneous final hits of several attackers give one
@@ -210,7 +210,7 @@ func _on_shot_resolved(user: String, seq: int, result: Dictionary) -> void:
 		return
 	var target := str(result.get("target", ""))
 	# PBZ-179: a player still loading the arena is not in play: like a departed target (GONE).
-	var present := WorldSync.players.has(target) and MatchArena.in_play(target)
+	var present := WorldSync.players.has(target) and MatchArena.in_play(target) and Respawns.alive(target)  # PBZ-179, PBZ-053
 	var outcome := outcome_of(user, result, present, Groups.are_teammates(user, target),
 		float(_life_since.get(target, -INF)))
 	apply(user, outcome, target, int(result.get("kind", -1)) == ProjectileFlight.Kind.HEAD, seq)
@@ -260,7 +260,7 @@ func _on_impact(user: String, _seq: int, result: Dictionary) -> void:
 	if not Session.is_host or not enabled or not knockback_enabled or not MatchPhases.controls_live():
 		return  # PBZ-051: no pushes outside live play
 	var target := str(result.get("target", ""))
-	if not pushes(user, result, WorldSync.players.has(target) and MatchArena.in_play(target)):  # PBZ-179
+	if not pushes(user, result, WorldSync.players.has(target) and MatchArena.in_play(target) and Respawns.alive(target)):  # PBZ-179, PBZ-053
 		return
 	var friendly := Groups.are_teammates(user, target)
 	if knock(user, target, result.get("velocity", Vector3.ZERO)) != Vector3.ZERO:
@@ -401,8 +401,8 @@ func _rpc_eliminated(event: int, victim: String, attacker: String, cause: String
 
 
 ## Host: every death (combat or void) ends the player's chains, attribution and life; the next life
-## begins at once (PBZ-053 moves it to the respawn after the countdown). PBZ-049: an environmental
-## death is credited and announced first.
+## begins at the respawn after the countdown (PBZ-053, Respawns). PBZ-049: an environmental death is
+## credited and announced first.
 func _on_player_eliminated(user_id: String, cause: StringName) -> void:
 	if not Session.is_host:
 		return
@@ -412,7 +412,7 @@ func _on_player_eliminated(user_id: String, cause: StringName) -> void:
 	scoring.end_actor(user_id)  # PBZ-050: a death ends the player's own multi-kill run
 	_end_player(user_id)
 	_mark_dead(user_id, GameState.life_of(user_id))
-	begin_life(user_id)
+	Respawns.host_begin(user_id)
 
 
 ## Host, PBZ-049: the environmental death of `victim`'s current life (cause in

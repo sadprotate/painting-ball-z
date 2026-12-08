@@ -6,6 +6,10 @@ extends SceneTree
 ##   godot --headless --path . -s res://tools/arena_map.gd -- --provider=none --profile=dev9
 ##       --out=<png path> [--families=open,irregular,donut] [--seeds=3] [--first-seed=1] [--players=4] [--px=160]
 ## Families listed are forced one at a time (topology weights); seeds are first-seed, first-seed+1, ….
+## PBZ-083: `--look=auto` (the arena's biome) or `--look=<biome>` colours the tiles with the biome's
+## toon materials instead: top and side colours, the three light bands with sun shadows, the ambient
+## tint and outlines at height steps, over the biome's abyss colour. A palette and contrast preview
+## from above, not the in-game render (the shaders run only on the GPU).
 
 const BACKGROUND := Color(0.08, 0.1, 0.22)
 
@@ -21,6 +25,7 @@ func _init() -> void:
 	var first := int(args.get("first-seed", "1"))
 	var players := int(args.get("players", "4"))
 	var px := int(args.get("px", "160"))
+	var look := str(args.get("look", ""))
 	var cfg := Balance.active()
 	var saved := cfg.topology_weights
 	var sheet := Image.create(px * seeds, px * families.size(), false, Image.FORMAT_RGB8)
@@ -41,7 +46,10 @@ func _init() -> void:
 			if not result.ok():
 				print("%s seed %d: %s" % [families[row], first + column, result.error])
 				continue
-			_draw(sheet, result.definition, Vector2i(column * px, row * px), px)
+			if look == "":
+				_draw(sheet, result.definition, Vector2i(column * px, row * px), px)
+			else:
+				_draw_look(sheet, result.definition, Vector2i(column * px, row * px), px, str(result.definition["biome"]) if look == "auto" else look)
 			print("%s seed %d: %s" % [families[row], first + column, result.descriptor.describe()])
 	cfg.topology_weights = saved
 	var error := sheet.save_png(out)
@@ -83,3 +91,64 @@ func _draw(sheet: Image, def: Dictionary, origin: Vector2i, px: int) -> void:
 		mark.call(p, Color(0.9, 0.15, 0.15), 1)
 	for p: Vector3 in def["topology"].get("ramp_feet", []):
 		mark.call(p, Color(1.0, 0.85, 0.1), 1)
+
+
+## The toon palette preview of one arena (see the header).
+func _draw_look(sheet: Image, def: Dictionary, origin: Vector2i, px: int, biome: String) -> void:
+	var terrain: Array = def["terrain"]
+	var profile := BiomeLooks.profile(biome)
+	var all := GenGeometry.of(terrain)
+	var groups := {}
+	for piece: Dictionary in terrain:
+		if not groups.has(piece["material"]):
+			groups[piece["material"]] = []
+		(groups[piece["material"]] as Array).append(piece)
+	var keys := groups.keys()
+	keys.sort()
+	var geos := {}
+	for key: String in keys:
+		geos[key] = GenGeometry.of(groups[key])
+	var box := GenGeometry.terrain_aabb(terrain)
+	var span := maxf(box.size.x, box.size.z) * 1.05
+	var centre := box.get_center()
+	var sun: Dictionary = profile["sun"]
+	var to_sun := Basis.from_euler(Vector3(deg_to_rad(-float(sun["elevation"])), deg_to_rad(float(sun["azimuth"])), 0.0)).z
+	var sun_light := (sun["color"] as Color).srgb_to_linear() * float(sun["energy"])
+	var ambient := (profile["ambient"]["color"] as Color).srgb_to_linear() * float(profile["ambient"]["energy"])
+	var abyss: Color = profile["sky"]["abyss"]
+	var heights := {}
+	for y in px:
+		for x in px:
+			var w := Vector2(centre.x + (x + 0.5 - px * 0.5) / px * span, centre.z + (y + 0.5 - px * 0.5) / px * span)
+			var best := {}
+			var best_key := ""
+			for key: String in keys:
+				var hit := (geos[key] as GenGeometry).segment_hit(Vector3(w.x, box.end.y + 1.0, w.y), Vector3(w.x, box.position.y - 1.0, w.y))
+				if not hit.is_empty() and (best.is_empty() or (hit["position"] as Vector3).y > (best["position"] as Vector3).y):
+					best = hit
+					best_key = key
+			var colour := abyss
+			if not best.is_empty():
+				var p: Vector3 = best["position"]
+				var n: Vector3 = (best["normal"] as Vector3).normalized()
+				if n.y < 0.0:
+					n = -n
+				heights[Vector2i(x, y)] = p.y
+				var values := BiomeLooks.material_parameters(biome, best_key)
+				var threshold := float(values.get("top_threshold", 0.6))
+				var top := smoothstep(threshold - 0.06, threshold + 0.06, n.y)
+				var base := (values["side_color"] as Color).lerp(values["top_color"], top).srgb_to_linear()
+				var shadowed := not all.segment_hit(p + n * 0.05, p + to_sun * 300.0).is_empty()
+				var lit := 0.0 if shadowed else clampf(n.dot(to_sun), 0.0, 1.0)
+				var level := 0.6 * smoothstep(0.035, 0.085, lit) + 0.4 * smoothstep(0.425, 0.475, lit)
+				colour = Color(base.r * (ambient.r + sun_light.r * level), base.g * (ambient.g + sun_light.g * level), base.b * (ambient.b + sun_light.b * level)).linear_to_srgb()
+			sheet.set_pixel(origin.x + x, origin.y + y, colour)
+	var outline: Color = profile["outline"]
+	for cell: Vector2i in heights:
+		for step: Vector2i in [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)]:
+			var other := cell + step
+			if other.x < 0 or other.y < 0 or other.x >= px or other.y >= px:
+				continue
+			if not heights.has(other) or float(heights[other]) < float(heights[cell]) - 0.45:
+				sheet.set_pixel(origin.x + cell.x, origin.y + cell.y, outline)
+				break

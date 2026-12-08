@@ -12,13 +12,19 @@ extends RefCounted
 ## world's Environment (WorldEnvironment of the match map), when a match loads and on change; the
 ## settings decide whether AO and glow are on, the map keeps its own parameters for them.
 ## Brightness multiplies the map's authored colour adjustment (black stays black).
+## Outlines (PBZ-083): the stylized outline pass (OutlinePass) follows `graphics/outlines` itself:
+## Low uses depth edges only, Medium and above add normal creases.
 
 const DEFAULT_PRESET := "medium"
 const PRESETS := {
-	low = {"graphics/shadow_quality": "low", "graphics/anti_aliasing": "off", "graphics/ambient_occlusion": "off", "graphics/bloom": false},
-	medium = {"graphics/shadow_quality": "medium", "graphics/anti_aliasing": "off", "graphics/ambient_occlusion": "off", "graphics/bloom": false},
-	high = {"graphics/shadow_quality": "high", "graphics/anti_aliasing": "msaa2", "graphics/ambient_occlusion": "medium", "graphics/bloom": true},
-	ultra = {"graphics/shadow_quality": "ultra", "graphics/anti_aliasing": "msaa4", "graphics/ambient_occlusion": "high", "graphics/bloom": true},
+	low = {"graphics/shadow_quality": "low", "graphics/anti_aliasing": "off", "graphics/ambient_occlusion": "off", "graphics/bloom": false,
+		"graphics/outlines": "low"},
+	medium = {"graphics/shadow_quality": "medium", "graphics/anti_aliasing": "off", "graphics/ambient_occlusion": "off", "graphics/bloom": false,
+		"graphics/outlines": "high"},
+	high = {"graphics/shadow_quality": "high", "graphics/anti_aliasing": "msaa2", "graphics/ambient_occlusion": "medium", "graphics/bloom": true,
+		"graphics/outlines": "high"},
+	ultra = {"graphics/shadow_quality": "ultra", "graphics/anti_aliasing": "msaa4", "graphics/ambient_occlusion": "high", "graphics/bloom": true,
+		"graphics/outlines": "high"},
 }
 const SHADOWS := {
 	low = {directional = 1024, positional = 1024, filter = RenderingServer.SHADOW_QUALITY_HARD},

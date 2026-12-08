@@ -8512,3 +8512,113 @@ func _gd_files(roots: Array) -> PackedStringArray:
 			if file.ends_with(".gd"):
 				found.append(dir_path.path_join(file))
 	return found
+
+
+## PBZ-083 (GEN-06; presentation.md "Rendering foundation"): the shared look foundation. The toon,
+## sky and outline shaders compile (the headless renderer runs the shader compiler); every biome of
+## the selection stage has a profile styling every material key the generators use; generated
+## terrain builds with toon materials only (no development material) in every biome; the
+## environment carries the stylized sky, tinted ambient, grading and arena-scaled fog and honours the
+## graphics settings; the sun stands 35–70° high with shadows over the arena; the outline pass
+## follows the graphics setting live and is darker than every surface of its biome.
+func test_arena_look() -> void:
+	var names_of := func(shader: Shader) -> Array:
+		return shader.get_shader_uniform_list().map(func(u: Dictionary) -> String: return str(u["name"]))
+	var toon: Array = names_of.call(ArenaLook.TOON_SHADER)
+	var sky: Array = names_of.call(ArenaLook.SKY_SHADER)
+	var lines: Array = names_of.call(OutlinePass.SHADER)
+	check(["top_color", "side_color", "band_mid", "tile_size", "sparkle", "emission_strength"].all(func(n: String) -> bool: return toon.has(n))
+		and ["zenith_color", "abyss_color", "cloud_sea", "planet_size", "ring_strength"].all(func(n: String) -> bool: return sky.has(n))
+		and ["outline_color", "thickness", "use_normals", "fade_end"].all(func(n: String) -> bool: return lines.has(n)),
+		"look: the toon, sky and outline shaders compile (%d, %d, %d uniforms)" % [toon.size(), sky.size(), lines.size()])
+	var biomes: Array = BiomeLooks.PROFILES.keys()
+	biomes.sort()
+	var expected: Array = Array(GenSelectionStage.BIOME_IDS).duplicate()
+	expected.sort()
+	check(str(biomes) == str(expected), "look: one profile per biome (%s)" % str(biomes))
+	# Material keys the generators actually use, over every family.
+	var cfg := Balance.active()
+	var saved := cfg.topology_weights
+	var used := {}
+	var generated := 0
+	var sample_terrain: Array = []
+	for f in GenTopologyStage.FAMILY_IDS.size():
+		var weights := PackedFloat64Array()
+		weights.resize(GenTopologyStage.FAMILY_IDS.size())
+		weights.fill(0.0)
+		weights[f] = 1.0
+		cfg.topology_weights = weights
+		var gen := ArenaGenerator.standard()
+		for k in 3:
+			var result := gen.generate(GenDescriptor.create(4100 + f * 31 + k, 2 + (f + k) % 7))
+			if not result.ok():
+				continue
+			generated += 1
+			for piece: Dictionary in result.definition["terrain"]:
+				used[str(piece["material"])] = true
+			if GenTopologyStage.FAMILY_IDS[f] == "city" and sample_terrain.is_empty():
+				sample_terrain = result.definition["terrain"]
+	cfg.topology_weights = saved
+	check(generated == GenTopologyStage.FAMILY_IDS.size() * 3 and used.keys().all(func(k: String) -> bool: return BiomeLooks.MATERIAL_KEYS.has(k)),
+		"look: every material key the generators use has a style (%s)" % ", ".join(PackedStringArray(used.keys())))
+	# Every biome: complete materials, toon-only terrain, readable outline, sane sun.
+	var problems: PackedStringArray = []
+	var luminance := func(c: Color) -> float: return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+	for biome: String in GenSelectionStage.BIOME_IDS:
+		var materials := ArenaLook.materials(biome)
+		var profile := BiomeLooks.profile(biome)
+		if materials != ArenaLook.materials(biome) or materials.size() != BiomeLooks.MATERIAL_KEYS.size():
+			problems.append("%s: materials not cached or incomplete" % biome)
+		var darkest := INF
+		for key in BiomeLooks.MATERIAL_KEYS:
+			var material := materials.get(key) as ShaderMaterial
+			if material == null or material.shader != ArenaLook.TOON_SHADER or not (profile["materials"] as Dictionary).has(key):
+				problems.append("%s: no toon material for %s" % [biome, key])
+				continue
+			darkest = minf(darkest, minf(luminance.call(material.get_shader_parameter("top_color")), luminance.call(material.get_shader_parameter("side_color"))))
+		var outline: Color = profile["outline"]
+		if luminance.call(outline) > 0.25 or luminance.call(outline) > darkest - 0.15:
+			problems.append("%s: outline %.2f not darker than the surfaces (darkest %.2f)" % [biome, luminance.call(outline), darkest])
+		var node := TerrainBuilder.build(sample_terrain, materials)
+		for mesh: MeshInstance3D in node.find_children("*", "MeshInstance3D", true, false):
+			if not (mesh.material_override is ShaderMaterial and (mesh.material_override as ShaderMaterial).shader == ArenaLook.TOON_SHADER):
+				problems.append("%s: %s without a toon material" % [biome, mesh.name])
+		node.free()
+		var sun := ArenaLook.sun(biome, 80.0)
+		var elevation := rad_to_deg(asin(clampf(sun.transform.basis.z.y, -1.0, 1.0)))
+		if elevation < 35.0 or elevation > 70.0 or not sun.shadow_enabled or not is_equal_approx(sun.directional_shadow_max_distance, 80.0 * ArenaLook.SHADOW_DISTANCE_PER_EXTENT):
+			problems.append("%s: sun elevation %.1f°, shadows %s" % [biome, elevation, sun.shadow_enabled])
+		sun.free()
+	check(problems.is_empty(), "look: every biome styles every material key, builds toon-only terrain, outlines darker than its surfaces, sun high with shadows (%s)"
+		% "; ".join(problems.slice(0, 5)))
+	# Environment.
+	var env := ArenaLook.environment("alien", 100.0)
+	var sky_material := env.sky.sky_material as ShaderMaterial if env.sky else null
+	check(env.background_mode == Environment.BG_SKY and sky_material != null and sky_material.shader == ArenaLook.SKY_SHADER
+		and float(sky_material.get_shader_parameter("planet_size")) > 0.0 and env.ambient_light_source == Environment.AMBIENT_SOURCE_COLOR
+		and env.reflected_light_source == Environment.REFLECTION_SOURCE_DISABLED and env.tonemap_mode == Environment.TONE_MAPPER_LINEAR
+		and env.adjustment_enabled and env.adjustment_saturation > 1.0 and env.fog_enabled and is_equal_approx(env.fog_density, ArenaLook.AERIAL_FOG / 100.0)
+		and ArenaLook.environment("alien", 200.0).fog_density < env.fog_density and is_zero_approx(env.fog_sky_affect),
+		"look: environment with the stylized sky (planet for alien), colour ambient, no reflections, linear tone mapping, grading and arena-scaled fog")
+	GraphicsSettings.apply_environment(env)
+	check(env.glow_enabled == bool(Settings.get_setting("graphics/bloom")) and is_equal_approx(env.adjustment_brightness, float(Settings.get_setting("video/brightness"))),
+		"look: the graphics settings switch bloom and set brightness on the arena environment")
+	# Outline pass follows graphics/outlines live.
+	var look := ArenaLook.build("snow", 90.0)
+	add_child(look)
+	var pass_node := look.get_node("Outline") as OutlinePass
+	var saved_level: Variant = Settings.get_setting("graphics/outlines")
+	var saved_preset: Variant = Settings.get_setting("graphics/preset")
+	Settings.set_setting("graphics/outlines", "off")
+	var off_ok := not pass_node.visible
+	Settings.set_setting("graphics/outlines", "low")
+	var low_ok: bool = pass_node.visible and pass_node.shader_material().get_shader_parameter("use_normals") == false
+	Settings.set_setting("graphics/outlines", "high")
+	var high_ok: bool = pass_node.visible and pass_node.shader_material().get_shader_parameter("use_normals") == true
+	Settings.set_setting("graphics/outlines", saved_level)
+	Settings.set_setting("graphics/preset", saved_preset)
+	check(off_ok and low_ok and high_ok and pass_node.shader_material().get_shader_parameter("outline_color") == BiomeLooks.profile("snow")["outline"]
+		and look.get_node("Environment") is WorldEnvironment and look.get_node("Sun") is DirectionalLight3D
+		and GraphicsSettings.PRESETS.values().all(func(p: Dictionary) -> bool: return OutlinePass.LEVELS.has(p["graphics/outlines"])),
+		"look: the outline pass follows graphics/outlines (off hidden, low depth only, high with creases) with the biome's colour; presets choose a level")
+	look.free()

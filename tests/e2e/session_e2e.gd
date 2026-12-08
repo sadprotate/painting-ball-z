@@ -57,6 +57,7 @@ func _ready() -> void:
 	# PBZ-097: moving platforms across two peers (`_plat_gen`, a generated arena like every `_gen` role);
 	# PBZ-098: breaking bridges across two peers (`_bridge_gen`, the same timings);
 	# PBZ-099: lava deaths and their attribution across two peers (`_lava_gen`, LAVA_TIMINGS);
+	# PBZ-101: portal traversal across two peers (`_portal_gen`, the platform timings);
 	# PBZ-055: spawn protection (`_protect`); PBZ-073: team switching (`_teamswitch`).
 	var role_name := str(_args.get("--e2e-role", ""))
 	# PBZ-051: every role but the phase and arena duels starts playing at once (developer test
@@ -79,13 +80,16 @@ func _ready() -> void:
 			or role_name.ends_with("_respawn") or role_name.ends_with("_protect") or role_name.ends_with("_teamswitch") or role_name.ends_with("_gen")):
 		Session.match_scene_override = TEST_MAP
 	elif role_name.ends_with("_gen"):
-		MatchPhases.test_timings = (PLAT_TIMINGS if role_name.ends_with("_plat_gen") or role_name.ends_with("_bridge_gen") else GEN_TIMINGS).duplicate()
+		MatchPhases.test_timings = (PLAT_TIMINGS if role_name.ends_with("_plat_gen") or role_name.ends_with("_bridge_gen")
+			or role_name.ends_with("_portal_gen") else GEN_TIMINGS).duplicate()
 		if role_name.ends_with("_lava_gen"):
 			MatchPhases.test_timings = LAVA_TIMINGS.duplicate()
 			Balance.active().lava_chance = 1.0  # PBZ-099: on both peers
 		MatchArena.test_seed = GEN_SEED
 		if role_name.ends_with("_plat_gen"):
 			Balance.active().platform_chance = 1.0  # PBZ-097: on both peers, so their generation profiles agree
+		if role_name.ends_with("_portal_gen"):
+			Balance.active().portal_chance = 1.0  # PBZ-101: on both peers
 		if role_name.ends_with("_bridge_gen"):
 			Balance.active().collapse_chance = 1.0  # PBZ-098: breaking bridges, on both peers
 			Balance.active().collapse_timer_share = 0.0
@@ -192,6 +196,8 @@ func _ready() -> void:
 		"client_bridge_gen": ok = await _client_bridge_gen()
 		"host_lava_gen": ok = await _host_lava_gen()
 		"client_lava_gen": ok = await _client_lava_gen()
+		"host_portal_gen": ok = await _host_portal_gen()
+		"client_portal_gen": ok = await _client_portal_gen()
 		"host_respawn": ok = await _host_respawn()
 		"client_respawn": ok = await _client_respawn()
 		"host_protect": ok = await _host_protect()
@@ -7580,3 +7586,174 @@ func _client_lava_gen() -> bool:
 	if not await _step("lava: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 60): return false
 	_mark("lava_lobby", "back")
 	return seen.size() == 3
+
+
+# --- PBZ-101: portal traversal across two peers (GEN-10) ---------------------------------
+
+## A proxy moving more than this in one physics frame jumped (m): a traversal shows exactly one such
+## jump (the proxy steps across), a slide across the arena several.
+const PORTAL_JUMP := 2.0
+## Largest distance between where an owner stopped after its traversal and where the other peer's
+## proxy shows it once settled (m).
+const PORTAL_SETTLED := 0.3
+## How long a walker keeps walking out of the exit (s): within the clear area in front of it.
+const PORTAL_WALK_ON := 0.25
+
+
+## The first developer seed from GEN_SEED whose two-player arena has portals (portals forced on, on
+## every peer): the same on every peer.
+static func _portal_seed() -> int:
+	for s in 40:
+		var result := ArenaGenerator.standard().generate(GenDescriptor.create(GEN_SEED + s, 2))
+		if result.ok() and not FeatureKit.of_kind(result.definition["features"], "portal").is_empty():
+			return GEN_SEED + s
+	return GEN_SEED
+
+
+## The portals of the arena this peer holds, or null without any.
+static func _portals() -> PortalNetwork:
+	var world := WorldSync.world as GeneratedArena
+	return world.portal_network() if world != null and not world.portal_network().is_empty() else null
+
+
+## Walks the local character `me` (placed in front of a portal, facing it) until it passes a portal,
+## then PORTAL_WALK_ON seconds more, and lets it stop: "hops;x,y,z" (its portal counter's advance and
+## where it stopped).
+func _portal_walk(me: PlayerCharacter) -> String:
+	var hops0 := me.portal_hops
+	me.input.move = Vector2(0, 1)
+	var limit := Time.get_ticks_msec() + 5000
+	while me.portal_hops == hops0 and Time.get_ticks_msec() < limit:
+		await get_tree().physics_frame
+	await get_tree().create_timer(PORTAL_WALK_ON).timeout
+	me.input.move = Vector2.ZERO
+	await get_tree().create_timer(0.4).timeout
+	var p := me.global_position
+	return "%d;%f,%f,%f" % [(me.portal_hops - hops0) & 0xFF, p.x, p.y, p.z]
+
+
+## {hops, pos} of a _portal_walk text ({hops = -1, pos = INF} when malformed).
+static func _portal_result(text: String) -> Dictionary:
+	var parts := text.strip_edges().split(";")
+	var xyz := parts[1].split(",") if parts.size() == 2 else PackedStringArray()
+	if xyz.size() != 3:
+		return {hops = -1, pos = Vector3.INF}
+	return {hops = int(parts[0]), pos = Vector3(float(xyz[0]), float(xyz[1]), float(xyz[2]))}
+
+
+## Watches `body` (another peer's proxy) every physics frame until mark `mark_name` exists, then
+## while its interpolation settles: {jumps (frames it moved more than PORTAL_JUMP), pos (where it
+## settled), seen (the jumps as "from→to" text, for the log)}.
+func _watch_proxy(body: PlayerCharacter, mark_name: String, timeout_sec: float) -> Dictionary:
+	var path := _dir().path_join("mark_%s.txt" % mark_name)
+	var last := body.global_position
+	var jumps := 0
+	var limit := Time.get_ticks_msec() + int(timeout_sec * 1000.0)
+	var settle := 45
+	var seen := PackedStringArray()
+	while settle > 0 and Time.get_ticks_msec() < limit:
+		await get_tree().physics_frame
+		if FileAccess.file_exists(path):
+			settle -= 1
+		if body.global_position.distance_to(last) > PORTAL_JUMP:
+			jumps += 1
+			seen.append("%s→%s" % [str(last), str(body.global_position)])
+		last = body.global_position
+	return {jumps = jumps, pos = body.global_position, seen = " ".join(seen)}
+
+
+## PBZ-101 (GEN-10): player portal traversal on both peers' terms. On a generated arena with
+## portals (forced on both peers): (A) the client, placed in front of a portal, walks through it:
+## it passes once and stops in front of the exit, the host accepts every state (no correction, no
+## recovery), and its proxy on the host steps across once and settles where it stopped; (B) the
+## host walks through it: the client's proxy of the host steps across once and settles where the
+## host stopped. With --net-impair the same holds under latency, jitter and loss.
+func _host_portal_gen() -> bool:
+	MatchArena.test_seed = _portal_seed()
+	if not await _host_until_active(false, false): return false
+	if not await _step("portal: combat on a generated arena with portals", func() -> bool:
+			return (MatchPhases.phase() == PhaseMachine.Phase.COMBAT and _portals() != null and WorldSync.players.size() == 2
+				and WorldSync.local_player() != null), 40): return false
+	var net := _portals()
+	var mine := Session.local_user_id()
+	var client := _other_user()
+	var proxy: PlayerCharacter = WorldSync.players.get(client)
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var exit_frame := net.frames[net.exits[0]]
+	var spot := net.frames[0] * Vector3(0.0, 0.05, 3.0)
+	var yaw := float(net.records[0]["yaw"])
+	_log("portal: seed %d, %d portals, %s at %s → %s at %s, gravity ×%s" % [MatchArena.test_seed, net.size(), str(net.records[0]["id"]),
+		str(net.records[0]["center"]), str(net.records[net.exits[0]]["id"]), str(net.records[net.exits[0]]["center"]),
+		GenSelectionStage.gravity_text((WorldSync.world as GeneratedArena).gravity_multiplier_value())])
+	if (await _mark_wait("portal_ready", 30)).strip_edges() != "1": return false
+	var ok := true
+	# (A) The client walks through.
+	var corrections := int(WorldSync.stats.corrections)
+	var recoveries := int(WorldSync.stats.recoveries)
+	WorldSync.teleport_player(client, spot, yaw)
+	if not await _step("portal: the client stands in front of the portal", func() -> bool:
+			return (bool(WorldSync._records.get(client, {}).get("has_seq", false)) and proxy.global_position.distance_to(spot) < 0.3
+				and proxy.velocity.length() < 0.5), 5): return false
+	_mark("portal_go_a")
+	var watched: Dictionary = await _watch_proxy(proxy, "portal_walked_a", 15.0)
+	var walked := _portal_result(await _mark_wait("portal_walked_a", 5))
+	var corrected := int(WorldSync.stats.corrections) - corrections
+	var recovered := int(WorldSync.stats.recoveries) - recoveries
+	var out: Vector3 = exit_frame.affine_inverse() * (walked.pos as Vector3)
+	_log("portal (client): %d hops, stopped %s in the exit's frame; the host's proxy jumped %d times (%s), settled %.3f m from it; %d corrections, %d recoveries" % [
+		int(walked.hops), str(out), int(watched.jumps), watched.seen, (watched.pos as Vector3).distance_to(walked.pos), corrected, recovered])
+	ok = await _step("portal (client): it passes once, the host accepts every state, its proxy steps across once and settles where it stopped", func() -> bool:
+			return (int(walked.hops) == 1 and out.z > 0.0 and out.z < 6.0 and absf(out.x) < 1.5 and corrected == 0 and recovered == 0
+				and int(watched.jumps) == 1 and (watched.pos as Vector3).distance_to(walked.pos) < PORTAL_SETTLED), 1) and ok
+	# (B) The host walks through.
+	WorldSync.teleport_player(mine, spot, yaw)
+	if not await _step("portal: the host stands in front of the portal", func() -> bool:
+			return me.grounded and me.global_position.distance_to(spot) < 0.3 and me.velocity.length() < 0.5, 5): return false
+	_mark("portal_go_b")
+	if (await _mark_wait("portal_watching_b", 20)) == "null": return false
+	var own := await _portal_walk(me)
+	_mark("portal_walked_b", own)
+	var mine_walk := _portal_result(own)
+	var seen := _portal_result(await _mark_wait("portal_seen_b", 20))
+	var host_out: Vector3 = exit_frame.affine_inverse() * (mine_walk.pos as Vector3)
+	_log("portal (host): %d hops, stopped %s in the exit's frame; the client's proxy jumped %d times, settled %.3f m from it" % [
+		int(mine_walk.hops), str(host_out), int(seen.hops), (seen.pos as Vector3).distance_to(mine_walk.pos)])
+	ok = await _step("portal (host): it passes once and the client's proxy steps across once and settles where it stopped", func() -> bool:
+			return (int(mine_walk.hops) == 1 and host_out.z > 0.0 and host_out.z < 6.0 and int(seen.hops) == 1
+				and (seen.pos as Vector3).distance_to(mine_walk.pos) < PORTAL_SETTLED), 1) and ok
+	Session.return_to_lobby()
+	ok = await _step("portal: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 10) and ok
+	ok = ((await _mark_wait("portal_lobby", 20)).strip_edges() == "back") and ok
+	return ok
+
+
+func _client_portal_gen() -> bool:
+	if not await _client_until_active(false, false): return false
+	if not await _step("portal: combat on a generated arena with portals", func() -> bool:
+			return (MatchPhases.phase() == PhaseMachine.Phase.COMBAT and _portals() != null and WorldSync.players.size() == 2
+				and WorldSync.local_player() != null), 40): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var host: PlayerCharacter = WorldSync.players.get(_other_user())
+	_mark("portal_ready")
+	# (A) Walk through when placed.
+	if (await _mark_wait("portal_go_a", 60)) == "null": return false
+	var own := await _portal_walk(me)
+	_mark("portal_walked_a", own)
+	# (B) Watch the host's proxy while the host walks through, once it shows the host placed in front
+	# of the portal (the host's teleport reaches this peer a latency later).
+	if (await _mark_wait("portal_go_b", 60)) == "null": return false
+	var spot := _portals().frames[0] * Vector3(0.0, 0.05, 3.0)
+	if not await _step("portal: the host's proxy stands in front of the portal", func() -> bool:
+			return host.global_position.distance_to(spot) < 0.3 and host.velocity.length() < 0.5, 5): return false
+	_mark("portal_watching_b")
+	var seen: Dictionary = await _watch_proxy(host, "portal_walked_b", 15.0)
+	var walked := _portal_result(await _mark_wait("portal_walked_b", 5))
+	var p: Vector3 = seen.pos
+	_mark("portal_seen_b", "%d;%f,%f,%f" % [int(seen.jumps), p.x, p.y, p.z])
+	_log("portal: own walk %s; the host's proxy jumped %d times (%s), settled %.3f m from where the host stopped" % [own, int(seen.jumps),
+		seen.seen, p.distance_to(walked.pos)])
+	if not await _step("portal: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 60): return false
+	_mark("portal_lobby", "back")
+	return _portal_result(own).hops == 1 and int(seen.jumps) == 1 and p.distance_to(walked.pos) < PORTAL_SETTLED

@@ -667,8 +667,8 @@ Shapes and clearances are generator constants (generator version), as for lava.
 **Purpose (PROCEDURAL_GENERATION.md §7 "Portals are arena features, not player abilities. Generate stable link pairs or a clearly specified deterministic network; support arenas with many interconnected portals", §6 "Portals", GAME.md §9.2 "Portals: transport players and projectiles with transformed direction and momentum", GEN-10):** generated arenas get linked portals: upright openings in frames, each leading to another portal. PBZ-100 adds the records, the link topology, the transform mathematics and their placement. Traversal of players (PBZ-101) and paintballs (PBZ-102), the views through portals (PBZ-103) and portal-heavy layouts with spawn-path validation (PBZ-104) build on them.
 
 **Code:**
-- `game/generation/portal_kit.gd` (`PortalKit`): frames, link transforms, yaw mapping, opening and crossing tests, frame boxes, footprint and reach, groups. Its constants are the opening (`WIDTH` 2.2 m, `HEIGHT` 3 m, `POCKET` 0.9 m), the frame (`POST`, `LINTEL`, `SLAB` 0.3 m, `LIP` 0.1 m, `EMBED` 0.05 m), the clear area in front (`FRONT` 3 m) and the record limits.
-- `game/generation/portal_network.gd` (`PortalNetwork`): an arena's portals with their frames, inverse frames, exits and link transforms computed once; `first_crossing`, `trace` (`MAX_HOPS` 4), `link`, `map_yaw`.
+- `game/generation/portal_kit.gd` (`PortalKit`): frames, link transforms, yaw mapping, opening and crossing tests (PBZ-101: `body_fits`), frame boxes, footprint and reach, groups. Its constants are the opening (`WIDTH` 2.2 m, `HEIGHT` 3 m, `POCKET` 0.9 m), the frame (`POST`, `LINTEL`, `SLAB` 0.3 m, `LIP` 0.1 m, `EMBED` 0.05 m), the clear area in front (`FRONT` 3 m) and the record limits.
+- `game/generation/portal_network.gd` (`PortalNetwork`): an arena's portals with their frames, inverse frames, exits and link transforms (and, PBZ-101, their inverses) computed once; `first_crossing`, `trace` (`MAX_HOPS` 4), `link`, `map_yaw`; PBZ-101: `opening_distance` and `explain` (the host's chain search, movement.md "Portal traversal").
 - `game/generation/stages/gen_portal_stage.gd` (`GenPortalStage`, stage `portals`, stream `portals`; tenth in `ArenaGenerator.standard()`, after the collapse bridges).
 - `FeatureKit`: kind `portal`, `portal()`, `_portal_error`, the topology check in `features_error`, `MAX_PORTALS` (24); `FeatureKit.reach` and `GenFeatureStage.site_reach`, `feature_pieces` know portals.
 - `GenFeatureStage.rect_level` takes the footprint's middle (`offset`) and, with `natural` false, any level surface (`GenHazardStage.level_natural_ground`'s `natural`).
@@ -701,9 +701,9 @@ Shapes and clearances are generator constants (generator version), as for lava.
 **Tracing (`PortalNetwork.trace(a, b, max_hops)`):**
 - It follows a straight segment through the portals it crosses: the earliest crossing first (ties to the lower index).
 - At each crossing the rest of the segment is carried through the link transform, which accumulates in `transform`.
-- It returns the end point, the portals entered (`hops`) and their entry points.
+- It returns the end point, the portals entered (`hops`), their entry points and (PBZ-101) `exit`, where the motion leaves the last exit.
 - After a hop the motion starts on the exit's plane moving out of it, so it never re-enters the exit it just left unless it turns back.
-- A further crossing beyond `max_hops` (default `MAX_HOPS` 4 per segment) stops at that opening (`stopped`). Callers give this an explicit meaning (PBZ-101/102).
+- A further crossing beyond `max_hops` (default `MAX_HOPS` 4 per segment) stops at that opening (`stopped`). Callers give this an explicit meaning: a character waits at the last exit for the next step (PBZ-101, movement.md "Portal traversal"); paintballs PBZ-102.
 
 **Placement (`GenPortalStage`):**
 - **Draws.** Whether there are portals (`portal_chance`), then 1 to min(1 + diameter / 45 m, `portal_max_groups`) groups. Each group has its own fork (`group <n>`) and is a ring of three with `portal_ring_share`, otherwise a pair. Ids are "portal<k>" in placement order; a group's members are consecutive, each linking to the next and the last to the first.

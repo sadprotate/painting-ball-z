@@ -128,6 +128,8 @@ func test_player_state_codec() -> void:
 	var clamped := PlayerStateCodec.decode(PlayerStateCodec.encode(s.merged({ride = 999, rt = -5}, true)))
 	check(d.ride == 0 and d.rt == 0 and rider.ride == 3 and rider.rt == 4000000000 and clamped.ride == 255 and clamped.rt == 0,
 		"codec ride: platform and arena ms (bytes 38-42, PBZ-097), none by default, clamped to their ranges")
+	var hopped := PlayerStateCodec.decode(PlayerStateCodec.encode(s.merged({hop = 300}, true)))
+	check(d.hop == 0 and hopped.hop == 300 & 0xFF, "codec portal counter (byte 43, PBZ-101): 0 by default, mod 256")
 	var relay := PackedByteArray()
 	for i in 8:
 		relay.append_array(bytes)
@@ -5013,6 +5015,94 @@ func test_portal_math() -> void:
 		and FeatureKit.reach(a) > PortalKit.FRONT and GenFeatureStage.feature_reach(a) == FeatureKit.reach(a),
 		"portals: a pair and a ring are valid networks (groups %s); %d malformed lists refused (self link, missing or empty link, opening size, yaw, region, a portal the exit of two, too many portals)" % [
 			str(PortalKit.groups(listed)), hostile.size()])
+
+
+## PBZ-101 (GEN-10): the mathematics of player traversal. A body fits an opening with its
+## sides inside the posts, its feet on the sill (SILL_SLACK) and its top under the lintel; a trace
+## reports where the motion leaves the last exit; the host explains a move across portals only by a
+## chain of the claimed count within the path its time allows (a pair, a ring, facing portals where
+## the count selects the path), refusing other counts, too short a path, an unrelated place and
+## impossible counts, with bounded work; a proxy's buffer and the hit-pose history never
+## interpolate across a traversal (the state's counter: test_player_state_codec).
+func test_portal_traversal() -> void:
+	var size := Vector3(PortalKit.WIDTH, PortalKit.HEIGHT, PortalKit.POCKET)
+	var a := FeatureKit.portal("portal0", Vector3.ZERO, size, 0.0, "portal1", "r0")
+	var b := FeatureKit.portal("portal1", Vector3(20, 6, -8), size, 1.1, "portal0", "r0")
+	# Body fit (radius 0.3; half heights standing 0.9, crouched 0.575).
+	var fits: Array = [PortalKit.body_fits(a, Vector3(0, 0.9, 0), 0.3, 0.9), PortalKit.body_fits(a, Vector3(0.8, 0.9, 0), 0.3, 0.9),
+		PortalKit.body_fits(a, Vector3(0, 0.85, 0), 0.3, 0.9), PortalKit.body_fits(a, Vector3(0, 2.1, 0), 0.3, 0.9),
+		PortalKit.body_fits(a, Vector3(0, 0.575, 0), 0.3, 0.575)]
+	var misfits: Array = [PortalKit.body_fits(a, Vector3(0.85, 0.9, 0), 0.3, 0.9), PortalKit.body_fits(a, Vector3(0, 0.75, 0), 0.3, 0.9),
+		PortalKit.body_fits(a, Vector3(0, 2.2, 0), 0.3, 0.9)]
+	check(fits.all(func(x: bool) -> bool: return x) and not misfits.any(func(x: bool) -> bool: return x),
+		"portal traversal: a body fits an opening with its sides inside the posts, its feet on the sill (%.2f m slack) and its top under the lintel; got %s, %s" % [
+			PortalKit.SILL_SLACK, str(fits), str(misfits)])
+	# Where a traced motion leaves the last exit; distances to an opening.
+	var net := PortalNetwork.of([a, b])
+	var fb := PortalKit.frame(b)
+	var none := net.trace(Vector3(5, 1, 5), Vector3(6, 1, 5))
+	var one := net.trace(Vector3(0, 1, 1), Vector3(0, 1, -1))
+	check((none["exit"] as Vector3).is_equal_approx(Vector3(5, 1, 5)) and (one["exit"] as Vector3).distance_to(fb * Vector3(0, 1, 0)) < 1e-4
+		and absf((one["exit"] as Vector3).distance_to(one["end"]) - 1.0) < 1e-4 and absf(net.opening_distance(0, Vector3(0, 1.5, 2)) - 2.0) < 1e-5
+		and net.opening_distance(0, Vector3(0.5, 1, 0)) < 1e-6 and absf(net.opening_distance(1, fb * Vector3(2.1, 1, 0)) - 1.0) < 1e-4,
+		"portal traversal: a trace reports where the motion leaves the last exit (its start without portals); distances to an opening; got %s, %s" % [
+			str(none["exit"]), str(one["exit"])])
+	# The host's explanation: a pair.
+	var start := Vector3(0, 1, 1.5)
+	var claimed := (one["transform"] as Transform3D) * Vector3(0, 1, -1)  # 2.5 m of path, 1 m out of portal1
+	var found := net.explain(start, claimed, 1, 5.0)
+	var pair_ok: bool = (found.get("hops") == PackedInt32Array([0]) and (found["transform"] as Transform3D).is_equal_approx(PortalKit.link_transform(a, b))
+		and net.explain(start, claimed, 2, 5.0).is_empty() and net.explain(start, claimed, 1, 2.0).is_empty()
+		and net.explain(start, claimed + fb.basis.x * 5.0, 1, 10.0).is_empty() and net.explain(start, claimed, 0, 5.0).is_empty()
+		and net.explain(start, claimed, PortalNetwork.MAX_HOPS + 1, 50.0).is_empty() and net.explain(start, Vector3(NAN, 0, 0), 1, 5.0).is_empty())
+	# A ring (portal2 → portal3 → portal4 → portal2 on a line, all facing +Z).
+	var ring := PortalNetwork.of([a, b, FeatureKit.portal("portal2", Vector3(30, 0, 0), size, 0.0, "portal3", "r0"),
+		FeatureKit.portal("portal3", Vector3(40, 0, 0), size, 0.0, "portal4", "r0"), FeatureKit.portal("portal4", Vector3(50, 0, 0), size, 0.0, "portal2", "r0")])
+	var ring_ok: bool = (ring.explain(Vector3(30, 1, 1), Vector3(40, 1, 1), 1, 3.0).get("hops") == PackedInt32Array([2])
+		and ring.explain(Vector3(40, 1, 1), Vector3(50, 1, 1), 1, 3.0).get("hops") == PackedInt32Array([3])
+		and ring.explain(Vector3(30, 1, 1), Vector3(50, 1, 1), 1, 3.0).is_empty())
+	# Facing portals 4 m apart: the counter selects the path (2 m through one, 6 m through two).
+	var c := FeatureKit.portal("portal0", Vector3.ZERO, size, 0.0, "portal1", "r0")
+	var d := FeatureKit.portal("portal1", Vector3(0, 0, 4), size, PI, "portal0", "r0")
+	var facing := PortalNetwork.of([c, d])
+	var twice := facing.trace(Vector3(0, 1, 1), Vector3(0, 1, -5), 2)
+	var end: Vector3 = twice["end"]
+	var facing_ok: bool = ((twice["hops"] as PackedInt32Array).size() == 2 and facing.explain(Vector3(0, 1, 1), end, 2, 6.5).get("hops") == PackedInt32Array([0, 0])
+		and facing.explain(Vector3(0, 1, 1), end, 2, 5.0).is_empty() and facing.explain(Vector3(0, 1, 1), end, 1, 6.5).get("hops") == PackedInt32Array([0]))
+	# Bounded work: 24 portals stacked at one place, the longest chain claimed to a far point.
+	var stacked: Array = []
+	for k in FeatureKit.MAX_PORTALS:
+		stacked.append(FeatureKit.portal("portal%d" % k, Vector3(0.1 * k, 0, 0), size, 0.25 * k, "portal%d" % ((k + 1) % FeatureKit.MAX_PORTALS), "r0"))
+	var heap := PortalNetwork.of(stacked)
+	var began := Time.get_ticks_usec()
+	var bounded := heap.explain(Vector3(0, 1, 1), Vector3(500, 1, 500), PortalNetwork.MAX_HOPS, 10000.0)
+	var took := (Time.get_ticks_usec() - began) / 1000.0
+	check(pair_ok and ring_ok and facing_ok and bounded.is_empty() and took < 1000.0,
+		"portal traversal: the host explains a move by a chain of the claimed count within the path allowed (pair, ring, facing portals where the count selects the path) and refuses other counts, too short a path, an unrelated place, impossible counts and nonfinite points; a worst-case search stays bounded (%.1f ms); got pair %s, ring %s, facing %s" % [
+			took, pair_ok, ring_ok, facing_ok])
+	# Presentation and hit poses: no interpolation across a traversal.
+	var buffer := SnapshotBuffer.new()
+	buffer.delay_ms = 0.0
+	buffer.push(1000, {pos = Vector3.ZERO, vel = Vector3(0, 0, -8), hop = 0}, 1000)
+	buffer.push(1050, {pos = Vector3(30, 0, 0), vel = Vector3(8, 0, 0), hop = 1}, 1050)
+	var early: Vector3 = buffer.sample(1010).pos
+	var late: Vector3 = buffer.sample(1040).pos
+	var plain := SnapshotBuffer.new()
+	plain.delay_ms = 0.0
+	plain.push(1000, {pos = Vector3.ZERO, hop = 3}, 1000)
+	plain.push(1050, {pos = Vector3(2, 0, 0), hop = 3}, 1050)
+	var between: Vector3 = plain.sample(1025).pos
+	var history := PoseHistory.new()
+	history.record(0.0, Vector3.ZERO, 0.0, 0.0, 0.0)
+	history.record(16.0, Vector3(30, 0, 0), 0.0, 0.0, 0.0)
+	history.record(32.0, Vector3(30.2, 0, 0), 0.0, 0.0, 0.0)
+	var h_early: Vector3 = history.sample(4.0).pos
+	var h_late: Vector3 = history.sample(12.0).pos
+	var h_between: Vector3 = history.sample(24.0).pos
+	check(early == Vector3.ZERO and late == Vector3(30, 0, 0) and between.is_equal_approx(Vector3(1, 0, 0))
+		and h_early == Vector3.ZERO and h_late == Vector3(30, 0, 0) and h_between.is_equal_approx(Vector3(30.1, 0, 0)),
+		"portal traversal: a proxy holds the state before a traversal until halfway, then the one after (never between); the hit-pose history holds the nearer pose across a cut and interpolates ordinary motion; got %s, %s, %s; %s, %s, %s" % [
+			early, late, between, h_early, h_late, h_between])
 
 
 ## PBZ-100 (PROCEDURAL_GENERATION.md §7, GEN-10): portal generation. Density values in the

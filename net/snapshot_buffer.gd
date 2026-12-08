@@ -8,6 +8,8 @@ extends RefCounted
 ## Dictionaries must contain pos (Vector3) and may contain vel, yaw, pitch, rot (Quaternion).
 ## PBZ-097: `local` (Vector3, a rider's offset from its moving platform `ride`) is interpolated only
 ## between states on the same platform and extrapolated with `vel` (motion relative to the platform).
+## PBZ-101: two states with different portal counters (`hop`) are not interpolated: the earlier one
+## holds until halfway between them, then the later one (a player never slides across the arena).
 
 var delay_ms := 100.0
 var max_extrapolation_ms := 200.0
@@ -62,6 +64,8 @@ func sample(now_ms: int) -> Dictionary:
 	if _items.size() == 1:
 		return _extrapolate(a, target)
 	var b: Dictionary = _items[1]
+	if int((a.state as Dictionary).get("hop", 0)) != int((b.state as Dictionary).get("hop", 0)):
+		return a.state if target < (float(a.t) + float(b.t)) * 0.5 else b.state
 	var f := (target - float(a.t)) / maxf(1.0, float(b.t - a.t))
 	return _lerp_states(a.state, b.state, f)
 

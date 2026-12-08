@@ -105,6 +105,11 @@ const FOOTPRINT := 0.75
 const GROUND_MASK := 1 | 4
 const JUMP_COYOTE_SLACK := 0.1
 const RISE_SLACK := 0.15
+## PBZ-101: a state that passed portals is explained by a chain of that many (PortalNetwork.explain)
+## within max_safe_speed × dt × 1.15 + PORTAL_PATH_SLACK of path, openings widened by PORTAL_MARGIN
+## (a real move between two states curves; the straight chord may cross beside the opening).
+const PORTAL_PATH_SLACK := 1.0
+const PORTAL_MARGIN := 0.5
 ## Host: interaction, entity-action and release requests per player (token bucket; B06-W11). Each
 ## accepted request is broadcast to every player, so a flooding client was amplified.
 const REQUEST_RATE := 10.0  # per second
@@ -233,6 +238,11 @@ func moving_platform(index: int) -> MovingPlatform:
 	return world.moving_platform(index) if world != null and index >= 0 else null
 
 
+## PBZ-101: the current world's portals (PortalNetwork), or null without a world or portals.
+func portal_network() -> PortalNetwork:
+	return world.portal_network() if world != null else null
+
+
 func register_player(player: PlayerCharacter) -> void:
 	players[player.user_id] = player
 	if Session.is_host:
@@ -336,6 +346,7 @@ func _local_state(me: PlayerCharacter) -> Dictionary:
 		land = me.land_count, land_strength = me.land_strength, action_seq = me.action_seq,
 		action = me.action_name, impulse = me.impulse_ack,
 		ride = platform.index + 1 if platform != null else 0, rt = roundi(platform.last_t * 1000.0) if platform != null else 0,
+		hop = me.portal_hops,
 	}
 
 
@@ -518,6 +529,7 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats, user_id: Str
 		rec.land_seen = int(s.get("land", 0))
 		rec.jumps_left = move.jump_charges
 		rec.air_time = 0.0
+		rec.hop = int(s.get("hop", 0))  # PBZ-101: the portal counter starts where the owner's stands
 		# PBZ-024: an impulse sent after the teleport may already be acknowledged here.
 		var first_kick := credit_impulses(rec, int(s.get("impulse", 0)), Time.get_ticks_msec())
 		if first_kick.x > 0.0:
@@ -537,7 +549,18 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats, user_id: Str
 	var dt := clampf(minf(client_dt, float(rec.credit) + CLOCK_ALLOWANCE_SEC), 0.001, 2.0)
 	rec.credit = float(rec.credit) - dt
 	var previous: Vector3 = rec.pos
-	var horizontal := Vector2(pos.x - previous.x, pos.z - previous.z).length()
+	# PBZ-101: a state that passed portals since the previous one is measured from where that one
+	# lies carried through the same portals (`origin`, the chain PortalNetwork.explain finds for the
+	# counter's advance); environment, ground, carriers and pads are sampled at the real positions.
+	var origin := previous
+	var passed := (int(s.get("hop", 0)) - int(rec.get("hop", 0))) & 0xFF
+	rec.hop = int(s.get("hop", 0))
+	if passed > 0:
+		var chain := portal_chain(previous, pos, passed, dt, int(s.flags) & PlayerStateCodec.FLAG_CROUCH != 0)
+		if chain.is_empty():
+			return "passed %d portal(s) no straight move reaches" % passed
+		origin = (chain["transform"] as Transform3D) * previous
+	var horizontal := Vector2(pos.x - origin.x, pos.z - origin.z).length()
 	# PBZ-010: no sprint or stamina; PBZ-026 extends these checks for jumps, impulses, pads and portals.
 	var max_speed := move.move_speed
 	# PBZ-018 speed envelope: the claimed horizontal speed may only rise above the gait through
@@ -575,7 +598,7 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats, user_id: Str
 		paid, float(rec.grace) > 0.0, dt, move, brake_scale) + slope_gain + wind_gain + kick.x
 	var vel: Vector3 = s.vel
 	var claimed := Vector2(vel.x, vel.z)
-	var rise := pos.y - previous.y
+	var rise := pos.y - origin.y
 	# PBZ-023: a rider on another character's head moves with it (its claimed velocity is its own,
 	# relative motion): the carrier's speed is added to the distance and rise allowances.
 	var carrier := _carrier_of(user_id, previous, pos)
@@ -628,6 +651,19 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats, user_id: Str
 	if excess > 3.0 or rec.budget > 2.0:
 		return "moved %.2f m more than allowed" % (excess if excess > 3.0 else float(rec.budget))
 	return ""
+
+
+## PBZ-101, host: the chain of `count` portals (PortalNetwork.explain: {hops, transform}) that
+## carried a body from feet `a` to feet `b` within `dt` seconds, traced at its centre (the standing
+## or crouched height), or {} when none explains the move.
+func portal_chain(a: Vector3, b: Vector3, count: int, dt: float, crouched: bool) -> Dictionary:
+	var net := portal_network()
+	if net == null or net.is_empty():
+		return {}
+	var cfg := player_config()
+	var up := Vector3.UP * (cfg.crouch_height if crouched else cfg.standing_height) * 0.5
+	var reach := Balance.active().max_safe_speed * dt * 1.15 + PORTAL_PATH_SLACK
+	return net.explain(a + up, b + up, count, reach, PORTAL_MARGIN)
 
 
 ## PBZ-019: normal of the world floor under a claimed position (Vector3.UP when none is found):

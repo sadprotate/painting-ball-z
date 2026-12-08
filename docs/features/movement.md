@@ -142,7 +142,7 @@ Tests: unit `test_dodge_input` (default bindings and no conflicts, eight directi
 
 ## Replicated movement state and the completed host check (PBZ-026)
 
-**Replicated state (NET-10):** every movement fact a remote peer or the host needs travels in the player state (player.md "Network synchronization", 43 bytes since PBZ-097): position, velocity, yaw/pitch, flags (grounded, sliding, crouch), dodge, jump and landing counters with landing strength, action and impulse acknowledgement, and the platform ridden with its arena time (PBZ-097, "Moving platforms"). Flag bit 2 (the inherited sprint bit, unused since PBZ-010) now carries `sliding` (`PlayerStateCodec.FLAG_SLIDE`), so proxies can show a crouch slide (presentation, PBZ-116). Charges themselves are not sent: the owner simulates them and the host mirrors them from the counters (dodges PBZ-016, jumps below), so a client cannot claim charges it does not have. Purchased movement levels and arena gravity reach `PlayerCharacter.refresh_movement_stats(levels, gravity)` on every peer; the host validates each player against that player's own `stats` (progression replicates the levels, PBZ-06x).
+**Replicated state (NET-10):** every movement fact a remote peer or the host needs travels in the player state (player.md "Network synchronization", 44 bytes since PBZ-101): position, velocity, yaw/pitch, flags (grounded, sliding, crouch), dodge, jump and landing counters with landing strength, action and impulse acknowledgement, the platform ridden with its arena time (PBZ-097, "Moving platforms") and the portal counter (PBZ-101, "Portal traversal"). Flag bit 2 (the inherited sprint bit, unused since PBZ-010) now carries `sliding` (`PlayerStateCodec.FLAG_SLIDE`), so proxies can show a crouch slide (presentation, PBZ-116). Charges themselves are not sent: the owner simulates them and the host mirrors them from the counters (dodges PBZ-016, jumps below), so a client cannot claim charges it does not have. Purchased movement levels and arena gravity reach `PlayerCharacter.refresh_movement_stats(levels, gravity)` on every peer; the host validates each player against that player's own `stats` (progression replicates the levels, PBZ-06x).
 
 **Host check, complete (`WorldSync._validate`, per accepted client state):** identity, teleport sequence, ordering and finite values (inherited); speed envelope with host-paid dodges, ground braking floor, crouch momentum and downhill slides (PBZ-018/019); environment effects, pads and arena gravity (PBZ-022); carriers (PBZ-023); acknowledged impulses (PBZ-024); void, invalid and embedded positions (PBZ-025); and now the jump mirror and rise envelope:
 - `_ground_contact` classifies what the host can verify between two states: STANDING = the state claims grounded and world or prop ground (`GROUND_MASK`) lies within `GROUND_REACH` (0.6 m) under the claimed feet over a footprint of `FOOTPRINT` (0.75) × radius (`ground_within`: one cylinder query; a body resting on a ledge edge counts, a wall beside an airborne body does not), or the player rides a carrier; TOUCHED = in water, or a new landing on the counter (a bunny hop can touch the ground between two states) with ground within `GROUND_REACH` + one interval of jump rise below either position; NONE otherwise.
@@ -213,3 +213,50 @@ Every receiving peer stores the rider's offset from the slab at `rt` (`local`). 
 - **The one-step lag is kept.** A rider's lag behind its platform is one physics step, which is larger after a frame hitch. Smoothing each peer's platform clock would remove it but break the agreement between peers. The e2e test bounds the drift by the measured step rather than a fixed distance; a fixed 0.15 m failed once on the loaded test PC (0.237 m after a hitch).
 - **A peak-speed allowance** over a time window rather than the platform's exact velocity at one time, because the host's estimate of the rider's arena time is uncertain by the clock estimate and the send interval.
 - **The probe's proxy fixture.** A proxy placed where its rider stands pushes the rider off through player separation (PBZ-023, by group rather than by physics). The probe found this; the fixture's proxy is taken out of the group. On a real peer a rider and its own proxy never meet.
+
+## Portal traversal (PBZ-101)
+
+**Purpose (GAME.md §9.2 "Portals: transport players and projectiles with transformed direction and momentum", PROCEDURAL_GENERATION.md §7, GEN-10):** a character that walks, jumps, dodges or is knocked into a portal's opening leaves its exit at once. It keeps its speed, its height over the sill and the direction of gravity; its motion and facing turn with the link (generation.md "Portals"). The host accepts the jump across the arena; every peer shows it as one step, never as a slide.
+
+**Owner (`PlayerCharacter._traverse_portals`, each physics step before the move):**
+- The body centre's straight motion over the step (velocity × delta, after gravity, steering, pads and the safety envelope) is traced through the arena's portals (`PortalNetwork.trace`, at most `MAX_HOPS` 4). Tracing before the move means a fast body never touches the back of the pocket: at 59 m/s a step is 1 m, deeper than the 0.9 m pocket.
+- A crossing counts only when the body fits the opening (`PortalKit.body_fits`: its sides inside the posts, its feet at most `SILL_SLACK` 0.1 m below the sill, its top under the lintel) and reaches it unobstructed (`test_move` from where it starts, or from where it left the previous exit). Otherwise the traversal ends before that portal and the ordinary move resolves the contact; physics alone never lets a centre cross the plane without fitting.
+- Through the portals it passes, the body is placed where its motion leaves the last exit (the trace's `exit`: the last entry point carried through its link). Its velocity turns with the accumulated link basis; its yaw turns per portal (`PortalNetwork.map_yaw`, with `_prev_yaw` turned alike so the yaw rate shows no spike); a ride on another character ends. Pitch, crouch, charges, bursts and the bunny-hop window are kept.
+- The rest of the step then moves from there: `move_and_slide` with the velocity scaled by the share left (restored afterwards), skipped below `MIN_PORTAL_SHARE` 0.05. When the motion stopped at a further opening (hop budget) or a crossing was refused, the body waits at the exit for the next step. Step-up and step-down are skipped on a traversal step.
+- `portal_hops` counts traversals (mod 256) and `traversed_portal(index)` is emitted per portal (presentation hook). The counter travels in every state (byte 43, player.md "Network synchronization").
+
+**Host check (`WorldSync._validate`):**
+- The state's portal counter minus the last one (mod 256) is the number of portals passed since the previous accepted state. Without one, nothing changes.
+- With some, `WorldSync.portal_chain` asks `PortalNetwork.explain` for a chain of exactly that many portals that carries a straight motion from the previous position (body centre, standing or crouched height) to the claimed one within max_safe_speed × dt × 1.15 + `PORTAL_PATH_SLACK` (1 m) of path. Openings are widened by `PORTAL_MARGIN` (0.5 m) because a real move between two states curves while the chord is straight.
+  - The search runs backward from the claimed point: an exit whose opening lies within the path length of the point unfolded so far, then through that link's inverse. A candidate is confirmed forward by `trace` (same hops, end within `END_MATCH` 0.05 m, nothing stopped).
+  - It is bounded at `EXPLAIN_WORK` (512) steps and at most `MAX_HOPS` portals, whatever a client claims.
+- No chain: the state is refused ("passed N portal(s) no straight move reaches") and the player corrected, like any implausible move. A chain: every movement envelope (speed, distance budget, rise) is measured from the previous position carried through the chain (`origin`), so the portal adds no distance. Environment, ground contact, carriers, platforms and launch pads are still sampled at the real positions.
+- A first state after a teleport takes the owner's counter as it is. A host migration starts a fresh record, likewise. The network is seed-derived on every peer and the counter is a transient owner count like the jump and dodge counters, so there is nothing to recover.
+- A forged jump across the arena without the counter, or a counter advanced on an ordinary step, is refused (probe).
+
+**Presentation and hit poses:**
+- `SnapshotBuffer` never interpolates between two states with different portal counters. The earlier one holds until halfway between them, then the later one shows: a proxy steps across once.
+- `PoseHistory.sample` never interpolates across a cut: two consecutive samples further apart than 1.5 × max_safe_speed over their time + 0.5 m (a traversal, also a teleport). The nearer sample in time holds, so no hit volume sweeps across the arena between two places (combat.md "Lag compensation").
+
+**Measured:**
+- Portal probe (scripted character, gravity ×1 on a ring, ×0.5 and ×2.5):
+  - walking, jumping and dodging through a portal passes it once, at the sill's height in front of the exit. Speed is kept: walk 8.00 → 8.00 m/s, dodge 17.00 → 17.00 m/s. A jump's vertical speed continues (6.8 → 6.5 m/s over one ×1 step). Motion and facing point out of the exit (dot products 1.000 / 1.0000);
+  - it walks on without passing again; 59 m/s passes with the speed kept (59.03 → 59.02 m/s);
+  - the back of the frame passes nothing;
+  - every sampled state of the walk, jump and dodge (18 to 22 states each) passes the host check, and the two forgeries are refused.
+- ENet pair, 1 clean and 2 runs under 80 ± 30 ms lag and 5 % loss:
+  - the client's and the host's traversals are each accepted with 0 corrections and 0 recoveries;
+  - the other peer's proxy jumps exactly once (more than 2 m in one physics frame) and settles 0.000 m from where the walker stopped.
+  - The first impaired attempt counted a second jump on the client: the test started watching before the host's own placement had reached the client's proxy. The client now waits for its proxy to show the placement (test race, not a product defect).
+
+**Tests:**
+- Probe `portal_probe` (regression `portals_course`).
+- ENet pair `host_portal_gen`/`client_portal_gen` (regression `portal_gen`, ENet only also `portal_gen_impaired`).
+- Unit `test_portal_traversal` (body fit, trace exit, explanation, buffer and pose history) and `test_player_state_codec` (byte 43).
+- Real EOS and feel with real players: HUMAN TEST REQUIRED.
+
+**Decisions:** PBZ-101:
+- **Trace before the move, then the rest of the step** rather than detecting the crossing after `move_and_slide` and carrying the end point through the link. Carrying the end point would be exact for slow bodies, but above about 36 m/s a step reaches the back slab and the collision would eat the momentum. The rest of the step is moved with the velocity scaled by the share left, so the position stays exact too.
+- **A counter in the state, explained by the host,** rather than hop records in the state. The host verifies the counter against the geometry, so a lie gains nothing. A counter survives lost states (the next state's advance still counts every portal), costs one byte, and also tells proxies where not to interpolate.
+- **Widened openings and a speed-envelope path bound** for the host's chain: the owner's real motion between two states is a curve, and the chord may cross a little beside the opening.
+- Players standing at an exit are not checked before a traversal. The arrival overlaps them for a frame, and the player separation of PBZ-023 pushes them apart, as for any two players meeting.

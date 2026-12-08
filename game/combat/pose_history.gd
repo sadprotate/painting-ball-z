@@ -8,6 +8,10 @@ extends RefCounted
 ## the host's own player at the current time. Bounded: CAPACITY samples (1.5 s at 60 Hz).
 
 const CAPACITY := 90
+## PBZ-101: consecutive samples further apart than CUT_SPEED_SHARE × max_safe_speed over their time
+## plus CUT_SLACK (a portal traversal, a teleport) are a cut: never interpolated, the nearer holds.
+const CUT_SPEED_SHARE := 1.5
+const CUT_SLACK := 0.5
 
 var _t := PackedFloat64Array()
 var _pos := PackedVector3Array()
@@ -60,7 +64,8 @@ func record(t: float, pos: Vector3, yaw: float, crouch: float, pitch: float) -> 
 
 
 ## {pos, yaw, crouch, pitch} at host time `t`, interpolated between the surrounding samples and held
-## at the oldest/newest one outside the history; {} when empty.
+## at the oldest/newest one outside the history; {} when empty. Across a cut (PBZ-101) the nearer
+## sample in time holds instead: no hit volume sweeps across the arena between two places.
 func sample(t: float) -> Dictionary:
 	if _t.is_empty():
 		return {}
@@ -71,6 +76,8 @@ func sample(t: float) -> Dictionary:
 	var hi := _t.bsearch(t, true)
 	var lo := hi - 1
 	var f := (t - _t[lo]) / maxf(0.001, _t[hi] - _t[lo])
+	if _pos[lo].distance_to(_pos[hi]) > Balance.active().max_safe_speed * CUT_SPEED_SHARE * (_t[hi] - _t[lo]) / 1000.0 + CUT_SLACK:
+		return _at(lo if f < 0.5 else hi)
 	return {pos = _pos[lo].lerp(_pos[hi], f), yaw = lerp_angle(_yaw[lo], _yaw[hi], f),
 		crouch = lerpf(_crouch[lo], _crouch[hi], f), pitch = lerpf(_pitch[lo], _pitch[hi], f)}
 

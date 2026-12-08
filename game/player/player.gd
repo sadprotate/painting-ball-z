@@ -30,6 +30,8 @@ signal dodged(direction: Vector3)
 signal impulsed(delta_v: Vector3, clamped: bool)
 ## PBZ-036: this player's marker emitted a CO2 puff (presentation).
 signal vapor_puff
+## PBZ-101: the local character passed through portal `index` (PortalNetwork; presentation hook).
+signal traversed_portal(index: int)
 
 enum Gait { IDLE, WALK, CROUCH }
 
@@ -50,6 +52,8 @@ const SLIDE_SPEED_MARGIN := 0.25
 const PLAYER_GROUP := &"player_characters"
 ## PBZ-023: a carrier moving further than this in one physics frame (teleport, respawn) drops its rider.
 const MAX_CARRY_STEP := 1.5
+## PBZ-101: below this share of a step left after a portal traversal the move waits for the next step.
+const MIN_PORTAL_SHARE := 0.05
 ## PBZ-023: flat head plate (share of the radius, thickness in metres).
 const HEAD_PLATE_RADIUS := 0.9
 const HEAD_PLATE_THICKNESS := 0.04
@@ -141,6 +145,10 @@ var _ride_anchor := Vector3.ZERO
 ## keeps the platform's motion); its index and arena time ride in the network state, so every peer
 ## shows this character on its own copy of the platform.
 var on_platform: MovingPlatform = null
+## PBZ-101 (GEN-10; local simulation): portal traversals so far (mod 256), sent in every state
+## (PlayerStateCodec byte 43): the host explains a jump across the arena by that many portals
+## (WorldSync._validate) and proxies never slide across it (SnapshotBuffer).
+var portal_hops := 0
 var _head_plate: CollisionShape3D
 var _passing: Array[PlayerCharacter] = []
 ## Global position the last reach action aimed at (local only).
@@ -728,14 +736,22 @@ func _move(delta: float) -> void:
 		launched.emit(velocity)
 	_pad_latch = env.pad
 	_enforce_safety_envelope()
+	# PBZ-101: portals first; after a traversal the rest of the step moves on from the last exit.
+	var share := _traverse_portals(delta)
+	var hopped := not is_nan(share)
 
 	var fall_speed := -velocity.y
 	var was_on_floor := is_on_floor()
 	var stepped_up := false
-	if was_on_floor and not jumped_now:
+	if was_on_floor and not jumped_now and not hopped:
 		stepped_up = _try_step_up(delta)
-	move_and_slide()
-	if was_on_floor and not jumped_now and not stepped_up and not is_on_floor() and velocity.y <= 0.0:
+	if not hopped:
+		move_and_slide()
+	elif share >= MIN_PORTAL_SHARE:
+		velocity *= share
+		move_and_slide()
+		velocity /= share
+	if was_on_floor and not jumped_now and not stepped_up and not hopped and not is_on_floor() and velocity.y <= 0.0:
 		_try_step_down()
 	grounded = is_on_floor()
 	on_platform = _floor_platform(space) if grounded else null
@@ -748,6 +764,58 @@ func _move(delta: float) -> void:
 		var strength := clampf((fall_speed - 1.5) / 10.0, 0.05, 1.0)
 		register_landing(strength)
 	update_gait(delta, horizontal_speed())
+
+
+## PBZ-101 (GAME.md §9.2, PROCEDURAL_GENERATION.md §7, GEN-10; movement.md "Portals"): the portal
+## traversals of this physics step, made before it moves. The body centre's straight motion over
+## the step (velocity × delta) is traced through the arena's portals (PortalNetwork.trace, at most
+## MAX_HOPS); a crossing counts only when the body fits the opening (PortalKit.body_fits) and
+## reaches it unobstructed (test_move from where it starts or left the previous exit), else the
+## traversal ends before it. Through them the body is placed where its motion leaves the last
+## exit, its velocity and facing turned by the links (speed, height over the sill and the direction
+## of gravity kept), and a ride on another character ends. Returns the share of the step still to
+## move from there (0 when the motion stopped at a further opening or a crossing was refused), or
+## NAN when it passed no portal.
+func _traverse_portals(delta: float) -> float:
+	var net := WorldSync.portal_network()
+	if net == null or net.is_empty():
+		return NAN
+	var half := body_height() * 0.5
+	var a := global_position + Vector3.UP * half
+	var b := a + velocity * delta
+	if net.first_crossing(a, b).is_empty():
+		return NAN
+	var traced := net.trace(a, b)
+	var hops: PackedInt32Array = traced["hops"]
+	var points: PackedVector3Array = traced["points"]
+	var start := a
+	var passed := 0
+	for k in hops.size():
+		var i := hops[k]
+		if not PortalKit.body_fits(net.records[i], net.inverse[i] * points[k], config.radius, half):
+			break
+		if test_move(Transform3D(global_basis, start - Vector3.UP * half), points[k] - start):
+			break
+		start = net.link(i) * points[k]
+		passed += 1
+	if passed == 0:
+		return NAN
+	var turn := Transform3D.IDENTITY
+	for k in passed:
+		var i := hops[k]
+		turn = net.link(i) * turn
+		var yaw := net.map_yaw(i, rotation.y)
+		_prev_yaw = wrapf(_prev_yaw + angle_difference(rotation.y, yaw), -PI, PI)
+		rotation.y = yaw
+		portal_hops = (portal_hops + 1) % 256
+		traversed_portal.emit(i)
+	global_position = start - Vector3.UP * half
+	velocity = turn.basis * velocity
+	riding = null
+	var length := a.distance_to(b)
+	if passed < hops.size() or bool(traced["stopped"]) or length <= 0.0:
+		return 0.0
+	return clampf(start.distance_to(traced["end"]) / length, 0.0, 1.0)
 
 
 ## PBZ-097: the moving platform under this character after its move: a floor collision of the

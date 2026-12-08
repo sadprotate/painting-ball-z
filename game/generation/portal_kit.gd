@@ -35,6 +35,8 @@ const LIP := 0.1
 const EMBED := 0.05
 ## Level ground kept free in front of the opening (m): the approach and the exit area.
 const FRONT := 3.0
+## PBZ-101: how far a body's lowest point may sit below the sill and still pass (m).
+const SILL_SLACK := 0.1
 ## Record limits: opening width, height and pocket depth (m).
 const WIDTH_RANGE := Vector2(1.0, 6.0)
 const HEIGHT_RANGE := Vector2(2.0, 8.0)
@@ -73,6 +75,14 @@ static func local_crossing(record: Dictionary, a: Vector3, b: Vector3, margin :=
 	if not in_opening(record, a.lerp(b, t), margin):
 		return NAN
 	return t
+
+
+## PBZ-101: whether an upright body (capsule of `radius`, `half_height` half its height) with its
+## centre at `local` (the portal's frame, on the opening plane) passes the opening: its sides inside
+## the posts, its feet at most SILL_SLACK below the sill and its top under the lintel.
+static func body_fits(record: Dictionary, local: Vector3, radius: float, half_height: float) -> bool:
+	var s: Vector3 = record["size"]
+	return absf(local.x) <= s.x * 0.5 - radius + 0.01 and local.y - half_height >= -SILL_SLACK and local.y + half_height <= s.y + 0.01
 
 
 ## local_crossing for a segment in world coordinates.

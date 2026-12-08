@@ -27,6 +27,7 @@ static func builders() -> Dictionary:
 		"open": FlatTopologies.open,
 		"irregular": FlatTopologies.irregular,
 		"donut": FlatTopologies.donut,
+		"islands": IslandTopologies.islands,
 	}
 
 

@@ -55,17 +55,23 @@ func _draw(sheet: Image, def: Dictionary, origin: Vector2i, px: int) -> void:
 	var box := GenGeometry.terrain_aabb(terrain)
 	var span := maxf(box.size.x, box.size.z) * 1.05
 	var centre := box.get_center()
-	var low := box.position.y
-	var high := maxf(box.end.y, low + 0.1)
 	var to_world := func(x: int, y: int) -> Vector2: return Vector2(centre.x + (x + 0.5 - px * 0.5) / px * span, centre.z + (y + 0.5 - px * 0.5) / px * span)
+	# Colours span the heights of the visible top surfaces (not the undersides below them).
+	var heights := {}
+	var low := INF
+	var high := -INF
 	for y in px:
 		for x in px:
 			var w: Vector2 = to_world.call(x, y)
-			var hit: Variant = geo.ground_at(w.x, w.y, high + 1.0, low - 1.0)
-			if hit == null:
-				continue
-			var t := clampf(((hit as Vector3).y - low) / (high - low), 0.0, 1.0)
-			sheet.set_pixel(origin.x + x, origin.y + y, Color(0.25 + 0.7 * t, 0.35 + 0.6 * t, 0.25 + 0.5 * t))
+			var hit: Variant = geo.ground_at(w.x, w.y, box.end.y + 1.0, box.position.y - 1.0)
+			if hit != null:
+				heights[Vector2i(x, y)] = (hit as Vector3).y
+				low = minf(low, (hit as Vector3).y)
+				high = maxf(high, (hit as Vector3).y)
+	high = maxf(high, low + 0.1)
+	for cell: Vector2i in heights:
+		var t := clampf((float(heights[cell]) - low) / (high - low), 0.0, 1.0)
+		sheet.set_pixel(origin.x + cell.x, origin.y + cell.y, Color(0.2 + 0.75 * t, 0.3 + 0.65 * t, 0.2 + 0.55 * t))
 	var mark := func(p: Vector3, colour: Color, r: int) -> void:
 		var cx := int((p.x - centre.x) / span * px + px * 0.5)
 		var cy := int((p.z - centre.z) / span * px + px * 0.5)

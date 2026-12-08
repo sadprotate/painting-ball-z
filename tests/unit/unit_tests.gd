@@ -5656,13 +5656,16 @@ func test_score_ledger() -> void:
 ## selected diameter inside their playable bounds, with the main area and every ramp foot on the
 ## floor, a real central void for donuts, variation across seeds, only implemented families chosen
 ## by weight, and a plain open fallback.
+## PBZ-080 (GEN-06, GEN-11): floating islands: ground at every island top, every island joined by
+## continuous bridges (ramps within their slope), stone routes with jumpable gaps and steps, and
+## mostly void around them.
 func test_gen_topology() -> void:
 	var cfg := Balance.active()
 	var saved := cfg.topology_weights
 	var T := GenTopologyStage
 	var problems: PackedStringArray = []
 	var report: PackedStringArray = []
-	for family: String in ["open", "irregular", "donut"]:
+	for family: String in ["open", "irregular", "donut", "islands"]:
 		var weights := PackedFloat64Array()
 		weights.resize(T.FAMILY_IDS.size())
 		weights.fill(0.0)
@@ -5697,8 +5700,8 @@ func test_gen_topology() -> void:
 					problems.append("%s seed %d: main area point %s over a void" % [family, i, p])
 			for p: Vector3 in topology["ramp_feet"]:
 				var ground: Variant = geo.ground_at(p.x, p.z, 50.0, -50.0)
-				if ground == null or absf((ground as Vector3).y) > 0.06:
-					problems.append("%s seed %d: ramp foot %s not on the floor (%s)" % [family, i, p, ground])
+				if ground == null or absf((ground as Vector3).y - p.y) > 0.06:
+					problems.append("%s seed %d: ramp foot %s not on its floor (%s)" % [family, i, p, ground])
 			features += (topology["ramp_feet"] as Array).size() + int(topology.get("mounds", 0))
 			match family:
 				"open":
@@ -5715,12 +5718,17 @@ func test_gen_topology() -> void:
 							misses += 1
 					if misses < 12:
 						problems.append("donut seed %d: central void covered (%d of 24 rays missed)" % [i, misses])
+				"islands":
+					problems.append_array(_island_problems(i, def, geo))
+					variety[(topology["islands"] as Array).size()] = true
+					for route: Dictionary in topology["routes"]:
+						features += (route["stones"] as Array).size()
 		report.append("%s: %d variants, %d features, %.1f ms per arena" % [family, variety.size(), features, (Time.get_ticks_usec() - started) / 1000.0 / runs])
 		if variety.size() < 2 or features == 0:
 			problems.append("%s shows no variation (%d variants, %d features)" % [family, variety.size(), features])
 	cfg.topology_weights = saved
 	print("INFO topology: %s" % " · ".join(report))
-	check(problems.is_empty(), "topology: open, irregular and donut arenas are valid, sized, bounded, with ground at their main area and ramp feet on the floor, and varied (%s | %s)"
+	check(problems.is_empty(), "topology: open, irregular, donut and island arenas are valid, sized, bounded, with ground at their main area and ramp feet on their floor, islands bridged and routes jumpable, and varied (%s | %s)"
 		% [" · ".join(report), "; ".join(problems.slice(0, 6))])
 	# Default weights: only implemented families, in proportion.
 	var counts := {}
@@ -5743,6 +5751,85 @@ func test_gen_topology() -> void:
 	check(fb.status == GenResult.Status.FALLBACK and fb.definition["topology"]["family"] == "open" and fb.definition["topology"]["shape"] == "round"
 		and (fb.definition["terrain"] as Array).size() == 1 and fb.definition["topology"]["mounds"] == 0,
 		"topology: the fallback is the plain round open floor")
+
+
+## Island arena checks (PBZ-080) for one generated definition; empty when it is sound.
+func _island_problems(seed_index: int, def: Dictionary, geo: GenGeometry) -> PackedStringArray:
+	var problems: PackedStringArray = []
+	var I := IslandTopologies
+	var topology: Dictionary = def["topology"]
+	var islands: Array = topology["islands"]
+	var tag := "islands seed %d" % seed_index
+	if islands.size() < 2:
+		problems.append("%s: %d islands" % [tag, islands.size()])
+	for record: Dictionary in islands + (topology["motes"] as Array):
+		var c: Vector3 = record["center"]
+		var ground: Variant = geo.ground_at(c.x, c.z, 50.0, -80.0)
+		if ground == null or absf((ground as Vector3).y - c.y) > 0.06:
+			problems.append("%s: no ground at island top %s (%s)" % [tag, c, ground])
+	# Every island joined by bridges; every bridge continuous between its deck and the far island.
+	var group: Array[int] = []
+	for k in islands.size():
+		group.append(k)
+	for bridge: Dictionary in topology["bridges"]:
+		var a := int(bridge["from"])
+		var b := int(bridge["to"])
+		while group[a] != a:
+			a = group[a]
+		while group[b] != b:
+			b = group[b]
+		group[a] = b
+		var low: Vector3 = bridge["low"]
+		var high: Vector3 = bridge["high"]
+		var rise := high.y - low.y - FlatTopologies.AUX_DROP
+		var gap := Vector2(low.x, low.z).distance_to(Vector2(high.x, high.z))
+		if rise > I.max_rise(gap) + 0.01:
+			problems.append("%s: bridge rise %.2f over %.2f m is too steep" % [tag, rise, gap])
+		for s in range(1, 20):
+			var p := low.lerp(high, s / 20.0)
+			var ground: Variant = geo.ground_at(p.x, p.z, 50.0, -80.0)
+			if ground == null or (ground as Vector3).y < low.y - 0.05 or (ground as Vector3).y > high.y + 0.05:
+				problems.append("%s: bridge %s -> %s broken at %s (%s)" % [tag, low, high, p, ground])
+				break
+	var roots := {}
+	for k in islands.size():
+		var r := k
+		while group[r] != r:
+			r = group[r]
+		roots[r] = true
+	if roots.size() != 1:
+		problems.append("%s: islands not all bridged (%d groups)" % [tag, roots.size()])
+	# Stone routes: gaps and steps within the default jump, from island edge to island (or mote).
+	for route: Dictionary in topology["routes"]:
+		var stones: Array = route["stones"]
+		var previous: Dictionary = {}
+		for stone: Dictionary in stones:
+			var c: Vector3 = stone["center"]
+			var ground: Variant = geo.ground_at(c.x, c.z, 50.0, -80.0)
+			if ground == null or absf((ground as Vector3).y - c.y) > 0.06:
+				problems.append("%s: no stone top at %s (%s)" % [tag, c, ground])
+			if not previous.is_empty():
+				var p: Vector3 = previous["center"]
+				var edge := Vector2(c.x, c.z).distance_to(Vector2(p.x, p.z)) - float(stone["radius"]) - float(previous["radius"])
+				if edge < I.STONE_MIN_GAP - 0.01 or edge > I.STONE_GAP.y + 0.3 or absf(c.y - p.y) > I.STONE_MAX_STEP + 0.01:
+					problems.append("%s: stone step %.2f m across, %.2f m up" % [tag, edge, c.y - p.y])
+			previous = stone
+		var from: Vector3 = (islands[int(route["from"])] as Dictionary)["center"]
+		var to: Vector3 = (islands[int(route["to"])] as Dictionary)["center"] if int(route["to"]) >= 0 else (topology["motes"][int(route["mote"])] as Dictionary)["center"]
+		var first: Vector3 = (stones[0] as Dictionary)["center"]
+		var last: Vector3 = (stones[-1] as Dictionary)["center"]
+		if absf(first.y - from.y) > I.STONE_MAX_STEP + 0.01 or absf(to.y - last.y) > I.STONE_MAX_STEP + 0.01:
+			problems.append("%s: route ends step too high (%.2f, %.2f)" % [tag, first.y - from.y, to.y - last.y])
+	# Mostly void: at least a fifth of the columns over the terrain are empty.
+	var box := GenGeometry.terrain_aabb(def["terrain"])
+	var misses := 0
+	for gx in 16:
+		for gz in 16:
+			if geo.ground_at(box.position.x + box.size.x * (gx + 0.5) / 16.0, box.position.z + box.size.z * (gz + 0.5) / 16.0, 50.0, -80.0) == null:
+				misses += 1
+	if misses < 52:
+		problems.append("%s: only %d of 256 columns empty" % [tag, misses])
+	return problems
 
 
 ## PBZ-078 (GEN-06): terrain pieces are validated plain data whose geometry is closed and

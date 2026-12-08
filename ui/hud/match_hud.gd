@@ -19,7 +19,8 @@ extends Control
 ## PBZ-060: the money line under it ("Money 320", "Money 320 (+200)" while the round's rewards show;
 ## Economy.hud_text).
 ## PBZ-106: the objective lines under it ("Hill: your team", "Hill 2: contested"; Objectives.hud_text)
-## until the arcade HUD (PBZ-130).
+## until the arcade HUD (PBZ-130); PBZ-107: "· moves in 12 s" for a moving hill and the notice "The
+## hill moved!" when it moves.
 
 const NOTICE_SECONDS := 4.0
 const INDICATOR_REFRESH_SEC := 0.25
@@ -121,6 +122,7 @@ func _ready() -> void:
 	add_child(vote)
 	WorldSync.player_recovered.connect(_on_player_recovered)
 	Combat.eliminated.connect(_on_combat_elimination)
+	Objectives.relocated.connect(func(_index: int) -> void: show_notice("The hill moved!"))  # PBZ-107
 
 
 func _process(delta: float) -> void:

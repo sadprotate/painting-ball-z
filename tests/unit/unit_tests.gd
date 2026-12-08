@@ -6027,6 +6027,201 @@ func _objectives_problem(def: Dictionary, drawn: String) -> String:
 				return "%s overlaps %s" % [zone["id"], zones[other]["id"]]
 	return ""
 
+## PBZ-106 (GAME.md §10 and §17 "KOTH teammates", §11, BALANCE.md §9, OBJ-02, OBJ-03; objectives.md):
+## zone occupancy and contest. ZoneScoring: one player, several teammates, teammates with one enemy,
+## an empty zone, free-for-all contests, simultaneous zones, an inactive zone, interrupted holds that
+## keep each side's fraction, the step limit; Objectives: eligibility (counting down, protected),
+## occupants by cylinder and side, the wire form (round trip, one EOS packet, malformed refused),
+## status texts and tints; a generated arena's marker follows show_zone.
+func test_objective_occupancy() -> void:
+	var held := ZoneScoring.Status.HELD
+	var judged := [ZoneScoring.judge([]), ZoneScoring.judge([0]), ZoneScoring.judge([1, 1, 1]), ZoneScoring.judge([0, 0, 1]),
+		ZoneScoring.judge(["ann"]), ZoneScoring.judge(["ann", "bea"])]
+	check(judged == [[ZoneScoring.Status.EMPTY, null], [held, 0], [held, 1], [ZoneScoring.Status.CONTESTED, null], [held, "ann"],
+		[ZoneScoring.Status.CONTESTED, null]], "zones: empty, held by one side (any number of teammates), contested by two sides or two free-for-all players %s" % str(judged))
+	# OBJ-02 in team play (sides are teams): one player, three teammates, teammates and one enemy, empty.
+	var one := ZoneScoring.new(1)
+	var a1 := _zone_run(one, [true], [[["ann", 0]]], 3000)
+	var fresh := ZoneScoring.new(1)
+	fresh.step([true], [[]], 100)
+	var flipped := fresh.changed
+	fresh.step([true], [[]], 100)
+	var steady := not fresh.changed
+	var three := ZoneScoring.new(1)
+	var a3 := _zone_run(three, [true], [[["ann", 0], ["bea", 0], ["cid", 0]]], 3000)
+	var versus := ZoneScoring.new(1)
+	var av := _zone_run(versus, [true], [[["ann", 0], ["bea", 0], ["cid", 0], ["dan", 1]]], 3000)
+	var empty := ZoneScoring.new(1)
+	var ae := _zone_run(empty, [true], [[]], 3000)
+	check(a1.map(func(a: Dictionary) -> String: return a.actor) == ["ann", "ann", "ann"] and one.status_of(0) == held and one.holder_of(0) == 0
+		and a3.map(func(a: Dictionary) -> String: return a.actor) == ["ann", "bea", "cid"] and a3.all(func(a: Dictionary) -> bool: return a.side == 0)
+		and av.is_empty() and versus.status_of(0) == ZoneScoring.Status.CONTESTED and ae.is_empty() and empty.status_of(0) == ZoneScoring.Status.EMPTY
+		and flipped and steady and three.occupants[0] == ["ann", "bea", "cid"],
+		"OBJ-02: one player earns one award per second; three teammates earn one rate together, in turn; one enemy stops everyone; an empty zone earns nothing (%d/%d/%d/%d)" % [
+			a1.size(), a3.size(), av.size(), ae.size()])
+	# Interrupted holds: each side keeps its own fraction; an inactive zone scores nothing; one step counts at most MAX_STEP_MS.
+	var broken := ZoneScoring.new(1)
+	var parts := [_zone_run(broken, [true], [[["ann", 0]]], 600), _zone_run(broken, [true], [[["ann", 0], ["dan", 1]]], 1000),
+		_zone_run(broken, [true], [[["dan", 1]]], 700), _zone_run(broken, [true], [[]], 500), _zone_run(broken, [true], [[["ann", 0]]], 400)]
+	var dan_before := broken.held_ms(0, 1)
+	var dan_award := _zone_run(broken, [true], [[["dan", 1]]], 300)
+	var off := ZoneScoring.new(1)
+	var ao := _zone_run(off, [false], [[["ann", 0]]], 3000)
+	var stall := ZoneScoring.new(1)
+	var as_ := stall.step([true], [[["ann", 0]]], 5000)
+	check(parts[0].is_empty() and parts[1].is_empty() and parts[2].is_empty() and parts[3].is_empty() and parts[4].size() == 1
+		and broken.held_ms(0, 0) == 0 and dan_before == 700 and dan_award.size() == 1 and dan_award[0].actor == "dan" and broken.held_ms(0, 1) == 0
+		and ao.is_empty() and off.status_of(0) == ZoneScoring.Status.INACTIVE and off.occupants[0].is_empty()
+		and as_.size() == 1 and stall.held_ms(0, 0) == 0 and ZoneScoring.MAX_STEP_MS == ZoneScoring.POINT_MS,
+		"zones: an interrupted hold keeps each side's own time (600 + 400 ms is one award, another side's 700 + 300 ms its own), an inactive zone earns nothing, a 5 s stall counts %d ms (one award, never a burst)" % ZoneScoring.MAX_STEP_MS)
+	# OBJ-03 in free-for-all (sides are players): two distinct players contest; simultaneous zones score apart.
+	var ffa := ZoneScoring.new(2)
+	var apart := _zone_run(ffa, [true, true], [[["ann", "ann"]], [["bea", "bea"]]], 2000)
+	var both := _zone_run(ffa, [true, true], [[["ann", "ann"], ["bea", "bea"]], []], 2000)
+	var trio := ZoneScoring.new(1)
+	var at := _zone_run(trio, [true], [[["ann", "ann"], ["bea", "bea"], ["cid", "cid"]]], 2000)
+	var per_zone := apart.map(func(a: Dictionary) -> String: return "%d:%s" % [a.zone, a.actor])
+	check(per_zone == ["0:ann", "1:bea", "0:ann", "1:bea"] and both.is_empty() and ffa.status_of(0) == ZoneScoring.Status.CONTESTED
+		and ffa.status_of(1) == ZoneScoring.Status.EMPTY and at.is_empty() and trio.status_of(0) == ZoneScoring.Status.CONTESTED,
+		"OBJ-03: in free-for-all each holder of a zone earns alone, two zones score at once, two or three distinct players contest %s" % str(per_zone))
+	# Objectives: eligibility and sides on real bodies (outside a session: in play everywhere).
+	var saved_enabled := Groups.config.teams_enabled
+	var saved_teams := Groups.teams.duplicate()
+	Groups.config.teams_enabled = true
+	Groups.teams = {"ann": 0, "bea": 0, "dan": 1}
+	var zone := ObjectiveKit.zone("hill", Vector3(0, 0, 0), 3.5, -0.5, 3.0, 0, false, "walk")
+	var far := ObjectiveKit.zone("far", Vector3(40, 0, 0), 3.5, -0.5, 3.0, 1, false, "walk")
+	var root := Node3D.new()
+	add_child(root)
+	var bodies := {}
+	var spots := {"ann": Vector3(1, 0.2, 0), "bea": Vector3(-1, 0.2, 1), "dan": Vector3(0, 0.2, -2), "eve": Vector3(3.6, 0.2, 0), "fay": Vector3(0, 3.2, 0)}
+	for user: String in spots:
+		var body := (load("res://game/player/player.tscn") as PackedScene).instantiate() as PlayerCharacter
+		body.setup(user, false)
+		root.add_child(body)
+		bodies[user] = body
+	await get_tree().physics_frame
+	for user: String in spots:
+		(bodies[user] as PlayerCharacter).global_position = spots[user]
+	var everyone := Objectives.occupants_in([zone, far], bodies)
+	Respawns.counting["dan"] = Time.get_ticks_msec() + 5000
+	var dan_dead := Objectives.occupants_in([zone, far], bodies)
+	Respawns.counting.erase("dan")
+	Respawns.protected_until["dan"] = Time.get_ticks_msec() + 5000
+	var dan_protected := Objectives.occupants_in([zone, far], bodies)
+	var protected_eligible := Objectives.eligible("dan", bodies["dan"])
+	Respawns.protected_until.erase("dan")
+	Groups.config.teams_enabled = false
+	var ffa_sides := Objectives.occupants_in([zone], bodies)
+	Groups.config.teams_enabled = true
+	check(everyone == [[["ann", 0], ["bea", 0], ["dan", 1]], []] and dan_dead == [[["ann", 0], ["bea", 0]], []]
+		and dan_protected == dan_dead and not protected_eligible and Objectives.eligible("dan", bodies["dan"])
+		and ffa_sides == [[["ann", "ann"], ["bea", "bea"], ["dan", "dan"]]] and not Objectives.eligible("ann", null),
+		"Objectives: occupants are the players inside the cylinder (not 0.1 m beyond its edge nor above its top) with their team, or themselves in free-for-all; a player counting down or spawn-protected neither scores nor contests %s" % str(everyone))
+	root.queue_free()
+	# The wire form: a round trip, the widest state in one EOS packet, malformed states refused.
+	var state := ZoneScoring.new(3)
+	state.status = [[held, 1], [ZoneScoring.Status.CONTESTED, null], [held, "ann"]]
+	state.progress = {0: {1: 400, 0: 250}, 2: {"ann": 999, "bea": 10}}
+	state.turns = {0: 5, 2: 1}
+	var wire := Objectives.encode(7, 12, state)
+	var back := Objectives.decode(wire)
+	var round_trip := (Objectives.validate(wire) == "" and back.status == state.status and back.progress == state.progress and back.turns == state.turns
+		and int(wire.a) == 7 and int(wire.n) == 12)
+	var wide := ZoneScoring.new(ObjectiveKit.MAX_ZONES)
+	for i in ObjectiveKit.MAX_ZONES:
+		var user := "%032x" % (i + 1)
+		wide.status[i] = [held, user]
+		wide.turns[i] = ZoneScoring.MAX_TURN - 1
+		var held_times := {}
+		for k in Product.HARD_MAX_PLAYERS:
+			held_times["%032x" % (k + 1)] = 999
+		for team in GroupConfig.MAX_TEAMS:
+			held_times[team] = 999
+		wide.progress[i] = held_times
+	var wide_wire := Objectives.encode(1 << 39, 1 << 39, wide)
+	var wide_size := var_to_bytes(wide_wire).size()
+	var bad := func(change: Callable) -> String:
+		var d := wire.duplicate(true)
+		change.call(d)
+		return Objectives.validate(d)
+	var refusals := [Objectives.validate("x"), Objectives.validate({}),
+		bad.call(func(d: Dictionary) -> void: d.s = PackedInt32Array([held, 0, 0])),  # held without a holder
+		bad.call(func(d: Dictionary) -> void: d.s = PackedInt32Array([ZoneScoring.Status.EMPTY | (1 << 2), 0, 0])),  # a holder of an empty zone
+		bad.call(func(d: Dictionary) -> void: d.s = PackedInt32Array([held | ((Objectives.USER_CODE + 5 + 1) << 2), 0, 0])),  # an unknown user
+		bad.call(func(d: Dictionary) -> void: d.s = PackedInt32Array([held | ((GroupConfig.MAX_TEAMS + 1) << 2), 0, 0])),  # no such team
+		bad.call(func(d: Dictionary) -> void: d.p = PackedInt32Array([0 | (0 << 10) | (1 << 13)])),  # no held time
+		bad.call(func(d: Dictionary) -> void: d.p = PackedInt32Array([1000 | (0 << 10) | (1 << 13)])),  # a whole second
+		bad.call(func(d: Dictionary) -> void: d.p = PackedInt32Array([5 | (3 << 10) | (1 << 13)])),  # no such zone
+		bad.call(func(d: Dictionary) -> void: d.p = PackedInt32Array([5 | (0 << 10) | (1 << 13), 7 | (0 << 10) | (1 << 13)])),  # repeated
+		bad.call(func(d: Dictionary) -> void: d.t = PackedInt32Array([0, -1, 0])),
+		bad.call(func(d: Dictionary) -> void: d.t = PackedInt32Array([0])),
+		bad.call(func(d: Dictionary) -> void: d.u = PackedStringArray(["ann", "ann"])),
+		bad.call(func(d: Dictionary) -> void: d.u = PackedStringArray(["bad id!", "bea"])),
+		bad.call(func(d: Dictionary) -> void: d.n = -1),
+		bad.call(func(d: Dictionary) -> void:
+			var nine := PackedInt32Array()
+			nine.resize(ObjectiveKit.MAX_ZONES + 1)
+			d.s = nine
+			d.t = nine
+			d.p = PackedInt32Array())]
+	check(round_trip and Objectives.validate(wide_wire) == "" and wide_size + RPC_HEADROOM <= EOS_PACKET_LIMIT and refusals.all(func(r: String) -> bool: return r != ""),
+		"Objectives: the wire form round-trips, eight held zones with every side's held time fit one EOS packet (%d bytes), %d malformed states refused %s" % [
+			wide_size, refusals.size(), str(refusals)])
+	print("  objectives: widest state %d bytes" % wide_size)
+	# Texts and tints from a player's point of view.
+	var texts := [Objectives.status_text(held, 0, "ann"), Objectives.status_text(held, 1, "ann"), Objectives.status_text(held, "ann", "ann"),
+		Objectives.status_text(ZoneScoring.Status.CONTESTED, null, "ann"), Objectives.status_text(ZoneScoring.Status.EMPTY, null, "ann")]
+	var tints := [Objectives.tint_of(ZoneScoring.Status.EMPTY, null), Objectives.tint_of(ZoneScoring.Status.CONTESTED, null), Objectives.tint_of(held, 1)]
+	var team_colour := Groups.palette().color_at(Groups.config.team_colors[1])
+	check(texts == ["your team", Groups.team_name(1), "you", "contested", "empty"] and tints[0] == Color(GeneratedArena.ZONE_RING_COLOUR, 1.0)
+		and tints[1] == Objectives.CONTESTED_COLOUR and tints[2] == team_colour,
+		"Objectives: zone texts from the player's side %s and marker tints (gold, red, the holder's team colour)" % str(texts))
+	Groups.config.teams_enabled = saved_enabled
+	Groups.teams = saved_teams
+	# A generated arena's marker: show_zone hides, shows and tints one zone's own materials.
+	var cfg := Balance.active()
+	var saved_weights := cfg.objective_mode_weights
+	cfg.objective_mode_weights = PackedFloat64Array([0.0, 1.0, 0.0, 0.0])
+	var gen := ArenaGenerator.standard()
+	var result: GenResult = null
+	for k in 12:
+		var made := gen.generate(GenDescriptor.create(106000 + k, 2))  # requests under the same profile
+		if made.ok() and not (made.definition["objectives"]["zones"] as Array).is_empty():
+			result = made
+			break
+	cfg.objective_mode_weights = saved_weights
+	check(result != null, "objectives: a single-hill arena generated")
+	if result == null:
+		return
+	var arena := (load(GeneratedArena.SCENE) as PackedScene).instantiate() as GeneratedArena
+	var why := arena.setup(result.descriptor, result.definition, result.summary())
+	var marker := arena.get_node("Objectives").get_child(0) as Node3D
+	var wall := marker.get_node("Wall") as MeshInstance3D
+	arena.show_zone(0, true, Color.RED)
+	var tinted := (marker.visible and (wall.material_override as StandardMaterial3D).albedo_color == Color(Color.RED, GeneratedArena.ZONE_WALL_COLOUR.a)
+		and (marker.get_node("Ring") as Decal).modulate == Color(Color.RED, GeneratedArena.ZONE_RING_COLOUR.a)
+		and wall.material_override != GeneratedArena.zone_material() and GeneratedArena.zone_material().albedo_color == GeneratedArena.ZONE_WALL_COLOUR)
+	arena.show_zone(0, false, Color.RED)
+	arena.show_zone(5, true, Color.RED)  # no such zone: nothing
+	var plain := MatchWorld.new()
+	check(why == "" and tinted and not marker.visible and arena.objective_record() == arena.objectives and plain.objective_record() == ObjectiveKit.none(),
+		"objectives: the arena shows, hides and tints one zone's own marker (seed %d)" % result.descriptor.seed_value)
+	plain.free()
+	arena.free()
+
+
+## Runs `s` for `ms` in 100 ms steps with the same activity and occupants; the awards.
+func _zone_run(s: ZoneScoring, active: Array, inside: Array, ms: int) -> Array[Dictionary]:
+	var awards: Array[Dictionary] = []
+	var left := ms
+	while left > 0:
+		var dt := mini(100, left)
+		awards.append_array(s.step(active, inside, dt))
+		left -= dt
+	return awards
+
+
 ## PBZ-099 (GAME.md §4.4 and §9.2, CMB-15, GEN-08): lethal hazards. Every hazard kind is an elimination
 ## reason and an environmental cause with a death notice; a generated arena answers lethal_hazard
 ## exactly where the lethal volume is (feet on the ground inside the footprint, not just above

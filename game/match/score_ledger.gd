@@ -1,8 +1,8 @@
 extends GameSystem
 ## ScoreLedger (autoload, PBZ-056; GAME.md §6, §15, BALANCE.md §7, SCORE-01, SES-02; match.md
 ## "Scoring ledgers"): the authoritative per-player and per-team score tables of the current round
-## and of the current cycle, kept by the host from the score events (Combat.scored; objectives add
-## theirs through host_record in M06) and the gameplay deaths (Combat.eliminated), replicated to
+## and of the current cycle, kept by the host from the score events (Combat.scored; PBZ-106: the
+## objectives' through Combat.host_objective_event) and the gameplay deaths (Combat.eliminated), replicated to
 ## every client and recovered through reconnection, host transfer and host migration (StateSync
 ## section "score_ledger").
 ##

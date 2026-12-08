@@ -437,7 +437,7 @@ func _objective_nodes(record: Dictionary) -> Node3D:
 		mesh.radial_segments = 48
 		mesh.rings = 1
 		wall.mesh = mesh
-		wall.material_override = zone_material()
+		wall.material_override = zone_material().duplicate()  # PBZ-106: tinted per zone (Objectives)
 		wall.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.add_child(wall)
 		node.visible = ObjectiveKit.active(record, zone, 0.0)
@@ -450,6 +450,27 @@ func set_zone_active(id: String, on: bool) -> void:
 	var node := get_node_or_null("Objectives/Zone_%s" % id) as Node3D
 	if node != null:
 		node.visible = on
+
+
+## PBZ-106: the arena's objective record (ObjectiveKit).
+func objective_record() -> Dictionary:
+	return objectives
+
+
+## PBZ-106 (Objectives): zone `index` (record order) shown while `on`, its ring and wall tinted
+## `tint` (their own transparency kept).
+func show_zone(index: int, on: bool, tint: Color) -> void:
+	var holder := get_node_or_null("Objectives")
+	if holder == null or index < 0 or index >= holder.get_child_count():
+		return
+	var node := holder.get_child(index) as Node3D
+	node.visible = on
+	var ring := node.get_node_or_null("Ring") as Decal
+	if ring != null:
+		ring.modulate = Color(tint, ZONE_RING_COLOUR.a)
+	var wall := node.get_node_or_null("Wall") as MeshInstance3D
+	if wall != null and wall.material_override is StandardMaterial3D:
+		(wall.material_override as StandardMaterial3D).albedo_color = Color(tint, ZONE_WALL_COLOUR.a)
 
 
 func _spawn_nodes(records: Array) -> void:

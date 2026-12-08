@@ -160,6 +160,16 @@ func collapse_bridges() -> Array[CollapseBridge]:
 	return []
 
 
+## PBZ-106: the map's objective zones (ObjectiveKit; GeneratedArena): none on other maps.
+func objective_record() -> Dictionary:
+	return ObjectiveKit.none()
+
+
+## PBZ-106: shows zone `index` of objective_record() while `on`, tinted `tint` (GeneratedArena).
+func show_zone(_index: int, _on: bool, _tint: Color) -> void:
+	pass
+
+
 ## PBZ-035: whether spawn `index` has a gas refill zone.
 func has_refill_zone(index: int) -> bool:
 	return _refill_boxes.has(_spawn_key(index))

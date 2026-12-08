@@ -95,6 +95,7 @@ func _process(delta: float) -> void:
 		"Portals: %s" % PortalViews.describe_current(),
 		"Respawns: %s" % Respawns.describe(),
 		"Collapses: %s" % Collapses.describe(),
+		"Objectives: %s" % Objectives.describe(),
 		"Score: %s" % ScoreLedger.describe(),
 		"Cycle results: %s" % CycleResults.describe(),
 		"Match cleanup: %s" % (MatchCleanup.describe() if Session.state == Session.State.LOBBY else "in a match"),

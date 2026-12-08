@@ -24,7 +24,7 @@ extends GameSystem
 ## count (Combat Outcome.PROTECTED: no chain, score or elimination) and their impacts never push it
 ## (friendly boosts included). Own effects still apply, and environmental hazards still kill (such a
 ## death is uncredited). Until it ends the player neither scores nor contests an objective zone
-## (objectives ask `is_protected`, M06) and may collect loot. Shown on every peer: a translucent
+## (Objectives asks `is_protected`, PBZ-106) and may collect loot. Shown on every peer: a translucent
 ## shell on the character (PlayerCharacter.set_protected; not in the owner's own first-person view)
 ## and the owner's HUD line "Protected 3" … 1, hidden at once when the owner fires (predicted from
 ## Markers.local_shot).

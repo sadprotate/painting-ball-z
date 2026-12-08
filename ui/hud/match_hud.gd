@@ -18,6 +18,8 @@ extends Control
 ## the first-person edge glow are HitFeedbackView's.
 ## PBZ-060: the money line under it ("Money 320", "Money 320 (+200)" while the round's rewards show;
 ## Economy.hud_text).
+## PBZ-106: the objective lines under it ("Hill: your team", "Hill 2: contested"; Objectives.hud_text)
+## until the arcade HUD (PBZ-130).
 
 const NOTICE_SECONDS := 4.0
 const INDICATOR_REFRESH_SEC := 0.25
@@ -37,6 +39,7 @@ var _protection: Label
 var _score: Label
 var _aura: Label  # PBZ-058: the local player's aura line
 var _money: Label  # PBZ-060: the local player's money line
+var _objectives: Label  # PBZ-106: the active zones' status
 ## PBZ-057: hitmarkers, chain counter, point pop-ups and announcements.
 var feedback: HitFeedbackView
 
@@ -86,6 +89,13 @@ func _ready() -> void:
 	_money.position += Vector2(-16, 84)
 	_money.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_money)
+	_objectives = UIKit.label("", &"HudLabel")
+	_objectives.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_objectives.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	_objectives.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_objectives.position += Vector2(-16, 108)
+	_objectives.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_objectives)
 	_respawn = _centered_label(&"TitleLabel", Vector2(0, -120))
 	_protection = _centered_label(&"", Vector2(0, -80))
 	_prompt = _centered_label(&"", Vector2(0, 26))
@@ -135,6 +145,7 @@ func _process(delta: float) -> void:
 	_score.text = cycle_text if cycle_text != "" else ScoreLedger.hud_text()
 	_aura.text = Auras.hud_text()
 	_money.text = Economy.hud_text()
+	_objectives.text = Objectives.hud_text()
 	if _notice_left > 0.0:
 		_notice_left -= delta
 		_notice.modulate.a = clampf(_notice_left / 0.6, 0.0, 1.0)

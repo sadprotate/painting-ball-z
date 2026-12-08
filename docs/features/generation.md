@@ -899,6 +899,7 @@ Then per portal: usable ground in front of it ("portal<k> has no usable ground i
 - `game/generation/stages/gen_objective_stage.gd` (`GenObjectiveStage`, stage `objectives`, stream `objectives`; last in `ArenaGenerator.standard()`, after `routes`).
 - `GeneratedArena`: the `objectives` record, the `Objectives` markers, `set_zone_active`, `describe()` (" · 2 hills"); `definition_error` checks the record.
 - `GenSweep`: objective counts in sweep reports; `tools/arena_map.gd`: zones as gold rings (a sequential hill's later locations paler).
+- In play (occupancy, contest, points, tinted markers): objectives.md (PBZ-106).
 
 **Configuration** (generation profile, `BalanceConfig` group "Objectives", BALANCE.md §9, provisional):
 

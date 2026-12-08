@@ -157,7 +157,10 @@ everything (`SessionRecovery.abort`, phase TERMINATED/reset).
   never grants one; match.md "Spawn protection"), `collapses` (SESSION, Collapses, PBZ-098: the arena's breaking-bridge
   trigger times on the arena clock, with the arena and change serials; after `match_arena`; a new host adopts the capture for
   the current arena when it is at least as new as its replica, so every tile gives way and stands again at the same moment,
-  never twice; an arena change starts empty; generation.md "Breaking and collapsing bridges"), `players` (WORLD, WorldSync: position,
+  never twice; an arena change starts empty; generation.md "Breaking and collapsing bridges"), `objectives` (SESSION, Objectives,
+  PBZ-106: each zone's status and holder, the award rotation and every side's held time, with the arena and change serials;
+  after `match_arena` and `match_phases`; published before the awards' score events, so a new host never awards a held second
+  twice and may lose under a second of held time per zone; an arena change starts empty; objectives.md), `players` (WORLD, WorldSync: position,
   rotation, velocity, crouch, flashlight; sprint, stamina and the third-person flag removed by PBZ-010), `entities` (WORLD,
   WorldSync: every `NetEntity.get_state()` — doors, switches, props incl. holder, voice devices). Chat
   history is not part of snapshots; a returning client keeps its own (hello `chat` count), a new one

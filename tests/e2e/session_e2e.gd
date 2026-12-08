@@ -58,6 +58,7 @@ func _ready() -> void:
 	# PBZ-098: breaking bridges across two peers (`_bridge_gen`, the same timings);
 	# PBZ-099: lava deaths and their attribution across two peers (`_lava_gen`, LAVA_TIMINGS);
 	# PBZ-101: portal traversal across two peers (`_portal_gen`, the platform timings);
+	# PBZ-106: objective zones across two peers (`_hill_gen`, LAVA_TIMINGS);
 	# PBZ-055: spawn protection (`_protect`); PBZ-073: team switching (`_teamswitch`).
 	var role_name := str(_args.get("--e2e-role", ""))
 	# PBZ-051: every role but the phase and arena duels starts playing at once (developer test
@@ -87,6 +88,10 @@ func _ready() -> void:
 			Balance.active().lava_chance = 1.0  # PBZ-099: on both peers
 			# PBZ-105 (OBJ-01): a combat-only arena (no objective zones), on both peers.
 			Balance.active().objective_mode_weights = PackedFloat64Array([1.0, 0.0, 0.0, 0.0])
+		if role_name.ends_with("_hill_gen"):
+			# PBZ-106 (OBJ-02, OBJ-03): one hill, on both peers; the lava duel's long round.
+			MatchPhases.test_timings = LAVA_TIMINGS.duplicate()
+			Balance.active().objective_mode_weights = PackedFloat64Array([0.0, 1.0, 0.0, 0.0])
 		MatchArena.test_seed = GEN_SEED
 		if role_name.ends_with("_plat_gen"):
 			Balance.active().platform_chance = 1.0  # PBZ-097: on both peers, so their generation profiles agree
@@ -199,6 +204,8 @@ func _ready() -> void:
 		"host_lava_gen": ok = await _host_lava_gen()
 		"client_lava_gen": ok = await _client_lava_gen()
 		"host_portal_gen": ok = await _host_portal_gen()
+		"host_hill_gen": ok = await _host_hill_gen()
+		"client_hill_gen": ok = await _client_hill_gen()
 		"client_portal_gen": ok = await _client_portal_gen()
 		"host_respawn": ok = await _host_respawn()
 		"client_respawn": ok = await _client_respawn()
@@ -7633,6 +7640,181 @@ func _client_lava_gen() -> bool:
 	_log("lava: %d hops; saw %s" % [hops, ",".join(seen)])
 	if not await _step("lava: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 60): return false
 	_mark("lava_lobby", "back")
+	return seen.size() == 3
+
+
+# --- PBZ-106: objective zones across two peers (OBJ-02, OBJ-03) -----------------------------------
+
+## The first developer seed from GEN_SEED whose two-player arena at gravity ×1 has one hill on
+## ordinary ground (a single hill forced on every peer): the same on every peer.
+static func _hill_seed() -> int:
+	for s in 60:
+		var result := ArenaGenerator.standard().generate(GenDescriptor.create(GEN_SEED + s, 2))
+		if result.ok() and is_equal_approx(float(result.definition["gravity"]), 1.0):
+			var zones: Array = result.definition["objectives"]["zones"]
+			if zones.size() == 1 and not bool(zones[0]["elevated"]):
+				return GEN_SEED + s
+	return GEN_SEED
+
+
+## The single hill of the arena this peer holds, or {}.
+func _hill() -> Dictionary:
+	var world := WorldSync.world as GeneratedArena
+	if world == null:
+		return {}
+	var zones: Array = world.objectives.get("zones", [])
+	return zones[0] if zones.size() == 1 else {}
+
+
+## Host: places `user` (body `body`) at `spot` facing `yaw` and waits until it stands there (the
+## client by its own states after the teleport, as in the lava duel).
+func _hill_place(user: String, body: PlayerCharacter, spot: Vector3, yaw: float) -> bool:
+	WorldSync.teleport_player(user, spot, yaw)
+	var own := user == Session.local_user_id()
+	return await _step("hill: %s stands at %s" % ["the host" if own else "the client", str(spot)], func() -> bool:
+			return ((own or bool(WorldSync._records.get(user, {}).get("has_seq", false))) and body.grounded
+				and Vector2(body.global_position.x - spot.x, body.global_position.z - spot.z).length() < 0.3 and body.velocity.length() < 0.5), 5)
+
+
+## PBZ-106 (GAME.md §10 and §17, OBJ-02, OBJ-03): King of the Hill on both peers' terms, decided by
+## the host. On a generated arena with one hill on ordinary ground (a single hill forced on both
+## peers, gravity ×1), host and client opponents (teams or free-for-all): (A) both stand outside at
+## the spawns: the zone is empty, no objective point; (B) the host stands in it alone for 3 s: held
+## by the host's side, about one OBJECTIVE_SECOND event per second for that zone to the host, its
+## ledger objective points (and its team's score in team play) grow by exactly those points;
+## (C) the client steps in too: contested, no objective point for 2.5 s; (D) the host leaves: held
+## by the client's side, the client earns its own points. The client sees the host's hold, the
+## contest and its own hold (replicated), its HUD line naming them from its side.
+func _host_hill_gen() -> bool:
+	MatchArena.test_seed = _hill_seed()
+	if not await _host_until_active(false, false): return false
+	if not await _step("hill: combat on a generated arena with one hill", func() -> bool:
+			return (MatchPhases.phase() == PhaseMachine.Phase.COMBAT and not _hill().is_empty() and WorldSync.players.size() == 2
+				and WorldSync.local_player() != null), 40): return false
+	var world := WorldSync.world as GeneratedArena
+	var hill := _hill()
+	var mine := Session.local_user_id()
+	var client := _other_user()
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var proxy: PlayerCharacter = WorldSync.players.get(client)
+	var events: Array = []
+	Combat.scored.connect(func(event: Dictionary) -> void:
+		if int(event.kind) == BalanceIds.ScoreEvent.OBJECTIVE_SECOND:
+			events.append(event))
+	var c: Vector3 = hill["center"]
+	var outside: Array[Vector3] = [world.spawn_transform(0).origin, world.spawn_transform(1).origin]
+	var h := 0 if me.global_position.distance_to(outside[0]) <= me.global_position.distance_to(outside[1]) else 1
+	var rate := Balance.active().score_objective_second
+	_log("hill: seed %d, %s radius %.1f m at %s (%s), the host's side %s, the client's %s; spawns %s" % [MatchArena.test_seed, str(hill["id"]),
+		float(hill["radius"]), str(c), str(hill["tag"]), str(Objectives.side_of(mine)), str(Objectives.side_of(client)), str(outside)])
+	if Objectives.side_of(mine) == Objectives.side_of(client) or ObjectiveKit.contains(hill, outside[0]) or ObjectiveKit.contains(hill, outside[1]):
+		_log("hill: host and client must be opponents and both spawns outside the hill")
+		return false
+	if (await _mark_wait("hill_ready", 30)).strip_edges() != "1": return false
+	var ok := true
+	# (A) Both outside: empty, nothing scores.
+	if not await _hill_place(mine, me, outside[h], 0.0): return false
+	if not await _hill_place(client, proxy, outside[1 - h], 0.0): return false
+	var count := events.size()
+	await get_tree().create_timer(2.0).timeout
+	ok = await _step("hill (empty): nobody inside, the zone is empty, no objective point", func() -> bool:
+			return Objectives.status_of(0) == ZoneScoring.Status.EMPTY and events.size() == count, 1) and ok
+	# (B) The host alone.
+	if not await _hill_place(mine, me, c + Vector3(-0.8, 0.05, 0.0), 0.0): return false
+	var host_before := ScoreLedger.stat(mine, ScoreLedger.Stat.OBJECTIVE)
+	var team := Groups.team_of(mine)
+	var team_before := ScoreLedger.team_points(team) if team >= 0 else 0
+	count = events.size()
+	var side: Variant = Objectives.side_of(mine)
+	var held_before := Objectives.scoring.held_ms(0, side)
+	var clock_before := MatchPhases.arena_ms()
+	_mark("hill_b")
+	await get_tree().create_timer(3.0).timeout
+	var b_events := events.slice(count)
+	var host_gain := ScoreLedger.stat(mine, ScoreLedger.Stat.OBJECTIVE) - host_before
+	var team_gain := (ScoreLedger.team_points(team) - team_before) if team >= 0 else host_gain
+	# Every held millisecond counted once: the awards' seconds plus the change of the held
+	# remainder equal the arena clock's advance (within the physics steps between the reads).
+	var counted := b_events.size() * ZoneScoring.POINT_MS + Objectives.scoring.held_ms(0, side) - held_before
+	var elapsed := MatchPhases.arena_ms() - clock_before
+	_log("hill (alone): %d events %s; host objective points +%d, team +%d; held time counted %d ms over %.0f ms of arena clock; %s" % [
+		b_events.size(), str(b_events.map(func(e: Dictionary) -> String: return "%s@%s" % [str(e.get("zone")), str(e.id)])), host_gain, team_gain,
+		counted, elapsed, Objectives.describe()])
+	ok = await _step("hill (alone): held by the host's side, one objective point per held second to the host for that zone (every held ms counted once), ledger and team follow",
+			func() -> bool:
+				return (Objectives.status_of(0) == ZoneScoring.Status.HELD and Objectives.holder_of(0) == side
+					and b_events.size() >= 2 and b_events.size() <= 4 and absf(counted - elapsed) <= 50.0
+					and b_events.all(func(e: Dictionary) -> bool: return str(e.actor) == mine and str(e.get("zone")) == str(hill["id"]) and int(e.points) == rate)
+					and host_gain == b_events.size() * rate and team_gain == host_gain), 1) and ok
+	# (C) The client steps in: contested.
+	if not await _hill_place(client, proxy, c + Vector3(0.8, 0.05, 0.0), PI): return false
+	count = events.size()
+	_mark("hill_c")
+	await get_tree().create_timer(2.5).timeout
+	_log("hill (contested): %s" % Objectives.describe())
+	ok = await _step("hill (contested): the client in the hill too: contested, no objective point for 2.5 s", func() -> bool:
+			return Objectives.status_of(0) == ZoneScoring.Status.CONTESTED and events.size() == count, 1) and ok
+	# (D) The host leaves: the client holds it.
+	if not await _hill_place(mine, me, outside[h], 0.0): return false
+	var client_before := ScoreLedger.stat(client, ScoreLedger.Stat.OBJECTIVE)
+	count = events.size()
+	_mark("hill_d")
+	await get_tree().create_timer(2.5).timeout
+	var d_events := events.slice(count)
+	var client_gain := ScoreLedger.stat(client, ScoreLedger.Stat.OBJECTIVE) - client_before
+	_log("hill (taken): %d events; client objective points +%d; %s" % [d_events.size(), client_gain, Objectives.describe()])
+	ok = await _step("hill (taken): held by the client's side, the client earns its own points", func() -> bool:
+			return (Objectives.status_of(0) == ZoneScoring.Status.HELD and Objectives.holder_of(0) == Objectives.side_of(client)
+				and d_events.size() >= 1 and d_events.size() <= 3 and d_events.all(func(e: Dictionary) -> bool: return str(e.actor) == client)
+				and client_gain == d_events.size() * rate), 1) and ok
+	_mark("hill_done")
+	var seen := (await _mark_wait("hill_seen", 20)).strip_edges()
+	_log("hill: the client saw %s" % seen)
+	ok = await _step("hill: the client saw the host's hold, the contest and its own hold, named from its side", func() -> bool:
+			return seen == "held:other;contested;held:mine", 1) and ok
+	Session.return_to_lobby()
+	ok = await _step("hill: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 10) and ok
+	ok = ((await _mark_wait("hill_lobby", 20)).strip_edges() == "back") and ok
+	return ok
+
+
+func _client_hill_gen() -> bool:
+	if not await _client_until_active(false, false): return false
+	if not await _step("hill: combat on a generated arena with one hill", func() -> bool:
+			return (MatchPhases.phase() == PhaseMachine.Phase.COMBAT and not _hill().is_empty() and WorldSync.players.size() == 2
+				and WorldSync.local_player() != null), 40): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var host := _other_user()
+	var mine := Session.local_user_id()
+	var seen := PackedStringArray()
+	var huds := PackedStringArray()
+	_mark("hill_ready")
+	if (await _mark_wait("hill_b", 60)) == "null": return false
+	if await _step("hill: the host's hold reaches this peer, named as the other side", func() -> bool:
+			var hud := Objectives.hud_text()
+			return (Objectives.status_of(0) == ZoneScoring.Status.HELD and Objectives.holder_of(0) == Objectives.side_of(host)
+				and hud.begins_with("Hill: ") and not hud.contains("you") and not hud.contains("empty")), 3):
+		seen.append("held:other")
+	huds.append(Objectives.hud_text())
+	if (await _mark_wait("hill_c", 60)) == "null": return false
+	if await _step("hill: the contest reaches this peer", func() -> bool:
+			return Objectives.status_of(0) == ZoneScoring.Status.CONTESTED and Objectives.hud_text() == "Hill: contested", 3):
+		seen.append("contested")
+	huds.append(Objectives.hud_text())
+	if (await _mark_wait("hill_d", 60)) == "null": return false
+	if await _step("hill: this peer's own hold, named from its side", func() -> bool:
+			var hud := Objectives.hud_text()
+			return (Objectives.status_of(0) == ZoneScoring.Status.HELD and Objectives.holder_of(0) == Objectives.side_of(mine)
+				and (hud == "Hill: you" or hud == "Hill: your team")), 3):
+		seen.append("held:mine")
+	huds.append(Objectives.hud_text())
+	if (await _mark_wait("hill_done", 60)) == "null": return false
+	_mark("hill_seen", ";".join(seen))
+	_log("hill: saw %s; HUD %s" % [";".join(seen), " | ".join(huds)])
+	if not await _step("hill: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 60): return false
+	_mark("hill_lobby", "back")
 	return seen.size() == 3
 
 

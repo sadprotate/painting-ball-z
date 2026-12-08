@@ -256,15 +256,28 @@ func apply(user: String, outcome: Outcome, target: String, head: bool, shot := 0
 
 
 ## Host, PBZ-050: records and emits one score event (`scored`); `id` 0 takes a new GameState event id.
+## PBZ-106: an objective event also carries its zone's id (`zone`).
 func _score(kind: BalanceIds.ScoreEvent, actor: String, victim: String, life: int, shot: int, cause: StringName, parts: Dictionary,
-		id := 0) -> Dictionary:
+		id := 0, zone := "") -> Dictionary:
 	var points := CombatScoring.total(parts)
 	var event := {id = id if id > 0 else GameState.host_next_event(), round = GameState.round_id(), kind = kind, actor = actor,
 		victim = victim, life = life, shot = shot, cause = cause, parts = parts, points = points, at = Session.host_msec()}
+	if zone != "":
+		event.zone = zone
 	stats.score_events += 1
 	stats.points += points
 	scored.emit(event)
 	return event
+
+
+## Host, PBZ-106: one objective score event (Objectives: OBJECTIVE_SECOND for a held zone; PBZ-108:
+## OBJECTIVE_REMOVAL) in the same stream as combat outcomes (`scored`, cause &"zone"), with a new
+## GameState event id and the zone's id. Only in live play (PBZ-051); {} when refused.
+func host_objective_event(kind: BalanceIds.ScoreEvent, actor: String, victim: String, life: int, parts: Dictionary,
+		zone: String) -> Dictionary:
+	if not Session.is_host or not MatchPhases.controls_live() or actor == "":
+		return {}
+	return _score(kind, actor, victim, life, 0, &"zone", parts, 0, zone)
 
 
 ## Host, PBZ-050, PBZ-058: the parts of `attacker`'s credited elimination of `victim`: its kind, the

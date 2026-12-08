@@ -339,7 +339,7 @@ Each peer computes it; nothing extra is sent. A rider's state carries the arena 
 **Files:** `game/match/score_ledger.gd` (`ScoreLedger` autoload, a GameSystem after `Respawns`); placeholder HUD line in `MatchHud`; F3 line "Score:".
 
 **Sources (host):**
-- `Combat.scored` (PBZ-050): one score event per authoritative outcome (enemy hit, direct elimination, credited environmental elimination), carrying its parts and points; objective events (removals, occupied seconds) will enter through `ScoreLedger.host_record` with the same form (M06).
+- `Combat.scored` (PBZ-050): one score event per authoritative outcome (enemy hit, direct elimination, credited environmental elimination), carrying its parts and points; PBZ-106: objective events (occupied seconds; removals with PBZ-108) enter the same stream through `Combat.host_objective_event` (objectives.md).
 - `Combat.eliminated`: every gameplay death, credited or not.
 
 **Rules (host-authoritative):**

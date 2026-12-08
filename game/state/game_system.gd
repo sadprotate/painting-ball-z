@@ -127,6 +127,15 @@ func publish() -> void:
 		_flush.call_deferred()
 
 
+## Host, PBZ-106: like publish(), but sends the current state at once, so it is on the wire before
+## anything another system publishes later in this frame (reliable delivery keeps that order).
+func publish_now() -> void:
+	if not Session.is_host:
+		return
+	Session.mark_session_dirty()
+	_flush()
+
+
 func _flush() -> void:
 	_flush_queued = false
 	if not (Session.is_host and Session.is_in_session() and Session.link_up()):

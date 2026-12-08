@@ -3089,12 +3089,22 @@ func _fire_phases() -> Array:
 	]
 
 
+## M03 checkpoint: the longest frame of this process while firing (ms) and how many frames were
+## longer than MarkerTrigger.CATCH_UP_MS (after such a stall the trigger fires only that much of
+## the missed time, so the next stamp is legitimately later than one interval).
+var _longest_frame_ms := 0.0
+var _stalls := 0
+
+
 ## Holds (or taps) fire for `seconds` after the previous shot is at least `rest` seconds old;
-## returns "<shots fired>|<window in host ms>|<peak CO2 vapour intensity>" (PBZ-036).
+## returns "<shots fired>|<window in host ms>|<peak CO2 vapour intensity>|<longest frame ms>|<frames
+## beyond the trigger's catch-up>" (PBZ-036; the frame fields: M03 checkpoint).
 func _fire_for(me: PlayerCharacter, seconds: float, tap: bool) -> String:
 	me.input.scripted = true
 	await get_tree().create_timer(1.1).timeout  # previous shot at least one interval old (1 s at the slowest)
 	var before := Markers.local_fired
+	_longest_frame_ms = 0.0
+	_stalls = 0
 	var t0 := Session.host_msec()
 	var until := Time.get_ticks_msec() + int(seconds * 1000.0)
 	var peak := 0.0
@@ -3109,15 +3119,21 @@ func _fire_for(me: PlayerCharacter, seconds: float, tap: bool) -> String:
 		me.input.fire = true
 		peak = await _vapor_peak(me, seconds)
 	me.input.fire = false
-	return "%d|%d|%.3f" % [Markers.local_fired - before, roundi(Session.host_msec() - t0), peak]
+	return "%d|%d|%.3f|%d|%d" % [Markers.local_fired - before, roundi(Session.host_msec() - t0), peak, roundi(_longest_frame_ms), _stalls]
 
 
 ## PBZ-036: waits `seconds` and returns the highest vapour intensity seen meanwhile (every frame).
 func _vapor_peak(me: PlayerCharacter, seconds: float) -> float:
 	var peak := 0.0
 	var until := Time.get_ticks_msec() + int(seconds * 1000.0)
+	var last := Time.get_ticks_msec()
 	while Time.get_ticks_msec() < until:
 		await get_tree().process_frame
+		var frame := float(Time.get_ticks_msec() - last)
+		last = Time.get_ticks_msec()
+		_longest_frame_ms = maxf(_longest_frame_ms, frame)
+		if frame > MarkerTrigger.CATCH_UP_MS:
+			_stalls += 1
 		peak = maxf(peak, me.vapor_intensity())
 	return peak
 
@@ -3468,21 +3484,36 @@ func _no_spread(label: String, velocities: Array, speed: float) -> bool:
 
 ## Host: the accepted stamps of one player in one phase match what the player fired: every shot
 ## accepted, consecutive stamps exactly one interval apart (holding) or at least one (tapping), and
-## no more shots than holding allows in the window.
+## no more shots than holding allows in the window. Never closer than one interval. M03 checkpoint:
+## a holding gap may be longer only after a frame stall of the player's process beyond
+## MarkerTrigger.CATCH_UP_MS (documented trigger behaviour: only that much missed time is fired),
+## one such gap per stall, each longer by less than the longest frame.
 func _fire_ok(label: String, stamps: Array, report: String, interval: float, tap: bool, exact: int = 0) -> bool:
 	var parts := report.split("|")
 	var fired := int(parts[0])
 	var window := float(parts[1]) if parts.size() > 1 else 0.0
+	var longest := float(parts[3]) if parts.size() > 4 else 0.0
+	var stalls := int(parts[4]) if parts.size() > 4 else 0
 	var spacing_ok := true
+	var stalled_gaps := 0
 	for i in range(1, stamps.size()):
 		var gap := float(int(stamps[i]) - int(stamps[i - 1]))
-		spacing_ok = spacing_ok and (gap >= interval - 1.0 if tap else absf(gap - interval) <= 1.0)
+		if tap:
+			spacing_ok = spacing_ok and gap >= interval - 1.0
+		elif absf(gap - interval) > 1.0:
+			if stalls > 0 and gap > interval and gap < interval + longest:
+				stalled_gaps += 1
+			else:
+				spacing_ok = false
+	spacing_ok = spacing_ok and stalled_gaps <= stalls
 	var most := floori(window / interval) + 1
-	var count_ok := stamps.size() <= most + 1 and (tap or stamps.size() >= most - 1)
+	var lost := ceili(maxf(0.0, longest - MarkerTrigger.CATCH_UP_MS) / interval) * stalls
+	var count_ok := stamps.size() <= most + 1 and (tap or stamps.size() >= most - 1 - lost)
 	if exact > 0:
 		count_ok = stamps.size() == exact
-	_log("%s: fired %d, accepted %d, window %d ms, interval %.1f ms, holding allows %d, spacing %s" % [label, fired, stamps.size(),
-		roundi(window), interval, most, "ok" if spacing_ok else "WRONG %s" % str(stamps)])
+	_log("%s: fired %d, accepted %d, window %d ms, interval %.1f ms, holding allows %d, longest frame %d ms (%d beyond %d ms), spacing %s%s" % [
+		label, fired, stamps.size(), roundi(window), interval, most, roundi(longest), stalls, roundi(MarkerTrigger.CATCH_UP_MS),
+		"ok" if spacing_ok else "WRONG %s" % str(stamps), (" (%d gap(s) after a stall)" % stalled_gaps) if stalled_gaps > 0 else ""])
 	return fired > 0 and stamps.size() == fired and spacing_ok and count_ok
 
 
@@ -4889,14 +4920,16 @@ func _host_falls() -> bool:
 		var before := int(hits[0])
 		var seq := await _fire_once(me, func() -> void: _aim_ballistic(me, proxy.global_position + Vector3.UP * CHAINS_TORSO))
 		if not await _step("falls %s: the host's ball pushed the client" % phase[0], func() -> bool: return seq >= 0 and int(hits[0]) > before, 3): return false
-		var hit_at := Time.get_ticks_msec()
 		if float(phase[3]) >= 0.0:
 			if not await _step("falls %s: the client is attributed to the host" % phase[0], func() -> bool:
 					return Combat.attribution.attacker_of(client, life) == mine, 1): return false
+			# Measured from the hit's authoritative host time: _step polls every 0.1 s, so a local
+			# stamp taken after noticing the hit could make an exact 3 s clear look early (M03 checkpoint).
+			var hit_at := float(Combat.attribution.entry_of(client).get("at", Session.host_msec()))
 			if not bool(phase[4]):
 				if not await _step("falls %s: attribution cleared on the wall after the recovery time" % phase[0], func() -> bool:
 						return Combat.attribution.attacker_of(client, life) == "", 8): return false
-				var held := (Time.get_ticks_msec() - hit_at) / 1000.0
+				var held := (Session.host_msec() - hit_at) / 1000.0
 				_log("falls %s: attribution cleared %.2f s after the hit (stable_ground_seconds %.1f)" % [phase[0], held, Balance.active().stable_ground_seconds])
 				ok = await _step("falls %s: not before the recovery time" % phase[0], func() -> bool:
 						return held >= Balance.active().stable_ground_seconds, 1) and ok

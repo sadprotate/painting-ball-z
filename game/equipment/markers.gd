@@ -635,15 +635,17 @@ func _send_ammo(user: String, refill: bool = false) -> void:
 		WorldSync.send_gameplay(func() -> void: _rpc_ammo.rpc_id(peer, version, ack, data, refill), true)
 
 
-## A purchase that changes the hopper or tank capacity fills both (builds change between rounds,
-## whose start refills everything anyway).
+## PBZ-065 (EQ-10): a purchase that changes the hopper or tank capacity adapts the capacities and
+## keeps the current paintballs, gas and reload (MarkerAmmo.adapt): no upgrade restores ammunition
+## (BALANCE.md §6); spawning, respawning and the next round's start refill everything. Other
+## upgrades (marker tier, feed, propellant, barrel, reload speed) change nothing here: firing reads
+## the loadout at each shot.
 func _on_build_changed(user: String) -> void:
 	if not Session.is_host or not _ammo.has(user):
 		return
-	var ammo := _ammo[user] as MarkerAmmo
-	var loadout := Builds.loadout(user)
-	if ammo.capacity != loadout.hopper_capacity() or ammo.gas_capacity != loadout.gas_capacity():
-		host_refill(user)
+	if (_ammo[user] as MarkerAmmo).adapt(Builds.loadout(user)):
+		Session.mark_session_dirty()
+		_send_ammo(user, true)
 
 
 func _on_eliminated(user: String, _cause: StringName) -> void:

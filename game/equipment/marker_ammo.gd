@@ -7,7 +7,8 @@ extends RefCounted
 ## every request is accepted.
 ##   - Each shot needs one paintball and one unit of gas; without either the marker cannot fire.
 ##     Capacities come from the build (Loadout: 50/100/200 each); a fill sets both to full and
-##     cancels a reload (spawn, respawn, round start).
+##     cancels a reload (spawn, respawn, round start). PBZ-065: a build change only adapts the
+##     capacities (adapt): no upgrade restores ammunition (BALANCE.md §6; the next round starts full).
 ##   - PBZ-034: a refill is a cut in host time (filled_at): an event stamped before it belongs to
 ##     the hopper the refill replaced and changes nothing (Markers.apply_event), so events still in
 ##     flight at a respawn never spend from the new hopper or restart a reload there.
@@ -47,8 +48,8 @@ static func full(loadout: Loadout) -> MarkerAmmo:
 	return ammo
 
 
-## Full hopper and tank for this loadout, no reload (spawn, respawn, build change, round start);
-## `at` = the host time of the refill (PBZ-034: events stamped earlier no longer count).
+## Full hopper and tank for this loadout, no reload (spawn, respawn, round start); `at` = the host
+## time of the refill (PBZ-034: events stamped earlier no longer count).
 func fill(loadout: Loadout, at: int = NO_FILL) -> void:
 	capacity = loadout.hopper_capacity()
 	paint = capacity
@@ -56,6 +57,22 @@ func fill(loadout: Loadout, at: int = NO_FILL) -> void:
 	gas = gas_capacity
 	reload_end = NO_RELOAD
 	filled_at = at
+
+
+## PBZ-065: a purchased (or reset) build: the capacities follow `loadout`; the paintballs, the gas,
+## a running reload and the refill cut are kept, clamped only when a capacity shrinks (a reset to
+## the starting build). A reload running across a hopper upgrade fills the new capacity. True when
+## anything changed.
+func adapt(loadout: Loadout) -> bool:
+	var next_capacity := loadout.hopper_capacity()
+	var next_gas_capacity := loadout.gas_capacity()
+	if next_capacity == capacity and next_gas_capacity == gas_capacity:
+		return false
+	capacity = next_capacity
+	paint = mini(paint, capacity)
+	gas_capacity = next_gas_capacity
+	gas = mini(gas, gas_capacity)
+	return true
 
 
 ## PBZ-034: an event stamped at `stamp` happened before the last refill.

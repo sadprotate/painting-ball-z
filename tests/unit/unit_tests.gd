@@ -3795,6 +3795,70 @@ func test_refill_cut() -> void:
 	Session._reset_session()
 
 
+## PBZ-065 (EQ-10, ECO-09): a purchase applies its effect at once and resets nothing else: movement
+## values and equipment follow the build while position, velocity, current charges, slide and the
+## arena gravity stay; ammunition capacities adapt but the paintballs, the gas and a running reload
+## are kept (no upgrade restores ammunition; the next life or round does).
+func test_purchase_effects() -> void:
+	var U := BalanceIds.Upgrade
+	var b := Balance.active()
+	Session._reset_session()
+	Builds.reset()
+	Markers._reset_state()
+	Session.is_host = true
+	# Movement and equipment of the character.
+	var pc := PlayerCharacter.new()
+	pc.user_id = "p1"
+	pc.refresh_build()
+	pc.refresh_movement_stats(Builds.levels_of("p1"), 0.5)
+	pc.position = Vector3(3.0, 4.0, 5.0)
+	pc.velocity = Vector3(6.0, 0.0, -2.0)
+	pc.dodge_charges = 0
+	pc.dodge_recharge = 0.7
+	pc.air_jumps_left = 0
+	pc.sliding = true
+	Builds.set_levels("p1", {U.DODGE_CHARGES: 2, U.JUMP_CHARGES: 2, U.MOVE_SPEED: 5, U.DODGE_COOLDOWN: 2, U.MARKER_TIER: 3, U.BARREL_TIER: 1})
+	pc._on_build_changed("p1")
+	check(pc.stats.dodge_charges == 3 and pc.stats.jump_charges == 3 and is_equal_approx(pc.stats.move_speed, b.move_speed_at(5))
+		and is_equal_approx(pc.stats.dodge_cooldown, b.dodge_cooldown_at(2)) and pc.loadout.marker_tier == 3 and is_equal_approx(pc.stats.gravity_multiplier, 0.5)
+		and pc.position == Vector3(3.0, 4.0, 5.0) and pc.velocity == Vector3(6.0, 0.0, -2.0) and pc.dodge_charges == 0
+		and is_equal_approx(pc.dodge_recharge, 0.7) and pc.air_jumps_left == 0 and pc.sliding,
+		"purchase effects: movement and equipment follow the build; position, velocity, current charges, slide and arena gravity unchanged")
+	pc.reset_life()
+	check(pc.dodge_charges == 3 and pc.air_jumps_left == 2 and pc.stats.dodge_charges == 3, "purchase effects: the next life starts with the purchased charges")
+	pc.free()
+	# Ammunition: capacities adapt, nothing is refilled.
+	Builds.set_levels("p1", {})
+	Markers._reset_state()
+	var ammo := Markers.ammo_of("p1")
+	for i in 20:
+		ammo.spend()
+	ammo.start_reload(1000, 1500)
+	var cut := ammo.filled_at
+	Builds.set_levels("p1", {U.HOPPER_CAPACITY: 1})
+	var hopper_ok := Markers.ammo_of("p1") == ammo and ammo.capacity == 100 and ammo.paint == 30 and ammo.gas == 30 and ammo.gas_capacity == 50 \
+		and ammo.reload_end == 2500 and ammo.filled_at == cut
+	ammo.advance(2600.0)
+	var reload_ok := ammo.paint == 100 and ammo.reloads_done == 1 and ammo.reload_end == MarkerAmmo.NO_RELOAD
+	var before := ammo.to_wire()
+	Builds.set_levels("p1", {U.HOPPER_CAPACITY: 1, U.MARKER_TIER: 4, U.ELECTRIC_FEED: 1, U.BARREL_TIER: 2, U.RELOAD_SPEED: 3, U.MOVE_SPEED: 9})
+	var others_ok := ammo.to_wire() == before
+	Builds.set_levels("p1", {U.HOPPER_CAPACITY: 1, U.MARKER_TIER: 4, U.ELECTRIC_FEED: 1, U.BARREL_TIER: 2, U.RELOAD_SPEED: 3, U.MOVE_SPEED: 9, U.GAS_CAPACITY: 2})
+	var tank_ok := ammo.gas_capacity == 200 and ammo.gas == 30 and ammo.paint == 100
+	check(hopper_ok and reload_ok and others_ok and tank_ok,
+		"purchase effects: a larger hopper or tank keeps the paintballs, the gas and a running reload (which then fills the new hopper); other upgrades leave the ammunition untouched (%s)" % ammo.describe())
+	Builds.set_levels("p1", {})
+	var reset_ok := ammo.capacity == 50 and ammo.paint == 50 and ammo.gas_capacity == 50 and ammo.gas == 30
+	Markers.host_refill("p1")
+	var fresh := MarkerAmmo.new()
+	var first := fresh.adapt(Loadout.from_levels({}))
+	check(reset_ok and ammo.paint == 50 and ammo.gas == 50 and first and not fresh.adapt(Loadout.from_levels({})) and fresh.paint == 0,
+		"purchase effects: a reset to the starting build clamps to the smaller capacities; a refill (respawn, round start) fills them")
+	Markers._reset_state()
+	Builds.reset()
+	Session._reset_session()
+
+
 ## PBZ-034 (EQ-04, EQ-05): atomic accounting under any interleaving. 200 seeded sessions of 300
 ## steps: the owner fires and reloads by its prediction (Markers.predict), the host processes the sent
 ## events in order at random moments and acknowledges, and refills (respawn) while events are in

@@ -4465,6 +4465,44 @@ func _host_chains() -> bool:
 				and int(CombatFeedback.stats.duplicates) == 0), 1)
 
 
+## PBZ-059 (test fixture): `amount` points for `user` through the ledger's host entry, as objective
+## seconds will arrive (M06); false when refused.
+func _inject_points(user: String, amount: int) -> bool:
+	return ScoreLedger.host_record({id = GameState.host_next_event(), round = GameState.round_id(), kind = BalanceIds.ScoreEvent.OBJECTIVE_SECOND,
+		actor = user, victim = "", parts = {BalanceIds.ScoreEvent.OBJECTIVE_SECOND: amount}, points = amount})
+
+
+## PBZ-059: the current round's settlement as every peer sees it ("r<round>:<result>:<winners>:<text>").
+func _settlement_signature() -> String:
+	return "r%d:%d:%s:%s" % [ScoreLedger.round_id, ScoreLedger.result, "+".join(PackedStringArray(ScoreLedger.round_winners())),
+		ScoreLedger.result_text()]
+
+
+## PBZ-059: notes the current round's settlement once (a client following the host's publications).
+func _note_settlement(seen: Array) -> void:
+	var signature := _settlement_signature() if ScoreLedger.is_frozen() else ""
+	if signature != "" and not signature in seen:
+		seen.append(signature)
+
+
+## PBZ-059: the result the tie rule gives for the current round scores (teams or players).
+func _expected_result() -> int:
+	var scores := {}
+	if Groups.config.teams_enabled:
+		for team: int in ScoreLedger.teams:
+			scores[team] = [ScoreLedger.team_points(team)]
+		for user: String in Session.roster:
+			if Groups.team_of(user) >= 0 and not scores.has(Groups.team_of(user)):
+				scores[Groups.team_of(user)] = [0]
+	else:
+		for user: String in Session.roster:
+			scores[user] = [ScoreLedger.points(user)]
+	var top := ScoreLedger.leaders(scores)
+	if top.size() != 1:
+		return ScoreLedger.RESULT_DRAW
+	return int(top[0]) if Groups.config.teams_enabled else ScoreLedger.RESULT_PLAYER
+
+
 ## PBZ-058: every player's aura units ("user:units;..."), equal on every peer once replicated.
 func _aura_signature() -> String:
 	var users: Array = Session.roster.keys()
@@ -5204,6 +5242,13 @@ func _host_phases() -> bool:
 			GameState.round_id(), GameState.ids.cycle]))
 	var ended: Array = []
 	MatchPhases.round_ended.connect(func(round_id: int) -> void: ended.append(round_id))
+	# PBZ-059: each round's settlement at its authoritative end, with the result the tie rule expects
+	# from the frozen scores.
+	var settlements: Array = []  # [signature, result, expected result]
+	MatchPhases.round_ended.connect(func(_round_id: int) -> void:
+		settlements.append([_settlement_signature(), ScoreLedger.result, _expected_result()]))
+	var settled_before: int = ScoreLedger.stats.settled
+	var after_end_before: int = ScoreLedger.stats.after_end
 	var refusals: Array = []
 	Markers.shot_refused.connect(func(user: String, _seq: int, reason: int) -> void: refusals.append([user, reason]))
 	var corrections: int = WorldSync.stats.corrections
@@ -5242,8 +5287,30 @@ func _host_phases() -> bool:
 	var live: Array = await _push_and_fire(me, 1.0)
 	_log("phases: host in combat moved %.2f m, fired %d" % live)
 	ok = await _step("phases: the host moves and fires in combat", func() -> bool: return float(live[0]) > 1.0 and int(live[1]) > 0, 1) and ok
+	# PBZ-059 (test fixture events through the ledger's host entry): a decisive score for the client
+	# in round 1; in round 2 the same score for both, then one after the round's end.
+	var injected := _inject_points(client, 50)
+	if not await _step("phases: round 2 combat", func() -> bool:
+			return GameState.ids.round_in_cycle == 1 and MatchPhases.phase() == PhaseMachine.Phase.COMBAT, 20): return false
+	injected = _inject_points(Session.local_user_id(), 3) and _inject_points(client, 3) and injected
+	if not await _step("phases: round 2 results", func() -> bool:
+			return GameState.ids.round_in_cycle == 1 and MatchPhases.phase() == PhaseMachine.Phase.RESULTS, 10): return false
+	var client_points := ScoreLedger.points(client)
+	var late_refused := not _inject_points(client, 40) and ScoreLedger.points(client) == client_points
 	if not await _step("phases: cycle results after two maps", func() -> bool:
 			return MatchPhases.phase() == PhaseMachine.Phase.CYCLE_RESULTS, 40): return false
+	var opponents := not Groups.config.teams_enabled or Groups.team_of(client) != Groups.team_of(Session.local_user_id())
+	var cycle_lead := ScoreLedger.cycle_winners()
+	var client_side: Variant = Groups.team_of(client) if Groups.config.teams_enabled else client
+	_log("phases: settlements %s; opponents %s; late event refused %s; cycle leaders %s" % [str(settlements), str(opponents), str(late_refused),
+		str(cycle_lead)])
+	ok = await _step("phases: each round's scores froze at its end and were settled once by the tie rule", func() -> bool:
+			return (injected and late_refused and settlements.size() == 2 and int(ScoreLedger.stats.settled) - settled_before == 2
+				and int(ScoreLedger.stats.after_end) - after_end_before == 1
+				and settlements.all(func(e: Array) -> bool: return int(e[1]) == int(e[2]))), 1) and ok
+	ok = await _step("phases: round 1 went to the client's side; round 2, an exact tie, was a draw; the cycle leader by map wins", func() -> bool:
+			return (opponents and client in str(settlements[0][0]).get_slice(":", 2).split("+") and int(settlements[1][1]) == ScoreLedger.RESULT_DRAW
+				and (cycle_lead.teams if Groups.config.teams_enabled else cycle_lead.users) == [client_side] and cycle_lead.by == "wins"), 1) and ok
 	await get_tree().create_timer(2.0).timeout
 	ok = await _step("phases: the cycle results wait for the host's choice", func() -> bool:
 			return MatchPhases.phase() == PhaseMachine.Phase.CYCLE_RESULTS and seen.size() == 12, 1) and ok
@@ -5278,8 +5345,11 @@ func _host_phases() -> bool:
 	_log("phases: client shots refused outside live play %d, accepted %d; hold corrections %d" % [out_of_round, client_shots,
 		WorldSync.stats.corrections - corrections])
 	ok = await _step("phases: the client saw the same phases and timers, was held, refused and corrected outside live play", func() -> bool:
-			return (client_report.size() == 2 and client_report[0] == PHASES_SEEN_ORDER and client_report[1] == "ok"
+			return (client_report.size() == 3 and client_report[0] == PHASES_SEEN_ORDER and client_report[1] == "ok"
 				and out_of_round == 1 and client_shots > 0 and WorldSync.stats.corrections > corrections), 1) and ok
+	var host_settlements := ";".join(PackedStringArray(settlements.map(func(e: Array) -> String: return str(e[0]))))
+	ok = await _step("phases: the client received each settlement as the host made it (and showed the result)", func() -> bool:
+			return client_report.size() == 3 and client_report[2] == host_settlements, 1) and ok
 	Session.return_to_lobby()
 	ok = await _step("phases: return to the lobby ends the match", func() -> bool:
 			return Session.state == Session.State.LOBBY and MatchPhases.phase() == PhaseMachine.Phase.NONE, 10) and ok
@@ -5298,6 +5368,8 @@ func _client_phases() -> bool:
 			timers[phase_name] = MatchPhases.left_ms())
 	var refused: Array = []
 	Markers.local_refused.connect(func(seq: int, reason: int) -> void: refused.append([seq, reason]))
+	var settled_seen: Array = []  # PBZ-059: each settlement as it reached this client
+	ScoreLedger.state_changed.connect(_note_settlement.bind(settled_seen))
 	var lobby_tier := [0]
 	var watch := func(user: String) -> void:
 		if user == Session.local_user_id() and Session.state == Session.State.LOBBY:
@@ -5340,12 +5412,17 @@ func _client_phases() -> bool:
 	await get_tree().create_timer(0.3).timeout
 	var after: Array = await _push_and_fire(me, 0.5)
 	ok = await _step("phases: held again after the round's end", func() -> bool: return float(after[0]) < 0.01 and int(after[1]) == 0, 1) and ok
+	var shown := ScoreLedger.hud_text()
+	_log("phases: client HUD after round 1: %s" % shown.replace("\n", " / "))
+	ok = await _step("phases: the round's result is shown (PBZ-059)", func() -> bool:
+			return ScoreLedger.is_frozen() and ScoreLedger.result_text() != "" and shown.ends_with(ScoreLedger.result_text()), 1) and ok
 	if not await _step("phases: cycle results", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.CYCLE_RESULTS, 30): return false
 	_log("phases: client order %s; time left at each start %s" % [",".join(seen), str(timers)])
 	var timers_ok: bool = absf(float(timers.get("combat", 0.0)) - 4000.0) < 300.0 and absf(float(timers.get("overview", 0.0)) - 3000.0) < 300.0 \
 		and absf(float(timers.get("shop", 0.0)) - 2000.0) < 300.0 and timers.get("cycle results", 0.0) == INF
 	ok = ok and timers_ok and GameState.ids.round_in_cycle == 1 and GameState.round_id() == 2 and GameState.ids.cycle == 0
-	_mark("phases_seen", "%s|%s" % [",".join(seen), "ok" if ok else "fail"])
+	_log("phases: settlements received %s" % str(settled_seen))
+	_mark("phases_seen", "%s|%s|%s" % [",".join(seen), "ok" if ok else "fail", ";".join(PackedStringArray(settled_seen))])
 	if not await _step("phases: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY, 30): return false
 	await get_tree().create_timer(0.5).timeout
 	_mark("phases_lobby", PhaseMachine.name_of(MatchPhases.phase()))

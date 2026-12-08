@@ -5365,12 +5365,12 @@ func test_score_ledger() -> void:
 	# Replication: capture, validation, size, clients and a new host.
 	var data: Dictionary = L._capture_state()
 	check(L.validate(data) == "" and L.validate(bytes_to_var(var_to_bytes(data))) == "", "score ledger: the capture validates (also after encoding)")
-	var bad: Array = [null, {}, data.merged({h = PackedInt64Array([1, 2, 3])}, true), data.merged({h = PackedInt64Array([-1, 0, 0, 0, 0])}, true),
+	var bad: Array = [null, {}, data.merged({h = PackedInt64Array([1, 2, 3])}, true), data.merged({h = PackedInt64Array([-1, 0, 0, 0, 0, 0, -3])}, true),
 		data.merged({u = PackedStringArray(["ua", "ua"])}, true), data.merged({u = PackedStringArray(["bad id"])}, true),
 		data.merged({s = (data.s as PackedByteArray).slice(1)}, true), data.merged({s = (data.s as PackedByteArray) + PackedByteArray([0])}, true),
 		data.merged({s = PackedByteArray([0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01])}, true), data.merged({t = PackedInt32Array([0, 1])}, true),
-		data.merged({t = PackedInt32Array([10, 1, 1])}, true), data.merged({t = PackedInt32Array([0, -1, 1])}, true),
-		data.merged({t = PackedInt32Array([1, 1, 1, 1, 2, 2])}, true), data.merged({u = [] as Array}, true), data.merged({s = [] as Array}, true)]
+		data.merged({t = PackedInt32Array([10, 1, 1, 0])}, true), data.merged({t = PackedInt32Array([0, -1, 1, 0])}, true),
+		data.merged({t = PackedInt32Array([1, 1, 1, 0, 1, 2, 2, 0])}, true), data.merged({u = [] as Array}, true), data.merged({s = [] as Array}, true)]
 	var refused := 0
 	for form: Variant in bad:
 		if L.validate(form) != "":
@@ -5391,7 +5391,7 @@ func test_score_ledger() -> void:
 	L.rows = big
 	L.teams = {}
 	for team in GroupConfig.MAX_TEAMS:
-		L.teams[team] = PackedInt32Array([30000, 900000])
+		L.teams[team] = PackedInt32Array([30000, 900000, 10])
 	var full: Dictionary = L._capture_state()
 	var size := var_to_bytes(full).size()
 	print("  score ledger, 8 players and 10 teams: %d bytes" % size)
@@ -5401,19 +5401,19 @@ func test_score_ledger() -> void:
 	data = L._capture_state()
 	Session.is_host = false
 	L._reset_state()
-	L._restore_state(data.merged({h = PackedInt64Array([5, L.round_id, 0, 3, 3])}, true), false)
+	L._restore_state(data.merged({h = PackedInt64Array([5, L.round_id, 0, 3, 3, 0, -3])}, true), false)
 	var followed := L.rows.size() == 2 and L.points("ua", true) == 45 and L.team_points(0, true) == 53
-	L._restore_state(data.merged({h = PackedInt64Array([4, 1, 0, 0, 0]), u = PackedStringArray(), s = PackedByteArray()}, true), false)
+	L._restore_state(data.merged({h = PackedInt64Array([4, 1, 0, 0, 0, 0, -3]), u = PackedStringArray(), s = PackedByteArray()}, true), false)
 	var stale_ignored := L.rows.size() == 2
 	L._on_new_host("ub")
 	var serial_reset := L.serial == 0
 	check(followed and stale_ignored and serial_reset, "score ledger: a client follows the host, ignores older messages, follows a new host from its first")
-	L._restore_state(data.merged({h = PackedInt64Array([6, L.round_id, 0, 3, 3])}, true), false)
+	L._restore_state(data.merged({h = PackedInt64Array([6, L.round_id, 0, 3, 3, 0, -3])}, true), false)
 	Session.is_host = true
 	var own_applied := L.applied
-	L._restore_state(data.merged({h = PackedInt64Array([2, 1, 0, 99, 98]), u = PackedStringArray(), s = PackedByteArray(), t = PackedInt32Array()}, true), true)
+	L._restore_state(data.merged({h = PackedInt64Array([2, 1, 0, 99, 98, 0, -3]), u = PackedStringArray(), s = PackedByteArray(), t = PackedInt32Array()}, true), true)
 	var kept := L.rows.size() == 2 and L.serial == 7 and L.applied == 99 and L.deaths_through == 98 and own_applied == 3
-	L._restore_state(data.merged({h = PackedInt64Array([20, L.round_id, 0, 5, 5]), u = PackedStringArray(["ua"]),
+	L._restore_state(data.merged({h = PackedInt64Array([20, L.round_id, 0, 5, 5, 0, -3]), u = PackedStringArray(["ua"]),
 		s = L.pack_uints(L.rows["ua"])}, true), true)
 	check(kept and L.rows.size() == 1 and L.serial == 21 and L.applied == 99, "score ledger: a new host keeps its replica unless the capture is newer; never re-applies events")
 	# Combat feeds the ledger: a five-hit chain scores and eliminates once.
@@ -5429,6 +5429,164 @@ func test_score_ledger() -> void:
 		and L.team_points(0) == gained, "score ledger: Combat's events (%d points) feed it, the elimination counts a kill and a death" % gained)
 	L._reset_state()
 	Combat._reset()
+	Groups.teams = saved_teams
+	Groups.config.teams_enabled = saved_enabled
+	Session.roster = saved_roster
+	GameState.ids.restore(saved_ids)
+	Session.state = was_state
+	Session.is_host = was_host
+
+
+func test_round_settlement() -> void:
+	var L := ScoreLedger
+	var E := BalanceIds.ScoreEvent
+	var S := ScoreLedger.Stat
+	var saved_ids := GameState.ids.capture()
+	var was_host := Session.is_host
+	var was_state := Session.state
+	var saved_roster := Session.roster.duplicate(true)
+	var saved_teams := Groups.teams.duplicate()
+	var saved_enabled := Groups.config.teams_enabled
+	var saved_phase := MatchPhases.machine.phase
+	var saved_phase_round := MatchPhases.machine.round_id
+	Session.roster.clear()
+	for user: String in ["ua", "ub", "uc"]:
+		Session.roster[user] = {user_id = user, name = "n-" + user, order = 0}
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	GameState.ids.reset()
+	GameState.ids.begin_round()
+	L._reset_state()
+	Groups.config.teams_enabled = false
+	var score := func(actor: String, amount: int) -> bool:
+		return L.host_record({id = GameState.host_next_event(), round = GameState.round_id(), kind = E.HIT, actor = actor, victim = "ub",
+			parts = {E.HIT: amount}, points = amount})
+	var next_round := func() -> void:
+		GameState.ids.begin_round()
+		L._host_sync_round()
+	check(L.leaders({"a": [2, 17], "b": [2, 17], "c": [1, 40], "d": [2, 16]}) == ["a", "b"] and L.leaders({"a": [3], "b": [1]}) == ["a"]
+		and L.leaders({}) == [] and L.leaders({2: [0], 0: [0], 1: [0]}) == [0, 1, 2], "round settlement: leaders compare in order, an exact tie is shared, sorted")
+	# Free-for-all: the highest round score wins the map.
+	score.call("ua", 5)
+	score.call("ub", 3)
+	var counted := L.stats.duplicate()
+	var settled := L.host_settle_round(GameState.round_id())
+	check(settled and L.is_frozen() and L.result == L.RESULT_PLAYER and L.round_winners() == ["ua"] and L.stat("ua", S.MAP_WINS) == 1
+		and L.stat("ua", S.MAP_WINS, true) == 1 and L.stat("ub", S.MAP_WINS, true) == 0 and L.result_text() == "n-ua wins the map",
+		"round settlement: free-for-all, the highest round score wins the map (%s)" % L.result_text())
+	var after_ok: bool = not score.call("ub", 50) and L.points("ub") == 3
+	var death := GameState.host_next_event()
+	L._on_eliminated("ua", "ub", &"hits", death)
+	L.host_note_aura("ub", 4)
+	check(after_ok and L.stat("ua", S.DEATHS) == 0 and L.stat("ub", S.BEST_AURA) == 0 and int(L.stats.after_end) == int(counted.after_end) + 3,
+		"round settlement: the round's scores freeze at its end; a later event, death or aura of that round is refused")
+	check(not L.host_settle_round(GameState.round_id()) and not L.host_settle_round(GameState.round_id() + 1) and L.stat("ua", S.MAP_WINS, true) == 1
+		and int(L.stats.duplicate_settlements) == int(counted.duplicate_settlements) + 2 and int(L.stats.settled) == int(counted.settled) + 1,
+		"round settlement: a round is settled once; another round's end is refused")
+	next_round.call()
+	check(not L.is_frozen() and L.stat("ua", S.MAP_WINS) == 0 and L.stat("ua", S.MAP_WINS, true) == 1 and L.round_winners().is_empty()
+		and score.call("ub", 1), "round settlement: a new round is live again; the cycle keeps the map win")
+	score.call("ua", 4)
+	score.call("ub", 3)
+	L.host_settle_round(GameState.round_id())
+	var tie_ok := L.result == L.RESULT_DRAW and L.round_winners().is_empty() and L.stat("ua", S.MAP_WINS, true) == 1 and L.stat("ub", S.MAP_WINS, true) == 0
+	next_round.call()
+	L.host_settle_round(GameState.round_id())
+	check(tie_ok and L.result == L.RESULT_DRAW and L.round_winners().is_empty() and L.result_text() == "Draw: no map winner"
+		and int(L.stats.draws) == int(counted.draws) + 2, "round settlement: an exact tie (4 to 4, and 0 to 0 to 0) is a draw: no map win for anyone")
+	next_round.call()
+	score.call("ub", 10)
+	L.host_settle_round(GameState.round_id())
+	var cycle_by_points := L.cycle_winners()
+	next_round.call()
+	score.call("ua", 8)
+	L.host_settle_round(GameState.round_id())
+	var cycle_by_wins := L.cycle_winners()
+	check(cycle_by_points.users == ["ub"] and cycle_by_points.by == "points" and cycle_by_wins.users == ["ua"] and cycle_by_wins.by == "wins"
+		and L.stat("ua", S.MAP_WINS, true) == 2 and L.points("ua", true) == 17 and L.points("ub", true) == 17,
+		"round settlement: the cycle winner has the most map wins, then the most cycle points (%s, %s)" % [str(cycle_by_points), str(cycle_by_wins)])
+	var row: PackedInt32Array = L.rows["ub"]
+	row[L.STATS + S.MAP_WINS] = 2
+	L.rows["ub"] = row
+	var shared := L.cycle_winners()
+	check(shared.users == ["ua", "ub"] and shared.by == "shared" and shared.teams == [], "round settlement: an exact cycle tie on wins and points is shared (%s)" % str(shared))
+	# Team play: the highest team score wins; its members at the round's end receive the map win.
+	L._reset_state()
+	GameState.ids.reset()
+	GameState.ids.begin_round()
+	Groups.config.teams_enabled = true
+	Groups.teams = {"ua": 0, "ub": 1, "uc": 0}
+	score.call("ua", 6)
+	score.call("ub", 5)
+	L.host_settle_round(GameState.round_id())
+	var team_ok := L.result == 0 and L.round_winners() == ["ua", "uc"] and L.team_wins(0) == 1 and L.team_wins(1) == 0
+	next_round.call()
+	score.call("ua", 2)
+	score.call("ub", 9)
+	Groups.teams["uc"] = 1
+	L.host_settle_round(GameState.round_id())
+	check(team_ok and L.result == 1 and L.round_winners() == ["ub", "uc"] and L.team_wins(1) == 1 and L.stat("uc", S.MAP_WINS, true) == 2
+		and L.result_text() == "%s wins the map" % Groups.team_name(1),
+		"round settlement: team play, the higher team score wins; its members at the round's end (a switched player too) get the map win")
+	next_round.call()
+	score.call("ua", 4)
+	score.call("ub", 4)
+	L.host_settle_round(GameState.round_id())
+	var team_tie := L.result == L.RESULT_DRAW and L.round_winners().is_empty() and L.team_wins(0) == 1 and L.team_wins(1) == 1
+	var cycle_teams := L.cycle_winners()
+	check(team_tie and cycle_teams.teams == [1] and cycle_teams.by == "points" and cycle_teams.users == [],
+		"round settlement: a team tie is a draw; the cycle goes to the team with the most wins, then points (%s)" % str(cycle_teams))
+	# The round's authoritative end (MatchPhases.round_ended) settles it.
+	next_round.call()
+	score.call("ub", 1)
+	MatchPhases.round_ended.emit(GameState.round_id())
+	check(L.is_frozen() and L.result == 1 and L.team_wins(1) == 2, "round settlement: MatchPhases.round_ended settles the round")
+	# Replication: validation, a client, a new host settling a round its replica saw end unsettled.
+	var data: Dictionary = L._capture_state()
+	var h: PackedInt64Array = data.h
+	var bad: Array = [data.merged({h = PackedInt64Array([1, 2, 0, 0, 0, 3, 1])}, true), data.merged({h = PackedInt64Array([1, 2, 0, 0, 0, 2, 10])}, true),
+		data.merged({h = PackedInt64Array([1, 2, 0, 0, 0, 0, -1])}, true), data.merged({h = PackedInt64Array([1, 2, 0, 0, 0, 2, -3])}, true),
+		data.merged({h = PackedInt64Array([1, 2, 0, 0, 0, 2, -4])}, true), data.merged({h = PackedInt64Array([1, 2, 0, 0, 0])}, true),
+		data.merged({t = PackedInt32Array([0, 1, 1, -1])}, true), data.merged({t = PackedInt32Array([0, 1, 1])}, true)]
+	var refused := 0
+	for form: Variant in bad:
+		if L.validate(form) != "":
+			refused += 1
+	check(L.validate(data) == "" and L.validate(bytes_to_var(var_to_bytes(data))) == "" and refused == bad.size() and h[5] == GameState.round_id() and h[6] == 1,
+		"round settlement: the settlement replicates in the header; %d malformed forms refused" % refused)
+	var winners_host := L.round_winners()
+	Session.is_host = false
+	L._reset_state()
+	L._restore_state(data, false)
+	var client_ok := L.is_frozen() and L.result == 1 and L.round_winners() == winners_host and L.team_wins(1) == 2 and L.result_text() != ""
+	# The client saw the round end (RESULTS) but not the previous host's settlement.
+	var unsettled := data.merged({h = PackedInt64Array([0, h[1], h[2], h[3], h[4], h[5] - 1, 1])}, true)
+	var unsettled_teams: PackedInt32Array = (unsettled.t as PackedInt32Array).duplicate()
+	for i in range(0, unsettled_teams.size(), L.TEAM_FIELDS):
+		if unsettled_teams[i] == 1:
+			unsettled_teams[i + 3] -= 1
+	unsettled.t = unsettled_teams
+	var unsettled_values: PackedInt32Array = L.unpack_uints(data.s, (data.u as PackedStringArray).size() * L.ROW)
+	for i in (data.u as PackedStringArray).size():
+		if unsettled_values[i * L.ROW + S.MAP_WINS] > 0:
+			unsettled_values[i * L.ROW + S.MAP_WINS] = 0
+			unsettled_values[i * L.ROW + L.STATS + S.MAP_WINS] -= 1
+	unsettled.s = L.pack_uints(unsettled_values)
+	L._reset_state()
+	L._restore_state(unsettled, false)
+	var before_takeover := not L.is_frozen() and L.team_wins(1) == 1
+	MatchPhases.machine.phase = PhaseMachine.Phase.RESULTS
+	MatchPhases.machine.round_id = GameState.round_id()
+	Session.is_host = true
+	var late := int(L.stats.late_settlements)
+	L._restore_state(unsettled.merged({h = PackedInt64Array([0, h[1], h[2], h[3], h[4], h[5] - 1, 1])}, true), true)
+	var settled_once := L.is_frozen() and L.result == 1 and L.team_wins(1) == 2 and L.round_winners() == winners_host and int(L.stats.late_settlements) == late + 1
+	L._restore_state(data.merged({h = PackedInt64Array([0, h[1], h[2], h[3], h[4], h[5], 1])}, true), true)
+	check(client_ok and before_takeover and settled_once and L.team_wins(1) == 2 and int(L.stats.late_settlements) == late + 1,
+		"round settlement: a client follows it; a new host settles a round that ended unsettled in its replica, once")
+	MatchPhases.machine.phase = saved_phase
+	MatchPhases.machine.round_id = saved_phase_round
+	L._reset_state()
 	Groups.teams = saved_teams
 	Groups.config.teams_enabled = saved_enabled
 	Session.roster = saved_roster

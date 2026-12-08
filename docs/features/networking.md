@@ -81,10 +81,10 @@ Design rules: host-authoritative, requests validated by sender identity, compact
 | Upgrades and shop | Client purchase request; host validates phase, price, prerequisites, wallet; atomic | Build + wallet section | PBZ-063–067 |
 | Power aura | Host, from the actor's score events; reset at death, round end and new arena | Section `auras` (PBZ-058: units per player, at once for a tier change, otherwise at most every 100 ms) | PBZ-058 |
 | Hit feedback | Host, from the score events and chain changes, to the player concerned | `_rpc_feedback` (PBZ-057: reliable, 10-byte records batched per frame, at most 100 per packet; once per event id; no recovery: presentation only) | PBZ-057 |
-| Scoring ledgers | Host, from Combat's score events and deaths, exactly once by event id | Section `score_ledger` (PBZ-056: whole tables, compact varint rows, at most every 250 ms; 968 bytes for eight players) | PBZ-056 |
+| Scoring ledgers | Host, from Combat's score events and deaths, exactly once by event id | Section `score_ledger` (PBZ-056: whole tables, compact varint rows, at most every 250 ms; PBZ-059: the round's settlement and map wins, sent at once; 1056 bytes for eight players and ten teams) | PBZ-056, PBZ-059 |
 | Respawn and protection | Host timers; protection ends on host-confirmed fire | Section `respawns` (PBZ-053: countdowns as time left; PBZ-055: protections as time left, ended by the host's accepted shot) | PBZ-053–055 |
 | Hazards and portals | Host decides lethal outcomes and attribution; portal transforms deterministic from the descriptor | Descriptor + entities | PBZ-099–104 |
-| Rounds, cycles, results | Host phase machine with round/cycle IDs and host-clock timers; late messages from finished rounds rejected | Phase section | PBZ-051, PBZ-059, PBZ-068 |
+| Rounds, cycles, results | Host phase machine with round/cycle IDs and host-clock timers; late messages from finished rounds rejected; the round settled once at its end (draw on an exact tie) | Phase section; settlement in `score_ledger` | PBZ-051, PBZ-059, PBZ-068 |
 | Extended sessions, endless | Host choice after the tenth round; endless freezes the economy | Phase + economy flags | PBZ-069–072 |
 | Team switching in a match | Client request through Tab; host validates; Groups section updated | `groups` section | PBZ-073 |
 | All of the above after reconnection or migration | Restored exactly once; stale-epoch messages rejected; no duplicate rewards, deaths, purchases or pickups | — | PBZ-112–122 |

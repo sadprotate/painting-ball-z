@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`59/177 completed | 33.3% | 0 in progress | 0 blocked | 118 pending | human validation pending: 46 tasks`
+`60/177 completed | 33.9% | 0 in progress | 0 blocked | 117 pending | human validation pending: 47 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 59 | |
+| Completed | 60 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 118 | Includes deferred tasks |
+| Pending (remaining) | 117 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 46 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 47 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 33.3% | |
+| Overall completion | 33.9% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M04 |
-| Current task | PBZ-059 |
-| Last completed task | PBZ-058 |
-| Next eligible task | PBZ-059 |
+| Current task | PBZ-060 |
+| Last completed task | PBZ-059 |
+| Next eligible task | PBZ-060 |
 | Latest checkpoint commit | M03 checkpoint (the commit after `61e33ef`; Milestones "M03") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -51,7 +51,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M01 | Foundation and run bootstrap | 12 | 12 | 100.0% |
 | M02 | Movement and player representation | 15 | 15 | 100.0% |
 | M03 | Weapons and combat primitives | 23 | 23 | 100.0% |
-| M04 | Session lifecycle and economy | 23 | 9 | 39.1% |
+| M04 | Session lifecycle and economy | 23 | 10 | 43.5% |
 | M05 | Procedural generation foundation | 20 | 0 | 0.0% |
 | M06 | Hazards, portals and objectives | 19 | 0 | 0.0% |
 | M07 | Multiplayer recovery and integration | 12 | 0 | 0.0% |
@@ -59,7 +59,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **59** | **33.3%** |
+| **Total** | | **177** | **60** | **33.9%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -131,8 +131,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-055 | M04 | PBZ-054 | SES-05, SES-06 | completed | SES-05, SES-06: 3 s spawn protection from every respawn (Respawns, section respawns), ended by the host's acceptance of the player's shot (owner line hidden at once), its expiry or any death; other players' hits are Combat Outcome.PROTECTED (never counted, interrupt the shooter's chain) and never push; an environmental death while protected is uncredited; shell on other players' view, HUD line for the owner. Unit test_protection; new ENet duel host_protect:client_protect PASS plain and impaired; unit 117/0; spot respawn, falls, chains, friendly, recovery, migration PASS | `8328aa6` | HUMAN TEST REQUIRED: readability of the protection shell and HUD line, feel of protection with real players; objectives and loot for protected players come with M06 |
 | PBZ-056 | M04 | PBZ-055 | SCORE-01, SES-02 | completed | unit test_score_ledger + 118/0, compile 208/0; ENet chains duel ledger checks PASS plain and impaired (host 120 / client 102 points, client tables equal the host's); spot 5/5 | `8865bff` | Ledger recovery across a live host change or reconnection (PBZ-113), team-play e2e, readability of the score line: HUMAN TEST REQUIRED |
 | PBZ-057 | M04 | PBZ-056 | SCORE-01, UI-05 | completed | unit test_combat_feedback + 119/0, compile 212/0; ENet chains duel feedback checks PASS plain and impaired; spot 4/4 | `b7ba42f` | Look and sound of the hitmarkers, counter, pop-ups and announcements, readability under sustained fire: HUMAN TEST REQUIRED |
-| PBZ-058 | M04 | PBZ-057 | SCORE-02, SCORE-03, SCORE-04 | completed | unit test_auras + 120/0, compile 214/0; ENet chains duel aura and bounty checks PASS plain and impaired; spot 5/5 | (this commit) | Look of the placeholder aura glows, edge glow, tier lines and sounds: HUMAN TEST REQUIRED |
-| PBZ-059 | M04 | PBZ-058 | SES-03, CMB-19 | pending | — | — | — |
+| PBZ-058 | M04 | PBZ-057 | SCORE-02, SCORE-03, SCORE-04 | completed | unit test_auras + 120/0, compile 214/0; ENet chains duel aura and bounty checks PASS plain and impaired; spot 5/5 | `554b924` | Look of the placeholder aura glows, edge glow, tier lines and sounds: HUMAN TEST REQUIRED |
+| PBZ-059 | M04 | PBZ-058 | SES-03, CMB-19 | completed | unit test_round_settlement + 121/0, compile 214/0; ENet phases duel settlement checks PASS plain and impaired; spot 7/7 | (this commit) | Ties in real combat and the result line's readability: HUMAN TEST REQUIRED |
 | PBZ-060 | M04 | PBZ-059 | ECO-01, ECO-02 | pending | — | — | — |
 | PBZ-061 | M04 | PBZ-060 | ECO-07 | pending | — | — | — |
 | PBZ-062 | M04 | PBZ-061 | ECO-03, ECO-04, ECO-05 | pending | — | — | — |
@@ -332,6 +332,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-056 | SCORE-01, SES-02 | unit `test_score_ledger` (points and statistics from the events: hits, headshots, kills, ring-outs, multi-kills, streak, objective points and removals; team points from the actor's team at the event's time; an event and a death count once, older ids refused; another round's and malformed events refused; standings; a new round clears the round values while the cycle keeps its totals, a new cycle everything; a departed player's rows go while its team keeps the points; capture validation also after encoding, 15 malformed forms refused, varint codec bounds; 8 players with 32-character ids and 10 teams = 936 bytes; a client follows, ignores older messages and follows a new host; a new host keeps its replica unless the capture is newer and never re-applies events; Combat's five-hit chain feeds it), unit 118/0 (the first full run failed on two absolute counters left by earlier tests; now deltas), compile 208/0. ENet chains duel extended, PASS plain and impaired 80 +- 30 ms, 5 % loss: the host's ledger equals all its score events and announced eliminations (host 120 points, 24 hits, 3 headshots, 4 kills, 3 deaths; client 102, 15, 8, 3, 4; teams 120 and 102) and the client's replicated tables equal the host's. Spot checks ENet phases, gameplay_ui (with the app and HUD), respawn, recovery (3 instances) and migration (3 instances) 5/5, no script errors | PASS |
 | PBZ-057 | SCORE-01, UI-05 | unit `test_combat_feedback` (codec round trip, points saturate, event low 32 bits, a full batch of 100 records = 1008 bytes in one EOS packet, malformed batches refused; from Combat's outcomes the shooter's records carry the chain and milestones (hit 1/0, 2/0 double-hit, 3/0 triple-hit, 4/1 head, 5/0), the kill its points, then the chain end; revenge; a miss ends the counter; a credited environmental death is a ring-out; successive removals count up, objective seconds send nothing; a client delivers each event once, chain ends always, unknown players and malformed batches refused; the announcer: 20 body hits at 20/s give no announcement, one marker and one +20, repeated headshots count up (HEADSHOT x3), a kill replaces a lesser line and keeps its marker, the queue stays at 2 and the most important waiting line comes next; kill, ring-out and removal lines; five distinct sounds in the library; the view shows line, name, points and counter), unit 119/0, compile 212/0. ENet chains duel extended: PASS plain and impaired 80 +- 30 ms, 5 % loss: the client received exactly the 22 records the host sent it, in order (15 hits with their chains, 3 kills, 4 chain ends; its first kill a revenge), the host's own 33 (24 hits, 4 kills), each equal to the players' hit and elimination events, no duplicate or malformed batch. The first run failed on the test itself (a two-line condition without parentheses in the harness, which the compile probe does not parse). Spot checks ENet gameplay_ui (with the app and HUD), phases, protect, falls 4/4, no script errors. Visual and audible presentation not captured (no window while the owner uses the PC): HUMAN TEST REQUIRED | PASS |
 | PBZ-058 | SCORE-02, SCORE-03, SCORE-04 | unit `test_auras` (units per achievement, none from a bounty, objective seconds or the double headshot; eight ordered tiers, no Super Strong Man 2, Super God Man the highest; crossing Impressive! announces once; a duplicate event counts once; one event crossing Fantastic! and Majestic! announces only Majestic! and the ledger keeps the best tier; misses and being hit change nothing; nothing while respawning; eliminating a Majestic! player pays its bounty (10) once, adds no aura and resets the victim; an uncredited death resets without a bounty; the round's end resets every aura; a departed player's aura goes; cosmetic contract: build and knockback unchanged at Super God Man and a source scan of game/ and net/ finds only combat.gd's bounty_of; validation, 8 malformed forms refused; a client restores silently first, then announces increases; a new host keeps its replica unless the capture is newer), `test_score_ledger` with the best-aura statistic (968 bytes for eight players), unit 120/0, compile 214/0. ENet chains duel extended: PASS plain and impaired 80 +- 30 ms, 5 % loss: every one of 7 deaths reset the victim's aura, all 6 shutdowns paid the victim's bounty at that moment, the client's aura units equal the host's and it was told of its own tier increases (host announced 8 and 6). Spot checks ENet gameplay_ui (with the app and HUD), falls, protect, recovery (3 instances), migration (3 instances) 5/5, no script errors. Placeholder glows, lines and sounds not seen or heard: HUMAN TEST REQUIRED | PASS |
+| PBZ-059 | SES-03, CMB-19 | unit `test_round_settlement` (leaders compare in order, share exact ties, sorted; free-for-all winner; after the freeze a later event, death and aura note refused; settled once, another round's end refused; a new round live again while the cycle keeps the map win; exact ties 4 to 4 and 0 to 0 to 0 are draws; cycle winner by points, then by wins, an exact cycle tie shared; team play: the higher team wins and its members at the end, a switched player too, get the map win; a team tie is a draw; cycle by team wins then points; MatchPhases.round_ended settles; header replicates, 8 malformed forms refused; a client follows; a new host settles a round its replica saw end unsettled, once), `test_score_ledger` (1056 bytes for eight players and ten teams), unit 121/0, compile 214/0. ENet phases duel extended: PASS plain and impaired 80 +- 30 ms, 5 % loss: round 1 (a decisive test-fixture score for the client) went to the client's team, round 2 (3 to 3) was a draw, each settled once at its end by the tie rule on the frozen scores, an event after the end refused, cycle leader the client's team by map wins, the client received both settlements and its HUD showed the result. Spot checks ENet phases, phases_impaired, chains, arena, gameplay_ui (with the app and HUD), recovery (3 instances), migration (3 instances) 7/7, no script errors. Real-combat ties and the result line's readability: HUMAN TEST REQUIRED | PASS |
 
 ## Technical decisions
 
@@ -398,6 +399,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-056 | One host-owned `ScoreLedger` (section `score_ledger`) with round and cycle values side by side per player and per team, fed by Combat's score events and deaths and counted exactly once by monotonic event id (objective events enter through `host_record` in M06). Team points are credited to the actor's team at the event's time, so a later switch never moves earned points (GAME.md §14). Whole tables in compact varint rows (936 bytes for eight players) published at most every 250 ms; a new host keeps its replica unless the capture is newer. A departed player's rows are dropped; its team keeps the points. Streak = eliminations within one life. Winners, ties and the freeze stay PBZ-059 |
 | PBZ-057 | Feedback is built from the authoritative score events and chain changes (never raw shot results), one record per event to its actor plus explicit chain ends, so a protected or friendly hit shows nothing and the counter never shows a closed chain. Own records at once, others batched per frame (10-byte records, reliable), delivered once per event id; presentation only, no recovery section. Revenge (killing the last opponent who eliminated you in this arena) is an announcement without points (BALANCE.md §7 lists none). Aggregation in a scene-free FeedbackAnnouncer (one marker, one line with repeat counts, a queue of two by priority, pop-up points summed within 700 ms, one sound per frame). Original synthetic placeholder sounds added to tools/generate_audio.py. The local player's own eliminations are no longer duplicated as a HUD notice |
 | PBZ-058 | Auras (section `auras`) reads aura units from the same score events as points (BALANCE.md §8 table; no units from the shutdown bounty, objective seconds, loot, friendly boosts or the double headshot, which the table does not list), life-local: reset at any death, at the round's end and at every new arena. An actor counting down to its respawn earns nothing from a late credit. The shutdown bounty is added by Combat to the credited kill itself (`_kill_parts`, reading the victim's tier before its reset), so the kill stays one event. Tier increases: own ones announced to the player, Super Strong Man! and above to everyone, only the highest of one change; a client's first publication restores silently. ScoreLedger gained the best-aura statistic (section version 2) for the final awards. Placeholder world glow (additive, team colour readable), first-person edge glow and synthetic sounds until PBZ-132/PBZ-149 |
+| PBZ-059 | The round's result lives in ScoreLedger (section version 3): MatchPhases.round_ended settles it once and freezes the round (later events, deaths, aura notes refused). Highest round score wins the map (FFA: among roster players, away ones included; teams: among teams with points or members, personal map wins to its members at the end, as the winner bonus); an exact tie, 0 to 0 included, is a draw; cycle: most map wins, then cycle points, exact ties shared; no sudden death. A new host settles a round its replica saw end unsettled. Payload 1056 bytes: later tables (PBZ-069 extended totals) go in their own section |
 
 ## Outstanding questions
 

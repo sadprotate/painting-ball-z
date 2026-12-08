@@ -314,20 +314,21 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 - Statistics per player, for the round and the cycle (`ScoreLedger.Stat`): points; enemy hits; headshots (hits with a headshot bonus); kills (direct eliminations); ring-outs (credited environmental eliminations); objective removals; deaths (every gameplay death); objective points; multi-kill bonuses (double or triple kill); best streak (most eliminations within one life) and the current life's streak (round only; a death or a new round ends it); PBZ-058: the best aura tier reached (`host_note_aura`, for the final awards).
 - All values are non-negative and saturate at 2^31 - 1.
 - A player who leaves the roster loses its rows (an away, reserved player keeps them); its team keeps the points.
-- Not here: round winners, ties and the score freeze after the round's end (PBZ-059; Combat already ignores outcomes after the end), rewards and money (PBZ-060 onwards), the cycle scoreboard (PBZ-068), aura (PBZ-058).
+- PBZ-059: the map wins of the cycle (`Stat.MAP_WINS`; the round value is 1 for the round's winners) and, per team, the cycle's map wins (below, "Round settlement and ties").
+- Not here: rewards and money (PBZ-060 onwards), the cycle scoreboard (PBZ-068), aura (PBZ-058).
 
-**Queries (every peer):** `stat(user, Stat, whole_cycle)`, `points(user, whole_cycle)`, `team_points(team, whole_cycle)`, `standings(whole_cycle)` (most points first; equal points by user id, a display order only), `hud_text()`, `describe()`.
+**Queries (every peer):** `stat(user, Stat, whole_cycle)`, `points(user, whole_cycle)`, `team_points(team, whole_cycle)`, `team_wins(team)`, `standings(whole_cycle)` (most points first; equal points by user id, a display order only), PBZ-059: `is_frozen()`, `round_winners()`, `cycle_winners()`, `result_text()`; `hud_text()`, `describe()`.
 
-**Authority and replication:** GameSystem, reliable, at most every 250 ms while events arrive (`PUBLISH_INTERVAL_MS`), also to returning players. Wire form: `{h PackedInt64Array [serial, round, cycle, last event, last death], u PackedStringArray users, s PackedByteArray (unsigned LEB128, per user the 12 round values then the 12 cycle values), t PackedInt32Array [team, round points, cycle points]*}` (section version 2 since PBZ-058); eight players with 32-character ids and ten teams encode to 968 bytes (under one EOS packet with the RPC header). Validation refuses a wrong header, out-of-range values, duplicate or malformed ids, truncated, over-long or trailing varints and malformed team entries. Clients ignore an older publication and follow a new host from its first one.
+**Authority and replication:** GameSystem, reliable, at most every 250 ms while events arrive (`PUBLISH_INTERVAL_MS`), at once when a round is settled, also to returning players. Wire form: `{h PackedInt64Array [serial, round, cycle, last event, last death, settled round, result], u PackedStringArray users, s PackedByteArray (unsigned LEB128, per user the 13 round values then the 13 cycle values), t PackedInt32Array [team, round points, cycle points, cycle map wins]*}` (section version 3 since PBZ-059); eight players with 32-character ids and ten teams encode to 1056 bytes (under one EOS packet with the RPC header, 50 bytes to spare: later tables, such as the extended-session totals of PBZ-069, belong in their own section). Validation refuses a wrong header, out-of-range values, duplicate or malformed ids, truncated, over-long or trailing varints and malformed team entries. Clients ignore an older publication and follow a new host from its first one.
 
-**Recovery:** StateSync section `score_ledger` (SESSION, after `game_ids` and `match_phases`). A new host keeps its own replica (every publication carries the whole tables) unless the captured one is newer, and never re-applies an event or a death (it keeps the higher of both last ids).
+**Recovery:** StateSync section `score_ledger` (SESSION, after `game_ids` and `match_phases`). A new host keeps its own replica (every publication carries the whole tables) unless the captured one is newer, and never re-applies an event or a death (it keeps the higher of both last ids). PBZ-059: it never settles a round twice, and settles a round its replica saw end (RESULTS or later) without the previous host's settlement (`stats.late_settlements`).
 
-**Presentation (placeholder until the arcade HUD, PBZ-148, and the scoreboard, PBZ-128):** the owner's line at the top right, "Score 12 · Team 30" (team play) or "Score 12" (`ScoreLedger.hud_text()`), hidden outside a match.
+**Presentation (placeholder until the arcade HUD, PBZ-148, the scoreboard, PBZ-128, and the results screens, PBZ-140):** the owner's line at the top right, "Score 12 · Team 30" (team play) or "Score 12" (`ScoreLedger.hud_text()`), hidden outside a match; PBZ-059: once the round is settled a second line with its result ("Blue Team wins the map", "Ann wins the map", "Draw: no map winner").
 
-**Diagnostics:** F3 "Score: round 3 (cycle 0) · Ann 42/97 (k 2, r 1, hs 3, d 1), … · teams 0: 42/97, … · events N, points N, duplicates N, other round N, deaths N" (round/cycle points).
+**Diagnostics:** F3 "Score: round 3 (cycle 0, live) · Ann 42/97 (k 2, r 1, hs 3, d 1, w 1), … · teams 0: 42/97 w 1, … · events N, points N, duplicates N, other round N, after end N, deaths N" (round/cycle points, cycle map wins; "live" or the settled result).
 
 **Tests:**
-- Unit `test_score_ledger`: points and statistics from the events (hits, headshots, kills, ring-outs, multi-kills, streak, objective points and removals); team points from the actor's team at the event's time; an event and a death count once (older ids refused); another round's event and malformed events refused; standings; a new round clears the round values while the cycle keeps its totals, a new cycle everything; a departed player's rows go while its team keeps the points; capture validation (also after encoding), 15 malformed forms refused, varint codec bounds; 936 bytes for eight players and ten teams; a client follows and ignores older messages and follows a new host; a new host keeps its replica unless the capture is newer and never re-applies events; Combat's five-hit chain feeds it (points equal Combat's, one kill and one death).
+- Unit `test_score_ledger`: points and statistics from the events (hits, headshots, kills, ring-outs, multi-kills, streak, objective points and removals); team points from the actor's team at the event's time; an event and a death count once (older ids refused); another round's event and malformed events refused; standings; a new round clears the round values while the cycle keeps its totals, a new cycle everything; a departed player's rows go while its team keeps the points; capture validation (also after encoding), 15 malformed forms refused, varint codec bounds; 1056 bytes for eight players and ten teams (PBZ-059); a client follows and ignores older messages and follows a new host; a new host keeps its replica unless the capture is newer and never re-applies events; Combat's five-hit chain feeds it (points equal Combat's, one kill and one death).
 - ENet chains duel (`host_chains`/`client_chains`, regression `chains`, ENet only also `chains_impaired`): at the end the host's ledger equals the points, hits, headshots, kills and deaths of all its score events and announced eliminations (host 120, client 102 points, in team play), and the client's replicated tables equal the host's.
 - Not covered here: recovery of the ledger across a host change or reconnection in a live session (M07, PBZ-113; unit-tested), team play in an e2e session, and the readability of the line: HUMAN TEST REQUIRED.
 
@@ -337,6 +338,36 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 - Compact varint rows keep the full tables in one EOS packet, so every publication is complete and a new host can always keep its own replica.
 - Publication is limited to four per second while events arrive: the scoreboard and HUD need no per-hit update, and an eight-player firefight would otherwise send a full table per hit.
 - A departed player's rows are dropped (bounded tables; its team keeps its points).
+
+## Round settlement and ties (PBZ-059)
+
+**Purpose (GAME.md §3 step 7, §17 "Round/cycle ties", BALANCE.md §10.3, SES-03, CMB-19):** the round's scores freeze at its authoritative end and decide the map once; the cycle's winner follows from the map wins, then the points. Exact ties are draws (rounds) or shared (cycles); no sudden death and no extra round.
+
+**Files:** `game/match/score_ledger.gd` (`ScoreLedger.host_settle_round`, `leaders`, `cycle_winners`, `round_winners`, `result_text`).
+
+**Rules (host):**
+- `MatchPhases.round_ended` (the COMBAT timer, PBZ-051) settles the round exactly once (`settled_round`; a second settlement or another round's end is refused, `stats.duplicate_settlements`). From then on the round is frozen (`is_frozen()`): a score event, a death or an aura note of that round is refused (`stats.after_end`); Combat already ignores outcomes after the end.
+- Free-for-all: the player with the single highest round score among the players in the roster (away, reserved players included; a missing row is 0) wins the map (`result == RESULT_PLAYER`; that player's `Stat.MAP_WINS` round value is 1, cycle value +1).
+- Team play: the team with the single highest round team score among the teams with points or members wins the map (`result` = the team index; the team's map wins +1); its members at the round's end receive the personal map win (a player who switched to it during the round included, one who left it excluded; GAME.md §14). A winning team with no member left still counts its win.
+- An exact tie for the highest score (0 to 0 included) is a draw (`RESULT_DRAW`): no map win for anyone; rewards then pay participation only (PBZ-060).
+- Cycle (`cycle_winners()`): most map wins, then most cycle points; an exact tie on both is shared (`by` = "wins", "points" or "shared"; several teams or players). The cycle scoreboard (PBZ-068) presents it; continuation (PBZ-069) keeps finalized cycles.
+- `leaders(scores)` is the one comparison: score lists compared in order, every key equal at the top returned, sorted (deterministic).
+
+**Authority and replication:** in the ledger's section (header: settled round and result; map wins in the player rows and team rows), published at once when settled. Clients only display it.
+
+**Recovery:** a new host never settles a round twice; if its replica shows the round ended (RESULTS, SHOP or CYCLE_RESULTS of the ledger's round) but not settled (the previous host's settlement publication lost), it settles it from its replica (`stats.late_settlements`); a host change during COMBAT lets the new host's own timer end and settle the round. Migration at settlement, results and continuation across phases is verified in M07 (PBZ-115, PBZ-120).
+
+**Presentation (placeholder):** the second HUD line with `result_text()` while frozen; F3 "Score:" shows the result or "live" and the map wins. Results screens: PBZ-140.
+
+**Tests:**
+- Unit `test_round_settlement`: leaders compare in order, share exact ties, sorted; free-for-all winner; after the freeze a later event, death and aura note refused; settled once, another round's end refused; a new round is live again while the cycle keeps the map win; exact ties 4 to 4 and 0 to 0 to 0 are draws; cycle winner by points, then by wins, an exact cycle tie shared; team play: the higher team wins and its members at the end (a switched player too) get the map win; a team tie is a draw; cycle by team wins then points; `MatchPhases.round_ended` settles; the header replicates (8 malformed forms refused); a client follows; a new host settles a round its replica saw end unsettled, once.
+- ENet phases duel (`host_phases`/`client_phases`, regression `phases` and `phases_impaired`): round 1 (a decisive test-fixture score for the client) goes to the client's side, round 2 (the same score for both) is a draw, each settled once at its end by the tie rule applied to the frozen scores, an event after the end refused, the cycle leader by map wins; the client receives each settlement as the host made it and its HUD shows the result.
+- Not covered: free-for-all and team ties in a real session with real combat, and the readability of the result line: HUMAN TEST REQUIRED (results screens PBZ-140).
+
+**Decisions:** PBZ-059:
+- The result lives in the ledger (the frozen round values are the evidence); no separate results system. Map wins are a ledger statistic so the scoreboard, rewards and awards read one table.
+- A team's personal map wins go to its members at the round's end, as the winner bonus does (GAME.md §14); the team's own win counts even without members.
+- Free-for-all candidates are the roster's players, so a player without points is part of a 0 to 0 draw.
 
 ## Power aura and bounty (PBZ-058)
 

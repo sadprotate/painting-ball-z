@@ -18,30 +18,30 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`77/177 completed | 43.5% | 0 in progress | 0 blocked | 100 pending | human validation pending: 52 tasks`
+`78/177 completed | 44.1% | 0 in progress | 0 blocked | 99 pending | human validation pending: 52 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 77 | |
+| Completed | 78 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 100 | Includes deferred tasks |
+| Pending (remaining) | 99 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
 | Human validation pending | 52 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 43.5% | |
+| Overall completion | 44.1% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M04 |
-| Current task | PBZ-078 |
-| Last completed task | PBZ-077 |
-| Next eligible task | PBZ-078 |
-| Latest checkpoint commit | M03 checkpoint (the commit after `61e33ef`; Milestones "M03") |
+| Current task | PBZ-079 |
+| Last completed task | PBZ-078 |
+| Next eligible task | PBZ-079 |
+| Latest checkpoint commit | M04 checkpoint (recorded with PBZ-078; regression on `08a45ef`; Milestones "M04") |
 | Delivery status | Not started (no playtest build, no release) |
 
 ## Milestones
@@ -52,20 +52,21 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M02 | Movement and player representation | 15 | 15 | 100.0% |
 | M03 | Weapons and combat primitives | 23 | 23 | 100.0% |
 | M04 | Session lifecycle and economy | 23 | 23 | 100.0% |
-| M05 | Procedural generation foundation | 20 | 4 | 20.0% |
+| M05 | Procedural generation foundation | 20 | 5 | 25.0% |
 | M06 | Hazards, portals and objectives | 19 | 0 | 0.0% |
 | M07 | Multiplayer recovery and integration | 12 | 0 | 0.0% |
 | M08 | Presentation, art and interface | 21 | 0 | 0.0% |
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **77** | **43.5%** |
+| **Total** | | **177** | **78** | **44.1%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
 - **Correction (PBZ-025, 2026-12-07):** the M01 entry above counted `test_map` as PASS, but the fixture map probe's movement-course checks have failed since PBZ-014 (bisected in a worktree: `7dfb4f5` 0 failures, `738783a` 6 failures): its timed walks assumed the inherited walk speed and overshot at the 8 m/s gait with momentum-keeping air control. The probe now walks until positions are reached and steers in the air like a player (same assertions); `map_probe` 0 failures. Found by the PBZ-025 full regression.
 - **M02 (2026-12-07):** cross-system checks on the PBZ-028 tree: full ENet regression 30/30 after one test adaptation (`groups`, above), including the new `movement` soak; owner-simulated movement with every Painting Ball Z mechanic, impulses, carriers, void elimination and the jump mirror validated by the host without false corrections in 8-player soaks (plain and with simulated latency/loss); hit volumes match the visible stickman (player probe); team colours and nameplates consistent across peers through recovery and migration. GAME.md §18 updated (movement implemented with automated verification; identity adapted). Human checks for M02 remain in the ledger (movement feel, knockback readability, real EOS).
 - **M03 (2026-12-07):** cross-system checks on the PBZ-050 tree (`61e33ef`, in a separate worktree): full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 45 entries). The first pass was cut short by a system incident on the owner's PC (the owner's game and this run stopped together): the entries running around it failed on stalls or connection timeouts (`gameplay_ui`, `firing`, `capacity`; `firing_impaired` was disturbed by orphaned processes) and the last four never ran (`shots`, `cancel_join`, `offline_guard`, `bad_code`). Those were rerun one at a time while the owner's game shared the PC: 45/45 PASS after one test correction. Findings: (1) `falls` (PBZ-049 test, failed in both variants, intermittent): the host's "not before the recovery time" check measured from when its 0.1 s polling noticed the hit, so an exact 3.0 s clear could read 2.95 s; it now measures from the attribution's own host-time stamp (the implementation was right: clearing needs 3.0 s of stable ground in host time); falls plain and impaired PASS. (2) `firing_impaired`: once, one client shot was stamped 16 ms late after the client process stalled more than 100 ms (the trigger's catch-up limit; the host clock estimate cannot step that far under 80 +- 30 ms jitter), with the owner's game running; the firing check assumed no frame ever exceeds that limit. With a stall measurement in the test (longest frame and frames beyond the catch-up, per firing window), four further firing pairs (plain and three impaired) all PASS and every longer gap coincides with a measured stall of that process (122 to 310 ms, host and client at the same moment: a PC-wide hitch, not the trigger); the check now allows one longer gap per measured stall, never a shorter one (the anti-rate-cheat property is unchanged). Cross-system contracts hold: shots, results, chains, eliminations, score events and fall attribution agree between host and client shooters under latency and loss, with no double counting; owner-simulated movement, knockback and void deaths validate without false corrections; recovery, migration, groups and automation unaffected by M03. EOS paths NOT RUN (ENet checkpoint); real-EOS combat remains a human check in the ledger.
+- **M04 (2026-12-08):** cross-system checks on the PBZ-073 tree (`08a45ef`, in a separate worktree; M04 complete except PBZ-071, which moved to M05 after PBZ-092): full unit suite 135 tests, 0 failures; full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 55 entries including the new `phases`, `arena`, `teamswitch`, `respawn`, `protect` pairs and their impaired variants): 55/55 PASS on the first pass, with the owner's game sharing the PC. Cross-system contracts hold: the match lifecycle (phases, ten-round cycle, shop, results, continuation, endless, return to the lobby and a fresh match without residue), team switching mid-match with chain invalidation, respawn and protection agree between host and client under latency and loss; recovery, migration, groups, automation and combat pairs unaffected by M04. EOS paths NOT RUN (ENet checkpoint); real-EOS match flow remains a human check in the ledger.
 
 ## Task ledger
 
@@ -149,8 +150,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-074 | M05 | PBZ-073 | GEN-01, GEN-03 | completed | unit test_gen_descriptor (known-answer signatures, bytes and tokens; round trips; refusals; seeds; profile; compatibility) + test_balance_* 4/4, compile 222/0 | `64bbce0` | none |
 | PBZ-075 | M05 | PBZ-074 | GEN-01 | completed | unit test_gen_streams (reference vectors, known-answer stream values matching an independent implementation, independence, ranges, weights, forks, stable ordering, source scan) + test_gen_descriptor, compile 225/0 | `bd19b95` | none |
 | PBZ-076 | M05 | PBZ-075 | GEN-04 | completed | unit test_gen_stages (order, retries, fallback, failure, work bound, refusals, reproduction, profile limits) + test_gen_descriptor, test_gen_streams, test_balance_* 4/4, compile 229/0 | `d393d2f` | none |
-| PBZ-077 | M05 | PBZ-076 | GEN-02, GEN-06 | completed | unit test_gen_selection (weighted size classes per band with rare extremes, diameters, biome independence, fallback, configuration and profile) + gen/balance tests, compile 230/0 | (this commit) | none |
-| PBZ-078 | M05 | PBZ-077 | GEN-06 | pending | — | — | — |
+| PBZ-077 | M05 | PBZ-076 | GEN-02, GEN-06 | completed | unit test_gen_selection (weighted size classes per band with rare extremes, diameters, biome independence, fallback, configuration and profile) + gen/balance tests, compile 230/0 | `30cefc5` | none |
+| PBZ-078 | M05 | PBZ-077 | GEN-06 | completed | unit test_terrain_kit (closed, outward, exact volumes, validation, builder) + test_terrain_collision (physics rays agree with render mesh within 2 mm, walls, gaps) + test_gen_streams, compile 232/0 | (this commit) | none |
 | PBZ-079 | M05 | PBZ-078 | GEN-06 | pending | — | — | — |
 | PBZ-080 | M05 | PBZ-079 | GEN-06, GEN-11 | pending | — | — | — |
 | PBZ-081 | M05 | PBZ-080 | GEN-06, GEN-11 | pending | — | — | — |
@@ -350,6 +351,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-075 | GEN-01 | unit `test_gen_streams` (xoshiro128** reference vectors; known-answer stream values for the PBZ-074 fixture descriptor per stream, attempt and fallback, a die sequence, a float, a fork and a shuffle, matching an independent Python implementation, so identical in every process; independence from other streams, creation order, global RNG and resolution; ranges inclusive and uniform over 6000 draws; weights, shuffles, picks; non-consuming forks; draw counts; canonical keys, stable sorts, millimetre position order; source scan: no global RNG, engine hash, unstable shuffle or clock in game/generation) + `test_gen_descriptor` PASS; compile 225/0. Multiplayer not affected (no runtime caller yet) | PASS |
 | PBZ-076 | GEN-04 | unit `test_gen_stages` (stages in order on fresh contexts, signed definition and resolved descriptor; deterministic retries with recorded stage and reason, no leakage from rejected candidates; forced exhaustion → fallback of the same seed after the configured attempts; fallback rejected → FAILED with every rejection, same seed; runaway stage stopped exactly at the per-candidate work budget; over-budget, unencodable and empty definitions rejected; invalid, other-version and other-settings requests fail without running stages; reproduce() runs only the recorded candidate or fallback and refuses signature mismatch and unresolved descriptors; attempts and budget follow the generation profile) + `test_gen_descriptor`, `test_gen_streams`, `test_balance_*` 4/4 PASS; compile 229/0. No runtime caller yet (standard pipeline has no stages until PBZ-077) | PASS |
 | PBZ-077 | GEN-02, GEN-06 | unit `test_gen_selection` (bands 2/3–4/5–6/7–8; 1500 seeds per band through the standard pipeline: size-class frequencies within 4σ+0.5 % of the table, huge two-player and small eight-player arenas occur, diameters inside class in 0.5 m steps, deterministic; biomes within 3 % of uniform, ≥3 biomes per size class; fallback = most likely class, middle diameter, grassland; forced weights decide; profile digest follows tables and step; invalid tables refused) + `test_gen_stages`, `test_gen_streams`, `test_gen_descriptor`, `test_balance_*` 4/4 PASS; compile 230/0. Visual biome profiles are PBZ-083 | PASS |
+| PBZ-078 | GEN-06 | unit `test_terrain_kit` (box, rotated box, wedge, convex hexagon, concave L, rotated bumpy heightfield, clockwise square: closed surfaces with every directed edge matched once in reverse, outward winding, exact volumes; hulls only where exact; quantization; refusals of sizes, positions, NaN, ids, acoustic, self-intersecting/flat/degenerate polygons, heightfield grids and bases, kinds, piece and triangle budgets; builder: meshes hold every triangle, bodies per surface/acoustic, exact shape per kind) + `test_terrain_collision` (physics: 200+ downward rays inside every piece hit collision and render mesh within 2 mm; sideways rays at box, prism and concave notch walls agree; gaps and the notch miss both) + `test_gen_streams` scan PASS; compile 232/0. Measured: rays within float error of an exactly shared edge of a rotated concave shape can slip through in Jolt (0/475 at 0.01 mm) | PASS |
 
 ## Technical decisions
 
@@ -434,6 +436,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-075 | Generation randomness is xoshiro128** on 32-bit words (exact in GDScript's 64-bit integers), one stream per (request bytes, attempt, fallback, name) keyed by SHA-256, plus non-consuming labelled forks; retries re-roll every stream. GenOrder supplies stable sorts (sort_custom is unstable) and canonical key order. A unit-test scan forbids global RNG, hash(), Array.shuffle/pick_random, clocks and instance ids in game/generation. |
 | PBZ-076 | ArenaGenerator runs ordered GenStage objects on a fresh GenContext per candidate; rejection, exhausted work budget (generation_work_budget, a profile value), empty or unencodable definitions reject; the fallback reuses the same stages with ctx.fallback on fallback streams (resolved attempt = candidates tried); total failure returns FAILED without substituting a seed; reproduce() rebuilds only the recorded candidate and checks the signature. PBZ-087 completes the fallback layout choices and diagnostics. |
 | PBZ-077 | Size class is a weighted draw per player-count band (PROCEDURAL_GENERATION §4.1 table in BalanceConfig size_weights_*), diameter uniform within the class (BALANCE §9 boundaries, 0.5 m steps); biome (grassland, snow, rocky, alien, cloud; equal provisional weights) on its own stream. Floating motes, temples and cities are topology/structure families, not biomes. Stages read configuration only from ctx.values (the checked profile). Fallback: most likely class, middle diameter, grassland. |
+| PBZ-078 | Terrain = plain-data pieces (box, wedge, prism, heightfield; 1 mm quantized; surface, material, optional acoustic) with one geometry source (TerrainKit.local_triangles: closed, outward-wound); TerrainBuilder merges flat-shaded meshes per material and 64 m chunk and gives each piece an exact collision shape (box, convex hull, or the same triangles as a backface-colliding concave shape) in one StaticBody3D per surface/acoustic pair. Development colours until PBZ-083. |
 
 ## Outstanding questions
 

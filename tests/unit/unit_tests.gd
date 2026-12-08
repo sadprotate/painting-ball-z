@@ -5652,6 +5652,229 @@ func test_score_ledger() -> void:
 	Session.is_host = was_host
 
 
+## PBZ-078 (GEN-06): terrain pieces are validated plain data whose geometry is closed and
+## outward-wound with the exact volume of each shape; the builder merges meshes per material chunk
+## and gives every piece one collision shape grouped by surface.
+func test_terrain_kit() -> void:
+	var K := TerrainKit
+	var pieces := _terrain_fixture()
+	var problems: PackedStringArray = []
+	var expected_volumes: Array[float] = [36.0, 64.0, 36.0, 1.5 * 1.5 * sqrt(3.0) * 9.0, 40.0, _heightfield_volume(pieces[5]), 40.0]
+	for i in pieces.size():
+		var piece: Dictionary = pieces[i]
+		var tris := K.local_triangles(piece)
+		if K.piece_error(piece) != "":
+			problems.append("%d invalid: %s" % [i, K.piece_error(piece)])
+		if tris.size() != 3 * K.triangle_count(piece):
+			problems.append("%d triangle count %d != %d" % [i, tris.size() / 3.0, K.triangle_count(piece)])
+		# Closed and consistently wound: every directed edge has exactly one reverse.
+		var edges := {}
+		var key := func(v: Vector3) -> Vector3i: return Vector3i(roundi(v.x * 100000.0), roundi(v.y * 100000.0), roundi(v.z * 100000.0))
+		var volume := 0.0
+		for t in range(0, tris.size(), 3):
+			var corners: Array[Vector3] = [tris[t], tris[t + 1], tris[t + 2]]
+			volume += corners[0].dot(corners[2].cross(corners[1])) / 6.0
+			for e in 3:
+				var directed := [key.call(corners[e]), key.call(corners[(e + 1) % 3])]
+				edges[directed] = int(edges.get(directed, 0)) + 1
+		for directed: Array in edges:
+			if edges[directed] != 1 or edges.get([directed[1], directed[0]], 0) != 1:
+				problems.append("%d open or inconsistent edge %s" % [i, str(directed)])
+				break
+		if absf(volume - expected_volumes[i]) > 0.001 * maxf(1.0, expected_volumes[i]):
+			problems.append("%d volume %.4f expected %.4f" % [i, volume, expected_volumes[i]])
+	check(problems.is_empty(), "terrain: every piece kind is closed, outward-wound and has its exact volume (%s)" % "; ".join(problems))
+	check(K.convex_points(pieces[0]).is_empty() and K.convex_points(pieces[2]).size() == 6 and K.convex_points(pieces[3]).size() == 12
+		and K.convex_points(pieces[4]).is_empty() and K.convex_points(pieces[5]).is_empty() and K.convex_points(pieces[6]).size() == 8
+		and K.aabb(pieces[0]).is_equal_approx(AABB(Vector3(-3, 0, -3), Vector3(6, 1, 6))),
+		"terrain: convex hulls only for wedges and convex prisms (either winding); bounds")
+	# Quantization and validation.
+	var quantized := K.box(Vector3(1.00049, 2.0006, -0.0004), Vector3(1, 1, 1), 0.12345)
+	check(quantized.pos == Vector3(1.0, 2.001, -0.0) and is_equal_approx(quantized.yaw, 0.123) and K.terrain_error(pieces) == ""
+		and not CanonicalWriter.signature_of({"terrain": pieces}).is_empty(),
+		"terrain: constructors quantize to millimetres; the fixture is valid and signable")
+	var bad_box := K.box(Vector3.ZERO, Vector3(0, 1, 1))
+	var far_box := K.box(Vector3(5000, 0, 0), Vector3(1, 1, 1))
+	var nan_box := K.box(Vector3(NAN, 0, 0), Vector3(1, 1, 1))
+	var bad_id := K.box(Vector3.ZERO, Vector3(1, 1, 1), 0.0, "Grass!")
+	var bad_acoustic := K.box(Vector3.ZERO, Vector3(1, 1, 1))
+	bad_acoustic["acoustic"] = "loud"
+	var two_points := K.prism(Vector3.ZERO, [Vector2(0, 0), Vector2(1, 0)], 0.0, 1.0)
+	var bowtie := K.prism(Vector3.ZERO, [Vector2(0, 0), Vector2(3, 2), Vector2(3, 0), Vector2(0, 3)], 0.0, 1.0)
+	var flat := K.prism(Vector3.ZERO, [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1)], 1.0, 1.0)
+	var repeated := K.prism(Vector3.ZERO, [Vector2(0, 0), Vector2(1, 0), Vector2(1, 0), Vector2(0, 1)], 0.0, 1.0)
+	var few_heights := K.heightfield(Vector3.ZERO, 2, 2, 1.0, PackedFloat64Array([1, 1, 1]), 0.0)
+	var high_base := K.heightfield(Vector3.ZERO, 1, 1, 1.0, PackedFloat64Array([1, 1, 1, 0.5]), 0.5)
+	var no_cells := K.heightfield(Vector3.ZERO, 0, 1, 1.0, PackedFloat64Array([1, 1]), 0.0)
+	var huge_cell := K.heightfield(Vector3.ZERO, 1, 1, 100.0, PackedFloat64Array([1, 1, 1, 1]), 0.0)
+	var errors := [K.piece_error(bad_box), K.piece_error(far_box), K.piece_error(nan_box), K.piece_error(bad_id), K.piece_error(bad_acoustic),
+		K.piece_error(two_points), K.piece_error(bowtie), K.piece_error(flat), K.piece_error(repeated), K.piece_error(few_heights),
+		K.piece_error(high_base), K.piece_error(no_cells), K.piece_error(huge_cell), K.piece_error({"kind": "sphere", "pos": Vector3.ZERO}), K.piece_error(3)]
+	var too_many: Array = []
+	too_many.resize(K.MAX_PIECES + 1)
+	too_many.fill(pieces[0])
+	var heights := PackedFloat64Array()
+	heights.resize((K.MAX_GRID + 1) * (K.MAX_GRID + 1))
+	heights.fill(1.0)
+	var dense: Array = []
+	dense.resize(12)
+	dense.fill(K.heightfield(Vector3.ZERO, K.MAX_GRID, K.MAX_GRID, 1.0, heights, 0.0))
+	var terrain_errors := [K.terrain_error(too_many), K.terrain_error(dense), K.terrain_error([pieces[0], bowtie])]
+	check(errors.all(func(e: String) -> bool: return e != "") and errors[6].contains("intersects itself") and errors[10].contains("base")
+		and terrain_errors[0].contains("terrain pieces") and terrain_errors[1].contains("triangles") and terrain_errors[2].begins_with("terrain piece 1"),
+		"terrain: invalid sizes, positions, ids, polygons, heightfields, kinds and budgets are refused (%s | %s)" % [str(errors), str(terrain_errors)])
+	# The builder: one mesh per material chunk, one body per surface/acoustic pair, one shape per piece.
+	var built := TerrainBuilder.build(pieces)
+	var stats: Dictionary = built.get_meta(&"terrain_stats")
+	var total_triangles := 0
+	for piece: Dictionary in pieces:
+		total_triangles += K.triangle_count(piece)
+	var mesh_vertices := 0
+	for instance: MeshInstance3D in built.get_node("Meshes").get_children():
+		mesh_vertices += instance.mesh.surface_get_array_len(0)
+	var body_surfaces: Array = []
+	var shape_kinds: Array = []
+	for body: StaticBody3D in built.get_node("Bodies").get_children():
+		body_surfaces.append("%s/%s" % [body.get_meta(&"surface"), body.get_meta(&"acoustic_material")])
+		for shape: CollisionShape3D in body.get_children():
+			shape_kinds.append([int(str(shape.name).trim_prefix("Piece")), shape.shape.get_class()])
+	shape_kinds.sort()
+	body_surfaces.sort()
+	check(stats.pieces == pieces.size() and stats.triangles == total_triangles and mesh_vertices == 3 * total_triangles and stats.shapes == pieces.size()
+		and body_surfaces == ["concrete/none", "ice/none", "metal/none", "metal/wall"]
+		and shape_kinds == [[0, "BoxShape3D"], [1, "BoxShape3D"], [2, "ConvexPolygonShape3D"], [3, "ConvexPolygonShape3D"], [4, "ConcavePolygonShape3D"],
+			[5, "ConcavePolygonShape3D"], [6, "ConvexPolygonShape3D"]]
+		and TerrainBuilder.build([bowtie]) == null,
+		"terrain: built meshes hold every triangle; bodies per surface and acoustic; exact shape per kind (%s; %s)" % [str(body_surfaces), str(shape_kinds)])
+	built.free()
+
+
+## PBZ-078 (GEN-06): collision matches the visible terrain: downward rays inside every piece hit the
+## physics shapes and the render mesh at the same height (2 mm), sideways rays hit walls at the same
+## point, and rays through gaps and a concave notch miss both.
+func test_terrain_collision() -> void:
+	var pieces := _terrain_fixture()
+	var terrain := TerrainBuilder.build(pieces)
+	add_child(terrain)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var space := terrain.get_world_3d().direct_space_state
+	var meshes: Array[TriangleMesh] = []
+	for instance: MeshInstance3D in terrain.get_node("Meshes").get_children():
+		meshes.append(instance.mesh.generate_triangle_mesh())
+	var mesh_hit := func(from: Vector3, to: Vector3) -> Variant:
+		var best: Variant = null
+		for tm in meshes:
+			var hit: Dictionary = tm.intersect_segment(from, to)
+			if not hit.is_empty() and (best == null or from.distance_to(hit.position) < from.distance_to(best)):
+				best = hit.position
+		return best
+	var physics_hit := func(from: Vector3, to: Vector3) -> Variant:
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(from, to))
+		return hit.position if not hit.is_empty() else null
+	var mismatches: Array = []
+	var samples := [0]
+	var compare := func(from: Vector3, to: Vector3, expect_hit: bool) -> void:
+		var a: Variant = mesh_hit.call(from, to)
+		var b: Variant = physics_hit.call(from, to)
+		samples[0] += 1
+		if expect_hit and (a == null or b == null or (a as Vector3).distance_to(b) > 0.002):
+			mismatches.append("%s: mesh %s physics %s" % [from, a, b])
+		elif not expect_hit and (a != null or b != null):
+			mismatches.append("%s should miss: mesh %s physics %s" % [from, a, b])
+	for piece: Dictionary in pieces:
+		for local in _terrain_samples(piece):
+			var world := TerrainKit.transform_of(piece) * local
+			compare.call(Vector3(world.x, 60.0, world.z), Vector3(world.x, -60.0, world.z), true)
+	# Walls: sideways into the box and into the concave prism's notch wall; gaps and the notch miss.
+	compare.call(Vector3(-10, 0.5, 0.5), Vector3(10, 0.5, 0.5), true)
+	compare.call(Vector3(-30, 1.0, -14.0), Vector3(-10, 1.0, -14.0), true)
+	var ell_xf := TerrainKit.transform_of(pieces[4])
+	compare.call(ell_xf * Vector3(2.0, 1.0, 1.0), ell_xf * Vector3(-2.0, 1.0, 1.0), true)
+	var notch := ell_xf * Vector3(1.0, 0.0, 1.0)
+	for gap: Vector3 in [Vector3(6.5, 0, 7), Vector3(-7, 0, -7), Vector3(20, 0, -8), notch]:
+		compare.call(Vector3(gap.x, 60.0, gap.z), Vector3(gap.x, -60.0, gap.z), false)
+	check(mismatches.is_empty() and samples[0] > 150, "terrain: collision matches the render mesh in %d rays (%s)" % [samples[0], "; ".join(mismatches.slice(0, 6))])
+	terrain.queue_free()
+	await get_tree().physics_frame
+
+
+## Fixture terrain: two boxes (one rotated), a wedge, a convex hexagonal prism, a concave L prism
+## (acoustic wall), a bumpy rotated heightfield on ice and a clockwise-ordered square prism.
+func _terrain_fixture() -> Array:
+	var K := TerrainKit
+	var hexagon: Array = []
+	for k in 6:
+		hexagon.append(Vector2(cos(k * TAU / 6.0), sin(k * TAU / 6.0)) * 3.0)
+	var ell := K.prism(Vector3(14, 0, 14), [Vector2(-3, -3), Vector2(3, -3), Vector2(3, -1), Vector2(-1, -1), Vector2(-1, 3), Vector2(-3, 3)],
+		0.0, 2.0, -0.4, "metal", "structure")
+	ell["acoustic"] = "wall"
+	var heights := PackedFloat64Array()
+	for j in 7:
+		for i in 9:
+			heights.append(2.0 + sin(i * 0.9) * 0.8 + cos(j * 1.3) * 0.6)
+	return [
+		K.box(Vector3(0, 0.5, 0), Vector3(6, 1, 6), 0.0, "concrete", "ground"),
+		K.box(Vector3(12, 1, 0), Vector3(4, 2, 8), 0.6, "concrete", "rock"),
+		K.wedge(Vector3(24, 1.5, 0), Vector3(4, 3, 6), 0.3, "concrete", "path"),
+		K.prism(Vector3(0, 0, 14), hexagon, 0.0, 1.5, 0.2, "metal", "structure"),
+		ell,
+		K.heightfield(Vector3(30, 0, 16), 8, 6, 1.5, heights, 0.0, 0.25, "ice", "ice"),
+		K.prism(Vector3(-14, 0, -14), [Vector2(-2.5, -2), Vector2(-2.5, 2), Vector2(2.5, 2), Vector2(2.5, -2)], 0.0, 2.0, 0.0, "concrete", "ground"),
+	]
+
+
+## Local sample points (x, z) well inside a piece's top surface, shifted off the exact triangle
+## edges (a ray within float error of a shared edge of a rotated concave shape can slip between its
+## two triangles in Jolt's ray test: measured, 0 of 475 misses at 0.01 mm from the edge).
+func _terrain_samples(piece: Dictionary) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	var inset := 0.2
+	var shift := 0.0137
+	match str(piece.kind):
+		"box", "wedge":
+			var h: Vector3 = (piece["size"] as Vector3) * 0.5
+			for i in 5:
+				for j in 5:
+					out.append(Vector3(lerpf(-h.x + inset, h.x - inset, i / 4.0) + shift, 0.0, lerpf(-h.z + inset, h.z - inset, j / 4.0) + shift))
+		"prism":
+			var ring := PackedVector2Array(piece.points)
+			for i in 8:
+				for j in 8:
+					var p := Vector2(lerpf(-3.0, 3.0, i / 7.0) + shift, lerpf(-3.0, 3.0, j / 7.0) + shift)
+					if not Geometry2D.is_point_in_polygon(p, ring):
+						continue
+					var near := false
+					for k in ring.size():
+						near = near or p.distance_to(Geometry2D.get_closest_point_to_segment(p, ring[k], ring[(k + 1) % ring.size()])) < inset
+					if not near:
+						out.append(Vector3(p.x, 0.0, p.y))
+		"heightfield":
+			var w: float = piece.nx * piece.cell * 0.5
+			var d: float = piece.nz * piece.cell * 0.5
+			for i in 7:
+				for j in 7:
+					out.append(Vector3(lerpf(-w + inset, w - inset, i / 6.0) + shift, 0.0, lerpf(-d + inset, d - inset, j / 6.0) + shift))
+	return out
+
+
+## Exact volume of a heightfield piece above its base.
+func _heightfield_volume(piece: Dictionary) -> float:
+	var nx: int = piece.nx
+	var cell: float = piece.cell
+	var heights: PackedFloat64Array = piece.heights
+	var base: float = piece.base
+	var volume := 0.0
+	for j in int(piece.nz):
+		for i in nx:
+			var h00 := heights[j * (nx + 1) + i] - base
+			var h10 := heights[j * (nx + 1) + i + 1] - base
+			var h01 := heights[(j + 1) * (nx + 1) + i] - base
+			var h11 := heights[(j + 1) * (nx + 1) + i + 1] - base
+			volume += cell * cell * 0.5 * ((h00 + h10 + h11) / 3.0 + (h00 + h11 + h01) / 3.0)
+	return volume
+
+
 ## PBZ-077 (GEN-02, GEN-06): size classes follow the player-count-weighted table without hard
 ## limits (rare extremes occur), diameters stay inside their class in configured steps, biomes are
 ## chosen by their weights independently of size, the fallback is the most likely class with the

@@ -1,6 +1,6 @@
 # Arenas and procedural generation
 
-Actual implementation. Intended rules: GAME.md §§12–13 and PROCEDURAL_GENERATION.md. Implemented: canonical encoding and signatures, the generation descriptor with its portable seed token (PBZ-074), named deterministic random streams and stable orderings (PBZ-075), the generation pipeline with bounded retries, fallback, failure reporting and reproduction (PBZ-076), player-count-weighted size and biome selection (PBZ-077). Modular generation, validation, hazards, portals and the seed library are added by their roadmap tasks (M05, M06); until generated arenas replace it, the static graybox development arena (PBZ-176) is the match scene.
+Actual implementation. Intended rules: GAME.md §§12–13 and PROCEDURAL_GENERATION.md. Implemented: canonical encoding and signatures, the generation descriptor with its portable seed token (PBZ-074), named deterministic random streams and stable orderings (PBZ-075), the generation pipeline with bounded retries, fallback, failure reporting and reproduction (PBZ-076), player-count-weighted size and biome selection (PBZ-077), modular terrain pieces with matching mesh and collision (PBZ-078). Modular generation, validation, hazards, portals and the seed library are added by their roadmap tasks (M05, M06); until generated arenas replace it, the static graybox development arena (PBZ-176) is the match scene.
 
 ## Canonical encoding and signatures (PBZ-074)
 
@@ -124,6 +124,36 @@ Actual implementation. Intended rules: GAME.md §§12–13 and PROCEDURAL_GENERA
 **Decisions:** PBZ-077:
 - The size class is a probability per band and the diameter a uniform draw inside the class: simple, faithful to §4.1, and the physical meaning of a diameter is left to each topology (PBZ-079–PBZ-082 interpret it as usable extent, island spread or vertical range).
 - Five biomes with equal provisional weights; the biome is chosen on its own stream so a snowy donut or a rocky floating world is as likely as any other combination (§4.3).
+
+## Modular terrain pieces (PBZ-078)
+
+**Purpose (PROCEDURAL_GENERATION.md §2.2, §4.2 and §15, GEN-06):** the terrain vocabulary every topology builds from: plain-data pieces in the arena definition (signable, replicable, testable without rendering) and one builder that turns them into render meshes and collision with exactly the same surfaces, so collision corresponds to visible terrain, with no invisible walls, seams or holes.
+
+**Code:** `game/generation/terrain_kit.gd` (`TerrainKit`: piece constructors, validation, geometry), `game/arena/terrain_builder.gd` (`TerrainBuilder`: nodes).
+
+**Pieces** (Dictionary; `pos` and `yaw` place the piece, every number quantized to 1 mm by the constructors, so a piece keeps exactly the values its signature encodes):
+| Kind | Data | Shape | Collision |
+| --- | --- | --- | --- |
+| `box` | `size` | box centred on `pos` | `BoxShape3D` (exact) |
+| `wedge` | `size` | ramp in the box: slope rising along local +Z, angle atan(size.y / size.z) | `ConvexPolygonShape3D` of its 6 vertices |
+| `prism` | `points` (3–64 local x, z; either winding), `bottom`, `top` | simple polygon extruded: irregular floors, island plates, ring segments, walls | convex → `ConvexPolygonShape3D`; concave → `ConcavePolygonShape3D` of its triangles |
+| `heightfield` | `nx`, `nz` (1–128 cells), `cell` (0.25–64 m), `heights` ((nx+1)(nz+1), row-major), `base` | grid centred on `pos`, skirts down to a flat base | `ConcavePolygonShape3D` of its triangles |
+Every piece also has `surface` (SurfaceLibrary id: footsteps, ice), `material` (visual key, resolved by the biome profile, PBZ-083) and optionally `acoustic` (`none` or `wall`). Ids are `[a-z0-9_]`, ≤ 32 characters.
+
+**Validation (`piece_error`, `terrain_error`):** known kind; finite position within ±2000 m; finite yaw; ids; sizes 0.05–1000 m; prisms with 3–64 finite points, height ≥ 0.05 m, no degenerate edge, an area, no self-intersection, a full triangulation; heightfields with valid grid, cell size, height count, finite heights and a base below every height; at most 4096 pieces and 400 000 triangles per terrain.
+
+**Geometry (`local_triangles`):** the single source of a piece's surface: closed and outward-wound (Godot front faces: outward normal = (c − a) × (b − a); `_tri` orients every triangle against an outward hint). Prisms are normalized to counter-clockwise and triangulated (`Geometry2D.triangulate_polygon`); heightfields split every cell along the same diagonal, add skirts along the border and close the base with a fan over the same border points (no T-junctions). `triangles()` (arena space), `convex_points()`, `aabb()`, `triangle_count()`.
+
+**Builder (`TerrainBuilder.build(pieces, materials)`):** returns a `Terrain` node (or null with an error for an invalid terrain): `Meshes` holds one `ArrayMesh` per material key and 64 m chunk (flat normals, shared material, culling per chunk; development colours per key until PBZ-083 supplies `materials`); `Bodies` holds one `StaticBody3D` per (surface, acoustic) pair with `surface` and `acoustic_material` meta (read by SurfaceLibrary and the inherited acoustics) and one `CollisionShape3D` per piece (`Piece<index>`). Meta `terrain_stats` (pieces, triangles, meshes, bodies, shapes). Deterministic, identical on every peer, nothing networked; instantiation in a match comes with PBZ-088.
+
+**Measured physics note:** a ray within float error of an exactly shared edge of a rotated concave shape can slip between its two triangles in Jolt's ray test (0 of 475 misses once 0.01 mm away from the edge; none for unrotated shapes). This is an engine precision property of measure zero for gameplay rays; shape casts (character movement) are unaffected.
+
+**Tests:** unit `test_terrain_kit`: for every kind (two boxes, a wedge, a convex hexagon, a concave L, a rotated bumpy heightfield, a clockwise square) the surface is closed with every directed edge matched once in reverse, outward-wound, and encloses the exact volume; convex hulls only where exact; quantization; refusals (size, position, NaN, ids, acoustic, polygons, heightfields, kinds, piece and triangle budgets); the builder's meshes hold every triangle, bodies per surface and acoustic, exact shape type per piece. Unit `test_terrain_collision` (physics): 200+ downward rays inside every piece hit the collision and the render mesh within 2 mm, sideways rays hit box, prism and the concave notch wall at the same point, rays through gaps and the concave notch miss both. `test_gen_streams` scan covers `terrain_kit.gd`.
+
+**Decisions:** PBZ-078:
+- Four primitive kinds cover the approved topologies (open floors, donut and perforated plates as prisms, islands, ramps, structures, smooth and rough mountains as heightfields) without per-topology mesh code; structures compose boxes, wedges and prisms.
+- Collision from the same geometry rather than from a simplified proxy: exact boxes and convex hulls where the shape is convex, the render triangles otherwise; backface collision on concave shapes so thin walls block from both sides.
+- Flat-shaded merged meshes per material and chunk: few draw calls and readable stylized facets; the cel-shaded biome materials of PBZ-083 replace the development colours without changing geometry.
 
 ## Graybox development arena (PBZ-176)
 

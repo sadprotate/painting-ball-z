@@ -4625,3 +4625,82 @@ func test_fall_attribution() -> void:
 	Session.is_host = was_host
 	Groups.teams = saved_teams
 	Groups.config.teams_enabled = saved_enabled
+
+
+## PBZ-050 (CMB-19, SCORE-01): one score event per authoritative outcome with a unique id and the
+## configured parts: hits with headshot, double/triple hit and double-headshot bonuses; one
+## elimination event per death sharing the announced event id; multi-kill bonuses inside the window
+## (none after the third, reset by the window and the actor's death); ring-outs credited, uncredited
+## and non-enemy outcomes silent.
+func test_score_events() -> void:
+	var b := Balance.active()
+	var E := BalanceIds.ScoreEvent
+	var parts_of := func(chain: Dictionary, head: bool) -> Dictionary: return CombatScoring.hit_parts(chain, head, b)
+	check(parts_of.call({hits = 1, heads = 0}, false) == {E.HIT: 1} and parts_of.call({hits = 2, heads = 0}, false) == {E.HIT: 1, E.DOUBLE_HIT: 2}
+		and parts_of.call({hits = 3, heads = 0}, false) == {E.HIT: 1, E.TRIPLE_HIT: 3}
+		and parts_of.call({hits = 2, heads = 2}, true) == {E.HIT: 1, E.HEADSHOT_BONUS: 2, E.DOUBLE_HIT: 2, E.DOUBLE_HEADSHOT: 3}
+		and parts_of.call({hits = 4, heads = 2}, true) == {E.HIT: 1, E.HEADSHOT_BONUS: 2, E.DOUBLE_HEADSHOT: 3},
+		"score events: hit parts (1, +2 head, +2 double, +3 triple, +3 double headshot) from BalanceConfig")
+	var runs := CombatScoring.new(5.0)
+	var kills: Array = []
+	for at in [0.0, 4000.0, 8500.0, 9000.0, 20000.0]:
+		kills.append(CombatScoring.total(runs.kill_parts("a", E.DIRECT_ELIMINATION, at, b)))
+	runs.end_actor("a")
+	var after_death := CombatScoring.total(runs.kill_parts("a", E.ENVIRONMENTAL_ELIMINATION, 20500.0, b))
+	check(kills == [15, 20, 25, 15, 15] and after_death == 20,
+		"score events: second kill within 5 s +5, third +10, fourth nothing more, a gap ends the run, so does a death; got %s, %d" % [str(kills), after_death])
+	var saved_ids := GameState.ids.capture()
+	var was_host := Session.is_host
+	Session.is_host = true
+	Combat._reset()
+	for user: String in ["sa", "sb", "sc"]:
+		Session.roster[user] = {name = user}
+		Combat.begin_life(user)
+	var events: Array = []
+	var deaths: Array = []
+	var points_before := int(Combat.stats.points)
+	var every: Array = []
+	var on_score := func(event: Dictionary) -> void:
+		events.append(event)
+		every.append(event)
+	var on_death := func(victim: String, attacker: String, _cause: StringName, event: int) -> void: deaths.append([victim, attacker, event])
+	Combat.scored.connect(on_score)
+	Combat.eliminated.connect(on_death)
+	var O := Combat.Outcome
+	var life_b := GameState.life_of("sb")
+	for i in 5:
+		Combat.apply("sa", O.ENEMY_HIT, "sb", false, 10 + i)
+	Combat._on_player_eliminated("sb", &"hits")
+	var body_points: Array = events.map(func(e: Dictionary) -> int: return int(e.points))
+	var kill_event: Dictionary = events[-1]
+	check(body_points == [1, 3, 4, 1, 1, 15] and int(kill_event.kind) == E.DIRECT_ELIMINATION and str(kill_event.actor) == "sa"
+		and str(kill_event.victim) == "sb" and int(kill_event.life) == life_b and int(kill_event.shot) == 14 and deaths.size() == 1
+		and int(kill_event.id) == int(deaths[0][2]) and int(events[0].shot) == 10 and int(events[0].round) == GameState.round_id(),
+		"score events: five body hits 1, 3, 4, 1, 1 and the elimination 15, sharing the death's event id, with life, shot and round; got %s" % str(body_points))
+	events.clear()
+	for i in 3:
+		Combat.apply("sa", O.ENEMY_HIT, "sc", true, 20 + i)
+	Combat._on_player_eliminated("sc", &"headshots")
+	check(events.map(func(e: Dictionary) -> int: return int(e.points)) == [3, 8, 6, 20],
+		"score events: three headshots 3, 8 (double hit and double headshot), 6, and a second kill within 5 s: 15 + 5")
+	events.clear()
+	for outcome in [O.MISS, O.FRIENDLY, O.SELF, O.GONE, O.STALE]:
+		Combat.apply("sa", outcome, "sb", true, 30)
+	Combat.record_impact("sb", "sc", Session.host_msec())  # sb pushes sc, then sc falls
+	Combat._on_player_eliminated("sc", &"void")
+	Combat._on_player_eliminated("sb", &"void")  # sb falls alone: uncredited
+	check(events.size() == 1 and int(events[0].kind) == E.ENVIRONMENTAL_ELIMINATION and str(events[0].actor) == "sb" and int(events[0].points) == 20
+		and int(events[0].shot) == 0 and str(events[0].cause) == "void",
+		"score events: misses, friendly, self, departed and stale shots score nothing; a ring-out 20 to the last opponent; an uncredited fall nothing")
+	var ids: Dictionary = {}
+	for e: Dictionary in every:
+		ids[int(e.id)] = true
+	check(every.size() == 11 and ids.size() == every.size() and int(Combat.stats.points) - points_before == 25 + 37 + 20,
+		"score events: unique ids; the points tally 82 (25 + 37 + 20); got %d" % (int(Combat.stats.points) - points_before))
+	Combat.scored.disconnect(on_score)
+	Combat.eliminated.disconnect(on_death)
+	for user: String in ["sa", "sb", "sc"]:
+		Session.roster.erase(user)
+	Combat._reset()
+	GameState.ids.restore(saved_ids)
+	Session.is_host = was_host

@@ -67,7 +67,7 @@ pair firing host_fire:client_fire
 # PBZ-039 (CMB-09): duel on the arena lane: head and body classification, leads on strafing targets.
 pair hits host_hits:client_hits
 # PBZ-041 to PBZ-044 (CMB-01 to CMB-04, CMB-07): five consecutive hits or three consecutive headshots eliminate once,
-# misses reset the chain, balls fired at a dead life never count; host and client shooters.
+# misses reset the chain, balls fired at a dead life never count; host and client shooters. PBZ-050: score events.
 pair chains host_chains:client_chains
 # PBZ-045, PBZ-046 (CMB-10 to CMB-12): knockback along the ball's incoming direction (sideways, downward, upward),
 # constant base, scaled by purchased Knockback and Resistance levels.

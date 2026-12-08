@@ -58,9 +58,15 @@ extends Node
 ## (`eliminated`, attacker "" when uncredited) with its own event id, at most once per life.
 ## Attribution is transient like the chains (reset at a host change: a fall in progress then
 ## becomes uncredited, never wrongly credited).
+## PBZ-050 (BALANCE.md §7, CMB-19, SCORE-01): the host records one score event per authoritative
+## outcome (`scored`): each enemy hit (HIT with its bonus parts, in firing order) and each credited
+## elimination (DIRECT_ELIMINATION or ENVIRONMENTAL_ELIMINATION with multi-kill parts; CombatScoring).
+## Every event has a unique GameState event id (an elimination's score event shares the id announced
+## for that death, so one death gives one score event), the round, the actor's stable id, the
+## victim's life and the shot. Friendly, self, stale and missed shots and uncredited deaths record
+## nothing. The ledgers (PBZ-056) and feedback (PBZ-057) consume `scored`; money and aura are separate.
 ## Every peer: `eliminated` announces each combat elimination (the host emits it directly, clients
 ## from `_rpc_eliminated`, reliable).
-## Not yet: scoring events (PBZ-050).
 ## Chains are transient, like the projectiles they count: they reset with the match world, at any
 ## host change (shots in flight are voided there, so a chain could not continue consistently; a
 ## reset can only lose progress, never create an elimination) and when a session ends.
@@ -69,6 +75,11 @@ extends Node
 ## consecutive headshots) with the attacker; PBZ-049: an environmental cause (&"void") with the
 ## credited attacker or "" (uncredited).
 signal eliminated(victim: String, attacker: String, cause: StringName, event: int)
+## Host, PBZ-050: one score event per authoritative outcome: {id (unique GameState event id), round,
+## kind (BalanceIds.ScoreEvent: HIT, DIRECT_ELIMINATION or ENVIRONMENTAL_ELIMINATION), actor, victim,
+## life (the victim's), shot (the actor's shot sequence, 0 for an environmental death), cause,
+## parts (BalanceIds.ScoreEvent -> points), points (their sum), at (host ms)}.
+signal scored(event: Dictionary)
 ## Host, PBZ-045: a player impact pushed `target` by `delta_v` (as sent, after the safety limit);
 ## PBZ-047/048: teammates' and the shooter's own impacts too (Combat.is_enemy tells them apart).
 signal knocked(attacker: String, target: String, delta_v: Vector3)
@@ -95,7 +106,9 @@ var chains := AccuracyChains.new()
 var stats := {enemy_hits = 0, misses = 0, friendly_hits = 0, self_hits = 0, gone_hits = 0, stale_hits = 0, interrupted = 0,
 	eliminations = 0, duplicate_deaths = 0, lives_begun = 0, chains_ended = 0, announced = 0, received = 0, bad_announcements = 0,
 	knockbacks = 0, friendly_knockbacks = 0, self_knockbacks = 0, knockback_clamps = 0,
-	attributed = 0, attributions_cleared = 0, environmental = 0, environmental_credited = 0}
+	attributed = 0, attributions_cleared = 0, environmental = 0, environmental_credited = 0, score_events = 0, points = 0}
+## PBZ-050, host: points of combat outcomes and multi-kill runs.
+var scoring := CombatScoring.new()
 ## PBZ-049, host: the last opposing hitter of each victim's current life.
 var attribution := FallAttribution.new()
 var _clamp_logged_msec := -100000
@@ -120,6 +133,7 @@ func _ready() -> void:
 func _reset() -> void:
 	chains = AccuracyChains.new(Balance.active().hits_to_eliminate, Balance.active().headshots_to_eliminate)
 	attribution = FallAttribution.new(Balance.active().stable_ground_seconds)
+	scoring = CombatScoring.new(Balance.active().multi_kill_window)
 	_life_since.clear()
 	_dead.clear()
 
@@ -131,11 +145,11 @@ func _on_state(state: Session.State) -> void:
 
 ## "chains 2 · enemy hits 14, misses 3, friendly 0, self 0 · 2 interrupted · eliminations 2 (...)" for F3 and tests.
 func describe() -> String:
-	return "chains %d · enemy hits %d, misses %d, friendly %d, self %d, stale %d · %d interrupted · eliminations %d, environmental %d (credited %d), duplicates %d (announced %d, received %d, refused %d) · knockbacks %d (friendly %d, self %d, clamped %d) · attributions %d (cleared %d)" % [
+	return "chains %d · enemy hits %d, misses %d, friendly %d, self %d, stale %d · %d interrupted · eliminations %d, environmental %d (credited %d), duplicates %d (announced %d, received %d, refused %d) · knockbacks %d (friendly %d, self %d, clamped %d) · attributions %d (cleared %d) · score events %d, points %d" % [
 		chains.size(), stats.enemy_hits, stats.misses, stats.friendly_hits, stats.self_hits, stats.stale_hits, stats.interrupted,
 		stats.eliminations, stats.environmental, stats.environmental_credited, stats.duplicate_deaths, stats.announced, stats.received,
 		stats.bad_announcements, stats.knockbacks, stats.friendly_knockbacks, stats.self_knockbacks, stats.knockback_clamps,
-		attribution.size(), stats.attributions_cleared]
+		attribution.size(), stats.attributions_cleared, stats.score_events, stats.points]
 
 
 ## Host: `target` is an opponent of `attacker` (neither itself nor a teammate; FFA: everyone else).
@@ -161,19 +175,19 @@ static func outcome_of(user: String, result: Dictionary, present: bool, teammate
 	return Outcome.STALE if float(result.get("fired", INF)) < life_since else Outcome.ENEMY_HIT
 
 
-func _on_shot_resolved(user: String, _seq: int, result: Dictionary) -> void:
+func _on_shot_resolved(user: String, seq: int, result: Dictionary) -> void:
 	if not Session.is_host or not enabled or not Session.roster.has(user):
 		return
 	var target := str(result.get("target", ""))
 	var outcome := outcome_of(user, result, WorldSync.players.has(target), Groups.are_teammates(user, target),
 		float(_life_since.get(target, -INF)))
-	apply(user, outcome, target, int(result.get("kind", -1)) == ProjectileFlight.Kind.HEAD)
+	apply(user, outcome, target, int(result.get("kind", -1)) == ProjectileFlight.Kind.HEAD, seq)
 
 
 ## Host: applies one resolved shot of `user`, in firing order (tests drive it directly). An enemy
 ## hit continues or starts the chain and may eliminate; every other outcome interrupts it.
 ## Returns the chain after an enemy hit, {} otherwise.
-func apply(user: String, outcome: Outcome, target: String, head: bool) -> Dictionary:
+func apply(user: String, outcome: Outcome, target: String, head: bool, shot := 0) -> Dictionary:
 	if not Session.is_host:
 		return {}
 	match outcome:
@@ -190,9 +204,22 @@ func apply(user: String, outcome: Outcome, target: String, head: bool) -> Dictio
 	stats.enemy_hits += 1
 	var chain := chains.enemy_hit(user, target, head, GameState.life_of(target))
 	chain_changed.emit(user, chain)
+	_score(BalanceIds.ScoreEvent.HIT, user, target, int(chain.life), shot, &"", CombatScoring.hit_parts(chain, head, Balance.active()))
 	if chain.eliminated:
-		_eliminate(target, user, chain.cause, int(chain.life))
+		_eliminate(target, user, chain.cause, int(chain.life), shot)
 	return chain
+
+
+## Host, PBZ-050: records and emits one score event (`scored`); `id` 0 takes a new GameState event id.
+func _score(kind: BalanceIds.ScoreEvent, actor: String, victim: String, life: int, shot: int, cause: StringName, parts: Dictionary,
+		id := 0) -> Dictionary:
+	var points := CombatScoring.total(parts)
+	var event := {id = id if id > 0 else GameState.host_next_event(), round = GameState.round_id(), kind = kind, actor = actor,
+		victim = victim, life = life, shot = shot, cause = cause, parts = parts, points = points, at = Session.host_msec()}
+	stats.score_events += 1
+	stats.points += points
+	scored.emit(event)
+	return event
 
 
 ## Host, PBZ-045: a player impact as it happens (arrival order): an enemy hit pushes the target
@@ -311,7 +338,7 @@ func _mark_dead(user: String, life: int) -> void:
 		_dead.erase(_dead.keys()[0])
 
 
-func _eliminate(victim: String, attacker: String, cause: StringName, life: int) -> void:
+func _eliminate(victim: String, attacker: String, cause: StringName, life: int, shot := 0) -> void:
 	if is_dead(victim, life) or (life > 0 and not GameState.is_current_life(victim, life)):
 		stats.duplicate_deaths += 1  # this life already died: one death, one credit
 		return
@@ -320,6 +347,8 @@ func _eliminate(victim: String, attacker: String, cause: StringName, life: int) 
 	stats.eliminations += 1
 	_end_player(victim)
 	AppLog.info("combat", "%s eliminated %s (%s, life %d, event %d)." % [_name(attacker), _name(victim), cause, life, event])
+	_score(BalanceIds.ScoreEvent.DIRECT_ELIMINATION, attacker, victim, life, shot, cause,
+		scoring.kill_parts(attacker, BalanceIds.ScoreEvent.DIRECT_ELIMINATION, Session.host_msec(), Balance.active()), event)
 	WorldSync.eliminate(victim, cause)
 	for peer in multiplayer.get_peers():
 		stats.announced += 1
@@ -348,6 +377,7 @@ func _on_player_eliminated(user_id: String, cause: StringName) -> void:
 	if cause in ENVIRONMENTAL_CAUSES:
 		_environmental_death(user_id, cause)
 	attribution.forget(user_id)
+	scoring.end_actor(user_id)  # PBZ-050: a death ends the player's own multi-kill run
 	_end_player(user_id)
 	_mark_dead(user_id, GameState.life_of(user_id))
 	begin_life(user_id)
@@ -370,6 +400,8 @@ func _environmental_death(victim: String, cause: StringName) -> String:
 	if attacker != "":
 		stats.environmental_credited += 1
 		AppLog.info("combat", "%s knocked %s out (%s, life %d, event %d)." % [_name(attacker), _name(victim), cause, life, event])
+		_score(BalanceIds.ScoreEvent.ENVIRONMENTAL_ELIMINATION, attacker, victim, life, 0, cause,
+			scoring.kill_parts(attacker, BalanceIds.ScoreEvent.ENVIRONMENTAL_ELIMINATION, Session.host_msec(), Balance.active()), event)
 	else:
 		AppLog.info("combat", "%s died without an opponent's credit (%s, life %d, event %d)." % [_name(victim), cause, life, event])
 	for peer in multiplayer.get_peers():

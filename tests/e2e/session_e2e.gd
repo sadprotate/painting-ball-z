@@ -4253,6 +4253,9 @@ func _host_chains() -> bool:
 		(chain_log[attacker] as Array).append("%d/%d%s" % [int(chain.hits), int(chain.heads), "!" if bool(chain.eliminated) else ""]))
 	Projectiles.shot_resolved.connect(func(user: String, _seq: int, _result: Dictionary) -> void:
 		resolved[user] = int(resolved.get(user, 0)) + 1)
+	var scores: Array = []  # PBZ-050: every score event
+	Combat.scored.connect(func(event: Dictionary) -> void: scores.append(event))
+	var hits_before := int(Combat.stats.enemy_hits)
 	for u: String in [mine, client]:
 		Builds.set_levels(u, HITS_LEVELS)
 	var proxy := WorldSync.players[client] as PlayerCharacter
@@ -4307,6 +4310,35 @@ func _host_chains() -> bool:
 			await _mark_wait("chains_seen", 20)
 	if not await _chains_burst(me, proxy, client, kills, deaths, chain_log, resolved): return false
 	_log("chains: %s" % Combat.describe())
+	# PBZ-050 (CMB-19, SCORE-01): one score event per enemy hit and per elimination, unique ids, the
+	# elimination's score event under the announced death's id, every part the configured value.
+	var ids := {}
+	var kill_ids := PackedStringArray()
+	var parts_ok := true
+	var totals := {}
+	var hit_events := 0
+	for e: Dictionary in scores:
+		ids[int(e.id)] = true
+		totals[e.actor] = int(totals.get(e.actor, 0)) + int(e.points)
+		var sum := 0
+		for kind: Variant in e.parts:
+			sum += int(e.parts[kind])
+			var expect := Balance.active().score_for(kind)
+			parts_ok = parts_ok and int(e.parts[kind]) == expect
+		parts_ok = parts_ok and sum == int(e.points) and int(e.round) == GameState.round_id() and int(e.life) > 0
+		if int(e.kind) == BalanceIds.ScoreEvent.DIRECT_ELIMINATION:
+			kill_ids.append("#%d" % int(e.id))
+		elif int(e.kind) == BalanceIds.ScoreEvent.HIT:
+			hit_events += 1
+			parts_ok = parts_ok and int(e.shot) > 0
+	var announced_ids := PackedStringArray()
+	for k: String in kills:
+		announced_ids.append("#" + k.get_slice("#", 1))
+	_log("chains: %d score events (%d hits), points %s; elimination ids %s, announced %s" % [scores.size(), hit_events, str(totals),
+		",".join(kill_ids), ",".join(announced_ids)])
+	if not await _step("chains: one score event per enemy hit and per elimination, unique ids, configured parts", func() -> bool:
+			return (parts_ok and ids.size() == scores.size() and hit_events == int(Combat.stats.enemy_hits) - hits_before
+				and kill_ids == announced_ids), 1): return false
 	_mark("chains_done")
 	var report := (await _mark_wait("chains_report", 20)).split("|")
 	_log("chains: client told of %s" % str(report))

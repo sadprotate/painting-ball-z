@@ -258,6 +258,45 @@ Real EOS and how knockback feels: HUMAN TEST REQUIRED.
 
 Long real falls through generated arenas, hazards and portals: M05/M06 tasks. Human-perceived fairness: HUMAN TEST REQUIRED.
 
+## Score events (PBZ-050)
+
+**Rule (BALANCE.md §7, CMB-19, SCORE-01):** the host records one score event per authoritative outcome, tied to the stable actor, the victim's life, the shot or death event and the round. Points are separate from money and aura.
+
+**Interface (host):** `Combat.scored(event)`, with event = {`id`, `round`, `kind`, `actor`, `victim`, `life`, `shot`, `cause`, `parts`, `points`, `at`}:
+- `id`: a unique `GameState` event id;
+- `round`: `GameState.round_id()`;
+- `kind`: `BalanceIds.ScoreEvent` HIT, DIRECT_ELIMINATION or ENVIRONMENTAL_ELIMINATION;
+- `actor`: the stable user id;
+- `life`: the victim's life;
+- `shot`: the actor's shot sequence, 0 for a ring-out;
+- `parts`: `BalanceIds.ScoreEvent` → points; `points` is their sum;
+- `at`: host ms.
+
+The per-player and team ledgers (PBZ-056) and the feedback stream (PBZ-057) consume it. Shutdown bounties come with the aura (PBZ-058), objective removal and occupation with the objectives (M06).
+
+**Points** (`CombatScoring`, `game/combat/combat_scoring.gd`; values from `BalanceConfig.score_for`, the `score_*` keys):
+- Every enemy hit, in firing order (`Combat.apply` → `_score`): HIT 1, plus:
+  - HEADSHOT_BONUS 2 for a head hit;
+  - DOUBLE_HIT 2 when its chain reaches 2 hits, TRIPLE_HIT 3 at 3 (once per chain: the counter only grows);
+  - DOUBLE_HEADSHOT 3 whenever its consecutive headshots reach 2.
+  - Five body hits: 1, 3, 4, 1, 1. Three headshots: 3, 8, 6.
+- Every credited elimination: DIRECT_ELIMINATION 15 (five hits or three headshots, `_eliminate`) or ENVIRONMENTAL_ELIMINATION 20 (ring-out credited to the last opponent, `_environmental_death`). A life dies once, so it is never both.
+  - The elimination's score event carries the same id as the announced death (`eliminated`), so one death gives exactly one score event.
+  - Multi-kill: DOUBLE_KILL 5 for the actor's second credited elimination within `multi_kill_window` (5 s) of its previous one, TRIPLE_KILL 10 for the third; later ones earn no further bonus. The run ends after the window without a credited elimination, at the actor's death (`scoring.end_actor`) and at the round's end (`Combat._reset`; the phase machine, PBZ-051, ends rounds).
+- Misses, friendly, self, departed-target and stale shots and uncredited deaths record nothing.
+- Simultaneous outcomes resolve deterministically: per shooter in firing order, and one death per life (later final hits are duplicates without score).
+- Stats `score_events`, `points` (F3 "score events, points").
+- Clients receive no score events yet: the ledgers replicate totals (PBZ-056).
+
+**Tests:**
+- Unit `test_score_events`:
+  - hit parts from BalanceConfig;
+  - multi-kill: 15, 20, 25, then 15 for the fourth within the window, 15 after a gap, and 20 for a ring-out after the actor's death;
+  - through Combat: five body hits 1, 3, 4, 1, 1 and an elimination of 15 sharing the death's id, with life, shot and round; three headshots 3, 8, 6 and a second kill 15 + 5;
+  - misses, friendly, self, departed and stale shots record nothing; a ring-out gives 20 to the last opponent; an uncredited fall nothing;
+  - eleven events with unique ids, 82 points.
+- ENet chains duel (`host_chains`/`client_chains`, plain and impaired): 46 score events, one per enemy hit (39) and per elimination (7). Unique ids, every part at its configured value, and the elimination ids equal the announced death ids. Totals host 120, client 102, matching the chains played by hand count.
+
 ## Networked projectile model (PBZ-178)
 
 **Decision (GAME.md §4.1, CMB-06, CMB-20, NET-12):** paintballs are host-authoritative projectiles with owner-predicted visuals and bounded, shooter-favoured lag compensation. PBZ-038 to PBZ-040 implement it on the prototype below; deviations must be recorded here.

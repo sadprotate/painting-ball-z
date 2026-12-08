@@ -22,6 +22,9 @@ signal player_recovered(user_id: String, reason: String)
 ## PBZ-041/042: &"hits" or &"headshots", consecutive enemy hits, from Combat). Host: for every player; clients: for
 ## their own character. Distinct from player_recovered, which is a technical safety net and never a death.
 signal player_eliminated(user_id: String, cause: StringName)
+## PBZ-044, host: a player was moved by the host (elimination, recovery, placement); poses before
+## it belong to the old position (Projectiles forgets its pose history).
+signal player_teleported(user_id: String)
 
 var world: MatchWorld
 var players: Dictionary = {}  # user_id -> PlayerCharacter
@@ -752,6 +755,7 @@ func teleport_player(user_id: String, pos: Vector3, yaw: float, reason: String =
 	rec.impulse_seq = 0
 	rec.impulse_seen = 0
 	_relay.erase(user_id)
+	player_teleported.emit(user_id)
 	if user_id == Session.local_user_id():
 		_apply_teleport(rec.tp, pos, yaw, reason)
 	else:

@@ -14,9 +14,18 @@ extends Node
 ## forced or muzzle-blocked), a friendly hit, a self-hit (portals, later) or a hit on a player no
 ## longer in the match. A hit on another enemy starts a new chain on it (the previous target's
 ## chain ends). Interruptions never touch other shooters' chains.
+## PBZ-044 (CMB-07): every death is bound to one life (GameState lives). The host begins a
+## player's first life when it first enters the match world and a new one at every elimination
+## (void or combat; until the death state of PBZ-053 the player respawns at once). Chains belong to
+## one life of their target; an enemy hit from a shot fired before the target's current life began
+## is STALE (it interrupts, never counts), so shots in flight at a death cannot touch the next life;
+## a life dies at most once (`_dead`), so simultaneous final hits of several attackers give one
+## death and one credit. Duplicated results cannot reach Combat: ShotClock refuses repeated fire
+## requests and ShotLedger releases each accepted shot once. Projectiles forgets a player's pose
+## history at every teleport, so no hit lands on a pose from before a death or a spawn.
 ## Every peer: `eliminated` announces each combat elimination (the host emits it directly, clients
 ## from `_rpc_eliminated`, reliable).
-## Not yet: life binding and duplicate rejection (PBZ-044), knockback (PBZ-045), scoring events (PBZ-050).
+## Not yet: knockback (PBZ-045), scoring events (PBZ-050).
 ## Chains are transient, like the projectiles they count: they reset with the match world, at any
 ## host change (shots in flight are voided there, so a chain could not continue consistently; a
 ## reset can only lose progress, never create an elimination) and when a session ends.
@@ -30,21 +39,27 @@ signal chain_changed(attacker: String, chain: Dictionary)
 
 const CAUSES: Array[StringName] = [AccuracyChains.CAUSE_HITS, AccuracyChains.CAUSE_HEADSHOTS]
 
-## PBZ-043: what a resolved shot means for its shooter's chain.
-enum Outcome { ENEMY_HIT, MISS, FRIENDLY, SELF, GONE }
-const OUTCOME_NAMES: Array[String] = ["enemy hit", "miss", "friendly hit", "self-hit", "hit on a departed player"]
+## PBZ-043: what a resolved shot means for its shooter's chain (PBZ-044: STALE, a shot fired at an
+## earlier life of its target).
+enum Outcome { ENEMY_HIT, MISS, FRIENDLY, SELF, GONE, STALE }
+const OUTCOME_NAMES: Array[String] = ["enemy hit", "miss", "friendly hit", "self-hit", "hit on a departed player", "hit on an earlier life"]
+## PBZ-044: eliminated lives remembered (oldest forgotten first).
+const MAX_DEAD_LIVES := 1024
 
 ## Tests and developer tools only (host): false ignores resolved shots, so targets stay put.
 var enabled := true
 var chains := AccuracyChains.new()
-var stats := {enemy_hits = 0, misses = 0, friendly_hits = 0, self_hits = 0, gone_hits = 0, interrupted = 0, eliminations = 0,
-	chains_ended = 0, announced = 0, received = 0, bad_announcements = 0}
+var stats := {enemy_hits = 0, misses = 0, friendly_hits = 0, self_hits = 0, gone_hits = 0, stale_hits = 0, interrupted = 0,
+	eliminations = 0, duplicate_deaths = 0, lives_begun = 0, chains_ended = 0, announced = 0, received = 0, bad_announcements = 0}
+var _life_since: Dictionary = {}  # host: user -> host ms at which this host began its current life
+var _dead: Dictionary = {}  # host: GameIds.life_key of eliminated lives -> true, oldest first
 
 
 func _ready() -> void:
 	Projectiles.shot_resolved.connect(_on_shot_resolved)
 	WorldSync.player_eliminated.connect(_on_player_eliminated)
 	WorldSync.player_removed.connect(_end_player)
+	WorldSync.player_added.connect(_on_player_added)
 	Session.state_changed.connect(_on_state)
 	Session.host_changed.connect(func(_user: String) -> void: _reset())
 	_reset()
@@ -52,6 +67,8 @@ func _ready() -> void:
 
 func _reset() -> void:
 	chains = AccuracyChains.new(Balance.active().hits_to_eliminate, Balance.active().headshots_to_eliminate)
+	_life_since.clear()
+	_dead.clear()
 
 
 func _on_state(state: Session.State) -> void:
@@ -61,9 +78,9 @@ func _on_state(state: Session.State) -> void:
 
 ## "chains 2 · enemy hits 14, misses 3, friendly 0, self 0 · 2 interrupted · eliminations 2 (...)" for F3 and tests.
 func describe() -> String:
-	return "chains %d · enemy hits %d, misses %d, friendly %d, self %d · %d interrupted · eliminations %d (announced %d, received %d, refused %d)" % [
-		chains.size(), stats.enemy_hits, stats.misses, stats.friendly_hits, stats.self_hits, stats.interrupted, stats.eliminations,
-		stats.announced, stats.received, stats.bad_announcements]
+	return "chains %d · enemy hits %d, misses %d, friendly %d, self %d, stale %d · %d interrupted · eliminations %d, duplicates %d (announced %d, received %d, refused %d)" % [
+		chains.size(), stats.enemy_hits, stats.misses, stats.friendly_hits, stats.self_hits, stats.stale_hits, stats.interrupted,
+		stats.eliminations, stats.duplicate_deaths, stats.announced, stats.received, stats.bad_announcements]
 
 
 ## Host: `target` is an opponent of `attacker` (neither itself nor a teammate; FFA: everyone else).
@@ -72,8 +89,10 @@ static func is_enemy(attacker: String, target: String) -> bool:
 
 
 ## PBZ-043: the outcome of a resolved shot (ProjectileFlight result) of `user`. `present`: the
-## target is a player in the match world; `teammates`: shooter and target share a team.
-static func outcome_of(user: String, result: Dictionary, present: bool, teammates: bool) -> Outcome:
+## target is a player in the match world; `teammates`: shooter and target share a team. PBZ-044:
+## `life_since`: host ms at which the target's current life began; a shot fired (`result.fired`)
+## before it is STALE.
+static func outcome_of(user: String, result: Dictionary, present: bool, teammates: bool, life_since := -INF) -> Outcome:
 	var kind := int(result.get("kind", -1))
 	var target := str(result.get("target", ""))
 	if (kind != ProjectileFlight.Kind.BODY and kind != ProjectileFlight.Kind.HEAD) or target == "" or bool(result.get("forced", false)):
@@ -82,14 +101,17 @@ static func outcome_of(user: String, result: Dictionary, present: bool, teammate
 		return Outcome.SELF
 	if not present:
 		return Outcome.GONE
-	return Outcome.FRIENDLY if teammates else Outcome.ENEMY_HIT
+	if teammates:
+		return Outcome.FRIENDLY
+	return Outcome.STALE if float(result.get("fired", INF)) < life_since else Outcome.ENEMY_HIT
 
 
 func _on_shot_resolved(user: String, _seq: int, result: Dictionary) -> void:
 	if not Session.is_host or not enabled or not Session.roster.has(user):
 		return
 	var target := str(result.get("target", ""))
-	var outcome := outcome_of(user, result, WorldSync.players.has(target), Groups.are_teammates(user, target))
+	var outcome := outcome_of(user, result, WorldSync.players.has(target), Groups.are_teammates(user, target),
+		float(_life_since.get(target, -INF)))
 	apply(user, outcome, target, int(result.get("kind", -1)) == ProjectileFlight.Kind.HEAD)
 
 
@@ -104,24 +126,49 @@ func apply(user: String, outcome: Outcome, target: String, head: bool) -> Dictio
 		Outcome.FRIENDLY: stats.friendly_hits += 1
 		Outcome.SELF: stats.self_hits += 1
 		Outcome.GONE: stats.gone_hits += 1
+		Outcome.STALE: stats.stale_hits += 1
 	if outcome != Outcome.ENEMY_HIT:
 		if chains.interrupt(user):
 			stats.interrupted += 1
 			chain_changed.emit(user, {target = "", hits = 0, heads = 0, eliminated = false, cause = &"", outcome = outcome})
 		return {}
 	stats.enemy_hits += 1
-	var chain := chains.enemy_hit(user, target, head)
+	var chain := chains.enemy_hit(user, target, head, GameState.life_of(target))
 	chain_changed.emit(user, chain)
 	if chain.eliminated:
-		_eliminate(target, user, chain.cause)
+		_eliminate(target, user, chain.cause, int(chain.life))
 	return chain
 
 
-func _eliminate(victim: String, attacker: String, cause: StringName) -> void:
+## Host, PBZ-044: `user` begins a new life now (its first in the match world, or after a death).
+func begin_life(user: String) -> void:
+	if not Session.is_host:
+		return
+	if GameState.host_begin_life(user) > 0:
+		stats.lives_begun += 1
+	_life_since[user] = Session.host_msec()
+
+
+## Host, PBZ-044: whether life `life` of `user` was already eliminated (life 0: before lives exist).
+func is_dead(user: String, life: int) -> bool:
+	return _dead.has(GameIds.life_key(user, life))
+
+
+func _mark_dead(user: String, life: int) -> void:
+	_dead[GameIds.life_key(user, life)] = true
+	while _dead.size() > MAX_DEAD_LIVES:
+		_dead.erase(_dead.keys()[0])
+
+
+func _eliminate(victim: String, attacker: String, cause: StringName, life: int) -> void:
+	if is_dead(victim, life) or (life > 0 and not GameState.is_current_life(victim, life)):
+		stats.duplicate_deaths += 1  # this life already died: one death, one credit
+		return
+	_mark_dead(victim, life)
 	var event := GameState.host_next_event()
 	stats.eliminations += 1
 	_end_player(victim)
-	AppLog.info("combat", "%s eliminated %s (%s, event %d)." % [_name(attacker), _name(victim), cause, event])
+	AppLog.info("combat", "%s eliminated %s (%s, life %d, event %d)." % [_name(attacker), _name(victim), cause, life, event])
 	WorldSync.eliminate(victim, cause)
 	for peer in multiplayer.get_peers():
 		stats.announced += 1
@@ -140,9 +187,21 @@ func _rpc_eliminated(event: int, victim: String, attacker: String, cause: String
 	eliminated.emit(victim, attacker, StringName(cause), event)
 
 
+## Host: every death (combat or void) ends the player's chains and life; the next life begins at
+## once (PBZ-053 moves it to the respawn after the countdown).
 func _on_player_eliminated(user_id: String, _cause: StringName) -> void:
-	if Session.is_host:
-		_end_player(user_id)
+	if not Session.is_host:
+		return
+	_end_player(user_id)
+	_mark_dead(user_id, GameState.life_of(user_id))
+	begin_life(user_id)
+
+
+## Host: a player entering the match world without a life yet begins its first one (a returning
+## player keeps its life).
+func _on_player_added(player: PlayerCharacter) -> void:
+	if Session.is_host and GameState.life_of(player.user_id) == 0:
+		begin_life(player.user_id)
 
 
 func _end_player(user_id: String) -> void:

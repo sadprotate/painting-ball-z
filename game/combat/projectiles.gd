@@ -30,6 +30,10 @@ extends Node
 ## forced miss), and sends every result as an 18-byte ResultCodec record (`_rpc_results`, reliable,
 ## batched per physics frame): hits to everyone, misses only to the shooter. Every peer announces
 ## them with `shot_result` (presentation: the ball ends; hit feedback later).
+## PBZ-044 (CMB-07): flight results carry `fired` (the shot's stamp) so Combat can tell shots fired
+## at an earlier life; a player's pose history is forgotten at every host teleport
+## (WorldSync.player_teleported: elimination, recovery, placement), so no hit lands on a pose from
+## before it and no pose is interpolated across the jump.
 ## Nothing here is recoverable state: records, flights, histories and balls are transient
 ## (projectiles in flight at a host migration are voided, combat.md); everything resets with the
 ## match world and the host.
@@ -39,7 +43,7 @@ extends Node
 signal remote_shot(user_id: String, shot: Dictionary)
 ## Host: a projectile ended (once per accepted shot): result {kind (ProjectileFlight.Kind), point,
 ## normal, time (host ms), collider (world hits), target and part (player hits), muzzle (true when
-## the shot started behind geometry)}.
+## the shot started behind geometry), fired (the shot's stamp, host ms; PBZ-044)}.
 signal flight_ended(user_id: String, seq: int, result: Dictionary)
 ## Host, PBZ-040: the same results per shooter in firing order (sequence order of acceptance), each
 ## exactly once; the input of accuracy chains (PBZ-041). Forced misses carry `forced = true`.
@@ -87,6 +91,7 @@ func _ready() -> void:
 	shot_result.connect(_on_shot_result)
 	Session.state_changed.connect(_on_state)
 	Session.host_changed.connect(func(_user: String) -> void: _reset())
+	WorldSync.player_teleported.connect(func(user: String) -> void: histories.erase(user))
 
 
 func _reset() -> void:
@@ -325,6 +330,7 @@ func _advance_flights() -> void:
 
 
 func _end_flight(flight: ProjectileFlight, result: Dictionary) -> void:
+	result.fired = flight.stamp
 	_finish(flight.user, flight.seq, result)
 
 

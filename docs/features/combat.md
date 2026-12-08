@@ -85,9 +85,9 @@ Real EOS delivery: HUMAN TEST REQUIRED.
 - Misses go only to the shooter (others end those balls at world geometry themselves).
 - No round identity until rounds exist (PBZ-051): host-side resets already discard voided rounds.
 
-## Accuracy chains and eliminations (PBZ-041 to PBZ-043)
+## Accuracy chains and eliminations (PBZ-041 to PBZ-044)
 
-**Rule (GAME.md §4.2, BALANCE.md §7, CMB-01 to CMB-05):** five consecutive enemy hits on one target eliminate it, and so do three consecutive headshots. Configuration: `BalanceConfig.hits_to_eliminate` (5) and `headshots_to_eliminate` (3), both fixed rules.
+**Rule (GAME.md §4.2, BALANCE.md §7, CMB-01 to CMB-05, CMB-07):** five consecutive enemy hits on one target eliminate it, and so do three consecutive headshots. Configuration: `BalanceConfig.hits_to_eliminate` (5) and `headshots_to_eliminate` (3), both fixed rules.
 
 **Headshot counter (PBZ-042):**
 - A chain counts hits and consecutive headshots.
@@ -109,6 +109,15 @@ Real EOS delivery: HUMAN TEST REQUIRED.
 - An interruption touches only the shooter's own chain, never another attacker's.
 - `Combat.apply(user, outcome, target, head)` (host) applies one outcome in firing order; the unit test drives it directly.
 
+**Lives and unique deaths (PBZ-044, CMB-07):**
+- Every death is bound to one life (`GameState` lives, architecture.md "Authoritative identifiers"). The host begins a player's first life when it first enters the match world (`WorldSync.player_added`, life 0) and the next one at every death, combat or void (`_on_player_eliminated`). Until the death state exists, the new life begins at once; PBZ-053 moves it to the respawn after the countdown. A returning player keeps its life. `Combat.begin_life(user)` records the host time it began (`_life_since`).
+- Chains are bound to one life of their target (`AccuracyChains` chain `{target, life, hits, heads}`); a hit on another life starts a new chain.
+- Flight results carry `fired` (the shot's stamp). An enemy hit from a shot fired before the target's current life began is STALE: counted (`stats.stale_hits`), it interrupts like a hit on another target and never counts. Balls in flight at a death therefore cannot touch the next life, and a later attacker's final shot at a dying target gives no second death.
+- A life dies at most once: `_dead` remembers eliminated lives (`GameIds.life_key`; `MAX_DEAD_LIVES` 1024, oldest forgotten), and `_eliminate` refuses an elimination of a dead or non-current life (`stats.duplicate_deaths`). One death, one credit.
+- Duplicated impacts cannot arise. Clients send only fire requests; the host computes every impact. `ShotClock` refuses repeated or replayed requests (REPEATED, E2E "fire": forged requests refused). `ShotLedger` releases each accepted shot exactly once (unit `test_shot_ledger`).
+- Projectiles forgets a player's pose history at every host teleport (`WorldSync.player_teleported`: elimination, recovery, placement). No hit can land on a pose from before the jump, and no pose is interpolated across it. Rewound times before the first new sample use the new position.
+- Recovery: lives are recovered with GameState. `_life_since` and `_dead` are transient like the chains: after a host change every new shot postdates the voided flights.
+
 **Combat (autoload, `game/combat/combat.gd`, host):**
 - It takes every resolved shot from `Projectiles.shot_resolved`, so shots count in firing order per shooter, never in arrival order.
 - A body or head hit counts as an enemy hit when the target is a world player, the shooter is still in the roster, and the target is neither the shooter nor its teammate (`Combat.is_enemy`; FFA: everyone else).
@@ -121,8 +130,6 @@ Real EOS delivery: HUMAN TEST REQUIRED.
 - Any elimination of a player (hits or void) and its departure (`WorldSync.player_removed`) end the chains aimed at it and its own (`AccuracyChains.end_player`). A second attacker's unfinished chain therefore cannot carry into the next life.
 - `WorldSync.eliminate_void` now goes through the same `eliminate(user, cause)` path (`ELIMINATION_REASONS`: "void", "hits", "headshots").
 
-Life binding and duplicate rejection are PBZ-044.
-
 **Recovery:** chains are transient, like the projectiles they count. They reset with the match world, when a session ends and at any host change. Shots in flight are voided at a host change, so a chain could not continue consistently. A reset can only lose progress toward an elimination, never create one. Elimination event ids come from GameState, which is recovered (architecture.md "Authoritative identifiers").
 
 **Diagnostics:** F3 "Combat: chains · enemy hits, misses, friendly, self · interrupted · eliminations (announced, received, refused)" (`Combat.describe()`). `Combat.enabled = false` (host) ignores resolved shots. Only tests set it (the PBZ-039 duel keeps its targets on the lane); the F5 developer menu (PBZ-153) may expose it.
@@ -130,6 +137,7 @@ Life binding and duplicate rejection are PBZ-044.
 **Tests:**
 - Unit `test_accuracy_chains`: four hits do not eliminate; the fifth eliminates once and closes the chain, and a later hit starts at one; a hit on another enemy starts a new chain at one; a death ends the chains aimed at the player and its own while other chains continue; enemy relation.
 - Unit `test_chain_interruptions` (PBZ-043): outcome classification of every result kind; four hits, a miss, then a hit gives 1, 2, 3, 4, 0, 1, with another shooter's chain untouched (CMB-04); head, head, then a miss, friendly, self or departed hit resets both counters every time; another enemy starts a new chain and the old one does not resume; friendly hits never build a chain or eliminate (CMB-05).
+- Unit `test_life_bound_deaths` (PBZ-044): a shot fired before the current life began is stale (friendly stays friendly); a chain belongs to one life; two attackers with four hits each, the first one's fifth kills and the second's later shot, fired at the dead life, is stale: one death; a second elimination of the same life refused; remembered lives bounded.
 - Unit `test_headshot_chains` (PBZ-042): head ×3 counts 1/1, 2/2, 3/3 and eliminates on the third; head, head, body, head, body counts hits 1-5 and heads 1, 2, 0, 1, 0, eliminated at the fifth (cause hits); head, head, body, head, head is a five-hit elimination; both limits at once count as headshots; headshots on another enemy start a new chain.
 - ENet duel `host_chains`/`client_chains` (regression `chains`, ENet only also `chains_impaired`). Each phase places both players on the lane; the shooter fires single shots at the standing target, each after the previous one resolved. The host checks the chain after every hit, that the target stands until the last shot, and one elimination with the expected cause (chain closed, target at its spawn):
   - host, five body shots: 1/0 … 5/0, cause hits (the client confirms: told by the host, back at its spawn);
@@ -140,6 +148,7 @@ Life binding and duplicate rejection are PBZ-044.
   - client, head, head, miss, head, head, head: 1/1, 2/2, 0/0, 1/1, 2/2, 3/3, cause headshots.
   - The client was told of all six eliminations exactly as the host announced them.
   - Friendly hits and target switches need teams or a third player: covered by the unit tests here; the E2E checks come with friendly knockback (PBZ-047).
+  - PBZ-044 burst (`_chains_burst`, CMB-07): 10 shots at 20 shots/s at the client's torso (about three balls in the air). At the elimination the test puts the new life straight back on the lane, so the balls fired at the dead life hit it. Measured: chain 1/0 … 5/0 eliminated, then 3 stale hits and a fresh chain 1/0, 2/0 from the shots fired after the death; one elimination, the client's life +1, no duplicate death.
 
 Real EOS: HUMAN TEST REQUIRED.
 

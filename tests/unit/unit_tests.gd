@@ -4316,3 +4316,46 @@ func test_chain_interruptions() -> void:
 	Combat.chain_changed.disconnect(record)
 	Combat._reset()
 	Session.is_host = was_host
+
+
+## PBZ-044 (CMB-07): one death per life, chains bound to a life, shots fired at an earlier life stale.
+func test_life_bound_deaths() -> void:
+	var O := Combat.Outcome
+	var hit := {kind = ProjectileFlight.Kind.BODY, target = "b", fired = 1000.0}
+	check(Combat.outcome_of("a", hit, true, false, 1500.0) == O.STALE and Combat.outcome_of("a", hit, true, false, 900.0) == O.ENEMY_HIT
+		and Combat.outcome_of("a", {kind = ProjectileFlight.Kind.BODY, target = "b"}, true, false, 1500.0) == O.ENEMY_HIT
+		and Combat.outcome_of("a", hit, true, true, 1500.0) == O.FRIENDLY,
+		"life-bound deaths: an enemy hit from a shot fired before the target's current life began is stale")
+	var chains := AccuracyChains.new(5, 3)
+	for i in 4:
+		chains.enemy_hit("a", "b", false, 1)
+	var next := chains.enemy_hit("a", "b", false, 2)
+	check(int(next.hits) == 1 and int(next.life) == 2 and not bool(next.eliminated), "life-bound deaths: a chain belongs to one life of its target")
+	var was_host := Session.is_host
+	var saved := GameState.ids.capture()
+	Session.is_host = true
+	Combat._reset()
+	var deaths := [0]
+	var on_kill := func(_victim: String, _attacker: String, _cause: StringName, _event: int) -> void: deaths[0] += 1
+	Combat.eliminated.connect(on_kill)
+	for i in 4:
+		Combat.apply("a", O.ENEMY_HIT, "b", false)
+		Combat.apply("c", O.ENEMY_HIT, "b", true)
+	Combat.apply("a", O.ENEMY_HIT, "b", false)  # a's fifth hit: b dies
+	Combat._on_player_eliminated("b", &"hits")  # as WorldSync reports it in a match: chains end, next life begins
+	var late := {kind = ProjectileFlight.Kind.HEAD, target = "b", fired = Session.host_msec() - 50.0}  # c's shot, fired before
+	var outcome := Combat.outcome_of("c", late, true, false, float(Combat._life_since.get("b", -INF)))
+	Combat.apply("c", outcome, "b", true)
+	check(deaths[0] == 1 and outcome == O.STALE and Combat.chains.chain_of("c").is_empty() and int(Combat.stats.stale_hits) == 1
+		and Combat.is_dead("b", 0), "life-bound deaths: simultaneous final shots of two attackers give one death; the later shot, fired at the dead life, is stale")
+	var duplicates := int(Combat.stats.duplicate_deaths)
+	Combat._eliminate("b", "c", &"hits", 0)
+	check(deaths[0] == 1 and int(Combat.stats.duplicate_deaths) == duplicates + 1, "life-bound deaths: a life is eliminated at most once")
+	for i in Combat.MAX_DEAD_LIVES + 10:
+		Combat._mark_dead("p%d" % i, 1)
+	check(Combat._dead.size() == Combat.MAX_DEAD_LIVES and not Combat.is_dead("p0", 1) and Combat.is_dead("p%d" % (Combat.MAX_DEAD_LIVES + 9), 1),
+		"life-bound deaths: remembered lives bounded, oldest forgotten")
+	Combat.eliminated.disconnect(on_kill)
+	Combat._reset()
+	GameState.ids.restore(saved)
+	Session.is_host = was_host

@@ -11,13 +11,15 @@ extends RefCounted
 ## (BalanceConfig.headshots_to_eliminate) consecutive headshots eliminate too. When both limits are
 ## reached by the same hit the cause is the headshots. A headshot never counts as two hits.
 ## PBZ-043 (CMB-04, CMB-05): `interrupt` ends the attacker's chain (a miss, friendly or self-hit).
+## PBZ-044 (CMB-07): a chain is bound to one life of its target (GameState life number): a hit on
+## another life of the same player starts a new chain.
 
 const CAUSE_HITS := &"hits"
 const CAUSE_HEADSHOTS := &"headshots"
 
 var hits_needed := 5
 var heads_needed := 3
-var _chains: Dictionary = {}  # attacker user id -> {target, hits, heads}
+var _chains: Dictionary = {}  # attacker user id -> {target, life, hits, heads}
 
 
 func _init(hits := 5, heads := 3) -> void:
@@ -25,12 +27,12 @@ func _init(hits := 5, heads := 3) -> void:
 	heads_needed = maxi(1, heads)
 
 
-## An enemy hit (`head` = the head volume) of `attacker` on `target`, in firing order.
-## Returns {target, hits, heads (this chain after the hit), eliminated, cause (CAUSE_* or &"")}.
-func enemy_hit(attacker: String, target: String, head := false) -> Dictionary:
+## An enemy hit (`head` = the head volume) of `attacker` on life `life` of `target`, in firing order.
+## Returns {target, life, hits, heads (this chain after the hit), eliminated, cause (CAUSE_* or &"")}.
+func enemy_hit(attacker: String, target: String, head := false, life := 0) -> Dictionary:
 	var chain: Dictionary = _chains.get(attacker, {})
-	if str(chain.get("target", "")) != target:
-		chain = {target = target, hits = 0, heads = 0}
+	if str(chain.get("target", "")) != target or int(chain.get("life", 0)) != life:
+		chain = {target = target, life = life, hits = 0, heads = 0}
 	chain.hits = int(chain.hits) + 1
 	chain.heads = int(chain.heads) + 1 if head else 0
 	var cause := &""
@@ -38,7 +40,7 @@ func enemy_hit(attacker: String, target: String, head := false) -> Dictionary:
 		cause = CAUSE_HEADSHOTS
 	elif int(chain.hits) >= hits_needed:
 		cause = CAUSE_HITS
-	var out := {target = target, hits = int(chain.hits), heads = int(chain.heads), eliminated = cause != &"", cause = cause}
+	var out := {target = target, life = life, hits = int(chain.hits), heads = int(chain.heads), eliminated = cause != &"", cause = cause}
 	if out.eliminated:
 		_chains.erase(attacker)
 	else:
@@ -51,7 +53,7 @@ func interrupt(attacker: String) -> bool:
 	return _chains.erase(attacker)
 
 
-## The attacker's current chain {target, hits, heads}, {} without one.
+## The attacker's current chain {target, life, hits, heads}, {} without one.
 func chain_of(attacker: String) -> Dictionary:
 	return (_chains.get(attacker, {}) as Dictionary).duplicate()
 

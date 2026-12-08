@@ -4176,7 +4176,7 @@ func _duel_strafe(me: PlayerCharacter, seconds: float) -> void:
 	me.input.move = Vector2.ZERO
 
 
-# --- PBZ-041 to PBZ-043: accuracy chains and eliminations (CMB-01 to CMB-04) ---------------------
+# --- PBZ-041 to PBZ-044: accuracy chains and eliminations (CMB-01 to CMB-04, CMB-07) --------------
 
 ## Torso height aimed at in the chain duels (m above the feet).
 const CHAINS_TORSO := 0.95
@@ -4199,7 +4199,7 @@ const CHAINS_PHASES := [
 ## lane until the last shot, which eliminates it exactly once with the phase's cause (one Combat
 ## event; the chain closed; the target at its spawn). After the first phase the client confirms its
 ## own elimination (told by the host, back at its spawn); at the end it reports every elimination it
-## was told of, which must equal the host's.
+## was told of, which must equal the host's. PBZ-044 (CMB-07): then `_chains_burst`.
 func _host_chains() -> bool:
 	if not await _host_until_active(): return false
 	var me := WorldSync.local_player()
@@ -4274,6 +4274,7 @@ func _host_chains() -> bool:
 		if n == 0:
 			_mark("chains_host_done")
 			await _mark_wait("chains_seen", 20)
+	if not await _chains_burst(me, proxy, client, kills, deaths, chain_log, resolved): return false
 	_log("chains: %s" % Combat.describe())
 	_mark("chains_done")
 	var report := (await _mark_wait("chains_report", 20)).split("|")
@@ -4339,3 +4340,55 @@ func _client_chains() -> bool:
 func _chains_point(target: PlayerCharacter, shot: String, head: float) -> Vector3:
 	var height := head if shot == "h" else CHAINS_TORSO
 	return target.global_position + Vector3.UP * height + (Vector3(0, 0, 2.5) if shot == "x" else Vector3.ZERO)
+
+
+## PBZ-044 (CMB-07): the host fires a burst of 10 at 20 shots/s (SHOT_SOAK_LEVELS) at the client's
+## torso, about three balls in the air at once. The fifth hit eliminates it; at that moment the test
+## puts the new life straight back on the lane, so the balls already in flight (fired at the dead
+## life) hit it. They must be stale (never counted), the client's life grows by exactly one, the burst
+## eliminates once and any later hit starts a new chain at one.
+func _chains_burst(me: PlayerCharacter, proxy: PlayerCharacter, client: String, kills: Array, deaths: Array, chain_log: Dictionary,
+		resolved: Dictionary) -> bool:
+	var mine := me.user_id
+	Builds.set_levels(mine, SHOT_SOAK_LEVELS)
+	Markers.host_refill(mine)
+	WorldSync.teleport_player(mine, HITS_HOST_POS, -PI / 2.0)
+	WorldSync.teleport_player(client, HITS_CLIENT_POS, PI / 2.0)
+	if not await _step("chains burst: both placed, 20 shots/s", func() -> bool:
+			return me.global_position.distance_to(HITS_HOST_POS) < 0.3 and proxy.global_position.distance_to(HITS_CLIENT_POS) < 0.3 \
+			and is_equal_approx(me.loadout.fire_rate(), 20.0), 5): return false
+	await get_tree().create_timer(0.5).timeout
+	chain_log.erase(mine)
+	var kills_before := kills.size()
+	var life_before := GameState.life_of(client)
+	var stale_before := int(Combat.stats.stale_hits)
+	var hits_before := int(Combat.stats.enemy_hits)
+	var resolved_before := int(resolved.get(mine, 0))
+	var replace := func(victim: String, _attacker: String, _cause: StringName, _event: int) -> void:
+		if victim == client:
+			WorldSync.teleport_player(client, HITS_CLIENT_POS, PI / 2.0)  # the next life, straight back in the line of fire
+	Combat.eliminated.connect(replace)
+	var fired_before := Markers.local_fired
+	var start := Time.get_ticks_msec()
+	while Markers.local_fired - fired_before < 10 and Time.get_ticks_msec() < start + 3000:
+		_aim_ballistic(me, proxy.global_position + Vector3.UP * CHAINS_TORSO)
+		me.input.fire = Time.get_ticks_msec() > start + 200
+		await get_tree().physics_frame
+	me.input.fire = false
+	var fired := Markers.local_fired - fired_before
+	var all_resolved := await _step("chains burst: every shot resolved", func() -> bool:
+			return int(resolved.get(mine, 0)) - resolved_before >= fired, 4)
+	Combat.eliminated.disconnect(replace)
+	var trail: Array = chain_log.get(mine, [])
+	var stale := int(Combat.stats.stale_hits) - stale_before
+	var hits := int(Combat.stats.enemy_hits) - hits_before
+	_log("chains burst: %d shots; chain %s; %d enemy hits, %d stale; eliminations %s; client life %d -> %d" % [fired, str(trail), hits, stale,
+		str(kills.slice(kills_before)), life_before, GameState.life_of(client)])
+	var fresh := trail.slice(5)
+	var fresh_ok := true
+	for i in fresh.size():
+		fresh_ok = fresh_ok and fresh[i] == "%d/0" % (i + 1)
+	return all_resolved and await _step("chains burst: one elimination at the fifth hit; balls fired at the dead life stale; later hits a new chain", func() -> bool:
+			return fired == 10 and kills.size() == kills_before + 1 and str(kills[-1]).begins_with("%s>%s:hits#" % [mine, client]) \
+			and trail.slice(0, 5) == ["1/0", "2/0", "3/0", "4/0", "5/0!"] and fresh_ok and stale >= 1 and hits + stale == fired \
+			and GameState.life_of(client) == life_before + 1 and int(Combat.stats.duplicate_deaths) == 0 and deaths.size() == kills.size(), 1)

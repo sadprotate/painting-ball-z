@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`64/177 completed | 36.2% | 0 in progress | 0 blocked | 113 pending | human validation pending: 51 tasks`
+`65/177 completed | 36.7% | 0 in progress | 0 blocked | 112 pending | human validation pending: 50 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 64 | |
+| Completed | 65 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 113 | Includes deferred tasks |
+| Pending (remaining) | 112 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 51 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 50 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 36.2% | |
+| Overall completion | 36.7% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M04 |
-| Current task | PBZ-064 |
-| Last completed task | PBZ-063 |
-| Next eligible task | PBZ-064 |
+| Current task | PBZ-065 |
+| Last completed task | PBZ-064 |
+| Next eligible task | PBZ-065 |
 | Latest checkpoint commit | M03 checkpoint (the commit after `61e33ef`; Milestones "M03") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -51,7 +51,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M01 | Foundation and run bootstrap | 12 | 12 | 100.0% |
 | M02 | Movement and player representation | 15 | 15 | 100.0% |
 | M03 | Weapons and combat primitives | 23 | 23 | 100.0% |
-| M04 | Session lifecycle and economy | 23 | 14 | 60.9% |
+| M04 | Session lifecycle and economy | 23 | 15 | 65.2% |
 | M05 | Procedural generation foundation | 20 | 0 | 0.0% |
 | M06 | Hazards, portals and objectives | 19 | 0 | 0.0% |
 | M07 | Multiplayer recovery and integration | 12 | 0 | 0.0% |
@@ -59,7 +59,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **64** | **36.2%** |
+| **Total** | | **177** | **65** | **36.7%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -136,8 +136,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-060 | M04 | PBZ-059 | ECO-01, ECO-02 | completed | unit test_economy_rewards + 122/0, compile 215/0; ENet phases duel reward checks PASS plain and impaired; spot 5/5 | `cc8004c` | Reward amounts in real games and the money line: HUMAN TEST REQUIRED; loot rewards with M06 |
 | PBZ-061 | M04 | PBZ-060 | ECO-07 | completed | unit test_wallet_accounting + 123/0, compile 215/0; ENet migration group wallet and loot-claim recovery PASS; spot 4/4 | `714656b` | Real-EOS migration with money: HUMAN TEST REQUIRED (M07/M11) |
 | PBZ-062 | M04 | PBZ-061 | ECO-03, ECO-04, ECO-05 | completed | unit test_shared_income (ECO-03/04/05, team switch, buckets, recovery, 964 bytes), unit 124/0, compile 215/0, spot ENet 5/5 incl. migration with shared loot split | `7f066cb` | Fairness of shared income in real team games: HUMAN TEST REQUIRED |
-| PBZ-063 | M04 | PBZ-062 | ECO-10, EQ-11 | completed | unit test_upgrade_catalogue (ECO-10 limits walk, EQ-11 refusals, build clamping) + balance tests PASS, compile 215/0 | (this commit) | none (shop UI and purchase messages: PBZ-066/067) |
-| PBZ-064 | M04 | PBZ-063 | ECO-09, MOV-12 | pending | — | — | — |
+| PBZ-063 | M04 | PBZ-062 | ECO-10, EQ-11 | completed | unit test_upgrade_catalogue (ECO-10 limits walk, EQ-11 refusals, build clamping) + balance tests PASS, compile 215/0 | `4b1ca9c` | none |
+| PBZ-064 | M04 | PBZ-063 | ECO-09, MOV-12 | completed | unit test_unlimited_purchases (exact prices, progression, ECO-09 repeated purchases, MOV-12 extremes) + balance tests PASS, compile 215/0 | (this commit) | none |
 | PBZ-065 | M04 | PBZ-064 | EQ-10, ECO-09 | pending | — | — | — |
 | PBZ-066 | M04 | PBZ-065 | ECO-07, ECO-10 | pending | — | — | — |
 | PBZ-067 | M04 | PBZ-066 | ECO-08 | pending | — | — | — |
@@ -337,6 +337,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-061 | ECO-07 | unit `test_wallet_accounting` (credits; a transfer with one debit beyond its wallet applies nothing; spending more than the wallet refused, exactly the balance empties it, never negative; a two-entry transfer conserves money; unknown players, non-integer amounts, negative credits or spends refused; saturation keeps the audit; a loot item collected once: a simultaneous second pickup and a repeated claim refused; claims for another arena, out of range, by an unknown player or negative refused; no loot in the shop, in endless or after the round's end; a new arena starts empty; a departed player's money leaves the audit as removed; 6 malformed forms refused, wallets not adding up among them; a client holds the same wallets and claims; a new host refuses a claim its replica holds), `test_economy_rewards` with the audit (668 bytes for eight players), unit 123/0, compile 215/0. Spot checks ENet phases, recovery (3 instances), migration (3 instances: a credit and a loot claim by each host carried by the transfer and the migration, the follower's own wallet 117 then 182, audit holding, repeated claims refused), arena 4/4, no script errors. The shop half of ECO-07 (repeated purchase messages) is PBZ-066; generated loot pickups PBZ-109/110 | PASS |
 | PBZ-062 | ECO-03, ECO-04, ECO-05 | unit `test_shared_income` (equal split with a rotating remainder; proportional bucket shares; ECO-03 800 and 200 by two teammates give each 500; ECO-04 34/33/33 first, each exactly 100 after three chests; ECO-05 option off: the collector keeps the loot, and with it on participation and the winner bonus stay direct; a fighter reward divided in the earner's team from the cursor; a mid-round team switch keeps points per team, the empty team's part to the earner; buckets bounded with points conserved; 10 malformed forms refused; a client and a new host keep cursors and buckets and continue the rotation; 964 bytes for eight players with everything in use), `test_wallet_accounting` and `test_economy_rewards` updated to the 8-field header (724 bytes), unit 124/0, compile 215/0. Spot checks ENet 5/5 (migration, recovery, phases, chains, arena) (migration: shared income on, each host's claim divided exactly among the follower's team, wallets and cursors identical on the next host). Fairness in real team games: HUMAN TEST REQUIRED | PASS |
 | PBZ-063 | ECO-10, EQ-11 | unit `test_upgrade_catalogue` (the 14 capped entries bought one level at a time up to their limits, skipped tiers and stale or repeated requests refused NOT_NEXT_LEVEL, path totals equal the tier prices; three jumps and dodges, marker 20/s, hopper and tank 200, barrel 60 m/s, one conversion each, positive cooldown floor; no cross-upgrade prerequisites; uncapped statistics never maxed; unknown upgrades, negative levels and unaffordable requests refused with stable codes and texts; stored builds clamped), `test_balance_extremes_and_refusals`, `test_balance_validation_and_identity`, `test_balance_fixed_rules` PASS, compile 215/0. Purchase messages and selling refusal: PBZ-066 | PASS |
+| PBZ-064 | ECO-09, MOV-12 | unit `test_unlimited_purchases` (exact ceilings: BALANCE.md example, 491436993 for base 100 at level 38 and other high levels where the former 1e-9 tolerance gave one less, other multipliers, limit boundary; equal to the integer formula ceil(base × 3^L / 2^L) for every catalogue base up to level 25; strictly progressive formula prices, uncapped priced to level ~38 by the money limit; ECO-09 repeated purchases of speed, knockback and resistance until the money runs out, never maxed, wallet never negative; MOV-12 finite statistics, impacts in the envelope, resistance never immunity, wire builds stable at the reached level, 10^6 and 2^31-1), `test_balance_formulas`, `test_balance_extremes_and_refusals`, `test_upgrade_catalogue` PASS, compile 215/0. Exact prices cross-checked in Python against rational arithmetic (251k cases, no error on the integer path) | PASS |
 
 ## Technical decisions
 
@@ -408,6 +409,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-061 | Every money change is one all-or-nothing host transfer (Economy.host_transfer; credits saturate at money_limit without crediting the excess) with an exact conservation audit (credited - spent - removed = the wallets' sum, enforced by the section's validation). Idempotency lives with the protected state: paid round (rewards), a loot-claims bitset in the wallets' own section so claim and credit replicate and recover together, purchase sequences with the shop (PBZ-066); no unbounded journal. Loot claimable only in live combat |
 | PBZ-062 | Shared income divides loot (at the claim) and fighter income (per team at event time, bounded buckets, proportional at the settlement, then among that team's members; no member left: the earner keeps it) equally among current teammates over sorted stable ids; the indivisible remainder goes from a rotating per-team cursor recovered with the wallets. Participation and winner rewards are never shared; team changes never redistribute wallets. Fighter-bucket publications throttled to 250 ms |
 | PBZ-063 | Purchase requests name their starting level; the host refuses anything but the buyer's authoritative level (NOT_NEXT_LEVEL), so purchases are sequential and stale or repeated requests never buy twice without a journal. No cross-upgrade prerequisites invented (BALANCE.md §5 makes capacity, feed and propellant independent; the feed bottleneck is displayed, not enforced) |
+| PBZ-064 | Prices are exact integer ceilings by a 64-bit recurrence wherever it reaches (the whole default range); beyond (money limits far above the default) the documented floating rule (relative 1e-12) remains, since no double-precision rule is exact there and a big-integer library is not justified. Found and fixed: the former 1e-9 tolerance priced levels 37+ one below the exact ceiling |
 
 ## Outstanding questions
 

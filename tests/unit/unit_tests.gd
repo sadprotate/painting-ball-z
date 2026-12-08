@@ -1336,6 +1336,85 @@ func test_upgrade_catalogue() -> void:
 		"catalogue: stored builds clamp capped entries to their limit, drop unknown or negative ones (%s)" % str(clean))
 
 
+func test_unlimited_purchases() -> void:
+	var b := Balance.active()
+	var R := BalanceIds.Refusal
+	var U := BalanceIds.Upgrade
+	var F := BalanceConfig
+	# Exact ceilings (PBZ-064): the BALANCE.md example; levels where the former relative tolerance gave
+	# one less (values from exact rational arithmetic); other multipliers; the limit boundary.
+	var example: Array = []
+	for level in 6:
+		example.append(F.formula_price(100, 1.5, level, b.money_limit))
+	check(example == [100, 150, 225, 338, 507, 760] and F.formula_price(100, 1.5, 38, 1000000000) == 491436993
+		and F.formula_price(80, 1.5, 37, 1000000000) == 262099730 and F.formula_price(90, 1.5, 39, 1000000000) == 663439940
+		and F.formula_price(110, 1.5, 36, 1000000000) == 240258085 and F.formula_price(80, 1.5, 55, 1000000000000000) == 387355061381
+		and F.formula_price(100, 1.25, 20, 1000000000) == 8674 and F.formula_price(100, 1.01, 7, 1000000000) == 108
+		and F.formula_price(7, 3.0, 3, 1000) == 189 and F.formula_price(7, 3.0, 5, 1000) == -1 and F.formula_price(100, 1.0, 1 << 40, 1000) == 100
+		and F.formula_price(100, 1.5, 38, 491436993) == 491436993 and F.formula_price(100, 1.5, 38, 491436992) == -1,
+		"prices: exact ceilings (BALANCE.md example, high levels, other multipliers, the limit boundary) %s" % str(example))
+	var exact_ok := true
+	for base: int in [80, 90, 100, 110]:
+		for level in 26:
+			var numerator := base
+			for i in level:
+				numerator *= 3
+			var expected := (numerator + (1 << level) - 1) >> level
+			if F.formula_price(base, 1.5, level, 1000000000000000) != expected:
+				exact_ok = false
+	check(exact_ok, "prices: equal to ceil(base × 3^L / 2^L) computed with integers for every base of the catalogue up to level 25")
+	# Progressive: every formula price strictly above the previous one, up to the cap or the money limit.
+	var progressive := true
+	var top := {}
+	for spec: UpgradeSpec in b.upgrades:
+		if not spec.tier_prices.is_empty():
+			continue
+		var level := 0
+		var last := 0
+		while b.next_price(spec.id, level) >= 0:
+			var price := b.next_price(spec.id, level)
+			if price <= last:
+				progressive = false
+			last = price
+			level += 1
+		top[spec.key] = level
+	check(progressive and int(top[&"move_speed"]) > 30 and int(top[&"knockback"]) == int(top[&"move_speed"]) and int(top[&"jump_height"]) == 4,
+		"prices: strictly progressive for every formula entry (uncapped priced up to level %d by the money limit)" % int(top[&"move_speed"]))
+	# ECO-09: repeated purchases of each uncapped statistic with the largest possible wallet: no
+	# maximum level, every price affordable and progressive, the wallet never negative.
+	var bought := {}
+	var buy_ok := true
+	for id: int in [U.MOVE_SPEED, U.KNOCKBACK, U.RESISTANCE]:
+		var wallet := b.money_limit
+		var owned := 0
+		var last_price := 0
+		while b.request_refusal(id, owned, owned, wallet) == R.OK:
+			var price := b.next_price(id as BalanceIds.Upgrade, owned)
+			if price <= last_price or price > wallet:
+				buy_ok = false
+			wallet -= price
+			last_price = price
+			owned += 1
+		var stop := b.request_refusal(id, owned, owned, wallet)
+		if wallet < 0 or not (stop == R.UNAFFORDABLE or stop == R.UNREPRESENTABLE) or b.request_refusal(id, owned, owned, b.money_limit) == R.MAXED:
+			buy_ok = false
+		bought[id] = owned
+	check(buy_ok and int(bought[U.MOVE_SPEED]) > 20 and int(bought[U.RESISTANCE]) > 20,
+		"ECO-09: uncapped statistics bought repeatedly until the money runs out (%s levels), never refused as maxed" % str(bought.values()))
+	# MOV-12: at the levels reached and at the largest storable level, every derived value is finite,
+	# impacts stay in the envelope, resistance never reaches immunity and the build survives the wire.
+	var extreme_ok := true
+	for level: int in [int(bought[U.MOVE_SPEED]), 1000000, Builds.MAX_STORED_LEVEL]:
+		var build := Builds.sanitize({U.MOVE_SPEED: level, U.KNOCKBACK: level, U.RESISTANCE: level})
+		var stats := MovementStats.resolve(b, build)
+		if Builds.decode(Builds.encode(build)) != build or not is_finite(stats.move_speed) or stats.move_speed <= 0.0 \
+				or b.safe_velocity(Vector3(stats.move_speed, 0.0, 0.0)).length() > b.max_safe_speed + 0.001 \
+				or not is_finite(b.safe_impact_delta_v(level, level)) or b.safe_impact_delta_v(level, 0) > b.max_impact_delta_v \
+				or b.resistance_factor(level) <= 0.0 or not is_finite(b.resistance_factor(level)):
+			extreme_ok = false
+	check(extreme_ok, "MOV-12: finite stats, impacts inside the envelope, resistance never immunity and stable wire builds at extreme levels")
+
+
 func test_balance_validation_and_identity() -> void:
 	var bad := {
 		"negative speed": func(c: BalanceConfig) -> void: c.move_speed = -1.0,

@@ -238,8 +238,13 @@ func spec_by_key(key: StringName) -> UpgradeSpec:
 
 ## Price of the purchase that raises `level` to level + 1 with the level formula
 ## ceil(base × multiplier^level), or -1 when it is not representable (negative level, nonfinite,
-## above `limit`). Values within a relative 1e-9 of an integer count as that integer, so floating
-## point error never adds one (BALANCE.md §6 example: 100, 150, 225, 338, 507, 760).
+## above `limit`). PBZ-064 (ECO-09, safe arithmetic): exact by an integer recurrence
+## (_exact_formula_price) whenever the multiplier has at most two decimals and every intermediate
+## fits 64-bit integers, which covers every priceable level of the default configuration (1.5 up to
+## the 10^9 money limit). Otherwise (a money limit far above the default with a long fraction) the
+## checked floating-point value is used: within a relative 1e-12 of an integer it counts as that
+## integer, else its ceiling, so it may differ from the exact ceiling by one at such magnitudes.
+## BALANCE.md §6 example: 100, 150, 225, 338, 507, 760. Never negative, overflowed or nonfinite.
 static func formula_price(base: int, multiplier: float, level: int, limit: int) -> int:
 	if level < 0 or base < 0 or limit < 0 or not is_finite(multiplier) or multiplier < 1.0:
 		return -1
@@ -247,13 +252,62 @@ static func formula_price(base: int, multiplier: float, level: int, limit: int) 
 		return 0
 	if multiplier > 1.0 and log(float(base)) + float(level) * log(multiplier) > log(float(limit)) + 1e-9:
 		return -1
+	var exact := _exact_formula_price(base, multiplier, level, limit)
+	if exact != PRICE_NOT_EXACT:
+		return exact
 	var value := float(base) * pow(multiplier, float(level))
 	if not is_finite(value) or value > float(limit):
 		return -1
 	var nearest := roundf(value)
-	if absf(value - nearest) <= 1e-9 * maxf(1.0, value):
+	if absf(value - nearest) <= 1e-12 * maxf(1.0, value):
 		return int(nearest)
 	return ceili(value)
+
+
+const PRICE_NOT_EXACT := -2
+const _INT_MAX := 9223372036854775807
+
+
+## PBZ-064: ceil(base × (num/den)^level) for a multiplier of at most two decimals (num/den reduced
+## from multiplier × 100), by the recurrence whole + frac/den^k → (whole + frac/den^k) × num/den
+## with exact integers; -1 above `limit`; PRICE_NOT_EXACT when the multiplier has more decimals or
+## an intermediate would leave 64-bit integers. At most ~62 steps (den^k doubles at least) or ~50
+## (den = 1: whole grows past the limit), so the loop is bounded.
+static func _exact_formula_price(base: int, multiplier: float, level: int, limit: int) -> int:
+	var num := roundi(multiplier * 100.0)
+	if absf(float(num) / 100.0 - multiplier) > 1e-9 or num < 100:
+		return PRICE_NOT_EXACT
+	var den := 100
+	var divisor := _gcd(num, den)
+	num /= divisor
+	den /= divisor
+	if num == den:
+		return base if base <= limit else -1
+	var whole := base
+	var frac := 0  # the fractional part is frac / scale, scale = den^k
+	var scale := 1
+	for _k in level:
+		if scale > _INT_MAX / (den + num) or whole > _INT_MAX / num:
+			return PRICE_NOT_EXACT
+		var product := whole * num
+		var next_scale := scale * den
+		var f := (product % den) * scale + frac * num
+		whole = product / den + f / next_scale
+		frac = f % next_scale
+		scale = next_scale
+		if whole > limit:
+			return -1
+	if whole > limit or (whole == limit and frac > 0):
+		return -1
+	return whole + (1 if frac > 0 else 0)
+
+
+static func _gcd(a: int, b: int) -> int:
+	while b != 0:
+		var t := a % b
+		a = b
+		b = t
+	return absi(a)
 
 
 ## Price of the next purchase of `id` from `level`, or -1 (unknown, maxed or unrepresentable).

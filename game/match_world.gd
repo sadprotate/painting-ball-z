@@ -73,6 +73,27 @@ func spawn_transform(index: int) -> Transform3D:
 	return spawn_points[posmod(index, spawn_points.size())].global_transform
 
 
+## PBZ-088: the respawn countdown camera of spawn `index` (GAME.md §11; shown by PBZ-139): behind
+## and above the spawn, looking at the character's chest. Generated arenas use their own validated
+## view (GeneratedArena).
+func respawn_view(index: int) -> Transform3D:
+	var at := spawn_transform(index)
+	var back := at.basis.z
+	back.y = 0.0
+	back = back.normalized() if back.length() > 0.01 else Vector3.BACK
+	var eye := at.origin + back * GenSpawnStage.VIEW_BACK + Vector3.UP * GenSpawnStage.VIEW_UP
+	return _looking_at(eye, at.origin + Vector3.UP * (GenSpawnStage.VIEW_TARGET - GenSpawnStage.LIFT))
+
+
+## A camera transform at `eye` looking at `target` (straight down when it is right below).
+static func _looking_at(eye: Vector3, target: Vector3) -> Transform3D:
+	var direction := target - eye
+	if direction.length() < 0.01:
+		return Transform3D(Basis.IDENTITY, eye)
+	var up := Vector3.UP if absf(direction.normalized().y) < 0.99 else Vector3.FORWARD
+	return Transform3D(Basis.looking_at(direction, up), eye)
+
+
 ## Assigned spawn of a player (from the roster, deterministic on every peer).
 func assigned_spawn(user_id: String) -> int:
 	var entry: Dictionary = Session.roster.get(user_id, {})

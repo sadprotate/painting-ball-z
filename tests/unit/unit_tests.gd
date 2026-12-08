@@ -5114,21 +5114,27 @@ func test_match_phases() -> void:
 ## with the late players recorded), late loads, in-play gates, older and newer replicas.
 func test_match_arena() -> void:
 	var A := MatchArena
-	var good := {a = 3, r = 7, s = "res://maps/graybox_arena.tscn", i = false, l = ["ua", "ub"], d = true, t = ["uc"]}
-	check(MatchArena.validate(good) == "" and MatchArena.validate(good.merged({s = ""}, true)) == "",
-		"arena: a well-formed state is accepted")
+	var good := {a = 3, r = 7, s = "res://maps/graybox_arena.tscn", i = false, l = ["ua", "ub"], d = true, t = ["uc"], g = PackedByteArray(), m = 77}
+	var request_bytes := GenDescriptor.create(GenDescriptor.SEED_MAX, 8).to_bytes()
+	var broken_bytes := request_bytes.duplicate()
+	broken_bytes[0] = 99
+	check(MatchArena.validate(good) == "" and MatchArena.validate(good.merged({s = ""}, true)) == ""
+		and MatchArena.validate(good.merged({s = GeneratedArena.SCENE, g = request_bytes}, true)) == "",
+		"arena: a well-formed state is accepted (a scene, or the generated arena with its descriptor)")
 	var many: Array = []
 	for i in 65:
 		many.append("u%d" % i)
 	var hostile: Array = [null, [], "x", good.merged({a = -1}, true), good.merged({a = 1.5}, true), good.merged({r = 1 << 41}, true),
 		good.merged({s = 5}, true), good.merged({s = "user://x.tscn"}, true), good.merged({s = "res://x.gd"}, true),
 		good.merged({s = "res://" + "a".repeat(300) + ".tscn"}, true), good.merged({i = 1}, true), good.merged({d = "yes"}, true),
-		good.merged({l = "ua"}, true), good.merged({t = [5]}, true), good.merged({l = [""]}, true), good.merged({l = many}, true)]
+		good.merged({l = "ua"}, true), good.merged({t = [5]}, true), good.merged({l = [""]}, true), good.merged({l = many}, true),
+		good.merged({g = "PBZ-1"}, true), good.merged({g = broken_bytes}, true), good.merged({g = PackedByteArray(range(200))}, true),
+		good.merged({m = -1}, true), good.merged({m = 1.5}, true), {a = 3, r = 7, s = "", i = false, l = [], d = true, t = []}]
 	var refused := hostile.filter(func(h: Variant) -> bool: return MatchArena.validate(h) != "")
 	var eight: Array = []
 	for i in 8:
 		eight.append("0002%028d" % i)
-	var full := good.merged({l = eight, t = eight}, true)
+	var full := good.merged({l = eight, t = eight, s = GeneratedArena.SCENE, g = GenDescriptor.create(GenDescriptor.SEED_MAX, 8).resolved(7, true, PackedByteArray(range(16))).to_bytes()}, true)
 	check(refused.size() == hostile.size() and MatchArena.validate(full) == "" and var_to_bytes(full).size() < EOS_PACKET_LIMIT - RPC_HEADROOM,
 		"arena: %d of %d malformed forms refused; eight players fit one message (%d bytes)" % [refused.size(), hostile.size(),
 		var_to_bytes(full).size()])
@@ -5160,7 +5166,24 @@ func test_match_arena() -> void:
 	A.arena_requested.connect(on_requested)
 	var dev := MatchSetup.developer_mode()
 	MatchPhases.test_timings = {arena = 30.0}
+	var saved_seed := MatchArena.test_seed
+	var saved_match := Session.match_id
+	MatchArena.test_seed = 777
+	Session.match_id = 4242
 	A._host_new_arena(false)
+	# PBZ-088: the generated arena's descriptor: the developer seed for the connected players (the
+	# away one not counted), the current match; a match load ignores another match's arena.
+	var chosen := GenDescriptor.from_bytes(A.descriptor)
+	var current := A.current_arena()
+	var described := A.describe()
+	Session.match_id = 4243
+	var other_match := A.match_arena().is_empty()
+	Session.match_id = 4242
+	check(A.scene == GeneratedArena.SCENE and chosen != null and chosen.seed_value == 777 and chosen.players == 3 and not chosen.is_resolved()
+		and A.match_id == 4242 and current.descriptor == A.descriptor and int(current.serial) == 1 and int(current.match) == 4242
+		and A.match_arena() == current and other_match and described.contains("seed %s" % GenDescriptor.seed_text(777))
+		and MatchArena.validate(A._capture_state()) == "",
+		"arena: a generated arena's descriptor is the developer seed for the connected players, in the current match (%s)" % described)
 	var waits_for_host := not A.barrier_passed()
 	A.report_loaded(1)
 	var waiting := A.waiting_for()
@@ -5178,13 +5201,14 @@ func test_match_arena() -> void:
 	check(A.late.is_empty() and int(A.stats.late_loads) == 1 and A.in_play("uc") and A.barrier_passed(),
 		"arena: a late player joins the round when its arena is ready")
 	A._host_new_arena(false)
+	var next_seed := GenDescriptor.from_bytes(A.descriptor).seed_value == 778
 	A.report_loaded(1)  # a stale report of the previous arena
 	var stale := int(A.stats.stale_reports) == 1 and A.local_serial == 1 and not A.world_current() and requested == [1, 2]
 	A.report_loaded(2)
 	A._host_mark("ub")
 	A._host_mark("uc")
-	check(stale and A.barrier_passed() and A.late.is_empty() and A.world_current() and replaced == [1, 2],
-		"arena: a stale report is ignored; everyone loaded releases the round at once")
+	check(stale and A.barrier_passed() and A.late.is_empty() and A.world_current() and replaced == [1, 2] and next_seed,
+		"arena: a stale report is ignored; everyone loaded releases the round at once; the next arena takes the next developer seed")
 	# The match load: its own barrier (Session LOADING) and no reload.
 	Session.state = Session.State.LOADING
 	A._host_new_arena(true)
@@ -5216,6 +5240,8 @@ func test_match_arena() -> void:
 	A._reset_state()
 	Combat._reset()
 	MatchPhases.test_timings = saved_timings
+	MatchArena.test_seed = saved_seed
+	Session.match_id = saved_match
 	if Online.provider:
 		Online.provider.local_user_id = saved_user
 	Session.roster = saved_roster
@@ -9191,21 +9217,24 @@ func test_gen_diagnostics() -> void:
 	var lines := fell.report()
 	check(fell.status == GenResult.Status.FALLBACK and fell.notice() == GenResult.FALLBACK_NOTICE and str(by_stage) == str([["veto", attempts]])
 		and fell.summary().contains("FALLBACK (%d rejected: veto ×%d)" % [attempts, attempts]) and fell.summary().begins_with("seed %s · 4 players" % GenDescriptor.seed_text(4242))
-		and fell.candidate_usec.size() == attempts + 1 and fell.elapsed_usec >= fell.candidate_usec[0] and lines.size() >= 1 + attempts and lines[1].contains("candidate 0 · veto: vetoed candidate 0"),
-		"diagnostics: a fallback's notice, summary, per-stage rejections, report and times (%s)" % fell.summary())
+		and fell.candidate_work.size() == attempts + 1 and fell.elapsed_usec == 0 and not fell.summary().contains(" ms") and lines.size() >= 1 + attempts
+		and lines[1].contains("candidate 0 · veto: vetoed candidate 0") and lines[1].contains("(work %d)" % fell.candidate_work[0]),
+		"diagnostics: a fallback's notice, summary, per-stage rejections, report and work per candidate, untimed by the generator (%s)" % fell.summary())
 	var refused_list: Array[GenStage] = [GenSelectionStage.new(), refuse]
 	var failed := ArenaGenerator.create(refused_list).generate(GenDescriptor.create(4242, 4))
 	var plain := ArenaGenerator.standard().generate(GenDescriptor.create(4243, 3))
 	check(failed.status == GenResult.Status.FAILED and failed.notice() == GenResult.FAILURE_NOTICE and failed.summary().contains("FAILED: no valid arena")
-		and failed.rejections.size() == attempts + 1 and failed.candidate_usec.size() == attempts + 1 and failed.definition.is_empty(),
+		and failed.rejections.size() == attempts + 1 and failed.candidate_work.size() == attempts + 1 and failed.definition.is_empty(),
 		"diagnostics: a failure's notice and summary (%s)" % failed.summary().left(160))
-	check(plain.ok() and plain.notice() == "" and plain.summary().contains("candidate %d" % plain.descriptor.attempt) and plain.elapsed_usec > 0
-		and plain.report()[0] == plain.summary() and plain.report().size() >= 2,
-		"diagnostics: a generated arena's summary and report (%s)" % plain.summary())
+	var untimed := plain.summary()
+	plain.elapsed_usec = 182400  # set by a caller that timed the call
+	check(plain.ok() and plain.notice() == "" and untimed.contains("candidate %d" % plain.descriptor.attempt) and not untimed.contains(" ms")
+		and plain.summary().ends_with(" · 182 ms") and plain.report()[0] == plain.summary() and plain.report().size() >= 2,
+		"diagnostics: a generated arena's summary (the time only when timed by the caller) and report (%s)" % plain.summary())
 	var stale := plain.descriptor.copy()
 	stale.signature[0] ^= 0xFF
 	var mismatch := ArenaGenerator.standard().reproduce(stale)
-	check(mismatch.status == GenResult.Status.FAILED and mismatch.summary().contains("signature mismatch") and mismatch.elapsed_usec > 0,
+	check(mismatch.status == GenResult.Status.FAILED and mismatch.summary().contains("signature mismatch"),
 		"diagnostics: a reproduction mismatch is a failure with its reason (%s)" % mismatch.summary().left(160))
 	# Sweeps: counts add up, rejections grouped by stage and by reason kind, fallbacks listed.
 	var sweep := GenSweep.run(fallback_gen, 900, 3, 2, 8)
@@ -9220,3 +9249,182 @@ func test_gen_diagnostics() -> void:
 	check(mixed.arenas == 8 and mixed.generated + mixed.fallback + mixed.failed == 8 and mixed.failed == 0 and stats.x > 0.0 and stats.x <= stats.z and stats.y <= stats.z
 		and mixed.slowest(3).size() == 3 and mixed.work_names.has("reach"),
 		"diagnostics: a mixed sweep of the standard pipeline:\n%s" % mixed.report("mixed"))
+
+
+## PBZ-088 (GEN-15; generation.md "Arena instantiation and teardown"): a generated arena becomes a
+## match world with the definition's spawns, refill stations, respawn views, hazards, bounds,
+## gravity, look and terrain collision; freeing it leaves nothing in physics or the scene and
+## repeated builds do not grow anything; ArenaLoader generates off the frame, cancels and refuses.
+func test_generated_arena() -> void:
+	var cfg := Balance.active()
+	var saved := cfg.topology_weights
+	var problems: PackedStringArray = []
+	var timings: PackedStringArray = []
+	var built := 0
+	for index in GenTopologyStage.FAMILY_IDS.size():
+		var family: String = GenTopologyStage.FAMILY_IDS[index]
+		var weights := PackedFloat64Array()
+		weights.resize(GenTopologyStage.FAMILY_IDS.size())
+		weights.fill(0.0)
+		weights[index] = 1.0
+		cfg.topology_weights = weights
+		var result := ArenaGenerator.standard().generate(GenDescriptor.create(5200 + index * 7919, 2 + index % 7))
+		if not result.ok():
+			problems.append("%s: %s" % [family, result.error])
+			continue
+		var def := result.definition
+		var arena := (load(GeneratedArena.SCENE) as PackedScene).instantiate() as GeneratedArena
+		var why := arena.setup(result.descriptor, def, result.summary())
+		if why != "":
+			problems.append("%s: setup %s" % [family, why])
+			arena.free()
+			continue
+		var spawns: Array = def["spawns"]
+		var hazards: Array = def["hazards"]
+		var stats: Dictionary = (arena.get_node("Terrain") as Node).get_meta(&"terrain_stats")
+		var shapes_ok := int(stats["pieces"]) == (def["terrain"] as Array).size() and int(stats["shapes"]) == (def["terrain"] as Array).size()
+		var look_ok := arena.get_node_or_null("Look/Environment") is WorldEnvironment and str(arena.get_node("Look").get_meta(&"biome")) == str(def["biome"])
+		var lava_ok := arena.get_node("Hazards").get_child_count() == hazards.size()
+		var bounds_ok := arena.playable_bounds.is_equal_approx(GenGeometry.bounds_aabb(def["bounds"])) and is_equal_approx(arena.gravity_multiplier, float(def.get("gravity", 1.0)))
+		add_child(arena)
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+		var space := arena.get_world_3d().direct_space_state
+		var spawn_ok := arena.spawn_points.size() == spawns.size() and WorldSync.world == arena and arena.get_node("SpawnPads").get_child_count() == spawns.size()
+		var ground_ok := true
+		var refill_ok := true
+		var view_ok := true
+		for k in spawns.size():
+			var record: Dictionary = spawns[k]
+			var at := arena.spawn_transform(k)
+			spawn_ok = spawn_ok and at.origin.is_equal_approx(record["position"]) and absf(angle_difference(at.basis.get_euler().y, float(record["yaw"]))) < 0.001
+			var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(at.origin + Vector3.UP * 3.0, at.origin + Vector3.DOWN * 1.0))
+			ground_ok = ground_ok and not hit.is_empty() and arena.is_ancestor_of(hit.collider) and absf((hit.position as Vector3).y - (at.origin.y - GenSpawnStage.LIFT)) < 0.35
+			refill_ok = refill_ok and arena.has_refill_zone(k) and arena.in_refill_zone(k, at.origin + Vector3.UP * 0.1) \
+				and not arena.in_refill_zone(k, at.origin + Vector3(6.0, 0.1, 0.0))
+			var view := arena.respawn_view(k)
+			var chest := at.origin + Vector3.UP * (GenSpawnStage.VIEW_TARGET - GenSpawnStage.LIFT)
+			view_ok = view_ok and view.origin.is_equal_approx(record["view"]) and (-view.basis.z).dot((chest - view.origin).normalized()) > 0.999
+			ground_ok = ground_ok and arena.classify(at.origin) == MatchWorld.Zone.INSIDE
+		var lava_ground := true
+		for record: Dictionary in hazards:
+			var c: Vector3 = record["center"]
+			var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(c + Vector3.UP * 3.0, c + Vector3.DOWN * 1.0))
+			lava_ground = lava_ground and not hit.is_empty() and absf((hit.position as Vector3).y - c.y) < 0.05 and (hit.collider as Node).get_parent().name == "Bodies"
+		var probe := arena.spawn_transform(0).origin
+		timings.append("%s %.0f ms" % [family, arena.build_usec / 1000.0])
+		arena.queue_free()
+		await get_tree().process_frame
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+		var gone := space.intersect_ray(PhysicsRayQueryParameters3D.create(probe + Vector3.UP * 3.0, probe + Vector3.DOWN * 1.0)).is_empty() and WorldSync.world == null
+		if not (shapes_ok and look_ok and lava_ok and bounds_ok and spawn_ok and ground_ok and refill_ok and view_ok and lava_ground and gone):
+			problems.append("%s: shapes %s look %s lava %s bounds %s spawns %s ground %s refill %s view %s lava ground %s gone %s" % [family, shapes_ok, look_ok,
+				lava_ok, bounds_ok, spawn_ok, ground_ok, refill_ok, view_ok, lava_ground, gone])
+		built += 1
+	cfg.topology_weights = saved
+	check(problems.is_empty() and built == GenTopologyStage.FAMILY_IDS.size(),
+		"generated arena: every family builds its spawns, stations, views, lava, bounds, gravity, look and collision and leaves nothing after teardown (build %s)%s" % [", ".join(timings),
+		"" if problems.is_empty() else ": " + "; ".join(problems)])
+	# Repeated builds of the same arena: objects, nodes, resources and orphans return to the same
+	# counts (shared biome, lava and pad materials are created by the first build).
+	var again := ArenaGenerator.standard().generate(GenDescriptor.create(5301, 6))
+	var counts: Array = []
+	for cycle in 5:
+		var arena := (load(GeneratedArena.SCENE) as PackedScene).instantiate() as GeneratedArena
+		arena.setup(again.descriptor, again.definition)
+		add_child(arena)
+		await get_tree().physics_frame
+		arena.queue_free()
+		await get_tree().process_frame
+		await get_tree().physics_frame
+		counts.append([Performance.get_monitor(Performance.OBJECT_COUNT), Performance.get_monitor(Performance.OBJECT_NODE_COUNT),
+			Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT), Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)])
+	var steady: Array = counts[1]
+	var last: Array = counts[-1]
+	check(again.ok() and int(last[1]) == int(steady[1]) and int(last[2]) == int(steady[2]) and int(last[3]) == int(steady[3]) and int(last[0]) <= int(steady[0]) + 8,
+		"generated arena: five builds and teardowns of one arena leave the object, node, resource and orphan counts unchanged (%s)" % str(counts))
+	# Definitions the arena cannot build.
+	var good := again.definition
+	var refused := [good.merged({spawns = []}, true), good.merged({bounds = {center = Vector3.ZERO, size = Vector3(-1, 1, 1)}}, true),
+		good.merged({gravity = NAN}, true), good.merged({terrain = [{kind = "box"}]}, true), {biome = "grassland"}]
+	var reasons := refused.map(func(d: Dictionary) -> String: return GeneratedArena.definition_error(d))
+	check(GeneratedArena.definition_error(good) == "" and reasons.all(func(r: String) -> bool: return r != ""),
+		"generated arena: incomplete definitions are refused (%s)" % str(reasons))
+	# The default respawn view of a hand-made map: behind and above the spawn, looking at the chest.
+	var graybox := (load("res://world/graybox/graybox_arena.tscn") as PackedScene).instantiate() as MatchWorld
+	add_child(graybox)
+	var at0 := graybox.spawn_transform(0)
+	var v0 := graybox.respawn_view(0)
+	var target := at0.origin + Vector3.UP * (GenSpawnStage.VIEW_TARGET - GenSpawnStage.LIFT)
+	check(is_equal_approx(v0.origin.y - at0.origin.y, GenSpawnStage.VIEW_UP) and (v0.origin - at0.origin).dot(at0.basis.z) > 4.0
+		and (-v0.basis.z).dot((target - v0.origin).normalized()) > 0.999, "generated arena: the default respawn view of a hand-made map (%s)" % str(v0.origin - at0.origin))
+	graybox.queue_free()
+	await get_tree().process_frame
+	# ArenaLoader: generation off the frame (frames keep running), the same arena as a direct
+	# generation, reproduction of a resolved descriptor, scenes, cancel and refusals.
+	var request := GenDescriptor.create(5302, 4)
+	var direct := ArenaGenerator.standard().generate(request)
+	var outcome := await _load_arena({serial = 1, scene = GeneratedArena.SCENE, descriptor = request.to_bytes()})
+	var world := outcome[0] as GeneratedArena
+	check(world != null and outcome[1] == "" and world.descriptor.signature == direct.descriptor.signature and int(outcome[2]) >= 3
+		and float(outcome[3]) > 0.0 and world.generation_summary == world.generation_summary.strip_edges() and world.generation_summary.contains("seed "),
+		"generated arena: the loader generates on a worker while frames run (%d frames, %.0f ms generation, %.0f ms nodes) and builds the same arena" % [int(outcome[2]),
+			float(outcome[3]), float(outcome[4])])
+	if world != null:
+		world.free()
+	var replayed := await _load_arena({serial = 2, scene = GeneratedArena.SCENE, descriptor = direct.descriptor.to_bytes()})
+	check(replayed[0] is GeneratedArena and (replayed[0] as GeneratedArena).descriptor.signature == direct.descriptor.signature
+		and (replayed[0] as GeneratedArena).descriptor.attempt == direct.descriptor.attempt,
+		"generated arena: the loader reproduces a resolved descriptor (%s)" % str(replayed[1]))
+	if replayed[0] != null:
+		(replayed[0] as Node).free()
+	var scene_load := await _load_arena({serial = 3, scene = "res://world/graybox/graybox_arena.tscn"})
+	check(scene_load[0] is MatchWorld and not scene_load[0] is GeneratedArena and (scene_load[0] as Node).scene_file_path == "res://world/graybox/graybox_arena.tscn",
+		"generated arena: the loader loads a hand-made scene (%s)" % str(scene_load[1]))
+	if scene_load[0] != null:
+		(scene_load[0] as Node).free()
+	var bad_bytes := request.to_bytes()
+	bad_bytes[0] = 99
+	var bad := await _load_arena({serial = 4, scene = GeneratedArena.SCENE, descriptor = bad_bytes})
+	var missing := await _load_arena({serial = 5, scene = GeneratedArena.SCENE})
+	check(bad[0] == null and str(bad[1]).contains("descriptor") and missing[0] == null and str(missing[1]) != "",
+		"generated arena: the loader refuses a broken descriptor and a generated scene without one (%s | %s)" % [bad[1], missing[1]])
+	var emitted := [0]
+	var cancelled := ArenaLoader.new()
+	cancelled.finished.connect(func(_w: MatchWorld, _e: String) -> void: emitted[0] += 1)
+	add_child(cancelled)
+	cancelled.start({serial = 6, scene = GeneratedArena.SCENE, descriptor = GenDescriptor.create(5303, 8).to_bytes()})
+	await get_tree().process_frame
+	cancelled.cancel()
+	var waited := 0
+	var deadline := Time.get_ticks_msec() + 20000
+	while is_instance_valid(cancelled) and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+		waited += 1
+	check(not is_instance_valid(cancelled) and emitted[0] == 0 and WorldSync.world == null,
+		"generated arena: a cancelled load finishes its generation in the background, delivers nothing and frees itself (%d frames)" % waited)
+
+
+## Runs an ArenaLoader on `record`: [world or null, error, frames while loading, generation ms, nodes ms].
+func _load_arena(record: Dictionary) -> Array:
+	var loader := ArenaLoader.new()
+	var out: Array = [null, "", 0, 0.0, 0.0]
+	var done := [false]
+	loader.finished.connect(func(w: MatchWorld, e: String) -> void:
+		out[0] = w
+		out[1] = e
+		out[3] = loader.generate_ms
+		out[4] = loader.build_ms
+		done[0] = true)
+	add_child(loader)
+	loader.start(record)
+	var frames := 0
+	var deadline := Time.get_ticks_msec() + 20000
+	while not done[0] and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+		frames += 1
+	out[2] = frames
+	if not done[0]:
+		out[1] = "timed out"
+	return out

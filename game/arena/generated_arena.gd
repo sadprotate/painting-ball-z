@@ -1,0 +1,235 @@
+class_name GeneratedArena
+extends MatchWorld
+## PBZ-088 (PROCEDURAL_GENERATION.md §2.2, §3 step 9 and §15, GEN-15; generation.md "Arena
+## instantiation and teardown"): the match world of a generated arena, built from its descriptor
+## and definition. setup() creates every node before the arena enters the tree, so MatchWorld's
+## _ready finds its spawn points and refill zones like in a hand-made map:
+##   - "Look": the biome's environment, sun and outline (ArenaLook, PBZ-083);
+##   - "Terrain": render meshes and collision of the terrain pieces (TerrainBuilder, PBZ-078);
+##   - "Hazards": one lava surface per lethal record (HazardKit, PBZ-084; no collision: the ground
+##     below carries players; contact resolution is PBZ-099, the final lava look PBZ-180);
+##   - "SpawnPoints": one Marker3D per spawn slot in slot order, facing the main area (PBZ-085);
+##   - "RefillZones": the gas refill station of every slot (Area3D, group "refill_zone", meta
+##     `spawn_slot`, its box; geometric checks only, so monitoring is off);
+##   - "SpawnPads": a projected ring marking each station on the ground (development look until
+##     PBZ-139/PBZ-180);
+## and the elimination boundary (`playable_bounds` = the definition's bounds) and gravity
+## multiplier. Everything is seed-derived and identical on every peer; nothing here is networked.
+## Teardown is freeing the node: meshes, shapes and bodies belong to it (only the biome materials
+## and the hazard and pad materials are shared and kept, bounded by the number of biomes).
+
+const SCENE := "res://world/generated/generated_arena.tscn"
+## Lava surfaces sit this far above their ground (no z-fighting with the floor below).
+const LAVA_LIFT := 0.02
+const LAVA_COLOUR := Color(1.0, 0.36, 0.06)
+const LAVA_GLOW := Color(1.0, 0.28, 0.02)
+const PAD_COLOUR := Color(0.2, 0.85, 0.9, 0.75)
+## Pad decal: projected down from this height above the spawn over this depth.
+const PAD_HEIGHT := 0.6
+const PAD_DEPTH := 1.2
+
+static var _lava_material: StandardMaterial3D
+static var _pad_texture: GradientTexture2D
+
+## The resolved descriptor and definition this arena was built from.
+var descriptor: GenDescriptor
+var definition: Dictionary = {}
+## The lethal records (HazardKit) for the runtime (PBZ-099).
+var hazards: Array = []
+## Respawn countdown camera positions by slot (PBZ-085 `view`; the countdown view, PBZ-139).
+var spawn_views := PackedVector3Array()
+## The generation summary (GenResult.summary()) and the time the nodes took to build (µs).
+var generation_summary := ""
+var build_usec := 0
+
+
+## Builds the arena's nodes from `arena_definition`; call before adding the arena to the tree.
+## Returns "" or why the definition cannot be built (nothing is built then).
+func setup(arena_descriptor: GenDescriptor, arena_definition: Dictionary, summary := "") -> String:
+	var started := Time.get_ticks_usec()
+	var problem := definition_error(arena_definition)
+	if problem != "":
+		return problem
+	descriptor = arena_descriptor
+	definition = arena_definition
+	generation_summary = summary
+	var biome := str(definition["biome"])
+	var pieces: Array = definition["terrain"]
+	playable_bounds = GenGeometry.bounds_aabb(definition["bounds"])
+	gravity_multiplier = float(definition.get("gravity", 1.0))
+	var span := GenGeometry.terrain_aabb(pieces).size
+	add_child(ArenaLook.build(biome, maxf(span.x, span.z)))
+	var terrain := TerrainBuilder.build(pieces, ArenaLook.materials(biome))
+	if terrain == null:
+		return "terrain could not be built"
+	add_child(terrain)
+	hazards = definition["hazards"]
+	add_child(_hazard_nodes(hazards))
+	_spawn_nodes(definition["spawns"])
+	set_meta(&"arena_stats", {pieces = pieces.size(), hazards = hazards.size(), spawns = spawn_points_count()})
+	build_usec = Time.get_ticks_usec() - started
+	return ""
+
+
+## Why `d` cannot be built as an arena ("" when it can): the records this node reads.
+static func definition_error(d: Dictionary) -> String:
+	if not d.get("biome") is String or not d.get("terrain") is Array or not d.get("hazards") is Array \
+			or not d.get("spawns") is Array or not d.get("bounds") is Dictionary:
+		return "arena definition incomplete"
+	var problem := TerrainKit.terrain_error(d["terrain"])
+	if problem != "":
+		return "terrain: " + problem
+	problem = HazardKit.hazards_error(d["hazards"])
+	if problem != "":
+		return "hazards: " + problem
+	var bounds: Dictionary = d["bounds"]
+	if not bounds.get("center") is Vector3 or not bounds.get("size") is Vector3 or not (bounds["center"] as Vector3).is_finite() \
+			or not (bounds["size"] as Vector3).is_finite() or (bounds["size"] as Vector3).x <= 0.0 or (bounds["size"] as Vector3).y <= 0.0 \
+			or (bounds["size"] as Vector3).z <= 0.0:
+		return "bounds malformed"
+	var gravity: Variant = d.get("gravity", 1.0)
+	if not (gravity is float or gravity is int) or not is_finite(float(gravity)) or float(gravity) <= 0.0:
+		return "gravity malformed"
+	var spawns: Array = d["spawns"]
+	if spawns.is_empty() or spawns.size() > Session.SPAWN_COUNT:
+		return "spawn count %d" % spawns.size()
+	for k in spawns.size():
+		var s: Variant = spawns[k]
+		if not s is Dictionary or int((s as Dictionary).get("slot", -1)) != k or not (s as Dictionary).get("position") is Vector3 \
+				or not ((s as Dictionary)["position"] as Vector3).is_finite() or not ((s as Dictionary).get("yaw") is float or (s as Dictionary).get("yaw") is int) \
+				or not (s as Dictionary).get("view") is Vector3 or not (s as Dictionary).get("refill") is Dictionary \
+				or not ((s as Dictionary)["refill"] as Dictionary).get("center") is Vector3 or not ((s as Dictionary)["refill"] as Dictionary).get("size") is Vector3:
+			return "spawn %d malformed" % k
+	return ""
+
+
+func spawn_points_count() -> int:
+	var holder := get_node_or_null("SpawnPoints")
+	return holder.get_child_count() if holder else 0
+
+
+## PBZ-088: the countdown camera of spawn `index`: the generated view position, looking at the
+## character's chest.
+func respawn_view(index: int) -> Transform3D:
+	if spawn_views.is_empty():
+		return super.respawn_view(index)
+	var slot := posmod(index, spawn_views.size())
+	var target := spawn_transform(slot).origin + Vector3.UP * (GenSpawnStage.VIEW_TARGET - GenSpawnStage.LIFT)
+	return _looking_at(spawn_views[slot], target)
+
+
+## "temple · 96 m · 0000-0007-BF6HA" (diagnostics).
+func describe() -> String:
+	if definition.is_empty():
+		return "not built"
+	return "%s %s · %s m · seed %s%s" % [str(definition["biome"]), str((definition["topology"] as Dictionary).get("family", "?")) if definition.get("topology") is Dictionary else "?",
+		str((definition["size"] as Dictionary).get("diameter", "?")) if definition.get("size") is Dictionary else "?",
+		GenDescriptor.seed_text(descriptor.seed_value) if descriptor != null else "?", " · fallback" if descriptor != null and descriptor.fallback else ""]
+
+
+func _hazard_nodes(records: Array) -> Node3D:
+	var root := Node3D.new()
+	root.name = "Hazards"
+	for record: Dictionary in records:
+		var ring := PackedVector2Array()
+		for p: Vector2 in record["points"]:
+			ring.append(p)
+		var indices := Geometry2D.triangulate_polygon(ring)
+		if indices.is_empty():
+			continue  # validated records always triangulate; never block an arena on a look
+		var y := (record["center"] as Vector3).y + LAVA_LIFT
+		var vertices := PackedVector3Array()
+		var normals := PackedVector3Array()
+		for i in indices:
+			vertices.append(Vector3(ring[i].x, y, ring[i].y))
+			normals.append(Vector3.UP)
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = vertices
+		arrays[Mesh.ARRAY_NORMAL] = normals
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		var surface := MeshInstance3D.new()
+		surface.name = "Lava_%s" % str(record["id"])
+		surface.mesh = mesh
+		surface.material_override = lava_material()
+		surface.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		surface.set_meta(&"hazard_id", str(record["id"]))
+		root.add_child(surface)
+	return root
+
+
+func _spawn_nodes(records: Array) -> void:
+	var points := Node3D.new()
+	points.name = "SpawnPoints"
+	var zones := Node3D.new()
+	zones.name = "RefillZones"
+	var pads := Node3D.new()
+	pads.name = "SpawnPads"
+	spawn_views.clear()
+	for record: Dictionary in records:
+		var k := int(record["slot"])
+		var marker := Marker3D.new()
+		marker.name = "Spawn%d" % (k + 1)
+		marker.transform = Transform3D(Basis(Vector3.UP, float(record["yaw"])), record["position"])
+		points.add_child(marker)
+		var refill: Dictionary = record["refill"]
+		var zone := Area3D.new()
+		zone.name = "RefillZone%d" % (k + 1)
+		zone.position = refill["center"]
+		zone.collision_layer = 0
+		zone.collision_mask = 2  # player
+		zone.monitoring = false
+		zone.monitorable = false
+		zone.set_meta(&"spawn_slot", k)
+		zone.add_to_group(&"refill_zone", true)
+		var shape := CollisionShape3D.new()
+		shape.name = "Shape"
+		var box := BoxShape3D.new()
+		box.size = refill["size"]
+		shape.shape = box
+		zone.add_child(shape)
+		zones.add_child(zone)
+		var pad := Decal.new()
+		pad.name = "Pad%d" % (k + 1)
+		var size: Vector3 = refill["size"]
+		pad.size = Vector3(size.x, PAD_DEPTH, size.z)
+		pad.position = (record["position"] as Vector3) + Vector3.UP * (PAD_HEIGHT - PAD_DEPTH * 0.5)
+		pad.texture_albedo = pad_texture()
+		pad.modulate = PAD_COLOUR
+		pad.cull_mask = TerrainBuilder.RENDER_LAYER  # the ground only, never characters standing on it
+		pads.add_child(pad)
+		spawn_views.append(record["view"])
+	add_child(points)
+	add_child(zones)
+	add_child(pads)
+
+
+## The shared lava look (development look until PBZ-180): bright paint-lava that glows.
+static func lava_material() -> StandardMaterial3D:
+	if _lava_material == null:
+		_lava_material = StandardMaterial3D.new()
+		_lava_material.albedo_color = LAVA_COLOUR
+		_lava_material.emission_enabled = true
+		_lava_material.emission = LAVA_GLOW
+		_lava_material.emission_energy_multiplier = 1.6
+		_lava_material.roughness = 0.35
+		_lava_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return _lava_material
+
+
+## A soft ring (transparent centre and outside) for the refill station decals.
+static func pad_texture() -> GradientTexture2D:
+	if _pad_texture == null:
+		var gradient := Gradient.new()
+		gradient.offsets = PackedFloat32Array([0.0, 0.62, 0.72, 0.86, 0.94, 1.0])
+		gradient.colors = PackedColorArray([Color(1, 1, 1, 0.12), Color(1, 1, 1, 0.12), Color(1, 1, 1, 0.9), Color(1, 1, 1, 0.9),
+			Color(1, 1, 1, 0.0), Color(1, 1, 1, 0.0)])
+		_pad_texture = GradientTexture2D.new()
+		_pad_texture.gradient = gradient
+		_pad_texture.fill = GradientTexture2D.FILL_RADIAL
+		_pad_texture.fill_from = Vector2(0.5, 0.5)
+		_pad_texture.fill_to = Vector2(1.0, 0.5)
+		_pad_texture.width = 128
+		_pad_texture.height = 128
+	return _pad_texture

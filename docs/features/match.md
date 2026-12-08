@@ -99,17 +99,17 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 
 ## Arena lifecycle (PBZ-179)
 
-**Purpose (GAME.md §3, PROCEDURAL_GENERATION.md pre-round loading policy, SES-02, GEN-15, GEN-17, NET-06):** every round is played in its own arena; between rounds every peer replaces its match world without leaving the match, behind a load barrier with a timeout. M05 makes the arena a generated one (descriptor: seed and generator, PBZ-075 to PBZ-089); until then each arena is a fresh instance of the match scene (`game/match_scene`).
+**Purpose (GAME.md §3, PROCEDURAL_GENERATION.md pre-round loading policy, SES-02, GEN-15, GEN-17, NET-06):** every round is played in its own arena; between rounds every peer replaces its match world without leaving the match, behind a load barrier with a timeout. Since PBZ-088 each arena is a generated one (the match scene is `GeneratedArena.SCENE`): the host gives it a generation descriptor and every peer builds it (generation.md "Arena instantiation and teardown"); with a hand-made match scene (the graybox fixture) each arena is a fresh instance of that scene.
 
 **Files:**
 | File | Content |
 | --- | --- |
 | `game/match/match_arena.gd` (autoload `MatchArena`, a `GameSystem` after `MatchPhases`) | The current arena, its load barrier and timeout, late loaders, placement at the spawns; section `match_arena` |
-| `ui/app.gd` (`_on_arena_requested`), e2e harness (`_load_arena_without_app`) | World loaders: drop the match world, build the new arena, `MatchArena.report_loaded(serial)` |
+| `ui/app.gd` (`_load_world`, `_on_arena_requested`), e2e harness (`_build_world_without_app`) | World loaders: drop the match world, build the new arena through `ArenaLoader` (PBZ-088), `MatchArena.report_loaded(serial)` |
 | `net/world_sync.gd` | `world_changed`, `arena_tag`, `map_identity()`, the teleport carry, the in-play gates on movement states |
 
 **Sequence:**
-- Host: every LOADING phase creates the next arena: `serial` (monotonic for the session), the round serial and the scene. The match's first round (Session LOADING: start or restart) is `initial`: the match load builds it, its barrier is the inherited all-loaded barrier (Session ACTIVE), and then every connected player counts as loaded.
+- Host: every LOADING phase creates the next arena: `serial` (monotonic for the session), the round serial, the scene, the match (`Session.match_id`) and, for generated arenas, the generation request (PBZ-088): a new random seed (`GenDescriptor.random_seed`; developer `--arena-seed=<seed>` or `MatchArena.test_seed`: that seed for the session's first arena and the next seeds for the later ones) for the connected players who are not away (2–8). The match load builds the current match's record (`match_arena()`), waiting for it when the match scene is generated. The match's first round (Session LOADING: start or restart) is `initial`: the match load builds it, its barrier is the inherited all-loaded barrier (Session ACTIVE), and then every connected player counts as loaded.
 - Later rounds: the host publishes the new arena. Every peer emits `arena_replaced`, which resets projectiles in flight, hoppers and gas (full again), accuracy chains and fall attribution, and gives every player a new life on the host (combat.md, equipment.md). It then emits `arena_requested`: the world loader drops the match world (`WorldSync.detach_world`), builds the new one and calls `report_loaded(serial)`. A client tells the host (`_rpc_loaded`: reliable, rate-limited, serial validated, identity from the sender).
 - Barrier (`barrier_passed`, host; `MatchPhases.arena_ready`): the host's own world first (it simulates the round), then every connected player who is not away. Otherwise the timeout `arena_load_timeout_seconds` (45 s, BALANCE.md §2; developer `--arena-timeout=S`) releases the round: the players still loading are recorded as `late` (warning log), and the round starts without them.
 - A player whose world does not hold the current arena is not in play (`in_play`): the host ignores its movement states, and Combat neither hits nor pushes it. Its own PC sends no states until its world holds the arena (`world_current`). When it reports, it joins the round (`late_loads`, log) like a returning participant, never as a late join.
@@ -118,7 +118,7 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 
 **Arena identity:** `WorldSync.map_identity()` is the scene path plus `#a<serial>` of the arena this peer's world holds; snapshot envelopes carry it as `map`. A late-join or reconnection snapshot of another arena is applied with its session scope only: the world comes from the joiner's own load. A host takeover whose handover snapshot names another arena continues the world from its own replica (log "World continues from this PC's replica …").
 
-**Authority and replication:** host-authoritative. Wire form `{a serial, r round serial, s scene, i initial, l loaded users, d released, t late users}`: reliable, under 1 KB with eight players, one message. It is validated by `MatchArena.validate` (ranges, a `res://….tscn` scene, booleans, at most 64 valid user ids per list), and older serials are ignored.
+**Authority and replication:** host-authoritative. Wire form `{a serial, r round serial, s scene, i initial, l loaded users, d released, t late users, g descriptor bytes, m match}` (`g`, `m` since PBZ-088, section version 2): reliable, under 1 KB with eight players and a resolved descriptor, one message. It is validated by `MatchArena.validate` (ranges, a `res://….tscn` scene, booleans, at most 64 valid user ids per list, an empty or decodable descriptor of at most 128 bytes, a match id), and older serials are ignored.
 
 **Recovery:** section `match_arena` (SESSION, after `match_phases`).
 - A new host continues the same arena with its own timeout window, and the players the previous host had marked loaded keep their places.
@@ -127,7 +127,7 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 - A reconnecting PC tags its world with the current arena as soon as it holds both (its world and the arena state, in either order), so the world sections of its recovery snapshot apply; a player who was still loading when it dropped is placed at its spawn when it returns.
 
 **Diagnostics:**
-- F3: "Arena: arena 3 (round 3, graybox_arena.tscn) · this PC ready · loaded 2 · waiting for Bob · released · 1 late · map graybox_arena.tscn#a3".
+- F3: "Arena: arena 3 (round 3, seed 0000-0000-0080C) · this PC ready · loaded 2 · waiting for Bob · released · 1 late · map generated_arena.tscn#a3" (a hand-made scene shows its file name instead of the seed).
 - HUD loading line (placeholder until PBZ-148): "Round 3 of 10 · preparing the arena · waiting for Bob".
 - Logs: `[match] Arena N for round serial R: …`, `Loading arena N …`, the timeout warning, and "… loaded arena N late and joins the round."
 
@@ -151,7 +151,7 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
   - no hold correction from old-arena states;
   - the lobby clears the arena.
 
-  The impairment (`--net-impair`) delays movement messages only, not the reliable load reports.
+  The impairment (`--net-impair`) delays movement messages only, not the reliable load reports. Since PBZ-088 it plays the graybox fixture (`--match-scene` set by the harness); generated arenas per round: the `gen` pair (generation.md "Arena instantiation and teardown").
 - Not covered here: a slow load through the real App loader (the App path runs only for the match load in `gameplay_ui`, whose rounds last an hour); reconnection and host changes in a later arena (the recovery and migration groups play in the first arena; the M07 recovery tasks cover the phases); a slow client PC over real EOS: HUMAN TEST REQUIRED.
 
 **Decisions:** PBZ-179:

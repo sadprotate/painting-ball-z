@@ -22,8 +22,8 @@ var _dialogs: Control
 var _screen: Control
 var _screen_kind := ""
 var _world: Node
-var _loading_world := false
-var _world_path := ""
+var _loader: ArenaLoader  # PBZ-088: the world being built (null = none)
+var _awaiting_arena := false  # PBZ-088: a generated match load waits for its arena record
 var _arena_serial := 0  # PBZ-179: the arena the world being loaded is for (0: the match load)
 var _escape_menu: EscapeMenu
 var _settings: SettingsPanel
@@ -74,6 +74,7 @@ func _ready() -> void:
 	Session.recovery_node.transfer_finished.connect(func(_ok: bool, text: String) -> void: Session.local_notice(text))
 	Session.state_changed.connect(_on_session_state)
 	MatchArena.arena_requested.connect(_on_arena_requested)
+	MatchArena.arena_changed.connect(_on_arena_known)
 	_on_session_state(Session.state)
 	if Profile.startup_error != "":
 		ModalDialog.ask(_dialogs, "Profile", Profile.startup_error, ["OK"])
@@ -91,11 +92,6 @@ func _ready() -> void:
 		if arg.begins_with("--smoke-exit="):
 			# Test aid: start normally, then leave through the regular exit path after N seconds.
 			get_tree().create_timer(arg.get_slice("=", 1).to_float()).timeout.connect(quit_app)
-
-
-func _process(_delta: float) -> void:
-	if _loading_world:
-		_poll_world_load()
 
 
 func _notification(what: int) -> void:
@@ -212,7 +208,7 @@ func _on_session_state(state: Session.State) -> void:
 		Session.State.STARTING, Session.State.LOADING:
 			_close_player_panel()
 			_show_progress("Loading match", "Cancel", "", true)
-			if is_instance_valid(_world) and not _loading_world:
+			if is_instance_valid(_world) and _loader == null:
 				_unload_world()  # host restart: drop the old match, load a fresh one
 			_load_world()
 		Session.State.ACTIVE:
@@ -450,33 +446,58 @@ func _update_mouse() -> void:
 
 ## The match load (Session LOADING): the match scene, reported to Session. PBZ-179: a new round's
 ## arena (`arena_serial` > 0): its scene, reported to MatchArena.
-func _load_world(path := "", arena_serial := 0) -> void:
-	if _world != null or _loading_world:
+## Builds the match world (ArenaLoader, PBZ-088). `arena`: the record of a round change
+## (MatchArena.current_arena()); empty for the match load, which builds the current match's arena
+## record when there is one, waits for it when the match scene is generated, or else loads the
+## project's match scene (game/match_scene). `arena_serial` > 0 reports a round change's arena.
+func _load_world(arena := {}, arena_serial := 0) -> void:
+	if _world != null or _loader != null:
 		return
-	_loading_world = true
-	_world_path = path if path != "" else Session.world_scene()
+	var record := arena
+	if record.is_empty():
+		record = MatchArena.match_arena()
+		if record.is_empty():
+			if ArenaLoader.is_generated(Session.world_scene()):
+				_awaiting_arena = true  # the host's arena record follows (_on_arena_known)
+				return
+			record = {scene = Session.world_scene()}
+	_awaiting_arena = false
 	_arena_serial = arena_serial
-	AppLog.info("app", "Loading the match scene %s%s." % [_world_path, (" (arena %d)" % arena_serial) if arena_serial > 0 else ""])
-	ResourceLoader.load_threaded_request(_world_path)
+	AppLog.info("app", "Loading the match world: %s%s." % [str(record.get("scene", "")) if (record.get("descriptor", PackedByteArray()) as PackedByteArray).is_empty()
+		else "generated arena " + MatchArena.arena_name(), (" (arena %d)" % arena_serial) if arena_serial > 0 else ""])
+	_loader = ArenaLoader.new()
+	_loader.finished.connect(_on_world_built)
+	add_child(_loader)
+	_loader.start(record)
+
+
+## PBZ-088: the current match's arena record arrived while its match load waited for it.
+func _on_arena_known() -> void:
+	if _awaiting_arena and Session.state in [Session.State.STARTING, Session.State.LOADING] and not MatchArena.match_arena().is_empty():
+		_awaiting_arena = false
+		_load_world()
 
 
 ## PBZ-179: a new round's arena replaces the match world while the match continues.
 func _on_arena_requested(arena: Dictionary) -> void:
 	_unload_world()
-	_load_world(str(arena.get("scene", "")), int(arena.get("serial", 0)))
+	_load_world(arena, int(arena.get("serial", 0)))
 
 
-func _poll_world_load() -> void:
-	var status := ResourceLoader.load_threaded_get_status(_world_path)
-	if status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+func _on_world_built(world: MatchWorld, error: String) -> void:
+	var loader := _loader
+	_loader = null
+	if error != "" or world == null:
+		AppLog.error("app", "The match world could not be built: %s" % error)
+		Session.leave(error if error != "" else "The match scene could not be loaded.")
 		return
-	_loading_world = false
-	if status != ResourceLoader.THREAD_LOAD_LOADED:
-		AppLog.error("app", "Match scene '%s' (project setting game/match_scene) failed to load (status %d)." % [_world_path, status])
-		Session.leave("The match scene could not be loaded.")
-		return
-	var scene := ResourceLoader.load_threaded_get(_world_path) as PackedScene
-	_world = scene.instantiate()
+	if world is GeneratedArena:
+		var arena := world as GeneratedArena
+		AppLog.info("app", "Arena built: %s · generation %.0f ms (worker) · nodes %.0f ms." % [arena.generation_summary,
+			loader.generate_ms if loader else 0.0, loader.build_ms if loader else 0.0])
+		if loader and loader.result and loader.result.notice() != "":
+			AppLog.warn("app", loader.result.notice())
+	_world = world
 	_world_root.add_child(_world)
 	if _arena_serial > 0:
 		MatchArena.report_loaded(_arena_serial)
@@ -485,7 +506,10 @@ func _poll_world_load() -> void:
 
 
 func _unload_world() -> void:
-	_loading_world = false
+	_awaiting_arena = false
+	if _loader != null:
+		_loader.cancel()  # its generation finishes in the background and is discarded
+		_loader = null
 	if is_instance_valid(_world):
 		_world.queue_free()
 	_world = null

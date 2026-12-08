@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://game/arena/generated_arena.gd" id="1_5ixc5"]
+
+[node name="GeneratedArena" type="Node3D" unique_id=597651140]
+script = ExtResource("1_5ixc5")

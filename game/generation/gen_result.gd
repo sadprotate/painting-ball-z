@@ -25,10 +25,12 @@ var work_spent := 0
 var stage_work := {}
 var stream_draws := {}
 var notes: PackedStringArray = []
-## PBZ-087 diagnostics (wall time, never part of the definition or of determinism): the whole
-## generate()/reproduce() call and each candidate run, in the order they ran (µs).
+## PBZ-087 diagnostics: the wall time of the generate()/reproduce() call (µs), set by the caller
+## that timed it (ArenaLoader, GenSweep; 0 = not timed): generation code reads no clock at all
+## (test_gen_streams), so time can never influence an arena. Work units of each candidate run, in
+## the order they ran (deterministic).
 var elapsed_usec := 0
-var candidate_usec := PackedInt64Array()
+var candidate_work := PackedInt64Array()
 
 
 func ok() -> bool:
@@ -70,7 +72,8 @@ func rejections_by_stage() -> Array:
 
 
 ## One line for F3 and the log: "seed 0000-0000-0001R · 4 players · candidate 2 (2 rejected:
-## spawns ×1, reach ×1) · 182 ms · work 412 k" (failed: the error instead of the candidate).
+## spawns ×1, reach ×1) · work 412 k · 182 ms" (failed: the error instead of the candidate; the
+## time only when the caller timed the call).
 func summary() -> String:
 	var outcome := ""
 	match status:
@@ -87,17 +90,18 @@ func summary() -> String:
 		outcome += " (%d rejected: %s)" % [rejections.size(), ", ".join(parts)]
 	var seed_text := GenDescriptor.seed_text(descriptor.seed_value) if descriptor != null else "none"
 	var players := descriptor.players if descriptor != null else 0
-	return "seed %s · %d players · %s · %.0f ms · work %d k" % [seed_text, players, outcome, elapsed_usec / 1000.0, roundi(work_spent / 1000.0)]
+	var timed := (" · %.0f ms" % (elapsed_usec / 1000.0)) if elapsed_usec > 0 else ""
+	return "seed %s · %d players · %s · work %d k%s" % [seed_text, players, outcome, roundi(work_spent / 1000.0), timed]
 
 
-## The full diagnostic report (F5 and the log): the summary, every rejection with its candidate
-## time, the accepted candidate's stage notes and work per stage.
+## The full diagnostic report (F5 and the log): the summary, every rejection with its candidate's
+## work, the accepted candidate's stage notes and work per stage.
 func report() -> PackedStringArray:
 	var lines: PackedStringArray = [summary()]
 	for k in rejections.size():
 		var r: Dictionary = rejections[k]
-		lines.append("  rejected %s · %s: %s (%.0f ms)" % ["fallback" if r.fallback else "candidate %d" % r.attempt, r.stage, r.reason,
-			candidate_usec[k] / 1000.0 if k < candidate_usec.size() else 0.0])
+		lines.append("  rejected %s · %s: %s (work %d)" % ["fallback" if r.fallback else "candidate %d" % r.attempt, r.stage, r.reason,
+			candidate_work[k] if k < candidate_work.size() else 0])
 	for note in notes:
 		lines.append("  %s" % note)
 	if not stage_work.is_empty():

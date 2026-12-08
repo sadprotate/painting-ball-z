@@ -4,7 +4,9 @@ extends GameSystem
 ## replaced between rounds without leaving the match, with a load barrier and its timeout.
 ##
 ## Host: every round's LOADING phase (MatchPhases) gets a new arena (`serial`, monotonic for the
-## session) with its descriptor (for now the match scene; M05 adds the seed and generator). The
+## session) with its scene and, for generated arenas (PBZ-088: the match scene is
+## GeneratedArena.SCENE), its generation descriptor: a new random seed per arena (developer
+## `--arena-seed=<seed>`: that seed, then the next ones) for the number of connected players. The
 ## first round of a match is loaded by the match load itself (Session LOADING and its all-loaded
 ## barrier: `initial`). Later rounds: every peer drops its match world and builds the new arena
 ## (`arena_requested`, handled by the world loader: App or the test harness), then reports it
@@ -21,14 +23,19 @@ extends GameSystem
 ## teleport sequence (carried over from the previous world): states sent from the old arena carry
 ## an older sequence and are ignored, so nothing of the old arena moves anyone in the new one.
 ##
+## PBZ-088: the record also carries the match it belongs to (Session.match_id), so a world loader
+## starting a match load can tell the current match's arena from the previous match's
+## (current_arena(), match_arena()); ArenaLoader builds a generated arena from the descriptor on
+## every peer (PBZ-089 replicates the host's resolved result and handles mismatches).
+##
 ## Recovery (section "match_arena", after "match_phases"): a new host continues with the same
 ## arena (a migration during loading resumes the same descriptor), restarts the timeout window,
 ## and loads it itself if its own world is older; clients report their loaded arena again to a new
 ## host. Snapshot envelopes carry the arena identity (WorldSync.map_identity()): world state of
 ## another arena is never applied.
 
-## Every peer: replace the match world with this arena now ({serial, round, scene}); the loader
-## calls report_loaded(serial) once it is in place.
+## Every peer: replace the match world with this arena now (current_arena(): {serial, round,
+## scene, descriptor, match}); the loader calls report_loaded(serial) once it is in place.
 signal arena_requested(arena: Dictionary)
 ## Every peer: a new arena replaces the previous one for a round change (not the match load);
 ## what belonged to the old world resets.
@@ -40,13 +47,23 @@ const SECTION := "match_arena"
 const MAX_SERIAL := 1 << 40
 const MAX_SCENE_PATH := 256
 const MAX_TRACKED := 64
+const MAX_MATCH_ID := 1 << 31
+
+## PBZ-088 developer and test aid: the seed of the session's first generated arena (each later
+## arena takes the next seed), from `--arena-seed=<seed code, number or phrase>` in developer mode;
+## -1 = a random seed per arena (the normal rule).
+static var test_seed := _cli_seed()
 
 ## Arena instances in this session (0 = none yet); the current arena's id.
 var serial := 0
 ## GameState round serial the arena belongs to.
 var round_id := 0
-## The arena's scene (M05: plus seed and generator version).
+## The arena's scene (GeneratedArena.SCENE for generated arenas).
 var scene := ""
+## PBZ-088: the generation descriptor (GenDescriptor bytes; empty for a hand-made scene).
+var descriptor := PackedByteArray()
+## PBZ-088: the match (Session.match_id) this arena belongs to.
+var match_id := 0
 ## Loaded by the match load (Session LOADING and its barrier) instead of a round change.
 var initial := false
 ## Users whose world holds the current arena (the host's view, replicated for the status display).
@@ -80,8 +97,14 @@ func _section_depends() -> Array:
 	return ["session", "game_ids", "match_phases"]
 
 
+## 2: PBZ-088 added the descriptor and the match.
+func _section_version() -> int:
+	return 2
+
+
 func _capture_state() -> Variant:
-	return {a = serial, r = round_id, s = scene, i = initial, l = loaded.duplicate(), d = released, t = late.duplicate()}
+	return {a = serial, r = round_id, s = scene, i = initial, l = loaded.duplicate(), d = released, t = late.duplicate(),
+		g = descriptor, m = match_id}
 
 
 func _validate_state(data: Variant) -> String:
@@ -99,6 +122,11 @@ static func validate(data: Variant) -> String:
 		return "arena scene malformed"
 	if typeof(d.get("i")) != TYPE_BOOL or typeof(d.get("d")) != TYPE_BOOL:
 		return "arena flags malformed"
+	if not Wire.is_int_in(d.get("m"), 0, MAX_MATCH_ID):
+		return "arena match malformed"
+	if not d.get("g") is PackedByteArray or (d.g as PackedByteArray).size() > GenDescriptor.MAX_BYTES \
+			or (not (d.g as PackedByteArray).is_empty() and GenDescriptor.decode_error(d.g) != ""):
+		return "arena descriptor malformed"
 	for key: String in ["l", "t"]:
 		if not d.get(key) is Array or (d[key] as Array).size() > MAX_TRACKED:
 			return "arena player list malformed"
@@ -116,6 +144,8 @@ func _restore_state(data: Variant, as_host: bool) -> void:
 	serial = int(d.a)
 	round_id = int(d.r)
 	scene = str(d.s)
+	descriptor = (d.g as PackedByteArray).duplicate()
+	match_id = int(d.m)
 	initial = bool(d.i)
 	loaded.assign((d.l as Array).map(func(u: Variant) -> String: return str(u)))
 	released = bool(d.d)
@@ -141,6 +171,8 @@ func _reset_state() -> void:
 	serial = 0
 	round_id = 0
 	scene = ""
+	descriptor = PackedByteArray()
+	match_id = 0
 	initial = false
 	loaded.clear()
 	released = false
@@ -183,12 +215,35 @@ func timeout_ms() -> int:
 	return roundi(MatchPhases.timing("arena", Balance.active().arena_load_timeout_seconds) * 1000.0)
 
 
+## The current arena for a world loader: {serial, round, scene, descriptor, match} ({} = none).
+func current_arena() -> Dictionary:
+	if serial == 0:
+		return {}
+	return {serial = serial, round = round_id, scene = scene, descriptor = descriptor, match = match_id}
+
+
+## The current arena when it belongs to the match this PC is in (Session.match_id), else {}: a
+## match load waits for it instead of building the previous match's arena.
+func match_arena() -> Dictionary:
+	if serial == 0 or match_id == 0 or match_id != Session.match_id:
+		return {}
+	return current_arena()
+
+
+## "seed 0000-0007-BF6HA" for a generated arena, else the scene's file name.
+func arena_name() -> String:
+	if descriptor.is_empty():
+		return scene.get_file()
+	var d := GenDescriptor.from_bytes(descriptor)
+	return "seed %s" % GenDescriptor.seed_text(d.seed_value) if d != null else "seed ?"
+
+
 ## "arena 3 (round 3, graybox_arena.tscn) · this PC ready · loaded 2 · waiting for Bob" (F3).
 func describe() -> String:
 	if serial == 0:
 		return "none"
 	var names := waiting_text()
-	return "arena %d (round %d, %s%s) · this PC %s · loaded %d%s%s%s" % [serial, round_id, scene.get_file(),
+	return "arena %d (round %d, %s%s) · this PC %s · loaded %d%s%s%s" % [serial, round_id, arena_name(),
 		", match load" if initial else "", "ready" if local_serial == serial else "loading", loaded.size(),
 		(" · waiting for " + names) if names != "" else "", " · released" if released else "",
 		(" · %d late" % late.size()) if not late.is_empty() else ""]
@@ -232,8 +287,8 @@ func _request_local() -> void:
 	_pending = serial
 	if Session.is_host:
 		WorldSync.carry_teleports()
-	AppLog.info("match", "Loading arena %d (round serial %d)." % [serial, round_id])
-	arena_requested.emit({serial = serial, round = round_id, scene = scene})
+	AppLog.info("match", "Loading arena %d (round serial %d, %s)." % [serial, round_id, arena_name()])
+	arena_requested.emit(current_arena())
 
 
 ## Every peer: a newer arena than this peer had. A round change (not the match load) resets what
@@ -303,6 +358,8 @@ func _host_new_arena(is_initial: bool) -> void:
 	serial = mini(serial + 1, MAX_SERIAL)
 	round_id = GameState.round_id()
 	scene = Session.world_scene()
+	match_id = Session.match_id
+	descriptor = _next_descriptor() if ArenaLoader.is_generated(scene) else PackedByteArray()
 	initial = is_initial
 	loaded.clear()
 	late.clear()
@@ -310,7 +367,8 @@ func _host_new_arena(is_initial: bool) -> void:
 	released = false
 	_began_at = Time.get_ticks_msec()
 	stats.arenas += 1
-	AppLog.info("match", "Arena %d for round serial %d: %s%s." % [serial, round_id, scene, " (match load)" if initial else ""])
+	AppLog.info("match", "Arena %d for round serial %d: %s%s." % [serial, round_id, scene if descriptor.is_empty() else arena_name(),
+		" (match load)" if initial else ""])
 	publish()
 	if not initial:
 		arena_replaced.emit(serial)
@@ -388,3 +446,23 @@ func _rpc_loaded(arena_serial: Variant) -> void:
 
 func _name(user: String) -> String:
 	return str(Session.roster.get(user, {}).get("name", "a player"))
+
+
+## Host, PBZ-088: the generation request of a new arena: a random seed (or the developer seed
+## sequence) for the connected players (2–8; the size weighting input, GenDescriptor.players).
+func _next_descriptor() -> PackedByteArray:
+	var players := 0
+	for entry: Dictionary in Session.roster_list():
+		if not bool(entry.get("away", false)):
+			players += 1
+	var seed_value := GenDescriptor.random_seed()
+	if test_seed >= 0:
+		seed_value = (test_seed + maxi(serial - 1, 0)) & GenDescriptor.SEED_MAX
+	return GenDescriptor.create(seed_value, clampi(players, GenDescriptor.MIN_PLAYERS, GenDescriptor.MAX_PLAYERS)).to_bytes()
+
+
+static func _cli_seed() -> int:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--arena-seed=") and Product.developer_mode():
+			return GenDescriptor.parse_seed(arg.get_slice("=", 1))
+	return -1

@@ -93,7 +93,7 @@ project/assembly_name="PBZ"
 
 balance_config="res://game/balance/default_balance.tres"
 controller_enabled=true
-match_scene="res://world/graybox/graybox_arena.tscn"
+match_scene="res://world/generated/generated_arena.tscn"
 player_config="res://game/player/default_player_config.tres"
 player_send_rate=20.0
 prop_send_rate=20.0

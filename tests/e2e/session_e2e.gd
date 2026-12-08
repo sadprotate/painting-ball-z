@@ -29,12 +29,18 @@ extends Node
 
 ## The inherited demonstration map (test fixture since PBZ-010), for roles that use its entities.
 const TEST_MAP := "res://tests/fixtures/test_map/test_map.tscn"
+## PBZ-088: generated arenas are the match scene; the map-agnostic gameplay roles keep the static
+## graybox arena, whose measured layout their checks rely on.
+const GRAYBOX_MAP := "res://world/graybox/graybox_arena.tscn"
 
 var _args := {}
 var _chat: Array[String] = []
 var _world: Node
 ## PBZ-179: arena serial -> seconds this test instance waits before loading that arena (a slow PC).
 var _arena_delays: Dictionary = {}
+## PBZ-088: the world being built (ArenaLoader), and a generated match load waiting for its arena.
+var _loader: ArenaLoader
+var _awaiting_arena := false
 
 
 func _ready() -> void:
@@ -67,8 +73,13 @@ func _ready() -> void:
 	if not (role_name.ends_with("_play") or role_name.ends_with("_auto") or role_name.ends_with("_move") or role_name.ends_with("_fire") or role_name.ends_with("_shots")
 			or role_name.ends_with("_hits") or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly")
 			or role_name.ends_with("_self") or role_name.ends_with("_falls") or role_name.ends_with("_phases") or role_name.ends_with("_arena")
-			or role_name.ends_with("_respawn") or role_name.ends_with("_protect") or role_name.ends_with("_teamswitch")):
+			or role_name.ends_with("_respawn") or role_name.ends_with("_protect") or role_name.ends_with("_teamswitch") or role_name.ends_with("_gen")):
 		Session.match_scene_override = TEST_MAP
+	elif role_name.ends_with("_gen"):
+		MatchPhases.test_timings = GEN_TIMINGS.duplicate()
+		MatchArena.test_seed = GEN_SEED
+	else:
+		Session.match_scene_override = GRAYBOX_MAP
 	if _args.has("--e2e-with-app"):
 		# Full UI and real world loading (App calls Session.report_loaded itself).
 		add_child(load("res://ui/app.tscn").instantiate())
@@ -80,9 +91,10 @@ func _ready() -> void:
 			or role_name.ends_with("_move") or role_name.ends_with("_fire") or role_name.ends_with("_shots") or role_name.ends_with("_hits") \
 			or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly") or role_name.ends_with("_self") \
 			or role_name.ends_with("_falls") or role_name.ends_with("_phases") or role_name.ends_with("_arena") or role_name.ends_with("_respawn") \
-			or role_name.ends_with("_protect") or role_name.ends_with("_teamswitch"):
+			or role_name.ends_with("_protect") or role_name.ends_with("_teamswitch") or role_name.ends_with("_gen"):
 		Session.state_changed.connect(_load_world_without_app)
 		MatchArena.arena_requested.connect(_load_arena_without_app)  # PBZ-179: a new round's arena
+		MatchArena.arena_changed.connect(_on_arena_known)  # PBZ-088: a generated match load's arena
 	else:
 		Session.state_changed.connect(func(s: Session.State) -> void:
 			if s == Session.State.LOADING:
@@ -153,6 +165,8 @@ func _ready() -> void:
 		"client_teamswitch": ok = await _client_teamswitch()
 		"host_arena": ok = await _host_arena()
 		"client_arena": ok = await _client_arena()
+		"host_gen": ok = await _host_gen()
+		"client_gen": ok = await _client_gen()
 		"host_respawn": ok = await _host_respawn()
 		"client_respawn": ok = await _client_respawn()
 		"host_protect": ok = await _host_protect()
@@ -363,33 +377,76 @@ func _load_world_without_app(state: Session.State) -> void:
 		_world.queue_free()  # host restart: fresh world after the old one is gone
 		_world = null
 		await get_tree().process_frame
-	if state == Session.State.LOADING and _world == null and Session.state == Session.State.LOADING:
-		_log("loading match scene %s" % Session.world_scene())
-		_world = (load(Session.world_scene()) as PackedScene).instantiate()
-		add_child(_world)
-		Session.report_loaded.call_deferred()
-	elif state in [Session.State.LOBBY, Session.State.MAIN_MENU, Session.State.FAILED] and _world != null:
+	if state == Session.State.LOADING and _world == null and _loader == null and Session.state == Session.State.LOADING:
+		_build_world_without_app(MatchArena.match_arena(), 0)
+	elif state in [Session.State.LOBBY, Session.State.MAIN_MENU, Session.State.FAILED]:
+		_drop_world_without_app()
+
+
+## PBZ-088: builds `record` (MatchArena.current_arena(); {} for the match load: the current match's
+## arena, or the match scene when it is not generated) through ArenaLoader, like App; reports
+## arena `serial` (0: the match load).
+func _build_world_without_app(record: Dictionary, serial: int) -> void:
+	if record.is_empty():
+		if ArenaLoader.is_generated(Session.world_scene()):
+			_awaiting_arena = true
+			return
+		record = {scene = Session.world_scene()}
+	_awaiting_arena = false
+	var generated := not (record.get("descriptor", PackedByteArray()) as PackedByteArray).is_empty()
+	if serial > 0:
+		_log("loading arena %d (%s)" % [serial, MatchArena.arena_name() if generated else str(record.get("scene", ""))])
+	else:
+		_log("loading match scene %s" % (MatchArena.arena_name() if generated else str(record.get("scene", ""))))
+	var loader := ArenaLoader.new()
+	_loader = loader
+	loader.finished.connect(func(world: MatchWorld, error: String) -> void:
+			_loader = null
+			if world == null:
+				_log("the match world could not be built: %s" % error)
+				return
+			if world is GeneratedArena:
+				_log("built %s in %.0f ms (generation) + %.0f ms (nodes): %s" % [(world as GeneratedArena).describe(), loader.generate_ms,
+					loader.build_ms, (world as GeneratedArena).generation_summary])
+			_world = world
+			add_child(_world)
+			if serial > 0:
+				MatchArena.report_loaded.call_deferred(serial)
+			else:
+				Session.report_loaded.call_deferred()
+	)
+	add_child(loader)
+	loader.start(record)
+
+
+func _drop_world_without_app() -> void:
+	_awaiting_arena = false
+	if _loader != null:
+		_loader.cancel()
+		_loader = null
+	if _world != null:
 		_world.queue_free()
 		_world = null
+
+
+func _on_arena_known() -> void:
+	if _awaiting_arena and Session.state == Session.State.LOADING and _loader == null and _world == null \
+			and not MatchArena.match_arena().is_empty():
+		_build_world_without_app(MatchArena.match_arena(), 0)
 
 
 ## PBZ-179: a new round's arena replaces the world (after `_arena_delays` seconds for that arena).
 func _load_arena_without_app(arena: Dictionary) -> void:
 	var serial := int(arena.get("serial", 0))
-	if _world != null:
-		_world.queue_free()
-		_world = null
+	_drop_world_without_app()
 	await get_tree().process_frame
 	var delay := float(_arena_delays.get(serial, 0.0))
 	if delay > 0.0:
 		_log("arena %d: loading it %.1f s late" % [serial, delay])
 		await get_tree().create_timer(delay).timeout
-	if MatchArena.serial != serial or _world != null or Session.state != Session.State.ACTIVE:
+	if MatchArena.serial != serial or _world != null or _loader != null or Session.state != Session.State.ACTIVE:
 		return  # another arena, or the match ended meanwhile
-	_log("loading arena %d (%s)" % [serial, str(arena.get("scene", ""))])
-	_world = (load(str(arena.get("scene", ""))) as PackedScene).instantiate()
-	add_child(_world)
-	MatchArena.report_loaded.call_deferred(serial)
+	_build_world_without_app(arena, serial)
 
 
 func _host_play() -> bool:
@@ -6021,6 +6078,161 @@ func _client_arena() -> bool:
 	if not await _step("arena: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY, 30): return false
 	await get_tree().create_timer(0.5).timeout
 	_mark("arena_lobby", "%s|%d" % [WorldSync.arena_tag, MatchArena.local_serial])
+	return ok
+
+
+# --- PBZ-088: generated arenas, built and torn down every round (GEN-15) -------------------------------
+
+const GEN_TIMINGS := {overview = 1.0, countdown = 0.5, round = 3.0, results = 0.5, shop = 0.5, maps = 3, arena = 30.0}
+## The developer seed of the first arena (each later arena takes the next seed).
+const GEN_SEED := 4100
+
+
+## This peer now: [arena it holds, world instance, seed, signature hex, own distance to its spawn,
+## refill station at the spawn, gravity].
+func _gen_sample() -> Array:
+	var me := WorldSync.local_player()
+	var world := WorldSync.world as GeneratedArena
+	if world == null or me == null:
+		return [MatchArena.local_serial, 0, -1, "", -1.0, false, 0.0]
+	var spawn := world.assigned_spawn(me.user_id)
+	return [MatchArena.local_serial, world.get_instance_id(), world.descriptor.seed_value, world.descriptor.signature.hex_encode(),
+		me.global_position.distance_to(world.spawn_transform(spawn).origin),
+		world.in_refill_zone(spawn, MatchWorld.refill_point(me)), world.gravity_multiplier_value()]
+
+
+## "<arena>;<seed>;<signature>" of samples, joined by commas (compared between peers).
+func _gen_keys(samples: Array) -> String:
+	return ",".join(samples.map(func(e: Array) -> String: return "%d;%d;%s" % [int(e[0]), int(e[2]), str(e[3])]))
+
+
+## Rays straight down over `points` (the previous arena's spawns and corners): every collider they
+## hit belongs to the current world or is a character (nothing of an old arena is left in physics).
+func _stale_hits(points: PackedVector3Array) -> int:
+	var world := WorldSync.world
+	var space := get_viewport().world_3d.direct_space_state
+	var stale := 0
+	for p in points:
+		var query := PhysicsRayQueryParameters3D.create(p + Vector3.UP * 200.0, p + Vector3.DOWN * 200.0)
+		query.collide_with_areas = true
+		var exclude: Array[RID] = []
+		for _i in 16:
+			query.exclude = exclude
+			var hit := space.intersect_ray(query)
+			if hit.is_empty():
+				break
+			var collider := hit.collider as Node
+			if collider == null or (not (world != null and world.is_ancestor_of(collider)) and not (collider is PlayerCharacter)):
+				stale += 1
+			exclude.append(hit.rid)
+	return stale
+
+
+## Points to probe for an arena's leftovers: its spawns and its bounds corners at ground height.
+func _gen_probe_points() -> PackedVector3Array:
+	var out := PackedVector3Array()
+	var world := WorldSync.world as GeneratedArena
+	if world == null:
+		return out
+	for marker in world.spawn_points:
+		out.append(marker.global_position)
+	var b := world.playable_bounds
+	for corner in [Vector2(0.3, 0.3), Vector2(0.7, 0.3), Vector2(0.3, 0.7), Vector2(0.7, 0.7), Vector2(0.5, 0.5)]:
+		out.append(Vector3(b.position.x + b.size.x * corner.x, 0.0, b.position.z + b.size.z * corner.y))
+	return out
+
+
+## PBZ-088 (GEN-15): a three-map cycle on generated arenas (developer seeds GEN_SEED, +1, +2). The
+## host checks that every arena is a GeneratedArena built from the arena record's seed, a new
+## world each round with the previous one freed and none of its collision left, every player at
+## its generated spawn inside its refill station at the round start, and that the client built the
+## same arenas (same seeds and signatures, generated independently on each PC). Back in the lobby
+## nothing of the arenas remains.
+func _host_gen() -> bool:
+	var starts := {}
+	MatchPhases.phase_changed.connect(func(phase: PhaseMachine.Phase, _previous: PhaseMachine.Phase) -> void:
+			if phase == PhaseMachine.Phase.OVERVIEW and not starts.has(MatchArena.local_serial):
+				starts[MatchArena.local_serial] = _gen_sample()
+	)
+	if not await _host_until_active(false, false): return false
+	var ok := await _step("gen: the match load is generated arena 1", func() -> bool:
+			return (MatchArena.serial == 1 and WorldSync.world is GeneratedArena and not MatchArena.descriptor.is_empty()
+				and (WorldSync.world as GeneratedArena).descriptor.seed_value == GEN_SEED), 10)
+	var samples: Array = [_gen_sample()]
+	var stale := 0
+	for k in [2, 3]:
+		var old := WorldSync.world.get_instance_id() if WorldSync.world != null else 0
+		var probe := _gen_probe_points()
+		if not await _step("gen: arena %d requested" % k, func() -> bool: return MatchArena.serial == k, 30): return false
+		if not await _step("gen: the host holds generated arena %d" % k, func() -> bool:
+				return (MatchArena.local_serial == k and WorldSync.world is GeneratedArena and WorldSync.local_player() != null), 20): return false
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+		var left := _stale_hits(probe)
+		stale += left
+		samples.append(_gen_sample())
+		_log("gen: arena %d %s; the previous world freed %s; stale colliders %d" % [k, (WorldSync.world as GeneratedArena).describe(),
+			str(not is_instance_id_valid(old)), left])
+		ok = await _step("gen: arena %d replaced the previous world, which is gone" % k, func() -> bool:
+				return old != 0 and not is_instance_id_valid(old) and left == 0, 2) and ok
+	if not await _step("gen: cycle results after three maps", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.CYCLE_RESULTS, 30): return false
+	var seeds_ok := true
+	for i in samples.size():
+		seeds_ok = seeds_ok and int(samples[i][0]) == i + 1 and int(samples[i][2]) == GEN_SEED + i and str(samples[i][3]).length() == 32
+	var at_spawn := true
+	for k in [1, 2, 3]:
+		var s: Array = starts.get(k, [])
+		at_spawn = at_spawn and s.size() == 7 and float(s[4]) >= 0.0 and float(s[4]) < 0.5 and bool(s[5]) and is_equal_approx(float(s[6]), 1.0)
+	_log("gen: host %s; round starts %s" % [_gen_keys(samples), str(starts.values().map(func(s: Array) -> String: return "%.2f m %s" % [float(s[4]), str(s[5])] if s.size() == 7 else "?"))])
+	ok = await _step("gen: three generated arenas from the developer seeds, the host at its spawn in its refill station at every round start", func() -> bool:
+			return seeds_ok and at_spawn and starts.size() == 3 and stale == 0, 1) and ok
+	var client_report := (await _mark_wait("gen_samples", 30)).strip_edges().split("|")
+	_log("gen: client reported %s" % str(client_report))
+	ok = await _step("gen: the client generated the same arenas (seeds and signatures)", func() -> bool:
+			return client_report.size() == 2 and client_report[0] == _gen_keys(samples) and client_report[1] == "ok", 1) and ok
+	var last := WorldSync.world.get_instance_id() if WorldSync.world != null else 0
+	Session.return_to_lobby()
+	ok = await _step("gen: the lobby frees the last arena", func() -> bool:
+			return (Session.state == Session.State.LOBBY and WorldSync.world == null and last != 0 and not is_instance_id_valid(last) and _loader == null
+				and MatchArena.local_serial == 0), 10) and ok
+	ok = ((await _mark_wait("gen_lobby", 20)).strip_edges() == "freed") and ok
+	return ok
+
+
+func _client_gen() -> bool:
+	var starts := {}
+	MatchPhases.phase_changed.connect(func(phase: PhaseMachine.Phase, _previous: PhaseMachine.Phase) -> void:
+			if phase == PhaseMachine.Phase.OVERVIEW and not starts.has(MatchArena.local_serial):
+				starts[MatchArena.local_serial] = _gen_sample()
+	)
+	if not await _client_until_active(false, false): return false
+	var ok := await _step("gen: the match load is generated arena 1", func() -> bool:
+			return MatchArena.serial == 1 and WorldSync.world is GeneratedArena, 10)
+	var samples: Array = [_gen_sample()]
+	for k in [2, 3]:
+		var old := WorldSync.world.get_instance_id() if WorldSync.world != null else 0
+		var probe := _gen_probe_points()
+		if not await _step("gen: this client holds generated arena %d" % k, func() -> bool:
+				return (MatchArena.local_serial == k and WorldSync.world is GeneratedArena and WorldSync.local_player() != null), 40): return false
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+		var left := _stale_hits(probe)
+		samples.append(_gen_sample())
+		ok = await _step("gen: arena %d replaced the previous world, which is gone" % k, func() -> bool:
+				return old != 0 and not is_instance_id_valid(old) and left == 0, 2) and ok
+	if not await _step("gen: cycle results", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.CYCLE_RESULTS, 30): return false
+	var at_spawn := true
+	for k in [1, 2, 3]:
+		var s: Array = starts.get(k, [])
+		at_spawn = at_spawn and s.size() == 7 and float(s[4]) >= 0.0 and float(s[4]) < 0.5 and bool(s[5])
+	_log("gen: client %s; round starts %s" % [_gen_keys(samples), str(starts.values().map(func(s: Array) -> String: return "%.2f m %s" % [float(s[4]), str(s[5])] if s.size() == 7 else "?"))])
+	ok = ok and at_spawn and starts.size() == 3
+	_mark("gen_samples", "%s|%s" % [_gen_keys(samples), "ok" if ok else "fail"])
+	var last := WorldSync.world.get_instance_id() if WorldSync.world != null else 0
+	if not await _step("gen: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY, 30): return false
+	if not await _step("gen: the lobby freed the last arena", func() -> bool:
+			return (WorldSync.world == null and last != 0 and not is_instance_id_valid(last) and _loader == null), 5): return false
+	_mark("gen_lobby", "freed")
 	return ok
 
 

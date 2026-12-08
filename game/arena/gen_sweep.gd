@@ -4,7 +4,9 @@ extends RefCounted
 ## diagnostics"): runs a range of seeds through a generator and aggregates what happened, for the
 ## sweep tool (tools/gen_sweep.gd) and regression tests: statuses, retries, rejections per stage and
 ## per reason, fallback and failed seeds, time per arena and work per stage. Seeds are
-## first … first + count − 1, generation player counts cycling through low … high.
+## first … first + count − 1, generation player counts cycling through low … high. A diagnostic
+## harness, not generation code: it times each call (GenResult.elapsed_usec) from outside
+## game/generation, whose code reads no clock (PBZ-088).
 
 const MAX_LISTED := 12
 
@@ -36,7 +38,9 @@ static func run(generator: ArenaGenerator, first: int, count: int, low := 2, hig
 	for i in count:
 		var seed_value := first + i
 		var players := low + i % (high - low + 1)
+		var started := Time.get_ticks_usec()
 		var result := generator.generate(GenDescriptor.create(seed_value, players))
+		result.elapsed_usec = Time.get_ticks_usec() - started
 		sweep.add(seed_value, players, result)
 	return sweep
 

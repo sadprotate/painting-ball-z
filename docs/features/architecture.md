@@ -30,7 +30,7 @@ The four classes below are kept current as roadmap tasks land. "Inherited" means
 | Team, party and colour changes only in the lobby | Team switching through Tab during a match | PBZ-073 |
 | Host movement plausibility check (speed against walk speed since PBZ-010, teleport budget) | Must accept dodges, knockback, pads, portals, variable gravity and purchased speed | PBZ-026 |
 | `PlayerConfig` movement values (walk 3.5 m/s, jump 5.6, gravity 18; sprint removed by PBZ-010) | Done: BALANCE.md values in `BalanceConfig` (PBZ-011, progression.md), resolved per player by `MovementStats` for the simulation and the host check (PBZ-014, movement.md); `PlayerConfig` keeps controller technicalities only | PBZ-011, PBZ-014 |
-| One map scene per match (`game/match_scene`, `MatchWorld`) | A different arena every round, load barrier between rounds | PBZ-179, PBZ-088 |
+| One map scene per match (`game/match_scene`, `MatchWorld`) | A different arena every round, load barrier between rounds; generated arenas built from the arena record's descriptor (`GeneratedArena`, `ArenaLoader`) | PBZ-179, PBZ-088 |
 | Development keys F7 (voice setup preview), F8 (client interruption), F9 (host crash) | F4 inspection and F5 developer menu; consolidate F7–F9 | PBZ-153 |
 | Neutral grey MFT theme (`ui/theme/mft_theme.tres`), placeholder sounds | Original anime arcade presentation and audio | PBZ-124 to PBZ-150 |
 

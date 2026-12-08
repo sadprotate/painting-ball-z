@@ -82,6 +82,8 @@ pair falls host_falls:client_falls
 pair phases host_phases:client_phases
 # PBZ-179 (SES-02, GEN-15, GEN-17): a new arena per round, its load barrier and timeout, a late loader.
 pair arena host_arena:client_arena
+# PBZ-088 (GEN-15): generated arenas built and torn down every round, the same on both peers.
+pair gen host_gen:client_gen
 pair teamswitch host_teamswitch:client_teamswitch
 # PBZ-053 (SES-04): death, 3 s countdown at the fixed spawn, no control, no target or obstacle, the next life at the respawn.
 pair respawn host_respawn:client_respawn

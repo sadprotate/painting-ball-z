@@ -47,6 +47,8 @@ const VIEW_BACK := 4.5
 const VIEW_UP := 2.5
 const VIEW_TURNS: Array[float] = [0.0, 0.7854, -0.7854, 1.5708, -1.5708, 2.3562, -2.3562, 3.1416]
 const VIEW_ABOVE := 6.0
+## The respawn view looks at this point above the ground under the slot (the character's chest).
+const VIEW_TARGET := 1.2
 
 
 func _init() -> void:
@@ -187,7 +189,7 @@ static func _slot(grid: GenWalkGrid, layer: int, k: int, main: Dictionary) -> Di
 
 ## A respawn camera position with a clear line of sight to the character's chest.
 static func _view(grid: GenWalkGrid, ground: Vector3, facing: Vector2) -> Vector3:
-	var chest := ground + Vector3(0.0, 1.2, 0.0)
+	var chest := ground + Vector3(0.0, VIEW_TARGET, 0.0)
 	for turn: float in VIEW_TURNS:
 		var back := (-facing).rotated(turn) * VIEW_BACK
 		var eye := ground + Vector3(back.x, VIEW_UP, back.y)

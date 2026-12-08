@@ -13,6 +13,9 @@ extends RefCounted
 ## missing keys use a plain development colour per key.
 
 const CHUNK_SIZE := 64.0
+## PBZ-088: terrain meshes also render on this layer, which ground decals (refill station pads,
+## GeneratedArena) target so they never project onto characters standing on the ground.
+const RENDER_LAYER := 1 << 18
 ## Development colours per material key until the biome profiles supply materials (PBZ-083).
 const DEVELOPMENT_COLOURS := {
 	"ground": Color(0.47, 0.64, 0.36), "rock": Color(0.52, 0.5, 0.48), "path": Color(0.74, 0.66, 0.5),
@@ -104,6 +107,7 @@ static func build(pieces: Array, materials: Dictionary = {}) -> Node3D:
 		var instance := MeshInstance3D.new()
 		instance.name = "Mesh_%s" % key.replace("|", "_").replace("-", "m")
 		instance.mesh = mesh
+		instance.layers = 1 | RENDER_LAYER
 		var material_key: String = entry[0]
 		instance.material_override = materials[material_key] if materials.has(material_key) else development_material(material_key)
 		meshes.add_child(instance)

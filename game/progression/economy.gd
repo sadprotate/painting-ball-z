@@ -14,8 +14,8 @@ extends GameSystem
 ##     at most fighter_reward_cap), the eligible combat score being the player's own round points
 ##     without objective occupancy points (individual combat events only; loot is money, never
 ##     points; friendly and self hits and uncredited deaths score nothing).
-## Participation and winner rewards are always paid directly to each player, never shared; shared
-## income (fighter reward and loot) is PBZ-062. No money before the first round's end (no initial
+## Participation and winner rewards are always paid directly to each player, never shared; the
+## fighter reward and loot follow shared income (PBZ-062, below). No money before the first round's end (no initial
 ## shop) and none in endless (PBZ-070, no settlement). Each round pays once (`paid_round`); a new host
 ## pays a settled round its replica has not paid. A match launch starts everyone at 0; a player who
 ## leaves the roster (expired reservation, kick) loses its wallet. Wallets saturate at
@@ -31,11 +31,28 @@ extends GameSystem
 ## refused. Loot is claimable only in live combat (not after the round's end, not in endless). The
 ## generated loot and its pickup detection are PBZ-109/PBZ-110; purchases use `host_spend` (PBZ-066).
 ##
-## Replication (GameSystem, reliable, at once): {h PackedInt64Array [serial, paid round, loot arena,
-## credited, spent, removed], u PackedStringArray users, m PackedInt64Array money, r
+## PBZ-062 (BALANCE.md §10.2, ECO-03, ECO-04, ECO-05): shared team income, the lobby option
+## (MatchSetup.options.shared_income, team play only). When on, loot and fighter income are divided
+## equally among the earner's current teammates, the earner included (the roster's players on that
+## team: away players with a reserved slot in, expired or kicked ones out): each receives the
+## quotient, and the remainder goes one unit each to the next recipients in stable-id order from the
+## team's rotating cursor (`cursors`, recovered with the wallets), so nobody is systematically
+## favoured and no money is created or lost. Loot divides at the claim among the collector's team at
+## that moment. Fighter income follows the team at event time: each player's combat points are kept
+## per team it earned them for (`fighter_points`, from ScoreLedger.event_recorded); at the round's
+## settlement its capped fighter reward is divided across those teams in proportion to the points
+## (largest remainder, ties to the lower team), and each team's part among that team's members at
+## the settlement (no member left: the earner keeps it). When off (or in free-for-all) the earner
+## keeps everything. Participation and winner rewards are never divided; a team change only affects
+## future earnings and never redistributes wallets.
+##
+## Replication (GameSystem, reliable, at once after money changes, at most every PUBLISH_INTERVAL_MS
+## for fighter points): {h PackedInt64Array [serial, paid round, loot arena, credited, spent, removed,
+## fighter round, fighter entries], u PackedStringArray users, m PackedInt64Array money, r
 ## PackedInt32Array (per user the PARTS rewards of the paid round), c PackedByteArray (the loot
-## arena's claimed items, a bitset of MAX_LOOT bits)}. A new host keeps its own replica unless the
-## capture is newer.
+## arena's claimed items, a bitset of MAX_LOOT bits), f PackedByteArray (LEB128 triples [user index,
+## team + 1, combat points]), k PackedInt32Array [team, cursor]*}. A new host keeps its own replica
+## unless the capture is newer.
 
 ## Every peer: the rewards of round `round_id` arrived (host: were paid).
 signal rewards_paid(round_id: int)
@@ -50,6 +67,9 @@ const MAX_REWARD := 0x7FFFFFFF
 const MAX_TRACKED := Product.HARD_MAX_PLAYERS
 const MAX_LOOT := 256  # loot items per arena (claims bitset of 32 bytes)
 const MAX_TOTAL := 1 << 62  # audit counters
+const MAX_BUCKETS := 4  # PBZ-062: teams per player and round kept apart (an older one merges into the newest)
+const MAX_CURSOR := 0x7FFFFFFF
+const PUBLISH_INTERVAL_MS := 250  # fighter point updates
 
 ## Every peer: user -> money (int, 0 to the money limit; absent = 0).
 var wallets: Dictionary = {}
@@ -66,15 +86,24 @@ var claimed := PackedByteArray()
 var credited := 0
 var spent := 0
 var removed := 0
+## Every peer, PBZ-062: the round (ScoreLedger round serial) whose combat points `fighter_points`
+## holds: user -> {team (-1 none): combat points earned while on that team}.
+var fighter_round := 0
+var fighter_points: Dictionary = {}
+## Every peer, PBZ-062: team -> rotating remainder cursor of shared income.
+var cursors: Dictionary = {}
 ## Host publication serial (clients: the last one received).
 var serial := 0
 var stats := {rounds = 0, duplicate = 0, paid = 0, participation = 0, winner = 0, fighter = 0, dropped = 0, resets = 0,
-	takeovers = 0, late = 0, transfers = 0, refused = 0, saturated = 0, claims = 0, claims_refused = 0}
+	takeovers = 0, late = 0, transfers = 0, refused = 0, saturated = 0, claims = 0, claims_refused = 0, shared = 0, remainders = 0}
+var _dirty := false
+var _published_msec := -100000
 
 
 func _ready() -> void:
 	super._ready()
 	ScoreLedger.round_settled.connect(func(round_id: int) -> void: host_pay_round(round_id))
+	ScoreLedger.event_recorded.connect(_on_event_recorded)
 	Session.roster_changed.connect(_on_roster)
 	Session.state_changed.connect(func(state: Session.State) -> void:
 		if state == Session.State.STARTING and Session.is_host:
@@ -97,16 +126,25 @@ func _section_depends() -> Array:
 
 func _capture_state() -> Variant:
 	var users := PackedStringArray(wallets.keys())
-	for user: String in rewards:
-		if not wallets.has(user):
-			users.append(user)
+	for table: Dictionary in [rewards, fighter_points]:
+		for user: String in table:
+			if not users.has(user):
+				users.append(user)
 	var money := PackedInt64Array()
 	var parts := PackedInt32Array()
-	for user in users:
+	var buckets := PackedInt32Array()
+	for i in users.size():
+		var user := users[i]
 		money.append(int(wallets.get(user, 0)))
 		parts.append_array(rewards.get(user, PackedInt32Array([0, 0, 0])))
-	return {h = PackedInt64Array([serial, paid_round, loot_arena, credited, spent, removed]), u = users, m = money, r = parts,
-		c = claimed}
+		var own: Dictionary = fighter_points.get(user, {})
+		for team: int in own:
+			buckets.append_array(PackedInt32Array([i, team + 1, mini(int(own[team]), ScoreLedger.MAX_VALUE)]))
+	var team_cursors := PackedInt32Array()
+	for team: int in cursors:
+		team_cursors.append_array(PackedInt32Array([team, int(cursors[team])]))
+	return {h = PackedInt64Array([serial, paid_round, loot_arena, credited, spent, removed, fighter_round, buckets.size() / 3]), u = users,
+		m = money, r = parts, c = claimed, f = ScoreLedger.pack_uints(buckets), k = team_cursors}
 
 
 func _validate_state(data: Variant) -> String:
@@ -117,11 +155,12 @@ static func validate(data: Variant) -> String:
 	if not data is Dictionary:
 		return "economy state is not a dictionary"
 	var d := data as Dictionary
-	if typeof(d.get("h")) != TYPE_PACKED_INT64_ARRAY or (d.h as PackedInt64Array).size() != 6:
+	if typeof(d.get("h")) != TYPE_PACKED_INT64_ARRAY or (d.h as PackedInt64Array).size() != 8:
 		return "economy header malformed"
 	var h: PackedInt64Array = d.h
 	if h[0] < 0 or h[0] > MAX_SERIAL or h[1] < 0 or h[1] > GameIds.MAX_SERIAL or h[2] < 0 or h[2] > GameIds.MAX_SERIAL \
-			or h[3] < 0 or h[3] > MAX_TOTAL or h[4] < 0 or h[4] > h[3] or h[5] < 0 or h[5] > h[3] - h[4]:
+			or h[3] < 0 or h[3] > MAX_TOTAL or h[4] < 0 or h[4] > h[3] or h[5] < 0 or h[5] > h[3] - h[4] or h[6] < 0 or h[6] > GameIds.MAX_SERIAL \
+			or h[7] < 0 or h[7] > MAX_TRACKED * MAX_BUCKETS:
 		return "economy header out of range"
 	if typeof(d.get("c")) != TYPE_PACKED_BYTE_ARRAY or (d.c as PackedByteArray).size() > MAX_LOOT / 8:
 		return "economy loot claims malformed"
@@ -148,6 +187,31 @@ static func validate(data: Variant) -> String:
 		total += value
 	if total != h[3] - h[4] - h[5]:
 		return "economy wallets do not add up"
+	if typeof(d.get("f")) != TYPE_PACKED_BYTE_ARRAY:
+		return "economy fighter points malformed"
+	var buckets: Variant = ScoreLedger.unpack_uints(d.f, int(h[7]) * 3)
+	if buckets == null:
+		return "economy fighter points malformed"
+	var per_user := {}
+	var seen_buckets := {}
+	for i in range(0, (buckets as PackedInt32Array).size(), 3):
+		var index: int = buckets[i]
+		var team: int = buckets[i + 1] - 1
+		if index >= users.size() or team >= GroupConfig.MAX_TEAMS or seen_buckets.has(Vector2i(index, team)):
+			return "economy fighter entry malformed"
+		seen_buckets[Vector2i(index, team)] = true
+		per_user[index] = int(per_user.get(index, 0)) + 1
+		if per_user[index] > MAX_BUCKETS:
+			return "economy fighter entries beyond the bound"
+	if typeof(d.get("k")) != TYPE_PACKED_INT32_ARRAY or (d.k as PackedInt32Array).size() % 2 != 0 \
+			or (d.k as PackedInt32Array).size() > 2 * GroupConfig.MAX_TEAMS:
+		return "economy cursors malformed"
+	var k: PackedInt32Array = d.k
+	var seen_teams := {}
+	for i in range(0, k.size(), 2):
+		if k[i] < 0 or k[i] >= GroupConfig.MAX_TEAMS or seen_teams.has(k[i]) or k[i + 1] < 0:
+			return "economy cursor malformed"
+		seen_teams[k[i]] = true
 	return ""
 
 
@@ -183,7 +247,19 @@ func _adopt(d: Dictionary) -> void:
 	spent = int(h[4])
 	removed = int(h[5])
 	claimed = (d.c as PackedByteArray).duplicate()
+	fighter_round = int(h[6])
 	var users: PackedStringArray = d.u
+	var buckets: PackedInt32Array = ScoreLedger.unpack_uints(d.f, int(h[7]) * 3)
+	fighter_points.clear()
+	for i in range(0, buckets.size(), 3):
+		var user := users[buckets[i]]
+		var own: Dictionary = fighter_points.get(user, {})
+		own[buckets[i + 1] - 1] = buckets[i + 2]
+		fighter_points[user] = own
+	cursors.clear()
+	var k: PackedInt32Array = d.k
+	for i in range(0, k.size(), 2):
+		cursors[k[i]] = k[i + 1]
 	var money: PackedInt64Array = d.m
 	var parts: PackedInt32Array = d.r
 	wallets.clear()
@@ -210,6 +286,10 @@ func _clear_accounts() -> void:
 	credited = 0
 	spent = 0
 	removed = 0
+	fighter_round = 0
+	fighter_points = {}
+	cursors = {}
+	_dirty = false
 
 
 # --- Host --------------------------------------------------------------------------------------
@@ -224,15 +304,37 @@ func host_pay_round(round_id: int) -> bool:
 		return false
 	var b := Balance.active()
 	var winners := ScoreLedger.round_winners()
+	var users: Array = Session.roster.keys()
+	users.sort()
 	var next_rewards := {}
 	var deltas := {}
-	for user: String in Session.roster:
-		var row := round_rewards(b, winners.has(user),
-			ScoreLedger.points(user) - ScoreLedger.stat(user, ScoreLedger.Stat.OBJECTIVE))
+	for user: String in users:
+		var row := round_rewards(b, winners.has(user), 0)
 		next_rewards[user] = row
-		deltas[user] = row[0] + row[1] + row[2]
+		deltas[user] = row[0] + row[1]
+	var next_cursors := cursors.duplicate()
+	var shared := shared_income()
+	for user: String in users:
+		var combat := ScoreLedger.points(user) - ScoreLedger.stat(user, ScoreLedger.Stat.OBJECTIVE)
+		var fighter := b.fighter_reward(combat)
+		if fighter <= 0:
+			continue
+		var buckets: Dictionary = fighter_points.get(user, {}) if fighter_round == round_id else {}
+		if buckets.is_empty():
+			buckets = {Groups.team_of(user): maxi(combat, 1)}
+		var portions := bucket_shares(fighter, buckets) if shared else {-1: fighter}
+		var teams: Array = portions.keys()
+		teams.sort()
+		for team: int in teams:
+			var gains := _divide(user, team, int(portions[team]), next_cursors) if shared else {user: int(portions[team])}
+			for recipient: String in gains:
+				var row: PackedInt32Array = next_rewards[recipient]  # a copy: written back below
+				row[Part.FIGHTER] = clampi(row[Part.FIGHTER] + int(gains[recipient]), 0, MAX_REWARD)
+				next_rewards[recipient] = row
+				deltas[recipient] = int(deltas[recipient]) + int(gains[recipient])
 	if _transfer(deltas) != "":
 		return false
+	cursors = next_cursors
 	rewards = next_rewards
 	for user: String in rewards:
 		var row: PackedInt32Array = rewards[user]
@@ -241,6 +343,7 @@ func host_pay_round(round_id: int) -> bool:
 		stats.fighter += row[Part.FIGHTER]
 		stats.paid += row[0] + row[1] + row[2]
 	paid_round = round_id
+	fighter_points = {}
 	stats.rounds += 1
 	AppLog.info("match", "Round serial %d rewards paid to %d player%s." % [round_id, rewards.size(), "" if rewards.size() == 1 else "s"])
 	_publish_now()
@@ -328,15 +431,125 @@ func host_claim_loot(user: String, arena_serial: int, index: int, value: int) ->
 			or MatchPhases.phase() != PhaseMachine.Phase.COMBAT or ScoreLedger.is_frozen() or is_claimed(index):
 		stats.claims_refused += 1
 		return false
-	if _transfer({user: value}) != "":
+	var next_cursors := cursors.duplicate()
+	var gains := _divide(user, Groups.team_of(user), value, next_cursors) if shared_income() else {user: value}
+	if _transfer(gains) != "":
 		stats.claims_refused += 1
 		return false
+	cursors = next_cursors
 	if claimed.size() <= index / 8:
 		claimed.resize(index / 8 + 1)
 	claimed[index / 8] = claimed[index / 8] | (1 << (index % 8))
 	stats.claims += 1
 	_publish_now()
 	return true
+
+
+## PBZ-062: `amount` divided equally among `recipients` (sorted stable ids): the quotient to each,
+## and the remainder one unit each to the recipients from position `cursor` on, rotating. Returns
+## {user: share}; the shares add up to `amount`.
+static func split(amount: int, recipients: Array, cursor: int) -> Dictionary:
+	var out := {}
+	var count := recipients.size()
+	if count == 0 or amount < 0:
+		return out
+	for recipient: Variant in recipients:
+		out[recipient] = amount / count
+	for k in amount % count:
+		var recipient: Variant = recipients[(cursor + k) % count]
+		out[recipient] = int(out[recipient]) + 1
+	return out
+
+
+## PBZ-062: a player's `fighter` money divided across the teams it earned its combat points for,
+## in proportion to `buckets` {team: points} (largest remainder, ties to the lower team). Returns
+## {team: money}; the parts add up to `fighter`.
+static func bucket_shares(fighter: int, buckets: Dictionary) -> Dictionary:
+	var total := 0
+	for team: Variant in buckets:
+		total += maxi(int(buckets[team]), 0)
+	var out := {}
+	if total <= 0 or fighter <= 0:
+		return out
+	var given := 0
+	var remainders: Array = []
+	for team: Variant in buckets:
+		var exact := fighter * maxi(int(buckets[team]), 0)
+		out[team] = exact / total
+		given += exact / total
+		remainders.append([exact % total, int(team)])
+	remainders.sort_custom(func(a: Array, c: Array) -> bool: return int(a[0]) > int(c[0]) or (int(a[0]) == int(c[0]) and int(a[1]) < int(c[1])))
+	for i in fighter - given:
+		var team: int = remainders[i][1]
+		out[team] = int(out[team]) + 1
+	return out
+
+
+## PBZ-062: shared income is on (the lobby option, team play).
+func shared_income() -> bool:
+	return MatchSetup.options.shared_income and MatchSetup.options.teams() and Groups.config.teams_enabled
+
+
+## PBZ-062: the players who share `team`'s income now: the roster's players on it (away players with
+## a reserved slot included), sorted by stable id.
+func team_recipients(team: int) -> Array:
+	var out: Array = []
+	if team < 0:
+		return out
+	for user: String in Session.roster:
+		if Groups.team_of(user) == team:
+			out.append(user)
+	out.sort()
+	return out
+
+
+## Host, PBZ-062: `amount` earned by `earner` for `team`, divided among the team's members (advancing
+## the team's cursor in `next_cursors`); no team or no member: all to the earner.
+func _divide(earner: String, team: int, amount: int, next_cursors: Dictionary) -> Dictionary:
+	var recipients := team_recipients(team)
+	if recipients.is_empty() or amount <= 0:
+		return {earner: amount}
+	var cursor := int(next_cursors.get(team, 0))
+	var shares := split(amount, recipients, cursor)
+	var remainder := amount % recipients.size()
+	if remainder > 0:
+		next_cursors[team] = (cursor + remainder) % MAX_CURSOR
+		stats.remainders += remainder
+	stats.shared += 1
+	return shares
+
+
+## Host, PBZ-062: a score event's combat points for its actor's team at that moment (objective
+## occupancy points are not combat).
+func _on_event_recorded(event: Dictionary, team: int) -> void:
+	if not Session.is_host:
+		return
+	var points := int(event.get("points", 0))
+	var actor := str(event.get("actor", ""))
+	if points <= 0 or actor == "" or int(event.get("kind", 0)) == BalanceIds.ScoreEvent.OBJECTIVE_SECOND:
+		return
+	var round_id := int(event.get("round", 0))
+	if round_id != fighter_round:
+		fighter_points = {}
+		fighter_round = round_id
+	var own: Dictionary = fighter_points.get(actor, {})
+	if not own.has(team) and own.size() >= MAX_BUCKETS:
+		var oldest: int = own.keys()[0]
+		points += int(own[oldest])
+		own.erase(oldest)
+	own[team] = mini(int(own.get(team, 0)) + points, ScoreLedger.MAX_VALUE)
+	fighter_points[actor] = own
+	_dirty = true
+
+
+func _process(_delta: float) -> void:
+	if not _dirty or not Session.is_host:
+		return
+	var now := Time.get_ticks_msec()
+	if now - _published_msec < PUBLISH_INTERVAL_MS:
+		return
+	_published_msec = now
+	_publish_now()
 
 
 ## Host: everyone back to 0 (a match launch).
@@ -361,16 +574,18 @@ func _on_roster() -> void:
 			removed += int(wallets[user])
 			wallets.erase(user)
 			gone = true
-	for user: String in rewards.keys():
-		if not Session.roster.has(user):
-			rewards.erase(user)
-			gone = true
+	for table: Dictionary in [rewards, fighter_points]:
+		for user: String in table.keys():
+			if not Session.roster.has(user):
+				table.erase(user)
+				gone = true
 	if gone:
 		stats.dropped += 1
 		_publish_now()
 
 
 func _publish_now() -> void:
+	_dirty = false
 	serial = mini(serial + 1, MAX_SERIAL)
 	state_changed.emit()
 	publish()
@@ -425,4 +640,5 @@ func describe() -> String:
 			reward(user, Part.PARTICIPATION), reward(user, Part.WINNER), reward(user, Part.FIGHTER)])
 	return "paid round %d · %s · paid %d, participation %d, winner %d, fighter %d · credited %d, spent %d, removed %d%s · loot %d claimed (arena %d)" % [
 		paid_round, ", ".join(parts) if not parts.is_empty() else "-", stats.paid, stats.participation, stats.winner, stats.fighter,
-		credited, spent, removed, "" if audit() else " AUDIT FAILED", stats.claims, loot_arena]
+		credited, spent, removed, "" if audit() else " AUDIT FAILED", stats.claims, loot_arena] + (" · shared income, cursors %s" % str(cursors)
+		if shared_income() else "")

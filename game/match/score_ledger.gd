@@ -48,6 +48,9 @@ extends GameSystem
 ## Host, PBZ-060: round `round_id` was settled (its result and map wins are final): its rewards
 ## follow (Economy).
 signal round_settled(round_id: int)
+## Host, PBZ-062: score event `event` was applied, its points credited to `team` (the actor's team at
+## that moment, -1 none): the fighter income buckets of shared income (Economy).
+signal event_recorded(event: Dictionary, team: int)
 
 const SECTION := "score_ledger"
 enum Stat { POINTS, HITS, HEADSHOTS, KILLS, RING_OUTS, REMOVALS, DEATHS, OBJECTIVE, MULTI_KILLS, BEST_STREAK, STREAK, BEST_AURA, MAP_WINS }
@@ -275,6 +278,7 @@ func host_record(event: Dictionary) -> bool:
 	stats.events += 1
 	stats.points += points
 	_changed()
+	event_recorded.emit(event, team if team >= 0 and team < GroupConfig.MAX_TEAMS else -1)
 	return true
 
 

@@ -5826,9 +5826,9 @@ func test_wallet_accounting() -> void:
 	Session.roster["uc"] = {user_id = "uc", name = "n-uc", order = 0}
 	var data: Dictionary = M._capture_state()
 	var h: PackedInt64Array = data.h
-	var bad: Array = [data.merged({h = PackedInt64Array([h[0], h[1], h[2], h[3] + 1, h[4], h[5]])}, true),
-		data.merged({h = PackedInt64Array([h[0], h[1], h[2], h[3], h[3] + 1, h[5]])}, true),
-		data.merged({h = PackedInt64Array([h[0], h[1], -1, h[3], h[4], h[5]])}, true),
+	var bad: Array = [data.merged({h = PackedInt64Array([h[0], h[1], h[2], h[3] + 1, h[4], h[5], h[6], h[7]])}, true),
+		data.merged({h = PackedInt64Array([h[0], h[1], h[2], h[3], h[3] + 1, h[5], h[6], h[7]])}, true),
+		data.merged({h = PackedInt64Array([h[0], h[1], -1, h[3], h[4], h[5], h[6], h[7]])}, true),
 		data.merged({c = [] as Array}, true),
 		data.merged({c = _bytes(M.MAX_LOOT / 8 + 1)}, true),
 		data.merged({h = PackedInt64Array([h[0], h[1], h[2], h[3], h[4]])}, true)]
@@ -5843,7 +5843,7 @@ func test_wallet_accounting() -> void:
 	M._restore_state(data, false)
 	var client_ok := M.wallets == host_wallets and M.is_claimed(0) and M.loot_arena == 8 and M.audit()
 	Session.is_host = true
-	M._restore_state(data.merged({h = PackedInt64Array([0, h[1], h[2], h[3], h[4], h[5]])}, true), true)
+	M._restore_state(data.merged({h = PackedInt64Array([0, h[1], h[2], h[3], h[4], h[5], h[6], h[7]])}, true), true)
 	check(client_ok and not M.host_claim_loot("ub", 8, 0, 15) and M.wallets == host_wallets and M.audit(),
 		"wallets: a client holds the same wallets and claims; a new host refuses a claim its replica already holds")
 	M._reset_state()
@@ -5859,6 +5859,174 @@ func _bytes(count: int) -> PackedByteArray:
 	var out := PackedByteArray()
 	out.resize(count)
 	return out
+
+
+func test_shared_income() -> void:
+	var M := Economy
+	var L := ScoreLedger
+	var E := BalanceIds.ScoreEvent
+	var P := Economy.Part
+	var b := Balance.active()
+	var was_host := Session.is_host
+	var was_state := Session.state
+	var saved_roster := Session.roster.duplicate(true)
+	var saved_teams := Groups.teams.duplicate()
+	var saved_enabled := Groups.config.teams_enabled
+	var saved_options := MatchSetup.options
+	var saved_phase := MatchPhases.machine.phase
+	var saved_ids := GameState.ids.capture()
+	Session.roster.clear()
+	for user: String in ["ua", "ub", "uc", "ud"]:
+		Session.roster[user] = {user_id = user, name = "n-" + user, order = 0}
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	Groups.config.teams_enabled = true
+	var shared := MatchOptions.new()
+	shared.shared_income = true
+	MatchSetup.options = shared
+	GameState.ids.reset()
+	GameState.ids.begin_round()
+	L._reset_state()
+	L._host_sync_round()
+	M._reset_state()
+	M.host_begin_loot(3)
+	MatchPhases.machine.phase = PhaseMachine.Phase.COMBAT
+	# The split and the proportional fighter parts.
+	var abc := ["ua", "ub", "uc"]
+	check(M.split(100, abc, 0) == {"ua": 34, "ub": 33, "uc": 33} and M.split(100, abc, 1) == {"ua": 33, "ub": 34, "uc": 33}
+		and M.split(100, abc, 5) == {"ua": 33, "ub": 33, "uc": 34} and M.split(2, abc, 2) == {"ua": 1, "ub": 0, "uc": 1}
+		and M.split(0, abc, 0) == {"ua": 0, "ub": 0, "uc": 0} and M.split(5, [], 0).is_empty(),
+		"shared income: equal split, the remainder one unit each from the rotating cursor in stable-id order")
+	check(M.bucket_shares(4, {0: 40, 1: 40}) == {0: 2, 1: 2} and M.bucket_shares(5, {1: 10, 0: 10}) == {1: 2, 0: 3}
+		and M.bucket_shares(40, {0: 1, 1: 2}) == {0: 13, 1: 27} and M.bucket_shares(3, {-1: 7}) == {-1: 3} and M.bucket_shares(0, {0: 5}).is_empty(),
+		"shared income: fighter money divided across teams in proportion to the points (largest remainder, ties to the lower team)")
+	# ECO-03: two teammates collect 800 and 200: each receives 500.
+	Groups.teams = {"ua": 0, "ub": 0, "uc": 1, "ud": 1}
+	var eco3 := M.host_claim_loot("ua", 3, 0, 800) and M.host_claim_loot("ub", 3, 1, 200)
+	check(eco3 and M.money("ua") == 500 and M.money("ub") == 500 and M.money("uc") == 0 and M.audit(), "shared income: ECO-03, 800 and 200 collected by two teammates give each 500")
+	# ECO-04: three teammates share 100 chests: 34/33/33, the remainder rotating, money conserved.
+	Groups.teams = {"ua": 0, "ub": 0, "uc": 0, "ud": 1}
+	var before := {"ua": M.money("ua"), "ub": M.money("ub"), "uc": M.money("uc")}
+	M.host_claim_loot("ua", 3, 2, 100)
+	var first := [M.money("ua") - int(before.ua), M.money("ub") - int(before.ub), M.money("uc") - int(before.uc)]
+	M.host_claim_loot("ub", 3, 3, 100)
+	M.host_claim_loot("uc", 3, 4, 100)
+	check(first == [34, 33, 33] and M.money("ua") - int(before.ua) == 100 and M.money("ub") - int(before.ub) == 100
+		and M.money("uc") - int(before.uc) == 100 and M.money("ud") == 0 and int(M.cursors[0]) == 3 and M.audit(),
+		"shared income: ECO-04, 34/33/33 first, the remainder rotates so three chests give each exactly 100")
+	# ECO-05: shared income off: the collector keeps the loot.
+	MatchSetup.options = MatchOptions.new()
+	var ua_before := M.money("ua")
+	M.host_claim_loot("ua", 3, 5, 40)
+	check(M.money("ua") == ua_before + 40 and M.money("ub") - int(before.ub) == 100, "shared income: ECO-05, off: the collector keeps the loot")
+	MatchSetup.options = shared
+	# Fighter income: divided among the earner's team; participation and the winner bonus are direct.
+	var event := func(actor: String, kind: int, amount: int) -> void:
+		L.host_record({id = GameState.host_next_event(), round = GameState.round_id(), kind = kind, actor = actor, victim = "ud",
+			parts = {kind: amount}, points = amount})
+	event.call("ua", E.HIT, 45)
+	event.call("ua", E.OBJECTIVE_SECOND, 100)
+	check(M.fighter_points == {"ua": {0: 45}}, "shared income: combat points are kept per team at event time, objective points excluded (%s)" % str(M.fighter_points))
+	var wallets_before := M.wallets.duplicate()
+	L.host_settle_round(GameState.round_id())
+	var gained := func(user: String) -> int: return M.money(user) - int(wallets_before.get(user, 0))
+	check(M.reward("ua", P.FIGHTER) == 1 and M.reward("ub", P.FIGHTER) == 1 and M.reward("uc", P.FIGHTER) == 0 and M.reward("ud", P.FIGHTER) == 0
+		and gained.call("ua") == b.participation_reward + b.winner_reward + 1 and gained.call("ub") == b.participation_reward + b.winner_reward + 1
+		and gained.call("uc") == b.participation_reward + b.winner_reward and gained.call("ud") == b.participation_reward and int(M.cursors[0]) == 5
+		and M.fighter_points.is_empty() and M.audit(),
+		"shared income: ua's fighter reward (2) is divided in its team from the cursor; participation and the winner bonus are paid directly")
+	# A team switch during the round: points per team at event time; a team without members leaves its part to the earner.
+	GameState.ids.begin_round()
+	L._host_sync_round()
+	event.call("ud", E.HIT, 40)
+	Groups.teams["ud"] = 0
+	event.call("ud", E.HIT, 40)
+	check(M.fighter_points == {"ud": {1: 40, 0: 40}}, "shared income: a switched player's points are kept per team (%s)" % str(M.fighter_points))
+	L.host_settle_round(GameState.round_id())
+	check(M.reward("ud", P.FIGHTER) == 2 and M.reward("ub", P.FIGHTER) == 1 and M.reward("uc", P.FIGHTER) == 1 and M.reward("ua", P.FIGHTER) == 0
+		and M.reward("ud", P.WINNER) == 0 and int(M.cursors[0]) == 7 and M.audit(),
+		"shared income: the fighter reward (4) is split 2/2 across both teams: the empty team's part to the earner, the other divided from the cursor")
+	# At most MAX_BUCKETS teams per player and round; an older one merges into the newest.
+	GameState.ids.begin_round()
+	L._host_sync_round()
+	for team in 5:
+		Groups.teams["ua"] = team
+		event.call("ua", E.HIT, 10)
+	var own: Dictionary = M.fighter_points.get("ua", {})
+	var kept := 0
+	for team: int in own:
+		kept += int(own[team])
+	check(own.size() == M.MAX_BUCKETS and kept == 50 and not own.has(0) and int(own[4]) == 20, "shared income: buckets bounded, points conserved (%s)" % str(own))
+	Groups.teams["ua"] = 0
+	# Replication and recovery keep the buckets and the cursors.
+	var data: Dictionary = M._capture_state()
+	var h: PackedInt64Array = data.h
+	var bad: Array = [data.merged({h = h.slice(0, 6)}, true), data.merged({f = PackedByteArray([0x80])}, true),
+		data.merged({h = PackedInt64Array([h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7] + 1])}, true),
+		data.merged({h = PackedInt64Array([h[0], h[1], h[2], h[3], h[4], h[5], -1, h[7]])}, true),
+		data.merged({f = ScoreLedger.pack_uints(PackedInt32Array([9, 1, 5]) + PackedInt32Array(ScoreLedger.unpack_uints(data.f, int(h[7]) * 3)).slice(3))}, true),
+		data.merged({f = ScoreLedger.pack_uints(PackedInt32Array([0, 11, 5]) + PackedInt32Array(ScoreLedger.unpack_uints(data.f, int(h[7]) * 3)).slice(3))}, true),
+		data.merged({k = PackedInt32Array([0])}, true), data.merged({k = PackedInt32Array([0, -1])}, true), data.merged({k = PackedInt32Array([0, 1, 0, 2])}, true),
+		data.merged({k = PackedInt32Array([10, 1])}, true)]
+	var refused := 0
+	for form: Variant in bad:
+		if M.validate(form) != "":
+			refused += 1
+	check(M.validate(data) == "" and M.validate(bytes_to_var(var_to_bytes(data))) == "" and refused == bad.size(),
+		"shared income: buckets and cursors validate; %d of %d malformed forms refused" % [refused, bad.size()])
+	var host_cursors := M.cursors.duplicate()
+	var host_points := M.fighter_points.duplicate(true)
+	Session.is_host = false
+	M._reset_state()
+	M._restore_state(data, false)
+	var client_ok := M.cursors == host_cursors and M.fighter_points == host_points
+	Session.is_host = true
+	M._restore_state(data.merged({h = PackedInt64Array([0, h[1], h[2], h[3], h[4], h[5], h[6], h[7]])}, true), true)
+	var ub_before := M.money("ub")
+	M.host_claim_loot("ua", 3, 6, 4)  # 4 among four teammates now: one each, no remainder
+	M.host_claim_loot("ua", 3, 7, 3)  # 3 among four from cursor 7: positions 3, 0, 1 -> ud, ua, ub
+	check(client_ok and M.cursors[0] == 10 and M.money("ub") == ub_before + 2 and M.audit(),
+		"shared income: a client and a new host keep the cursors and buckets; the rotation continues from them")
+	# Size: eight players with four buckets each, ten cursors, every loot claimed.
+	var saved_points := M.fighter_points
+	var saved_cursors := M.cursors
+	var saved_wallets := M.wallets
+	var saved_rewards := M.rewards
+	var saved_credited := M.credited
+	var saved_claims := M.claimed
+	M.wallets = {}
+	M.rewards = {}
+	M.fighter_points = {}
+	for i in 8:
+		var user := "0123456789abcdef0123456789abcde%d" % i
+		M.wallets[user] = b.money_limit
+		M.rewards[user] = PackedInt32Array([120, 80, 40])
+		M.fighter_points[user] = {0: 100000, 3: 100000, 6: 100000, 9: 100000}
+	M.cursors = {}
+	for team in GroupConfig.MAX_TEAMS:
+		M.cursors[team] = 1000000
+	M.credited = 8 * b.money_limit + M.spent + M.removed
+	M.claimed = _bytes(M.MAX_LOOT / 8)
+	var full: Dictionary = M._capture_state()
+	var size := var_to_bytes(full).size()
+	print("  economy with shared income, 8 players: %d bytes" % size)
+	check(M.validate(full) == "" and size + RPC_HEADROOM <= EOS_PACKET_LIMIT, "shared income: eight players, four buckets each and ten cursors fit one EOS packet (%d bytes)" % size)
+	M.fighter_points = saved_points
+	M.cursors = saved_cursors
+	M.wallets = saved_wallets
+	M.rewards = saved_rewards
+	M.credited = saved_credited
+	M.claimed = saved_claims
+	M._reset_state()
+	L._reset_state()
+	MatchPhases.machine.phase = saved_phase
+	MatchSetup.options = saved_options
+	Groups.teams = saved_teams
+	Groups.config.teams_enabled = saved_enabled
+	GameState.ids.restore(saved_ids)
+	Session.roster = saved_roster
+	Session.state = was_state
+	Session.is_host = was_host
 
 
 func test_combat_feedback() -> void:

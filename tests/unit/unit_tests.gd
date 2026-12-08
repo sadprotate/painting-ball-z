@@ -5652,6 +5652,146 @@ func test_score_ledger() -> void:
 	Session.is_host = was_host
 
 
+## PBZ-076 (GEN-04): the generation pipeline: stages in order on fresh contexts, deterministic
+## retries with recorded rejections, the fallback from the same seed after exhaustion, a clean FAILED
+## result when the fallback fails too, bounded work, refused requests, and reproduction of a resolved
+## descriptor with its signature checked.
+func test_gen_stages() -> void:
+	var d := GenDescriptor.create(777, 4)
+	var stage_list := func(bodies: Array) -> Array[GenStage]:
+		var list: Array[GenStage] = []
+		for i in bodies.size():
+			list.append(GenStage.of("s%d" % i, bodies[i]))
+		return list
+	# Stages run in order; the accepted definition is signed and the descriptor resolved.
+	var order := func(ctx: GenContext) -> String:
+		ctx.definition["order"] = [ctx.stage]
+		ctx.definition["size"] = ctx.rng("size").range_int(1, 4)
+		return ""
+	var second := func(ctx: GenContext) -> String:
+		(ctx.definition["order"] as Array).append(ctx.stage)
+		ctx.note("second ran")
+		return ""
+	var ok := ArenaGenerator.create(stage_list.call([order, second])).generate(d)
+	check(ok.status == GenResult.Status.GENERATED and ok.definition.order == ["s0", "s1"] and ok.descriptor.attempt == 0 and not ok.descriptor.fallback
+		and ok.descriptor.is_resolved() and ok.descriptor.signature == CanonicalWriter.signature_of(ok.definition)
+		and ok.descriptor.request_bytes() == d.request_bytes() and ok.rejections.is_empty() and ok.stage_runs == 2
+		and ok.stream_draws == {"size": 1} and ok.notes == PackedStringArray(["second ran"]) and ok.describe().contains("candidate 0"),
+		"pipeline: stages run in order; the definition is signed; the descriptor resolves to candidate 0")
+	# Deterministic retries: a stage rejects candidates by its stream; rejected work never leaks.
+	var picky := func(ctx: GenContext) -> String:
+		ctx.definition["junk%d" % ctx.attempt] = true
+		var roll := ctx.rng("topology").range_int(0, 3)
+		if roll != 0 and not ctx.fallback:
+			return "roll %d" % roll
+		ctx.definition["roll"] = roll
+		return ""
+	var gen := ArenaGenerator.create(stage_list.call([picky]))
+	var first := gen.generate(d)
+	var again := gen.generate(d)
+	var accepted := first.descriptor.attempt
+	var leaked := first.definition.keys().filter(func(k: String) -> bool: return k.begins_with("junk") and k != "junk%d" % (0 if first.descriptor.fallback else accepted))
+	var expected_rejections := 0
+	for i in gen.attempts:
+		if GenStreams.for_attempt(d, i).stream("topology").range_int(0, 3) == 0:
+			break
+		expected_rejections += 1
+	check(first.ok() and again.descriptor.equals(first.descriptor) and again.definition == first.definition and first.rejection_lines() == again.rejection_lines()
+		and first.rejections.size() == expected_rejections and (first.status == GenResult.Status.FALLBACK or accepted == expected_rejections) and leaked.is_empty()
+		and first.rejections.all(func(r: Dictionary) -> bool: return r.stage == "s0" and str(r.reason).begins_with("roll ")),
+		"pipeline: retries are deterministic, recorded with stage and reason, and rejected candidates leave nothing behind (%s)" % ", ".join(first.rejection_lines()))
+	# Forced exhaustion: the fallback from the same seed, announced as such.
+	var only_fallback := func(ctx: GenContext) -> String:
+		if not ctx.fallback:
+			return "forced rejection"
+		ctx.definition["fallback"] = true
+		return ""
+	var fb_gen := ArenaGenerator.create(stage_list.call([only_fallback]))
+	var fb := fb_gen.generate(d)
+	check(fb.status == GenResult.Status.FALLBACK and fb.descriptor.fallback and fb.descriptor.attempt == fb_gen.attempts and fb.descriptor.is_resolved()
+		and fb.rejections.size() == fb_gen.attempts and fb_gen.attempts == Balance.active().generation_attempts and fb.descriptor.seed_value == 777
+		and fb.describe().begins_with("fallback") and GenResult.FALLBACK_NOTICE != "" and GenDescriptor.from_token(fb.descriptor.to_token()).equals(fb.descriptor),
+		"pipeline: forced exhaustion uses the fallback of the same seed after the configured attempts; its resolved descriptor round-trips")
+	# Total failure: every candidate and the fallback rejected: FAILED, nothing built, no substitution.
+	var never := func(_ctx: GenContext) -> String: return "never valid"
+	var failed := ArenaGenerator.create(stage_list.call([never])).generate(d)
+	check(failed.status == GenResult.Status.FAILED and not failed.ok() and failed.definition.is_empty() and not failed.descriptor.is_resolved()
+		and failed.descriptor.seed_value == 777 and failed.rejections.size() == Balance.active().generation_attempts + 1 and failed.rejections[-1].fallback
+		and failed.error.contains("fallback") and failed.error.contains("never valid") and failed.describe().begins_with("failed"),
+		"pipeline: when the fallback fails too the result is FAILED with every rejection and the same seed")
+	# Bounded work: a runaway stage stops at the budget; an unencodable or empty definition rejects.
+	var loops := [0]
+	var runaway := func(ctx: GenContext) -> String:
+		while ctx.work():
+			loops[0] += 1
+		return "budget"
+	var greedy := func(ctx: GenContext) -> String:
+		ctx.work(ctx.work_budget + 1)
+		ctx.definition["x"] = 1
+		return ""
+	var unencodable := func(ctx: GenContext) -> String:
+		ctx.definition["node"] = Node
+		return ""
+	var budget_cfg := Balance.active()
+	var saved_budget := budget_cfg.generation_work_budget
+	budget_cfg.generation_work_budget = 500
+	var small_d := GenDescriptor.create(777, 4)
+	var bounded := ArenaGenerator.create(stage_list.call([runaway])).generate(small_d)
+	var greedy_result := ArenaGenerator.create(stage_list.call([greedy])).generate(small_d)
+	budget_cfg.generation_work_budget = saved_budget
+	var unencodable_result := ArenaGenerator.create(stage_list.call([unencodable])).generate(d)
+	var empty_result := ArenaGenerator.create(stage_list.call([func(_ctx: GenContext) -> String: return ""])).generate(d)
+	check(bounded.status == GenResult.Status.FAILED and loops[0] == 500 * (Balance.active().generation_attempts + 1) and bounded.work_spent >= loops[0]
+		and greedy_result.status == GenResult.Status.FAILED and greedy_result.rejections[0].reason.contains("work budget")
+		and unencodable_result.rejections[0].reason.contains("cannot be encoded") and unencodable_result.rejections[0].stage == "finalize"
+		and empty_result.rejections[0].reason.contains("empty"),
+		"pipeline: work is bounded per candidate; over-budget, unencodable and empty definitions reject")
+	# Requests that cannot be honoured fail at once, without running stages.
+	var counted := [0]
+	var counter := func(ctx: GenContext) -> String:
+		counted[0] += 1
+		ctx.definition["n"] = 1
+		return ""
+	var counting := ArenaGenerator.create(stage_list.call([counter]))
+	var bad_players := d.copy()
+	bad_players.players = 9
+	var newer := d.copy()
+	newer.version = GenDescriptor.CURRENT_VERSION + 1
+	var other_profile := d.copy()
+	other_profile.profile_digest = PackedByteArray([1, 1, 1, 1, 1, 1, 1, 1])
+	var refused := [counting.generate(bad_players), counting.generate(newer), counting.generate(other_profile), counting.generate(null)]
+	check(counted[0] == 0 and refused.all(func(r: GenResult) -> bool: return r.status == GenResult.Status.FAILED and r.error != "" and r.rejections.is_empty())
+		and refused[1].error.contains("version") and refused[2].error.contains("settings"),
+		"pipeline: invalid, other-version and other-settings requests fail without generating")
+	# Reproduction: the recorded candidate only, with its signature checked.
+	counted[0] = 0
+	var made := ArenaGenerator.create(stage_list.call([picky, counter])).generate(d)
+	var runs_before: int = counted[0]
+	var rebuilt := ArenaGenerator.create(stage_list.call([picky, counter])).reproduce(made.descriptor)
+	var runs_after: int = counted[0]
+	var fb_rebuilt := fb_gen.reproduce(fb.descriptor)
+	var tampered := made.descriptor.resolved(made.descriptor.attempt, made.descriptor.fallback, CanonicalWriter.digest("other".to_utf8_buffer()))
+	var mismatch := ArenaGenerator.create(stage_list.call([picky, counter])).reproduce(tampered)
+	var unresolved := counting.reproduce(d)
+	check(rebuilt.ok() and rebuilt.descriptor.equals(made.descriptor) and rebuilt.definition == made.definition and rebuilt.rejections.is_empty()
+		and runs_after == runs_before + 1 and fb_rebuilt.status == GenResult.Status.FALLBACK and fb_rebuilt.definition == fb.definition
+		and mismatch.status == GenResult.Status.FAILED and mismatch.error.contains("signature mismatch") and mismatch.definition.is_empty()
+		and unresolved.status == GenResult.Status.FAILED and unresolved.error.contains("no generated arena"),
+		"pipeline: reproduce() rebuilds only the recorded candidate or fallback and refuses a signature mismatch")
+	# The configured attempts and budget come from the generation profile.
+	var cfg := Balance.active()
+	var saved := cfg.generation_attempts
+	cfg.generation_attempts = 3
+	var short_gen := ArenaGenerator.create(stage_list.call([only_fallback]))
+	var short := short_gen.generate(GenDescriptor.create(777, 4))
+	var stale := short_gen.generate(d)
+	cfg.generation_attempts = saved
+	check(short_gen.attempts == 3 and short.status == GenResult.Status.FALLBACK and short.rejections.size() == 3 and short.descriptor.attempt == 3
+		and stale.status == GenResult.Status.FAILED and stale.error.contains("settings") and ArenaGenerator.standard().attempts == saved
+		and ArenaGenerator.standard().work_budget == cfg.generation_work_budget,
+		"pipeline: attempts and work budget come from the generation profile; a request of another profile is refused")
+
+
 ## PBZ-075 (GEN-01): portable named random streams (xoshiro128** reference vectors; known-answer
 ## values computed by an independent implementation, so the same in every process), independence of
 ## streams, attempts and the fallback, bounded unbiased ranges, weights, shuffles and forks, stable

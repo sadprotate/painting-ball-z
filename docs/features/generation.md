@@ -1,6 +1,6 @@
 # Arenas and procedural generation
 
-Actual implementation. Intended rules: GAME.md §§12–13 and PROCEDURAL_GENERATION.md. Implemented: canonical encoding and signatures, the generation descriptor with its portable seed token (PBZ-074), named deterministic random streams and stable orderings (PBZ-075). Modular generation, validation, hazards, portals and the seed library are added by their roadmap tasks (M05, M06); until generated arenas replace it, the static graybox development arena (PBZ-176) is the match scene.
+Actual implementation. Intended rules: GAME.md §§12–13 and PROCEDURAL_GENERATION.md. Implemented: canonical encoding and signatures, the generation descriptor with its portable seed token (PBZ-074), named deterministic random streams and stable orderings (PBZ-075), the generation pipeline with bounded retries, fallback, failure reporting and reproduction (PBZ-076). Modular generation, validation, hazards, portals and the seed library are added by their roadmap tasks (M05, M06); until generated arenas replace it, the static graybox development arena (PBZ-176) is the match scene.
 
 ## Canonical encoding and signatures (PBZ-074)
 
@@ -18,7 +18,7 @@ Actual implementation. Intended rules: GAME.md §§12–13 and PROCEDURAL_GENERA
 
 **Purpose (PROCEDURAL_GENERATION.md §2.1, GAME.md §9.4, GEN-01, GEN-03):** the host's authoritative request for one arena and, after generation, its resolved identity: the single input of the generator (random streams derive from it, PBZ-075), the replicated arena identity (PBZ-089) and what the seed library stores (PBZ-090).
 
-**Code:** `game/generation/gen_descriptor.gd` (`GenDescriptor`), `game/generation/gen_profile.gd` (`GenProfile`); configuration `BalanceConfig.generation_values()` (group "Generation": `generation_attempts`, 8 candidate attempts before the fallback, PROCEDURAL_GENERATION.md §2.3).
+**Code:** `game/generation/gen_descriptor.gd` (`GenDescriptor`), `game/generation/gen_profile.gd` (`GenProfile`); configuration `BalanceConfig.generation_values()` (group "Generation": `generation_attempts`, 8 candidate attempts before the fallback, PROCEDURAL_GENERATION.md §2.3; `generation_work_budget`, PBZ-076).
 
 **Request** (`request_bytes()`; nothing else may influence the generator):
 | Field | Content |
@@ -74,6 +74,33 @@ Actual implementation. Intended rules: GAME.md §§12–13 and PROCEDURAL_GENERA
 - xoshiro128** on 32-bit words rather than a 64-bit generator: GDScript integers are signed 64-bit, so 32-bit words never overflow and every operation is exact; the 53-bit float needs two draws.
 - SHA-256 key derivation per (request, attempt, fallback, name) instead of seeding one generator and splitting it: streams are independent by construction, and adding a stream or a draw changes nothing else.
 - Retries re-roll every stream (size and biome included): a candidate rejected because of its size or topology must be able to change them; the resolved attempt index makes the result reproducible.
+
+## Generation stages, retries and failure reporting (PBZ-076)
+
+**Purpose (PROCEDURAL_GENERATION.md §2.3 and §3, GEN-04):** one pipeline that turns a descriptor into a signed arena definition, with bounded deterministic retries, the deterministic fallback from the same seed, a clean failure when even the fallback is rejected, and reproduction of a resolved descriptor on another machine.
+
+**Code:** `game/generation/arena_generator.gd` (`ArenaGenerator`), `gen_stage.gd` (`GenStage`), `gen_context.gd` (`GenContext`), `gen_result.gd` (`GenResult`); configuration through the generation profile (`BalanceConfig.generation_values()`: `generation_attempts` 8, `generation_work_budget` 1 000 000 work units per candidate).
+
+**Stages:** a `GenStage` (subclass overriding `run(ctx)`, or `GenStage.of(name, callable)`) reads the descriptor and the attempt's named streams (`ctx.rng(name)`), adds plain data to `ctx.definition` and returns "" or a short rejection reason. Stages hold no state; every attempt gets a fresh `GenContext`, so nothing a rejected candidate built leaks into the next. `ArenaGenerator.standard()` lists the stages in dependency order (selection, terrain, structures, features, spawns, objectives, loot, validation); each generation task adds its stage there when implemented (none yet at PBZ-076, so the standard pipeline still fails cleanly with "empty arena definition").
+
+**Order of `generate(request)`:**
+1. Request check (`request_error`): valid encoding, this generator version, the active generation profile (id and digest). A request that cannot be honoured fails at once, without running any stage (a saved seed of another version or profile is the seed library's decision, PBZ-090).
+2. Candidates 0 … `attempts`−1: every stage in order. A rejection, an exhausted work budget (`ctx.work(units)` returns false, and the pipeline rejects the candidate even if the stage ignores it), an empty definition or one `CanonicalWriter` cannot encode (`finalize`) rejects the candidate; the rejection `{attempt, fallback, stage, reason}` (reason ≤ 160 characters) is recorded.
+3. Fallback: the same stages on the fallback streams of the same request (`ctx.fallback`: stages choose their simplest valid options; the fallback layout itself is completed by PBZ-087). Its resolved descriptor records `fallback` and the number of candidates tried as its attempt.
+4. Otherwise `FAILED`: `error` names the attempts and the last rejection; the descriptor stays the unresolved request; the definition is empty. The caller returns to a recoverable state; a different seed is never substituted.
+
+**Result (`GenResult`):** `status` (GENERATED, FALLBACK, FAILED), the resolved `descriptor` (attempt, fallback flag, 16-byte signature of the definition), `definition`, `rejections`, `rejection_lines()`, `stage_runs`, `work_spent`, the accepted attempt's `stage_work`, `stream_draws` and stage `notes`, `describe()`. Player-facing texts `FALLBACK_NOTICE` and `FAILURE_NOTICE` (announced by the arena flow, PBZ-087/PBZ-089).
+
+**Reproduction (`reproduce(resolved)`):** rebuilds only the recorded candidate (or the fallback) on a fresh context and compares the signature: a mismatch (or a rejection of the recorded candidate on this machine) is `FAILED` with both short signatures. Candidates are independent by construction (their streams depend only on the request and the attempt), so no earlier attempt needs to run. Clients and the seed library use it (PBZ-089, PBZ-090).
+
+**Bounds:** at most `attempts` + 1 candidates, each at most `work_budget` work units in content-dependent loops; every stage loop is finite. Generation is synchronous and renders nothing (seed sweeps run headless).
+
+**Tests:** unit `test_gen_stages`: stages in order, signed definition, resolved descriptor; deterministic retries with recorded stage and reason and nothing leaking from rejected candidates; forced exhaustion → fallback of the same seed after the configured attempts (token round trip); fallback rejected too → FAILED with every rejection and the same seed; a runaway stage stops exactly at the budget per candidate; over-budget, unencodable and empty definitions reject; invalid, other-version and other-settings requests fail without running stages; `reproduce()` runs only the recorded candidate or fallback and refuses a signature mismatch or an unresolved descriptor; attempts and budget follow the generation profile. `test_gen_descriptor`, `test_gen_streams`, `test_balance_*` unchanged.
+
+**Decisions:** PBZ-076:
+- The fallback runs the same stages with `ctx.fallback` rather than a separate builder: one code path, the same validation and signature rules; PBZ-087 completes the conservative fallback choices and the diagnostics around them.
+- The work budget is a generation profile value (it can change which candidate passes), so changing it changes the profile digest and saved seeds report other settings instead of silently differing.
+- Failure is a returned status, never an assertion or a loop: the caller (arena flow, PBZ-088/PBZ-089) decides how the session recovers.
 
 ## Graybox development arena (PBZ-176)
 

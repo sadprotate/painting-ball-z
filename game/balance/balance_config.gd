@@ -170,6 +170,9 @@ extends Resource
 ## PBZ-074 (PROCEDURAL_GENERATION.md §2.3): deterministic candidate attempts before the validated
 ## fallback derived from the same seed.
 @export_range(1, 32, 1) var generation_attempts := 8
+## PBZ-076: work units one candidate may spend (stages spend them in content-dependent loops), so a
+## pathological seed is rejected instead of hanging generation.
+@export_range(10000, 50000000, 10000) var generation_work_budget := 1000000
 
 @export_group("Economy")
 @export var participation_reward := 120
@@ -198,7 +201,7 @@ extends Resource
 ## profile digest (GenProfile): a saved seed reproduces only while it matches (GEN-03). Each
 ## generation task that reads a configuration value adds it here.
 func generation_values() -> Dictionary:
-	return {attempts = generation_attempts}
+	return {attempts = generation_attempts, work_budget = generation_work_budget}
 
 
 func _init() -> void:

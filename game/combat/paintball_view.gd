@@ -11,6 +11,10 @@ extends MultiMeshInstance3D
 ## stopped by the muzzle guard or voided), and a key already ended is never drawn again (a result can
 ## arrive before the unreliable shot broadcast). Presentation only; bounded to MAX_BALLS (the oldest
 ## ball is dropped first). Placeholder look until the effects pass (PBZ-135).
+## PBZ-102: a ball passes portals like the host's flight (ProjectileFlight): a step crossing an
+## opening before any world contact continues from the exit as a new leg (its muzzle offset gone),
+## at most PortalNetwork.MAX_HOPS in a row (no free step between them) and
+## ProjectileFlight.MAX_FLIGHT_HOPS per ball.
 
 const MAX_BALLS := 768
 const VISUAL_RADIUS := 0.025  # a real paintball is 0.0086 m: enlarged to stay readable at range
@@ -29,7 +33,12 @@ var ended_by_result := 0
 var lifetime_ms := 8000.0
 var world: MatchWorld
 
-var _stamp := PackedFloat64Array()
+## PBZ-102: the portals balls pass (null: the world's).
+var portals: PortalNetwork = null
+
+var _stamp := PackedFloat64Array()  # the current leg's start (PBZ-102: re-based at a portal)
+var _fired := PackedFloat64Array()  # launch host ms (the lifetime counts from it)
+var _hops := PackedInt32Array()
 var _t := PackedFloat64Array()  # host ms checked for collisions so far
 var _origin := PackedVector3Array()
 var _velocity := PackedVector3Array()
@@ -76,6 +85,8 @@ func add_ball(stamp: float, origin: Vector3, velocity: Vector3, gravity: Vector3
 	if _stamp.size() >= MAX_BALLS:
 		_remove(0)
 	_stamp.append(stamp)
+	_fired.append(stamp)
+	_hops.append(0)
 	_t.append(stamp)
 	_origin.append(origin)
 	_velocity.append(velocity)
@@ -111,11 +122,13 @@ func ball_position(i: int, now_ms: float) -> Vector3:
 	return Ballistics.position_at(_origin[i], _velocity[i], _gravity[i], age) + _offset[i] * fade
 
 
-## Collision and expiry up to host time `now_ms` (physics frames).
+## Collision, portals (PBZ-102) and expiry up to host time `now_ms` (physics frames).
 func step(space: PhysicsDirectSpaceState3D, now_ms: float) -> void:
+	var net := portals if portals != null else (world.portal_network() if world != null else null)
 	for i in range(_stamp.size() - 1, -1, -1):
-		var end := minf(now_ms, _stamp[i] + lifetime_ms)
+		var end := minf(now_ms, _fired[i] + lifetime_ms)
 		var done := false
+		var step_hops := 0
 		while _t[i] < end and not done:
 			var t1 := minf(end, _t[i] + MAX_STEP_MS)
 			if not t1 > _t[i]:
@@ -123,13 +136,32 @@ func step(space: PhysicsDirectSpaceState3D, now_ms: float) -> void:
 				break
 			var a := Ballistics.position_at(_origin[i], _velocity[i], _gravity[i], (_t[i] - _stamp[i]) * 0.001)
 			var b := Ballistics.position_at(_origin[i], _velocity[i], _gravity[i], (t1 - _stamp[i]) * 0.001)
-			if space != null and not space.intersect_ray(PhysicsRayQueryParameters3D.create(a, b, PlayerCharacter.WORLD_LAYER)).is_empty():
+			var gate := net.first_crossing(a, b) if net != null and not net.is_empty() else {}
+			var wall := space.intersect_ray(PhysicsRayQueryParameters3D.create(a, b, PlayerCharacter.WORLD_LAYER)) if space != null else {}
+			var length := a.distance_to(b)
+			var wall_fraction := (a.distance_to(wall.position) / length if length > 1e-6 else 0.0) if not wall.is_empty() else INF
+			if not gate.is_empty() and float(gate.t) < wall_fraction:
+				if _hops[i] >= ProjectileFlight.MAX_FLIGHT_HOPS or step_hops >= PortalNetwork.MAX_HOPS:
+					done = true
+					break
+				var tc := _t[i] + (t1 - _t[i]) * float(gate.t)
+				var link := net.link(int(gate.index))
+				_velocity[i] = link.basis * Ballistics.velocity_at(_velocity[i], _gravity[i], (tc - _stamp[i]) * 0.001)
+				_origin[i] = link * a.lerp(b, float(gate.t))
+				_stamp[i] = tc
+				_offset[i] = Vector3.ZERO
+				_hops[i] += 1
+				step_hops += 1
+				_t[i] = tc
+				continue
+			if not wall.is_empty():
 				ended_on_world += 1
 				done = true
 			elif world != null and world.classify(b) != MatchWorld.Zone.INSIDE:
 				done = true
 			_t[i] = t1
-		if done or _t[i] >= _stamp[i] + lifetime_ms:
+			step_hops = 0
+		if done or _t[i] >= _fired[i] + lifetime_ms:
 			_remove(i)
 
 
@@ -144,6 +176,8 @@ func update_instances(now_ms: float) -> void:
 
 func clear() -> void:
 	_stamp.clear()
+	_fired.clear()
+	_hops.clear()
 	_t.clear()
 	_origin.clear()
 	_velocity.clear()
@@ -167,6 +201,8 @@ func _process(_delta: float) -> void:
 
 func _remove(i: int) -> void:
 	_stamp.remove_at(i)
+	_fired.remove_at(i)
+	_hops.remove_at(i)
 	_t.remove_at(i)
 	_origin.remove_at(i)
 	_velocity.remove_at(i)

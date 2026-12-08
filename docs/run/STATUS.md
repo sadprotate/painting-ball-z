@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`102/177 completed | 57.6% | 0 in progress | 0 blocked | 75 pending | human validation pending: 76 tasks`
+`103/177 completed | 58.2% | 0 in progress | 0 blocked | 74 pending | human validation pending: 77 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 102 | |
+| Completed | 103 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 75 | Includes deferred tasks |
+| Pending (remaining) | 74 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 76 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 77 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 57.6% | |
+| Overall completion | 58.2% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M06 |
-| Current task | PBZ-102 |
-| Last completed task | PBZ-101 |
-| Next eligible task | PBZ-102 |
+| Current task | PBZ-103 |
+| Last completed task | PBZ-102 |
+| Next eligible task | PBZ-103 |
 | Latest checkpoint commit | M05 checkpoint (recorded with PBZ-093; regression on `8a0c8d4`, pushed; Milestones "M05") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -53,13 +53,13 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M03 | Weapons and combat primitives | 23 | 23 | 100.0% |
 | M04 | Session lifecycle and economy | 23 | 23 | 100.0% |
 | M05 | Procedural generation foundation | 20 | 20 | 100.0% |
-| M06 | Hazards, portals and objectives | 19 | 9 | 47.4% |
+| M06 | Hazards, portals and objectives | 19 | 10 | 52.6% |
 | M07 | Multiplayer recovery and integration | 12 | 0 | 0.0% |
 | M08 | Presentation, art and interface | 21 | 0 | 0.0% |
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **102** | **57.6%** |
+| **Total** | | **177** | **103** | **58.2%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -176,8 +176,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-098 | M06 | PBZ-097 | GEN-09 | completed | unit test_gen_collapses, test_collapses_state PASS; full unit 161/161; collapse_probe 18/18; feature_probe 25/25, platform_probe 36/36; gen_sweep 300/300; ENet e2e bridge_gen (+impaired), gen, endless_gen PASS | `868e1ba` | Bridge feel (warning, reset) and look: HUMAN TEST REQUIRED; real EOS: HUMAN TEST REQUIRED |
 | PBZ-099 | M06 | PBZ-098 | CMB-15, GEN-08 | completed | unit test_lethal_hazards + full suite 162/162 PASS; compile 263/0; ENet e2e lava_gen x2 + lava_gen_impaired x1 PASS; falls, protect PASS | `7b04e81` | Lava lethal height fairness in play: HUMAN TEST REQUIRED; real EOS: HUMAN TEST REQUIRED |
 | PBZ-100 | M06 | PBZ-099 | GEN-10 | completed | unit test_portal_math + test_gen_portals + full suite 164/164 PASS; compile 266/0; gen_sweep 300 seeds 0 fallback/failure | `1ec38f9` | Portal frame readability in play: HUMAN TEST REQUIRED; traversal and views: PBZ-101 to PBZ-103 |
-| PBZ-101 | M06 | PBZ-100 | GEN-10 | completed | portal_probe 37/37 (walk, jump, dodge, 59 m/s, one-sided, host acceptance and forgeries at x1 ring, x0.5, x2.5); unit test_portal_traversal + codec byte 43; ENet portal_gen clean x2 and impaired x2 PASS (0 corrections, one proxy step); platform probe 36/36; unit 165/165; compile 266/0 | (this commit) | Portal traversal with real players and real EOS: HUMAN TEST REQUIRED |
-| PBZ-102 | M06 | PBZ-101 | GEN-10, CMB-14 | pending | — | — | — |
+| PBZ-101 | M06 | PBZ-100 | GEN-10 | completed | portal_probe 37/37 (walk, jump, dodge, 59 m/s, one-sided, host acceptance and forgeries at x1 ring, x0.5, x2.5); unit test_portal_traversal + codec byte 43; ENet portal_gen clean x2 and impaired x2 PASS (0 corrections, one proxy step); platform probe 36/36; unit 165/165; compile 266/0 | `5be65db` | Portal traversal with real players and real EOS: HUMAN TEST REQUIRED |
+| PBZ-102 | M06 | PBZ-101 | GEN-10, CMB-14 | completed | unit test_portal_paintballs + paintball/projectile/self-hit tests; full unit 166/166; ENet portal_gen (C) clean ×1, impaired ×2; hits/self/chains pairs PASS; compile 266/0 | (this commit) | real EOS shot through a portal; look of balls at exits (PBZ-103) |
 | PBZ-103 | M06 | PBZ-102 | GEN-10, PERF-02 | pending | — | — | — |
 | PBZ-104 | M06 | PBZ-103 | GEN-05, GEN-10 | pending | — | — | — |
 | PBZ-105 | M06 | PBZ-104 | GEN-12, OBJ-01 | pending | — | — | — |
@@ -377,6 +377,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-099 | CMB-15, GEN-08 | unit `test_lethal_hazards` (every hazard kind an elimination reason, environmental and announcement cause with a death notice; a forced open lava arena lethal on the ground inside each footprint, not above `LETHAL_HEIGHT` nor 0.5 m beyond its edge, a hand-made map never; through Combat a lava death 12 s after an enemy hit without 3 s of stable ground credited with one environmental elimination event, a lone one uncredited and scoreless) + `test_fall_attribution`, `test_score_events`; full unit suite 162/162 PASS; compile probe 263 files 0 failed; ENet e2e `lava_gen` 2 runs and `lava_gen_impaired` 1 run PASS after one fix (seed 4106, 4.8 m pool at ×1: lone walk-in uncredited, one death; credited to the host 12.3–12.7 s after its hit with one 20-point event after 11 s of hopping; the host's own walk-in uncredited; identical announcements on the client; 0 duplicates. The first impaired run failed: the placement step trusted the host's proxy, which jumps to a teleport before the client receives it; it now waits for the client's own post-teleport states); `falls` and `protect` PASS | PASS |
 | PBZ-100 | GEN-10 | unit `test_portal_math` (link transforms: centre and inward motion to the exit's centre and outward motion, speeds, up and a body's right kept, partners inverse, facings turned like velocities; crossings from the front through the opening only, rotated portals, margins; segment tracing through a pair without re-entering the exit, facing portals bounded at 4 hops per segment then stopped at the next opening, the nearest opening first; pair and ring valid, 12 malformed lists refused) + `test_gen_portals` (profile keys and refusals; forced on, 40 arenas: 21 groups (10 rings), 52 portals, 2 off the main region, every PBZ-100 placement rule held, deterministic; chance 0 and the fallback none; built arena: network, membranes, solid frame around an open pocket) + `test_gen_streams` (16 names); full unit suite 164/164 PASS (2 seed-dependent checks adapted: the reach record rebuilt from the terrain the reach stage saw, the fallback diagnostics on the selection and veto stages); compile probe 266 files 0 failed; `tools/gen_sweep.gd --seeds=300`: 300 generated, no fallback or failure, portal stage 272 work units per arena, mean 446 ms per arena | PASS |
 | PBZ-101 | GEN-10 | probe `portal_probe` 37/37 (a ring at ×1, pairs at ×0.5 and ×2.5: walking, jumping and dodging through a portal passes once, in front of the exit at the sill's height, speed kept (walk 8.00 → 8.00, dodge 17.00 → 17.00 m/s, a jump's vertical speed continuing), motion and facing out of the exit, no second pass while walking on; every sampled state of the walk, jump and dodge accepted by `WorldSync._validate`, a jump across the arena without the counter and a counter on an ordinary step refused; 59 m/s passes with its speed; the back of the frame passes nothing) + unit `test_portal_traversal` (body fit, trace exit, host chain explanation for a pair, a ring and facing portals with wrong counts, short paths, unrelated places and impossible counts refused, worst-case search bounded; proxy buffer and hit-pose history never interpolate across a traversal) + `test_player_state_codec` (byte 43); ENet pair `host_portal_gen`/`client_portal_gen` PASS clean ×2 and under 80 ± 30 ms lag and 5 % loss ×2 (each traversal accepted, 0 corrections, 0 recoveries, the other proxy jumps exactly once and settles 0.000 m from the walker; the first impaired attempt exposed a test race, fixed in the test); platform probe 36/36 (state codec, rides); full unit suite 165/165 PASS; compile probe 266 files 0 failed | PASS (real EOS: HUMAN TEST REQUIRED) |
+| PBZ-102 | GEN-10, CMB-14 | unit `test_portal_paintballs` (a ball through a pair on the link's image of its flight within 1 mm, lifetime from the launch; beside the opening or from behind nothing passes; facing portals loop a 90 m/s ball exactly 32 times, then a miss at the 33rd crossing; 2000 m/s ends after 4 traversals in a row within the first step; a shooter between facing portals 8 m apart is hit in the back after one traversal; a peer's view follows the same leg) + `test_paintball_results` (fixture extended with the new arrays), `test_paintball_view`, `test_projectile_hits`, `test_self_hits`, `test_shot_ledger`; ENet pair `host_portal_gen`/`client_portal_gen` part (C) PASS clean ×1 and under 80 ± 30 ms lag and 5 % loss ×2 (one hit through the portal, push along the exit's front 1.000; parts A/B still 1 hop, 0 corrections, 0 recoveries); ENet `hits`, `self`, `chains` pairs PASS; full unit suite 166/166 PASS; compile probe 266 files 0 failed | PASS (real EOS: HUMAN TEST REQUIRED) |
 
 ## Technical decisions
 
@@ -486,6 +487,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-099 | Lethal hazards resolve on the host as a position class of every accepted state, like the void: feet inside a hazard's lethal volume (`MatchWorld.lethal_hazard`, `HazardKit.lethal_at`: lava's footprint up to 0.3 m over its surface) eliminate with the hazard kind as cause (`WorldSync.HAZARD_REASONS` = `HazardKit.KINDS`), credited by the PBZ-049 attribution without a timeout. Point tests, not swept segments (a segment cuts under a jump's arc). One death per contact through the teleport sequence and the respawn guard. Credited hazard kills are ring-outs in the feedback stream and ledger; cause wording waits for the kill feed (PBZ-148). Nothing new to replicate or recover | combat.md "Lethal hazards" |
 | PBZ-100 | Portals are upright one-sided frames (local +Z the front, a 0.9 m pocket closed by posts, lintel and back slab) so traversal only turns about the vertical, gravity keeps its direction and a body crosses the plane before touching anything; links are directed with one exit per portal and one entry per exit (disjoint cycles: pairs and rings of three); the link transform frame(X)·HALF_TURN·frame(E)⁻¹ and bounded segment tracing (`PortalNetwork`, 4 hops per segment, then stopped at the next opening) are shared by later player and paintball traversal; sites on any level surface drawn from walk-grid cells, groups retried 3 times or dropped whole; none on mountains until PBZ-104 | generation.md "Portals" |
 | PBZ-101 | Players traverse portals by tracing each physics step's straight motion before the move (a fast body never meets the 0.9 m pocket's back slab; above about 36 m/s a step would), with a body fit and an unobstructed approach per portal, then moving the rest of the step from the last exit with the velocity scaled by the share left. States carry a portal counter (byte 43; state 44 bytes, protocol stays 6 within this unreleased run); the host explains the counter's advance by a chain of that many portals (bounded backward search, forward confirmation, openings widened 0.5 m for the curve of a real move) and measures every envelope from the previous position carried through it. Proxies step across at the halfway time and hit poses hold across cuts instead of sliding. Players at an exit are not checked (PBZ-023 separation resolves the overlap) | movement.md "Portal traversal" |
+| PBZ-102 | Paintballs cross portal openings per step chord before world contact and continue on a re-based leg (origin, velocity and stamp carried by the link; the closed form stays exact). A traversal arms self-hits at once. Bounds: 4 traversals in a row without a finished step, 32 per flight; the next crossing ends the flight as a miss at that opening. Lifetime and result times count from the launch. Peers' views mirror the rule; nothing new on the wire | combat.md "Portals (PBZ-102)" |
 
 ## Outstanding questions
 

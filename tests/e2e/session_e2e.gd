@@ -7667,7 +7667,10 @@ func _watch_proxy(body: PlayerCharacter, mark_name: String, timeout_sec: float) 
 ## it passes once and stops in front of the exit, the host accepts every state (no correction, no
 ## recovery), and its proxy on the host steps across once and settles where it stopped; (B) the
 ## host walks through it: the client's proxy of the host steps across once and settles where the
-## host stopped. With --net-impair the same holds under latency, jitter and loss.
+## host stopped; (C) PBZ-102 (CMB-14): the host, 6 m in front of the portal, shoots the client
+## standing 4 m in front of its exit through the opening: the host's flight passes the portal and
+## hits the client, pushing it away from the exit (along the ball's turned motion). With
+## --net-impair the same holds under latency, jitter and loss.
 func _host_portal_gen() -> bool:
 	MatchArena.test_seed = _portal_seed()
 	if not await _host_until_active(false, false): return false
@@ -7722,6 +7725,33 @@ func _host_portal_gen() -> bool:
 	ok = await _step("portal (host): it passes once and the client's proxy steps across once and settles where it stopped", func() -> bool:
 			return (int(mine_walk.hops) == 1 and host_out.z > 0.0 and host_out.z < 6.0 and int(seen.hops) == 1
 				and (seen.pos as Vector3).distance_to(mine_walk.pos) < PORTAL_SETTLED), 1) and ok
+	# (C) PBZ-102: a shot through the portal.
+	var hits := [0, Vector3.ZERO]
+	Combat.knocked.connect(func(attacker: String, target: String, dv: Vector3) -> void:
+		if attacker == mine and target == client:
+			hits[0] = int(hits[0]) + 1
+			hits[1] = dv)
+	Builds.set_levels(mine, HITS_LEVELS)
+	Markers.host_refill(mine)
+	var target_spot := exit_frame * Vector3(0.0, 0.05, 4.0)
+	WorldSync.teleport_player(client, target_spot, float(net.records[net.exits[0]]["yaw"]))
+	if not await _step("portal: the client stands in front of the exit", func() -> bool:
+			return (bool(WorldSync._records.get(client, {}).get("has_seq", false)) and proxy.global_position.distance_to(target_spot) < 0.3
+				and proxy.velocity.length() < 0.5), 5): return false
+	WorldSync.teleport_player(mine, net.frames[0] * Vector3(0.0, 0.05, 6.0), yaw)
+	if not await _step("portal: the host stands in front of the portal", func() -> bool:
+			return me.grounded and me.velocity.length() < 0.5, 5): return false
+	# The client's torso as seen through the portal: its place carried back through the link.
+	var unfolded := net.frames[0] * Vector3(0.0, CHAINS_TORSO + 0.15, -4.0)
+	var shots_before := int(hits[0])
+	var seq := await _fire_once(me, func() -> void: _aim_ballistic(me, unfolded))
+	var hit := await _step("portal (shot): the host's ball passes the portal and hits the client", func() -> bool:
+			return seq >= 0 and int(hits[0]) > shots_before, 3)
+	var push: Vector3 = hits[1]
+	var along := Vector2(push.x, push.z).normalized().dot(Vector2(exit_frame.basis.z.x, exit_frame.basis.z.z))
+	_log("portal (shot): seq %d, %d hits, push %s (horizontally along the exit's front %.3f)" % [seq, int(hits[0]) - shots_before, str(push), along])
+	ok = hit and await _step("portal (shot): one hit, pushing the client away from the exit", func() -> bool:
+			return int(hits[0]) == shots_before + 1 and along > 0.95, 1) and ok
 	Session.return_to_lobby()
 	ok = await _step("portal: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 10) and ok
 	ok = ((await _mark_wait("portal_lobby", 20)).strip_edges() == "back") and ok

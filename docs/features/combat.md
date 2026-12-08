@@ -45,6 +45,30 @@ The flight ends after `projectile_lifetime` (8 s) as a miss ("Projectile simulat
 
 **Decisions:** PBZ-038 — the shot leaves the eye along the crosshair and the visual ball converges from the muzzle over 0.1 s (exact aim with a believable launch point) rather than flying from the muzzle (parallax: shots would miss what the crosshair covers at short range); host steps of at most 1/60 s regardless of frame rate (results independent of host performance; late requests caught up exactly); visual steps of 1/30 s (cosmetic, cheaper); one MultiMesh for all balls (one draw call for up to 768 balls).
 
+## Portals (PBZ-102)
+
+**Rule (GAME.md §9.2 "shoot through them, and even hit themselves after a projectile traverses a connection", GEN-10, CMB-14):** a paintball passes portals like a player (movement.md "Portal traversal"): through the front of an opening it leaves the exit with its position and velocity carried by the link transform (generation.md "Portals"). Portals stand upright and gravity keeps its direction, so the leg after the exit is exactly the link's image of the flight that would have continued: aiming through a portal at what is seen through it is aiming at its unfolded place.
+
+**Host (`ProjectileFlight.advance`):**
+- Each step's chord (at most `MAX_STEP_MS`) is tested against the arena's portal openings (`PortalNetwork.first_crossing`; the network is `MatchWorld.portal_network()`, or the flight's `portals` override in tests) besides the world ray and the player sweeps.
+- A crossing earlier than any world contact carries the ball through: the leg is re-based at the crossing (`origin` = link × crossing point, `velocity` = link basis × velocity there, `stamp` = crossing time) and the step continues from there on the new leg. A player contact earlier than the crossing still wins (`body.t < min(wall, gate)`); a wall in front of the opening wins over the opening.
+- A traversal arms the ball against its shooter (`self_armed`): it has left the shooter's place, so it can come back through a partner and hit it (SELF outcome, "Self-hits").
+- Bounds: at most `PortalNetwork.MAX_HOPS` (4) traversals in a row, each restarting the step at its exit without a step finishing between them (only a very fast ball between facing portals does that), and `MAX_FLIGHT_HOPS` (32) in one flight. The next crossing ends the flight at that opening as `EXPIRED` (a miss). So no portal arrangement can loop a ball without end or make one step unbounded work.
+- The lifetime and result times count from the launch (`fired`), not from the current leg; `Projectiles` reports `result.fired` from it.
+
+**Every peer (`PaintballView.step`):** the same rule on each visible ball (its own `_stamp` re-based leg, `_fired` launch time and `_hops`; the same two bounds; `portals` override for tests): a ball crosses an opening before any world contact on the local ray and continues from the exit, its muzzle convergence offset dropped (it is on the authoritative flight by then or at once). Results from the host still end it (hits) wherever it is drawn.
+
+**Replication:** nothing new on the wire. Every peer has the same portal network from the same arena descriptor (PBZ-089) and draws a ball from the same shot record, so the visible ball follows the host's leg; a hit through a portal reaches peers as an ordinary result. Lag compensation already holds poses across cuts (PBZ-101).
+
+**Recovery and reset:** flights and balls stay transient (voided at a host migration, cleared with every arena); no new state.
+
+**Tests:**
+- Unit `test_portal_paintballs`: a ball through a pair follows the link's image of its flight (position and velocity within 1 mm), its lifetime counted from the launch; a ball beside the opening or into the back of a portal passes nothing; facing portals 4 m apart loop a 90 m/s ball exactly 32 times, then end it as a miss at the 33rd crossing; at 2000 m/s (four traversals in a row) it ends after 4 within the first step; a shooter between facing portals 8 m apart fires ahead and is hit in the back (SELF, after one traversal); a peer's view follows the same leg and ends at the lifetime. `test_paintball_results`, `test_paintball_view`, `test_projectile_hits`, `test_self_hits`, `test_shot_ledger` unchanged and passing.
+- E2E `host_portal_gen` + `client_portal_gen` part (C) (testing_diagnostics.md): the host, 6 m in front of a portal, aims at the client's torso unfolded through it (the client stands 4 m in front of the exit) and fires once: local ENet one hit, the push horizontally along the exit's front 1.000, clean and under 80 ± 30 ms lag and 5 % loss ×2.
+- Real EOS and the look of balls leaving an exit: HUMAN TEST REQUIRED (the surfaces are drawn by PBZ-103).
+
+**Decisions:** PBZ-102 — the flight is re-based per leg (closed form stays exact, no accumulated integration error) rather than tracing the whole remaining flight through portals each step; the per-row bound counts traversals without a free step between them, so an ordinary ball between facing portals loops until the flight bound while one step's work stays bounded; a traversal arms self-hits at once (the ball can only come back after leaving through an opening, which the shooter's body cannot be in).
+
 ## Player hits (PBZ-039)
 
 **Swept player collision (GAME.md §4.1, BALANCE.md §5.4, CMB-09):** every `ProjectileFlight` step also sweeps the ball, a sphere of `projectile_radius` (BalanceConfig, 0.0086 m: the 0.68 in calibre), through every other player's stickman volumes (`PoseHistory.sweep` → `StickmanHitboxes.intersect`, analytic, so no speed tunnels through a 3.5 cm shin), each target posed `rewind_ms` before the middle of the step from `Projectiles.histories` (lag compensation, PBZ-178 §3). Along the step the earlier contact wins; on a tie the world wins, so a ball never reaches a player through a wall (world geometry is tested with the ball's centre, players with its radius). Classification: the head sphere (mask) is `HEAD`, any other volume (torso, arms, gloves, legs, boots) `BODY`; the marker is no volume (PBZ-027). The result adds `target` (user id), `part` (volume name) and `index`. Teammates are targets (friendly impacts: rules in PBZ-040 onwards). Other players are tested with lag compensation; the shooter only on its own ball's time once the ball is armed (PBZ-048, "Self-hits"). The flight's `rewind_ms` and `radius` are fixed at launch (`ProjectileFlight.launch(…, rewind, ball_radius)`), so a late request is caught up with the same view delay. Stats `ended_body`, `ended_head`, `muzzle_blocked`; F3 `Shots:` line.
@@ -99,7 +123,7 @@ Real EOS delivery: HUMAN TEST REQUIRED.
 **Interruptions (PBZ-043, CMB-04, CMB-05; owner policy of 2026-12-07):**
 - Only an enemy hit continues a chain. `Combat.outcome_of(user, result, present, teammates)` sorts each resolved shot:
   - MISS: a world contact, leaving the arena, expiry, a forced miss (ledger overflow) or a muzzle-blocked shot (it ends on the wall);
-  - SELF: the shooter's own volumes (a ball that comes back to it: fired upwards and falling, later through portals; PBZ-048);
+  - SELF: the shooter's own volumes (a ball that comes back to it: fired upwards and falling, or through portals, PBZ-102; PBZ-048);
   - GONE: a player no longer in the match world;
   - FRIENDLY: a teammate;
   - ENEMY_HIT: anyone else.
@@ -178,7 +202,7 @@ Real EOS: HUMAN TEST REQUIRED.
 - A friendly push that sends a player into a fall or a hazard gives the teammate no credit (environmental attribution, PBZ-049).
 
 **Self-hits (PBZ-048, GAME.md §4.3, BALANCE.md §4 and §7, CMB-14):**
-- A ball can come back to its shooter: fired upwards and falling back, or (PBZ-102) through a portal.
+- A ball can come back to its shooter: fired upwards and falling back, or through a portal ("Portals (PBZ-102)": a traversal arms it at once, since it has left the shooter).
 - Detection (`ProjectileFlight._self_contact`, host): the shooter is not tested with the rewind used for other players. Its `PoseHistory` is stamped on the same host-mapped clock as the ball's own time and is held at the newest state, so the shooter is tested where the host last knew it, at most its one-way delay behind.
 - Arming: a ball can hit its shooter only after one whole step stayed clear of it: no contact with its volumes, and the step's end farther from its eye than its standing height (every volume, arms included, lies within that reach). The eye lies inside the head sphere, so its own body never stops a shot it fires: not downwards, not through its own arms, not while backing away. A shooter that overtakes its own ball (for example knocked forward faster than a slow barrel's ball) does run into it, as it physically would.
 - The result is one terminal result per ball (one impact). `Combat.pushes` also accepts the shooter: the push uses the same formula with the shooter's own Knockback and Resistance levels (`stats.self_knockbacks`, F3 "knockbacks (self)").

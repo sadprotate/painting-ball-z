@@ -4462,6 +4462,8 @@ func test_paintball_results() -> void:
 	# step and the host flight end such times instead of looping.
 	view.add_ball(-9.2e18, Vector3.ZERO, Vector3(0, 0, -24), g, Vector3.ZERO, Color.RED, "d/1")
 	view._stamp.append(9.0e18)
+	view._fired.append(9.0e18)
+	view._hops.append(0)
 	view._t.append(9.0e18)
 	view._origin.append(Vector3.ZERO)
 	view._velocity.append(Vector3(0, 0, -24))
@@ -5103,6 +5105,84 @@ func test_portal_traversal() -> void:
 		and h_early == Vector3.ZERO and h_late == Vector3(30, 0, 0) and h_between.is_equal_approx(Vector3(30.1, 0, 0)),
 		"portal traversal: a proxy holds the state before a traversal until halfway, then the one after (never between); the hit-pose history holds the nearer pose across a cut and interpolates ordinary motion; got %s, %s, %s; %s, %s, %s" % [
 			early, late, between, h_early, h_late, h_between])
+
+
+## PBZ-102 (GAME.md §9.2, GEN-10, CMB-14): paintballs through portals. A ball fired into a portal
+## leaves its exit on the link's image of its flight (gravity keeps its direction) and counts its
+## lifetime from the launch; a ball beside the opening or into the back of a portal passes nothing;
+## facing portals loop a ball at most MAX_FLIGHT_HOPS times in a flight and PortalNetwork.MAX_HOPS in a
+## row (no free step between them, a very fast ball), then end it at an opening as a miss; a ball fired between facing portals comes back through
+## them onto its shooter's back (a self-hit, armed by the traversal); every peer's view follows the
+## same leg.
+func test_portal_paintballs() -> void:
+	var size := Vector3(PortalKit.WIDTH, PortalKit.HEIGHT, PortalKit.POCKET)
+	var net := PortalNetwork.of([FeatureKit.portal("portal0", Vector3.ZERO, size, 0.0, "portal1", "r0"),
+		FeatureKit.portal("portal1", Vector3(20, 6, -8), size, 1.1, "portal0", "r0")])
+	var link := net.link(0)
+	var g := Vector3(0, -9.8, 0)
+	var v0 := Vector3(0.5, 2, -90)
+	var from := Vector3(0, 1.5, 3)
+	var flight := ProjectileFlight.launch("shooter", 1, 1000.0, from, v0, g, 2.0)
+	flight.portals = net
+	var flying := flight.advance(null, 1100.0, null)
+	var expected := link * Ballistics.position_at(from, v0, g, 0.1)
+	var through: bool = (flying.is_empty() and flight.hops == 1 and flight.position_at(1100.0).distance_to(expected) < 1e-3
+		and flight.velocity_at(1100.0).distance_to(link.basis * Ballistics.velocity_at(v0, g, 0.1)) < 1e-3 and flight.fired == 1000.0)
+	var expired := flight.advance(null, 4000.0, null)
+	var lifetime_ok := int(expired.get("kind", -1)) == ProjectileFlight.Kind.EXPIRED and absf(float(expired.get("time", 0.0)) - 3000.0) < 0.01
+	var beside := ProjectileFlight.launch("shooter", 2, 1000.0, Vector3(3, 1.5, 3), v0, g, 2.0)
+	beside.portals = net
+	beside.advance(null, 1100.0, null)
+	var behind := ProjectileFlight.launch("shooter", 3, 1000.0, Vector3(0, 1.5, -3), -v0, g, 2.0)
+	behind.portals = net
+	behind.advance(null, 1100.0, null)
+	check(through and lifetime_ok and beside.hops == 0 and behind.hops == 0,
+		"portal paintballs: a ball through a portal follows the link's image of its flight (position and velocity), its lifetime counted from the launch; beside the opening or from behind it passes nothing; got %s at %s (expected %s), %s, %d, %d" % [
+			through, str(flight.position_at(1100.0)), str(expected), str(expired), beside.hops, behind.hops])
+	# Facing portals 4 m apart (no gravity): a horizontal ball loops. The facing yaw is set exactly
+	# (a record's yaw is quantized; the error would bend each loop).
+	var across := FeatureKit.portal("portal1", Vector3(0, 0, 4), size, PI, "portal0", "r0")
+	across["yaw"] = PI
+	var facing := PortalNetwork.of([FeatureKit.portal("portal0", Vector3.ZERO, size, 0.0, "portal1", "r0"), across])
+	var loop := ProjectileFlight.launch("shooter", 4, 1000.0, Vector3(0, 1.5, 1), Vector3(0, 0, -90), Vector3.ZERO, 8.0)
+	loop.portals = facing
+	var looped := loop.advance(null, 9000.0, null)
+	var burst := ProjectileFlight.launch("shooter", 5, 1000.0, Vector3(0, 1.5, 1), Vector3(0, 0, -2000), Vector3.ZERO, 8.0)
+	burst.portals = facing
+	var bursted := burst.advance(null, 9000.0, null)
+	check(int(looped.get("kind", -1)) == ProjectileFlight.Kind.EXPIRED and loop.hops == ProjectileFlight.MAX_FLIGHT_HOPS
+		and float(looped.get("time", INF)) < 1000.0 + (1.0 + 4.0 * (ProjectileFlight.MAX_FLIGHT_HOPS + 1)) / 90.0 * 1000.0
+		and int(bursted.get("kind", -1)) == ProjectileFlight.Kind.EXPIRED and burst.hops == PortalNetwork.MAX_HOPS
+		and float(bursted.get("time", INF)) <= 1000.0 + ProjectileFlight.MAX_STEP_MS,
+		"portal paintballs: facing portals loop a ball at most %d times per flight and %d per step, then end it at an opening as a miss; got %s after %d hops, %s after %d hops" % [
+			ProjectileFlight.MAX_FLIGHT_HOPS, PortalNetwork.MAX_HOPS, str(looped), loop.hops, str(bursted), burst.hops])
+	# A self-hit: the shooter stands between facing portals 8 m apart and fires into the one ahead.
+	var config := PlayerConfig.load_default()
+	var behind_me := FeatureKit.portal("portal1", Vector3(0, 0, 8), size, PI, "portal0", "r0")
+	behind_me["yaw"] = PI
+	var pair := PortalNetwork.of([FeatureKit.portal("portal0", Vector3.ZERO, size, 0.0, "portal1", "r0"), behind_me])
+	var history := PoseHistory.new()
+	for k in 40:
+		history.record(900.0 + k * 16.0, Vector3(0, 0, 4), 0.0, 0.0, 0.0)
+	var eye := history.eye(1000.0, config)
+	var own := ProjectileFlight.launch("me", 6, 1000.0, eye, Vector3(0, 0, -90), g, 8.0, 0.0, Balance.active().projectile_radius)
+	own.portals = pair
+	var came_back := own.advance(null, 1500.0, null, {me = history}, config)
+	check((int(came_back.get("kind", -1)) == ProjectileFlight.Kind.BODY or int(came_back.get("kind", -1)) == ProjectileFlight.Kind.HEAD)
+		and str(came_back.get("target", "")) == "me" and own.hops == 1 and (came_back.get("point", Vector3.ZERO) as Vector3).z > 4.0,
+		"portal paintballs: a ball fired into a portal comes back through its partner onto its shooter's back (self-hit); got %s after %d hops" % [str(came_back), own.hops])
+	# Every peer's view follows the same leg.
+	var view := PaintballView.new()
+	view.portals = net
+	view.lifetime_ms = 2000.0
+	view.add_ball(1000.0, from, v0, g, Vector3(0.1, -0.1, 0), Color.WHITE, "shooter/1")
+	view.step(null, 1100.0)
+	var shown := view.ball_position(0, 1100.0)
+	view.step(null, 3100.0)
+	check(shown.distance_to(expected) < 1e-3 and view.count() == 0,
+		"portal paintballs: a peer's ball passes the portal like the host's flight and ends with its lifetime; got %s (expected %s), %d left" % [
+			str(shown), str(expected), view.count()])
+	view.free()
 
 
 ## PBZ-100 (PROCEDURAL_GENERATION.md §7, GEN-10): portal generation. Density values in the

@@ -332,7 +332,7 @@ func _advance_flights() -> void:
 
 
 func _end_flight(flight: ProjectileFlight, result: Dictionary) -> void:
-	result.fired = flight.stamp
+	result.fired = flight.fired
 	result.velocity = flight.velocity_at(float(result.get("time", flight.t)))
 	_finish(flight.user, flight.seq, result)
 

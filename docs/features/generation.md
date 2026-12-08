@@ -748,7 +748,7 @@ Shapes and clearances are generator constants (generator version), as for lava.
 - **Densities.** Provisional (BALANCE.md §9).
 
 **Outstanding:**
-- Traversal of players (PBZ-101) and paintballs (PBZ-102).
+- Traversal of players (PBZ-101, movement.md "Portal traversal") and paintballs (PBZ-102, combat.md "Portals"): implemented.
 - Views through portals and the final look of frames and surfaces (PBZ-103, PBZ-180).
 - Portal-heavy layouts, possibly with plinths on slopes, and spawn paths through portals (PBZ-104).
 - Readability of the frames in play: HUMAN TEST REQUIRED.

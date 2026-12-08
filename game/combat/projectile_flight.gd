@@ -20,16 +20,35 @@ extends RefCounted
 ## clear of it: no contact with its volumes and the step's end farther from its eye than its
 ## standing height (every volume of the stickman, arms included, lies within that reach). Its own
 ## body therefore never stops a shot it fires (from the eye, inside the head), downwards included.
+## PBZ-102 (GAME.md §9.2, GEN-10, CMB-14; combat.md "Portals"): a step whose chord crosses a portal's
+## opening (PortalNetwork.first_crossing) before any world or player contact carries the ball
+## through: the flight continues from the crossing point carried through the link, its velocity
+## turned with it, as a new leg (`origin`, `velocity`, `stamp` re-based at the crossing; gravity
+## keeps its direction, so the leg is the link's image of the unpassed flight), and the rest of the
+## step follows on the new leg. A traversal arms the ball against its shooter (it has left it), so
+## a ball can come back through a portal and hit the one who fired it. Bounded: at most
+## PortalNetwork.MAX_HOPS traversals in a row (each restarts the step at its exit; a step finishing
+## without one ends the row) and MAX_FLIGHT_HOPS in one flight; the next one
+## ends the flight at that opening as a miss (EXPIRED). The lifetime runs from the launch (`fired`).
 
 enum Kind { WORLD, BODY, HEAD, OUT, EXPIRED }
 const KIND_NAMES: Array[String] = ["world", "body", "head", "out", "expired"]
 const MAX_STEP_MS := 1000.0 / 60.0
+## PBZ-102: portal traversals of one flight at most.
+const MAX_FLIGHT_HOPS := 32
 
 var user := ""
 var seq := 0
+## The current leg: host time and place it starts at, its initial velocity (the launch until a
+## portal re-bases it, PBZ-102).
 var stamp := 0.0
 var origin := Vector3.ZERO
 var velocity := Vector3.ZERO
+## PBZ-102: launch host time (ms; the lifetime and results count from it), portal traversals so
+## far, and the portals it passes (null: the world's, `advance`).
+var fired := 0.0
+var hops := 0
+var portals: PortalNetwork = null
 var gravity := Vector3.ZERO
 var lifetime_ms := 8000.0
 ## Targets are posed this much earlier than the step (the shooter's view delay at launch).
@@ -48,6 +67,7 @@ static func launch(user_id: String, sequence: int, stamp_ms: float, from: Vector
 	f.user = user_id
 	f.seq = sequence
 	f.stamp = stamp_ms
+	f.fired = stamp_ms
 	f.t = stamp_ms
 	f.origin = from
 	f.velocity = launch_velocity
@@ -90,7 +110,7 @@ func velocity_at(ms: float) -> Vector3:
 
 
 func end_time() -> float:
-	return stamp + lifetime_ms
+	return fired + lifetime_ms
 
 
 ## Advances to host time `to_ms`. {} while still flying, otherwise the terminal result:
@@ -101,12 +121,17 @@ func advance(space: PhysicsDirectSpaceState3D, to_ms: float, world: MatchWorld, 
 	if not origin.is_finite() or not velocity.is_finite() or velocity == Vector3.ZERO:
 		return _result(Kind.EXPIRED, origin, Vector3.ZERO, t)
 	var end := minf(to_ms, end_time())
+	var net := portals if portals != null else (world.portal_network() if world != null else null)
+	var step_hops := 0
 	while t < end:
 		var t1 := minf(end, t + MAX_STEP_MS)
 		if not t1 > t:
 			return _result(Kind.EXPIRED, position_at(t), Vector3.ZERO, t)  # no progress (unusable times)
 		var a := position_at(t)
 		var b := position_at(t1)
+		# PBZ-102: the first portal opening the step's chord crosses (fraction along it).
+		var gate := net.first_crossing(a, b) if net != null and not net.is_empty() else {}
+		var gate_fraction := float(gate.get("t", INF))
 		var wall := {}
 		var wall_fraction := INF
 		if space != null:
@@ -121,13 +146,29 @@ func advance(space: PhysicsDirectSpaceState3D, to_ms: float, world: MatchWorld, 
 			var own := _self_contact(targets.get(user) as PoseHistory, config, t, t1, b)
 			if not own.is_empty() and (body.is_empty() or float(own.t) < float(body.t)):
 				body = own
-			if not body.is_empty() and float(body.t) < wall_fraction:
+			if not body.is_empty() and float(body.t) < minf(wall_fraction, gate_fraction):
 				var kind := Kind.HEAD if int(body.part) == StickmanHitboxes.Part.HEAD else Kind.BODY
 				var result := _result(kind, body.point, body.normal, t + (t1 - t) * float(body.t))
 				result.target = str(body.user)
 				result.part = str(body.name)
 				result.index = int(body.index)
 				return result
+		if not gate.is_empty() and gate_fraction < wall_fraction:
+			# PBZ-102: through the portal; the rest of the step continues on the new leg.
+			var at := a.lerp(b, gate_fraction)
+			var tc := t + (t1 - t) * gate_fraction
+			if hops >= MAX_FLIGHT_HOPS or step_hops >= PortalNetwork.MAX_HOPS:
+				return _result(Kind.EXPIRED, at, Vector3.ZERO, tc)
+			var link := net.link(int(gate.index))
+			velocity = link.basis * velocity_at(tc)
+			origin = link * at
+			stamp = tc
+			t = tc
+			hops += 1
+			step_hops += 1
+			self_armed = true
+			_started = true
+			continue
 		if not wall.is_empty():
 			var result := _result(Kind.WORLD, wall.position, wall.normal, t + (t1 - t) * wall_fraction)
 			result.collider = wall.get("collider")
@@ -136,6 +177,7 @@ func advance(space: PhysicsDirectSpaceState3D, to_ms: float, world: MatchWorld, 
 		if world != null and world.classify(b) != MatchWorld.Zone.INSIDE:
 			return _result(Kind.OUT, b, Vector3.ZERO, t1)
 		t = t1
+		step_hops = 0
 	if t >= end_time():
 		return _result(Kind.EXPIRED, position_at(t), Vector3.ZERO, t)
 	return {}

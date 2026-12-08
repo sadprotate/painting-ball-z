@@ -433,6 +433,52 @@ PBZ-080:
 - Host migration during a generated arena's load: the new-host paths are unit-tested; the e2e migration groups come with the M07 recovery tasks.
 - The loading screen's presentation of the stages (PBZ-147).
 
+## Seed library (PBZ-090)
+
+**Purpose (GAME.md §9.4, PROCEDURAL_GENERATION.md §12, GEN-03):** this player's persistent library of saved arenas. It is local to the profile and never replicated: a host uses it to choose seeds and rotations (PBZ-092), and any player can save the arena they are on. This task is the storage layer: schema, validation, compatibility and migration. The operations (copy, import, save, rename, favorite, delete) are PBZ-091 and the screens are PBZ-141.
+
+**Code:** `game/seeds/seed_library.gd` (`SeedLibrary`; `SeedLibrary.shared()` is the profile's library, loaded on first use). It lives outside `game/generation` because it reads the clock (the generation folder must not; `test_gen_streams`).
+
+**Storage (MFT conventions, settings_ui.md):**
+- One file per profile: `seed_library.json` in the profile's data folder (`Profile.data_dir`, under `%APPDATA%\Sad Dev\PBZ`, development profiles under `dev_profiles/`).
+- Plain JSON with no code and no secrets: `{format: "pbz-seed-library", schema: 1, entries: [...]}`. A file that is not a Painting Ball Z seed library is never read as one.
+- Entry: `id` (12 random hex characters; 4–24 lowercase letters and digits accepted), `label` (chat text rules, tabs and line breaks become spaces, at most 40 characters; the seed text when empty), `token` (the canonical `PBZ-` token), `favorite`, `saved` (Unix seconds) and optional display `meta`.
+- The token is the whole canonical descriptor (generation descriptor section): seed, generator version, generation profile id and digest, the original player count and, for an arena saved after generation, its resolution (candidate, fallback flag, signature). Reuse therefore never depends on the current roster or settings.
+- `meta` keeps only known fields within ranges: `biome`, `family` (text, at most 32), `size` (0–100000), `gravity` (0–1000), `spawns` (whole number, 0–8). Anything else is dropped.
+- Limits: `MAX_ENTRIES` (500) entries and `MAX_FILE_BYTES` (1 MiB) per file. A full library refuses new entries with a message; entries beyond the limit in a file are skipped.
+
+**Compatibility (`compat`, `compat_text`; GAME.md §9.4, owner decision 2026-12-07):** an entry reproduces exactly (`EXACT`) only with the same generator version and generation profile and, for an entry saved from an arena (`meta.spawns`), a roster that fits its spawns. Otherwise the answer is `VERSION_DIFFERS`, `PARAMETERS_DIFFER` or `ROSTER_EXCEEDS`, each with the descriptor's text saying the arena would be a new generation from the same seed, not a reproduction. Older generator versions are identified as such, never claimed to match.
+
+**Loading (`load_file`; never loses data silently, always ends):**
+- A missing file is an empty library. If only the finished temporary file of an interrupted save exists, it is recovered.
+- A file that exists but cannot be opened now (locked, no access) is left alone, and the library is read-only until the next load.
+- An unreadable file is renamed to `seed_library.unreadable-<time>.json` and a new library starts. Unreadable means: not JSON, another format, larger than the limit, a malformed schema, an older schema with no migration path, or no entry list. The notice (`problem`) names the kept file. If it cannot be set aside, the library is read-only rather than overwriting it.
+- Invalid entries (no usable id or token, not a dictionary), duplicate ids and entries beyond the limit are skipped and counted. Odd fields are normalized: a non-text label, a non-boolean favorite, a negative or non-finite time, invalid metadata. When anything was skipped, the original file is first copied to `seed_library.skipped-<time>.json`, and the notice says how many entries were left out.
+- An older schema is migrated one step at a time (`migrations[schema]`: a Callable from one layout to the next; schema 1 is the first, so none exists yet). The original is copied to `seed_library.schema<N>-<time>.json` and the next save writes the current schema.
+- A newer schema (saved by a newer Painting Ball Z) is read as far as its entries validate and is read-only: adding, removing and saving are refused with a message, and the file is never overwritten.
+- If a copy of the original cannot be made, the library is read-only.
+
+**Saving (`save_file`):** writes `seed_library.json.tmp`, then replaces the library file with it, so a crash leaves either the old file or the finished new one. Returns "" or the reason it could not save (read-only, a write error).
+
+**Tests:** unit `test_seed_library`:
+- entries survive a save and a fresh load exactly (labels, tokens with the whole descriptor, favorites, times, metadata), with labels and metadata cleaned and a duplicate id refused;
+- compatibility: exact for the saved arena with its spawn count and for a request, `ROSTER_EXCEEDS` for one more player, `VERSION_DIFFERS` and `PARAMETERS_DIFFER` with the "not a reproduction" text;
+- the file is versioned plain data, and an interrupted save is recovered from its temporary file;
+- 5 malformed entries are skipped and counted with the original kept, and odd fields are normalized;
+- 7 unreadable files (not JSON, another format, a list, a text schema, schema 0 without a migration, no entry list, over 1 MiB) are set aside and a new library is saved;
+- a newer schema is read-only and the file stays byte-identical;
+- an injected migration from schema 0 is applied, the original kept, and the save writes schema 1;
+- limits: a full library refuses entries, and a file's extra entries are skipped.
+
+**Decisions:** PBZ-090:
+- **JSON, not ConfigFile.** The library is a list of records, and JSON is readable when a player shares or inspects it. It follows the settings file's conventions: a version, migration, and the unreadable file kept.
+- **The token is the stored identity.** No separate seed or version fields that could disagree with it: the descriptor already carries every generation input, versioned and checksummed.
+- **Files are kept, never discarded.** Unreadable, newer and partly invalid files are kept (renamed, read-only or copied) rather than rewritten, so a newer Painting Ball Z or a hand edit never loses entries.
+
+**Outstanding:**
+- The operations (PBZ-091), rotations (PBZ-092) and screens (PBZ-141).
+- The open-failure path (a locked file) is reviewed but not exercised automatically.
+
 ## Graybox development arena (PBZ-176)
 
 **Purpose:** a static, measurable arena for movement, combat, equipment and match work before generated arenas exist (M05): slopes, gaps, heights, fixed spawn slots with refill zones and an open combat centre. It was the match scene until generated arenas replaced it (PBZ-088: `game/match_scene` = `res://world/generated/generated_arena.tscn`); it stays a movement, equipment and combat test fixture (`--match-scene=res://world/graybox/graybox_arena.tscn`; the e2e gameplay roles set it). Development presentation only: the measuring-grid materials and floating labels are not the final art (M08).

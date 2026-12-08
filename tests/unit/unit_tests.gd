@@ -9766,6 +9766,147 @@ func test_arena_resolution() -> void:
 	WorldSync.clear_teleport_carry()
 
 
+## PBZ-090 (GEN-03): the persistent seed library: entries survive a save and a fresh load exactly
+## (labels, tokens with the whole descriptor, favorites, times, metadata); compatibility is exact
+## only with the same generator version and profile and enough spawns; saves replace the file
+## through a temporary file and an interrupted save is recovered; malformed entries are skipped
+## with the original kept; an unreadable file is set aside for a new library; a newer schema is
+## read-only and never overwritten; an older schema is migrated step by step with its original
+## kept; limits hold.
+func test_seed_library() -> void:
+	var dir := Profile.data_dir.path_join("unit_seed_library")
+	_clear_dir(dir)
+	DirAccess.make_dir_recursive_absolute(dir)
+	var file := dir.path_join(SeedLibrary.FILE)
+	var made := ArenaGenerator.standard().generate(GenDescriptor.create(9001, 5))
+	var spawns := (made.definition["spawns"] as Array).size()
+	var older := GenDescriptor.create(9002, 3)
+	older.version = GenDescriptor.CURRENT_VERSION + 1
+	var other_profile := GenDescriptor.create(9003, 4)
+	other_profile.profile_digest = PackedByteArray(range(other_profile.profile_digest.size()))
+	# Missing file: an empty library. Entries, then a save and a fresh load.
+	var lib := SeedLibrary.new(file)
+	lib.load_file()
+	var empty_ok := lib.loaded and lib.entries.is_empty() and lib.problem == "" and not lib.read_only
+	var arena := SeedLibrary.new_entry(made.descriptor, "  Lava\ttemple\u0007 ", {biome = "rocky", family = "temple", size = 76.5,
+		gravity = 1.0, spawns = spawns, secret = "x", trap = {a = 1}})
+	var request := SeedLibrary.new_entry(GenDescriptor.create(9004, 8))
+	request.favorite = true
+	var errors := [lib.add(arena), lib.add(request), lib.add(SeedLibrary.new_entry(older, "Old")), lib.add(SeedLibrary.new_entry(other_profile, "Tuned")),
+		lib.add(arena)]
+	var saved := lib.save_file()
+	var again := SeedLibrary.new(file)
+	again.load_file()
+	var same := again.entries.size() == 4 and again.problem == ""
+	for k in mini(again.entries.size(), lib.entries.size()):
+		same = same and again.entries[k] == lib.entries[k]
+	var first: Dictionary = again.entries[0] if not again.entries.is_empty() else {}
+	check(empty_ok and errors.slice(0, 4).all(func(e: String) -> bool: return e == "") and str(errors[4]).contains("already") and saved == ""
+		and same and str(first.get("label", "")) == "Lava temple" and SeedLibrary.descriptor_of(first).equals(made.descriptor)
+		and first.get("meta", {}) == {biome = "rocky", family = "temple", size = 76.5, gravity = 1.0, spawns = spawns}
+		and bool(again.entries[1].favorite) and str(again.entries[1].label).begins_with("Seed ") and not FileAccess.file_exists(file + ".tmp"),
+		"seed library: entries survive a save and a fresh load exactly; labels and metadata cleaned; a duplicate id refused (%s)" % str(errors))
+	# Compatibility: exact only with the same version and profile and enough spawns.
+	var compat := [SeedLibrary.compat(again.entries[0], spawns), SeedLibrary.compat(again.entries[0], spawns + 1),
+		SeedLibrary.compat(again.entries[1], 8), SeedLibrary.compat(again.entries[2], 2), SeedLibrary.compat(again.entries[3], 2)]
+	check(compat == [GenDescriptor.Compat.EXACT, GenDescriptor.Compat.ROSTER_EXCEEDS, GenDescriptor.Compat.EXACT, GenDescriptor.Compat.VERSION_DIFFERS,
+		GenDescriptor.Compat.PARAMETERS_DIFFER] and SeedLibrary.compat_text(again.entries[2], 2).contains("not a reproduction"),
+		"seed library: exact reproduction only with the same generator version and profile and enough spawns (%s)" % str(compat))
+	# The file: plain data with its format and schema; an interrupted save is recovered.
+	var stored: Variant = JSON.parse_string(FileAccess.get_file_as_string(file))
+	var plain: bool = stored is Dictionary and stored.get("format") == SeedLibrary.FORMAT and int(stored.get("schema", 0)) == SeedLibrary.SCHEMA \
+		and (stored.get("entries") as Array).size() == 4
+	DirAccess.rename_absolute(file, file + ".tmp")
+	var recovered := SeedLibrary.new(file)
+	recovered.load_file()
+	check(plain and recovered.entries.size() == 4 and FileAccess.file_exists(file) and not FileAccess.file_exists(file + ".tmp"),
+		"seed library: a versioned plain file; an interrupted save is recovered from its temporary file")
+	# Malformed entries: skipped and counted, the original kept, the rest normalized.
+	var good: Dictionary = lib.entries[0].duplicate(true)
+	var bad_token := good.merged({id = "aaaa01", token = "PBZ-NOT-A-SEED"}, true)
+	var bad_id := good.merged({id = "../../x"}, true)
+	var dup := good.duplicate(true)
+	var odd := good.merged({id = "aaaa02", label = 5, favorite = "yes", saved = -3, meta = {size = INF, spawns = 2.5, biome = "a\nb"}}, true)
+	_write_json(file, {format = SeedLibrary.FORMAT, schema = SeedLibrary.SCHEMA, entries = [good, bad_token, bad_id, dup, "x", null, odd]})
+	var mixed := SeedLibrary.new(file)
+	mixed.load_file()
+	var normalized: Dictionary = mixed.entries[1] if mixed.entries.size() > 1 else {}
+	check(mixed.entries.size() == 2 and mixed.skipped == 5 and mixed.kept_copy != "" and FileAccess.file_exists(mixed.kept_copy)
+		and mixed.problem.contains("5 seed library entries") and not mixed.read_only and str(normalized.get("label", "")).begins_with("Seed ")
+		and normalized.get("favorite") == false and int(normalized.get("saved", -1)) == 0 and (normalized.get("meta", {}) as Dictionary).is_empty(),
+		"seed library: malformed entries skipped and counted with the original kept; odd fields normalized (%s)" % mixed.problem)
+	# Unreadable files: set aside, a new library starts and can be saved.
+	var unreadable := PackedStringArray()
+	for content: String in ["not json {", JSON.stringify({format = "something else", schema = 1, entries = []}), JSON.stringify([1, 2]),
+			JSON.stringify({format = SeedLibrary.FORMAT, schema = "one", entries = []}), JSON.stringify({format = SeedLibrary.FORMAT, schema = 0, entries = []}),
+			JSON.stringify({format = SeedLibrary.FORMAT, schema = 1, entries = "none"})]:
+		_write_text(file, content)
+		var broken := SeedLibrary.new(file)
+		broken.load_file()
+		if broken.entries.is_empty() and not broken.read_only and broken.problem.contains("could not be read") and FileAccess.file_exists(broken.kept_copy) \
+				and not FileAccess.file_exists(file) and broken.add(SeedLibrary.new_entry(made.descriptor)) == "" and broken.save_file() == "":
+			unreadable.append(broken.kept_copy.get_file())
+	var big := PackedByteArray()
+	big.resize(SeedLibrary.MAX_FILE_BYTES + 1)
+	big.fill(32)
+	var handle := FileAccess.open(file, FileAccess.WRITE)
+	handle.store_buffer(big)
+	handle.close()
+	var oversized := SeedLibrary.new(file)
+	oversized.load_file()
+	check(unreadable.size() == 6 and oversized.problem.contains("larger than") and oversized.entries.is_empty(),
+		"seed library: unreadable files (not JSON, another format, no schema, no migration path, no list, too large) are set aside for a new library (%d of 6)" % unreadable.size())
+	# A newer schema: read-only, never overwritten.
+	var newer_doc := {format = SeedLibrary.FORMAT, schema = SeedLibrary.SCHEMA + 1, entries = [good], future = {x = 1}}
+	_write_json(file, newer_doc)
+	var before := FileAccess.get_file_as_string(file)
+	var newer := SeedLibrary.new(file)
+	newer.load_file()
+	var refusals := [newer.add(SeedLibrary.new_entry(made.descriptor)), newer.save_file()]
+	check(newer.read_only and newer.entries.size() == 1 and newer.problem.contains("newer version") and not newer.remove(str(good.id))
+		and refusals.all(func(e: String) -> bool: return e.contains("read-only")) and FileAccess.get_file_as_string(file) == before,
+		"seed library: a newer schema is read as far as it validates and never overwritten")
+	# An older schema: migrated step by step, the original kept, saved in the current schema.
+	_write_json(file, {format = SeedLibrary.FORMAT, schema = 0, items = [good]})
+	var old_lib := SeedLibrary.new(file)
+	old_lib.migrations = {0: func(doc: Dictionary) -> Dictionary: return {format = doc.format, schema = 1, entries = doc.get("items", [])}}
+	old_lib.load_file()
+	var migrated_save := old_lib.save_file()
+	var after: Variant = JSON.parse_string(FileAccess.get_file_as_string(file))
+	check(old_lib.migrated and old_lib.entries.size() == 1 and old_lib.kept_copy.get_file().contains("schema0") and FileAccess.file_exists(old_lib.kept_copy)
+		and migrated_save == "" and after is Dictionary and int(after.get("schema", 0)) == SeedLibrary.SCHEMA,
+		"seed library: an older schema is migrated, its original kept, and saved in the current schema (%s)" % old_lib.kept_copy.get_file())
+	# Limits: a full library refuses more; extra entries in a file are skipped.
+	var full := SeedLibrary.new(dir.path_join("full.json"))
+	full.max_entries = 2
+	var adds := [full.add(SeedLibrary.new_entry(made.descriptor)), full.add(SeedLibrary.new_entry(made.descriptor)), full.add(SeedLibrary.new_entry(made.descriptor))]
+	full.save_file()
+	var capped := SeedLibrary.new(dir.path_join("full.json"))
+	capped.max_entries = 1
+	capped.load_file()
+	check(adds[0] == "" and adds[1] == "" and str(adds[2]).contains("full") and capped.entries.size() == 1 and capped.skipped == 1,
+		"seed library: a full library refuses more entries and a file's extra entries are skipped")
+	_clear_dir(dir)
+
+
+func _write_json(file_path: String, data: Variant) -> void:
+	_write_text(file_path, JSON.stringify(data))
+
+
+func _write_text(file_path: String, content: String) -> void:
+	var f := FileAccess.open(file_path, FileAccess.WRITE)
+	f.store_string(content)
+	f.close()
+
+
+func _clear_dir(dir_path: String) -> void:
+	if not DirAccess.dir_exists_absolute(dir_path):
+		return
+	for name in DirAccess.get_files_at(dir_path):
+		DirAccess.remove_absolute(dir_path.path_join(name))
+	DirAccess.remove_absolute(dir_path)
+
+
 ## Runs an ArenaLoader on `record`: [world or null, error, frames while loading, generation ms, nodes ms].
 func _load_arena(record: Dictionary) -> Array:
 	var loader := ArenaLoader.new()

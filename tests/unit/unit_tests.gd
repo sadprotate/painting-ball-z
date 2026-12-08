@@ -9154,3 +9154,69 @@ func test_gen_reach() -> void:
 	cfg.topology_weights = saved
 	check(problems.is_empty(), "reach: generated arenas of every family pass with a reproducible record, no trap, spawns on the main region (listed region tags walk/baseline/skilled/upgrade/none: %s; traps at 2.5× gravity, which PBZ-093 validates: %d)%s"
 		% [", ".join(report), heavy_traps, "" if problems.is_empty() else ": " + "; ".join(problems.slice(0, 6))])
+
+
+
+## PBZ-087 (GEN-04; generation.md "Rejections, fallback and diagnostics"): rejected candidates fall
+## back to the validated fallback of the same seed for every player count, failures stay failures,
+## and the diagnostics (summary, report, notices, per-stage counts, times, sweeps) say what happened.
+func test_gen_diagnostics() -> void:
+	var veto := GenStage.of("veto", func(ctx: GenContext) -> String: return "" if ctx.fallback else "vetoed candidate %d at (1.5, -2)" % ctx.attempt)
+	var refuse := GenStage.of("refuse", func(_ctx: GenContext) -> String: return "always refused")
+	var real: Array[GenStage] = [GenSelectionStage.new(), GenTopologyStage.new(), GenHazardStage.new(), GenSpawnStage.new(), GenReachStage.new()]
+	var vetoed: Array[GenStage] = real.duplicate()
+	vetoed.append(veto)
+	var fallback_gen := ArenaGenerator.create(vetoed)
+	var attempts := fallback_gen.attempts
+	# The fallback of the real pipeline, for every generation player count: plain open grassland
+	# floor, no lava, enough spawn slots, reach validated, reproducible and identical when repeated.
+	var problems: PackedStringArray = []
+	for players in range(2, 9):
+		var result := fallback_gen.generate(GenDescriptor.create(70000 + players, players))
+		if result.status != GenResult.Status.FALLBACK:
+			problems.append("%d players: %s" % [players, result.describe()])
+			continue
+		var def := result.definition
+		var again := fallback_gen.generate(GenDescriptor.create(70000 + players, players))
+		var rebuilt := ArenaGenerator.create(vetoed).reproduce(result.descriptor)
+		if str(def["topology"]["family"]) != "open" or str(def["biome"]) != "grassland" or not (def["hazards"] as Array).is_empty() \
+				or (def["spawns"] as Array).size() < players or float(def["reach"]["shares"]["main"]) != 1.0 \
+				or again.descriptor.signature != result.descriptor.signature or not rebuilt.ok() or rebuilt.descriptor.signature != result.descriptor.signature \
+				or result.rejections.size() != attempts or result.descriptor.attempt != attempts or not result.descriptor.fallback:
+			problems.append("%d players: fallback %s %s, %d spawns, reach %s, reproduced %s" % [players, def["topology"]["family"], def["biome"], (def["spawns"] as Array).size(), def.get("reach", {}).get("shares"), rebuilt.describe()])
+	check(problems.is_empty(), "diagnostics: every player count's fallback is the plain open grassland floor without lava, with enough spawns and validated reach, identical when repeated and reproduced%s" % ("" if problems.is_empty() else ": " + "; ".join(problems)))
+	# Diagnostics of a fallback, a failure and a first-candidate success.
+	var fell := fallback_gen.generate(GenDescriptor.create(4242, 4))
+	var by_stage := fell.rejections_by_stage()
+	var lines := fell.report()
+	check(fell.status == GenResult.Status.FALLBACK and fell.notice() == GenResult.FALLBACK_NOTICE and str(by_stage) == str([["veto", attempts]])
+		and fell.summary().contains("FALLBACK (%d rejected: veto ×%d)" % [attempts, attempts]) and fell.summary().begins_with("seed %s · 4 players" % GenDescriptor.seed_text(4242))
+		and fell.candidate_usec.size() == attempts + 1 and fell.elapsed_usec >= fell.candidate_usec[0] and lines.size() >= 1 + attempts and lines[1].contains("candidate 0 · veto: vetoed candidate 0"),
+		"diagnostics: a fallback's notice, summary, per-stage rejections, report and times (%s)" % fell.summary())
+	var refused_list: Array[GenStage] = [GenSelectionStage.new(), refuse]
+	var failed := ArenaGenerator.create(refused_list).generate(GenDescriptor.create(4242, 4))
+	var plain := ArenaGenerator.standard().generate(GenDescriptor.create(4243, 3))
+	check(failed.status == GenResult.Status.FAILED and failed.notice() == GenResult.FAILURE_NOTICE and failed.summary().contains("FAILED: no valid arena")
+		and failed.rejections.size() == attempts + 1 and failed.candidate_usec.size() == attempts + 1 and failed.definition.is_empty(),
+		"diagnostics: a failure's notice and summary (%s)" % failed.summary().left(160))
+	check(plain.ok() and plain.notice() == "" and plain.summary().contains("candidate %d" % plain.descriptor.attempt) and plain.elapsed_usec > 0
+		and plain.report()[0] == plain.summary() and plain.report().size() >= 2,
+		"diagnostics: a generated arena's summary and report (%s)" % plain.summary())
+	var stale := plain.descriptor.copy()
+	stale.signature[0] ^= 0xFF
+	var mismatch := ArenaGenerator.standard().reproduce(stale)
+	check(mismatch.status == GenResult.Status.FAILED and mismatch.summary().contains("signature mismatch") and mismatch.elapsed_usec > 0,
+		"diagnostics: a reproduction mismatch is a failure with its reason (%s)" % mismatch.summary().left(160))
+	# Sweeps: counts add up, rejections grouped by stage and by reason kind, fallbacks listed.
+	var sweep := GenSweep.run(fallback_gen, 900, 3, 2, 8)
+	var text := sweep.report("veto")
+	check(sweep.arenas == 3 and sweep.fallback == 3 and sweep.generated == 0 and sweep.failed == 0 and sweep.retries == 3 * attempts
+		and str(sweep.stage_names) == str(["veto"]) and str(sweep.reason_names) == str(["veto: vetoed candidate # at (#, #)"]) and sweep.reason_counts[0] == 3 * attempts
+		and sweep.fallback_seeds.size() == 3 and sweep.times.size() == 3 and text.contains("3 arenas · generated 0 · fallback 3 · failed 0")
+		and GenSweep.reason_kind("trap region 12 (4 m², (1.25, -0.5, 3))") == "trap region # (# m², (#, #, #))",
+		"diagnostics: sweep counts, rejection kinds and report:\n%s" % text)
+	var mixed := GenSweep.run(ArenaGenerator.standard(), 500, 8)
+	var stats := mixed.time_stats()
+	check(mixed.arenas == 8 and mixed.generated + mixed.fallback + mixed.failed == 8 and mixed.failed == 0 and stats.x > 0.0 and stats.x <= stats.z and stats.y <= stats.z
+		and mixed.slowest(3).size() == 3 and mixed.work_names.has("reach"),
+		"diagnostics: a mixed sweep of the standard pipeline:\n%s" % mixed.report("mixed"))

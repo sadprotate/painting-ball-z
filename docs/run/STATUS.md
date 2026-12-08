@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`86/177 completed | 48.6% | 0 in progress | 0 blocked | 91 pending | human validation pending: 60 tasks`
+`87/177 completed | 49.2% | 0 in progress | 0 blocked | 90 pending | human validation pending: 61 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 86 | |
+| Completed | 87 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 91 | Includes deferred tasks |
+| Pending (remaining) | 90 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 60 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 61 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 48.6% | |
+| Overall completion | 49.2% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M04 |
-| Current task | PBZ-087 |
-| Last completed task | PBZ-086 |
-| Next eligible task | PBZ-087 |
+| Current task | PBZ-088 |
+| Last completed task | PBZ-087 |
+| Next eligible task | PBZ-088 |
 | Latest checkpoint commit | M04 checkpoint (recorded with PBZ-078; regression on `08a45ef`; Milestones "M04") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -52,14 +52,14 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M02 | Movement and player representation | 15 | 15 | 100.0% |
 | M03 | Weapons and combat primitives | 23 | 23 | 100.0% |
 | M04 | Session lifecycle and economy | 23 | 23 | 100.0% |
-| M05 | Procedural generation foundation | 20 | 13 | 65.0% |
+| M05 | Procedural generation foundation | 20 | 14 | 70.0% |
 | M06 | Hazards, portals and objectives | 19 | 0 | 0.0% |
 | M07 | Multiplayer recovery and integration | 12 | 0 | 0.0% |
 | M08 | Presentation, art and interface | 21 | 0 | 0.0% |
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **86** | **48.6%** |
+| **Total** | | **177** | **87** | **49.2%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -159,8 +159,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-083 | M05 | PBZ-082 | GEN-06 | completed | test_arena_look and settings/graphics tests PASS; shaders compile headlessly; compile 242/0; arena_map --look palette previews reviewed | `48cdc3a` | In-game GPU render review of the five biome looks (toon bands, outlines, sky, planet, cloud sea, fog): NOT RUN, headless-only runs; due with PBZ-088/PBZ-180; subjective look HUMAN TEST REQUIRED |
 | PBZ-084 | M05 | PBZ-083 | GEN-05, CMB-16 | completed | test_gen_hazards, test_gen_topology and generation/balance tests PASS; compile 244/0; 120-seed sweeps per family all generated; arena_map lava preview reviewed | `d38caea` | In-game lava contact/attribution (PBZ-099), lava and void look (PBZ-088/PBZ-180), hazard density and pool size: HUMAN TEST REQUIRED |
 | PBZ-085 | M05 | PBZ-084 | GEN-05, EQ-07 | completed | test_gen_spawns PASS (slots on open walkable ground, clear capsule, off lava, own refill stations, clear views, walking routes re-checked on geometry, determinism); generation regression tests PASS; compile 246/0; 60-seed sweep all families generated | `5a57896` | Spawn, respawn view and refill in generated arenas in game (PBZ-088); spawn spread and fairness feel: HUMAN TEST REQUIRED |
-| PBZ-086 | M05 | PBZ-085 | GEN-05, GEN-11 | completed | test_gen_reach PASS; player_probe reach-model lanes 6/6 PASS; generation and balance regressions PASS; compile 248/0; 480-arena sweep all generated | (this commit) | Gravity-specific validation once arenas select gravity (PBZ-093); traversal feel and whether tags match perceived difficulty: HUMAN TEST REQUIRED |
-| PBZ-087 | M05 | PBZ-086 | GEN-04 | pending | — | — | — |
+| PBZ-086 | M05 | PBZ-085 | GEN-05, GEN-11 | completed | test_gen_reach PASS; player_probe reach-model lanes 6/6 PASS; generation and balance regressions PASS; compile 248/0; 480-arena sweep all generated | `87a4237` | Gravity-specific validation once arenas select gravity (PBZ-093); traversal feel and whether tags match perceived difficulty: HUMAN TEST REQUIRED |
+| PBZ-087 | M05 | PBZ-086 | GEN-04 | completed | unit test_gen_diagnostics (fallback for 2–8 players validated and reproduced; notices, summaries, reports, times; mismatch; sweeps) + test_gen_stages, compile 249/0; gen_sweep 1000 seeds: 1000 generated, 0 fallback, 0 failed, 228 ms mean | (this commit) | fallback notice to every player and summary in log/F3/F5 (PBZ-088/089, PBZ-153); fallback acceptance: HUMAN TEST REQUIRED |
 | PBZ-088 | M05 | PBZ-087 | GEN-15 | pending | — | — | — |
 | PBZ-089 | M05 | PBZ-088 | GEN-01, GEN-14, GEN-17 | pending | — | — | — |
 | PBZ-090 | M05 | PBZ-089 | GEN-03 | pending | — | — | — |
@@ -360,6 +360,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-084 | GEN-05, CMB-16 | unit `test_gen_hazards` (20 seeds per family with lava forced: void floor 15 m below the lowest walkable surface, MatchWorld.classify inside/void/sky around it; lava records valid, level natural ground under every 0.5 m footprint point, walkable ring, clear of main area, access points and each other, area share; determinism; default density 3–28 of 40; fallback none; record and lethal-volume limits; profile digest and validation); `test_gen_topology` (bounds via boundary_error, extent contract), gen_stages, gen_streams, gen_selection, gen_descriptor, arena_look, balance tests PASS; compile 244/0; 120-seed sweeps per family all generated (islands 4 extent retries, irregular retries 18 → 0); arena_map --lava-chance=1 preview reviewed | PASS |
 | PBZ-085 | GEN-05, EQ-07 | unit `test_gen_spawns` (walk grid exact layers on a synthetic layout: roof over a joined floor, nothing inside a pillar, low overhang without headroom, 0.5 m step joined, 1 m block apart, lava unusable; 8 seeds per family, 2–8 players, lava 0.6: slots on gentle open-sky ground with a clear capsule, off lava, inside the bounds, in their own non-overlapping refill stations, clear respawn views, facing the main area, ≥ 4.5 m apart, walking routes re-checked step by step on the geometry; determinism) PASS; gen_topology, gen_hazards, gen_stages, gen_streams, gen_selection, gen_descriptor, arena_look, terrain_kit PASS; compile probe 246/0; 60-seed sweep per family: all generated, 8 slots except islands (≥ players), temple retries 0, 97–282 ms per arena (worst ~1.3 s); arena_map spawn sheet reviewed | PASS |
 | PBZ-086 | GEN-05, GEN-11 | unit `test_gen_reach` (model values at 1×/2.5×/0.1×, purchasable maximum in the profile; synthetic layout tagged exactly at three gravities; walled courtyard = trap; flight paths; stage passes/rejects trap, stranded spawn, cornered main area; 4 generated arenas per family reproduce their record, no trap) PASS; player_probe reach-model lanes 6/6 PASS (model reaches cleared with margin at 1× and 2.5×), PLAYER_PROBE 0 failures; gen_spawns, gen_stages, gen_descriptor, gen_streams, gen_selection, gen_topology, terrain_kit, arena_look, gen_hazards (density sample 40 → 120 arenas), balance ×4 PASS; compile 248/0; sweep 60 seeds × 8 families all generated, 141–333 ms per arena; arena_map --reach=1 sheets at 1× and 2.5× reviewed | PASS |
+| PBZ-087 | GEN-04 | unit `test_gen_diagnostics` (vetoed pipeline → fallback for 2–8 players: open grassland floor, no lava, enough spawns, main share 1, identical and reproduced; fallback/failure/generated notices, summaries, per-stage counts, reports, times; reproduction mismatch; sweep counts, reason kinds, mixed standard sweep) + `test_gen_stages`, compile 249/0; `tools/gen_sweep.gd --seeds=1000`: 1000/1000 generated, 0 fallback, 0 failed, 5 rejected candidates (islands extent), 228 ms mean, 588 ms p95, 1.48 s worst | PASS |
 
 ## Technical decisions
 
@@ -453,6 +454,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-084 | Void floor = 15 m below the lowest walkable surface (bounds are the death boundary, consistent ring-out depth); lava only on level natural ground with a 2 m walkable ring, off main area and access points, none in mountains; lava_chance 0.35 and lava_max_pools 4 in the generation profile (BALANCE.md §9); topology stage enforces the 0.75–1.3 extent contract; clipped terrace outlines cleaned (FlatTopologies.clean_ring) |
 | PBZ-085 | Spawns from a layered walk grid over the exact triangles (RISE 0.6 m, HEADROOM 1.9 m: gravity-independent walking); open-sky top surfaces only with a level 1.5 m pad, 4 m from lava; farthest-point order from a random start (slot k = k-th choice); refill station = 4 × 4 × 3 m box around the pad; respawn view behind/above with clear line of sight; generation cost now 0.1–0.3 s, to run during loading (PBZ-088) |
 | PBZ-086 | Route graph over walk-grid regions with a conservative ballistic model (0.85 height, 0.75 distance, box flight paths; baseline = running jump, skilled = + air dodge, upgrade = purchasable maximum), checked against the real character; void edges count as escapes; traps ≥ 2 m² and main share < 0.5 reject; movement values joined the generation profile (all seeds re-rolled; test_gen_hazards' density sample raised to 120 arenas because 40 left its bound to chance) |
+| PBZ-087 | Fallback = the same stages with conservative choices (most likely size, middle diameter, grassland, plain open floor, no lava; spawns and reach validated as usual), signed and reproduced like any candidate; wall-clock diagnostics never influence the definition (work units bound candidates); sweep reasons grouped by stage and by kind with numbers masked | generation.md "Rejections, fallback and diagnostics (PBZ-087)" |
 
 ## Outstanding questions
 

@@ -46,24 +46,36 @@ static func standard() -> ArenaGenerator:
 
 ## Generates the arena a request describes.
 func generate(request: GenDescriptor) -> GenResult:
+	var started := Time.get_ticks_usec()
 	var result := GenResult.new()
 	result.descriptor = request
 	var refusal := request_error(request)
 	if refusal != "":
 		result.error = refusal
+		result.elapsed_usec = Time.get_ticks_usec() - started
 		return result
 	for attempt_index in attempts:
 		if _try(request, attempt_index, false, result):
+			result.elapsed_usec = Time.get_ticks_usec() - started
 			return result
 	if _try(request, attempts, true, result):
+		result.elapsed_usec = Time.get_ticks_usec() - started
 		return result
 	var last: Dictionary = result.rejections[-1] if not result.rejections.is_empty() else {}
 	result.error = "no valid arena: all %d candidates and the fallback were rejected (last: %s: %s)" % [attempts, last.get("stage", "?"), last.get("reason", "?")]
+	result.elapsed_usec = Time.get_ticks_usec() - started
 	return result
 
 
 ## Rebuilds a resolved descriptor's recorded candidate (or fallback) and checks its signature.
 func reproduce(resolved_descriptor: GenDescriptor) -> GenResult:
+	var started := Time.get_ticks_usec()
+	var result := _reproduce(resolved_descriptor)
+	result.elapsed_usec = Time.get_ticks_usec() - started
+	return result
+
+
+func _reproduce(resolved_descriptor: GenDescriptor) -> GenResult:
 	var result := GenResult.new()
 	result.descriptor = resolved_descriptor
 	var refusal := request_error(resolved_descriptor)
@@ -107,6 +119,7 @@ func request_error(request: GenDescriptor) -> String:
 ## Runs one candidate (or the fallback, with `attempt_index` recorded as the number of candidates
 ## tried; its streams do not depend on it). On success fills `result` and returns true.
 func _try(request: GenDescriptor, attempt_index: int, is_fallback: bool, result: GenResult) -> bool:
+	var started := Time.get_ticks_usec()
 	var ctx := GenContext.create(request, 0 if is_fallback else attempt_index, is_fallback, work_budget)
 	ctx.values = profile.values
 	var reason := ""
@@ -132,6 +145,7 @@ func _try(request: GenDescriptor, attempt_index: int, is_fallback: bool, result:
 		if reason != "":
 			failed_stage = "finalize"
 	result.work_spent += ctx.work_budget - ctx.work_left
+	result.candidate_usec.append(Time.get_ticks_usec() - started)
 	if reason != "":
 		result.rejections.append({attempt = attempt_index, fallback = is_fallback, stage = failed_stage, reason = reason.left(MAX_REASON)})
 		return false

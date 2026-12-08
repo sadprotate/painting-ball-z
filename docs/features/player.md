@@ -42,6 +42,10 @@ Project setting `game/player_config` selects the resource. PBZ-014: speeds, acce
 - Camera: `CameraConfig.eye_offset` keeps the camera 0.12 m in front of the head pivot; looking down pushes it up to 0.15 m further forward so the torso, legs and feet are visible instead of the inside of the chest. Near clip 0.05 m.
 - Visual check (Batch 02, `tests/probes/character_shot.tscn`): level view shows both hands; at −62° pitch hands, knees, shins and feet are visible; at −75° the chest/shoulders too; the local shadow shows the whole body; another character is a complete humanoid; third person shows the full walking figure. Stance was straightened (shorter leg segments) after the first capture showed knees hiding the feet.
 
+## Aura (PBZ-058)
+
+`PlayerCharacter.set_aura(tier)` (called by `Auras` on every peer, also when a character spawns) shows the placeholder world aura on other players' characters: an `AuraGlow` child ("Aura") of additive unshaded shells in the player's colour drifting to gold, stronger per tier (match.md "Power aura and bounty"). The owner's own character shows none (first person: HUD edge glow). Cosmetic only: no collision, shadow or gameplay effect. `aura_tier` holds the tier shown.
+
 ## Nameplates (v1.1.0 Task 11; `game/player/nameplate/`)
 The registered player name above other players' characters; identification only (never health, ranks or other combat data; MFT template rule, archived `docs/archive/mft-1.1.0/CLAUDE.md` §5). The earlier prohibition of nameplates was removed in v1.1.0.
 - `Nameplate` (`nameplate.gd`, a `Label3D`, `top_level`): created by `PlayerCharacter._ready` as child "Nameplate" (`player.nameplate`) for every remote character, never for the local one (first person only; PBZ-010 removed `show_local_third_person`). Not created at all when nameplates are disabled. Text: `Groups.display_name` = the synchronized roster name (TextRules limits names to 16 characters; `short_name` cuts anything longer with "…"), refreshed on `Session.roster_changed`.

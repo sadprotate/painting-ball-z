@@ -4333,8 +4333,16 @@ func _host_chains() -> bool:
 		(chain_log[attacker] as Array).append("%d/%d%s" % [int(chain.hits), int(chain.heads), "!" if bool(chain.eliminated) else ""]))
 	Projectiles.shot_resolved.connect(func(user: String, _seq: int, _result: Dictionary) -> void:
 		resolved[user] = int(resolved.get(user, 0)) + 1)
-	var scores: Array = []  # PBZ-050: every score event
-	Combat.scored.connect(func(event: Dictionary) -> void: scores.append(event))
+	var scores: Array = []  # PBZ-050: every score event; PBZ-058: with the victim's bounty at that moment
+	Combat.scored.connect(func(event: Dictionary) -> void:
+		scores.append(event.merged({victim_bounty = Balance.active().bounty_for(Auras.tier_of(str(event.victim)))}, true)))
+	var aura_resets := [0, 0]  # PBZ-058: [deaths, deaths after which the victim's aura was Normal]
+	Combat.eliminated.connect(func(victim: String, _attacker: String, _cause: StringName, _event: int) -> void:
+		aura_resets[0] += 1
+		aura_resets[1] += 1 if Auras.units_of(victim) == 0 else 0)
+	var host_tier_ups := {}  # PBZ-058: user -> tier increases the host announced
+	Auras.tier_changed.connect(func(user: String, tier: int, previous: int) -> void:
+		host_tier_ups[user] = int(host_tier_ups.get(user, 0)) + (1 if tier > previous else 0))
 	var hits_before := int(Combat.stats.enemy_hits)
 	for u: String in [mine, client]:
 		Builds.set_levels(u, HITS_LEVELS)
@@ -4397,6 +4405,7 @@ func _host_chains() -> bool:
 	var parts_ok := true
 	var totals := {}
 	var hit_events := 0
+	var shutdowns := 0
 	for e: Dictionary in scores:
 		ids[int(e.id)] = true
 		totals[e.actor] = int(totals.get(e.actor, 0)) + int(e.points)
@@ -4404,7 +4413,13 @@ func _host_chains() -> bool:
 		for kind: Variant in e.parts:
 			sum += int(e.parts[kind])
 			var expect := Balance.active().score_for(kind)
+			if int(kind) == BalanceIds.ScoreEvent.SHUTDOWN:
+				expect = int(e.victim_bounty)  # PBZ-058: the victim's tier bounty
 			parts_ok = parts_ok and int(e.parts[kind]) == expect
+		if int(e.kind) != BalanceIds.ScoreEvent.HIT:
+			parts_ok = parts_ok and int((e.parts as Dictionary).get(BalanceIds.ScoreEvent.SHUTDOWN, 0)) == int(e.victim_bounty)
+			if int(e.victim_bounty) > 0:
+				shutdowns += 1
 		parts_ok = parts_ok and sum == int(e.points) and int(e.round) == GameState.round_id() and int(e.life) > 0
 		if int(e.kind) == BalanceIds.ScoreEvent.DIRECT_ELIMINATION:
 			kill_ids.append("#%d" % int(e.id))
@@ -4425,11 +4440,18 @@ func _host_chains() -> bool:
 	if not await _step("chains: the score ledger counts every event once (points, hits, headshots, kills, deaths)", func() -> bool:
 			return _ledger_matches(expected), 1): return false
 	var signature := _ledger_signature()
-	_mark("chains_done", signature)
+	var aura_signature := _aura_signature()
+	_log("chains: auras %s, shutdowns %d, deaths %d (aura Normal after %d), tier increases %s" % [aura_signature, shutdowns, aura_resets[0],
+		aura_resets[1], str(host_tier_ups)])
+	if not await _step("chains: auras: every death reset the victim's aura, a shutdown paid the victim's bounty", func() -> bool:
+			return aura_resets[0] > 0 and aura_resets[1] == aura_resets[0] and shutdowns > 0, 1): return false
+	_mark("chains_done", signature + "&" + aura_signature)
 	var report := (await _mark_wait("chains_report", 20)).split("|")
 	_log("chains: client told of %s" % str(report))
 	if not await _step("chains: the client was told of every elimination, as the host announced them, and shows the host's ledger", func() -> bool:
-			return report.size() == 6 and report[0] == ",".join(PackedStringArray(kills)) and report[2] == "0" and report[3] == signature, 1): return false
+			return report.size() == 8 and report[0] == ",".join(PackedStringArray(kills)) and report[2] == "0" and report[3] == signature, 1): return false
+	if not await _step("chains: the client's auras equal the host's and it was told of its own tier increases", func() -> bool:
+			return report[6] == aura_signature and int(report[7]) >= 1 and int(report[7]) <= int(host_tier_ups.get(client, 0)), 1): return false
 	# PBZ-057: the feedback stream: one record per score event of its actor and every chain end, in order, exactly once.
 	var sent: PackedStringArray = CombatFeedback.sent_log.get(client, PackedStringArray())
 	var own: PackedStringArray = CombatFeedback.sent_log.get(mine, PackedStringArray())
@@ -4441,6 +4463,16 @@ func _host_chains() -> bool:
 	return await _step("chains: hit feedback: every hit, kill and chain end of each player reached it once, in order", func() -> bool:
 			return (report[4] == ",".join(sent) and report[5] == "0/0" and _line_counts(sent) == expect_client and _line_counts(own) == expect_host
 				and int(CombatFeedback.stats.duplicates) == 0), 1)
+
+
+## PBZ-058: every player's aura units ("user:units;..."), equal on every peer once replicated.
+func _aura_signature() -> String:
+	var users: Array = Session.roster.keys()
+	users.sort()
+	var parts := PackedStringArray()
+	for user: String in users:
+		parts.append("%s:%d" % [user, Auras.units_of(user)])
+	return ";".join(parts)
 
 
 ## PBZ-057: [hits, kills] among the score events of `actor`.
@@ -4527,6 +4559,9 @@ func _client_chains() -> bool:
 	Combat.eliminated.connect(func(victim: String, attacker: String, cause: StringName, event: int) -> void:
 		kills.append("%s>%s:%s#%d" % [attacker, victim, cause, event]))
 	WorldSync.player_eliminated.connect(func(user: String, cause: StringName) -> void: deaths.append("%s:%s" % [user, cause]))
+	var my_tier_ups := [0]  # PBZ-058: this player's own aura tier increases (announced to it)
+	Auras.tier_changed.connect(func(user: String, tier: int, previous: int) -> void:
+		my_tier_ups[0] += 1 if user == mine and tier > previous else 0)
 	var feedback_lines: Array = []  # PBZ-057: the feedback that reached this player, as the host describes its records
 	CombatFeedback.feedback.connect(func(entry: Dictionary) -> void:
 		var other := str(entry.other)
@@ -4567,15 +4602,18 @@ func _client_chains() -> bool:
 			var seq := await _fire_once(me, func() -> void: _aim_ballistic(me, _chains_point(proxy, shot, head)))
 			if not await _step("chains %d: my shot %d resolved" % [n + 1, i + 1], func() -> bool: return seq >= 0 and own[0] > before, 3): return false
 		_mark("chains_fired_%d" % (n + 1))
-	var signature := await _mark_wait("chains_done", 60)
+	var done := (await _mark_wait("chains_done", 60)).split("&")
+	var signature := done[0]
+	var aura_signature := done[1] if done.size() > 1 else ""
 	await get_tree().create_timer(0.5).timeout
-	# PBZ-056: the replicated ledger reaches the host's tables (published at most every 250 ms).
+	# PBZ-056: the replicated ledger reaches the host's tables (published at most every 250 ms); PBZ-058: the auras too.
 	var deadline := Time.get_ticks_msec() + 3000
-	while _ledger_signature() != signature and Time.get_ticks_msec() < deadline:
+	while (_ledger_signature() != signature or _aura_signature() != aura_signature) and Time.get_ticks_msec() < deadline:
 		await get_tree().process_frame
 	_log("chains: my ledger %s" % _ledger_signature())
-	_mark("chains_report", "%s|%s|%d|%s|%s|%d/%d" % [",".join(PackedStringArray(kills)), ",".join(PackedStringArray(deaths)), int(Combat.stats.bad_announcements),
-		_ledger_signature(), ",".join(PackedStringArray(feedback_lines)), int(CombatFeedback.stats.duplicates), int(CombatFeedback.stats.bad)])
+	_mark("chains_report", "%s|%s|%d|%s|%s|%d/%d|%s|%d" % [",".join(PackedStringArray(kills)), ",".join(PackedStringArray(deaths)), int(Combat.stats.bad_announcements),
+		_ledger_signature(), ",".join(PackedStringArray(feedback_lines)), int(CombatFeedback.stats.duplicates), int(CombatFeedback.stats.bad), _aura_signature(),
+		my_tier_ups[0]])
 	return true
 
 

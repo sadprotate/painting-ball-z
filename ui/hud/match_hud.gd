@@ -14,6 +14,8 @@ extends Control
 ## ("Respawning in 3", 2, 1, "GO"; Respawns.hud_text). PBZ-056: a placeholder score line at the top right
 ## ("Score 12 · Team 30"; ScoreLedger.hud_text) until the arcade HUD. PBZ-057: placeholder hit feedback
 ## (HitFeedbackView: hitmarkers, chain counter, point pop-ups, announcements and their sounds).
+## PBZ-058: the aura line under the score ("Fantastic!  14/22"; Auras.hud_text); tier announcements and
+## the first-person edge glow are HitFeedbackView's.
 
 const NOTICE_SECONDS := 4.0
 const INDICATOR_REFRESH_SEC := 0.25
@@ -31,6 +33,7 @@ var _phase: Label
 var _respawn: Label
 var _protection: Label
 var _score: Label
+var _aura: Label  # PBZ-058: the local player's aura line
 ## PBZ-057: hitmarkers, chain counter, point pop-ups and announcements.
 var feedback: HitFeedbackView
 
@@ -66,6 +69,13 @@ func _ready() -> void:
 	_score.position += Vector2(-16, 36)
 	_score.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_score)
+	_aura = UIKit.label("", &"HudLabel")
+	_aura.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_aura.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	_aura.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_aura.position += Vector2(-16, 60)
+	_aura.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_aura)
 	_respawn = _centered_label(&"TitleLabel", Vector2(0, -120))
 	_protection = _centered_label(&"", Vector2(0, -80))
 	_prompt = _centered_label(&"", Vector2(0, 26))
@@ -112,6 +122,7 @@ func _process(delta: float) -> void:
 	_respawn.text = Respawns.hud_text()
 	_protection.text = Respawns.protection_text()
 	_score.text = ScoreLedger.hud_text()
+	_aura.text = Auras.hud_text()
 	if _notice_left > 0.0:
 		_notice_left -= delta
 		_notice.modulate.a = clampf(_notice_left / 0.6, 0.0, 1.0)

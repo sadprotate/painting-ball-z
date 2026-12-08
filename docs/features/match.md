@@ -1,6 +1,6 @@
 # Match lifecycle
 
-Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6, BALANCE.md §2. The lobby's match configuration (PBZ-177), the match phases (PBZ-051), the per-round arena lifecycle (PBZ-179), death and respawn (PBZ-053), the new life's refill and reset (PBZ-054), spawn protection (PBZ-055) and the scoring ledgers (PBZ-056); the ten-map results, continuation/endless are added by their roadmap tasks (M04).
+Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6, BALANCE.md §2. The lobby's match configuration (PBZ-177), the match phases (PBZ-051), the per-round arena lifecycle (PBZ-179), death and respawn (PBZ-053), the new life's refill and reset (PBZ-054), spawn protection (PBZ-055), the scoring ledgers (PBZ-056) and the power aura and bounty (PBZ-058); the ten-map results, continuation/endless are added by their roadmap tasks (M04).
 
 ## Lobby match configuration (PBZ-177)
 
@@ -311,14 +311,14 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 - Exactly once: score events carry monotonic GameState event ids; the ledger applies only ids above the last one it applied (a duplicate or older event is refused, `stats.duplicates`), deaths likewise by their elimination event id. A new host continues above both (GameState adds its takeover gap).
 - An event counts only for the round it was emitted in (`round`; otherwise `stats.other_round`). A new round's LOADING clears the round values; the round rows stay readable through RESULTS and SHOP. A new cycle (GameState cycle: a restart; continuation, PBZ-069) clears every row.
 - Points go to the actor's rows and to the team the actor belongs to at that moment (`Groups.team_of`; none in free-for-all). Points earned stay with that team after a switch (GAME.md §14; team switching itself is PBZ-073).
-- Statistics per player, for the round and the cycle (`ScoreLedger.Stat`): points; enemy hits; headshots (hits with a headshot bonus); kills (direct eliminations); ring-outs (credited environmental eliminations); objective removals; deaths (every gameplay death); objective points; multi-kill bonuses (double or triple kill); best streak (most eliminations within one life) and the current life's streak (round only; a death or a new round ends it).
+- Statistics per player, for the round and the cycle (`ScoreLedger.Stat`): points; enemy hits; headshots (hits with a headshot bonus); kills (direct eliminations); ring-outs (credited environmental eliminations); objective removals; deaths (every gameplay death); objective points; multi-kill bonuses (double or triple kill); best streak (most eliminations within one life) and the current life's streak (round only; a death or a new round ends it); PBZ-058: the best aura tier reached (`host_note_aura`, for the final awards).
 - All values are non-negative and saturate at 2^31 - 1.
 - A player who leaves the roster loses its rows (an away, reserved player keeps them); its team keeps the points.
 - Not here: round winners, ties and the score freeze after the round's end (PBZ-059; Combat already ignores outcomes after the end), rewards and money (PBZ-060 onwards), the cycle scoreboard (PBZ-068), aura (PBZ-058).
 
 **Queries (every peer):** `stat(user, Stat, whole_cycle)`, `points(user, whole_cycle)`, `team_points(team, whole_cycle)`, `standings(whole_cycle)` (most points first; equal points by user id, a display order only), `hud_text()`, `describe()`.
 
-**Authority and replication:** GameSystem, reliable, at most every 250 ms while events arrive (`PUBLISH_INTERVAL_MS`), also to returning players. Wire form: `{h PackedInt64Array [serial, round, cycle, last event, last death], u PackedStringArray users, s PackedByteArray (unsigned LEB128, per user the 11 round values then the 11 cycle values), t PackedInt32Array [team, round points, cycle points]*}`; eight players with 32-character ids and ten teams encode to 936 bytes (under one EOS packet with the RPC header). Validation refuses a wrong header, out-of-range values, duplicate or malformed ids, truncated, over-long or trailing varints and malformed team entries. Clients ignore an older publication and follow a new host from its first one.
+**Authority and replication:** GameSystem, reliable, at most every 250 ms while events arrive (`PUBLISH_INTERVAL_MS`), also to returning players. Wire form: `{h PackedInt64Array [serial, round, cycle, last event, last death], u PackedStringArray users, s PackedByteArray (unsigned LEB128, per user the 12 round values then the 12 cycle values), t PackedInt32Array [team, round points, cycle points]*}` (section version 2 since PBZ-058); eight players with 32-character ids and ten teams encode to 968 bytes (under one EOS packet with the RPC header). Validation refuses a wrong header, out-of-range values, duplicate or malformed ids, truncated, over-long or trailing varints and malformed team entries. Clients ignore an older publication and follow a new host from its first one.
 
 **Recovery:** StateSync section `score_ledger` (SESSION, after `game_ids` and `match_phases`). A new host keeps its own replica (every publication carries the whole tables) unless the captured one is newer, and never re-applies an event or a death (it keeps the higher of both last ids).
 
@@ -337,3 +337,40 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 - Compact varint rows keep the full tables in one EOS packet, so every publication is complete and a new host can always keep its own replica.
 - Publication is limited to four per second while events arrive: the scoreboard and HUD need no per-hit update, and an eight-player firefight would otherwise send a full table per hit.
 - A departed player's rows are dropped (bounded tables; its team keeps its points).
+
+## Power aura and bounty (PBZ-058)
+
+**Purpose (GAME.md §5, BALANCE.md §8, SCORE-02, SCORE-03, SCORE-04):** a cosmetic power streak of the current life that makes successful players conspicuous and worth a shutdown bounty, with no gameplay advantage.
+
+**Files:** `game/match/auras.gd` (`Auras` autoload, a GameSystem after `CombatFeedback`); `game/player/aura_glow.gd` (`AuraGlow`, the placeholder world aura) through `PlayerCharacter.set_aura`; HUD in `MatchHud` (aura line) and `HitFeedbackView` (tier announcements, first-person edge glow); Combat's `_kill_parts` (bounty); `ScoreLedger.host_note_aura` (best tier); sounds `aura_up`, `aura_major`. Values: BalanceConfig `aura_*` (BALANCE.md §8).
+
+**Rules (host-authoritative):**
+- Units come only from the actor's own valid combat achievements, read from its score events: enemy hit, headshot bonus, double and triple hit milestones, direct or environmental elimination, objective removal (M06), double and triple kill bonuses. Never from a shutdown bounty (no recursion), objective occupancy, loot, friendly boosts or the double headshot bonus (BALANCE.md §8 lists no aura for it). Each score event counts once (monotonic event ids). An actor counting down to its respawn gains nothing (a late ring-out credit after its own death).
+- Tier = the highest threshold reached: Normal 0, Impressive! 5, Fantastic! 12, Majestic! 22, Unstoppable! 35, Super Strong Man! 50, Super Strong Man 3! 75, Super God Man! 110 (no Super Strong Man 2; nothing beyond Super God Man).
+- Misses, being hit and leaving an objective change nothing. Any gameplay death resets the victim's aura; the round's end (`MatchPhases.round_ended`) and every new arena reset all; a departing player's aura goes.
+- Shutdown: an opponent's credited elimination (direct or ring-out) of a player above Normal adds the victim's tier bounty (3, 6, 10, 15, 22, 32, 50) to that kill as the `SHUTDOWN` part, read before the death resets the aura (`Combat._kill_parts`, `Auras.bounty_of`); once per life (Combat's one death per life); uncredited deaths pay nothing. The ledger counts the points; the feedback stream shows "SHUTDOWN".
+- Cosmetic contract: movement, equipment, knockback, resistance, firing and accuracy never read the aura. `test_auras` scans every script under `game/` and `net/`: only `combat.gd` mentions `Auras`, and only for `bounty_of`.
+
+**Announcements (every peer, `Auras.tier_changed`):** a tier increase is announced to the player itself ("FANTASTIC!", sound `aura_up`), and from `aura_global_announcement_tier` (Super Strong Man!) to everyone ("ANN: SUPER STRONG MAN!", sound `aura_major`), as the most important lines of the announcer (priority above any kill). One change that crosses several thresholds announces only the highest. A client's first publication after joining or reconnecting restores silently.
+
+**Presentation (placeholders until the aura effects of PBZ-132 and the audio of PBZ-149):**
+- world: other players' characters carry an additive, unshaded glow (`AuraGlow`) in their colour drifting to gold with the tier, larger, brighter and pulsing faster at each tier; a second outer shell from Super Strong Man!, brief lightning flickers from Super Strong Man 3!, a white core at Super God Man! (team colours stay readable through it);
+- first person: a subtle glow at the screen's edges (within 7 % of the screen, never near the crosshair), stronger with the tier;
+- HUD: the aura line under the score ("Fantastic!  14/22", the next threshold; "Super God Man!  120").
+
+**Authority and replication:** GameSystem, reliable: `{n serial, e last applied event, a {user: units}}` at once for a tier change, otherwise at most every 100 ms (`PUBLISH_INTERVAL_MS`). Validation refuses out-of-range headers, malformed ids and units outside 0..2^20. Clients ignore older publications and follow a new host from its first one.
+
+**Recovery:** StateSync section `auras` (SESSION, after `game_ids` and `match_phases`): a reconnecting player keeps its aura (it did not die); a new host keeps its replica unless the capture is newer and never re-applies an event.
+
+**Diagnostics:** F3 "Auras: Ann Fantastic! (14), … · gained N in N events · resets N (round N) · bounties N (+N)".
+
+**Tests:**
+- Unit `test_auras`: units per achievement (none from a bounty, objective seconds or the double headshot); eight ordered tiers, no Super Strong Man 2, Super God Man the highest; crossing Impressive! announces once; a duplicate event counts once; one event crossing two thresholds announces only the highest and the ledger keeps the best tier; misses and being hit change nothing; nothing while respawning; eliminating a Majestic! player pays its bounty once, adds no aura and resets the victim; an uncredited death resets without a bounty; the round's end resets every aura; a departed player's aura goes; the cosmetic contract (build and knockback unchanged at Super God Man; the source scan); state validation; a client restores silently first, then announces increases, ignoring older messages; a new host keeps its replica unless the capture is newer.
+- ENet chains duel: every death reset the victim's aura, every kill's shutdown part equalled the victim's bounty at that moment (at least one paid), the client's aura units equal the host's, and the client was told of its own tier increases (at least one, never more than the host announced).
+- Not covered: the look of the placeholder glows and lines and the sounds (HUMAN TEST REQUIRED; final effects PBZ-132), aura recovery across a live host change (M07, PBZ-113; unit-tested).
+
+**Decisions:** PBZ-058:
+- Aura units are read from the score events' parts, the same authoritative record as points, so aura, points and feedback can never disagree about an achievement.
+- The bounty is added by Combat at the kill (reading the victim's aura before its death resets it) rather than by a later correction, so the kill is one event with one total.
+- An actor counting down to its respawn earns no aura from a late credit: the aura belongs to a life.
+- The double headshot milestone earns no aura (none configured in BALANCE.md §8); the table stays as approved.

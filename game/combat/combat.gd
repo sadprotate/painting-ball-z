@@ -266,6 +266,17 @@ func _score(kind: BalanceIds.ScoreEvent, actor: String, victim: String, life: in
 	return event
 
 
+## Host, PBZ-050, PBZ-058: the parts of `attacker`'s credited elimination of `victim`: its kind, the
+## multi-kill bonus it reaches and the victim's shutdown bounty (its aura tier before the death resets
+## it; nothing at Normal). Called once per credited elimination.
+func _kill_parts(attacker: String, victim: String, kind: BalanceIds.ScoreEvent) -> Dictionary:
+	var parts := scoring.kill_parts(attacker, kind, Session.host_msec(), Balance.active())
+	var bounty := Auras.bounty_of(victim)
+	if bounty > 0:
+		parts[BalanceIds.ScoreEvent.SHUTDOWN] = bounty
+	return parts
+
+
 ## Host, PBZ-045: a player impact as it happens (arrival order): an enemy hit pushes the target
 ## along the ball's velocity at the contact. Friendly and self impacts: PBZ-047, PBZ-048.
 func _on_impact(user: String, _seq: int, result: Dictionary) -> void:
@@ -395,7 +406,7 @@ func _eliminate(victim: String, attacker: String, cause: StringName, life: int, 
 	_end_player(victim)
 	AppLog.info("combat", "%s eliminated %s (%s, life %d, event %d)." % [_name(attacker), _name(victim), cause, life, event])
 	_score(BalanceIds.ScoreEvent.DIRECT_ELIMINATION, attacker, victim, life, shot, cause,
-		scoring.kill_parts(attacker, BalanceIds.ScoreEvent.DIRECT_ELIMINATION, Session.host_msec(), Balance.active()), event)
+		_kill_parts(attacker, victim, BalanceIds.ScoreEvent.DIRECT_ELIMINATION), event)
 	WorldSync.eliminate(victim, cause)
 	for peer in multiplayer.get_peers():
 		stats.announced += 1
@@ -450,7 +461,7 @@ func _environmental_death(victim: String, cause: StringName) -> String:
 		stats.environmental_credited += 1
 		AppLog.info("combat", "%s knocked %s out (%s, life %d, event %d)." % [_name(attacker), _name(victim), cause, life, event])
 		_score(BalanceIds.ScoreEvent.ENVIRONMENTAL_ELIMINATION, attacker, victim, life, 0, cause,
-			scoring.kill_parts(attacker, BalanceIds.ScoreEvent.ENVIRONMENTAL_ELIMINATION, Session.host_msec(), Balance.active()), event)
+			_kill_parts(attacker, victim, BalanceIds.ScoreEvent.ENVIRONMENTAL_ELIMINATION), event)
 	else:
 		AppLog.info("combat", "%s died without an opponent's credit (%s, life %d, event %d)." % [_name(victim), cause, life, event])
 	for peer in multiplayer.get_peers():

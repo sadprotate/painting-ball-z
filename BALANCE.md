@@ -227,6 +227,8 @@ Aura is cosmetic, independent of accuracy chains and spendable money. No combat 
 | Super Strong Man 3! | 75 | 32 |
 | Super God Man! | 110 | 50 |
 
+Applied by PBZ-058 (`Auras`, BalanceConfig `aura_*`; docs/features/match.md "Power aura and bounty"). The double headshot milestone earns no aura units (not listed above).
+
 No Super Strong Man 2. No further mechanical tier after Super God Man; retain its visual state until reset. Capture victim tier before reset to compute bounty once; no bounty on uncredited deaths. Do not recursively award aura from shutdown score itself. Owner-approved (2026-12-07): major aura tiers (Super Strong Man and above) are announced globally, ordinary calls locally. If one event crosses several thresholds, show highest newly reached tier and avoid queueing every lower announcement. Team color must remain readable. First-person aura is visible but does not obstruct crosshair beyond subtle peripheral effects. No strobing requirement; honor inherited camera/accessibility settings where applicable.
 
 ## 9. Objectives and generation weights

@@ -19,7 +19,8 @@ extends GameSystem
 ##   - statistics: points, enemy hits, headshots, direct eliminations ("kills"), credited ring-outs
 ##     (environmental eliminations), objective removals, deaths (every gameplay death, credited or
 ##     not), objective points, multi-kill bonuses, the best streak (eliminations within one life)
-##     and the current life's streak. Points are additive from the event's parts (BALANCE.md §7).
+##     and the current life's streak; PBZ-058: the highest aura tier reached (Auras, host_note_aura).
+##     Points are additive from the event's parts (BALANCE.md §7).
 ##   - a player who leaves the roster loses its rows (an away, reserved player keeps them); team
 ##     rows keep everything their members earned.
 ## Round winners, ties and the score freeze are PBZ-059; the cycle scoreboard PBZ-068.
@@ -31,10 +32,10 @@ extends GameSystem
 ## one EOS packet (unit test). A new host keeps its own replica unless the capture is newer.
 
 const SECTION := "score_ledger"
-enum Stat { POINTS, HITS, HEADSHOTS, KILLS, RING_OUTS, REMOVALS, DEATHS, OBJECTIVE, MULTI_KILLS, BEST_STREAK, STREAK }
+enum Stat { POINTS, HITS, HEADSHOTS, KILLS, RING_OUTS, REMOVALS, DEATHS, OBJECTIVE, MULTI_KILLS, BEST_STREAK, STREAK, BEST_AURA }
 const STAT_NAMES: Array[String] = ["points", "hits", "headshots", "kills", "ring-outs", "removals", "deaths", "objective points",
-	"multi-kills", "best streak", "streak"]
-const STATS := 11
+	"multi-kills", "best streak", "streak", "best aura"]
+const STATS := 12
 const ROW := STATS * 2  # round values, then cycle values
 const MAX_VALUE := 0x7FFFFFFF
 const MAX_SERIAL := 1 << 40
@@ -74,6 +75,10 @@ func _section_key() -> String:
 
 func _section_depends() -> Array:
 	return ["session", "game_ids", "match_phases"]
+
+
+func _section_version() -> int:
+	return 2  # PBZ-058: the best aura tier
 
 
 func _capture_state() -> Variant:
@@ -232,6 +237,20 @@ func host_record(event: Dictionary) -> bool:
 	stats.points += points
 	_changed()
 	return true
+
+
+## Host, PBZ-058: `user` reached aura `tier` (Auras): the round's and the cycle's best tier.
+func host_note_aura(user: String, tier: int) -> void:
+	if not Session.is_host or tier <= 0 or not Session.roster.has(user):
+		return
+	_host_sync_round()
+	var row := _row(user)
+	if row[Stat.BEST_AURA] >= tier and row[STATS + Stat.BEST_AURA] >= tier:
+		return
+	row[Stat.BEST_AURA] = maxi(row[Stat.BEST_AURA], tier)
+	row[STATS + Stat.BEST_AURA] = maxi(row[STATS + Stat.BEST_AURA], tier)
+	rows[user] = row
+	_changed()
 
 
 ## Host: a gameplay death (every peer emits Combat.eliminated; the host counts it once by its event

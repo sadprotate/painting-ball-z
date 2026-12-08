@@ -95,6 +95,7 @@ func _process(delta: float) -> void:
 		"Respawns: %s" % Respawns.describe(),
 		"Score: %s" % ScoreLedger.describe(),
 		"Feedback: %s" % CombatFeedback.describe(),
+		"Auras: %s" % Auras.describe(),
 		"Session state: %s%s" % [Session.State.keys()[Session.state], " (host)" if Session.is_host else ""],
 		"Connection: %s" % Session.connection_status_text(),
 		"Transport link: %s" % (provider.transport_links() if provider.transport_links() != "" else "-"),

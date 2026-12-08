@@ -9,6 +9,10 @@ extends Control
 ## announcement line in the upper third ("DOUBLE HIT", "HEADSHOT KILL", "RING OUT + REVENGE" with the
 ## other player's name). One sound per frame, the strongest event's (Audio, Effects bus). State and
 ## aggregation: FeedbackAnnouncer; input: CombatFeedback.feedback.
+## PBZ-058: aura tiers: the local player's own increases ("FANTASTIC!") and, from Super Strong Man!,
+## every player's ("ANN: SUPER STRONG MAN!") as the most important lines (only the highest newly
+## reached tier of one change), with their sounds; a subtle glow at the screen's edges in first person
+## while the local player has an aura (never near the crosshair).
 
 const BODY_COLOR := Color(1.0, 1.0, 1.0)
 const HEAD_COLOR := Color(1.0, 0.82, 0.2)
@@ -23,6 +27,7 @@ var _title: Label
 var _sub: Label
 var _chain: Label
 var _points: Label
+var _tier_lines: Array[Dictionary] = []  # PBZ-058: {text, sub, priority, sound} waiting for the next frame
 
 
 func _ready() -> void:
@@ -36,6 +41,19 @@ func _ready() -> void:
 	CombatFeedback.feedback.connect(func(entry: Dictionary) -> void: _pending.append(entry))
 	MatchArena.arena_replaced.connect(func(_arena: int) -> void: announcer.reset())
 	Session.host_changed.connect(func(_user_id: String) -> void: announcer.reset())
+	Auras.tier_changed.connect(_on_tier_changed)
+
+
+## PBZ-058: an aura tier increase worth announcing here (own, or major for anyone).
+func _on_tier_changed(user: String, tier: int, previous: int) -> void:
+	if tier <= previous:
+		return
+	var title := Auras.tier_name(tier).to_upper()
+	var major := Auras.is_global(tier)
+	if user == Session.local_user_id():
+		_tier_lines.append({text = title, sub = "", priority = 10 + tier, sound = &"aura_major" if major else &"aura_up"})
+	elif major:
+		_tier_lines.append({text = "%s: %s" % [FeedbackAnnouncer.name_of(user), title], sub = "", priority = 10 + tier, sound = &"aura_major"})
 
 
 func _label(variation: StringName, offset: Vector2) -> Label:
@@ -60,6 +78,10 @@ func _process(_delta: float) -> void:
 			strongest = tier
 			sound = id
 	_pending.clear()
+	for line: Dictionary in _tier_lines:
+		announcer.push_line(str(line.text), str(line.sub), int(line.priority), now)
+		sound = line.sound  # an aura tier outranks any hit sound of the frame
+	_tier_lines.clear()
 	if sound != &"":
 		Audio.play(sound, "Effects")
 	if not MatchPhases.controls_live() and announcer.chain_hits > 0:
@@ -84,6 +106,7 @@ func chain_text() -> String:
 
 
 func _draw() -> void:
+	_draw_aura_edges()
 	var left := announcer.marker_left(Time.get_ticks_msec())
 	if left <= 0.0:
 		return
@@ -109,6 +132,34 @@ func _draw() -> void:
 		FeedbackAnnouncer.Marker.REMOVAL:
 			_ticks(c, 7.0, 15.0, 2.5, REMOVAL_COLOR, alpha)
 			draw_rect(Rect2(c - Vector2(20, 20), Vector2(40, 40)), Color(REMOVAL_COLOR, alpha), false, 2.5)
+
+
+## PBZ-058: the first-person aura: soft bands at the screen's edges in the aura's colour, stronger
+## with the tier and slowly pulsing; they fade to nothing within 7 % of the screen from each edge.
+func _draw_aura_edges() -> void:
+	var me := Session.local_user_id()
+	var tier := Auras.tier_of(me) if me != "" else 0
+	if tier <= 0:
+		return
+	var t := float(tier)
+	var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.001 * TAU * (0.5 + 0.15 * t))
+	var skin: Variant = Groups.skin_color(me)
+	var color := (skin as Color if skin is Color else Color(1, 1, 1)).lerp(AuraGlow.GOLD, clampf(t / 7.0, 0.0, 0.85))
+	var outer := Color(color, (0.04 + 0.018 * t) * (0.75 + 0.25 * pulse))
+	var inner := Color(color, 0.0)
+	var band := minf(size.x, size.y) * 0.07
+	var w := size.x
+	var h := size.y
+	for quad: Array in [[Vector2(0, 0), Vector2(w, 0), Vector2(w - band, band), Vector2(band, band)],
+			[Vector2(0, h), Vector2(band, h - band), Vector2(w - band, h - band), Vector2(w, h)],
+			[Vector2(0, 0), Vector2(band, band), Vector2(band, h - band), Vector2(0, h)],
+			[Vector2(w, 0), Vector2(w, h), Vector2(w - band, h - band), Vector2(w - band, band)]]:
+		var points := PackedVector2Array(quad)
+		var colors := PackedColorArray()
+		for p in points:
+			var at_edge := p.x == 0.0 or p.y == 0.0 or p.x == w or p.y == h
+			colors.append(outer if at_edge else inner)
+		draw_polygon(points, colors)
 
 
 ## Four diagonal strokes from radius `inner` to `outer`, outlined.

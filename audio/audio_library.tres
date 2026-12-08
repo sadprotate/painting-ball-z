@@ -30,6 +30,8 @@
 [ext_resource type="AudioStream" path="res://assets/audio/feedback/hit_kill.wav" id="20_86pxo"]
 [ext_resource type="AudioStream" path="res://assets/audio/feedback/hit_ringout.wav" id="21_jiekr"]
 [ext_resource type="AudioStream" path="res://assets/audio/feedback/hit_removal.wav" id="22_px7uv"]
+[ext_resource type="AudioStream" path="res://assets/audio/feedback/aura_up.wav" id="23_86pxo"]
+[ext_resource type="AudioStream" path="res://assets/audio/feedback/aura_major.wav" id="24_jiekr"]
 
 [resource]
 script = ExtResource("1")
@@ -41,6 +43,8 @@ ui_notify = ExtResource("6")
 ui_error = ExtResource("7")
 menu_music = ExtResource("8")
 extra = Dictionary[StringName, AudioStream]({
+&"aura_major": ExtResource("24_jiekr"),
+&"aura_up": ExtResource("23_86pxo"),
 &"ball_drop": ExtResource("6_0qo07"),
 &"ball_impact_concrete": ExtResource("7_ni27t"),
 &"ball_impact_metal": ExtResource("8_86pxo"),

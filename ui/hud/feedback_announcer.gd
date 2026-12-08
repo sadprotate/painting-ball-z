@@ -97,6 +97,11 @@ func marker_left(now: int) -> float:
 	return clampf(float(marker_until - now) / float(marker_until - marker_since), 0.0, 1.0)
 
 
+## PBZ-058: a line from outside the feedback stream (aura tiers), with its priority.
+func push_line(line: String, sub: String, priority: int, now: int) -> void:
+	_announce({text = line, sub = sub, priority = priority}, now)
+
+
 func reset() -> void:
 	marker = Marker.NONE
 	announcement = ""

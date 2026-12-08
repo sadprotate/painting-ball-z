@@ -243,6 +243,15 @@ def feedback_sounds():
     blip = tone([(1100, 0.6), (2200, 0.15)], 0.07, FX_RATE, 0.8, decay=0.03)
     blip2 = tone([(1650, 0.6), (3300, 0.15)], 0.1, FX_RATE, 0.8, decay=0.04)
     write_wav("assets/audio/feedback/hit_removal.wav", mix(blip, delay(blip2, 0.065)), FX_RATE)
+    # PBZ-058: aura tiers: a rising shimmer (own tier) and a bigger rising chord with a low swell (major tier, heard by everyone).
+    shimmer = mix(sweep(600, 1500, 0.5, FX_RATE, 0.5), delay(sweep(900, 2200, 0.45, FX_RATE, 0.35), 0.05),
+        delay(ring([(1760, 0.3, 0.15), (2640, 0.2, 0.1)], 0.4), 0.3))
+    write_wav("assets/audio/feedback/aura_up.wav", shimmer, FX_RATE)
+    swell = [x * min(1.0, i / (0.4 * FX_RATE)) for i, x in enumerate(tone([(110, 0.6), (165, 0.3), (220, 0.2)], 0.9, FX_RATE, 0.8))]
+    rise = mix(sweep(300, 1200, 0.6, FX_RATE, 0.45), delay(sweep(450, 1800, 0.55, FX_RATE, 0.35), 0.04))
+    major = ring([(523, 0.45, 0.35), (659, 0.4, 0.33), (784, 0.4, 0.3), (1047, 0.3, 0.25), (1568, 0.15, 0.2)], 1.0)
+    write_wav("assets/audio/feedback/aura_major.wav", mix(swell, rise, delay(scale(major, 0.8), 0.5),
+        delay(burst(0.5, 630, 2000, 8000, 0.02, 0.15, 0.15), 0.5)), FX_RATE)
 
 
 

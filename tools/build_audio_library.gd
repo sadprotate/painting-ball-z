@@ -29,6 +29,9 @@ const SINGLE := {
 	&"hit_kill": "feedback/hit_kill.wav",
 	&"hit_ringout": "feedback/hit_ringout.wav",
 	&"hit_removal": "feedback/hit_removal.wav",
+	# PBZ-058: aura tiers.
+	&"aura_up": "feedback/aura_up.wav",
+	&"aura_major": "feedback/aura_major.wav",
 }
 const VARIED := {
 	&"step_concrete": ["player/step_concrete_1.wav", "player/step_concrete_2.wav", "player/step_concrete_3.wav", "player/step_concrete_4.wav"],

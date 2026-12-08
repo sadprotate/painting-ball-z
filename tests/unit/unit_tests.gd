@@ -5589,3 +5589,163 @@ func test_combat_feedback() -> void:
 	GameState.ids.restore(saved_ids)
 	Session.state = was_state
 	Session.is_host = was_host
+
+
+func test_auras() -> void:
+	var A := Auras
+	var E := BalanceIds.ScoreEvent
+	var b := Balance.active()
+	# Units per event (BALANCE.md §8) and tiers.
+	check(A.units_for({E.HIT: 1}, b) == b.aura_hit and A.units_for({E.HIT: 1, E.HEADSHOT_BONUS: 2}, b) == b.aura_hit + b.aura_headshot_bonus
+		and A.units_for({E.HIT: 1, E.DOUBLE_HIT: 2}, b) == b.aura_hit + b.aura_double_hit and A.units_for({E.HIT: 1, E.TRIPLE_HIT: 3}, b) == b.aura_hit + b.aura_triple_hit
+		and A.units_for({E.DIRECT_ELIMINATION: 15}, b) == b.aura_elimination and A.units_for({E.ENVIRONMENTAL_ELIMINATION: 20, E.DOUBLE_KILL: 5}, b) == b.aura_elimination + b.aura_double_kill
+		and A.units_for({E.DIRECT_ELIMINATION: 15, E.TRIPLE_KILL: 10, E.SHUTDOWN: 50}, b) == b.aura_elimination + b.aura_triple_kill
+		and A.units_for({E.OBJECTIVE_REMOVAL: 8}, b) == b.aura_objective_removal and A.units_for({E.OBJECTIVE_SECOND: 1}, b) == 0
+		and A.units_for({E.HIT: 1, E.HEADSHOT_BONUS: 2, E.DOUBLE_HEADSHOT: 3}, b) == b.aura_hit + b.aura_headshot_bonus,
+		"auras: units per achievement; none from a shutdown bounty, objective seconds or the double headshot")
+	var order_ok := true
+	for tier in BalanceIds.AuraTier.size():
+		order_ok = order_ok and int(b.aura_tier_for(b.aura_thresholds[tier])) == tier
+		if tier > 0:
+			order_ok = order_ok and int(b.aura_tier_for(b.aura_thresholds[tier] - 1)) == tier - 1
+	check(order_ok and not "Super Strong Man 2!" in b.aura_tier_names and b.aura_tier_name(BalanceIds.AuraTier.SUPER_GOD_MAN) == "Super God Man!"
+		and int(b.aura_tier_for(100000)) == BalanceIds.AuraTier.SUPER_GOD_MAN and b.aura_tier_names.size() == 8,
+		"auras: eight ordered tiers, no Super Strong Man 2, Super God Man the highest")
+	# Host: gains, announcements, resets and the bounty.
+	var saved_ids := GameState.ids.capture()
+	var was_host := Session.is_host
+	var was_state := Session.state
+	var saved_roster := Session.roster.duplicate(true)
+	var saved_teams := Groups.teams.duplicate()
+	var saved_enabled := Groups.config.teams_enabled
+	Session.roster.clear()
+	Session.roster["ua"] = {user_id = "ua", name = "Ann", order = 0}
+	Session.roster["ub"] = {user_id = "ub", name = "Bob", order = 1}
+	Groups.config.teams_enabled = false
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	GameState.ids.reset()
+	GameState.ids.begin_round()
+	Combat._reset()
+	A._reset_state()
+	ScoreLedger._reset_state()
+	Respawns._clear_all()
+	var changes: Array = []
+	var on_tier := func(user: String, tier: int, previous: int) -> void: changes.append("%s:%d>%d" % [user, previous, tier])
+	A.tier_changed.connect(on_tier)
+	var ev := func(actor: String, parts: Dictionary) -> Dictionary:
+		return {id = GameState.host_next_event(), round = GameState.round_id(), kind = E.HIT, actor = actor, victim = "ub", parts = parts,
+			points = CombatScoring.total(parts)}
+	for i in 5:
+		A._on_scored(ev.call("ua", {E.HIT: 1}))
+	check(A.units_of("ua") == 5 * b.aura_hit and A.tier_of("ua") == 1 and changes == ["ua:0>1"], "auras: crossing Impressive! announces it once (%s)" % str(changes))
+	var dup: Dictionary = ev.call("ua", {E.HIT: 1})
+	A._on_scored(dup)
+	A._on_scored(dup)
+	A._apply_units({"ua": 11}, false)
+	changes.clear()
+	A._on_scored(ev.call("ua", {E.HIT: 1, E.HEADSHOT_BONUS: 2, E.TRIPLE_HIT: 3, E.DIRECT_ELIMINATION: 15, E.TRIPLE_KILL: 10}))
+	check(A.units_of("ua") == 22 and A.tier_of("ua") == BalanceIds.AuraTier.MAJESTIC and changes == ["ua:1>3"]
+		and ScoreLedger.stat("ua", ScoreLedger.Stat.BEST_AURA) == 3 and ScoreLedger.stat("ua", ScoreLedger.Stat.BEST_AURA, true) == 3,
+		"auras: one event crossing two thresholds announces only the highest; the ledger keeps the best tier (%s)" % str(changes))
+	A._on_scored(ev.call("ub", {E.HIT: 1}))
+	Combat.apply("ua", Combat.Outcome.MISS, "", false)
+	check(A.units_of("ua") == 22, "auras: a miss and being hit change nothing")
+	Respawns.counting["ub"] = Time.get_ticks_msec() + 60000
+	var before_b := A.units_of("ub")
+	A._on_scored(ev.call("ub", {E.HIT: 1}))
+	Respawns.counting.erase("ub")
+	check(A.units_of("ub") == before_b, "auras: nothing while counting down to a respawn")
+	# Combat: ub eliminates ua (tier Majestic): the shutdown bounty once, then ua's aura resets.
+	Combat.begin_life("ua")
+	var scored: Array = []
+	var on_scored := func(event: Dictionary) -> void: scored.append(event)
+	Combat.scored.connect(on_scored)
+	var b_before := A.units_of("ub")
+	for i in 5:
+		Combat.apply("ub", Combat.Outcome.ENEMY_HIT, "ua", false)
+	Combat.scored.disconnect(on_scored)
+	var kill: Dictionary = scored[scored.size() - 1]
+	var b_gain := 5 * b.aura_hit + b.aura_double_hit + b.aura_triple_hit + b.aura_elimination
+	check(int(kill.kind) == E.DIRECT_ELIMINATION and int((kill.parts as Dictionary).get(E.SHUTDOWN, 0)) == b.bounty_for(BalanceIds.AuraTier.MAJESTIC)
+		and A.units_of("ua") == 0 and A.tier_of("ua") == 0 and A.units_of("ub") == b_before + b_gain,
+		"auras: eliminating a Majestic! player earns its bounty (%d) once, adds no aura, and resets the victim" % int((kill.parts as Dictionary).get(E.SHUTDOWN, 0)))
+	Combat.begin_life("ua")
+	A._apply_units({"ua": 40, "ub": A.units_of("ub")}, false)
+	var bounties := int(A.stats.bounties)
+	Combat._environmental_death("ua", &"void")
+	check(A.units_of("ua") == 0 and int(A.stats.bounties) == bounties, "auras: an uncredited death resets without a bounty")
+	changes.clear()
+	MatchPhases.round_ended.emit(GameState.round_id())
+	check(A.units.is_empty() and changes.size() == 1 and str(changes[0]).ends_with(">0"), "auras: the round's end resets every aura (%s)" % str(changes))
+	A._apply_units({"ua": 30, "ub": 7}, false)
+	Session.roster.erase("ub")
+	A._on_roster()
+	Session.roster["ub"] = {user_id = "ub", name = "Bob", order = 1}
+	check(not A.units.has("ub") and A.units_of("ua") == 30, "auras: a departed player's aura goes")
+	# The cosmetic contract: nothing gameplay reads it.
+	var loadout_before := Builds.loadout("ua")
+	var impact_before := Combat.impact_for("ub", "ua", Vector3(10, 0, 0))
+	A._apply_units({"ua": 100000}, false)
+	var loadout_after := Builds.loadout("ua")
+	var same_loadout := true
+	for prop: Dictionary in loadout_before.get_property_list():
+		if int(prop.usage) & PROPERTY_USAGE_SCRIPT_VARIABLE:
+			same_loadout = same_loadout and str(loadout_before.get(prop.name)) == str(loadout_after.get(prop.name))
+	var readers := PackedStringArray()
+	var bounty_only := true
+	for path in _gd_files(["res://game", "res://net"]):
+		var text := FileAccess.get_file_as_string(path)
+		if text.contains("Auras.") and path != "res://game/match/auras.gd":
+			readers.append(path.get_file())
+			if path == "res://game/combat/combat.gd":
+				bounty_only = text.count("Auras.") == text.count("Auras.bounty_of(")
+	check(same_loadout and Combat.impact_for("ub", "ua", Vector3(10, 0, 0)) == impact_before and readers == PackedStringArray(["combat.gd"]) and bounty_only,
+		"auras: cosmetic only: build and knockback unchanged at Super God Man; game and network code read only the bounty (%s)" % ", ".join(readers))
+	# Replication.
+	var data: Dictionary = A._capture_state()
+	var bad: Array = [null, {}, data.merged({n = -1}, true), data.merged({e = "1"}, true), data.merged({a = []}, true), data.merged({a = {"bad id": 3}}, true),
+		data.merged({a = {"ua": -1}}, true), data.merged({a = {"ua": Auras.MAX_UNITS + 1}}, true)]
+	var refused := 0
+	for form: Variant in bad:
+		if A.validate(form) != "":
+			refused += 1
+	check(A.validate(data) == "" and A.validate(bytes_to_var(var_to_bytes(data))) == "" and refused == bad.size(), "auras: state validates; %d malformed forms refused" % refused)
+	Session.is_host = false
+	A._reset_state()
+	changes.clear()
+	A._restore_state({n = 5, e = 9, a = {"ua": 60}}, false)
+	var silent := changes == ["ua:5>5"]
+	A._restore_state({n = 6, e = 9, a = {"ua": 80, "ub": 13}}, false)
+	A._restore_state({n = 4, e = 9, a = {}}, false)
+	check(silent and changes.size() == 3 and changes[1] == "ua:5>6" and changes[2] == "ub:0>2" and A.units_of("ua") == 80,
+		"auras: a client restores silently first, then follows (and announces) every increase; an older message is ignored (%s)" % str(changes))
+	Session.is_host = true
+	A._restore_state({n = 2, e = 99, a = {}}, true)
+	var kept := A.units_of("ua") == 80 and A.applied == 99
+	A._restore_state({n = 20, e = 5, a = {"ub": 1}}, true)
+	check(kept and A.units_of("ua") == 0 and A.units_of("ub") == 1 and A.applied == 99, "auras: a new host keeps its replica unless the capture is newer")
+	A.tier_changed.disconnect(on_tier)
+	A._reset_state()
+	ScoreLedger._reset_state()
+	Combat._reset()
+	Groups.teams = saved_teams
+	Groups.config.teams_enabled = saved_enabled
+	Session.roster = saved_roster
+	GameState.ids.restore(saved_ids)
+	Session.state = was_state
+	Session.is_host = was_host
+
+
+## Every .gd file under the given folders (recursive).
+func _gd_files(roots: Array) -> PackedStringArray:
+	var found := PackedStringArray()
+	var pending: Array = roots.duplicate()
+	while not pending.is_empty():
+		var dir_path: String = pending.pop_back()
+		for sub in DirAccess.get_directories_at(dir_path):
+			pending.append(dir_path.path_join(sub))
+		for file in DirAccess.get_files_at(dir_path):
+			if file.ends_with(".gd"):
+				found.append(dir_path.path_join(file))
+	return found

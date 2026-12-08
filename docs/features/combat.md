@@ -272,7 +272,7 @@ Long real falls through generated arenas, hazards and portals: M05/M06 tasks. Hu
 - `parts`: `BalanceIds.ScoreEvent` → points; `points` is their sum;
 - `at`: host ms.
 
-The per-player and team ledgers (PBZ-056) and the feedback stream (PBZ-057) consume it. Shutdown bounties come with the aura (PBZ-058), objective removal and occupation with the objectives (M06).
+The per-player and team ledgers (PBZ-056), the feedback stream (PBZ-057) and the aura (PBZ-058) consume it. PBZ-058: a credited elimination of a player with an aura above Normal carries the victim's tier bounty as the `SHUTDOWN` part (`_kill_parts`, match.md "Power aura and bounty"). Objective removal and occupation come with the objectives (M06).
 
 **Points** (`CombatScoring`, `game/combat/combat_scoring.gd`; values from `BalanceConfig.score_for`, the `score_*` keys):
 - Every enemy hit, in firing order (`Combat.apply` → `_score`): HIT 1, plus:

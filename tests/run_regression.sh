@@ -69,7 +69,8 @@ pair hits host_hits:client_hits
 # PBZ-041 to PBZ-044 (CMB-01 to CMB-04, CMB-07): five consecutive hits or three consecutive headshots eliminate once,
 # misses reset the chain, balls fired at a dead life never count; host and client shooters.
 pair chains host_chains:client_chains
-# PBZ-045 (CMB-10, CMB-11): knockback along the ball's incoming direction (sideways, downward, upward), constant base.
+# PBZ-045, PBZ-046 (CMB-10 to CMB-12): knockback along the ball's incoming direction (sideways, downward, upward),
+# constant base, scaled by purchased Knockback and Resistance levels.
 pair knock host_knock:client_knock
 # Batch 06 Tasks 27-28 (ENet only: local stalls, cuts and simulated participants; not EOS evidence).
 if [ "$P" = "enet" ]; then

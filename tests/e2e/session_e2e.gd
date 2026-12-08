@@ -4397,17 +4397,22 @@ func _chains_burst(me: PlayerCharacter, proxy: PlayerCharacter, client: String, 
 			and GameState.life_of(client) == life_before + 1 and int(Combat.stats.duplicate_deaths) == 0 and deaths.size() == kills.size(), 1)
 
 
-# --- PBZ-045: knockback from hits (CMB-10, CMB-11) ---------------------------------------------------
+# --- PBZ-045/046: knockback from hits (CMB-10 to CMB-12) --------------------------------------------
 
-## [name, host position, shots]: sideways from the lane; downward from 6 m above the host's lane
-## spot (fired while falling); upward crouched 2 m from the client, aiming at its head.
-const KNOCK_PHASES := [["sideways", Vector3(-5, 0, 36), 3], ["downward", Vector3(-5, 6, 36), 1], ["upward", Vector3(3, 0, 36), 1]]
+## [name, host position, shots, host Knockback level, client Resistance level]: sideways from the
+## lane; downward from 6 m above the host's lane spot (fired while falling); upward crouched 2 m
+## from the client, aiming at its head; PBZ-046: sideways with purchased levels (BALANCE.md §4 table:
+## 200, 50, 100 and 150 % of the base).
+const KNOCK_PHASES := [["sideways", Vector3(-5, 0, 36), 3, 0, 0], ["downward", Vector3(-5, 6, 36), 1, 0, 0], ["upward", Vector3(3, 0, 36), 1, 0, 0],
+	["force 4", Vector3(-5, 0, 36), 1, 4, 0], ["resistance 4", Vector3(-5, 0, 36), 1, 0, 4], ["force 4 resistance 4", Vector3(-5, 0, 36), 1, 4, 4],
+	["force 8 resistance 4", Vector3(-5, 0, 36), 1, 8, 4]]
 
 
 ## PBZ-045 (CMB-10, CMB-11): the host fires single shots at the standing client (re-placed on the
 ## lane before each, its chain cleared so the five-hit rule never eliminates it). Every impact
-## pushes the client by exactly the base impact (5 m/s, the same for every hit) along the ball's
-## velocity at the contact: sideways mostly +x, downward with a clear negative and upward with a
+## pushes the client by exactly the impact for the phase's levels (the base 5 m/s without levels,
+## the same for every hit; PBZ-046, CMB-12: scaled by the host's Knockback and the client's
+## Resistance level) along the ball's velocity at the contact: sideways mostly +x, downward with a clear negative and upward with a
 ## positive vertical part. The client applies exactly the changes the host sent; after the last
 ## sideways push its own resting position and the host's view of it agree, without corrections.
 func _host_knock() -> bool:
@@ -4433,9 +4438,14 @@ func _host_knock() -> bool:
 	var corrections := int(WorldSync.stats.corrections)
 	var config := PlayerConfig.load_default()
 	var head := config.standing_height - config.stickman().head_radius
-	var base := Balance.active().safe_impact_delta_v(0, 0)
 	var ok := true
 	for phase: Array in KNOCK_PHASES:
+		var base := Balance.active().safe_impact_delta_v(int(phase[3]), int(phase[4]))
+		var host_levels := HITS_LEVELS.duplicate()
+		if int(phase[3]) > 0:
+			host_levels[BalanceIds.Upgrade.KNOCKBACK] = int(phase[3])
+		Builds.set_levels(mine, host_levels)
+		Builds.set_levels(client, {BalanceIds.Upgrade.RESISTANCE: int(phase[4])} if int(phase[4]) > 0 else {})
 		for k in int(phase[2]):
 			Combat.chains.interrupt(mine)  # fixture: the five-hit rule must not eliminate the target here
 			WorldSync.teleport_player(client, HITS_CLIENT_POS, PI / 2.0)
@@ -4456,12 +4466,12 @@ func _host_knock() -> bool:
 			var aligned := dv.distance_to(expect) < 0.001 and absf(dv.length() - base) < 0.001
 			var direction_ok := false
 			match str(phase[0]):
-				"sideways": direction_ok = dv.x > 0.95 * base and absf(dv.z) < 0.05 * base
 				"downward": direction_ok = dv.y < -0.3 * base and dv.x > 0.0
 				"upward": direction_ok = dv.y > 0.1 * base and dv.x > 0.0
+				_: direction_ok = dv.x > 0.95 * base and absf(dv.z) < 0.05 * base  # sideways, with or without levels
 			_log("knock %s %d: ball %s at the contact, pushed %s (%.3f m/s); shooter feet %s, eye %s, crouch %.2f" % [phase[0], k + 1,
 				str(velocities[-1]), str(dv), dv.length(), str(me.global_position), str(me.crosshair_transform().origin), me.crouch_amount])
-			ok = await _step("knock %s %d: the base impact (%.1f m/s) along the ball's incoming direction" % [phase[0], k + 1, base], func() -> bool:
+			ok = await _step("knock %s %d: the impact for the levels (%.2f m/s) along the ball's incoming direction" % [phase[0], k + 1, base], func() -> bool:
 					return aligned and direction_ok, 1) and ok
 			if phase[0] == "sideways" and k == int(phase[2]) - 1:
 				if not await _step("knock: the client slides to rest after the push", func() -> bool:
@@ -4482,7 +4492,7 @@ func _host_knock() -> bool:
 		applied_ok = applied_ok and parts.size() == 3 and Vector3(float(parts[0]), float(parts[1]), float(parts[2])).distance_to(sent[i]) < 0.001
 	_log("knock: client applied %s; host sent %s; corrections %d -> %d; %s" % [str(report), str(sent), corrections, WorldSync.stats.corrections, Combat.describe()])
 	return ok and await _step("knock: the client applied exactly the pushes the host sent; no correction", func() -> bool:
-			return applied_ok and sent.size() == 5 and int(WorldSync.stats.corrections) == corrections, 1)
+			return applied_ok and sent.size() == 9 and int(WorldSync.stats.corrections) == corrections, 1)
 
 
 func _client_knock() -> bool:

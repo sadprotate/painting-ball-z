@@ -29,10 +29,13 @@ extends Node
 ## (BalanceConfig.impact_velocity), through WorldSync.apply_impulse. Constant: never more for later
 ## hits of a chain, headshots or aura. Stale impacts (fired at an earlier life) push too: the ball
 ## physically hit the player; they still never count for chains.
+## PBZ-046 (BALANCE.md §4, CMB-12): the push scales with the attacker's purchased Knockback level and
+## shrinks with the target's Resistance level (Builds, BalanceConfig.impact_velocity: base ×
+## (1 + 0.25 A) / (1 + 0.25 R); diminishing, never immune; equal levels cancel), inside the safety
+## envelope: a formula value beyond `max_impact_delta_v` is clamped and counted (`knockback_clamps`).
 ## Every peer: `eliminated` announces each combat elimination (the host emits it directly, clients
 ## from `_rpc_eliminated`, reliable).
-## Not yet: purchased force and resistance (PBZ-046), friendly (PBZ-047) and self (PBZ-048)
-## knockback, scoring events (PBZ-050).
+## Not yet: friendly (PBZ-047) and self (PBZ-048) knockback, scoring events (PBZ-050).
 ## Chains are transient, like the projectiles they count: they reset with the match world, at any
 ## host change (shots in flight are voided there, so a chain could not continue consistently; a
 ## reset can only lose progress, never create an elimination) and when a session ends.
@@ -62,7 +65,8 @@ var knockback_enabled := true
 var chains := AccuracyChains.new()
 var stats := {enemy_hits = 0, misses = 0, friendly_hits = 0, self_hits = 0, gone_hits = 0, stale_hits = 0, interrupted = 0,
 	eliminations = 0, duplicate_deaths = 0, lives_begun = 0, chains_ended = 0, announced = 0, received = 0, bad_announcements = 0,
-	knockbacks = 0}
+	knockbacks = 0, knockback_clamps = 0}
+var _clamp_logged_msec := -100000
 var _life_since: Dictionary = {}  # host: user -> host ms at which this host began its current life
 var _dead: Dictionary = {}  # host: GameIds.life_key of eliminated lives -> true, oldest first
 
@@ -91,9 +95,10 @@ func _on_state(state: Session.State) -> void:
 
 ## "chains 2 · enemy hits 14, misses 3, friendly 0, self 0 · 2 interrupted · eliminations 2 (...)" for F3 and tests.
 func describe() -> String:
-	return "chains %d · enemy hits %d, misses %d, friendly %d, self %d, stale %d · %d interrupted · eliminations %d, duplicates %d (announced %d, received %d, refused %d) · knockbacks %d" % [
+	return "chains %d · enemy hits %d, misses %d, friendly %d, self %d, stale %d · %d interrupted · eliminations %d, duplicates %d (announced %d, received %d, refused %d) · knockbacks %d (clamped %d)" % [
 		chains.size(), stats.enemy_hits, stats.misses, stats.friendly_hits, stats.self_hits, stats.stale_hits, stats.interrupted,
-		stats.eliminations, stats.duplicate_deaths, stats.announced, stats.received, stats.bad_announcements, stats.knockbacks]
+		stats.eliminations, stats.duplicate_deaths, stats.announced, stats.received, stats.bad_announcements, stats.knockbacks,
+		stats.knockback_clamps]
 
 
 ## Host: `target` is an opponent of `attacker` (neither itself nor a teammate; FFA: everyone else).
@@ -166,12 +171,31 @@ func _on_impact(user: String, _seq: int, result: Dictionary) -> void:
 	knock(user, target, result.get("velocity", Vector3.ZERO))
 
 
-## Host, PBZ-045: pushes `target` along `incoming` (the ball's velocity at the contact) by the base
-## impact; returns the velocity change sent (zero when refused: invalid direction, reserved player).
+## PBZ-046: the velocity change of one impact of `attacker` on `target` along `incoming`: the
+## attacker's Knockback and the target's Resistance levels (Builds) through the BALANCE.md §4 formula,
+## inside the safety envelope.
+func impact_for(attacker: String, target: String, incoming: Vector3) -> Vector3:
+	return Balance.active().impact_velocity(incoming, Builds.level_of(attacker, BalanceIds.Upgrade.KNOCKBACK),
+		Builds.level_of(target, BalanceIds.Upgrade.RESISTANCE))
+
+
+## Host, PBZ-045/046: pushes `target` along `incoming` (the ball's velocity at the contact) by the
+## impact for both players' levels; returns the velocity change sent (zero when refused: invalid
+## direction, reserved player). A formula value beyond the envelope is clamped with a diagnostic.
 func knock(attacker: String, target: String, incoming: Vector3) -> Vector3:
 	if not Session.is_host:
 		return Vector3.ZERO
-	var sent := WorldSync.apply_impulse(target, Balance.active().impact_velocity(incoming, 0, 0))
+	var b := Balance.active()
+	var a_level := Builds.level_of(attacker, BalanceIds.Upgrade.KNOCKBACK)
+	var r_level := Builds.level_of(target, BalanceIds.Upgrade.RESISTANCE)
+	var raw := b.impact_delta_v(a_level, r_level)
+	if not (is_finite(raw) and raw <= b.max_impact_delta_v):
+		stats.knockback_clamps += 1
+		if Time.get_ticks_msec() - _clamp_logged_msec > 1000:
+			_clamp_logged_msec = Time.get_ticks_msec()
+			AppLog.warn("combat", "Knockback of %s on %s limited to %.1f m/s (Knockback %d, Resistance %d: %s m/s)." % [_name(attacker),
+				_name(target), b.max_impact_delta_v, a_level, r_level, str(raw)])
+	var sent := WorldSync.apply_impulse(target, impact_for(attacker, target, incoming))
 	if sent != Vector3.ZERO:
 		stats.knockbacks += 1
 		knocked.emit(attacker, target, sent)

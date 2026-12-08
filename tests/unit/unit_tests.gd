@@ -4380,3 +4380,45 @@ func test_impact_direction() -> void:
 	var no_world := Combat.knock("a", "b", Vector3(1, 0, 0))
 	Session.is_host = was_host
 	check(as_client == Vector3.ZERO and no_world == Vector3.ZERO, "impact direction: only the host pushes, and only players in the match world")
+
+
+## PBZ-046 (CMB-12): the attacker's Knockback and the target's Resistance levels scale the push by the
+## BALANCE.md §4 formula: diminishing resistance, never immunity, an attacker can counter it, clamped
+## with a diagnostic beyond the envelope.
+func test_knockback_levels() -> void:
+	var b := Balance.active()
+	var was_host := Session.is_host
+	Session.is_host = true
+	var dir := Vector3(1, -0.1, 0)
+	var size := func(attack: int, resist: int) -> float:
+		Builds.set_levels("ka", {BalanceIds.Upgrade.KNOCKBACK: attack} if attack > 0 else {})
+		Builds.set_levels("kb", {BalanceIds.Upgrade.RESISTANCE: resist} if resist > 0 else {})
+		return Combat.impact_for("ka", "kb", dir).length()
+	var base := b.base_impact_delta_v
+	var table := [[0, 0, 1.0], [4, 0, 2.0], [0, 4, 0.5], [4, 4, 1.0], [8, 4, 1.5]]
+	var table_ok := true
+	for row: Array in table:
+		table_ok = table_ok and absf(size.call(row[0], row[1]) - base * float(row[2])) < 0.0001
+	check(table_ok, "knockback levels: the BALANCE.md §4 table (100, 200, 50, 100, 150 %)")
+	var last := INF
+	var last_step := INF
+	var diminishing := true
+	for r in [0, 4, 8, 12, 16, 20]:
+		var v: float = size.call(0, r)
+		diminishing = diminishing and v < last and (last - v < last_step or last == INF)
+		if last != INF:
+			last_step = last - v
+		last = v
+	check(diminishing and size.call(0, 2000000000) > 0.0, "knockback levels: each Resistance level reduces less than the one before; never immune")
+	check(absf(size.call(40, 40) - base) < 0.0001 and size.call(44, 40) > base, "knockback levels: an attacker with more Knockback counters any Resistance")
+	var along: Vector3 = Combat.impact_for("ka", "kb", dir)
+	check(along.normalized().is_equal_approx(dir.normalized()), "knockback levels: the direction is unchanged")
+	var clamps := int(Combat.stats.knockback_clamps)
+	Builds.set_levels("ka", {BalanceIds.Upgrade.KNOCKBACK: 1000})
+	Builds.set_levels("kb", {})
+	Combat.knock("ka", "kb", dir)
+	check(absf(Combat.impact_for("ka", "kb", dir).length() - b.max_impact_delta_v) < 0.0001 and int(Combat.stats.knockback_clamps) == clamps + 1,
+		"knockback levels: beyond the envelope the push is limited to max_impact_delta_v with a diagnostic")
+	Builds.set_levels("ka", {})
+	Builds.set_levels("kb", {})
+	Session.is_host = was_host

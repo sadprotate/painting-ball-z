@@ -9766,6 +9766,119 @@ func test_arena_resolution() -> void:
 	WorldSync.clear_teleport_carry()
 
 
+## PBZ-071 (SES-10): the endless arena's seed: the host's choice at the cycle results (a saved
+## arena's exact request) or a random seed; during endless play only the host may load a new arena
+## (random, saved, entered or of another version: a new generation announced), as a new round of
+## the endless cycle, with the economy still frozen, money and builds unchanged, no cycle result
+## and never the rotation; refused elsewhere; the lobby clears the pending choice.
+func test_endless_arena() -> void:
+	var P := PhaseMachine.Phase
+	var saved_ids := GameState.ids.capture()
+	var was_host := Session.is_host
+	var was_state := Session.state
+	var saved_roster := Session.roster.duplicate(true)
+	var saved_user := Online.provider.local_user_id if Online.provider else ""
+	var saved_enabled := Groups.config.teams_enabled
+	var saved_phase := MatchPhases.machine.phase
+	var saved_seed := MatchArena.test_seed
+	var saved_match := Session.match_id
+	var saved_options := MatchSetup.options
+	if Online.provider:
+		Online.provider.local_user_id = "ua"
+	var me := Session.local_user_id()
+	Session.roster.clear()
+	for user: String in [me, "ub"]:
+		Session.roster[user] = {user_id = user, name = "n-" + user, order = 0}
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	Session.match_id = 5152
+	Groups.config.teams_enabled = false
+	GameState.ids.reset()
+	GameState.ids.begin_round(true)
+	MatchArena._reset_state()
+	MatchArena.test_seed = 8930
+	CycleResults._reset_state()
+	Economy._reset_state()
+	Builds.reset()
+	MatchPhases.machine.endless = false
+	Economy.host_credit(me, 500)
+	var rotation := MatchOptions.new()
+	rotation.set_rotation([GenDescriptor.create(9399, 2).to_bytes()] as Array[PackedByteArray])
+	MatchSetup.options = rotation
+	var saved_arena := ArenaGenerator.standard().generate(GenDescriptor.create(9301, 4)).descriptor
+	var older := GenDescriptor.create(9302, 3)
+	older.version = GenDescriptor.CURRENT_VERSION + 1
+	var chat_before := Session.chat_history.size()
+	# Refused outside endless play and from a client.
+	MatchPhases.machine.phase = P.COMBAT
+	var in_combat := MatchPhases.host_endless_arena()
+	MatchPhases.machine.phase = P.CYCLE_RESULTS
+	var at_results := MatchPhases.host_endless_arena()
+	# The host's choice at the cycle results: the saved arena's exact request.
+	var cycle_before := GameState.ids.cycle
+	var started := MatchPhases.host_endless(saved_arena)
+	var first := GenDescriptor.from_bytes(MatchArena.descriptor)
+	var first_serial := MatchArena.serial
+	check(in_combat != "" and at_results != "" and started == "" and MatchPhases.machine.endless and MatchPhases.phase() == P.LOADING
+		and GameState.ids.cycle == cycle_before + 1 and first != null and first.request_bytes() == saved_arena.request_bytes() and first.players == 4
+		and MatchArena.endless_choice.is_empty(),
+		"endless arena: the host's saved arena at the cycle results is its exact request; changes are refused outside endless play")
+	MatchPhases.machine.phase = P.ENDLESS
+	MatchPhases.machine.duration_ms = PhaseMachine.NO_DEADLINE
+	Session.is_host = false
+	var as_client := MatchPhases.host_endless_arena()
+	Session.is_host = true
+	# A random new arena: a new round of the endless cycle, frozen economy, nothing else changes.
+	var money := Economy.money(me)
+	var round_before := GameState.ids.round_in_cycle
+	var arenas_before := int(MatchPhases.stats.endless_arenas)
+	var random_answer := MatchPhases.host_endless_arena()
+	var second := GenDescriptor.from_bytes(MatchArena.descriptor)
+	var told := _system_since(chat_before).any(func(t: String) -> bool: return t.contains("new endless arena") and t.contains("a random seed"))
+	check(as_client != "" and random_answer == "" and MatchPhases.phase() == P.LOADING and MatchPhases.machine.endless and Economy.frozen()
+		and GameState.ids.cycle == cycle_before + 1 and GameState.ids.round_in_cycle == round_before + 1 and MatchArena.serial == first_serial + 1
+		and second.seed_value == (8930 + MatchArena.serial - 1) and second.players == 2 and second.seed_value != 9399 and told
+		and Economy.money(me) == money and Builds.levels_of(me).is_empty() and not CycleResults.has_result()
+		and int(MatchPhases.stats.endless_arenas) == arenas_before + 1,
+		"endless arena: a random new arena is a new round of the endless cycle (never the rotation), announced; money, builds and results unchanged")
+	MatchPhases.machine.phase = P.LOADING
+	var while_loading := MatchPhases.host_endless_arena()
+	# Another version: a new generation from the same seed, announced; an entered seed: its request.
+	MatchPhases.machine.phase = P.ENDLESS
+	var older_answer := MatchPhases.host_endless_arena(older)
+	var third := GenDescriptor.from_bytes(MatchArena.descriptor)
+	var told_older := _system_since(chat_before).any(func(t: String) -> bool: return t.contains(GenDescriptor.seed_text(9302)) and t.contains("not a reproduction"))
+	MatchPhases.machine.phase = P.ENDLESS
+	var entered := GenDescriptor.create(GenDescriptor.parse_seed("lava party"), 2)
+	var entered_answer := MatchPhases.host_endless_arena(entered)
+	var fourth := GenDescriptor.from_bytes(MatchArena.descriptor)
+	check(while_loading != "" and older_answer == "" and third.seed_value == 9302 and third.version == GenDescriptor.CURRENT_VERSION and told_older
+		and entered_answer == "" and fourth.request_bytes() == entered.request_bytes() and Economy.money(me) == money and Economy.frozen(),
+		"endless arena: another version's seed is a new generation, announced; an entered seed is its request; refused while loading")
+	# The lobby ends endless play and clears any pending choice.
+	MatchArena.endless_choice = saved_arena.to_bytes()
+	MatchPhases._on_match_state(Session.State.LOBBY)
+	MatchArena._reset_state()
+	check(not MatchPhases.machine.endless and MatchArena.endless_choice.is_empty() and MatchArena._endless_saved == null and not Economy.frozen(),
+		"endless arena: the lobby ends endless play and clears the pending choice")
+	MatchSetup.options = saved_options
+	MatchArena.test_seed = saved_seed
+	Session.match_id = saved_match
+	CycleResults._reset_state()
+	ScoreLedger._reset_state()
+	Economy._reset_state()
+	Builds.reset()
+	GameState.ids.restore(saved_ids)
+	Groups.config.teams_enabled = saved_enabled
+	MatchPhases._reset_state()
+	MatchPhases.machine.phase = saved_phase
+	Session.roster = saved_roster
+	Session.is_host = was_host
+	Session.state = was_state
+	if Online.provider:
+		Online.provider.local_user_id = saved_user
+
+
 ## PBZ-092 (GEN-03, GEN-15): random, custom and mixed rotations: slots of saved arenas (empty =
 ## random) on the wire within one packet, hostile forms refused; each cycle plays the slots from
 ## the first, repeating them; the host uses a saved arena's exact request (its original player

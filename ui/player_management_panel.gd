@@ -34,6 +34,7 @@ var _host_box: VBoxContainer
 var _restart: Button
 var _next_cycle: Button
 var _endless: Button
+var _endless_new: Button
 var _to_lobby: Button
 var _close_button: Button
 var _rows: Dictionary = {}  # user_id -> {ping, team, voice, mute, vote, host_menu}
@@ -78,10 +79,12 @@ func _ready() -> void:
 	_restart = UIKit.button("Restart Match", _restart_match)
 	_next_cycle = UIKit.button("Next Cycle", _continue_cycle)  # PBZ-069: at the cycle results
 	_endless = UIKit.button("Endless Arena", _start_endless)  # PBZ-070: at the cycle results
+	_endless_new = UIKit.button("New Endless Arena", _new_endless_arena)  # PBZ-071: during endless play
 	_to_lobby = UIKit.button("Return Everyone to Lobby", _return_to_lobby)
 	host_row.add_child(_restart)
 	host_row.add_child(_next_cycle)
 	host_row.add_child(_endless)
+	host_row.add_child(_endless_new)
 	host_row.add_child(_to_lobby)
 	host_row.add_child(UIKit.button("End Session", _end_session, &"back"))
 	_host_box.add_child(host_row)
@@ -250,6 +253,9 @@ func _update() -> void:
 	_next_cycle.tooltip_text = "Another %d maps with the same players, upgrades and money; a shop comes first." % MatchPhases.maps_per_cycle()
 	_endless.disabled = _next_cycle.disabled
 	_endless.tooltip_text = "An arena without a timer: upgrades and money freeze, results stay. Return to the lobby to end it."
+	_endless_new.visible = running and MatchPhases.machine.endless
+	_endless_new.disabled = not (running and MatchPhases.phase() == PhaseMachine.Phase.ENDLESS)
+	_endless_new.tooltip_text = "Load a new endless arena from a random seed for everyone; upgrades and money stay as they are."
 	_to_lobby.disabled = not (Session.state in [Session.State.STARTING, Session.State.LOADING, Session.State.ACTIVE])
 
 
@@ -372,6 +378,11 @@ func _continue_cycle() -> void:
 func _start_endless() -> void:
 	if await _confirm("Endless arena", "Start the endless arena for everyone?\nUpgrades and money freeze and no more cycles are scored in this match; return to the lobby to end it.", "Start"):
 		_report(MatchPhases.host_endless(), "Starting the endless arena.")
+
+
+func _new_endless_arena() -> void:
+	if await _confirm("New endless arena", "Load a new endless arena from a random seed for everyone?\nUpgrades and money stay as they are.", "New Arena"):
+		_report(MatchPhases.host_endless_arena(), "Loading a new endless arena.")
 
 
 func _return_to_lobby() -> void:

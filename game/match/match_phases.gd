@@ -42,7 +42,7 @@ var test_timings: Dictionary = timings_from_args(OS.get_cmdline_user_args())
 ## Host: the arena of the current round is ready (MatchArena.barrier_passed since PBZ-179; this
 ## default, the session's all-loaded barrier, holds only before MatchArena is ready); LOADING waits for it.
 var arena_ready: Callable = func() -> bool: return Session.state == Session.State.ACTIVE
-var stats := {transitions = 0, rounds = 0, rounds_ended = 0, pauses = 0, takeovers = 0, shops_ended = 0, continuations = 0, endless = 0}
+var stats := {transitions = 0, rounds = 0, rounds_ended = 0, pauses = 0, takeovers = 0, shops_ended = 0, continuations = 0, endless = 0, endless_arenas = 0}
 var _local_end := NAN  # client: the phase's end in this PC's clock (ms), for a takeover
 var _local_pause := false  # client: paused here by its own freeze (display), not by the host
 var _times_local := false  # the machine's times are in this peer's own clock (host)
@@ -241,16 +241,39 @@ func host_continue() -> String:
 ## or bought (Economy.frozen; no shop), the finalized results stay; combat and respawns go on and
 ## scores count informally (a new cycle index, so the finalized cycle's rows are untouched). Only a
 ## return to the lobby ends it. Returns "" or why not.
-func host_endless() -> String:
+func host_endless(arena: GenDescriptor = null) -> String:
 	if not Session.is_host:
 		return "Only the host can choose what follows."
 	if machine.phase != PhaseMachine.Phase.CYCLE_RESULTS or machine.endless or Session.is_frozen():
 		return "The cycle is not over."
 	stats.endless += 1
 	machine.endless = true
-	AppLog.info("match", "The host starts the endless arena.")
+	MatchArena.endless_choice = arena.to_bytes() if arena != null else PackedByteArray()
+	AppLog.info("match", "The host starts the endless arena (%s)." % _arena_choice_text(arena))
 	_host_begin_round(true, Session.host_msec())
 	return ""
+
+
+## PBZ-071 (GAME.md §3 "Endless", SES-10): host only, while the endless arena is being played: a
+## new arena (`arena`: a saved or entered seed's descriptor; null = a random seed) for everyone.
+## A new round of the endless cycle begins (loading, overview, countdown, endless play): builds and
+## money stay frozen exactly as they are, the finalized results are untouched, the old arena is
+## freed like any round's. "" or why not.
+func host_endless_arena(arena: GenDescriptor = null) -> String:
+	if not Session.is_host:
+		return "Only the host can change the endless arena."
+	if not machine.endless or machine.phase != PhaseMachine.Phase.ENDLESS or Session.is_frozen():
+		return "The endless arena can change only while it is being played."
+	stats.endless_arenas += 1
+	MatchArena.endless_choice = arena.to_bytes() if arena != null else PackedByteArray()
+	AppLog.info("match", "The host changes the endless arena (%s)." % _arena_choice_text(arena))
+	Session.system_message("The host is loading a new endless arena (%s)." % _arena_choice_text(arena))
+	_host_begin_round(false, Session.host_msec())
+	return ""
+
+
+static func _arena_choice_text(arena: GenDescriptor) -> String:
+	return "seed %s" % GenDescriptor.seed_text(arena.seed_value) if arena != null else "a random seed"
 
 
 ## The current shop follows the cycle's last map (the continuation shop, PBZ-069): the next round

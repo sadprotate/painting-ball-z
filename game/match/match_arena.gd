@@ -103,6 +103,10 @@ var local_serial := 0
 var stats := {arenas = 0, reloads = 0, timeouts = 0, late_loads = 0, re_reports = 0, stale_reports = 0, placed = 0,
 	resolved = 0, regenerations = 0, layouts_sent = 0, layouts_refused = 0, layout_requests = 0, layouts_received = 0,
 	layout_errors = 0, load_failures = 0, reconnects = 0, rotation_saved = 0, rotation_new = 0}
+## Host (PBZ-071): the next endless arena's descriptor bytes (MatchPhases.host_endless and
+## host_endless_arena; empty = a random seed), consumed by the next arena; then `_endless_saved`.
+var endless_choice := PackedByteArray()
+var _endless_saved: GenDescriptor = null
 var _began_at := 0.0  # host: this PC's ms at which loading of the current arena began
 var _pending := 0  # the arena this peer's world loader is building (0 = none)
 var _placed: Dictionary = {}  # host: users put at their spawn in the current arena
@@ -240,6 +244,8 @@ func _reset_state() -> void:
 	_layout_wanted = 0
 	_layout_result = {}
 	_layout_receiver = SnapshotTransfer.Receiver.new()
+	endless_choice = PackedByteArray()
+	_endless_saved = null
 	WorldSync.arena_tag = ""
 	WorldSync.clear_teleport_carry()
 
@@ -643,7 +649,10 @@ func _name(user: String) -> String:
 func _next_descriptor(replacement := false) -> PackedByteArray:
 	var players := _players_now()
 	if not replacement:
-		var planned := _rotation_request(players)
+		if MatchPhases.machine.endless:  # PBZ-071: the host's endless choice (consumed once), never the rotation
+			_endless_saved = GenDescriptor.from_bytes(endless_choice) if not endless_choice.is_empty() else null
+			endless_choice = PackedByteArray()
+		var planned := _saved_request(_planned_saved(), players)
 		if not planned.is_empty():
 			return planned
 	var seed_value := GenDescriptor.random_seed()
@@ -663,20 +672,22 @@ func _players_now() -> int:
 
 # --- Rotations (PBZ-092) ---------------------------------------------------------------------------
 
-## The saved arena this round's rotation slot names (MatchSetup options, the map's index in its
-## cycle), or null for a random map.
-func _rotation_saved() -> GenDescriptor:
+## The saved arena this map was planned from, or null for a random map: in endless play the
+## host's choice for it (PBZ-071; host memory), otherwise this round's rotation slot (MatchSetup
+## options, the map's index in its cycle).
+func _planned_saved() -> GenDescriptor:
+	if MatchPhases.machine.endless:
+		return _endless_saved
 	var slot := MatchSetup.options.slot_for(GameState.ids.round_in_cycle)
 	return GenDescriptor.from_bytes(slot) if not slot.is_empty() else null
 
 
-## The request for this round's saved arena, or empty for a random map. Exactly the saved request
-## (its original player count: the terrain never follows the roster) when the generator version
-## and profile match; otherwise a new generation from the same seed with this version's settings
-## for at least the roster, announced as not a reproduction (GAME.md §9.4, owner decision
+## The request for a saved arena (`saved`), or empty for a random map (null). Exactly the saved
+## request (its original player count: the terrain never follows the roster) when the generator
+## version and profile match; otherwise a new generation from the same seed with this version's
+## settings for at least the roster, announced as not a reproduction (GAME.md §9.4, owner decision
 ## 2026-12-07). Too few spawns for the roster is known after generation (host_resolved).
-func _rotation_request(players: int) -> PackedByteArray:
-	var saved := _rotation_saved()
+func _saved_request(saved: GenDescriptor, players: int) -> PackedByteArray:
 	if saved == null:
 		return PackedByteArray()
 	var compat := saved.compatibility(players)
@@ -718,7 +729,7 @@ func _host_check_rotation(current: GenDescriptor, made: GenResult) -> Dictionary
 		publish()
 		arena_changed.emit()
 		return {retry = descriptor}
-	var saved := _rotation_saved()
+	var saved := _planned_saved()
 	if saved != null and saved.is_resolved() and request_of(saved).request_bytes() == current.request_bytes() \
 			and made.descriptor.to_bytes() != saved.to_bytes():
 		stats.rotation_new += 1

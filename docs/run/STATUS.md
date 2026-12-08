@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`92/177 completed | 52.0% | 0 in progress | 0 blocked | 85 pending | human validation pending: 66 tasks`
+`93/177 completed | 52.5% | 0 in progress | 0 blocked | 84 pending | human validation pending: 67 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 92 | |
+| Completed | 93 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 85 | Includes deferred tasks |
+| Pending (remaining) | 84 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 66 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 67 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 52.0% | |
+| Overall completion | 52.5% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M04 |
-| Current task | PBZ-071 |
-| Last completed task | PBZ-092 |
-| Next eligible task | PBZ-071 |
+| Current task | PBZ-093 |
+| Last completed task | PBZ-071 |
+| Next eligible task | PBZ-093 |
 | Latest checkpoint commit | M04 checkpoint (recorded with PBZ-078; regression on `08a45ef`; Milestones "M04") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -52,14 +52,14 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M02 | Movement and player representation | 15 | 15 | 100.0% |
 | M03 | Weapons and combat primitives | 23 | 23 | 100.0% |
 | M04 | Session lifecycle and economy | 23 | 23 | 100.0% |
-| M05 | Procedural generation foundation | 20 | 19 | 95.0% |
+| M05 | Procedural generation foundation | 20 | 20 | 100.0% |
 | M06 | Hazards, portals and objectives | 19 | 0 | 0.0% |
 | M07 | Multiplayer recovery and integration | 12 | 0 | 0.0% |
 | M08 | Presentation, art and interface | 21 | 0 | 0.0% |
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **92** | **52.0%** |
+| **Total** | | **177** | **93** | **52.5%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -165,8 +165,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-089 | M05 | PBZ-088 | GEN-01, GEN-14, GEN-17 | completed | unit test_arena_layout, test_arena_verification, test_arena_resolution, test_match_arena; full unit 151/0; compile 253/0; ENet e2e mis_gen (host seed replaced and announced, layouts of arenas 1 and 2), fail_gen (refused layout: notice, reconnection keeping the place, reproduction), gen (also with App), arena, phases PASS | `8add284` | layout transfer over real EOS P2P and a real mismatch between two PCs: HUMAN TEST REQUIRED; host migration during a generated arena load (M07 e2e groups); loading-screen presentation of the stages (PBZ-147) |
 | PBZ-090 | M05 | PBZ-089 | GEN-03 | completed | unit test_seed_library PASS; full unit 152/0; compile probe 0 failed | `b3a3274` | none (screens PBZ-141) |
 | PBZ-091 | M05 | PBZ-090 | GEN-03 | completed | unit test_seed_operations + test_seed_library PASS; compile probe 0 failed | `2b834b5` | clipboard in a real window with the screens (PBZ-138/141) |
-| PBZ-092 | M05 | PBZ-091 | GEN-03, GEN-15 | completed | unit test_match_rotation PASS; full unit 154 (one stale wire form fixed, rerun PASS); ENet e2e rot_gen, gen, phases, migration and recovery groups PASS | (this commit) | rotation over real EOS (playtest stage 2); rotation editor PBZ-141 |
-| PBZ-071 | M05 | PBZ-092 | SES-10 | pending | — | — | — |
+| PBZ-092 | M05 | PBZ-091 | GEN-03, GEN-15 | completed | unit test_match_rotation PASS; full unit 154 (one stale wire form fixed, rerun PASS); ENet e2e rot_gen, gen, phases, migration and recovery groups PASS | `9f8992a` | rotation over real EOS (playtest stage 2); rotation editor PBZ-141 |
+| PBZ-071 | M05 | PBZ-092 | SES-10 | completed | unit test_endless_arena PASS; full unit 155/0; ENet e2e endless_gen, phases, rot_gen PASS | (this commit) | long endless sessions with real players (TESTING.md stage 3); endless configuration screen PBZ-141 |
 | PBZ-093 | M06 | PBZ-071 | GEN-07, MOV-10 | pending | — | — | — |
 | PBZ-094 | M06 | PBZ-093 | GEN-08, MOV-10 | pending | — | — | — |
 | PBZ-095 | M06 | PBZ-094 | GEN-08, MOV-10 | pending | — | — | — |
@@ -366,6 +366,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-090 | GEN-03 | unit `test_seed_library` (save and fresh load identical: labels, whole-descriptor tokens, favorites, times, cleaned metadata; duplicate id refused; compatibility EXACT, ROSTER_EXCEEDS, VERSION_DIFFERS, PARAMETERS_DIFFER with the not-a-reproduction text; versioned plain file; interrupted save recovered from its temporary file; 5 malformed entries skipped and counted with the original kept, odd fields normalized; 7 unreadable files set aside and a new library saved; a newer schema read-only and byte-identical; an injected schema 0 migration applied with the original kept; full library and file limits), full unit suite 152 tests, compile probe 0 failed; the open-failure path (locked file) reviewed, not exercised | PASS |
 | PBZ-091 | GEN-03 | unit `test_seed_operations` (played arena saved with its metadata, request without, same token refused with the existing label; rename, favorite and delete saved at once, unknown ids reported; favorites-then-newest display order; copy is the token alone and reproduces the descriptor; export/import round trip of tokens and labels, 4 duplicates reported; bare seed code, number and phrase as requests with this version's settings and a note; 7 invalid inputs reported line by line with valid lines still imported; a failed save undoes all five operations; a read-only library refuses them) + `test_seed_library`, compile probe 0 failed; clipboard in a real window NOT RUN (headless, with the screens) | PASS |
 | PBZ-092 | GEN-03, GEN-15 | unit `test_match_rotation` (random, custom and mixed rotations from slots with their texts; per-cycle loop; too many or invalid slots refused; 11 hostile option forms refused; ten resolved slots 712 bytes on the wire; host maps: a matching saved arena is its exact request with its original player count and reproduces exactly, another version a new generation of the same seed announced, a random slot random, too few spawns regenerated in place for the roster and announced, a saved arena generating differently kept and announced; library entries to slots and warnings), full unit suite 154 tests, compile probe 0 failed; ENet e2e `host_rot_gen:client_rot_gen` (mixed rotation replicated; map 1 the saved arena with its saved signature on both PCs, map 2 random, map 3 the other version's seed generated anew and announced; same arenas); the old options wire forms in test_match_setup_host and test_match_options_wire gained the new rs field (refused without it by design); `gen`, `phases` pairs and the `migration` and `recovery` groups (match_setup section version 2) | PASS |
+| PBZ-071 | SES-10 | unit `test_endless_arena` (refused in combat, at the cycle results, while loading and from a client; the saved arena chosen at the cycle results is its exact request; a random new arena is a new round of the endless cycle, never the rotation, announced, money, builds and results unchanged, economy frozen; another version a new generation announced; an entered seed its request; the lobby clears the pending choice) + `test_endless`, `test_match_rotation`, full unit suite 155 tests, compile probe 0 failed; ENet e2e `host_endless_gen:client_endless_gen` (arenas 4 random, 5 random, 6 the saved arena with its saved signature on both PCs; old worlds freed, no stale collision; money 360 each and builds unchanged; the client told twice), `phases` and `rot_gen` pairs | PASS |
 
 ## Technical decisions
 
@@ -465,6 +466,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-090 | The seed library is one versioned JSON file per profile whose entries store the canonical `PBZ-` token as the only identity (no separate seed or version fields), with label, favorite, time and whitelisted display metadata; unreadable, newer and partly invalid files are kept (renamed, read-only or copied) and never silently rewritten; it lives in `game/seeds/` because it reads the clock | generation.md "Seed library (PBZ-090)" |
 | PBZ-091 | Seed operations save at once and undo their change when the save fails; duplicates are judged by token (a saved request and its resolved arena are different identities); export is plain text with one token-and-label line per entry; a bare seed imports as a request with this version's settings and a note that it is not a reproduction | generation.md "Seed library (PBZ-090, PBZ-091)" |
 | PBZ-092 | The rotation is a list of saved-arena slots in the match options (empty = random; mixed = custom with random slots; at most 10, one packet); each cycle restarts from the first slot and lists loop; duplicates allowed; the host decides per map from the descriptor (exact request with its original player count, or a new generation from the same seed for another version or profile) and checks spawns after generation (regenerated in place for the roster), announcing every non-reproduction; `match_setup` section version 2 | generation.md "Rotations (PBZ-092)" |
+| PBZ-071 | A new endless arena is a new round of the endless cycle (same barrier, cleanup and recovery as every round); host-only and only while ENDLESS is played; the host's choice is a descriptor (random when none) following the saved-arena rules, never the rotation; a random seed is one host button now, library and typed seeds come with the configuration screen (PBZ-141); the chosen saved descriptor is host memory (after a migration during that load only the "did not reproduce exactly" notice is lost) | match.md "Endless regeneration (PBZ-071)" |
 
 ## Outstanding questions
 

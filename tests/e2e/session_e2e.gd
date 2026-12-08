@@ -173,6 +173,8 @@ func _ready() -> void:
 		"client_fail_gen": ok = await _client_fail_gen()
 		"host_rot_gen": ok = await _host_rot_gen()
 		"client_rot_gen": ok = await _client_rot_gen()
+		"host_endless_gen": ok = await _host_endless_gen()
+		"client_endless_gen": ok = await _client_endless_gen()
 		"host_respawn": ok = await _host_respawn()
 		"client_respawn": ok = await _client_respawn()
 		"host_protect": ok = await _host_protect()
@@ -6386,6 +6388,90 @@ func _client_rot_gen() -> bool:
 	_mark("rot_rows", "%s|%s" % [_identity_keys(rows), "ok" if ok else "fail"])
 	if not await _step("rot: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
 	_mark("rot_lobby", "ok" if ok else "fail")
+	return ok
+
+
+# --- PBZ-071: endless regeneration (SES-10) ---------------------------------------------------------
+
+## Money and upgrade levels of every roster player: "user=money:levels;…" (compared before and after).
+func _economy_key() -> String:
+	var users: Array = Session.roster.keys()
+	users.sort()
+	return ";".join(users.map(func(u: String) -> String: return "%s=%d:%s" % [u, Economy.money(u), str(Builds.levels_of(u))]))
+
+
+## PBZ-071 (SES-10): after a three-map cycle the host opens the endless arena (arena 4, random),
+## then loads a new random arena (5) and a saved arena (6, seed 4400 resolved: its saved signature)
+## while endless play runs. Each change is a new endless round on both PCs (old world freed, no
+## stale collision), money and builds stay exactly as they were, the economy stays frozen, the
+## client is told; the same arenas on both.
+func _host_endless_gen() -> bool:
+	var saved := ArenaGenerator.standard().generate(GenDescriptor.create(4400, 2)).descriptor
+	if not await _host_until_active(false, false): return false
+	if not await _step("endless: cycle results", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.CYCLE_RESULTS, 60): return false
+	var ok := await _step("endless: the host opens the endless arena", func() -> bool: return MatchPhases.host_endless() == "", 1)
+	if not await _step("endless: arena 4 is being played", func() -> bool:
+			return MatchArena.local_serial == 4 and MatchPhases.phase() == PhaseMachine.Phase.ENDLESS and WorldSync.local_player() != null, 40): return false
+	var economy := _economy_key()
+	var rows: Array = [_gen_identity()]
+	var stale := 0
+	var choices: Array = [null, saved]
+	for k in [5, 6]:
+		ok = ((await _mark_wait("endless_at_%d" % (k - 1), 40)).strip_edges() == "ok") and ok  # the client plays the current arena
+		var old := WorldSync.world.get_instance_id() if WorldSync.world != null else 0
+		var probe := _gen_probe_points()
+		var answer := MatchPhases.host_endless_arena(choices[k - 5])
+		if not await _step("endless: arena %d loaded and played (%s)" % [k, answer], func() -> bool:
+				return (answer == "" and MatchArena.local_serial == k and MatchPhases.phase() == PhaseMachine.Phase.ENDLESS
+					and WorldSync.world is GeneratedArena and WorldSync.local_player() != null), 40): return false
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+		var left := _stale_hits(probe)
+		stale += left
+		rows.append(_gen_identity())
+		ok = await _step("endless: arena %d replaced the previous world, which is gone" % k, func() -> bool:
+				return old != 0 and not is_instance_id_valid(old) and left == 0, 2) and ok
+	_log("endless: host %s; economy %s -> %s; %s" % [_identity_keys(rows), economy, _economy_key(), MatchArena.describe()])
+	ok = await _step("endless: arena 6 is the saved arena; money and builds unchanged, the economy frozen, still endless", func() -> bool:
+			return (MatchArena.resolution(6) == saved.to_bytes() and int(rows[2][1]) == 4400 and _economy_key() == economy and Economy.frozen()
+				and MatchPhases.machine.endless and int(MatchPhases.stats.endless_arenas) == 2 and stale == 0 and not economy.is_empty()), 1) and ok
+	var client_report := (await _mark_wait("endless_rows", 40)).strip_edges().split("|")
+	_log("endless: client reported %s" % str(client_report))
+	ok = await _step("endless: the client holds the same arenas with the same money and builds and was told", func() -> bool:
+			return client_report.size() == 3 and client_report[0] == _identity_keys(rows) and client_report[1] == economy and client_report[2] == "ok", 1) and ok
+	Session.return_to_lobby()
+	ok = ((await _mark_wait("endless_lobby", 30)).strip_edges() == "ok") and ok
+	return ok
+
+
+func _client_endless_gen() -> bool:
+	var lines: Array = []
+	Session.chat_received.connect(func(entry: Dictionary) -> void: lines.append("%s:%s" % [entry.get("kind", ""), entry.get("text", "")]))
+	if not await _client_until_active(false, false): return false
+	if not await _step("endless: arena 4 is being played", func() -> bool:
+			return MatchArena.local_serial == 4 and MatchPhases.phase() == PhaseMachine.Phase.ENDLESS and WorldSync.local_player() != null, 90): return false
+	var economy := _economy_key()
+	var rows: Array = [_gen_identity()]
+	var ok := true
+	for k in [5, 6]:
+		var old := WorldSync.world.get_instance_id() if WorldSync.world != null else 0
+		var probe := _gen_probe_points()
+		_mark("endless_at_%d" % (k - 1), "ok")
+		if not await _step("endless: arena %d loaded and played" % k, func() -> bool:
+				return (MatchArena.local_serial == k and MatchPhases.phase() == PhaseMachine.Phase.ENDLESS and WorldSync.world is GeneratedArena
+					and WorldSync.local_player() != null), 40): return false
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+		var left := _stale_hits(probe)
+		rows.append(_gen_identity())
+		ok = await _step("endless: arena %d replaced the previous world, which is gone" % k, func() -> bool:
+				return old != 0 and not is_instance_id_valid(old) and left == 0, 2) and ok
+	var told := lines.filter(func(l: String) -> bool: return l.begins_with("system:") and l.contains("new endless arena")).size()
+	_log("endless: client %s; economy %s -> %s; told %d times" % [_identity_keys(rows), economy, _economy_key(), told])
+	ok = ok and told == 2 and _economy_key() == economy and Economy.frozen() and MatchPhases.machine.endless
+	_mark("endless_rows", "%s|%s|%s" % [_identity_keys(rows), economy, "ok" if ok else "fail"])
+	if not await _step("endless: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+	_mark("endless_lobby", "ok" if ok else "fail")
 	return ok
 
 

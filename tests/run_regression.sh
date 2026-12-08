@@ -88,6 +88,7 @@ pair gen host_gen:client_gen
 pair mis_gen host_mis_gen:client_mis_gen
 pair fail_gen host_fail_gen:client_fail_gen
 pair rot_gen host_rot_gen:client_rot_gen
+pair endless_gen host_endless_gen:client_endless_gen
 pair teamswitch host_teamswitch:client_teamswitch
 # PBZ-053 (SES-04): death, 3 s countdown at the fixed spawn, no control, no target or obstacle, the next life at the respawn.
 pair respawn host_respawn:client_respawn

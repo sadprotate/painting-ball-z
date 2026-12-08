@@ -516,7 +516,7 @@ PBZ-091:
 - Every cycle plays the slots from the first, in order. Map k of a cycle (0-based) uses slot k mod the slot count, so a list shorter than the cycle repeats and each continued cycle starts again from the first slot.
 - At most `MatchOptions.MAX_SLOTS` (10, one default cycle) slots, so the options stay within one packet: ten resolved descriptors measure 712 bytes on the wire (unit `test_match_rotation`).
 - Duplicates are allowed: the host may repeat an arena on purpose.
-- Endless arenas follow the rotation until PBZ-071 adds the endless seed choice.
+- Endless arenas never use the rotation: the host chooses their seed (match.md "Endless regeneration (PBZ-071)"); a chosen saved descriptor follows the same rules as a rotation slot.
 - A seed replaced after a failed generation (PBZ-089) is a random seed, announced as before.
 
 **The host's decision for each map** (at the arena's creation, from the replicated options and the authoritative cycle index, so a new host decides the same way):
@@ -550,7 +550,7 @@ PBZ-091:
 - **Restart each cycle.** Each cycle starts again from the first slot, so a continued cycle is predictable.
 
 **Outstanding:**
-- The rotation editor and its warnings in the seed library screen (PBZ-141); endless seeds (PBZ-071).
+- The rotation editor and its warnings in the seed library screen (PBZ-141).
 - A rotation over real EOS: HUMAN TEST REQUIRED, with the other generated arenas (playtest stage 2).
 
 ## Graybox development arena (PBZ-176)

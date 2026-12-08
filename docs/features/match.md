@@ -460,7 +460,7 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 - Play goes on: movement, firing, combat, deaths, respawns, protection and auras work as in combat (`controls_live()`); scores count informally in the ledger's new cycle rows (the finalized cycle's rows and CycleResults are untouched).
 - Frozen economy (`Economy.frozen()`: endless flag and a match phase): every money change is refused in `_transfer` (rewards, loot claims, shared income, purchases, any credit or debit; `stats.frozen`) and no fighter income is collected; the shop never opens (`Shop.is_open()` also checks the flag). Builds stay exactly as bought.
 - The return to the lobby (Session LOBBY) clears the flag on every peer and unfreezes the economy; a match load always clears it (a new match never starts endless); the next match launch resets wallets and builds (PBZ-052, PBZ-060).
-- Seed choice and regeneration without discarding builds come with the generator (PBZ-071, after PBZ-092); until then the endless arena is the next arena of the rotation.
+- The endless arena's seed and new endless arenas: "Endless regeneration (PBZ-071)" below.
 
 **Authority and recovery:** host-only, local decision; the flag travels in the phase section (`x`) and recovers with it, so a new host keeps the endless arena running without a timer and with the economy frozen.
 
@@ -474,6 +474,42 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 **Decisions:** PBZ-070:
 - The freeze is one check in the economy's single money path (`_transfer`), so no future income or spending path can bypass it.
 - Endless play uses a new cycle index so informal scores never touch the finalized cycle's rows, and the ledger's existing reset rules apply.
+
+### Endless regeneration (PBZ-071)
+
+**Purpose (GAME.md §3 "Endless" and §17, PROCEDURAL_GENERATION.md §12, SES-10):** the host picks the endless arena's seed (random, saved or entered) and may load new arenas while endless play runs, without discarding builds or touching the finalized results.
+
+**Code:** `MatchPhases.host_endless(arena = null)` and `host_endless_arena(arena = null)` (host; "" or why not; `arena` is a descriptor from the seed library or an entered seed, null is a random seed), `stats.endless_arenas`; `MatchArena.endless_choice` (host memory, consumed by the next arena) and `_planned_saved()`; the player panel's host button "New Endless Arena" (random seed, confirmation; visible in endless play, enabled in ENDLESS). Choosing a saved or entered seed is the endless configuration screen (PBZ-141).
+
+**Rules (host):**
+- `host_endless(arena)` at the cycle results opens the endless arena with the chosen descriptor, or a random seed. Endless arenas never use the rotation.
+- `host_endless_arena(arena)` only while ENDLESS is being played (not while one loads, not from a client). It announces "The host is loading a new endless arena (seed …)" to everyone. It begins a new round of the endless cycle (`_host_begin_round(false)`: LOADING behind the usual barrier, OVERVIEW, COUNTDOWN, ENDLESS without a timer), so the old arena, its objects and its physics are freed like any round's.
+- A chosen descriptor follows the saved-arena rules (generation.md "Rotations (PBZ-092)"):
+  - the exact request, with its original player count, when the generator version and profile match;
+  - otherwise a new generation from the same seed, announced as not a reproduction;
+  - too few spawns for the players present: the same seed regenerated for them, announced.
+- An entered bare seed (`SeedLibrary.parse_import`) is a request with this version's settings.
+- Nothing else changes: the endless flag and the frozen economy stay (`Economy.frozen()` holds in every match phase of endless play), money and builds stay exactly as they are, and the finalized results and totals are untouched (no settlement, no cycle result).
+
+**Authority and recovery:** host-only, local decision. The new arena's descriptor is in the replicated arena record as soon as it begins, and the endless flag is in the phase section, so a new host continues the same arena. The host's memory of the chosen saved descriptor (`_endless_saved`) is not replicated: after a migration during that arena's load, a saved arena that generates differently is still kept, only without the "did not reproduce exactly" announcement. The lobby and session end clear the pending choice.
+
+**Tests:**
+- Unit `test_endless_arena`:
+  - refused in combat, at the cycle results and while an endless arena loads, and from a client;
+  - the saved arena chosen at the cycle results is its exact request;
+  - a random new arena is a new round of the same endless cycle (never the rotation's slot), announced, with money, builds and results unchanged and the economy frozen;
+  - another version's seed is a new generation, announced, and an entered seed is its request;
+  - the lobby ends endless play and clears the pending choice.
+- ENet e2e pair `endless_gen` (testing_diagnostics.md): after a three-map cycle, arena 4 (random), arena 5 (random) and arena 6 (the saved arena with its saved signature) on both PCs. Each change is a new endless round, with the old world freed and no stale collision; money (360 each) and builds are unchanged on both; the client was told twice.
+
+**Decisions:** PBZ-071:
+- **A new round of the endless cycle,** not a special transition: the same loading barrier, cleanup and recovery as every round, and endless play stays in its own cycle index.
+- **One button now, choices later.** A random seed is one button now; seeds from the library or typed come with the configuration screen, which already has the descriptor API.
+- **No change while loading.** The host cannot change the arena while one is loading, so arena requests never overlap.
+
+**Outstanding:**
+- The endless configuration screen (PBZ-141).
+- Long endless sessions with real players: HUMAN TEST REQUIRED (TESTING.md stage 3). The builds in the e2e pair are the default ones; bought builds staying frozen is covered by `test_endless`.
 
 ## Return to the lobby and fresh matches (PBZ-072)
 

@@ -1,6 +1,6 @@
 # Match lifecycle
 
-Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6, BALANCE.md §2. The lobby's match configuration (PBZ-177), the match phases (PBZ-051), the per-round arena lifecycle (PBZ-179), death and respawn (PBZ-053), the new life's refill and reset (PBZ-054), spawn protection (PBZ-055), the scoring ledgers (PBZ-056), the power aura and bounty (PBZ-058), the round settlement (PBZ-059), the cycle results (PBZ-068), continuation (PBZ-069) and the endless arena (PBZ-070); the return to the lobby and team switching are added by their roadmap tasks (M04).
+Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6, BALANCE.md §2. The lobby's match configuration (PBZ-177), the match phases (PBZ-051), the per-round arena lifecycle (PBZ-179), death and respawn (PBZ-053), the new life's refill and reset (PBZ-054), spawn protection (PBZ-055), the scoring ledgers (PBZ-056), the power aura and bounty (PBZ-058), the round settlement (PBZ-059), the cycle results (PBZ-068), continuation (PBZ-069), the endless arena (PBZ-070) and the return to the lobby with fresh matches (PBZ-072); team switching is added by its roadmap task (PBZ-073).
 
 ## Lobby match configuration (PBZ-177)
 
@@ -452,6 +452,33 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 **Decisions:** PBZ-070:
 - The freeze is one check in the economy's single money path (`_transfer`), so no future income or spending path can bypass it.
 - Endless play uses a new cycle index so informal scores never touch the finalized cycle's rows, and the ledger's existing reset rules apply.
+
+## Return to the lobby and fresh matches (PBZ-072)
+
+**Purpose (GAME.md §3 "Return to lobby", §16, SES-11, ECO-12):** a match never leaks into the lobby or into the next match. A return to the lobby stops everything that runs in a match; a new match launch, a restart or a new session starts from nothing earned or bought before.
+
+**Code:** `game/match/match_cleanup.gd` (`MatchCleanup`, static): `lobby_residue()` and `fresh_match_residue()` list what is left (empty = clean), `describe()` for F3 ("Match cleanup: lobby: clean"; "in a match" during a match). The resets themselves stay in each system's own Session state handler.
+
+**At the return to the lobby (Session LOBBY, every peer):**
+- Phases: NONE, the round timer gone; the endless flag cleared even without a phase (PBZ-070), so the economy is no longer frozen.
+- Shop: the ready set and its phase serial cleared (the phase change to NONE).
+- Auras: every aura back to Normal: the host resets and publishes (`Auras._on_match_state`, also at a launch: a match's first arena is the match load, which emits no `arena_replaced`); a client clears its own copy at once instead of waiting for the host's empty section.
+- Respawns: countdowns and protections dropped without a respawn (PBZ-053, PBZ-055).
+- Combat and Projectiles: accuracy chains, attribution, multi-kill runs and balls in flight dropped (any state other than ACTIVE).
+- Kept and readable in the lobby until the next launch: wallets, builds, the scores of the last cycle and finalized cycle results (players can still read them; nothing earns or spends in the lobby).
+
+**At a match launch or restart (Session STARTING, host; the same path for both, `Session._launch_match`):** wallets, reward rows, purchase records and accounts (`Economy.host_reset_all`, PBZ-060), builds (`Builds.host_reset_all`, PBZ-052), cycle results and session totals (`CycleResults.host_reset`), auras and respawns reset; the match load begins the first map of a new cycle (`MatchPhases._on_match_state` LOADING: `GameState.host_begin_round`, a new cycle after any earlier match of the session), whose score rows start at 0. Clients receive every reset through the systems' sections.
+
+**At the end of the session (leave, abandon, host closes):** every `GameSystem` resets on leaving the session (`_reset_state()`, architecture.md "GameSystem"); the next session starts empty.
+
+**Tests:**
+- Unit `test_lobby_reset`: a match in full swing (money, a purchase, a score, finalized results and totals, an aura, a respawn countdown and a protection, an accuracy chain, a ball in flight, a ready player in the shop, endless play) shows eight residue entries; after the return to the lobby none (wallets, builds and results still readable); a client clears its auras alone; after the launch resets and the match load nothing earned or bought remains and the round is the first of a new cycle.
+- ENet phases duel (regression `phases`, `phases_impaired`): after the endless arena the host returns everyone to the lobby: no residue on host and client; both ready and the host launches a new match: at its overview no money, upgrade, score, result or aura on either peer, the client's money line "Money 0", a new cycle; then back to the lobby.
+- Restart through the Escape menu and abandon with real players: HUMAN TEST REQUIRED (TESTING.md stage 3; the restart shares the launch path checked above).
+
+**Decisions:** PBZ-072:
+- No central cleanup manager: each system already owns its reset on the Session states, so `MatchCleanup` only audits (tests and F3) and cannot drift from the real reset paths. Its only aura reads are whether any aura is left; `test_auras`' cosmetic-only scan admits exactly those reads besides Combat's bounty.
+- Wallets, builds and results stay readable in the lobby until the next launch: the lobby is where players read the last match's outcome; the launch is the single point where progression resets (SES-11 "fresh-session reset").
 
 ## Power aura and bounty (PBZ-058)
 

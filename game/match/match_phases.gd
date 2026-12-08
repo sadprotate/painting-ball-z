@@ -157,8 +157,10 @@ func describe() -> String:
 # --- Host --------------------------------------------------------------------------------------
 
 func _on_match_state(state: Session.State) -> void:
-	if state == Session.State.LOBBY and machine.phase != PhaseMachine.Phase.NONE:
+	if state == Session.State.LOBBY:
 		machine.endless = false  # PBZ-070: the endless arena ends with the match
+		if machine.phase == PhaseMachine.Phase.NONE:
+			return
 		if Session.is_host:
 			_host_enter(PhaseMachine.Phase.NONE, Session.host_msec())
 		else:

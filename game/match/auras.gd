@@ -15,7 +15,8 @@ extends GameSystem
 ##     Fantastic!, Majestic!, Unstoppable!, Super Strong Man!, Super Strong Man 3!, Super God Man!;
 ##     no Super Strong Man 2); beyond Super God Man nothing more happens;
 ##   - misses, being hit and leaving an objective change nothing; a gameplay death resets the
-##     victim's aura, the round's end resets every aura, and so does a new arena;
+##     victim's aura, the round's end resets every aura, and so do a new arena, a return to the
+##     lobby and a match launch (PBZ-072);
 ##   - shutdown: an opponent's credited elimination of a player with a tier above Normal earns the
 ##     victim's tier bounty (`bounty_of`, read by Combat before the death resets it; added to that one
 ##     kill as the SHUTDOWN part); uncredited deaths pay nothing.
@@ -61,6 +62,7 @@ func _ready() -> void:
 	Combat.eliminated.connect(_on_eliminated)
 	MatchPhases.round_ended.connect(func(_round_id: int) -> void: host_reset_all())
 	MatchArena.arena_replaced.connect(func(_arena: int) -> void: host_reset_all())
+	Session.state_changed.connect(_on_match_state)
 	Session.roster_changed.connect(_on_roster)
 	Session.host_changed.connect(func(_user_id: String) -> void:
 		if not Session.is_host:
@@ -180,6 +182,18 @@ func host_reset_all() -> void:
 		return
 	stats.round_resets += 1
 	_apply_units({}, true)
+
+
+## PBZ-072 (SES-11): a return to the lobby and a match launch leave no aura behind (a match's first
+## arena is the match load, which emits no arena_replaced; an endless arena never ends a round).
+## A client clears its copy at the lobby too, not waiting for the host's empty section.
+func _on_match_state(state: Session.State) -> void:
+	if state != Session.State.LOBBY and state != Session.State.STARTING:
+		return
+	if Session.is_host:
+		host_reset_all()
+	elif state == Session.State.LOBBY and not units.is_empty():
+		_apply_units({}, false)
 
 
 ## Host, for Combat: the shutdown bounty of eliminating `victim` now (its tier's, 0 at Normal).

@@ -5552,6 +5552,25 @@ func _host_phases() -> bool:
 	ok = await _step("phases: return to the lobby ends the match", func() -> bool:
 			return Session.state == Session.State.LOBBY and MatchPhases.phase() == PhaseMachine.Phase.NONE, 10) and ok
 	ok = ((await _mark_wait("phases_lobby", 20)).strip_edges() == "none") and ok
+	# PBZ-072 (SES-11, ECO-12): nothing of the match runs in the lobby; the next launch starts fresh:
+	# no money, purchase, upgrade, score, result or aura, the first map of a new cycle.
+	_log("phases: lobby after the match: %s; %s" % [MatchCleanup.describe(), Economy.describe()])
+	ok = await _step("phases: the lobby keeps no live match state (PBZ-072)", func() -> bool: return MatchCleanup.lobby_residue().is_empty(), 3) and ok
+	var cycle_before := GameState.ids.cycle
+	Session.set_ready(true)
+	if not await _step("phases: everyone ready again", func() -> bool: return Session.all_ready(), 20): return false
+	if Session.start_match() != "": return false
+	if not await _step("phases: a fresh match's overview", func() -> bool:
+			return Session.state == Session.State.ACTIVE and MatchPhases.phase() == PhaseMachine.Phase.OVERVIEW, 30): return false
+	_log("phases: fresh match: residue [%s], cycle %d -> %d; %s" % [", ".join(MatchCleanup.fresh_match_residue()), cycle_before,
+		GameState.ids.cycle, Economy.describe()])
+	ok = await _step("phases: a new match starts fresh: no money, upgrade, score, result or aura; a new cycle (PBZ-072)", func() -> bool:
+			return MatchCleanup.fresh_match_residue().is_empty() and GameState.ids.cycle > cycle_before and Economy.audit(), 3) and ok
+	ok = ((await _mark_wait("phases_fresh", 20)).strip_edges() == "ok") and ok
+	Session.return_to_lobby()
+	ok = await _step("phases: back in the lobby after the fresh match", func() -> bool:
+			return Session.state == Session.State.LOBBY and MatchPhases.phase() == PhaseMachine.Phase.NONE, 10) and ok
+	ok = ((await _mark_wait("phases_lobby2", 20)).strip_edges() == "none") and ok
 	return ok
 
 
@@ -5709,6 +5728,20 @@ func _client_phases() -> bool:
 	if not await _step("phases: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY, 30): return false
 	await get_tree().create_timer(0.5).timeout
 	_mark("phases_lobby", PhaseMachine.name_of(MatchPhases.phase()))
+	# PBZ-072: this client keeps nothing of the match in the lobby; the next match starts fresh here too.
+	_log("phases: client lobby after the match: %s" % MatchCleanup.describe())
+	ok = await _step("phases: the lobby keeps no live match state (PBZ-072)", func() -> bool: return MatchCleanup.lobby_residue().is_empty(), 3) and ok
+	Session.set_ready(true)
+	if not await _step("phases: a fresh match's overview", func() -> bool:
+			return Session.state == Session.State.ACTIVE and MatchPhases.phase() == PhaseMachine.Phase.OVERVIEW and WorldSync.local_player() != null, 40): return false
+	ok = await _step("phases: a new match starts fresh here: money 0, no upgrade, score, result or aura (PBZ-072)", func() -> bool:
+			return (MatchCleanup.fresh_match_residue().is_empty() and Economy.money(me_id) == 0 and Builds.levels_of(me_id).is_empty()
+				and Economy.hud_text() == "Money 0" and not CycleResults.has_result()), 5) and ok
+	_log("phases: client fresh match: residue [%s]; %s" % [", ".join(MatchCleanup.fresh_match_residue()), Economy.hud_text()])
+	_mark("phases_fresh", "ok" if ok else "fail")
+	if not await _step("phases: back in the lobby after the fresh match", func() -> bool: return Session.state == Session.State.LOBBY, 30): return false
+	await get_tree().create_timer(0.5).timeout
+	_mark("phases_lobby2", PhaseMachine.name_of(MatchPhases.phase()))
 	return ok
 
 

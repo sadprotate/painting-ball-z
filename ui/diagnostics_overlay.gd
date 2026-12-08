@@ -95,6 +95,7 @@ func _process(delta: float) -> void:
 		"Respawns: %s" % Respawns.describe(),
 		"Score: %s" % ScoreLedger.describe(),
 		"Cycle results: %s" % CycleResults.describe(),
+		"Match cleanup: %s" % (MatchCleanup.describe() if Session.state == Session.State.LOBBY else "in a match"),
 		"Feedback: %s" % CombatFeedback.describe(),
 		"Auras: %s" % Auras.describe(),
 		"Economy: %s" % Economy.describe(),

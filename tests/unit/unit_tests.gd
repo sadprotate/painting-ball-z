@@ -5646,6 +5646,109 @@ func test_score_ledger() -> void:
 	Session.is_host = was_host
 
 
+## PBZ-072 (SES-11, ECO-12): a return to the lobby leaves no live match state (phase, endless flag,
+## frozen economy, shop ready set, auras, respawns, accuracy chains, balls in flight; a client clears
+## its auras on its own) and a new match launch starts fresh (no money, purchase record, upgrade,
+## cycle score, finalized results or totals, aura; the first map of a new cycle).
+func test_lobby_reset() -> void:
+	var P := PhaseMachine.Phase
+	var U := BalanceIds.Upgrade
+	var R := BalanceIds.Refusal
+	var E := BalanceIds.ScoreEvent
+	var saved_ids := GameState.ids.capture()
+	var was_host := Session.is_host
+	var was_state := Session.state
+	var saved_roster := Session.roster.duplicate(true)
+	var saved_enabled := Groups.config.teams_enabled
+	var saved_phase := MatchPhases.machine.phase
+	Session.roster.clear()
+	for user: String in ["ua", "ub"]:
+		Session.roster[user] = {user_id = user, name = "n-" + user, order = 0}
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	Groups.config.teams_enabled = false
+	GameState.ids.reset()
+	GameState.ids.begin_round(true)
+	GameState.ids.begin_round()
+	ScoreLedger._reset_state()
+	ScoreLedger._host_sync_round()
+	CycleResults._reset_state()
+	Economy._reset_state()
+	Builds.reset()
+	Shop._reset_state()
+	Auras._reset_state()
+	Respawns._reset_state()
+	Combat._reset()
+	Projectiles._reset()
+	MatchPhases.machine.endless = false
+	# A match in full swing: money, a purchase, a score, finalized results, an aura, a respawn and a
+	# protection, an accuracy chain, a ball in flight, a ready player in the shop, then endless play.
+	Economy.host_credit("ua", 1000)
+	MatchPhases.machine.serial = 7
+	MatchPhases.machine.phase = P.SHOP
+	var bought := Shop.host_purchase("ua", U.MOVE_SPEED, 0)
+	Shop.ready_phase = MatchPhases.machine.serial
+	Shop.ready_users["ub"] = true
+	var recorded := ScoreLedger.host_record({id = GameState.host_next_event(), round = GameState.round_id(), kind = E.HIT, actor = "ua", victim = "ub",
+		parts = {E.HIT: 4}, points = 4})
+	CycleResults.finalized = 1
+	CycleResults.totals["ua"] = [1, 1, 1, 4]
+	Auras._apply_units({"ua": 40}, false)
+	Respawns.counting["ub"] = Time.get_ticks_msec() + 3000
+	Respawns.protected_until["ua"] = Time.get_ticks_msec() + 3000
+	Combat.chains.enemy_hit("ua", "ub")
+	Projectiles._flights.append(ProjectileFlight.new())
+	MatchPhases.machine.endless = true
+	MatchPhases.machine.phase = P.ENDLESS
+	var dirty := MatchCleanup.lobby_residue()
+	check(bought == R.OK and recorded and dirty.size() == 8, "lobby reset: a match in full swing shows its live state (%s)" % ", ".join(dirty))
+	# The return to the lobby, as every match system receives it (host).
+	Session.state = Session.State.LOBBY
+	MatchPhases._on_match_state(Session.State.LOBBY)
+	Auras._on_match_state(Session.State.LOBBY)
+	Respawns._on_match_state(Session.State.LOBBY)
+	Combat._on_state(Session.State.LOBBY)
+	Projectiles._on_state(Session.State.LOBBY)
+	var clean := MatchCleanup.lobby_residue()
+	check(clean.is_empty() and MatchCleanup.describe() == "lobby: clean" and Economy.money("ua") > 0 and Builds.level_of("ua", U.MOVE_SPEED) == 1
+		and CycleResults.has_result(), "lobby reset: nothing of the match runs in the lobby; wallets, builds and results stay readable (%s)" % ", ".join(clean))
+	# A client clears its auras at the lobby on its own.
+	Session.is_host = false
+	Auras._apply_units({"ub": 40}, false)
+	Auras._on_match_state(Session.State.LOBBY)
+	var client_clean := Auras.units.is_empty()
+	Session.is_host = true
+	# The next launch: wallets, builds and results reset at STARTING; the match load begins a new cycle.
+	Session.state = Session.State.STARTING
+	Economy.host_reset_all()
+	Builds.host_reset_all()
+	CycleResults.host_reset()
+	Auras._apply_units({"ua": 40}, false)
+	Auras._on_match_state(Session.State.STARTING)
+	Session.state = Session.State.ACTIVE
+	GameState.host_begin_round(GameState.ids.round_serial > 0)
+	ScoreLedger._host_sync_round()
+	var fresh := MatchCleanup.fresh_match_residue()
+	check(client_clean and fresh.is_empty() and Economy.money("ua") == 0 and Builds.levels_of("ua").is_empty() and Economy.audit(),
+		"lobby reset: a new match starts fresh: no money, upgrade, score, result or aura; a new cycle's first map (%s)" % ", ".join(fresh))
+	Shop._reset_state()
+	CycleResults._reset_state()
+	ScoreLedger._reset_state()
+	Economy._reset_state()
+	Builds.reset()
+	Auras._reset_state()
+	Respawns._reset_state()
+	Combat._reset()
+	Projectiles._reset()
+	GameState.ids.restore(saved_ids)
+	Groups.config.teams_enabled = saved_enabled
+	MatchPhases._reset_state()
+	MatchPhases.machine.phase = saved_phase
+	Session.roster = saved_roster
+	Session.state = was_state
+	Session.is_host = was_host
+
+
 ## PBZ-070 (SES-09, ECO-12): the endless arena: only the host's choice at the cycle results, once,
 ## with no continuation from it; while it runs the economy is frozen (no credit, debit, transfer,
 ## loot, purchase or fighter income; wallets, builds and the audit unchanged), no reward is paid and
@@ -7069,14 +7172,20 @@ func test_auras() -> void:
 			same_loadout = same_loadout and str(loadout_before.get(prop.name)) == str(loadout_after.get(prop.name))
 	var readers := PackedStringArray()
 	var bounty_only := true
+	var audit_only := true
 	for path in _gd_files(["res://game", "res://net"]):
 		var text := FileAccess.get_file_as_string(path)
 		if text.contains("Auras.") and path != "res://game/match/auras.gd":
 			readers.append(path.get_file())
 			if path == "res://game/combat/combat.gd":
 				bounty_only = text.count("Auras.") == text.count("Auras.bounty_of(")
-	check(same_loadout and Combat.impact_for("ub", "ua", Vector3(10, 0, 0)) == impact_before and readers == PackedStringArray(["combat.gd"]) and bounty_only,
-		"auras: cosmetic only: build and knockback unchanged at Super God Man; game and network code read only the bounty (%s)" % ", ".join(readers))
+			elif path == "res://game/match/match_cleanup.gd":
+				# PBZ-072: the cleanup audit (tests, F3) only asks whether any aura is left.
+				audit_only = text.count("Auras.") == text.count("Auras.units.is_empty()") + text.count("Auras.units.size()")
+	readers.sort()
+	check(same_loadout and Combat.impact_for("ub", "ua", Vector3(10, 0, 0)) == impact_before
+		and readers == PackedStringArray(["combat.gd", "match_cleanup.gd"]) and bounty_only and audit_only,
+		"auras: cosmetic only: build and knockback unchanged at Super God Man; game and network code read only the bounty and the cleanup audit whether any aura is left (%s)" % ", ".join(readers))
 	# Replication.
 	var data: Dictionary = A._capture_state()
 	var bad: Array = [null, {}, data.merged({n = -1}, true), data.merged({e = "1"}, true), data.merged({a = []}, true), data.merged({a = {"bad id": 3}}, true),

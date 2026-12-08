@@ -1,0 +1,141 @@
+class_name FeatureKit
+extends RefCounted
+## PBZ-094 (PROCEDURAL_GENERATION.md §6 "Ice" and "Water", GAME.md §9.2, GEN-08, MOV-10;
+## generation.md "Ice and water"): the environmental feature records of arena definitions
+## (`features`), placed by GenFeatureStage after the hazards and read by the spawn stage (clearance),
+## the arena (water volumes and their look) and later placement stages (objectives, loot). A
+## feature is plain data (signable, replicable, seed-derived, no mutable state):
+##   - `id`: stable and unique in the arena ("ice0", "water0", … per kind in placement order);
+##   - `kind`: KINDS;
+##   - ice: `center` (x, z of the sheet's middle; y = its top surface), `points` (the sheet's world
+##     x/z polygon). The sheet itself is a terrain piece (prism, surface "ice", material "ice"), so
+##     its collision, its slippery floor (SurfaceDefinition.slippery, PBZ-022) and its look come
+##     from the terrain like every other surface;
+##   - water: `center` (x, z of the basin's middle; y = its floor), `size` (inner width along local
+##     x, water depth, inner length along local z), `yaw` (radians about +Y). The stone rim and its
+##     steps are terrain pieces; the water itself is a WaterVolume over the inner rectangle from the
+##     floor to the water surface (gait and accelerations × water_movement_factor, drag, sink limit
+##     and swim jumps, PBZ-022). No drowning and no damage.
+
+const KINDS: Array[String] = ["ice", "water"]
+const MAX_FEATURES := 64
+const MAX_POINTS := 24
+const MIN_POINTS := 3
+const MAX_ID_LENGTH := 32
+## Water depth and basin size limits (m).
+const MAX_DEPTH := 3.0
+const MAX_SIDE := 40.0
+
+
+## An ice sheet record (quantized like terrain pieces).
+static func ice(id: String, center: Vector3, points: Array) -> Dictionary:
+	var quantized: Array = []
+	for p: Vector2 in points:
+		quantized.append(Vector2(TerrainKit.q(p.x), TerrainKit.q(p.y)))
+	return {"id": id, "kind": "ice", "center": TerrainKit.qv(center), "points": quantized}
+
+
+## A water basin record (quantized like terrain pieces).
+static func water(id: String, floor_center: Vector3, size: Vector3, yaw: float) -> Dictionary:
+	return {"id": id, "kind": "water", "center": TerrainKit.qv(floor_center), "size": TerrainKit.qv(size), "yaw": TerrainKit.q(yaw)}
+
+
+## "" for a valid feature record, otherwise the reason.
+static func feature_error(feature: Variant) -> String:
+	if not feature is Dictionary:
+		return "feature is not a dictionary"
+	var f: Dictionary = feature
+	var id: Variant = f.get("id")
+	if not id is String or (id as String).is_empty() or (id as String).length() > MAX_ID_LENGTH:
+		return "feature id invalid"
+	var kind := str(f.get("kind", ""))
+	if kind not in KINDS:
+		return "feature %s: unknown kind" % id
+	var center: Variant = f.get("center")
+	if not center is Vector3 or not (center as Vector3).is_finite():
+		return "feature %s: center invalid" % id
+	var c: Vector3 = center
+	if maxf(absf(c.x), maxf(absf(c.y), absf(c.z))) > TerrainKit.MAX_EXTENT:
+		return "feature %s: center out of range" % id
+	if kind == "ice":
+		var points: Variant = f.get("points")
+		if not points is Array or (points as Array).size() < MIN_POINTS or (points as Array).size() > MAX_POINTS:
+			return "feature %s: needs %d to %d points" % [id, MIN_POINTS, MAX_POINTS]
+		var ring := PackedVector2Array()
+		for p: Variant in points:
+			if not p is Vector2 or not (p as Vector2).is_finite():
+				return "feature %s: point invalid" % id
+			ring.append(p)
+		if Geometry2D.triangulate_polygon(ring).size() < 3:
+			return "feature %s: polygon is not simple" % id
+		return ""
+	var size: Variant = f.get("size")
+	if not size is Vector3 or not (size as Vector3).is_finite():
+		return "feature %s: size invalid" % id
+	var s: Vector3 = size
+	if s.x <= 0.0 or s.z <= 0.0 or s.x > MAX_SIDE or s.z > MAX_SIDE or s.y <= 0.0 or s.y > MAX_DEPTH:
+		return "feature %s: size out of range" % id
+	var yaw: Variant = f.get("yaw")
+	if not (yaw is float or yaw is int) or not is_finite(float(yaw)):
+		return "feature %s: yaw invalid" % id
+	return ""
+
+
+## "" for a valid feature list (each record valid, ids unique, at most MAX_FEATURES).
+static func features_error(features: Array) -> String:
+	if features.size() > MAX_FEATURES:
+		return "too many features"
+	var seen := {}
+	for feature: Variant in features:
+		var problem := feature_error(feature)
+		if problem != "":
+			return problem
+		var id := str((feature as Dictionary)["id"])
+		if seen.has(id):
+			return "feature id %s repeated" % id
+		seen[id] = true
+	return ""
+
+
+## The features of `kind`, in list order.
+static func of_kind(features: Array, kind: String) -> Array:
+	return features.filter(func(f: Dictionary) -> bool: return str(f.get("kind", "")) == kind)
+
+
+## Largest horizontal distance from a feature's centre to its footprint: the ice polygon, or the
+## water basin's inner rectangle widened by `rim` on every side (its rim and steps).
+static func reach(feature: Dictionary, rim := 0.0) -> float:
+	var c: Vector3 = feature["center"]
+	if str(feature["kind"]) == "ice":
+		var r := 0.0
+		for p: Vector2 in feature["points"]:
+			r = maxf(r, Vector2(c.x, c.z).distance_to(p))
+		return r
+	var s: Vector3 = feature["size"]
+	return Vector2(s.x * 0.5 + rim, s.z * 0.5 + rim).length()
+
+
+## The water volume of a basin record: transform of the box's centre and the box's size.
+static func water_transform(feature: Dictionary) -> Transform3D:
+	var c: Vector3 = feature["center"]
+	var s: Vector3 = feature["size"]
+	return Transform3D(Basis(Vector3.UP, float(feature["yaw"])), c + Vector3.UP * s.y * 0.5)
+
+
+## True when `pos` lies in the water of a basin record (inside the box, faces included).
+static func in_water(feature: Dictionary, pos: Vector3) -> bool:
+	if str(feature.get("kind", "")) != "water":
+		return false
+	var local := water_transform(feature).affine_inverse() * pos
+	var half: Vector3 = (feature["size"] as Vector3) * 0.5
+	return absf(local.x) <= half.x + 0.001 and absf(local.y) <= half.y + 0.001 and absf(local.z) <= half.z + 0.001
+
+
+## True when the horizontal point `p` lies on an ice sheet's footprint.
+static func on_ice(feature: Dictionary, p: Vector2) -> bool:
+	if str(feature.get("kind", "")) != "ice":
+		return false
+	var ring := PackedVector2Array()
+	for q: Vector2 in feature["points"]:
+		ring.append(q)
+	return Geometry2D.is_point_in_polygon(p, ring)

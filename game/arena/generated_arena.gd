@@ -8,6 +8,9 @@ extends MatchWorld
 ##   - "Terrain": render meshes and collision of the terrain pieces (TerrainBuilder, PBZ-078);
 ##   - "Hazards": one lava surface per lethal record (HazardKit, PBZ-084; no collision: the ground
 ##     below carries players; contact resolution is PBZ-099, the final lava look PBZ-180);
+##   - "Features" (PBZ-094): one WaterVolume per water basin (FeatureKit; its box on the environment
+##     layer, sampled by MovementEnvironment like every water area) with its water surface; ice
+##     sheets and basin rims are terrain pieces (slippery surface "ice", stone rims);
 ##   - "SpawnPoints": one Marker3D per spawn slot in slot order, facing the main area (PBZ-085);
 ##   - "RefillZones": the gas refill station of every slot (Area3D, group "refill_zone", meta
 ##     `spawn_slot`, its box; geometric checks only, so monitoring is off);
@@ -28,7 +31,12 @@ const PAD_COLOUR := Color(0.2, 0.85, 0.9, 0.75)
 const PAD_HEIGHT := 0.6
 const PAD_DEPTH := 1.2
 
+## Water surface (development look until PBZ-180).
+const WATER_COLOUR := Color(0.22, 0.6, 0.95, 0.6)
+const WATER_GLOW := Color(0.05, 0.2, 0.35)
+
 static var _lava_material: StandardMaterial3D
+static var _water_material: StandardMaterial3D
 static var _pad_texture: GradientTexture2D
 
 ## The resolved descriptor and definition this arena was built from.
@@ -36,6 +44,8 @@ var descriptor: GenDescriptor
 var definition: Dictionary = {}
 ## The lethal records (HazardKit) for the runtime (PBZ-099).
 var hazards: Array = []
+## The environmental feature records (FeatureKit, PBZ-094): ice sheets and water basins.
+var features: Array = []
 ## Respawn countdown camera positions by slot (PBZ-085 `view`; the countdown view, PBZ-139).
 var spawn_views := PackedVector3Array()
 ## The generation summary (GenResult.summary()) and the time the nodes took to build (µs).
@@ -67,8 +77,10 @@ func setup(arena_descriptor: GenDescriptor, arena_definition: Dictionary, summar
 	add_child(terrain)
 	hazards = definition["hazards"]
 	add_child(_hazard_nodes(hazards))
+	features = definition.get("features", [])
+	add_child(_feature_nodes(features))
 	_spawn_nodes(definition["spawns"])
-	set_meta(&"arena_stats", {pieces = pieces.size(), hazards = hazards.size(), spawns = spawn_points_count()})
+	set_meta(&"arena_stats", {pieces = pieces.size(), hazards = hazards.size(), features = features.size(), spawns = spawn_points_count()})
 	build_usec = Time.get_ticks_usec() - started
 	return ""
 
@@ -84,6 +96,12 @@ static func definition_error(d: Dictionary) -> String:
 	problem = HazardKit.hazards_error(d["hazards"])
 	if problem != "":
 		return "hazards: " + problem
+	var listed: Variant = d.get("features", [])  # PBZ-094; absent in definitions made before it
+	if not listed is Array:
+		return "features malformed"
+	problem = FeatureKit.features_error(listed)
+	if problem != "":
+		return "features: " + problem
 	var bounds: Dictionary = d["bounds"]
 	if not bounds.get("center") is Vector3 or not bounds.get("size") is Vector3 or not (bounds["center"] as Vector3).is_finite() \
 			or not (bounds["size"] as Vector3).is_finite() or (bounds["size"] as Vector3).x <= 0.0 or (bounds["size"] as Vector3).y <= 0.0 \
@@ -163,6 +181,33 @@ func _hazard_nodes(records: Array) -> Node3D:
 	return root
 
 
+func _feature_nodes(records: Array) -> Node3D:
+	var root := Node3D.new()
+	root.name = "Features"
+	for record: Dictionary in FeatureKit.of_kind(records, "water"):
+		var size: Vector3 = record["size"]
+		var volume := WaterVolume.new()
+		volume.name = "Water_%s" % str(record["id"])
+		volume.transform = FeatureKit.water_transform(record)
+		volume.set_meta(&"feature_id", str(record["id"]))
+		var shape := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = size
+		shape.shape = box
+		volume.add_child(shape)
+		var surface := MeshInstance3D.new()
+		surface.name = "Surface"
+		var plane := PlaneMesh.new()
+		plane.size = Vector2(size.x, size.z)
+		surface.mesh = plane
+		surface.position = Vector3.UP * size.y * 0.5
+		surface.material_override = water_material()
+		surface.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		volume.add_child(surface)
+		root.add_child(volume)
+	return root
+
+
 func _spawn_nodes(records: Array) -> void:
 	var points := Node3D.new()
 	points.name = "SpawnPoints"
@@ -220,6 +265,18 @@ static func lava_material() -> StandardMaterial3D:
 		_lava_material.roughness = 0.35
 		_lava_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	return _lava_material
+
+
+static func water_material() -> StandardMaterial3D:
+	if _water_material == null:
+		_water_material = StandardMaterial3D.new()
+		_water_material.albedo_color = WATER_COLOUR
+		_water_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_water_material.emission_enabled = true
+		_water_material.emission = WATER_GLOW
+		_water_material.roughness = 0.08
+		_water_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return _water_material
 
 
 ## A soft ring (transparent centre and outside) for the refill station decals.

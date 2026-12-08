@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`94/177 completed | 53.1% | 0 in progress | 0 blocked | 83 pending | human validation pending: 68 tasks`
+`95/177 completed | 53.7% | 0 in progress | 0 blocked | 82 pending | human validation pending: 69 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 94 | |
+| Completed | 95 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 83 | Includes deferred tasks |
+| Pending (remaining) | 82 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 68 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 69 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 53.1% | |
+| Overall completion | 53.7% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M04 |
-| Current task | PBZ-094 |
-| Last completed task | PBZ-093 |
-| Next eligible task | PBZ-094 |
+| Current task | PBZ-095 |
+| Last completed task | PBZ-094 |
+| Next eligible task | PBZ-095 |
 | Latest checkpoint commit | M05 checkpoint (recorded with PBZ-093; regression on `8a0c8d4`, pushed; Milestones "M05") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -53,13 +53,13 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M03 | Weapons and combat primitives | 23 | 23 | 100.0% |
 | M04 | Session lifecycle and economy | 23 | 23 | 100.0% |
 | M05 | Procedural generation foundation | 20 | 20 | 100.0% |
-| M06 | Hazards, portals and objectives | 19 | 1 | 5.3% |
+| M06 | Hazards, portals and objectives | 19 | 2 | 10.5% |
 | M07 | Multiplayer recovery and integration | 12 | 0 | 0.0% |
 | M08 | Presentation, art and interface | 21 | 0 | 0.0% |
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **94** | **53.1%** |
+| **Total** | | **177** | **95** | **53.7%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -168,8 +168,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-091 | M05 | PBZ-090 | GEN-03 | completed | unit test_seed_operations + test_seed_library PASS; compile probe 0 failed | `2b834b5` | clipboard in a real window with the screens (PBZ-138/141) |
 | PBZ-092 | M05 | PBZ-091 | GEN-03, GEN-15 | completed | unit test_match_rotation PASS; full unit 154 (one stale wire form fixed, rerun PASS); ENet e2e rot_gen, gen, phases, migration and recovery groups PASS | `9f8992a` | rotation over real EOS (playtest stage 2); rotation editor PBZ-141 |
 | PBZ-071 | M05 | PBZ-092 | SES-10 | completed | unit test_endless_arena PASS; full unit 155/0; ENet e2e endless_gen, phases, rot_gen PASS | `8a0c8d4` | long endless sessions with real players (TESTING.md stage 3); endless configuration screen PBZ-141 |
-| PBZ-093 | M06 | PBZ-071 | GEN-07, MOV-10 | completed | unit test_gen_gravity PASS; full unit 156/0; compile probe 0 failed; gen_sweep 0.1x/2.5x 320/320 each; ENet e2e gen, mis_gen, rot_gen, endless_gen PASS | (this commit) | feel of extreme gravity (jump, aim, knockback at 0.1x and 2.5x), real EOS (HUMAN TEST REQUIRED) |
-| PBZ-094 | M06 | PBZ-093 | GEN-08, MOV-10 | pending | — | — | — |
+| PBZ-093 | M06 | PBZ-071 | GEN-07, MOV-10 | completed | unit test_gen_gravity PASS; full unit 156/0; compile probe 0 failed; gen_sweep 0.1x/2.5x 320/320 each; ENet e2e gen, mis_gen, rot_gen, endless_gen PASS | `34fed6f` | feel of extreme gravity (jump, aim, knockback at 0.1x and 2.5x), real EOS (HUMAN TEST REQUIRED) |
+| PBZ-094 | M06 | PBZ-093 | GEN-08, MOV-10 | completed | unit test_gen_features PASS; full unit 157/0; feature_probe 5/5; gen_sweep 300 seeds 300/300; ENet e2e gen, rot_gen, endless_gen, mis_gen, arena PASS | (this commit) | feel of ice and water in play, real EOS (HUMAN TEST REQUIRED) |
 | PBZ-095 | M06 | PBZ-094 | GEN-08, MOV-10 | pending | — | — | — |
 | PBZ-096 | M06 | PBZ-095 | GEN-08, MOV-10 | pending | — | — | — |
 | PBZ-097 | M06 | PBZ-096 | GEN-09 | pending | — | — | — |
@@ -369,6 +369,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-092 | GEN-03, GEN-15 | unit `test_match_rotation` (random, custom and mixed rotations from slots with their texts; per-cycle loop; too many or invalid slots refused; 11 hostile option forms refused; ten resolved slots 712 bytes on the wire; host maps: a matching saved arena is its exact request with its original player count and reproduces exactly, another version a new generation of the same seed announced, a random slot random, too few spawns regenerated in place for the roster and announced, a saved arena generating differently kept and announced; library entries to slots and warnings), full unit suite 154 tests, compile probe 0 failed; ENet e2e `host_rot_gen:client_rot_gen` (mixed rotation replicated; map 1 the saved arena with its saved signature on both PCs, map 2 random, map 3 the other version's seed generated anew and announced; same arenas); the old options wire forms in test_match_setup_host and test_match_options_wire gained the new rs field (refused without it by design); `gen`, `phases` pairs and the `migration` and `recovery` groups (match_setup section version 2) | PASS |
 | PBZ-071 | SES-10 | unit `test_endless_arena` (refused in combat, at the cycle results, while loading and from a client; the saved arena chosen at the cycle results is its exact request; a random new arena is a new round of the endless cycle, never the rotation, announced, money, builds and results unchanged, economy frozen; another version a new generation announced; an entered seed its request; the lobby clears the pending choice) + `test_endless`, `test_match_rotation`, full unit suite 155 tests, compile probe 0 failed; ENet e2e `host_endless_gen:client_endless_gen` (arenas 4 random, 5 random, 6 the saved arena with its saved signature on both PCs; old worlds freed, no stale collision; money 360 each and builds unchanged; the client told twice), `phases` and `rot_gen` pairs | PASS |
 | PBZ-093 | GEN-07, MOV-10 | unit `test_gen_gravity` (table in the generation profile; 400 seeds: ×0.1 22, ×0.5 63, ×1 224, ×1.5 68, ×2.5 23 against 20/60/240/60/20, deterministic, size and biome unchanged by the gravity stream, fallback 1, broken and all-zero tables refused; at 0.1× and 2.5× two arenas per family generate without fallback with `gravity` and `reach.gravity` at the forced value; the built arena, movement stats, jump height and paintball gravity scale with it; longest fall from the top of the bounds to the floor 8.9 s) + `test_gen_reach` (records rebuilt at the arena's gravity) + `test_generated_arena` (lava ground check made exact, below), full unit suite 156 tests, compile probe 0 failed; sweeps `tools/gen_sweep.gd --gravity=0.1|2.5`, 40 seeds per family: 320/320 generated at each extreme, no fallback or failure (2 and 5 rejected candidates); ENet e2e `gen`, `mis_gen`, `rot_gen`, `endless_gen` pairs: world, definition and player gravity agree on both PCs, including ×0.1 (rotation map 3), ×2.5 (endless arena 5) and ×0.5 (an arena built from the host's layout) | PASS |
+| PBZ-094 | GEN-08, MOV-10 | unit `test_gen_features` (densities in the generation profile, out-of-range refused; ice and water forced on, 5 arenas per family: all generate, records valid with their terrain pieces, clearances from lava, features, access points, main area and spawn stations, basin floors in the main walking component, deterministic; chance 0 and fallback none; 8 malformed lists refused; built water volumes sampled, ice slippery) + generation tests rerun; full unit suite 157 tests, compile probe 0 failed; probe `feature_probe` (basin walk-through at 1x and 2.5x at the water gait 5.20 m/s, rim crossings 0.91 m, no jump; ice slide 0.65 m vs 0.09 m on ground; walks onto and off a sheet); gen_sweep 300 seeds default profile: 300 generated, no fallback, mean 295 ms; default densities over 150 seeds: water in 15 arenas, ice in 42; ENet e2e `gen`, `rot_gen`, `endless_gen`, `mis_gen`, `arena` pairs PASS (new signatures agree on both PCs) | PASS |
 
 ## Technical decisions
 
@@ -470,6 +471,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-092 | The rotation is a list of saved-arena slots in the match options (empty = random; mixed = custom with random slots; at most 10, one packet); each cycle restarts from the first slot and lists loop; duplicates allowed; the host decides per map from the descriptor (exact request with its original player count, or a new generation from the same seed for another version or profile) and checks spawns after generation (regenerated in place for the roster), announcing every non-reproduction; `match_setup` section version 2 | generation.md "Rotations (PBZ-092)" |
 | PBZ-071 | A new endless arena is a new round of the endless cycle (same barrier, cleanup and recovery as every round); host-only and only while ENDLESS is played; the host's choice is a descriptor (random when none) following the saved-arena rules, never the rotation; a random seed is one host button now, library and typed seeds come with the configuration screen (PBZ-141); the chosen saved descriptor is host memory (after a migration during that load only the "did not reproduce exactly" notice is lost) | match.md "Endless regeneration (PBZ-071)" |
 | PBZ-093 | Gravity is drawn in the selection stage on its own stream (size and biome never depend on it; later stages read it, the reach stage validates at it); constant per arena, no near-zero band beyond the table; escape never depends on gravity (walking access to spawns, void edges count as escapes); the table joins the profile digest, generator version stays 1 (PBZ-079). Test correction: `test_generated_arena` compared the ground under lava with the surface within < 0.05 m, exactly the 0.05 m raise, and failed on rounding once gravity changed which candidates the test seeds produce; it now compares with the ground level under the raise (0.02 m margin) | generation.md "Gravity (PBZ-093)" |
+| PBZ-094 | Environmental features are a new seeded stage (`features`, after hazards) writing FeatureKit records plus terrain pieces; water is a stone-rimmed basin with 0.3 m steps on flat ground (walkable at every gravity, 0.8 m deep so the movement sample point is wet on the floor), ice a 10 cm sheet flush with flat natural ground; flat natural ground only (mountain worlds rarely get features); ice may lie in the main area, basins not; spawn stations keep 2 m beyond every feature; densities provisional profile values (ice 0.25, snow 0.7, max 3; water 0.3, max 2). Defect fixed in PBZ-084's lava sites (shared with the features): the 1 m ground samples could miss a solid piece thinner than a metre; `test_gen_hazards` found a city car 0.8 m deep reaching 1 m into a pool once the new density values changed the profile digest (and so every seed's streams); lava and feature sites now also reject any box, wedge or prism rising above the ground within their ring by its exact footprint (`GenHazardStage.obstacles`) | generation.md "Ice and water (PBZ-094)", "Hazards and the void boundary"; BALANCE.md §9 |
 
 ## Outstanding questions
 

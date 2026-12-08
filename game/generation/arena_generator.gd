@@ -37,10 +37,10 @@ static func create(stage_list: Array[GenStage], with_profile: GenProfile = null)
 
 
 ## The standard pipeline, in dependency order (PROCEDURAL_GENERATION.md §3): selection (PBZ-077),
-## topology (PBZ-079), hazards (PBZ-084), spawns (PBZ-085), reach (PBZ-086); each later generation
+## topology (PBZ-079), hazards (PBZ-084), features (PBZ-094), spawns (PBZ-085), reach (PBZ-086); each later generation
 ## task adds its stage here when it is implemented.
 static func standard() -> ArenaGenerator:
-	var stage_list: Array[GenStage] = [GenSelectionStage.new(), GenTopologyStage.new(), GenHazardStage.new(), GenSpawnStage.new(), GenReachStage.new()]
+	var stage_list: Array[GenStage] = [GenSelectionStage.new(), GenTopologyStage.new(), GenHazardStage.new(), GenFeatureStage.new(), GenSpawnStage.new(), GenReachStage.new()]
 	return create(stage_list)
 
 

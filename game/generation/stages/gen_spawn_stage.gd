@@ -9,7 +9,9 @@ extends GenStage
 ##     the refill station need no upgrade, teammate or jump route (gravity-independent).
 ##   - Site: a gentle ground point whose pad (SPAWN_PAD around it) is usable, joined and within
 ##     PAD_RISE of it (standing capsule clear of walls, cover and edges: only open sky lies above
-##     a top surface), at least LAVA_CLEARANCE from every lava footprint.
+##     a top surface), at least LAVA_CLEARANCE from every lava footprint and (PBZ-094) at least
+##     FEATURE_CLEARANCE beyond the reach of every ice sheet and water basin (rim and steps
+##     included), so nobody respawns on ice, in water or on a rim.
 ##   - Slots: SLOTS (Session.SPAWN_COUNT) chosen by farthest-point order from a random first site
 ##     outside the main area (sites outside main radius + MAIN_GAP first, then any), at least
 ##     SPACING apart (MIN_SPACING when the arena is short of room); slot k is the k-th choice, so
@@ -30,6 +32,7 @@ const SPAWN_PAD := 1.5
 const PAD_RISE := 0.3
 const SITE_NORMAL_Y := 0.94
 const LAVA_CLEARANCE := 4.0
+const FEATURE_CLEARANCE := 2.0
 ## Preferred sites lie this far beyond the main area's radius.
 const MAIN_GAP := 2.0
 ## Distance between slots (m); MIN_SPACING keeps refill stations apart when room is short.
@@ -61,6 +64,7 @@ func run(ctx: GenContext) -> String:
 	if terrain.is_empty() or not ctx.definition.has("hazards") or not main.has("points"):
 		return "topology or hazards missing"
 	var hazards: Array = ctx.definition["hazards"]
+	var features: Array = ctx.definition.get("features", [])
 	var grid := GenWalkGrid.build(terrain, hazards, ctx)
 	if grid == null:
 		return "work budget exhausted"
@@ -79,7 +83,7 @@ func run(ctx: GenContext) -> String:
 			return "work budget exhausted"
 		for ix in range(0, grid.nx, SITE_STRIDE):
 			var layer := grid.top_layer(iz * grid.nx + ix)
-			if layer < 0 or grid.component[layer] != main_component or not _site_ok(grid, layer, hazards):
+			if layer < 0 or grid.component[layer] != main_component or not _site_ok(grid, layer, hazards, features):
 				continue
 			sites.append(layer)
 			points.append(grid.point(layer))
@@ -132,7 +136,7 @@ func run(ctx: GenContext) -> String:
 
 ## A usable site at open-sky layer `layer`: gentle ground, a level pad of open-sky layers of the
 ## same component around it, clear of lava.
-static func _site_ok(grid: GenWalkGrid, layer: int, hazards: Array) -> bool:
+static func _site_ok(grid: GenWalkGrid, layer: int, hazards: Array, features: Array) -> bool:
 	if grid.usable[layer] == 0 or not grid.open_sky(layer) or grid.layer_normal[layer] < SITE_NORMAL_Y:
 		return false
 	var c := grid.center(grid.layer_cell[layer])
@@ -143,6 +147,10 @@ static func _site_ok(grid: GenWalkGrid, layer: int, hazards: Array) -> bool:
 			return false
 	for hazard: Dictionary in hazards:
 		if HazardKit.horizontal_distance(hazard, c) < LAVA_CLEARANCE:
+			return false
+	for feature: Dictionary in features:
+		var at: Vector3 = feature["center"]
+		if c.distance_to(Vector2(at.x, at.z)) < GenFeatureStage.feature_reach(feature) + FEATURE_CLEARANCE:
 			return false
 	return true
 

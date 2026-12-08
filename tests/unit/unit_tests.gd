@@ -9770,6 +9770,203 @@ func test_arena_resolution() -> void:
 	WorldSync.clear_teleport_carry()
 
 
+## PBZ-094 (GEN-08, MOV-10): ice sheets and water basins. The densities are generation profile
+## values; with ice and water forced on every family generates; each record is valid with its
+## terrain pieces (a slippery "ice" prism flush with level natural ground; a stone rim with steps),
+## basins lie outside the main area, every feature keeps clear of lava, the others, access points
+## and spawn stations, and every basin floor is in the walking component of the main area (entered
+## and left by walking at any gravity); placement is deterministic, chance 0 and the fallback place
+## none; malformed records are refused; the built arena holds one water volume per basin that
+## MovementEnvironment samples, and ice sheets read as a slippery floor.
+func test_gen_features() -> void:
+	var cfg := Balance.active()
+	var values := cfg.generation_values()
+	var keys_ok := true
+	for key: String in ["ice_chance", "ice_snow_chance", "ice_max_patches", "water_chance", "water_max_pools"]:
+		keys_ok = keys_ok and values.has(key) and values[key] == cfg.get(key)
+	var bad := cfg.duplicate() as BalanceConfig
+	bad.ice_chance = 1.5
+	bad.water_max_pools = 17
+	var refused := " | ".join(bad.validate())
+	check(keys_ok and refused.contains("ice_chance") and refused.contains("water_max_pools"),
+		"features: densities in the generation profile, out-of-range values refused")
+	var saved := [cfg.ice_chance, cfg.ice_snow_chance, cfg.water_chance, cfg.topology_weights]
+	cfg.ice_chance = 1.0
+	cfg.ice_snow_chance = 1.0
+	cfg.water_chance = 1.0
+	var problems: PackedStringArray = []
+	var counts := {}
+	var sample_water: GenResult = null
+	var sample_ice: GenResult = null
+	for index in GenTopologyStage.FAMILY_IDS.size():
+		var family: String = GenTopologyStage.FAMILY_IDS[index]
+		var weights := PackedFloat64Array()
+		weights.resize(GenTopologyStage.FAMILY_IDS.size())
+		weights.fill(0.0)
+		weights[index] = 1.0
+		cfg.topology_weights = weights
+		var gen := ArenaGenerator.standard()
+		for s in 5:
+			var d := GenDescriptor.create(61000 + index * 101 + s * 13, 2 + (index + s) % 7)
+			var result := gen.generate(d)
+			if not result.ok() or result.status == GenResult.Status.FALLBACK:
+				problems.append("%s seed %d: %s %s" % [family, d.seed_value, GenResult.Status.keys()[result.status], result.error])
+				continue
+			var why := _features_problem(result.definition)
+			if why != "":
+				problems.append("%s seed %d: %s" % [family, d.seed_value, why])
+			var features: Array = result.definition["features"]
+			for f: Dictionary in features:
+				counts[f["kind"]] = int(counts.get(f["kind"], 0)) + 1
+			if sample_water == null and not FeatureKit.of_kind(features, "water").is_empty():
+				sample_water = result
+			if sample_ice == null and not FeatureKit.of_kind(features, "ice").is_empty():
+				sample_ice = result
+			if s == 0 and str(gen.generate(d).definition) != str(result.definition):
+				problems.append("%s seed %d: not deterministic" % [family, d.seed_value])
+	cfg.topology_weights = saved[3]
+	check(problems.is_empty() and sample_water != null and sample_ice != null,
+		"features: every family generates with ice and water forced on; records, pieces, clearances and walking access hold (%s) %s" % [str(counts), "; ".join(problems)])
+	if sample_water == null or sample_ice == null:
+		cfg.ice_chance = saved[0]
+		cfg.ice_snow_chance = saved[1]
+		cfg.water_chance = saved[2]
+		return
+	# None: chance 0, and the fallback.
+	cfg.ice_chance = 0.0
+	cfg.ice_snow_chance = 0.0
+	cfg.water_chance = 0.0
+	var none := ArenaGenerator.standard().generate(GenDescriptor.create(61005, 4))
+	cfg.ice_chance = saved[0]
+	cfg.ice_snow_chance = saved[1]
+	cfg.water_chance = saved[2]
+	var ctx := GenContext.create(GenDescriptor.create(61005, 4), 0, true, 1000000)
+	ctx.values = cfg.generation_values()
+	ctx.definition = {terrain = [TerrainKit.box(Vector3.ZERO, Vector3(20, 1, 20))], bounds = {center = Vector3.ZERO, size = Vector3(70, 60, 70)},
+		size = {diameter = 20.0}, hazards = []}
+	var fallback_why := GenFeatureStage.new().run(ctx)
+	check(none.ok() and (none.definition["features"] as Array).is_empty() and fallback_why == "" and (ctx.definition["features"] as Array).is_empty()
+		and (ctx.definition["terrain"] as Array).size() == 1,
+		"features: chance 0 and the fallback place none")
+	# Records: malformed ones are refused, and a definition carrying them is not built.
+	var ice := FeatureKit.ice("ice0", Vector3(0, 0.05, 0), [Vector2(1, 0), Vector2(0, 1), Vector2(-1, 0), Vector2(0, -1)])
+	var water := FeatureKit.water("water0", Vector3(10, 0, 0), Vector3(5, 0.8, 4), 0.3)
+	var hostile: Array = [
+		[ice, ice], [{id = "x", kind = "lava", center = Vector3.ZERO}], [FeatureKit.water("w", Vector3.ZERO, Vector3(5, 4, 4), 0.0)],
+		[FeatureKit.water("w", Vector3.ZERO, Vector3(-1, 0.8, 4), 0.0)], [FeatureKit.ice("i", Vector3.ZERO, [Vector2(0, 0), Vector2(1, 1)])],
+		[FeatureKit.ice("i", Vector3.ZERO, [Vector2(0, 0), Vector2(1, 1), Vector2(1, 0), Vector2(0, 1)])], [{id = "w", kind = "water", center = Vector3(NAN, 0, 0),
+		size = Vector3(5, 0.8, 4), yaw = 0.0}], ["water"]]
+	var refused_all := FeatureKit.features_error([ice, water]) == ""
+	for list: Array in hostile:
+		refused_all = refused_all and FeatureKit.features_error(list) != ""
+	var built := sample_water.definition.duplicate(true)
+	built["features"] = [ice, ice]
+	check(refused_all and GeneratedArena.definition_error(built).begins_with("features:") and FeatureKit.in_water(water, Vector3(10, 0.4, 0))
+		and not FeatureKit.in_water(water, Vector3(10, 0.9, 0)) and FeatureKit.on_ice(ice, Vector2(0.2, 0.2)) and not FeatureKit.on_ice(ice, Vector2(2, 0)),
+		"features: valid records accepted, %d malformed lists refused, an arena with them is not built" % hostile.size())
+	# Built: a water volume per basin, sampled as water; ice sheets read as slippery.
+	var arena := (load(GeneratedArena.SCENE) as PackedScene).instantiate() as GeneratedArena
+	var setup_why := arena.setup(sample_water.descriptor, sample_water.definition, sample_water.summary())
+	add_child(arena)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var space := arena.get_world_3d().direct_space_state
+	var basins := FeatureKit.of_kind(sample_water.definition["features"], "water")
+	var volumes_ok := arena.get_node("Features").get_child_count() == basins.size()
+	for basin: Dictionary in basins:
+		var volume := arena.get_node_or_null("Features/Water_%s" % str(basin["id"])) as WaterVolume
+		var floor_at: Vector3 = basin["center"]
+		volumes_ok = (volumes_ok and volume != null and ((volume.get_child(0) as CollisionShape3D).shape as BoxShape3D).size.is_equal_approx(basin["size"])
+			and MovementEnvironment.sample(space, floor_at + Vector3.UP * 0.05).water
+			and not MovementEnvironment.sample(space, floor_at + Vector3.UP * (GenFeatureStage.RIM_HEIGHT + 0.1)).water)
+	var spawn_dry := not MovementEnvironment.sample(space, arena.spawn_transform(0).origin).water
+	var ground_plain := not MovementEnvironment.surface_below(space, arena.spawn_transform(0).origin, PlayerCharacter.WORLD_LAYER).slippery
+	arena.queue_free()
+	await get_tree().process_frame
+	var ice_ok := sample_ice != null
+	if ice_ok:
+		var ice_arena := (load(GeneratedArena.SCENE) as PackedScene).instantiate() as GeneratedArena
+		ice_ok = ice_arena.setup(sample_ice.descriptor, sample_ice.definition, sample_ice.summary()) == ""
+		add_child(ice_arena)
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+		var ice_space := ice_arena.get_world_3d().direct_space_state
+		for sheet: Dictionary in FeatureKit.of_kind(sample_ice.definition["features"], "ice"):
+			var hit := ice_space.intersect_ray(PhysicsRayQueryParameters3D.create((sheet["center"] as Vector3) + Vector3.UP * 2.0, (sheet["center"] as Vector3) + Vector3.DOWN))
+			ice_ok = (ice_ok and MovementEnvironment.surface_below(ice_space, sheet["center"], PlayerCharacter.WORLD_LAYER).slippery and not hit.is_empty()
+				and absf((hit.position as Vector3).y - (sheet["center"] as Vector3).y) < 0.01)
+		ice_arena.queue_free()
+		await get_tree().process_frame
+	check(setup_why == "" and volumes_ok and spawn_dry and ground_plain and ice_ok,
+		"features: the built arena holds one sampled water volume per basin (%d) and slippery ice sheets at their records' height" % basins.size())
+	print("  features: forced on, 40 arenas: %s" % str(counts))
+
+
+## "" when the features of a generated definition keep every PBZ-094 rule, otherwise the first
+## broken one.
+func _features_problem(def: Dictionary) -> String:
+	var features: Array = def["features"]
+	var terrain: Array = def["terrain"]
+	var problem := FeatureKit.features_error(features)
+	if problem != "":
+		return problem
+	var next := {ice = 0, water = 0}
+	for f: Dictionary in features:
+		if str(f["id"]) != "%s%d" % [f["kind"], next[f["kind"]]]:
+			return "ids out of order: %s" % f["id"]
+		next[f["kind"]] += 1
+		var pieces: Array = [GenFeatureStage.sheet_piece(f)] if f["kind"] == "ice" else GenFeatureStage.basin_pieces(f)
+		for piece: Dictionary in pieces:
+			if not terrain.has(piece):
+				return "%s: a piece is missing from the terrain" % f["id"]
+		if f["kind"] == "ice" and (pieces[0]["surface"] != "ice" or pieces[0]["material"] != "ice"):
+			return "%s: sheet is not ice" % f["id"]
+		var c: Vector3 = f["center"]
+		var c2 := Vector2(c.x, c.z)
+		var reach := GenFeatureStage.feature_reach(f)
+		for lava: Dictionary in def["hazards"]:
+			if HazardKit.horizontal_distance(lava, c2) < reach + GenFeatureStage.FEATURE_GAP - 0.01:
+				return "%s: too close to %s" % [f["id"], lava["id"]]
+		for other: Dictionary in features:
+			if other != f and c2.distance_to(Vector2((other["center"] as Vector3).x, (other["center"] as Vector3).z)) < reach + GenFeatureStage.feature_reach(other) + GenFeatureStage.FEATURE_GAP - 0.01:
+				return "%s: too close to %s" % [f["id"], other["id"]]
+		for p: Vector3 in GenHazardStage.access_points(def.get("topology", {})):
+			if c2.distance_to(Vector2(p.x, p.z)) < reach + GenFeatureStage.ACCESS_CLEARANCE - 0.01:
+				return "%s: on an access point" % f["id"]
+		if f["kind"] == "water":
+			var main: Dictionary = def["main_area"]
+			for p: Vector3 in main["points"]:
+				if c2.distance_to(Vector2(p.x, p.z)) < float(main["radius"]) + reach + GenFeatureStage.MAIN_CLEARANCE - 0.01:
+					return "%s: in the main area" % f["id"]
+		for spawn: Dictionary in def["spawns"]:
+			var at: Vector3 = spawn["position"]
+			if c2.distance_to(Vector2(at.x, at.z)) < reach + GenSpawnStage.FEATURE_CLEARANCE - 0.01:
+				return "%s: spawn %s too close" % [f["id"], spawn["id"]]
+	# No solid piece of the arena (the features' own pieces aside) stands on a feature or its margin.
+	var own: Array = []
+	for f: Dictionary in features:
+		own.append_array([GenFeatureStage.sheet_piece(f)] if f["kind"] == "ice" else GenFeatureStage.basin_pieces(f))
+	var raised := GenHazardStage.obstacles(terrain.filter(func(piece: Dictionary) -> bool: return not own.has(piece)))
+	for f: Dictionary in features:
+		var c: Vector3 = f["center"]
+		var ice := str(f["kind"]) == "ice"
+		var level := c.y - GenFeatureStage.ICE_TOP if ice else c.y
+		var reach := FeatureKit.reach(f) + GenFeatureStage.ICE_MARGIN if ice else GenFeatureStage.feature_reach(f) + GenFeatureStage.WATER_MARGIN
+		if not GenHazardStage.clear_of_obstacles(raised, Vector2(c.x, c.z), reach - 0.01, level):
+			return "%s: a solid piece stands on it" % f["id"]
+	# Every basin floor lies in the walking component of the main area.
+	var basins := FeatureKit.of_kind(features, "water")
+	if not basins.is_empty():
+		var grid := GenWalkGrid.build(terrain, def["hazards"])
+		var main_component := grid.main_component(def["main_area"])
+		for basin: Dictionary in basins:
+			var c: Vector3 = basin["center"]
+			var layer := grid.top_layer(grid.cell_at(Vector2(c.x, c.z)))
+			if layer < 0 or absf(grid.layer_height[layer] - c.y) > 0.05 or grid.component[layer] != main_component:
+				return "%s: floor not walkable from the main area (layer %d)" % [basin["id"], layer]
+	return ""
+
+
 ## PBZ-093 (GEN-07, MOV-10): every arena selects its gravity multiplier from the weighted table of
 ## the generation profile (stream "gravity", independent of size and biome; the fallback 1.0);
 ## arenas at the extremes (0.1 and 2.5) generate in every family with their routes validated at

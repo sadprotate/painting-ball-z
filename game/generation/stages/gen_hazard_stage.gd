@@ -12,7 +12,9 @@ extends GenStage
 ##     (HazardKit records, ids "lava0", "lava1", … in placement order) on flat natural ground
 ##     (material "ground": never roofs, structures, paths or rock), each surrounded by a flat
 ##     walkable ring of LAVA_CLEARANCE so a way around it always exists, clear of the main area,
-##     of each other and of every recorded access point (ramp feet, stair and bridge ends), and
+##     of each other and of every recorded access point (ramp feet, stair and bridge ends), clear of
+##     every solid piece standing above the ground within the ring (PBZ-094: cars, cover, posts
+##     thinner than the 1 m samples), and
 ##     together covering at most LAVA_MAX_SHARE of the arena's disc. A pool that finds no site
 ##     in LAVA_TRIES is skipped: an arena may have fewer pools or none (the generator may select
 ##     none). The fallback places none.
@@ -89,6 +91,7 @@ func run(ctx: GenContext) -> String:
 	var box := GenGeometry.terrain_aabb(terrain)
 	var access := access_points(ctx.definition.get("topology", {}))
 	var main: Dictionary = ctx.definition.get("main_area", {})
+	var raised := obstacles(terrain)
 	for n in target:
 		var pool_rng := r.fork("lava %d" % n)
 		for attempt in LAVA_TRIES:
@@ -104,7 +107,7 @@ func run(ctx: GenContext) -> String:
 				if ctx.exhausted():
 					return "work budget exhausted"
 				continue
-			if not _access_clear(Vector3(c.x, level, c.y), radius, access):
+			if not _access_clear(Vector3(c.x, level, c.y), radius, access) or not clear_of_obstacles(raised, c, radius + LAVA_CLEARANCE, level):
 				continue
 			var pool := HazardKit.lava("lava%d" % hazards.size(), Vector3(c.x, level + LAVA_RAISE, c.y), outline, LAVA_DEPTH)
 			area_left -= HazardKit.area(pool)
@@ -129,6 +132,48 @@ static func boundary_error(terrain: Array, bounds: Dictionary) -> String:
 	if absf(playable.position.y - expected) > TerrainKit.QUANTUM * 2.0:
 		return "void floor misplaced"
 	return ""
+
+
+## PBZ-094: the solid pieces that may stand on a site (boxes, wedges, prisms), each as {top, rect
+## (world x/z bounds), ring (world x/z footprint)}. Sampled surface tests every SAMPLE_STEP miss
+## pieces thinner than a step (a car 0.8 m deep); this list catches them exactly. Heightfields are
+## left to the sampled test (their cells are at least a metre and never level).
+static func obstacles(terrain: Array) -> Array:
+	var out: Array = []
+	for piece: Dictionary in terrain:
+		var kind := str(piece["kind"])
+		if kind == "heightfield":
+			continue
+		var bounds := TerrainKit.aabb(piece)
+		var pos: Vector3 = piece["pos"]
+		var basis := Basis(Vector3.UP, float(piece["yaw"]))
+		var local: Array = []
+		if kind == "prism":
+			local = piece["points"]
+		else:
+			var s: Vector3 = piece["size"]
+			local = [Vector2(-s.x, -s.z) * 0.5, Vector2(s.x, -s.z) * 0.5, Vector2(s.x, s.z) * 0.5, Vector2(-s.x, s.z) * 0.5]
+		var ring := PackedVector2Array()
+		for q: Vector2 in local:
+			var w := pos + basis * Vector3(q.x, 0.0, q.y)
+			ring.append(Vector2(w.x, w.z))
+		out.append({top = bounds.end.y, rect = Rect2(bounds.position.x, bounds.position.z, bounds.size.x, bounds.size.z), ring = ring})
+	return out
+
+
+## True when no obstacle (obstacles()) rising more than LEVEL_TOLERANCE above `level` comes within
+## `reach` of `c` horizontally.
+static func clear_of_obstacles(raised: Array, c: Vector2, reach: float, level: float) -> bool:
+	for o: Dictionary in raised:
+		if float(o["top"]) <= level + LEVEL_TOLERANCE or not (o["rect"] as Rect2).grow(reach).has_point(c):
+			continue
+		var ring: PackedVector2Array = o["ring"]
+		if Geometry2D.is_point_in_polygon(c, ring):
+			return false
+		for i in ring.size():
+			if c.distance_to(Geometry2D.get_closest_point_to_segment(c, ring[i], ring[(i + 1) % ring.size()])) < reach:
+				return false
+	return true
 
 
 ## Access points of a topology record: Vector3 values under ACCESS_KEYS, at any depth.
@@ -189,7 +234,7 @@ static func _access_clear(site: Vector3, radius: float, access: Array) -> bool:
 static func _site_level(ctx: GenContext, geo: GenGeometry, terrain: Array, box: AABB, c: Vector2, radius: float) -> float:
 	var top := box.end.y + 1.0
 	var bottom := box.position.y - 1.0
-	var centre := _level_ground(geo, terrain, c, top, bottom)
+	var centre := level_natural_ground(geo, terrain, c, top, bottom)
 	if is_nan(centre):
 		return NAN
 	var reach := radius + LAVA_CLEARANCE
@@ -206,14 +251,15 @@ static func _site_level(ctx: GenContext, geo: GenGeometry, terrain: Array, box: 
 	for p in points:
 		if not ctx.work():
 			return NAN
-		var level := _level_ground(geo, terrain, p, top, bottom)
+		var level := level_natural_ground(geo, terrain, p, top, bottom)
 		if is_nan(level) or absf(level - centre) > LEVEL_TOLERANCE:
 			return NAN
 	return centre
 
 
-## Height of the topmost surface at (p.x, p.y) if it is level natural ground, otherwise NAN.
-static func _level_ground(geo: GenGeometry, terrain: Array, p: Vector2, top: float, bottom: float) -> float:
+## Height of the topmost surface at (p.x, p.y) if it is level natural ground, otherwise NAN (also
+## the site test of the environmental features, GenFeatureStage).
+static func level_natural_ground(geo: GenGeometry, terrain: Array, p: Vector2, top: float, bottom: float) -> float:
 	var hit := geo.segment_hit(Vector3(p.x, top, p.y), Vector3(p.x, bottom, p.y))
 	if hit.is_empty() or absf((hit["normal"] as Vector3).y) < FLAT_NORMAL_Y:
 		return NAN

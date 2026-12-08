@@ -150,8 +150,8 @@ everything (`SessionRecovery.abort`, phase TERMINATED/reset).
   unless the capture is newer and never re-applies an event; PBZ-059: the round's settlement and map wins, never settled twice, a
   round its replica saw end unsettled is settled by the new host; match.md "Scoring ledgers", "Round settlement and ties"), `economy`
   (SESSION, Economy, PBZ-060: wallets and the last paid round's rewards; PBZ-061: audit counters and the arena's loot claims, so
-  a claim and its credit recover together; PBZ-062: fighter buckets per team and shared-income cursors, so a new host continues the rotation; after `score_ledger`; a new host keeps its replica unless the capture is newer and pays a
-  settled round its state has not paid, once; progression.md "Wallets and round rewards", "Atomic accounting", "Shared team income"), `respawns` (SESSION, Respawns, PBZ-053: every
+  a claim and its credit recover together; PBZ-062: fighter buckets per team and shared-income cursors, so a new host continues the rotation; PBZ-066: each player's last purchase, so a new host completes one whose build message was lost; after `score_ledger` and `builds`; a new host keeps its replica unless the capture is newer and pays a
+  settled round its state has not paid, once; progression.md "Wallets and round rewards", "Atomic accounting", "Shared team income", "Purchases"), `respawns` (SESSION, Respawns, PBZ-053: every
   respawn countdown as time left; after `match_arena`; a new host keeps its own estimate and respawns nobody while frozen;
   match.md "Death and respawn"; PBZ-055: every spawn protection as time left, none ends while frozen, a reconnection
   never grants one; match.md "Spawn protection"), `players` (WORLD, WorldSync: position,

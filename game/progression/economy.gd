@@ -46,13 +46,20 @@ extends GameSystem
 ## keeps everything. Participation and winner rewards are never divided; a team change only affects
 ## future earnings and never redistributes wallets.
 ##
+## PBZ-066 (ECO-07, ECO-10): purchases (Shop) take their price here (`host_purchase`, one atomic
+## debit) and record the purchase (`purchases`: each player's last [upgrade id, level]); the state is
+## sent at once, before the new build goes out on the same reliable ordered channel. A new host whose
+## builds miss a recorded purchase completes it (`stats.completed`), so a host lost between the two
+## messages never leaves money charged without the upgrade; levels only rise, so a record never
+## lowers a build. No refunds: nothing ever credits a purchase back.
+##
 ## Replication (GameSystem, reliable, at once after money changes, at most every PUBLISH_INTERVAL_MS
 ## for fighter points): {h PackedInt64Array [serial, paid round, loot arena, credited, spent, removed,
 ## fighter round, fighter entries], u PackedStringArray users, m PackedInt64Array money, r
 ## PackedInt32Array (per user the PARTS rewards of the paid round), c PackedByteArray (the loot
 ## arena's claimed items, a bitset of MAX_LOOT bits), f PackedByteArray (LEB128 triples [user index,
-## team + 1, combat points]), k PackedInt32Array [team, cursor]*}. A new host keeps its own replica
-## unless the capture is newer.
+## team + 1, combat points]), k PackedInt32Array [team, cursor]*, q PackedInt32Array [user index,
+## upgrade id, level]* (PBZ-066)}. A new host keeps its own replica unless the capture is newer.
 
 ## Every peer: the rewards of round `round_id` arrived (host: were paid).
 signal rewards_paid(round_id: int)
@@ -92,10 +99,13 @@ var fighter_round := 0
 var fighter_points: Dictionary = {}
 ## Every peer, PBZ-062: team -> rotating remainder cursor of shared income.
 var cursors: Dictionary = {}
+## Every peer, PBZ-066: user -> PackedInt32Array [upgrade id, level] of the player's last purchase.
+var purchases: Dictionary = {}
 ## Host publication serial (clients: the last one received).
 var serial := 0
 var stats := {rounds = 0, duplicate = 0, paid = 0, participation = 0, winner = 0, fighter = 0, dropped = 0, resets = 0,
-	takeovers = 0, late = 0, transfers = 0, refused = 0, saturated = 0, claims = 0, claims_refused = 0, shared = 0, remainders = 0}
+	takeovers = 0, late = 0, transfers = 0, refused = 0, saturated = 0, claims = 0, claims_refused = 0, shared = 0, remainders = 0,
+	purchases = 0, completed = 0}
 var _dirty := false
 var _published_msec := -100000
 
@@ -121,12 +131,12 @@ func _section_key() -> String:
 
 
 func _section_depends() -> Array:
-	return ["session", "game_ids", "match_phases", "score_ledger"]
+	return ["session", "game_ids", "match_phases", "score_ledger", "builds"]  # builds first: completing purchases (PBZ-066)
 
 
 func _capture_state() -> Variant:
 	var users := PackedStringArray(wallets.keys())
-	for table: Dictionary in [rewards, fighter_points]:
+	for table: Dictionary in [rewards, fighter_points, purchases]:
 		for user: String in table:
 			if not users.has(user):
 				users.append(user)
@@ -143,8 +153,12 @@ func _capture_state() -> Variant:
 	var team_cursors := PackedInt32Array()
 	for team: int in cursors:
 		team_cursors.append_array(PackedInt32Array([team, int(cursors[team])]))
+	var bought := PackedInt32Array()
+	for user: String in purchases:
+		var row: PackedInt32Array = purchases[user]
+		bought.append_array(PackedInt32Array([users.find(user), row[0], row[1]]))
 	return {h = PackedInt64Array([serial, paid_round, loot_arena, credited, spent, removed, fighter_round, buckets.size() / 3]), u = users,
-		m = money, r = parts, c = claimed, f = ScoreLedger.pack_uints(buckets), k = team_cursors}
+		m = money, r = parts, c = claimed, f = ScoreLedger.pack_uints(buckets), k = team_cursors, q = bought}
 
 
 func _validate_state(data: Variant) -> String:
@@ -212,6 +226,16 @@ static func validate(data: Variant) -> String:
 		if k[i] < 0 or k[i] >= GroupConfig.MAX_TEAMS or seen_teams.has(k[i]) or k[i + 1] < 0:
 			return "economy cursor malformed"
 		seen_teams[k[i]] = true
+	if typeof(d.get("q")) != TYPE_PACKED_INT32_ARRAY or (d.q as PackedInt32Array).size() % 3 != 0 \
+			or (d.q as PackedInt32Array).size() > 3 * users.size():
+		return "economy purchases malformed"
+	var q: PackedInt32Array = d.q
+	var seen_buyers := {}
+	for i in range(0, q.size(), 3):
+		if q[i] < 0 or q[i] >= users.size() or seen_buyers.has(q[i]) or q[i + 1] == BalanceIds.Upgrade.NONE \
+				or not BalanceIds.Upgrade.values().has(q[i + 1]) or q[i + 2] < 1:
+			return "economy purchase malformed"
+		seen_buyers[q[i]] = true
 	return ""
 
 
@@ -225,6 +249,7 @@ func _restore_state(data: Variant, as_host: bool) -> void:
 		if int(h[0]) > serial:
 			_adopt(d)
 		serial = maxi(serial, int(h[0])) + 1
+		_complete_purchases()
 		if ScoreLedger.is_frozen() and paid_round != ScoreLedger.round_id:
 			stats.late += 1
 			host_pay_round(ScoreLedger.round_id)
@@ -260,6 +285,10 @@ func _adopt(d: Dictionary) -> void:
 	var k: PackedInt32Array = d.k
 	for i in range(0, k.size(), 2):
 		cursors[k[i]] = k[i + 1]
+	purchases.clear()
+	var q: PackedInt32Array = d.q
+	for i in range(0, q.size(), 3):
+		purchases[users[q[i]]] = PackedInt32Array([q[i + 1], q[i + 2]])
 	var money: PackedInt64Array = d.m
 	var parts: PackedInt32Array = d.r
 	wallets.clear()
@@ -289,6 +318,7 @@ func _clear_accounts() -> void:
 	fighter_round = 0
 	fighter_points = {}
 	cursors = {}
+	purchases = {}
 	_dirty = false
 
 
@@ -552,6 +582,38 @@ func _process(_delta: float) -> void:
 	_publish_now()
 
 
+## Host, PBZ-066: the money side of one accepted purchase (Shop): `price` leaves `user`'s wallet
+## atomically (refused, nothing taken, when it holds less) and the purchase of `level` of upgrade
+## `id` is recorded; the state is sent at once, so it precedes the build change on the wire.
+func host_purchase(user: String, id: int, level: int, price: int) -> bool:
+	if not Session.is_host or price < 0 or level < 1 or not BalanceIds.Upgrade.values().has(id) or id == BalanceIds.Upgrade.NONE:
+		return false
+	if _transfer({user: -price}) != "":
+		return false
+	purchases[user] = PackedInt32Array([id, level])
+	stats.purchases += 1
+	_dirty = false
+	serial = mini(serial + 1, MAX_SERIAL)
+	state_changed.emit()
+	Session.mark_session_dirty()
+	_flush()  # now, not deferred: the build change follows
+	return true
+
+
+## New host, PBZ-066: a recorded purchase whose level the builds lack was charged by the previous
+## host but its build message never arrived: complete it (never charged again).
+func _complete_purchases() -> void:
+	for user: String in purchases:
+		var row: PackedInt32Array = purchases[user]
+		var id := row[0] as BalanceIds.Upgrade
+		if Session.roster.has(user) and Builds.level_of(user, id) < row[1]:
+			var levels := Builds.levels_of(user).duplicate()
+			levels[int(id)] = row[1]
+			Builds.set_levels(user, levels)
+			stats.completed += 1
+			AppLog.warn("shop", "Completed a purchase the previous host had charged: %s, upgrade %d level %d." % [user, int(id), row[1]])
+
+
 ## Host: everyone back to 0 (a match launch).
 func host_reset_all() -> void:
 	if not Session.is_host:
@@ -574,7 +636,7 @@ func _on_roster() -> void:
 			removed += int(wallets[user])
 			wallets.erase(user)
 			gone = true
-	for table: Dictionary in [rewards, fighter_points]:
+	for table: Dictionary in [rewards, fighter_points, purchases]:
 		for user: String in table.keys():
 			if not Session.roster.has(user):
 				table.erase(user)
@@ -641,4 +703,4 @@ func describe() -> String:
 	return "paid round %d · %s · paid %d, participation %d, winner %d, fighter %d · credited %d, spent %d, removed %d%s · loot %d claimed (arena %d)" % [
 		paid_round, ", ".join(parts) if not parts.is_empty() else "-", stats.paid, stats.participation, stats.winner, stats.fighter,
 		credited, spent, removed, "" if audit() else " AUDIT FAILED", stats.claims, loot_arena] + (" · shared income, cursors %s" % str(cursors)
-		if shared_income() else "")
+		if shared_income() else "") + (" · purchases %d (completed %d)" % [stats.purchases, stats.completed] if stats.purchases > 0 else "")

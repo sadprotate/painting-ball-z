@@ -6070,6 +6070,151 @@ func _bytes(count: int) -> PackedByteArray:
 	return out
 
 
+## PBZ-066 (ECO-07, ECO-10, EQ-11): purchases are host decisions in the shop phase only; each
+## accepted request takes exactly its price and raises exactly one level, atomically; repeated,
+## stale, skipped, unaffordable, excess and closed-shop requests change nothing; no refunds; a new
+## host completes a charged purchase its builds missed, never charging it twice.
+func test_purchases() -> void:
+	var M := Economy
+	var R := BalanceIds.Refusal
+	var U := BalanceIds.Upgrade
+	var b := Balance.active()
+	var was_host := Session.is_host
+	var was_state := Session.state
+	var saved_roster := Session.roster.duplicate(true)
+	var saved_phase := MatchPhases.machine.phase
+	Session.roster.clear()
+	for user: String in ["ua", "ub"]:
+		Session.roster[user] = {user_id = user, name = "n-" + user, order = 0}
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	Builds.reset()
+	M._reset_state()
+	ScoreLedger._reset_state()
+	MatchPhases.machine.phase = PhaseMachine.Phase.SHOP
+	M.host_credit("ua", 1000)
+	var answers: Array = []
+	var on_answer := func(id: int, from_level: int, code: int) -> void: answers.append([id, from_level, code])
+	Shop.purchase_result.connect(on_answer)
+	var buy := func(user: String, id: int, from_level: int) -> int: return Shop.host_purchase(user, id, from_level)
+	var marker := b.next_price(U.MARKER_TIER, 0)
+	var first: int = buy.call("ua", U.MARKER_TIER, 0)
+	check(first == R.OK and M.money("ua") == 1000 - marker and Builds.level_of("ua", U.MARKER_TIER) == 1
+		and M.purchases.get("ua") == PackedInt32Array([U.MARKER_TIER, 1]) and M.audit(),
+		"purchases: one accepted request takes exactly its price and raises exactly one level")
+	# ECO-07: the same message again, a skipped tier, an older level: nothing changes.
+	var repeated: int = buy.call("ua", U.MARKER_TIER, 0)
+	var skipped: int = buy.call("ua", U.MARKER_TIER, 2)
+	check(repeated == R.NOT_NEXT_LEVEL and skipped == R.NOT_NEXT_LEVEL and M.money("ua") == 1000 - marker and Builds.level_of("ua", U.MARKER_TIER) == 1,
+		"purchases: ECO-07, a repeated message and a skipped tier are refused without charge")
+	# ECO-10: charges stop at three; the excess request is refused without charge.
+	var c1: int = buy.call("ua", U.JUMP_CHARGES, 0)
+	var c2: int = buy.call("ua", U.JUMP_CHARGES, 1)
+	var after_charges := M.money("ua")
+	var c3: int = buy.call("ua", U.JUMP_CHARGES, 2)
+	check(c1 == R.OK and c2 == R.OK and c3 == R.MAXED and M.money("ua") == after_charges and after_charges == 1000 - marker - 180 - 320
+		and Builds.loadout("ua").marker_tier == 1 and b.jump_charges_at(Builds.level_of("ua", U.JUMP_CHARGES)) == 3,
+		"purchases: ECO-10, the third jump is the limit; a fourth is refused without charge")
+	# EQ-11: unaffordable, unknown, invalid; nothing changes.
+	var money_before := M.money("ua")
+	var build_before := Builds.levels_of("ua").duplicate()
+	var poor: int = buy.call("ub", U.MARKER_TIER, 0)
+	var unknown: int = buy.call("ua", 999, 0)
+	var none_id: int = buy.call("ua", U.NONE, 0)
+	var negative: int = buy.call("ua", U.MOVE_SPEED, -1)
+	var stranger: int = buy.call("zz", U.MOVE_SPEED, 0)
+	check(poor == R.UNAFFORDABLE and unknown == R.UNKNOWN_UPGRADE and none_id == R.UNKNOWN_UPGRADE and negative == R.INVALID_LEVEL and stranger == R.CLOSED
+		and M.money("ua") == money_before and M.money("ub") == 0 and Builds.levels_of("ua") == build_before and Builds.levels_of("ub").is_empty()
+		and not Builds.levels.has("zz"),
+		"purchases: EQ-11, unaffordable, unknown, invalid and outsider requests change no wallet or build")
+	# The shop phase of a live match only.
+	var closed := true
+	for phase: PhaseMachine.Phase in [PhaseMachine.Phase.COMBAT, PhaseMachine.Phase.RESULTS, PhaseMachine.Phase.OVERVIEW, PhaseMachine.Phase.CYCLE_RESULTS, PhaseMachine.Phase.NONE]:
+		MatchPhases.machine.phase = phase
+		closed = closed and buy.call("ua", U.MOVE_SPEED, 0) == R.CLOSED and not Shop.is_open()
+	MatchPhases.machine.phase = PhaseMachine.Phase.SHOP
+	Session.state = Session.State.LOBBY
+	closed = closed and buy.call("ua", U.MOVE_SPEED, 0) == R.CLOSED
+	Session.state = Session.State.ACTIVE
+	Session.roster["ua"].away = true
+	closed = closed and buy.call("ua", U.MOVE_SPEED, 0) == R.CLOSED
+	Session.roster["ua"].erase("away")
+	check(closed and M.money("ua") == money_before and Builds.levels_of("ua") == build_before and Shop.is_open(),
+		"purchases: refused outside the shop phase (combat, results, overview, cycle end, no match), outside a live match and for an away player")
+	# The local request path answers on this peer.
+	var speed := b.next_price(U.MOVE_SPEED, 0)
+	var sent := Shop.request_purchase(U.MOVE_SPEED)
+	check(sent == "Not in a match." or (answers.size() > 0 and answers[-1] == [U.MOVE_SPEED, 0, R.OK]),
+		"purchases: a host's own request answers through purchase_result (%s, %s)" % [sent, str(answers)])
+	if sent == "Not in a match.":
+		buy.call("ua", U.MOVE_SPEED, 0)
+	check(Builds.level_of("ua", U.MOVE_SPEED) == 1 and M.money("ua") == money_before - speed and M.spent == 1000 - M.money("ua") and M.audit(),
+		"purchases: spending is counted by the audit (credited - spent = wallets)")
+	# No refunds or selling: levels only rise; nothing credits a purchase back.
+	check(not Shop.has_method("host_sell") and not Shop.has_method("host_refund") and not M.has_method("host_refund") and M.credited == 1000,
+		"purchases: no selling, refund or respec entry exists; credited money is only what was given")
+	# Atomic recovery: a new host whose builds replica missed the last purchase completes it, once.
+	var data: Dictionary = M._capture_state()
+	var levels_full := Builds.levels_of("ua").duplicate()
+	var levels_missing := levels_full.duplicate()
+	levels_missing.erase(U.MOVE_SPEED)
+	Builds.set_levels("ua", levels_missing)
+	var money_now := M.money("ua")
+	var completed_before: int = M.stats.completed
+	M._restore_state(data.merged({h = PackedInt64Array([0, data.h[1], data.h[2], data.h[3], data.h[4], data.h[5], data.h[6], data.h[7]])}, true), true)
+	var completed_once := Builds.levels_of("ua") == levels_full and M.money("ua") == money_now and int(M.stats.completed) - completed_before == 1
+	M._restore_state(data.merged({h = PackedInt64Array([0, data.h[1], data.h[2], data.h[3], data.h[4], data.h[5], data.h[6], data.h[7]])}, true), true)
+	check(completed_once and int(M.stats.completed) - completed_before == 1 and M.money("ua") == money_now and M.audit(),
+		"purchases: a new host completes a charged purchase its builds missed, once, without charging again")
+	# Replication and validation of the purchase records.
+	var q: PackedInt32Array = data.q
+	var bad: Array = [data.merged({q = PackedInt32Array([0, 20])}, true), data.merged({q = PackedInt32Array([5, 20, 1])}, true),
+		data.merged({q = PackedInt32Array([0, 20, 1, 0, 21, 1])}, true), data.merged({q = PackedInt32Array([0, 999, 1])}, true),
+		data.merged({q = PackedInt32Array([0, 0, 1])}, true), data.merged({q = PackedInt32Array([0, 20, 0])}, true),
+		data.merged({q = [0, 20, 1]}, true), data.merged({q = PackedInt32Array([-1, 20, 1])}, true)]
+	var refused := 0
+	for form: Variant in bad:
+		if M.validate(form) != "":
+			refused += 1
+	Session.is_host = false
+	M._reset_state()
+	M._restore_state(data, false)
+	var client_ok: bool = M.purchases.get("ua") == PackedInt32Array([U.MOVE_SPEED, 1]) and M.money("ua") == money_now
+	Session.is_host = true
+	check(q.size() == 3 and M.validate(data) == "" and refused == bad.size() and client_ok,
+		"purchases: records replicate; %d of %d malformed forms refused" % [refused, bad.size()])
+	# Size: eight players, each with a purchase record, four fighter buckets, ten cursors, every loot claimed.
+	M.wallets = {}
+	M.rewards = {}
+	M.fighter_points = {}
+	M.purchases = {}
+	for i in 8:
+		var user := "0123456789abcdef0123456789abcde%d" % i
+		M.wallets[user] = b.money_limit
+		M.rewards[user] = PackedInt32Array([120, 80, 40])
+		M.fighter_points[user] = {0: 100000, 3: 100000, 6: 100000, 9: 100000}
+		M.purchases[user] = PackedInt32Array([U.MOVE_SPEED, Builds.MAX_STORED_LEVEL])
+	M.cursors = {}
+	for team in GroupConfig.MAX_TEAMS:
+		M.cursors[team] = 1000000
+	M.credited = 8 * b.money_limit
+	M.spent = 0
+	M.removed = 0
+	M.claimed = _bytes(M.MAX_LOOT / 8)
+	var full: Dictionary = M._capture_state()
+	var size := var_to_bytes(full).size()
+	print("  economy with every record, 8 players: %d bytes" % size)
+	check(M.validate(full) == "" and size + RPC_HEADROOM <= EOS_PACKET_LIMIT, "purchases: the whole economy section still fits one EOS packet (%d bytes)" % size)
+	Shop.purchase_result.disconnect(on_answer)
+	M._reset_state()
+	ScoreLedger._reset_state()
+	Builds.reset()
+	MatchPhases.machine.phase = saved_phase
+	Session.roster = saved_roster
+	Session.state = was_state
+	Session.is_host = was_host
+
+
 func test_shared_income() -> void:
 	var M := Economy
 	var L := ScoreLedger

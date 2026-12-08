@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`66/177 completed | 37.3% | 0 in progress | 0 blocked | 111 pending | human validation pending: 50 tasks`
+`67/177 completed | 37.9% | 0 in progress | 0 blocked | 110 pending | human validation pending: 50 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 66 | |
+| Completed | 67 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 111 | Includes deferred tasks |
+| Pending (remaining) | 110 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
 | Human validation pending | 50 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 37.3% | |
+| Overall completion | 37.9% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M04 |
-| Current task | PBZ-066 |
-| Last completed task | PBZ-065 |
-| Next eligible task | PBZ-066 |
+| Current task | PBZ-067 |
+| Last completed task | PBZ-066 |
+| Next eligible task | PBZ-067 |
 | Latest checkpoint commit | M03 checkpoint (the commit after `61e33ef`; Milestones "M03") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -51,7 +51,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M01 | Foundation and run bootstrap | 12 | 12 | 100.0% |
 | M02 | Movement and player representation | 15 | 15 | 100.0% |
 | M03 | Weapons and combat primitives | 23 | 23 | 100.0% |
-| M04 | Session lifecycle and economy | 23 | 16 | 69.6% |
+| M04 | Session lifecycle and economy | 23 | 17 | 73.9% |
 | M05 | Procedural generation foundation | 20 | 0 | 0.0% |
 | M06 | Hazards, portals and objectives | 19 | 0 | 0.0% |
 | M07 | Multiplayer recovery and integration | 12 | 0 | 0.0% |
@@ -59,7 +59,7 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **66** | **37.3%** |
+| **Total** | | **177** | **67** | **37.9%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -138,8 +138,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-062 | M04 | PBZ-061 | ECO-03, ECO-04, ECO-05 | completed | unit test_shared_income (ECO-03/04/05, team switch, buckets, recovery, 964 bytes), unit 124/0, compile 215/0, spot ENet 5/5 incl. migration with shared loot split | `7f066cb` | Fairness of shared income in real team games: HUMAN TEST REQUIRED |
 | PBZ-063 | M04 | PBZ-062 | ECO-10, EQ-11 | completed | unit test_upgrade_catalogue (ECO-10 limits walk, EQ-11 refusals, build clamping) + balance tests PASS, compile 215/0 | `4b1ca9c` | none |
 | PBZ-064 | M04 | PBZ-063 | ECO-09, MOV-12 | completed | unit test_unlimited_purchases (exact prices, progression, ECO-09 repeated purchases, MOV-12 extremes) + balance tests PASS, compile 215/0 | `4060675` | none |
-| PBZ-065 | M04 | PBZ-064 | EQ-10, ECO-09 | completed | unit test_purchase_effects + 6 equipment tests PASS, compile 215/0, spot migration PASS | (this commit) | none |
-| PBZ-066 | M04 | PBZ-065 | ECO-07, ECO-10 | pending | — | — | — |
+| PBZ-065 | M04 | PBZ-064 | EQ-10, ECO-09 | completed | unit test_purchase_effects + 6 equipment tests PASS, compile 215/0, spot migration PASS | `a291a33` | none |
+| PBZ-066 | M04 | PBZ-065 | ECO-07, ECO-10 | completed | unit test_purchases + economy tests, compile 216/0, ENet spot phases/phases_impaired/migration/recovery/arena 5/5 PASS | (this commit) | none |
 | PBZ-067 | M04 | PBZ-066 | ECO-08 | pending | — | — | — |
 | PBZ-068 | M04 | PBZ-067 | SES-07 | pending | — | — | — |
 | PBZ-069 | M04 | PBZ-068 | SES-08 | pending | — | — | — |
@@ -339,6 +339,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-063 | ECO-10, EQ-11 | unit `test_upgrade_catalogue` (the 14 capped entries bought one level at a time up to their limits, skipped tiers and stale or repeated requests refused NOT_NEXT_LEVEL, path totals equal the tier prices; three jumps and dodges, marker 20/s, hopper and tank 200, barrel 60 m/s, one conversion each, positive cooldown floor; no cross-upgrade prerequisites; uncapped statistics never maxed; unknown upgrades, negative levels and unaffordable requests refused with stable codes and texts; stored builds clamped), `test_balance_extremes_and_refusals`, `test_balance_validation_and_identity`, `test_balance_fixed_rules` PASS, compile 215/0. Purchase messages and selling refusal: PBZ-066 | PASS |
 | PBZ-064 | ECO-09, MOV-12 | unit `test_unlimited_purchases` (exact ceilings: BALANCE.md example, 491436993 for base 100 at level 38 and other high levels where the former 1e-9 tolerance gave one less, other multipliers, limit boundary; equal to the integer formula ceil(base × 3^L / 2^L) for every catalogue base up to level 25; strictly progressive formula prices, uncapped priced to level ~38 by the money limit; ECO-09 repeated purchases of speed, knockback and resistance until the money runs out, never maxed, wallet never negative; MOV-12 finite statistics, impacts in the envelope, resistance never immunity, wire builds stable at the reached level, 10^6 and 2^31-1), `test_balance_formulas`, `test_balance_extremes_and_refusals`, `test_upgrade_catalogue` PASS, compile 215/0. Exact prices cross-checked in Python against rational arithmetic (251k cases, no error on the integer path) | PASS |
 | PBZ-065 | EQ-10, ECO-09 | unit `test_purchase_effects` (movement statistics and loadout follow a purchase at once while position, velocity, current dodge and jump charges, recovery progress, slide and arena gravity stay; the next life starts with the purchased charges; a larger hopper or tank keeps the paintballs, gas and a running reload, which then fills the new hopper; other upgrades leave the ammunition untouched; a reset to the starting build clamps; a refill fills), `test_ammo_interleavings`, `test_marker_reload`, `test_refill_cut`, `test_gas_refill`, `test_vapor_cloud`, `test_respawns` PASS, compile 215/0. Spot ENet migration PASS (a tank upgrade mid-match, ammunition kept through transfer and migration) | PASS |
+| PBZ-066 | ECO-07, ECO-10, EQ-11 | unit `test_purchases` (one accepted request takes exactly its price and raises exactly one level; repeated and skipped requests, the fourth jump, unaffordable, unknown, invalid and outsider requests change nothing; refused outside the shop phase, outside a live match and for an away player; spending audited; no refund entry; a new host completes a charged purchase its builds missed, once; 8 malformed forms refused; economy 1080 bytes) + `test_shared_income`, `test_wallet_accounting`, `test_economy_rewards`; compile 216/0; ENet spot: phases and phases_impaired (client buys marker tier 1 in the shop, repeated message NOT_NEXT_LEVEL, combat request CLOSED, host reward totals = money + spending), migration, recovery, arena: 5/5 PASS | PASS |
 
 ## Technical decisions
 
@@ -412,6 +413,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-063 | Purchase requests name their starting level; the host refuses anything but the buyer's authoritative level (NOT_NEXT_LEVEL), so purchases are sequential and stale or repeated requests never buy twice without a journal. No cross-upgrade prerequisites invented (BALANCE.md §5 makes capacity, feed and propellant independent; the feed bottleneck is displayed, not enforced) |
 | PBZ-064 | Prices are exact integer ceilings by a 64-bit recurrence wherever it reaches (the whole default range); beyond (money limits far above the default) the documented floating rule (relative 1e-12) remains, since no double-precision rule is exact there and a big-integer library is not justified. Found and fixed: the former 1e-9 tolerance priced levels 37+ one below the exact ceiling |
 | PBZ-065 | A capacity purchase adapts the hopper and tank (MarkerAmmo.adapt) instead of refilling them: BALANCE.md §6 says no upgrade restores ammunition (the former refill was harmless between rounds but wrong during play, e.g. developer grants). Other state is never reset by a purchase; a purchased charge recovers like any other |
+| PBZ-066 | No purchase journal or client sequence numbers: the level a request names makes it idempotent; the economy state (debit + record) is sent before the build change on the same reliable channel and a new host completes a recorded purchase its builds lack, so a host lost between the two messages never leaves money charged without the upgrade. The shop accepts only in the SHOP phase of a live, unfrozen match. |
 
 ## Outstanding questions
 

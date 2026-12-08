@@ -85,6 +85,7 @@ enum Refusal {
 	SATURATED = 5,
 	UNAFFORDABLE = 6,
 	NOT_NEXT_LEVEL = 7,  # PBZ-063: a request from another level than the buyer's (a skipped tier, a stale or repeated request)
+	CLOSED = 8,  # PBZ-066: outside the shop phase of a live match, or a buyer not connected in the roster
 }
 
 
@@ -98,4 +99,5 @@ static func reason_text(reason: Refusal) -> String:
 		Refusal.SATURATED: return "This upgrade has reached its technical limit."
 		Refusal.UNAFFORDABLE: return "Not enough money."
 		Refusal.NOT_NEXT_LEVEL: return "That upgrade has changed. Check the shop again."
+		Refusal.CLOSED: return "The shop is closed."
 	return "Purchase refused."

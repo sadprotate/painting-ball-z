@@ -5340,6 +5340,11 @@ func _host_phases() -> bool:
 	var refusals: Array = []
 	Markers.shot_refused.connect(func(user: String, _seq: int, reason: int) -> void: refusals.append([user, reason]))
 	var corrections: int = WorldSync.stats.corrections
+	# PBZ-066: the client's purchases in the shop; the reward totals compare money plus spending.
+	var spent := {}
+	var shop_before: Dictionary = Shop.stats.duplicate()
+	Shop.purchased.connect(func(user: String, _id: int, _level: int, price: int) -> void: spent[user] = int(spent.get(user, 0)) + price)
+	var gross := func(user: String) -> int: return Economy.money(user) + int(spent.get(user, 0))
 	# PBZ-052: upgrades granted in the lobby (a developer grant) never reach the first round.
 	var granted := {}
 	var grant := func() -> void:
@@ -5401,9 +5406,15 @@ func _host_phases() -> bool:
 	_log("phases: rewards %s; wallets %s; expected %s" % [str(reward_log), _wallet_signature(), str(expected_money)])
 	ok = await _step("phases: each settled round paid participation to both, the winner bonus to the round's winners and the fighter reward, once (PBZ-060)", func() -> bool:
 			return (reward_log.size() == 2 and reward_log.all(func(e: Array) -> bool: return int(e[1]) == 0)
-				and Economy.money(client) == int(expected_money.get(client, -1)) and Economy.money(me_user) == int(expected_money.get(me_user, -1))
-				and Economy.money(client) >= 2 * b.participation_reward + b.winner_reward and Economy.money(me_user) >= 2 * b.participation_reward
-				and Economy.money(client) > Economy.money(me_user)), 1) and ok
+				and gross.call(client) == int(expected_money.get(client, -1)) and gross.call(me_user) == int(expected_money.get(me_user, -1))
+				and gross.call(client) >= 2 * b.participation_reward + b.winner_reward and gross.call(me_user) >= 2 * b.participation_reward
+				and gross.call(client) > gross.call(me_user)), 1) and ok
+	_log("phases: shop %s; client build %s; spent %s" % [Shop.describe(), str(Builds.levels_of(client)), str(spent)])
+	ok = await _step("phases: the client's purchase in the shop was accepted once; its repeated message and a request during combat were refused (PBZ-066)", func() -> bool:
+			return (Builds.level_of(client, BalanceIds.Upgrade.MARKER_TIER) == 1 and int(Shop.stats.accepted) - int(shop_before.accepted) == 1
+				and int(Shop.stats.refused) - int(shop_before.refused) == 2 and spent.keys() == [client]
+				and int(spent[client]) == b.next_price(BalanceIds.Upgrade.MARKER_TIER, 0)
+				and Economy.purchases.get(client) == PackedInt32Array([BalanceIds.Upgrade.MARKER_TIER, 1]) and Economy.audit()), 1) and ok
 	ok = await _step("phases: round 1 went to the client's side; round 2, an exact tie, was a draw; the cycle leader by map wins", func() -> bool:
 			return (opponents and client in str(settlements[0][0]).get_slice(":", 2).split("+") and int(settlements[1][1]) == ScoreLedger.RESULT_DRAW
 				and (cycle_lead.teams if Groups.config.teams_enabled else cycle_lead.users) == [client_side] and cycle_lead.by == "wins"), 1) and ok
@@ -5518,6 +5529,26 @@ func _client_phases() -> bool:
 				Economy.reward(Session.local_user_id())] and Economy.reward(Session.local_user_id()) > 0, 1) and ok
 	ok = await _step("phases: the round's result is shown (PBZ-059)", func() -> bool:
 			return ScoreLedger.is_frozen() and ScoreLedger.result_text() != "" and shown.ends_with(ScoreLedger.result_text()), 1) and ok
+	# PBZ-066: a purchase in the shop, the same message again, and a request during the next round.
+	var answers: Array = []
+	Shop.purchase_result.connect(func(id: int, from_level: int, code: int) -> void: answers.append([id, from_level, code]))
+	if not await _step("phases: shop", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.SHOP, 5): return false
+	var me_id := Session.local_user_id()
+	var wallet := Economy.money(me_id)
+	var price := Balance.active().next_price(BalanceIds.Upgrade.MARKER_TIER, 0)
+	var sent := Shop.request_purchase(BalanceIds.Upgrade.MARKER_TIER)
+	ok = await _step("phases: a purchase in the shop is accepted: the price leaves the wallet and the marker tier rises (PBZ-066)", func() -> bool:
+			return (sent == "" and answers.size() == 1 and answers[0] == [BalanceIds.Upgrade.MARKER_TIER, 0, BalanceIds.Refusal.OK]
+				and Economy.money(me_id) == wallet - price and Builds.level_of(me_id, BalanceIds.Upgrade.MARKER_TIER) == 1 and me.loadout.marker_tier == 1), 1.5) and ok
+	Shop._rpc_buy.rpc_id(1, BalanceIds.Upgrade.MARKER_TIER, 0)  # the same message again (a retrying or modified client)
+	ok = await _step("phases: the repeated purchase message is refused without charge", func() -> bool:
+			return answers.size() == 2 and int(answers[1][2]) == BalanceIds.Refusal.NOT_NEXT_LEVEL and Economy.money(me_id) == wallet - price, 1.5) and ok
+	_log("phases: purchase answers %s; wallet %d -> %d" % [str(answers), wallet, Economy.money(me_id)])
+	if not await _step("phases: round 2 combat", func() -> bool:
+			return GameState.ids.round_in_cycle == 1 and MatchPhases.phase() == PhaseMachine.Phase.COMBAT, 10): return false
+	Shop.request_purchase(BalanceIds.Upgrade.MARKER_TIER)
+	ok = await _step("phases: no purchase during a round", func() -> bool:
+			return answers.size() == 3 and int(answers[2][2]) == BalanceIds.Refusal.CLOSED and Builds.level_of(me_id, BalanceIds.Upgrade.MARKER_TIER) == 1, 2) and ok
 	if not await _step("phases: cycle results", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.CYCLE_RESULTS, 30): return false
 	_log("phases: client order %s; time left at each start %s" % [",".join(seen), str(timers)])
 	var timers_ok: bool = absf(float(timers.get("combat", 0.0)) - 4000.0) < 300.0 and absf(float(timers.get("overview", 0.0)) - 3000.0) < 300.0 \

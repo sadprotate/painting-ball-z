@@ -146,7 +146,8 @@ everything (`SessionRecovery.abort`, phase TERMINATED/reset).
   round, scene, loaded and late players; after `match_phases`; a new host continues the arena with its own timeout window
   and loads it if its own world is older; clients report their loaded arena again; match.md "Arena lifecycle"), `respawns` (SESSION, Respawns, PBZ-053: every
   respawn countdown as time left; after `match_arena`; a new host keeps its own estimate and respawns nobody while frozen;
-  match.md "Death and respawn"), `players` (WORLD, WorldSync: position,
+  match.md "Death and respawn"; PBZ-055: every spawn protection as time left, none ends while frozen, a reconnection
+  never grants one; match.md "Spawn protection"), `players` (WORLD, WorldSync: position,
   rotation, velocity, crouch, flashlight; sprint, stamina and the third-person flag removed by PBZ-010), `entities` (WORLD,
   WorldSync: every `NetEntity.get_state()` — doors, switches, props incl. holder, voice devices). Chat
   history is not part of snapshots; a returning client keeps its own (hello `chat` count), a new one

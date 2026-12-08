@@ -248,9 +248,9 @@ func timing(timing_name: String, default: float) -> float:
 	return float(_timings().get(timing_name, default))
 
 
-## {overview, countdown, round, results, shop (seconds), maps, arena, respawn (seconds)} from
-## --phase-seconds=..., --cycle-maps=N, --arena-timeout=S and --respawn-seconds=S; malformed values
-## are ignored.
+## {overview, countdown, round, results, shop (seconds), maps, arena, respawn, protection (seconds)}
+## from --phase-seconds=..., --cycle-maps=N, --arena-timeout=S, --respawn-seconds=S and
+## --protection-seconds=S; malformed values are ignored.
 static func timings_from_args(args: PackedStringArray) -> Dictionary:
 	var out := {}
 	for arg: String in args:
@@ -264,6 +264,10 @@ static func timings_from_args(args: PackedStringArray) -> Dictionary:
 			var respawn := arg.get_slice("=", 1).strip_edges()
 			if respawn.is_valid_float() and respawn.to_float() >= 0.0:
 				out["respawn"] = respawn.to_float()
+		elif arg.begins_with("--protection-seconds="):  # PBZ-055
+			var protection := arg.get_slice("=", 1).strip_edges()
+			if protection.is_valid_float() and protection.to_float() >= 0.0:
+				out["protection"] = protection.to_float()
 		elif arg.begins_with("--arena-timeout="):  # PBZ-179
 			var timeout := arg.get_slice("=", 1).strip_edges()
 			if timeout.is_valid_float() and timeout.to_float() >= 0.0:

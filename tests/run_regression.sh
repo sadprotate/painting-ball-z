@@ -84,6 +84,8 @@ pair phases host_phases:client_phases
 pair arena host_arena:client_arena
 # PBZ-053 (SES-04): death, 3 s countdown at the fixed spawn, no control, no target or obstacle, the next life at the respawn.
 pair respawn host_respawn:client_respawn
+# PBZ-055 (SES-05, SES-06): 3 s spawn protection, ended by fire or a death; blocked hits; uncredited hazard death.
+pair protect host_protect:client_protect
 # Batch 06 Tasks 27-28 (ENet only: local stalls, cuts and simulated participants; not EOS evidence).
 if [ "$P" = "enet" ]; then
 	E2E_TIMEOUT=700 pair adverse host_adverse:client_adverse
@@ -101,6 +103,7 @@ if [ "$P" = "enet" ]; then
 	pair phases_impaired host_phases:client_phases --net-impair=80,30,0.05
 	pair arena_impaired host_arena:client_arena --net-impair=80,30,0.05
 	pair respawn_impaired host_respawn:client_respawn --net-impair=80,30,0.05
+	pair protect_impaired host_protect:client_protect --net-impair=80,30,0.05
 	# PBZ-178 (NET-12, CMB-20): shot broadcast with four players at 20 shots/s under the same impairment;
 	# the eight-player variant is in docs/features/testing_diagnostics.md.
 	E2E_TIMEOUT=300 group shots host_shots client_shots,client_shots,client_shots --e2e-clients=3 --e2e-soak-sec=8 --net-impair=80,30,0.05

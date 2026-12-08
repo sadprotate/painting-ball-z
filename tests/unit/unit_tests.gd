@@ -4340,7 +4340,7 @@ func test_chain_interruptions() -> void:
 func test_life_bound_deaths() -> void:
 	# PBZ-053: these deaths respawn at once (developer timing), as before the countdown existed.
 	var saved_respawn := MatchPhases.test_timings.duplicate()
-	MatchPhases.test_timings = {respawn = 0.0}
+	MatchPhases.test_timings = {respawn = 0.0, protection = 0.0}
 	var O := Combat.Outcome
 	var hit := {kind = ProjectileFlight.Kind.BODY, target = "b", fired = 1000.0}
 	check(Combat.outcome_of("a", hit, true, false, 1500.0) == O.STALE and Combat.outcome_of("a", hit, true, false, 900.0) == O.ENEMY_HIT
@@ -4575,7 +4575,7 @@ func test_self_hits() -> void:
 func test_fall_attribution() -> void:
 	# PBZ-053: these deaths respawn at once (developer timing), as before the countdown existed.
 	var saved_respawn := MatchPhases.test_timings.duplicate()
-	MatchPhases.test_timings = {respawn = 0.0}
+	MatchPhases.test_timings = {respawn = 0.0, protection = 0.0}
 	var fa := FallAttribution.new(3.0)
 	fa.hit("v", "a", 1, 1000.0)
 	for i in 1800:  # a 30 s fall, sampled at 60 Hz
@@ -4661,7 +4661,7 @@ func test_fall_attribution() -> void:
 func test_score_events() -> void:
 	# PBZ-053: these deaths respawn at once (developer timing), as before the countdown existed.
 	var saved_respawn := MatchPhases.test_timings.duplicate()
-	MatchPhases.test_timings = {respawn = 0.0}
+	MatchPhases.test_timings = {respawn = 0.0, protection = 0.0}
 	var b := Balance.active()
 	var E := BalanceIds.ScoreEvent
 	var parts_of := func(chain: Dictionary, head: bool) -> Dictionary: return CombatScoring.hit_parts(chain, head, b)
@@ -5014,9 +5014,11 @@ func test_match_arena() -> void:
 ## keeping its own estimate, the HUD line, the developer timing.
 func test_respawns() -> void:
 	var R := Respawns
-	var good := {n = 4, u = {"ua": 2500, "ub": 0}}
-	var hostile: Array = [null, [], {n = -1, u = {}}, {n = 1, u = []}, {n = 1, u = {"ua": -5}}, {n = 1, u = {"ua": 60001}},
-		{n = 1, u = {"": 100}}, {n = 1, u = {5: 100}}, {n = 1.5, u = {}}, {n = 1, u = {"ua": 1.5}}]
+	var good := {n = 4, u = {"ua": 2500, "ub": 0}, p = {"uc": 1500}}
+	var hostile: Array = [null, [], {n = -1, u = {}, p = {}}, {n = 1, u = [], p = {}}, {n = 1, u = {"ua": -5}, p = {}},
+		{n = 1, u = {"ua": 60001}, p = {}}, {n = 1, u = {"": 100}, p = {}}, {n = 1, u = {5: 100}, p = {}}, {n = 1.5, u = {}, p = {}},
+		{n = 1, u = {"ua": 1.5}, p = {}}, {n = 1, u = {}}, {n = 1, u = {}, p = []}, {n = 1, u = {}, p = {"ua": -1}},
+		{n = 1, u = {}, p = {"ua": 60001}}, {n = 1, u = {}, p = {"": 5}}]
 	var refused := hostile.filter(func(h: Variant) -> bool: return Respawns.validate(h) != "")
 	check(Respawns.validate(good) == "" and refused.size() == hostile.size(), "respawns: wire form accepted, %d of %d malformed forms refused" % [
 		refused.size(), hostile.size()])
@@ -5039,7 +5041,7 @@ func test_respawns() -> void:
 	var on_end := func(user: String) -> void: events.append("end " + user)
 	R.respawn_started.connect(on_start)
 	R.respawned.connect(on_end)
-	MatchPhases.test_timings = {respawn = 3.0}
+	MatchPhases.test_timings = {respawn = 3.0, protection = 0.0}
 	var dev := MatchSetup.developer_mode()
 	Combat.begin_life("ua")
 	var life := GameState.life_of("ua")
@@ -5053,11 +5055,11 @@ func test_respawns() -> void:
 	check((not dev or counting) and not_yet and not R.is_respawning("ua") and GameState.life_of("ua") == life + 1
 		and events == ["start ua", "end ua"] and int(R.stats.countdowns) >= 1 and int(R.stats.respawns) >= 1,
 		"respawns: a death counts down %d ms with the same life; the next life begins at the respawn" % R.left_ms("ua"))
-	MatchPhases.test_timings = {respawn = 0.0}
+	MatchPhases.test_timings = {respawn = 0.0, protection = 0.0}
 	events.clear()
 	R.host_begin("ub")
 	check(dev == false or (not R.is_respawning("ub") and events == ["end ub"]), "respawns: a zero countdown respawns at once")
-	MatchPhases.test_timings = {respawn = 3.0}
+	MatchPhases.test_timings = {respawn = 3.0, protection = 0.0}
 	R.host_begin("ua")
 	R.host_begin("ub")
 	Session.state = Session.State.STARTING
@@ -5087,20 +5089,20 @@ func test_respawns() -> void:
 	Session.is_host = false
 	R._reset_state()
 	events.clear()
-	R._restore_state({n = 5, u = {"ua": 2000}}, false)
+	R._restore_state({n = 5, u = {"ua": 2000}, p = {}}, false)
 	var followed := R.is_respawning("ua") and absi(R.left_ms("ua") - 2000) < 50
-	R._restore_state({n = 4, u = {}}, false)
+	R._restore_state({n = 4, u = {}, p = {}}, false)
 	var stale_ignored := R.is_respawning("ua")
-	R._restore_state({n = 6, u = {"ub": 1500}}, false)
+	R._restore_state({n = 6, u = {"ub": 1500}, p = {}}, false)
 	check(followed and stale_ignored and not R.is_respawning("ua") and R.is_respawning("ub") and events == ["start ua", "end ua", "start ub"],
 		"respawns: a client follows the countdowns, ignoring older messages")
 	# A new host keeps its own estimate and adds only what a newer capture has beyond its replica.
 	R.counting["ub"] = Time.get_ticks_msec() + 700
 	Session.is_host = true
-	R._restore_state({n = 7, u = {"ub": 2900, "ua": 1200}}, true)
+	R._restore_state({n = 7, u = {"ub": 2900, "ua": 1200}, p = {}}, true)
 	var own := absi(R.left_ms("ub") - 700) < 50 and absi(R.left_ms("ua") - 1200) < 50
 	R.counting.erase("ua")
-	R._restore_state({n = 3, u = {"ua": 1200}}, true)
+	R._restore_state({n = 3, u = {"ua": 1200}, p = {}}, true)
 	check(own and not R.is_respawning("ua") and R.serial == 7, "respawns: a new host keeps its own estimate; an older capture adds nothing")
 	R.counting.clear()
 	check(R.hud_text() == "" or R.hud_text() == "GO", "respawns: no countdown line without a countdown")
@@ -5163,3 +5165,129 @@ func test_life_reset() -> void:
 	ammo.fill(loadout, 9500)
 	check(ammo.paint == loadout.hopper_capacity() and ammo.gas == loadout.gas_capacity() and not ammo.reloading(),
 		"life reset: the refill fills hopper (%d) and gas (%d) and ends the reload" % [ammo.paint, ammo.gas])
+
+
+## PBZ-055 (GAME.md §11, SES-05, SES-06): spawn protection begins at every respawn (countdown or
+## instant), ends on an accepted shot, at its expiry (never while frozen) or at a death; zero time
+## gives none; clients follow and a new host keeps its own estimate; the HUD line hides at the
+## owner's own shot. Combat: another player's hit on a protected player is PROTECTED (never counted,
+## interrupts the shooter's chain), and an environmental death while protected is uncredited.
+func test_protection() -> void:
+	var R := Respawns
+	check(MatchPhases.timings_from_args(PackedStringArray(["--protection-seconds=2"])) == {protection = 2.0}
+		and MatchPhases.timings_from_args(PackedStringArray(["--protection-seconds=-1"])).is_empty(),
+		"protection: the developer time from --protection-seconds")
+	var saved_ids := GameState.ids.capture()
+	var was_host := Session.is_host
+	var was_state := Session.state
+	var saved_roster := Session.roster.duplicate(true)
+	var saved_timings := MatchPhases.test_timings.duplicate()
+	var dev := MatchSetup.developer_mode()
+	Session.roster.clear()
+	for entry: Array in [["ua", 0], ["ub", 1]]:
+		Session.roster[str(entry[0])] = {user_id = str(entry[0]), name = "n-" + str(entry[0]), order = int(entry[1])}
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	R._reset_state()
+	Combat._reset()
+	var events: Array = []
+	var on_change := func(user: String, on: bool) -> void: events.append(("on " if on else "off ") + user)
+	R.protection_changed.connect(on_change)
+	MatchPhases.test_timings = {respawn = 3.0, protection = 3.0}
+	Combat.begin_life("ua")
+	R.host_begin("ua")
+	var not_during_countdown := not R.is_protected("ua")
+	R.counting["ua"] = Time.get_ticks_msec() - 1
+	R._process(0.0)
+	var protected := R.is_protected("ua") and absi(R.protection_left_ms("ua") - 3000) < 50
+	R._on_shot_accepted("ub")  # another player's shot changes nothing
+	var still := R.is_protected("ua")
+	R._on_shot_accepted("ua")
+	check(not dev or (not_during_countdown and protected and still and not R.is_protected("ua") and events == ["on ua", "off ua"]
+		and int(R.stats.protection_fired) == 1), "protection: begins at the respawn (%d ms), not during the countdown; the player's own accepted shot ends it" % 3000)
+	events.clear()
+	R.host_begin("ua")
+	R.counting["ua"] = Time.get_ticks_msec() - 1
+	R._process(0.0)
+	R.protected_until["ua"] = Time.get_ticks_msec() - 1
+	var was_recovering := Session.recovery.phase
+	Session.recovery.phase = RecoveryState.Phase.HOST_TRANSFER
+	var frozen := Session.is_frozen()
+	R._process(0.0)
+	var kept_frozen := R.is_protected("ua")
+	Session.recovery.phase = was_recovering
+	R._process(0.0)
+	check(not dev or (frozen and kept_frozen and not R.is_protected("ua") and events == ["on ua", "off ua"] and int(R.stats.protection_expired) == 1),
+		"protection: expires after its time, never while the session is frozen")
+	events.clear()
+	R.host_begin("ua")
+	R.counting["ua"] = Time.get_ticks_msec() - 1
+	R._process(0.0)
+	R.host_begin("ua")  # a death while protected (an environmental hazard)
+	check(not dev or (not R.is_protected("ua") and R.is_respawning("ua") and events == ["on ua", "off ua"] and int(R.stats.protection_died) == 1),
+		"protection: a death ends it")
+	R._clear_all()
+	MatchPhases.test_timings = {respawn = 0.0, protection = 3.0}
+	R.host_begin("ub")
+	var instant := R.is_protected("ub") and not R.is_respawning("ub")
+	MatchPhases.test_timings = {respawn = 0.0, protection = 0.0}
+	R.host_begin("ua")
+	check(not dev or (instant and not R.is_protected("ua")), "protection: also after an instant respawn; none with a zero time")
+	MatchArena.arena_replaced.emit(11)
+	check(R.protected_until.is_empty(), "protection: a new arena ends every protection")
+	# Combat: other players' hits never count; an environmental death while protected is uncredited.
+	var O := Combat.Outcome
+	var body := ProjectileFlight.Kind.BODY
+	check(Combat.outcome_of("a", {kind = body, target = "b"}, true, false, -INF, true) == O.PROTECTED
+		and Combat.outcome_of("a", {kind = body, target = "b"}, true, true, -INF, true) == O.PROTECTED
+		and Combat.outcome_of("a", {kind = body, target = "b", fired = 1.0}, true, false, 5.0, true) == O.PROTECTED
+		and Combat.outcome_of("a", {kind = body, target = "a"}, true, false, -INF, true) == O.SELF
+		and Combat.outcome_of("a", {kind = body, target = "b"}, false, false, -INF, true) == O.GONE
+		and Combat.outcome_of("a", {kind = ProjectileFlight.Kind.WORLD}, true, false, -INF, true) == O.MISS,
+		"protection: another player's hit on a protected player is PROTECTED (enemy, friendly or stale alike); self, gone and misses unchanged")
+	Combat.begin_life("ub")
+	var chain := Combat.apply("ua", O.ENEMY_HIT, "ub", false)
+	var blocked := Combat.apply("ua", O.PROTECTED, "ub", false)
+	check(int(chain.get("hits", 0)) == 1 and blocked.is_empty() and Combat.chains.size() == 0 and int(Combat.stats.protected_hits) == 1,
+		"protection: a protected hit never counts and interrupts the shooter's chain")
+	var life := GameState.life_of("ub")
+	Combat.attribution.hit("ub", "ua", life, Session.host_msec())
+	R.protected_until["ub"] = Time.get_ticks_msec() + 2000
+	var while_protected := Combat._environmental_death("ub", &"void")
+	R.protected_until.erase("ub")
+	var unprotected := Combat._environmental_death("ub", &"void")
+	check(while_protected == "" and unprotected == "ua", "protection: an environmental death while protected is uncredited (%s / %s)" % [
+		while_protected, unprotected])
+	# Clients follow the host; a new host keeps its own estimate.
+	Session.is_host = false
+	R._reset_state()
+	events.clear()
+	R._restore_state({n = 5, u = {}, p = {"ua": 2000}}, false)
+	var followed := R.is_protected("ua") and absi(R.protection_left_ms("ua") - 2000) < 50
+	R._restore_state({n = 4, u = {}, p = {}}, false)
+	var stale_ignored := R.is_protected("ua")
+	R._restore_state({n = 6, u = {}, p = {"ub": 1000}}, false)
+	check(followed and stale_ignored and not R.is_protected("ua") and R.is_protected("ub") and events == ["on ua", "off ua", "on ub"],
+		"protection: a client follows the host, ignoring older messages")
+	R.protected_until["ub"] = Time.get_ticks_msec() + 600
+	Session.is_host = true
+	R._restore_state({n = 8, u = {}, p = {"ub": 2900, "ua": 1500}}, true)
+	var own := absi(R.protection_left_ms("ub") - 600) < 50 and absi(R.protection_left_ms("ua") - 1500) < 50
+	R.protected_until.erase("ua")
+	R._restore_state({n = 3, u = {}, p = {"ua": 1500}}, true)
+	check(own and not R.is_protected("ua"), "protection: a new host keeps its own estimate; an older capture adds nothing")
+	# The owner's HUD line hides at its own shot.
+	var me := Session.local_user_id()
+	R.protected_until.clear()
+	R._protect_local(me, Time.get_ticks_msec() + 2500)
+	var line := R.protection_text()
+	R._on_local_shot()
+	check(line == "Protected 3" and R.protection_text() == "", "protection: the owner's line '%s' hides at its own shot" % line)
+	R.protection_changed.disconnect(on_change)
+	R._reset_state()
+	Combat._reset()
+	MatchPhases.test_timings = saved_timings
+	Session.roster = saved_roster
+	GameState.ids.restore(saved_ids)
+	Session.state = was_state
+	Session.is_host = was_host

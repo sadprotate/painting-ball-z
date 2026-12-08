@@ -47,23 +47,27 @@ func _ready() -> void:
 	# it exercises (development-only override, the same on every instance of a run). PBZ-178: the
 	# shot soak (`_shots`) and PBZ-039 duel (`_hits`) too; PBZ-041: the chain duel (`_chains`); PBZ-045: knockback (`_knock`);
 	# PBZ-047: friendly knockback (`_friendly`); PBZ-048: self-hits (`_self`); PBZ-049: environmental attribution (`_falls`);
-	# PBZ-051: match phases (`_phases`); PBZ-179: the arena lifecycle (`_arena`); PBZ-053: respawns (`_respawn`).
+	# PBZ-051: match phases (`_phases`); PBZ-179: the arena lifecycle (`_arena`); PBZ-053: respawns (`_respawn`);
+	# PBZ-055: spawn protection (`_protect`).
 	var role_name := str(_args.get("--e2e-role", ""))
 	# PBZ-051: every role but the phase and arena duels starts playing at once (developer test
 	# timings: no overview or countdown, an hour-long round); those two run short real phases.
 	# PBZ-053: and respawns at once, so the combat duels keep their targets in play; the respawn
-	# duel uses the configured countdown.
-	MatchPhases.test_timings = {overview = 0.0, countdown = 0.0, round = 3600.0, respawn = 0.0}
+	# duel uses the configured countdown. PBZ-055: and without spawn protection, except in the
+	# protection duel.
+	MatchPhases.test_timings = {overview = 0.0, countdown = 0.0, round = 3600.0, respawn = 0.0, protection = 0.0}
 	if role_name.ends_with("_phases"):
 		MatchPhases.test_timings = PHASES_TIMINGS.duplicate()
 	elif role_name.ends_with("_arena"):
 		MatchPhases.test_timings = ARENA_TIMINGS.duplicate()
 	elif role_name.ends_with("_respawn"):
 		MatchPhases.test_timings = RESPAWN_TIMINGS.duplicate()
+	elif role_name.ends_with("_protect"):
+		MatchPhases.test_timings = PROTECT_TIMINGS.duplicate()
 	if not (role_name.ends_with("_play") or role_name.ends_with("_auto") or role_name.ends_with("_move") or role_name.ends_with("_fire") or role_name.ends_with("_shots")
 			or role_name.ends_with("_hits") or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly")
 			or role_name.ends_with("_self") or role_name.ends_with("_falls") or role_name.ends_with("_phases") or role_name.ends_with("_arena")
-			or role_name.ends_with("_respawn")):
+			or role_name.ends_with("_respawn") or role_name.ends_with("_protect")):
 		Session.match_scene_override = TEST_MAP
 	if _args.has("--e2e-with-app"):
 		# Full UI and real world loading (App calls Session.report_loaded itself).
@@ -75,7 +79,8 @@ func _ready() -> void:
 			or str(_args.get("--e2e-role", "")).ends_with("_groups") or str(_args.get("--e2e-role", "")).ends_with("_auto") \
 			or role_name.ends_with("_move") or role_name.ends_with("_fire") or role_name.ends_with("_shots") or role_name.ends_with("_hits") \
 			or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly") or role_name.ends_with("_self") \
-			or role_name.ends_with("_falls") or role_name.ends_with("_phases") or role_name.ends_with("_arena") or role_name.ends_with("_respawn"):
+			or role_name.ends_with("_falls") or role_name.ends_with("_phases") or role_name.ends_with("_arena") or role_name.ends_with("_respawn") \
+			or role_name.ends_with("_protect"):
 		Session.state_changed.connect(_load_world_without_app)
 		MatchArena.arena_requested.connect(_load_arena_without_app)  # PBZ-179: a new round's arena
 	else:
@@ -148,6 +153,8 @@ func _ready() -> void:
 		"client_arena": ok = await _client_arena()
 		"host_respawn": ok = await _host_respawn()
 		"client_respawn": ok = await _client_respawn()
+		"host_protect": ok = await _host_protect()
+		"client_protect": ok = await _client_protect()
 		"host_shots": ok = await _host_shots()
 		"client_shots": ok = await _client_shots()
 	_log("RESULT %s %s" % [role, "PASS" if ok else "FAIL"])
@@ -5366,7 +5373,7 @@ func _client_arena() -> bool:
 # --- PBZ-053: death and respawn (SES-04) ---------------------------------------------------------------
 
 ## Instant play with the configured 3 s respawn countdown (developer test timings).
-const RESPAWN_TIMINGS := {overview = 0.0, countdown = 0.0, round = 3600.0, respawn = 3.0}
+const RESPAWN_TIMINGS := {overview = 0.0, countdown = 0.0, round = 3600.0, respawn = 3.0, protection = 0.0}
 const RESPAWN_HUD := "Respawning in 3,Respawning in 2,Respawning in 1,GO,"
 ## PBZ-054: the client's build to spend before its first death (two dodge and two jump charges, a
 ## 2 s reload, a larger gas tank).
@@ -5631,3 +5638,187 @@ func _client_respawn() -> bool:
 		"moves" if float(live[0]) > 1.0 else "stuck", "renewed" if fresh else "not renewed"])
 	return held and forged_refused and ",".join(hud) == RESPAWN_HUD and float(live[0]) > 1.0 and fresh
 
+
+## PBZ-055: the protection duel: a 1 s countdown (shortened) and the configured 3 s protection.
+const PROTECT_TIMINGS := {overview = 0.0, countdown = 0.0, round = 3600.0, respawn = 1.0, protection = 3.0}
+const PROTECT_HUD := "Protected 3,Protected 2,Protected 1,"
+
+
+## PBZ-055 (GAME.md §11, SES-05, SES-06): the client dies in the void four times.
+## (A) Protected after its respawn: five hits of the host neither count, push nor eliminate it; the
+##     protection expires after exactly 3 s; then a hit lands (counted, pushes).
+## (B) The death right after that hit is credited to the host. After the respawn the client fires at
+##     once: the protection ends at the host's confirmation; a hit lands again.
+## (C) Protected again, two blocked hits, then a void death during the protection: uncredited, and
+##     the death ends the protection.
+## The client checks its HUD line (3, 2, 1, hidden at its own shot) and that the blocked hits never
+## moved it.
+func _host_protect() -> bool:
+	if not await _host_until_active(): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var mine := Session.local_user_id()
+	var client := ""
+	for user: String in Session.roster:
+		if user != mine:
+			client = user
+	var proxy := WorldSync.players[client] as PlayerCharacter
+	var world := WorldSync.world
+	var spawn := world.spawn_transform(world.assigned_spawn(client)).origin
+	var respawns: Array = []
+	Respawns.respawned.connect(func(user: String) -> void:
+		if user == client:
+			respawns.append(Time.get_ticks_msec())
+	)
+	var ends: Array = []
+	Respawns.protection_changed.connect(func(user: String, on: bool) -> void:
+		if user == client and not on:
+			ends.append(Time.get_ticks_msec())
+	)
+	var deaths: Array = []
+	Combat.eliminated.connect(func(victim: String, attacker: String, cause: StringName, _event: int) -> void:
+		if victim == client:
+			deaths.append([attacker, String(cause)])
+	)
+	var landed: Array = [0]  # the host's balls resolved on the client
+	Projectiles.shot_resolved.connect(func(user: String, _seq: int, result: Dictionary) -> void:
+		if user == mine and str(result.get("target", "")) == client:
+			landed[0] += 1
+	)
+	var pushes := [0]
+	Combat.knocked.connect(func(_attacker: String, target: String, _dv: Vector3) -> void:
+		if target == client:
+			pushes[0] += 1
+	)
+	Builds.set_levels(mine, HITS_LEVELS)
+	Markers.host_refill(mine)
+	var flat := Vector3(-spawn.x, 0.0, -spawn.z).normalized()
+	var spot := spawn + flat * 8.0
+	WorldSync.teleport_player(mine, spot, atan2(flat.x, flat.z))
+	await get_tree().create_timer(0.3).timeout
+	_mark("protect_ready")
+	var aim := func() -> void: _aim_ballistic(me, proxy.global_position + Vector3.UP * CHAINS_TORSO)
+	# (A) Protected: blocked hits, then the expiry, then a hit lands.
+	if not await _protect_void(client, deaths, 1) or not await _step("protect: respawn 1", func() -> bool: return respawns.size() >= 1, 8): return false
+	var protected_at_respawn: bool = Respawns.is_protected(client)
+	var c0: Dictionary = Combat.stats.duplicate()
+	var landed0: int = landed[0]
+	var fired := await _protect_fire(me, aim, 5)
+	await get_tree().create_timer(0.4).timeout
+	var blocked: int = Combat.stats.protected_hits - int(c0.protected_hits)
+	var impacts: int = Combat.stats.protected_impacts - int(c0.protected_impacts)
+	var still_protected: bool = Respawns.is_protected(client)
+	var moved := Vector2(proxy.global_position.x - spawn.x, proxy.global_position.z - spawn.z).length()  # horizontal (the marker is 0.05 m up)
+	_log("protect: protected at the respawn %s; %d shots fired, %d on the client, %d blocked hits, %d blocked impacts, pushes %d, enemy hits %d, chains %d, deaths %d, moved %.2f m, still protected %s" % [
+		str(protected_at_respawn), fired, landed[0] - landed0, blocked, impacts, pushes[0], Combat.stats.enemy_hits - int(c0.enemy_hits),
+		Combat.chains.size(), deaths.size(), moved, str(still_protected)])
+	var ok := await _step("protect: five hits on the protected client neither count, push nor eliminate it", func() -> bool:
+			return (protected_at_respawn and fired == 5 and landed[0] - landed0 == 5 and blocked == 5 and impacts == 5 and pushes[0] == 0
+				and Combat.stats.enemy_hits == int(c0.enemy_hits) and Combat.chains.size() == 0 and deaths.size() == 1 and moved < 0.05
+				and still_protected), 1)
+	if not await _step("protect: expired", func() -> bool: return ends.size() >= 1, 4): return false
+	var lasted: int = int(ends[0]) - int(respawns[0])
+	_log("protect: the protection lasted %d ms (expired %d)" % [lasted, Respawns.stats.protection_expired])
+	ok = await _step("protect: the protection expires after exactly 3 s", func() -> bool:
+			return lasted >= 2950 and lasted < 3400 and int(Respawns.stats.protection_expired) == 1, 1) and ok
+	var hits_before: int = Combat.stats.enemy_hits
+	await _protect_fire(me, aim, 1)
+	ok = await _step("protect: after the expiry a hit counts and pushes", func() -> bool:
+			return Combat.stats.enemy_hits == hits_before + 1 and pushes[0] == 1, 3) and ok
+	await get_tree().create_timer(0.5).timeout
+	# (B) The death after that hit is credited; the client fires at once after its respawn.
+	if not await _protect_void(client, deaths, 2): return false
+	_log("protect: the second death %s" % str(deaths[1]))
+	ok = await _step("protect: the death after a landed hit is credited to the host", func() -> bool: return deaths[1][0] == mine, 1) and ok
+	if not await _step("protect: respawn 2", func() -> bool: return respawns.size() >= 2, 8): return false
+	if not await _step("protect: the client's shot ends its protection", func() -> bool: return ends.size() >= 2, 4): return false
+	var by_fire: int = int(ends[1]) - int(respawns[1])
+	_log("protect: the protection ended %d ms after the respawn (ended by fire %d)" % [by_fire, Respawns.stats.protection_fired])
+	ok = await _step("protect: the protection ended by the client's fire, early", func() -> bool:
+			return by_fire < 1500 and int(Respawns.stats.protection_fired) == 1, 1) and ok
+	hits_before = Combat.stats.enemy_hits
+	await _protect_fire(me, aim, 1)
+	ok = await _step("protect: once it fired, a hit counts and pushes", func() -> bool:
+			return Combat.stats.enemy_hits == hits_before + 1 and pushes[0] == 2, 3) and ok
+	await get_tree().create_timer(0.5).timeout
+	# (C) An environmental death during the protection: uncredited; the death ends the protection.
+	if not await _protect_void(client, deaths, 3) or not await _step("protect: respawn 3", func() -> bool: return respawns.size() >= 3, 8): return false
+	var died_before: int = Respawns.stats.protection_died
+	var blocked_before: int = Combat.stats.protected_hits
+	await _protect_fire(me, aim, 2)
+	await get_tree().create_timer(0.3).timeout
+	var blocked_c: int = Combat.stats.protected_hits - blocked_before
+	var protected_c: bool = Respawns.is_protected(client)
+	if not await _protect_void(client, deaths, 4): return false
+	_log("protect: %d blocked hits, protected %s, then the void: %s; ended by death %d" % [blocked_c, str(protected_c), str(deaths[3]),
+		Respawns.stats.protection_died])
+	ok = await _step("protect: a void death during the protection is uncredited and ends it", func() -> bool:
+			return (blocked_c == 2 and protected_c and deaths[3][0] == "" and deaths[3][1] == "void"
+				and int(Respawns.stats.protection_died) == died_before + 1 and not Respawns.is_protected(client)), 1) and ok
+	if not await _step("protect: respawn 4", func() -> bool: return respawns.size() >= 4, 8): return false
+	_mark("protect_done")
+	var seen := (await _mark_wait("protect_seen", 30)).strip_edges().split("|")
+	_log("protect: the client reported %s" % str(seen))
+	return await _step("protect: the client's HUD counted 3, 2, 1, hid at its shot, and the blocked hits never moved it", func() -> bool:
+			return seen.size() == 3 and seen[0] == PROTECT_HUD and seen[1] == "hidden" and seen[2] == "still", 1) and ok
+
+
+## PBZ-055: the host drops the client into the void unless it is dead already (a landed push may have
+## thrown it there); waits for death `count`.
+func _protect_void(client: String, deaths: Array, count: int) -> bool:
+	if deaths.size() < count and not Respawns.is_respawning(client):
+		WorldSync.teleport_player(client, FALLS_OUT_POS, 0.0)
+	return await _step("protect: death %d" % count, func() -> bool: return deaths.size() >= count, 8)
+
+
+func _protect_fire(me: PlayerCharacter, aim: Callable, shots: int) -> int:
+	var fired := 0
+	for _i in shots:
+		if await _fire_once(me, aim) >= 0:
+			fired += 1
+	return fired
+
+
+func _client_protect() -> bool:
+	if not await _client_until_active(): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var mine := Session.local_user_id()
+	var respawned := [0]
+	Respawns.respawned.connect(func(user: String) -> void:
+		if user == mine:
+			respawned[0] += 1
+	)
+	var hud: Array = []
+	var sample := func() -> void:
+		if int(respawned[0]) != 1:
+			return
+		var text := Respawns.protection_text()
+		if hud.is_empty() or str(hud[-1]) != text:
+			hud.append(text)
+	get_tree().process_frame.connect(sample)
+	await _mark_wait("protect_ready", 60)
+	var spawn := WorldSync.world.spawn_transform(WorldSync.world.assigned_spawn(mine)).origin
+	# (A) Protected: the host's hits never move it; its line counts down.
+	if not await _step("protect: first respawn", func() -> bool: return respawned[0] == 1, 15): return false
+	if not await _step("protect: protected", func() -> bool: return Respawns.is_protected(mine), 3): return false
+	var drift := 0.0
+	while Respawns.is_protected(mine):
+		# Horizontal: the spawn marker stands 0.05 m above the floor, onto which the character settles.
+		drift = maxf(drift, Vector2(me.global_position.x - spawn.x, me.global_position.z - spawn.z).length())
+		await get_tree().physics_frame
+	_log("protect: drift from the spawn while protected %.3f m; HUD %s" % [drift, ",".join(hud)])
+	# (B) Fires at once after its second respawn (away from the host): the line hides at once.
+	if not await _step("protect: second respawn", func() -> bool: return respawned[0] == 2, 30): return false
+	var away := me.rotation.y + PI
+	var shot := await _fire_once(me, func() -> void:
+		me.rotation.y = away
+		me.pitch = 0.3
+	)
+	var hidden := shot >= 0 and Respawns.protection_text() == ""
+	_log("protect: fired %d; line hidden at once %s (protected on the host still: %s)" % [shot, str(hidden), str(Respawns.is_protected(mine))])
+	get_tree().process_frame.disconnect(sample)
+	await _mark_wait("protect_done", 60)
+	var hud_text := ",".join(hud)
+	_mark("protect_seen", "%s|%s|%s" % [hud_text, "hidden" if hidden else "shown", "still" if drift < 0.05 else "moved %.2f" % drift])
+	return hud_text == PROTECT_HUD and hidden and drift < 0.05

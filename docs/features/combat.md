@@ -103,7 +103,7 @@ Real EOS delivery: HUMAN TEST REQUIRED.
   - GONE: a player no longer in the match world;
   - FRIENDLY: a teammate;
   - ENEMY_HIT: anyone else.
-- Every outcome other than ENEMY_HIT interrupts the shooter's chain completely (`AccuracyChains.interrupt`, both counters to nothing) and is counted (`stats.misses`, `friendly_hits`, `self_hits`, `gone_hits`, `interrupted`). A chain that existed reports `chain_changed` with zero counts and the outcome.
+- Every outcome other than ENEMY_HIT interrupts the shooter's chain completely (`AccuracyChains.interrupt`, both counters to nothing) and is counted (`stats.misses`, `friendly_hits`, `self_hits`, `gone_hits`, `interrupted`). PBZ-055: another player's hit on a spawn-protected player is PROTECTED (`stats.protected_hits`; before the friendly and stale rules), never counted, and its impact never pushes (`stats.protected_impacts`; match.md "Spawn protection"). A chain that existed reports `chain_changed` with zero counts and the outcome.
 - Friendly and self-hits never count as enemy hits, so they can never build a chain or eliminate. Their knockback: "Knockback from hits" (PBZ-047, PBZ-048).
 - Target change: a hit on another enemy starts a new chain on it at one; the previous target's chain is gone and does not resume.
 - An interruption touches only the shooter's own chain, never another attacker's.
@@ -239,7 +239,7 @@ Real EOS and how knockback feels: HUMAN TEST REQUIRED.
 - Stats: `attributed`, `attributions_cleared`, `environmental`, `environmental_credited`; F3 "environmental (credited)", "attributions (cleared)".
 - HUD (placeholder until PBZ-148): "X knocked you into the void." / "You fell into the void." / "You knocked X into the void." The former owner-side void notice from `WorldSync.player_eliminated` is gone, so each death gives one notice.
 - Attribution is transient like the chains: reset with the match world and at a host change. A fall in progress during a migration then becomes uncredited, never wrongly credited (documented safe reconciliation; the recovery tasks, M07, verify it).
-- A respawning player (PBZ-053) is neither hit nor pushed. Spawn protection (PBZ-055) blocks other players' pushes, so a protected player cannot be attributed; a hazard death during protection is uncredited.
+- A respawning player (PBZ-053) is neither hit nor pushed. Spawn protection (PBZ-055, match.md "Spawn protection") blocks other players' pushes, so a protected player cannot be attributed, and a hazard death during protection is uncredited (`_environmental_death`).
 
 **Tests:**
 - Unit `test_fall_attribution`:

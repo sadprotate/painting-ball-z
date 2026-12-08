@@ -27,6 +27,7 @@ var _indicators: Label
 var _indicator_timer := 0.0
 var _phase: Label
 var _respawn: Label
+var _protection: Label
 
 
 func _ready() -> void:
@@ -52,6 +53,7 @@ func _ready() -> void:
 	_phase.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_phase)
 	_respawn = _centered_label(&"TitleLabel", Vector2(0, -120))
+	_protection = _centered_label(&"", Vector2(0, -80))
 	_prompt = _centered_label(&"", Vector2(0, 26))
 	_notice = _centered_label(&"", Vector2(0, 0))
 	_notice.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
@@ -94,6 +96,7 @@ func _process(delta: float) -> void:
 	_voice.text = _voice_text()
 	_phase.text = MatchPhases.hud_text()
 	_respawn.text = Respawns.hud_text()
+	_protection.text = Respawns.protection_text()
 	if _notice_left > 0.0:
 		_notice_left -= delta
 		_notice.modulate.a = clampf(_notice_left / 0.6, 0.0, 1.0)

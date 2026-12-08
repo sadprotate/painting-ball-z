@@ -1,6 +1,6 @@
 # Match lifecycle
 
-Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6, BALANCE.md §2. The lobby's match configuration (PBZ-177), the match phases (PBZ-051), the per-round arena lifecycle (PBZ-179), death and respawn (PBZ-053) and the new life's refill and reset (PBZ-054); protection, the ten-map results, continuation/endless are added by their roadmap tasks (M04).
+Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6, BALANCE.md §2. The lobby's match configuration (PBZ-177), the match phases (PBZ-051), the per-round arena lifecycle (PBZ-179), death and respawn (PBZ-053), the new life's refill and reset (PBZ-054) and spawn protection (PBZ-055);, the ten-map results, continuation/endless are added by their roadmap tasks (M04).
 
 ## Lobby match configuration (PBZ-177)
 
@@ -170,7 +170,7 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 **Sequence (host):**
 - Every gameplay death (a direct elimination by hits or headshots, or an environmental one: the void, hazards later) goes through `WorldSync.eliminate`. It teleports the player to its fixed assigned spawn (`MatchWorld.assigned_spawn`: never another spawn, unlike technical recovery) with the death's reason.
 - Combat ends the life (credit, chains, attribution, multi-kill run) and starts the countdown (`Respawns.host_begin`): `respawn_seconds` (3 s, BalanceConfig; developer `--respawn-seconds=S`, 0 = at once).
-- At its end the host begins the next life (`Combat.begin_life`). The life begins at the respawn, so balls fired during the countdown are stale. Every peer emits `respawned`; PBZ-055 protects there. The death already refilled hopper and gas and reset the charges (PBZ-054, "New life" below).
+- At its end the host begins the next life (`Combat.begin_life`). The life begins at the respawn, so balls fired during the countdown are stale. Every peer emits `respawned`, and spawn protection begins (PBZ-055, "Spawn protection" below). The death already refilled hopper and gas and reset the charges (PBZ-054, "New life" below).
 
 **While respawning (every peer, `Respawns.is_respawning`):**
 - No control: the owner holds like the match hold (no movement, fire, reload, refill or interaction; looking around stays free). The host anchors its states at the spawn (`WorldSync.hold_problem`), refuses its shots (`ShotClock.Refusal.RESPAWNING`, code 13, "counting down to a respawn") and its interactions.
@@ -243,3 +243,56 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 **Decisions:** PBZ-054:
 - Refill and reset at the death placement rather than at the end of the countdown: identical for the player (held meanwhile, everything full when control returns), robust for the developer instant respawn, and no resource message races the first shot after the respawn.
 - The owner resets its charges on the death's teleport (which it always receives, reliably and in order with the position) rather than on the replicated respawn message, which the instant respawn does not send.
+
+## Spawn protection (PBZ-055)
+
+**Purpose (GAME.md §11, BALANCE.md §2, §4, §10, SES-05, SES-06):** a player who just respawned cannot be shot down or knocked away by others at once, and gives that up by firing.
+
+**Files:** `game/match/respawns.gd` (`Respawns`: state, timers, replication, HUD text); hooks in `Combat` (`Outcome.PROTECTED`, `_on_impact`, `_environmental_death`), `PlayerCharacter.set_protected` (shell), `MatchHud` (line), `MatchPhases` (`--protection-seconds`).
+
+**Rules (host-authoritative):**
+- Every respawn (end of the countdown, or the developer instant respawn) begins `protection_seconds` (3 s, BalanceConfig; developer `--protection-seconds=S`, 0 = none) of protection. None during the countdown (the respawning rules apply there) and none at a round's start or after a reconnection.
+- It ends at its expiry, the moment the host accepts a shot of the player (`Markers.shot_fired`: host-confirmed fire; a shot still in flight to the host does not protect it from an impact the host resolves first), at any death, at a new arena, launch or return to the lobby, and when the player leaves.
+- It blocks only other players' effects:
+  - their hits are `Combat.Outcome.PROTECTED` (`stats.protected_hits`): never counted for a chain, score or elimination; like every other non-enemy outcome they interrupt the shooter's own chain (as switching to that target would). Enemy, friendly and stale hits alike;
+  - their impacts never push it (`stats.protected_impacts`), friendly boosts included. The ball still stops on it (it is a target, unlike a respawning player).
+- Its own effects still apply (a self-hit pushes it, though firing ended the protection anyway), and environmental hazards still kill it: such a death is uncredited (`Combat._environmental_death`), and blocked hits never attribute.
+- Until it ends the player neither scores nor contests an objective zone (objectives ask `Respawns.is_protected`, M06) and may collect loot (owner decision, GAME.md §11).
+- A frozen session ends no protection until the freeze ends.
+
+**Presentation (placeholders until the art and HUD tasks):** other players see a translucent light-blue shell around the character (`PlayerCharacter.set_protected`, `ProtectionShell`); the owner sees "Protected 3", 2, 1 under the respawn line (`Respawns.protection_text()`), never 0, hidden at once when it fires (predicted from `Markers.local_shot`; the host's confirmation follows within the round trip).
+
+**Authority and replication:** in the `respawns` message and section, `p {user: ms left}` beside the countdowns; clients keep each end in their own clock and follow every publication (start, early end, expiry). A new host keeps its own estimate and takes a newer capture's protections only for players its replica did not have.
+
+**Reconnection:** a reconnection never grants protection: it begins only at a respawn. An away player's countdown runs on; it respawns and its protection begins and expires while it is away.
+
+**Diagnostics:** F3 "Respawns: … protected: Ann 1.4 s · 4 respawns (protection ended by fire 1, expired 2, death 0)" and Combat's "protected N (impacts N)"; logs "X's spawn protection expired.", "X fired: spawn protection ended.".
+
+**Tests:**
+- Unit `test_protection`:
+  - `--protection-seconds`;
+  - it begins at the respawn, not during the countdown, and the player's own accepted shot ends it (another's does not);
+  - it expires after its time, never while frozen;
+  - a death ends it; an instant respawn protects too, a zero time gives none; a new arena ends it;
+  - `outcome_of` gives PROTECTED for enemy, friendly and stale hits on a protected player, with self, gone and misses unchanged; a protected hit never counts and interrupts the shooter's chain;
+  - an environmental death while protected is uncredited (credited once unprotected);
+  - clients follow and ignore older messages; a new host keeps its own estimate;
+  - the owner's line "Protected 3" hides at its own shot.
+
+  `test_respawns` covers the new wire form (15 malformed forms refused).
+- ENet duel `host_protect`/`client_protect` (regression `protect`, ENet only also `protect_impaired`; 1 s countdown, 3 s protection), in which the client dies in the void four times:
+  - after the first respawn, five hits of the host land on it: all blocked (no count, no chain, no push, no elimination; it never moved on either side);
+  - the protection expires after 3 s, then one hit counts and pushes;
+  - the next void death is credited to the host;
+  - after the second respawn the client fires at once: its line hides at once and the protection ends early on the host; a hit lands again;
+  - after the third respawn, two hits are blocked and a void death during the protection is uncredited and ends it.
+
+  The client's line read "Protected 3", 2, 1.
+- Not covered here: protection across a host change or reconnection (M07 recovery tasks; unit-tested), objectives and loot (M06), and the readability of the shell and line with real players: HUMAN TEST REQUIRED.
+
+**Decisions:** PBZ-055:
+- Protection lives in `Respawns` (one section with the countdowns), not a new system: it begins exactly at the respawn and shares its replication and recovery.
+- A protected target still stops the ball (it is a target; the shell shows why nothing happens), unlike a respawning player.
+- A hit on a protected player interrupts the shooter's chain like every other non-counting outcome.
+- Firing ends protection at the host's acceptance (GAME.md: "protection ends on host-confirmed fire"); the owner's line hides at once by prediction.
+- BALANCE.md §10's objective policy had said protected players could not collect loot. Reconciled to the confirmed owner decision of GAME.md §11 and BALANCE.md §4: they may.

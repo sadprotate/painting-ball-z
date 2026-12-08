@@ -38,6 +38,10 @@ const WORLD_LAYER := 1
 ## toward the head when a surface is closer (_place_flashlight, B06-W10).
 const FLASHLIGHT_OFFSET := Vector3(0.06, -0.08, -0.62)
 const FLASHLIGHT_SURFACE_GAP := 0.08
+## PBZ-055: the spawn protection shell (radius, extra height over the standing height, colour).
+const PROTECTION_SHELL_RADIUS := 0.75
+const PROTECTION_SHELL_MARGIN := 0.4
+const PROTECTION_SHELL_COLOR := Color(0.55, 0.88, 1.0, 0.22)
 const PLAYER_LAYER := 2
 ## PBZ-020: speed above the crouch gait (m/s) from which a held crouch keeps momentum instead of
 ## braking to the crouch gait (so ordinary crouch-walking keeps its responsive stop).
@@ -64,6 +68,10 @@ var rig: CharacterRig
 ## PBZ-053 (Respawns): counting down to a respawn at the assigned spawn: held, not an obstacle for
 ## other characters (no collision layer, no contact push or carry); set on every peer.
 var respawning := false
+## PBZ-055 (Respawns): spawn-protected, on every peer; another player's character shows a
+## translucent shell (placeholder until the art tasks), the owner its HUD line instead.
+var spawn_protected := false
+var _shell: MeshInstance3D
 var camera_rig: PlayerCamera
 ## Name above the character (null when nameplates are disabled, player.md "Nameplates").
 var nameplate: Nameplate
@@ -404,6 +412,34 @@ func reset_life() -> void:
 	trigger.reset()
 	vapor.clear()
 	input.clear()
+
+
+## PBZ-055: spawn protection (Respawns) on every peer: a translucent shell around another
+## player's character (not in the owner's own first-person view, which has the HUD line).
+func set_protected(on: bool) -> void:
+	spawn_protected = on
+	if is_local:
+		return
+	if on and _shell == null:
+		var height := config.standing_height if config != null else 1.8
+		_shell = MeshInstance3D.new()
+		_shell.name = "ProtectionShell"
+		var mesh := SphereMesh.new()
+		mesh.radius = PROTECTION_SHELL_RADIUS
+		mesh.height = height + PROTECTION_SHELL_MARGIN
+		var material := StandardMaterial3D.new()
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		material.cull_mode = BaseMaterial3D.CULL_DISABLED
+		material.albedo_color = PROTECTION_SHELL_COLOR
+		mesh.material = material
+		_shell.mesh = mesh
+		_shell.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_shell.position.y = height * 0.5
+		add_child(_shell)
+	elif not on and _shell != null:
+		_shell.queue_free()
+		_shell = null
 
 
 ## PBZ-053: respawning (Respawns) on every peer: no collision with other characters, which pass

@@ -69,6 +69,11 @@ extends Node
 ## after the round's authoritative end (or before the start) neither push, score nor eliminate
 ## (`after_round`); the round's end (MatchPhases.round_ended) ends every chain, attribution and
 ## multi-kill run, so nothing carries into the next round.
+## PBZ-055 (GAME.md §11, BALANCE.md §4, SES-06): spawn protection (Respawns.is_protected) blocks
+## only other players' effects. Their hits on a protected player are PROTECTED: never counted (no
+## chain, score or elimination); like every other non-enemy outcome they interrupt the shooter's
+## chain (as switching to that target would). Their impacts never push it (friendly boosts
+## included); its own still do. An environmental death while protected is uncredited.
 ## Every peer: `eliminated` announces each combat elimination (the host emits it directly, clients
 ## from `_rpc_eliminated`, reliable).
 ## Chains are transient, like the projectiles they count: they reset with the match world, at any
@@ -97,8 +102,10 @@ const CAUSES: Array[StringName] = [AccuracyChains.CAUSE_HITS, AccuracyChains.CAU
 
 ## PBZ-043: what a resolved shot means for its shooter's chain (PBZ-044: STALE, a shot fired at an
 ## earlier life of its target).
-enum Outcome { ENEMY_HIT, MISS, FRIENDLY, SELF, GONE, STALE }
-const OUTCOME_NAMES: Array[String] = ["enemy hit", "miss", "friendly hit", "self-hit", "hit on a departed player", "hit on an earlier life"]
+## PBZ-055: PROTECTED, another player's hit on a spawn-protected player.
+enum Outcome { ENEMY_HIT, MISS, FRIENDLY, SELF, GONE, STALE, PROTECTED }
+const OUTCOME_NAMES: Array[String] = ["enemy hit", "miss", "friendly hit", "self-hit", "hit on a departed player", "hit on an earlier life",
+	"hit on a protected player"]
 ## PBZ-044: eliminated lives remembered (oldest forgotten first).
 const MAX_DEAD_LIVES := 1024
 
@@ -111,7 +118,7 @@ var stats := {enemy_hits = 0, misses = 0, friendly_hits = 0, self_hits = 0, gone
 	eliminations = 0, duplicate_deaths = 0, lives_begun = 0, chains_ended = 0, announced = 0, received = 0, bad_announcements = 0,
 	knockbacks = 0, friendly_knockbacks = 0, self_knockbacks = 0, knockback_clamps = 0,
 	attributed = 0, attributions_cleared = 0, environmental = 0, environmental_credited = 0, score_events = 0, points = 0,
-	after_round = 0, rounds_ended = 0, arenas = 0}
+	after_round = 0, rounds_ended = 0, arenas = 0, protected_hits = 0, protected_impacts = 0}
 ## PBZ-050, host: points of combat outcomes and multi-kill runs.
 var scoring := CombatScoring.new()
 ## PBZ-049, host: the last opposing hitter of each victim's current life.
@@ -172,8 +179,9 @@ func _on_round_ended(_round_id: int) -> void:
 
 ## "chains 2 · enemy hits 14, misses 3, friendly 0, self 0 · 2 interrupted · eliminations 2 (...)" for F3 and tests.
 func describe() -> String:
-	return "chains %d · enemy hits %d, misses %d, friendly %d, self %d, stale %d · %d interrupted · eliminations %d, environmental %d (credited %d), duplicates %d (announced %d, received %d, refused %d) · knockbacks %d (friendly %d, self %d, clamped %d) · attributions %d (cleared %d) · score events %d, points %d · after round %d" % [
-		chains.size(), stats.enemy_hits, stats.misses, stats.friendly_hits, stats.self_hits, stats.stale_hits, stats.interrupted,
+	return "chains %d · enemy hits %d, misses %d, friendly %d, self %d, stale %d, protected %d (impacts %d) · %d interrupted · eliminations %d, environmental %d (credited %d), duplicates %d (announced %d, received %d, refused %d) · knockbacks %d (friendly %d, self %d, clamped %d) · attributions %d (cleared %d) · score events %d, points %d · after round %d" % [
+		chains.size(), stats.enemy_hits, stats.misses, stats.friendly_hits, stats.self_hits, stats.stale_hits, stats.protected_hits,
+		stats.protected_impacts, stats.interrupted,
 		stats.eliminations, stats.environmental, stats.environmental_credited, stats.duplicate_deaths, stats.announced, stats.received,
 		stats.bad_announcements, stats.knockbacks, stats.friendly_knockbacks, stats.self_knockbacks, stats.knockback_clamps,
 		attribution.size(), stats.attributions_cleared, stats.score_events, stats.points, stats.after_round]
@@ -187,8 +195,9 @@ static func is_enemy(attacker: String, target: String) -> bool:
 ## PBZ-043: the outcome of a resolved shot (ProjectileFlight result) of `user`. `present`: the
 ## target is a player in the match world; `teammates`: shooter and target share a team. PBZ-044:
 ## `life_since`: host ms at which the target's current life began; a shot fired (`result.fired`)
-## before it is STALE.
-static func outcome_of(user: String, result: Dictionary, present: bool, teammates: bool, life_since := -INF) -> Outcome:
+## before it is STALE. PBZ-055: `protected`: the target is spawn-protected (PROTECTED, before the
+## friendly and stale rules: another player's hit never counts).
+static func outcome_of(user: String, result: Dictionary, present: bool, teammates: bool, life_since := -INF, protected := false) -> Outcome:
 	var kind := int(result.get("kind", -1))
 	var target := str(result.get("target", ""))
 	if (kind != ProjectileFlight.Kind.BODY and kind != ProjectileFlight.Kind.HEAD) or target == "" or bool(result.get("forced", false)):
@@ -197,6 +206,8 @@ static func outcome_of(user: String, result: Dictionary, present: bool, teammate
 		return Outcome.SELF
 	if not present:
 		return Outcome.GONE
+	if protected:
+		return Outcome.PROTECTED
 	if teammates:
 		return Outcome.FRIENDLY
 	return Outcome.STALE if float(result.get("fired", INF)) < life_since else Outcome.ENEMY_HIT
@@ -212,7 +223,7 @@ func _on_shot_resolved(user: String, seq: int, result: Dictionary) -> void:
 	# PBZ-179: a player still loading the arena is not in play: like a departed target (GONE).
 	var present := WorldSync.players.has(target) and MatchArena.in_play(target) and Respawns.alive(target)  # PBZ-179, PBZ-053
 	var outcome := outcome_of(user, result, present, Groups.are_teammates(user, target),
-		float(_life_since.get(target, -INF)))
+		float(_life_since.get(target, -INF)), Respawns.is_protected(target))  # PBZ-055
 	apply(user, outcome, target, int(result.get("kind", -1)) == ProjectileFlight.Kind.HEAD, seq)
 
 
@@ -228,6 +239,7 @@ func apply(user: String, outcome: Outcome, target: String, head: bool, shot := 0
 		Outcome.SELF: stats.self_hits += 1
 		Outcome.GONE: stats.gone_hits += 1
 		Outcome.STALE: stats.stale_hits += 1
+		Outcome.PROTECTED: stats.protected_hits += 1
 	if outcome != Outcome.ENEMY_HIT:
 		if chains.interrupt(user):
 			stats.interrupted += 1
@@ -261,6 +273,9 @@ func _on_impact(user: String, _seq: int, result: Dictionary) -> void:
 		return  # PBZ-051: no pushes outside live play
 	var target := str(result.get("target", ""))
 	if not pushes(user, result, WorldSync.players.has(target) and MatchArena.in_play(target) and Respawns.alive(target)):  # PBZ-179, PBZ-053
+		return
+	if target != user and Respawns.is_protected(target):
+		stats.protected_impacts += 1  # PBZ-055: other players' impacts never push a protected player
 		return
 	var friendly := Groups.are_teammates(user, target)
 	if knock(user, target, result.get("velocity", Vector3.ZERO)) != Vector3.ZERO:
@@ -427,6 +442,8 @@ func _environmental_death(victim: String, cause: StringName) -> String:
 	var attacker := attribution.attacker_of(victim, life)
 	if attacker != "" and not (is_enemy(attacker, victim) and Session.roster.has(attacker)):
 		attacker = ""
+	if Respawns.is_protected(victim):
+		attacker = ""  # PBZ-055: a death while protected is uncredited (GAME.md §11)
 	var event := GameState.host_next_event()
 	stats.environmental += 1
 	if attacker != "":

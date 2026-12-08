@@ -4428,8 +4428,42 @@ func _host_chains() -> bool:
 	_mark("chains_done", signature)
 	var report := (await _mark_wait("chains_report", 20)).split("|")
 	_log("chains: client told of %s" % str(report))
-	return await _step("chains: the client was told of every elimination, as the host announced them, and shows the host's ledger", func() -> bool:
-			return report.size() == 4 and report[0] == ",".join(PackedStringArray(kills)) and report[2] == "0" and report[3] == signature, 1)
+	if not await _step("chains: the client was told of every elimination, as the host announced them, and shows the host's ledger", func() -> bool:
+			return report.size() == 6 and report[0] == ",".join(PackedStringArray(kills)) and report[2] == "0" and report[3] == signature, 1): return false
+	# PBZ-057: the feedback stream: one record per score event of its actor and every chain end, in order, exactly once.
+	var sent: PackedStringArray = CombatFeedback.sent_log.get(client, PackedStringArray())
+	var own: PackedStringArray = CombatFeedback.sent_log.get(mine, PackedStringArray())
+	var expect_client := _feedback_counts(scores, client)
+	var expect_host := _feedback_counts(scores, mine)
+	_log("chains: feedback to the client %d (%s), host's own %d, counts client %s/%s host %s/%s; client got %d, %s" % [sent.size(),
+		",".join(sent.slice(0, 8)), own.size(), str(_line_counts(sent)), str(expect_client), str(_line_counts(own)), str(expect_host),
+		report[4].split(",", false).size(), report[5]])
+	return await _step("chains: hit feedback: every hit, kill and chain end of each player reached it once, in order", func() -> bool:
+			return (report[4] == ",".join(sent) and report[5] == "0/0" and _line_counts(sent) == expect_client and _line_counts(own) == expect_host
+				and int(CombatFeedback.stats.duplicates) == 0), 1)
+
+
+## PBZ-057: [hits, kills] among the score events of `actor`.
+func _feedback_counts(scores: Array, actor: String) -> Array:
+	var counts := [0, 0]
+	for e: Dictionary in scores:
+		if str(e.actor) == actor:
+			if int(e.kind) == BalanceIds.ScoreEvent.HIT:
+				counts[0] += 1
+			elif int(e.kind) == BalanceIds.ScoreEvent.DIRECT_ELIMINATION:
+				counts[1] += 1
+	return counts
+
+
+## PBZ-057: [hit lines, kill lines] of a feedback log (CombatFeedback.describe_record text).
+func _line_counts(lines: PackedStringArray) -> Array:
+	var counts := [0, 0]
+	for line in lines:
+		if line.begins_with("hit "):
+			counts[0] += 1
+		elif line.begins_with("kill"):
+			counts[1] += 1
+	return counts
 
 
 ## PBZ-056: per player [points, hits, headshots, kills, deaths] from the score events and the
@@ -4493,6 +4527,11 @@ func _client_chains() -> bool:
 	Combat.eliminated.connect(func(victim: String, attacker: String, cause: StringName, event: int) -> void:
 		kills.append("%s>%s:%s#%d" % [attacker, victim, cause, event]))
 	WorldSync.player_eliminated.connect(func(user: String, cause: StringName) -> void: deaths.append("%s:%s" % [user, cause]))
+	var feedback_lines: Array = []  # PBZ-057: the feedback that reached this player, as the host describes its records
+	CombatFeedback.feedback.connect(func(entry: Dictionary) -> void:
+		var other := str(entry.other)
+		feedback_lines.append(CombatFeedback.describe_record({type = entry.type, flags = entry.flags, count = entry.count, points = entry.points,
+			event = entry.event, other = (int(Session.roster[other].get("order", 0)) & 0xFF) if other != "" else -1})))
 	Projectiles.shot_result.connect(func(user: String, _seq: int, _result: Dictionary) -> void:
 		if user == mine:
 			own[0] += 1)
@@ -4535,8 +4574,8 @@ func _client_chains() -> bool:
 	while _ledger_signature() != signature and Time.get_ticks_msec() < deadline:
 		await get_tree().process_frame
 	_log("chains: my ledger %s" % _ledger_signature())
-	_mark("chains_report", "%s|%s|%d|%s" % [",".join(PackedStringArray(kills)), ",".join(PackedStringArray(deaths)), int(Combat.stats.bad_announcements),
-		_ledger_signature()])
+	_mark("chains_report", "%s|%s|%d|%s|%s|%d/%d" % [",".join(PackedStringArray(kills)), ",".join(PackedStringArray(deaths)), int(Combat.stats.bad_announcements),
+		_ledger_signature(), ",".join(PackedStringArray(feedback_lines)), int(CombatFeedback.stats.duplicates), int(CombatFeedback.stats.bad)])
 	return true
 
 

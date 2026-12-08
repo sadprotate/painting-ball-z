@@ -12,7 +12,8 @@ extends Control
 ## PBZ-051: a placeholder phase line at the top centre (round, timer, countdown; MatchPhases.hud_text)
 ## until the arcade HUD (PBZ-148). PBZ-053: a placeholder respawn countdown above the centre
 ## ("Respawning in 3", 2, 1, "GO"; Respawns.hud_text). PBZ-056: a placeholder score line at the top right
-## ("Score 12 · Team 30"; ScoreLedger.hud_text) until the arcade HUD.
+## ("Score 12 · Team 30"; ScoreLedger.hud_text) until the arcade HUD. PBZ-057: placeholder hit feedback
+## (HitFeedbackView: hitmarkers, chain counter, point pop-ups, announcements and their sounds).
 
 const NOTICE_SECONDS := 4.0
 const INDICATOR_REFRESH_SEC := 0.25
@@ -30,6 +31,8 @@ var _phase: Label
 var _respawn: Label
 var _protection: Label
 var _score: Label
+## PBZ-057: hitmarkers, chain counter, point pop-ups and announcements.
+var feedback: HitFeedbackView
 
 
 func _ready() -> void:
@@ -42,6 +45,8 @@ func _ready() -> void:
 	_crosshair = _Crosshair.new()
 	_crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	add_child(_crosshair)
+	feedback = HitFeedbackView.new()
+	add_child(feedback)
 	_indicators = UIKit.label("", &"HudLabel")
 	_indicators.position = Vector2(16, 12)
 	_indicators.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -142,8 +147,8 @@ func _on_player_recovered(user_id: String, reason: String) -> void:
 		show_notice("Returned to a spawn point (%s)." % reason)
 
 
-## PBZ-041/049: gameplay eliminations that concern the local player (placeholder text until the kill
-## feed and announcer, PBZ-148); environmental deaths name the credited opponent, if any.
+## PBZ-041/049: gameplay eliminations of the local player (placeholder text until the kill feed and
+## announcer, PBZ-148); environmental deaths name the credited opponent, if any.
 func _on_combat_elimination(victim: String, attacker: String, cause: StringName, _event: int) -> void:
 	var me := Session.local_user_id()
 	var environmental := cause in Combat.ENVIRONMENTAL_CAUSES
@@ -154,8 +159,7 @@ func _on_combat_elimination(victim: String, attacker: String, cause: StringName,
 			show_notice("%s knocked you into the void." % _player_name(attacker))
 		else:
 			show_notice("Eliminated by %s." % _player_name(attacker))
-	elif attacker == me:
-		show_notice(("You knocked %s into the void." if environmental else "You eliminated %s.") % _player_name(victim))
+	# PBZ-057: the local player's own eliminations are announced by HitFeedbackView ("KILL", "RING OUT").
 
 
 func _player_name(user_id: String) -> String:

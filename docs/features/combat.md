@@ -297,6 +297,45 @@ The per-player and team ledgers (PBZ-056) and the feedback stream (PBZ-057) cons
   - eleven events with unique ids, 82 points.
 - ENet chains duel (`host_chains`/`client_chains`, plain and impaired): 46 score events, one per enemy hit (39) and per elimination (7). Unique ids, every part at its configured value, and the elimination ids equal the announced death ids. Totals host 120, client 102, matching the chains played by hand count.
 
+## Feedback stream (PBZ-057)
+
+**Purpose (GAME.md §6, §15, BALANCE.md §7, SCORE-01, UI-05):** every player sees and hears its own hits, kills, ring-outs and removals at once, with distinct markers and sounds, its consecutive-hit counter and its achievements, readable under sustained automatic fire.
+
+**Files:** `game/combat/combat_feedback.gd` (`CombatFeedback` autoload, after `ScoreLedger`), `game/combat/feedback_codec.gd` (`FeedbackCodec`), `ui/hud/feedback_announcer.gd` (`FeedbackAnnouncer`, presentation state), `ui/hud/hit_feedback_view.gd` (`HitFeedbackView`, in `MatchHud`); sounds `hit_body`, `hit_head`, `hit_kill`, `hit_ringout`, `hit_removal` (audio.md).
+
+**Host stream:** one record per score event (`Combat.scored`) to its actor, in the authoritative order:
+- HIT: the shooter's chain after the hit (hits and headshots, from `Combat.chain_changed`) and its milestones (headshot, double hit, triple hit, double headshot), from the event's parts;
+- KILL (direct elimination; "head" when by consecutive headshots) and RING_OUT (credited environmental elimination), with double and triple kill, shutdown (the bounty part of PBZ-058) and revenge;
+- REMOVAL (objective removals, M06) with the actor's successive removals within the multi-kill window.
+
+Objective seconds send nothing. Every chain that ends sends CHAIN_END to its owner: an interruption (a miss, friendly, self or protected hit), an elimination of its target or of its owner, a departure. **Revenge:** a kill or ring-out of the last opponent who eliminated the actor in this arena; taken once. Announcements only: revenge, and every other announcement, adds no points (BALANCE.md §7).
+
+**Delivery:** the host's own records at once; the others batched per frame to their player (`_rpc_feedback`, reliable, 10-byte `FeedbackCodec` records, at most 100 per packet = 1008 bytes encoded). Clients deliver each score event once (a repeated event id is dropped, `stats.duplicates`); chain ends always. Unknown players and malformed batches are refused (`stats.unknown`, `stats.bad`). `CombatFeedback.feedback(entry)` gives the local presentation {type, flags, other (user id), hits, heads, count, points, event}.
+
+**Presentation (placeholders until the arcade HUD, PBZ-148, and the audio production):**
+- hitmarkers around the crosshair, distinct in shape and colour (GAME.md §15: white body, gold headshot, red elimination, never colour alone): body short white ticks (180 ms); headshot longer gold ticks with cardinal marks (260 ms); kill long red strokes in a ring (480 ms); ring-out orange strokes in a dashed ring; removal cyan strokes in a square;
+- a "+N" pop-up beside the crosshair (points of events within 700 ms add up);
+- the consecutive-hit counter under the crosshair while a chain lives ("Chain 3/5 · Heads 1/3 · Bob"; limits from BalanceConfig);
+- the announcement line in the upper third with the other player's name under it: "HEADSHOT", "DOUBLE HIT", "TRIPLE HIT", "DOUBLE HEADSHOT", "KILL", "HEADSHOT KILL", "RING OUT", "DOUBLE KILL", "TRIPLE KILL", "SHUTDOWN", "REVENGE" (combined with " + "), "REMOVAL", "DOUBLE REMOVAL", "TRIPLE REMOVAL". Plain body hits are not announced;
+- one sound per frame, the strongest event's (`Audio.play`, Effects bus).
+
+**Bounded at a high rate (`FeedbackAnnouncer`):** one marker at a time (a stronger one replaces a weaker one, never the reverse); one announcement at a time: the same text again counts up ("HEADSHOT x3"), a more important one replaces a lesser one at once, others wait in a queue of two (the least important dropped beyond it) and shorten the current one to 420 ms (900 ms otherwise). The local player's own eliminations are no longer repeated as a notice (`MatchHud` keeps the notices of its own deaths).
+
+**Authority and recovery:** presentation only, no StateSync section: nothing here changes the game. A host change or a new arena clears the host's chain and revenge memory (Combat clears its chains there too) and the view's state; the stream continues with the new host's events.
+
+**Diagnostics:** F3 "Feedback: sent N (packets N), own N, received N, duplicates N, bad N, unknown N · chain ends N, revenges N"; `CombatFeedback.sent_log` (host: the last 128 records per player, `describe_record` text such as "hit 2/0 double-hit +3 #17 @1").
+
+**Tests:**
+- Unit `test_combat_feedback`: codec round trip (points saturate, event low 32 bits), a full batch in one EOS packet, malformed batches refused; from Combat's outcomes the shooter's records carry the chain and its milestones, the kill its points, then the chain ends; revenge; a miss ends the counter; a credited environmental death is a ring-out; successive removals count up, objective seconds send nothing; a client delivers each event once, chain ends always, unknown players and malformed batches refused; the announcer: 20 body hits at 20/s give no announcement, one marker and one "+20", repeated headshots count up, a kill replaces a lesser line and keeps its marker, the queue stays bounded and the most important waiting line comes next; kill, ring-out and removal lines; five distinct sounds present in the library; the view shows the line, the name, the points and the counter.
+- ENet chains duel (`host_chains`/`client_chains`): everything the host sent the client arrived once and in the same order (hits with their chains, kills, chain ends), the hit and kill records of each player equal its hit and elimination events, the host's own records too, and no duplicate or malformed batch on either side.
+- Not covered: how the markers, lines, counter and sounds look and sound in play, and their readability under fire: HUMAN TEST REQUIRED (no screenshot was taken: a window would disturb the owner's other use of the PC; the arcade HUD replaces this presentation).
+
+**Decisions:** PBZ-057:
+- The stream is built from the authoritative score events and chain changes, not from raw shot results, so feedback never shows an outcome the host did not count (a protected or friendly hit gives no marker) and follows the firing order.
+- Chain ends are explicit records, so the counter never shows a chain the host has already closed.
+- Revenge is an announcement without points (BALANCE.md §7 lists no revenge points; announcements never imply points).
+- Aggregation lives in a scene-free announcer, so its bounds are unit-tested.
+
 ## Networked projectile model (PBZ-178)
 
 **Decision (GAME.md §4.1, CMB-06, CMB-20, NET-12):** paintballs are host-authoritative projectiles with owner-predicted visuals and bounded, shooter-favoured lag compensation. PBZ-038 to PBZ-040 implement it on the prototype below; deviations must be recorded here.

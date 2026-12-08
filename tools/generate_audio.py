@@ -2,7 +2,8 @@
 
 Usage (from the project root):  python tools/generate_audio.py
 Output: assets/audio/ui/*.wav, assets/audio/music/menu_loop.wav, assets/audio/player/*.wav,
-assets/audio/interactions/*.wav, assets/audio/environment/*.wav (16-bit mono PCM).
+assets/audio/interactions/*.wav, assets/audio/environment/*.wav, assets/audio/feedback/*.wav
+(16-bit mono PCM; `python tools/generate_audio.py feedback` writes only the PBZ-057 hit feedback set).
 Then run tools/build_audio_library.gd (Godot) to register new ids in audio/audio_library.tres.
 Deterministic: running it again reproduces identical files. Replace any file at the same
 path (or re-point audio/audio_library.tres) to swap in real assets.
@@ -226,9 +227,33 @@ def environment_sounds():
     write_wav("assets/audio/environment/emitter_hum_loop.wav", [x * 0.5 for x in out], FX_RATE)
 
 
+def feedback_sounds():
+    """Painting Ball Z hit feedback (PBZ-057): distinct placeholder cues for a body hit, a headshot,
+    a kill, a ring-out and an objective removal (replaced by the audio production tasks)."""
+    tick = mix(burst(0.035, 600, 1500, 6500, 0.0005, 0.006, 0.9), ring([(1850, 0.45, 0.018), (3100, 0.2, 0.012)], 0.08))
+    write_wav("assets/audio/feedback/hit_body.wav", tick, FX_RATE)
+    ding = ring([(2350, 0.6, 0.09), (3520, 0.4, 0.07), (4700, 0.2, 0.05)], 0.3)
+    write_wav("assets/audio/feedback/hit_head.wav", mix(scale(tick, 0.6), ding), FX_RATE)
+    chord = ring([(523, 0.5, 0.16), (659, 0.45, 0.15), (784, 0.4, 0.14), (1047, 0.25, 0.1)], 0.5)
+    write_wav("assets/audio/feedback/hit_kill.wav", mix(thump(190, 70, 0.35, 0.08, 1.0), burst(0.08, 610, 300, 5000, 0.001, 0.02, 0.6),
+        delay(scale(chord, 0.7), 0.02)), FX_RATE)
+    fall = sweep(950, 180, 0.42, FX_RATE, 0.7)
+    write_wav("assets/audio/feedback/hit_ringout.wav", mix(fall, burst(0.4, 620, 250, 2200, 0.05, 0.12, 0.35),
+        delay(thump(150, 55, 0.3, 0.07, 0.8), 0.3)), FX_RATE)
+    blip = tone([(1100, 0.6), (2200, 0.15)], 0.07, FX_RATE, 0.8, decay=0.03)
+    blip2 = tone([(1650, 0.6), (3300, 0.15)], 0.1, FX_RATE, 0.8, decay=0.04)
+    write_wav("assets/audio/feedback/hit_removal.wav", mix(blip, delay(blip2, 0.065)), FX_RATE)
+
+
+
 if __name__ == "__main__":
+    import sys
+    if sys.argv[1:] == ["feedback"]:  # only the Painting Ball Z hit feedback set
+        feedback_sounds()
+        sys.exit(0)
     ui_sounds()
     menu_music()
     movement_sounds()
     interaction_sounds()
     environment_sounds()
+    feedback_sounds()

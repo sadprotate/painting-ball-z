@@ -25,6 +25,11 @@
 [ext_resource type="AudioStream" path="res://assets/audio/environment/emitter_hum_loop.wav" id="15_7cl0v"]
 [ext_resource type="AudioStream" path="res://audio/streams/step_concrete.tres" id="16_ihyf1"]
 [ext_resource type="AudioStream" path="res://audio/streams/step_metal.tres" id="17_innq0"]
+[ext_resource type="AudioStream" path="res://assets/audio/feedback/hit_body.wav" id="18_0qo07"]
+[ext_resource type="AudioStream" path="res://assets/audio/feedback/hit_head.wav" id="19_ni27t"]
+[ext_resource type="AudioStream" path="res://assets/audio/feedback/hit_kill.wav" id="20_86pxo"]
+[ext_resource type="AudioStream" path="res://assets/audio/feedback/hit_ringout.wav" id="21_jiekr"]
+[ext_resource type="AudioStream" path="res://assets/audio/feedback/hit_removal.wav" id="22_px7uv"]
 
 [resource]
 script = ExtResource("1")
@@ -45,6 +50,11 @@ extra = Dictionary[StringName, AudioStream]({
 &"door_open": ExtResource("11_eg01u"),
 &"emitter_hum": ExtResource("15_7cl0v"),
 &"flashlight_click": ExtResource("14_5xlbu"),
+&"hit_body": ExtResource("18_0qo07"),
+&"hit_head": ExtResource("19_ni27t"),
+&"hit_kill": ExtResource("20_86pxo"),
+&"hit_removal": ExtResource("22_px7uv"),
+&"hit_ringout": ExtResource("21_jiekr"),
 &"impact_concrete": ExtResource("9_jiekr"),
 &"impact_metal": ExtResource("10_px7uv"),
 &"jump": ExtResource("3_7s8xb"),

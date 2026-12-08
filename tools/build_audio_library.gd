@@ -23,6 +23,12 @@ const SINGLE := {
 	&"switch_click": "interactions/switch_click.wav",
 	&"flashlight_click": "interactions/flashlight_click.wav",
 	&"emitter_hum": "environment/emitter_hum_loop.wav",
+	# PBZ-057: hit feedback (HitFeedbackView).
+	&"hit_body": "feedback/hit_body.wav",
+	&"hit_head": "feedback/hit_head.wav",
+	&"hit_kill": "feedback/hit_kill.wav",
+	&"hit_ringout": "feedback/hit_ringout.wav",
+	&"hit_removal": "feedback/hit_removal.wav",
 }
 const VARIED := {
 	&"step_concrete": ["player/step_concrete_1.wav", "player/step_concrete_2.wav", "player/step_concrete_3.wav", "player/step_concrete_4.wav"],

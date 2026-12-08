@@ -5435,3 +5435,157 @@ func test_score_ledger() -> void:
 	GameState.ids.restore(saved_ids)
 	Session.state = was_state
 	Session.is_host = was_host
+
+
+func test_combat_feedback() -> void:
+	var F := CombatFeedback
+	var T := FeedbackCodec.Type
+	# Codec.
+	var record := {type = T.HIT, flags = FeedbackCodec.FLAG_HEAD | FeedbackCodec.FLAG_DOUBLE_HIT, other = 3, count = FeedbackCodec.pack_chain(4, 2),
+		points = 70000, event = (1 << 33) + 17}
+	var decoded := FeedbackCodec.decode_batch(FeedbackCodec.encode(record))
+	check(decoded.size() == 1 and int(decoded[0].type) == T.HIT and int(decoded[0].flags) == 3 and int(decoded[0].other) == 3
+		and FeedbackCodec.chain_hits(int(decoded[0].count)) == 4 and FeedbackCodec.chain_heads(int(decoded[0].count)) == 2
+		and int(decoded[0].points) == FeedbackCodec.MAX_POINTS and int(decoded[0].event) == 17, "feedback: record round trip (points saturate, event low 32 bits)")
+	var full := PackedByteArray()
+	for i in FeedbackCodec.MAX_PER_PACKET:
+		full.append_array(FeedbackCodec.encode({type = T.CHAIN_END, other = -1}))
+	check(FeedbackCodec.decode_batch(full).size() == FeedbackCodec.MAX_PER_PACKET and var_to_bytes(full).size() + RPC_HEADROOM <= EOS_PACKET_LIMIT,
+		"feedback: a full batch fits one EOS packet (%d bytes)" % var_to_bytes(full).size())
+	var bad_type := FeedbackCodec.encode(record)
+	bad_type[0] = 9
+	check(FeedbackCodec.decode_batch(PackedByteArray()).is_empty() and FeedbackCodec.decode_batch(full.slice(1)).is_empty()
+		and FeedbackCodec.decode_batch(full + FeedbackCodec.encode(record)).is_empty() and FeedbackCodec.decode_batch(bad_type).is_empty(),
+		"feedback: malformed batches refused (empty, partial, too many, unknown type)")
+	# Host: the stream from Combat's outcomes.
+	var saved_ids := GameState.ids.capture()
+	var was_host := Session.is_host
+	var was_state := Session.state
+	var saved_roster := Session.roster.duplicate(true)
+	var saved_teams := Groups.teams.duplicate()
+	var saved_enabled := Groups.config.teams_enabled
+	Session.roster.clear()
+	Session.roster["ua"] = {user_id = "ua", name = "Ann", order = 0, peer_id = 0}
+	Session.roster["ub"] = {user_id = "ub", name = "Bob", order = 1, peer_id = 0}
+	Groups.config.teams_enabled = false
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	GameState.ids.reset()
+	GameState.ids.begin_round()
+	Combat._reset()
+	F._forget()
+	F.sent_log.clear()
+	var b := Balance.active()
+	var E := BalanceIds.ScoreEvent
+	Combat.begin_life("ub")
+	for head: bool in [false, false, false, true, false]:
+		Combat.apply("ua", Combat.Outcome.ENEMY_HIT, "ub", head)
+	var log_a: PackedStringArray = F.sent_log.get("ua", PackedStringArray())
+	var expect := ["hit 1/0 +%d" % b.score_for(E.HIT), "hit 2/0 double-hit +%d" % (b.score_for(E.HIT) + b.score_for(E.DOUBLE_HIT)),
+		"hit 3/0 triple-hit +%d" % (b.score_for(E.HIT) + b.score_for(E.TRIPLE_HIT)), "hit 4/1 head +%d" % (b.score_for(E.HIT) + b.score_for(E.HEADSHOT_BONUS)),
+		"hit 5/0 +%d" % b.score_for(E.HIT), "kill +%d" % b.score_for(E.DIRECT_ELIMINATION), "chain end"]
+	var matched := log_a.size() == expect.size()
+	for i in mini(log_a.size(), expect.size()):
+		matched = matched and log_a[i].begins_with(str(expect[i])) and (i == 6 or log_a[i].ends_with("@1"))
+	check(matched, "feedback: hits carry the chain and milestones, the kill its points, then the chain ends (%s)" % ", ".join(log_a))
+	Combat.begin_life("ua")
+	Combat.begin_life("ub")
+	for i in 5:
+		Combat.apply("ub", Combat.Outcome.ENEMY_HIT, "ua", false)
+	var log_b: PackedStringArray = F.sent_log.get("ub", PackedStringArray())
+	check(log_b.size() >= 2 and log_b[log_b.size() - 2].begins_with("kill") and "revenge" in log_b[log_b.size() - 2] and int(F.stats.revenges) >= 1,
+		"feedback: eliminating the last opponent who eliminated you is a revenge (%s)" % log_b[log_b.size() - 2])
+	Combat.apply("ua", Combat.Outcome.ENEMY_HIT, "ub", false)
+	Combat.apply("ua", Combat.Outcome.MISS, "", false)
+	log_a = F.sent_log.get("ua", PackedStringArray())
+	check(log_a[log_a.size() - 1] == "chain end" and log_a[log_a.size() - 2].begins_with("hit 1/0"), "feedback: a miss ends the counter")
+	Combat.attribution.hit("ub", "ua", GameState.life_of("ub"), Session.host_msec())
+	Combat._environmental_death("ub", &"void")
+	log_a = F.sent_log.get("ua", PackedStringArray())
+	check(log_a[log_a.size() - 1].begins_with("ring-out") and "revenge" in log_a[log_a.size() - 1],
+		"feedback: a credited environmental death is a ring-out (%s)" % log_a[log_a.size() - 1])
+	for i in 2:
+		F._on_scored({id = GameState.host_next_event(), round = GameState.round_id(), kind = E.OBJECTIVE_REMOVAL, actor = "ua", victim = "ub",
+			parts = {E.OBJECTIVE_REMOVAL: 8}, points = 8})
+	var before_seconds := (F.sent_log.get("ua", PackedStringArray()) as PackedStringArray).size()
+	F._on_scored({id = GameState.host_next_event(), round = GameState.round_id(), kind = E.OBJECTIVE_SECOND, actor = "ua", parts = {E.OBJECTIVE_SECOND: 1}, points = 1})
+	log_a = F.sent_log.get("ua", PackedStringArray())
+	check(log_a[log_a.size() - 2].begins_with("removal x1 +8") and log_a[log_a.size() - 1].begins_with("removal x2 +8") and log_a.size() == before_seconds,
+		"feedback: successive removals count up; objective seconds send nothing")
+	# Clients: once per event id, unknown players and malformed batches refused.
+	Session.is_host = false
+	var got: Array = []
+	var on_feedback := func(entry: Dictionary) -> void: got.append(entry)
+	F.feedback.connect(on_feedback)
+	var counted := F.stats.duplicate()
+	var hit := {type = T.HIT, flags = FeedbackCodec.FLAG_HEAD, other = 1, count = FeedbackCodec.pack_chain(2, 1), points = 3, event = 900001}
+	F._rpc_feedback(FeedbackCodec.encode(hit) + FeedbackCodec.encode(hit) + FeedbackCodec.encode({type = T.CHAIN_END, other = -1})
+		+ FeedbackCodec.encode({type = T.CHAIN_END, other = -1}) + FeedbackCodec.encode(hit.merged({other = 7, event = 900002}, true)))
+	F._rpc_feedback(PackedByteArray([1, 2, 3]))
+	F._rpc_feedback("text")
+	check(got.size() == 3 and str(got[0].other) == "ub" and int(got[0].hits) == 2 and int(got[0].heads) == 1 and int(got[1].type) == T.CHAIN_END
+		and int(F.stats.duplicates) == int(counted.duplicates) + 1 and int(F.stats.unknown) == int(counted.unknown) + 1
+		and int(F.stats.bad) == int(counted.bad) + 2, "feedback: a client delivers each event once; chain ends always; unknown players and malformed batches refused")
+	F.feedback.disconnect(on_feedback)
+	# Announcer: aggregation at a high rate.
+	var A := FeedbackAnnouncer.new()
+	var now := 1000
+	for i in 20:
+		A.push({type = T.HIT, flags = 0, hits = (i % 4) + 1, heads = 0, points = 1, other = "ub"}, now)
+		now += 50
+		A.update(now)
+	check(A.announcement == "" and A.marker == FeedbackAnnouncer.Marker.BODY and A.points == 20 and A.chain_hits == 4,
+		"feedback: 20 body hits at 20/s: no announcement, one body marker, +20 in one pop-up, the counter follows")
+	A.push({type = T.HIT, flags = FeedbackCodec.FLAG_HEAD, points = 3}, now)
+	A.push({type = T.HIT, flags = FeedbackCodec.FLAG_HEAD, points = 3}, now + 50)
+	A.push({type = T.HIT, flags = FeedbackCodec.FLAG_HEAD, points = 3}, now + 100)
+	check(A.text() == "HEADSHOT x3" and A.marker == FeedbackAnnouncer.Marker.HEAD, "feedback: repeated headshots count up on one line (%s)" % A.text())
+	now += 150
+	A.push({type = T.KILL, flags = 0, points = 15, other = "ub"}, now)
+	var kill_text := A.text()
+	A.push({type = T.HIT, flags = 0, points = 1}, now + 20)
+	var marker_kept := A.marker == FeedbackAnnouncer.Marker.KILL
+	A.push({type = T.HIT, flags = FeedbackCodec.FLAG_DOUBLE_HIT, points = 3}, now + 40)
+	A.push({type = T.HIT, flags = FeedbackCodec.FLAG_TRIPLE_HIT, points = 4}, now + 60)
+	A.push({type = T.HIT, flags = FeedbackCodec.FLAG_DOUBLE_HEADSHOT | FeedbackCodec.FLAG_HEAD, points = 6}, now + 80)
+	check(kill_text == "KILL" and A.subtitle == "Bob" and marker_kept and A.queue.size() == FeedbackAnnouncer.MAX_QUEUE and int(A.stats.dropped) == 1
+		and int(A.stats.replaced) >= 1, "feedback: a kill replaces a lesser line and keeps its marker; the queue stays bounded (%d)" % A.queue.size())
+	A.update(now + FeedbackAnnouncer.SHOW_MS + 100)
+	check(A.announcement == "DOUBLE HEADSHOT", "feedback: the most important waiting line comes next (%s)" % A.announcement)
+	A.push({type = T.KILL, flags = FeedbackCodec.FLAG_DOUBLE_KILL | FeedbackCodec.FLAG_REVENGE, other = "ub"}, now + 2000)
+	var multi := A.text()
+	A.push({type = T.CHAIN_END}, now + 2010)
+	check(multi == "DOUBLE KILL + REVENGE" and A.chain_hits == 0 and FeedbackAnnouncer.announcement_of({type = T.RING_OUT, flags = 0}).text == "RING OUT"
+		and FeedbackAnnouncer.announcement_of({type = T.KILL, flags = FeedbackCodec.FLAG_HEAD}).text == "HEADSHOT KILL"
+		and FeedbackAnnouncer.announcement_of({type = T.REMOVAL, count = 2}).text == "DOUBLE REMOVAL", "feedback: kill, ring-out and removal lines (%s)" % multi)
+	var sounds := {}
+	for type: int in [T.HIT, T.KILL, T.RING_OUT, T.REMOVAL]:
+		sounds[FeedbackAnnouncer.sound_of(type, 0)] = true
+	sounds[FeedbackAnnouncer.sound_of(T.HIT, FeedbackCodec.FLAG_HEAD)] = true
+	var all_present := true
+	for id: StringName in sounds:
+		all_present = all_present and Audio.has_sound(id)
+	check(sounds.size() == 5 and all_present and FeedbackAnnouncer.sound_of(T.CHAIN_END, 0) == &"", "feedback: five distinct sounds, all in the audio library")
+	# The view shows an entry.
+	var view := HitFeedbackView.new()
+	add_child(view)
+	F.feedback.emit({type = T.KILL, flags = FeedbackCodec.FLAG_HEAD, other = "ub", count = 0, hits = 0, heads = 0, points = 15, event = 0})
+	view._process(0.0)
+	var shown := view._title.text == "HEADSHOT KILL" and view._sub.text == "Bob" and view._points.text == "+15"
+	F.feedback.emit({type = T.HIT, flags = 0, other = "ub", count = 0, hits = 3, heads = 1, points = 1, event = 0})
+	MatchPhases.machine.phase = PhaseMachine.Phase.COMBAT
+	view._process(0.0)
+	var chain := view.chain_text()
+	MatchPhases.machine.phase = PhaseMachine.Phase.NONE
+	check(shown and chain.begins_with("Chain 3/%d · Heads 1/%d · Bob" % [b.hits_to_eliminate, b.headshots_to_eliminate]),
+		"feedback: the view shows the line, the name, the points and the counter (%s)" % chain)
+	view.queue_free()
+	Combat._reset()
+	F._forget()
+	F.sent_log.clear()
+	Groups.teams = saved_teams
+	Groups.config.teams_enabled = saved_enabled
+	Session.roster = saved_roster
+	GameState.ids.restore(saved_ids)
+	Session.state = was_state
+	Session.is_host = was_host

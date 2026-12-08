@@ -5698,10 +5698,10 @@ func test_gen_topology() -> void:
 			var box := GenGeometry.terrain_aabb(terrain)
 			var extent := maxf(box.size.x, box.size.z)
 			var bounds: Dictionary = def["bounds"]
-			var playable := AABB(bounds["center"] - bounds["size"] * 0.5, bounds["size"])
 			if topology["family"] != family or TerrainKit.terrain_error(terrain) != "":
 				problems.append("%s seed %d: wrong family or invalid terrain" % [family, i])
-			if extent < diameter * 0.75 or extent > diameter * 1.3 or not playable.encloses(box):
+			# PBZ-084: the bounds hold the terrain sideways and above; their floor is the void floor.
+			if extent < diameter * T.EXTENT_RANGE.x or extent > diameter * T.EXTENT_RANGE.y or GenHazardStage.boundary_error(terrain, bounds) != "":
 				problems.append("%s seed %d: extent %.1f for diameter %.1f or bounds" % [family, i, extent, diameter])
 			var geo := GenGeometry.of(terrain)
 			for p: Vector3 in def["main_area"]["points"]:
@@ -5828,7 +5828,9 @@ func _mountain_problems(seed_index: int, def: Dictionary, geo: GenGeometry, shar
 			problems.append("%s: spire chain of %d" % [tag, chain.size()])
 		for k in chain.size():
 			var c: Vector3 = (chain[k] as Dictionary)["center"]
-			var ground: Variant = geo.ground_at(c.x, c.z, 80.0, -80.0)
+			# Sampled just off the centre: a segment through a diagonal of the top cap's
+			# triangulation can slip between its triangles.
+			var ground: Variant = geo.ground_at(c.x + 0.013, c.z + 0.007, 80.0, -80.0)
 			if ground == null or absf((ground as Vector3).y - c.y) > 0.06:
 				problems.append("%s: no spire top at %s (%s)" % [tag, c, ground])
 			if k > 0:
@@ -8622,3 +8624,194 @@ func test_arena_look() -> void:
 		and GraphicsSettings.PRESETS.values().all(func(p: Dictionary) -> bool: return OutlinePass.LEVELS.has(p["graphics/outlines"])),
 		"look: the outline pass follows graphics/outlines (off hidden, low depth only, high with creases) with the biome's colour; presets choose a level")
 	look.free()
+
+
+## PBZ-084 (GEN-05, CMB-16; generation.md "Hazards and the void boundary"): the void boundary of
+## every family, lava pool placement and records, the lethal volume, determinism, the fallback
+## and the configuration.
+func test_gen_hazards() -> void:
+	var cfg := Balance.active()
+	var saved_weights := cfg.topology_weights
+	var saved_chance := cfg.lava_chance
+	var saved_pools := cfg.lava_max_pools
+	var H := GenHazardStage
+	var T := GenTopologyStage
+	var problems: PackedStringArray = []
+	var report: PackedStringArray = []
+	var world := MatchWorld.new()
+	var pooled_by_family := {}
+	cfg.lava_chance = 1.0
+	cfg.lava_max_pools = 6
+	for family: String in T.FAMILY_IDS:
+		var weights := PackedFloat64Array()
+		weights.resize(T.FAMILY_IDS.size())
+		weights.fill(0.0)
+		weights[T.FAMILY_IDS.find(family)] = 1.0
+		cfg.topology_weights = weights
+		var gen := ArenaGenerator.standard()
+		var arenas_with := 0
+		var pools := 0
+		for i in 20:
+			var result := gen.generate(GenDescriptor.create(9100 + i * 6151, 2 + i % 7))
+			if not result.ok():
+				problems.append("%s seed %d: %s" % [family, i, result.error])
+				continue
+			var def := result.definition
+			var terrain: Array = def["terrain"]
+			var playable := GenGeometry.bounds_aabb(def["bounds"])
+			var lowest := GenGeometry.lowest_walkable(terrain)
+			var geo := GenGeometry.of(terrain)
+			# Void boundary (CMB-16): ground and the sky above it are inside; below the floor and
+			# beside the bounds is the void (a gameplay elimination), never INVALID.
+			world.playable_bounds = playable
+			var main: Dictionary = def["main_area"]
+			var m: Vector3 = (main["points"] as Array)[0]
+			var ground: Variant = geo.ground_at(m.x, m.z, playable.end.y, playable.position.y)
+			if H.boundary_error(terrain, def["bounds"]) != "" or absf(playable.position.y - (lowest - GenGeometry.VOID_DEPTH)) > 0.003 or ground == null:
+				problems.append("%s seed %d: void floor %.2f for lowest ground %.2f" % [family, i, playable.position.y, lowest])
+				continue
+			var g: Vector3 = ground
+			if world.classify(g + Vector3.UP) != MatchWorld.Zone.INSIDE or world.classify(Vector3(g.x, playable.end.y + 30.0, g.z)) != MatchWorld.Zone.INSIDE \
+					or world.classify(Vector3(g.x, playable.position.y - 0.01, g.z)) != MatchWorld.Zone.VOID \
+					or world.classify(Vector3(playable.end.x + 0.5, g.y + 1.0, g.z)) != MatchWorld.Zone.VOID \
+					or world.classify(Vector3(g.x, lowest - GenGeometry.VOID_DEPTH + 0.05, g.z)) != MatchWorld.Zone.INSIDE:
+				problems.append("%s seed %d: classification around the void floor" % [family, i])
+			# Ramp wedges sink a few centimetres into the floor, so their slopes start just below it.
+			if family in ["open", "irregular", "donut", "temple", "city"] and (playable.position.y > -GenGeometry.VOID_DEPTH + 0.003 or playable.position.y < -GenGeometry.VOID_DEPTH - 0.1):
+				problems.append("%s seed %d: floor-level arena's void floor at %.3f" % [family, i, playable.position.y])
+			# Lava pools.
+			var hazards: Array = def["hazards"]
+			var list_problem := HazardKit.hazards_error(hazards)
+			if list_problem != "":
+				problems.append("%s seed %d: %s" % [family, i, list_problem])
+				continue
+			if not hazards.is_empty():
+				arenas_with += 1
+			pools += hazards.size()
+			var covered := 0.0
+			var access := H.access_points(def["topology"])
+			for k in hazards.size():
+				var pool: Dictionary = hazards[k]
+				var pool_problem := _lava_problem(pool, k, terrain, geo, playable, main, access)
+				if pool_problem != "":
+					problems.append("%s seed %d: %s" % [family, i, pool_problem])
+				for j in k:
+					var other: Dictionary = hazards[j]
+					var a: Vector3 = pool["center"]
+					var b: Vector3 = other["center"]
+					if Vector2(a.x, a.z).distance_to(Vector2(b.x, b.z)) < HazardKit.radius(pool) + HazardKit.radius(other) + H.LAVA_GAP - 0.01:
+						problems.append("%s seed %d: pools %d and %d too close" % [family, i, j, k])
+				covered += HazardKit.area(pool)
+			var diameter: float = def["size"]["diameter"]
+			if covered > H.LAVA_MAX_SHARE * PI * diameter * diameter * 0.25 + 0.01 or hazards.size() > cfg.lava_max_pools:
+				problems.append("%s seed %d: %d pools cover %.0f m²" % [family, i, hazards.size(), covered])
+		pooled_by_family[family] = arenas_with
+		report.append("%s %d/20 (%d pools)" % [family, arenas_with, pools])
+	check(problems.is_empty(), "hazards: void floor VOID_DEPTH below the lowest walkable ground in every family (inside above it, void below and beside, never invalid); lava pools valid, level natural ground under them, a walkable ring around them, clear of the main area, access points and each other, within the area share (%s)%s"
+		% [", ".join(report), "" if problems.is_empty() else ": " + "; ".join(problems.slice(0, 6))])
+	# Mountains have no flat natural ground for lava; donuts, islands and temples little beside
+	# their main area and access points.
+	check(int(pooled_by_family["open"]) >= 15 and int(pooled_by_family["irregular"]) >= 12 and int(pooled_by_family["city"]) >= 4
+		and int(pooled_by_family["donut"]) + int(pooled_by_family["islands"]) + int(pooled_by_family["temple"]) >= 5,
+		"hazards: lava finds sites on open floors, city ground, islands, donuts and temples when selected (%s)" % ", ".join(report))
+	# Determinism, and the default density: some arenas with lava, many without.
+	cfg.lava_chance = saved_chance
+	cfg.lava_max_pools = saved_pools
+	cfg.topology_weights = saved_weights
+	var gen := ArenaGenerator.standard()
+	var first := gen.generate(GenDescriptor.create(424242, 6))
+	var again := ArenaGenerator.standard().generate(GenDescriptor.create(424242, 6))
+	var with_lava := 0
+	var most := 0
+	for i in 40:
+		var result := gen.generate(GenDescriptor.create(31337 + i * 977, 2 + i % 7))
+		if result.ok():
+			var count := (result.definition["hazards"] as Array).size()
+			with_lava += 1 if count > 0 else 0
+			most = maxi(most, count)
+	check(first.ok() and again.ok() and str(first.definition["hazards"]) == str(again.definition["hazards"]) and first.descriptor.signature == again.descriptor.signature,
+		"hazards: the same request places the same hazards (signature equal)")
+	check(with_lava >= 3 and with_lava <= 28 and most <= saved_pools,
+		"hazards: default density: %d of 40 arenas with lava, at most %d pools (the generator may select none)" % [with_lava, most])
+	# The fallback places none; the stage refuses an incomplete configuration.
+	var fallback_ctx := GenContext.create(GenDescriptor.create(5, 4), 0, true, 1000000)
+	fallback_ctx.definition = first.definition.duplicate(true)
+	fallback_ctx.values = cfg.generation_values()
+	var fallback_ok := H.new().run(fallback_ctx) == "" and (fallback_ctx.definition["hazards"] as Array).is_empty()
+	var bare_ctx := GenContext.create(GenDescriptor.create(5, 4), 0, false, 1000000)
+	bare_ctx.definition = first.definition.duplicate(true)
+	var bare_refused := H.new().run(bare_ctx) == "hazard configuration incomplete"
+	var moved_ctx := GenContext.create(GenDescriptor.create(5, 4), 0, false, 1000000)
+	moved_ctx.definition = first.definition.duplicate(true)
+	moved_ctx.values = cfg.generation_values()
+	var moved_bounds: Dictionary = moved_ctx.definition["bounds"]
+	moved_bounds["center"] = (moved_bounds["center"] as Vector3) + Vector3(0.0, 3.0, 0.0)
+	var moved_refused := H.new().run(moved_ctx) == "void floor misplaced"
+	check(fallback_ok and bare_refused and moved_refused, "hazards: the fallback places none; missing configuration and a misplaced void floor reject the candidate")
+	# Records and the lethal volume.
+	var square := [Vector2(-2, -2), Vector2(2, -2), Vector2(2, 2), Vector2(-2, 2)]
+	var lava := HazardKit.lava("lava0", Vector3(10, 1, 0), square.map(func(p: Vector2) -> Vector2: return p + Vector2(10, 0)), 0.5)
+	var bowtie := HazardKit.lava("lava1", Vector3.ZERO, [Vector2(-1, -1), Vector2(1, 1), Vector2(1, -1), Vector2(-1, 1)], 0.5)
+	var odd := lava.duplicate(true)
+	odd["kind"] = "acid rain"
+	var thin := HazardKit.lava("lava2", Vector3.ZERO, [Vector2(0, 0), Vector2(1, 0)], 0.5)
+	var nan_center := lava.duplicate(true)
+	nan_center["center"] = Vector3(NAN, 0, 0)
+	check(HazardKit.hazard_error(lava) == "" and HazardKit.hazard_error(bowtie) != "" and HazardKit.hazard_error(odd) != "" and HazardKit.hazard_error(thin) != ""
+		and HazardKit.hazard_error(nan_center) != "" and HazardKit.hazards_error([lava, lava]) != "" and HazardKit.hazard_error("lava") != "",
+		"hazards: records validated (kind, polygon, simple outline, finite centre, unique ids)")
+	check(HazardKit.lethal_at([lava], Vector3(10, 0.96, 0)).get("id") == "lava0" and HazardKit.lethal_at([lava], Vector3(11.5, 1.25, 1.5)).get("id") == "lava0"
+		and HazardKit.lethal_at([lava], Vector3(10, 1.35, 0)).is_empty() and HazardKit.lethal_at([lava], Vector3(10, 0.45, 0)).is_empty()
+		and HazardKit.lethal_at([lava], Vector3(12.2, 1.0, 0)).is_empty() and is_equal_approx(HazardKit.area(lava), 16.0)
+		and is_equal_approx(HazardKit.horizontal_distance(lava, Vector2(15, 0)), 3.0) and is_zero_approx(HazardKit.horizontal_distance(lava, Vector2(10, 1))),
+		"hazards: the lethal volume spans the footprint from depth below the surface to LETHAL_HEIGHT above it; distances and area")
+	# Configuration: validated and part of the generation profile.
+	var digest := GenProfile.current().digest()
+	cfg.lava_chance = 0.5
+	var changed := GenProfile.current().digest() != digest
+	cfg.lava_chance = 1.5
+	var refused := Array(cfg.validate()).any(func(e: String) -> bool: return e.begins_with("lava_chance"))
+	cfg.lava_chance = saved_chance
+	check(changed and refused and cfg.validate().is_empty(), "hazards: lava_chance and lava_max_pools are validated generation-profile values")
+	world.free()
+
+
+## "" when lava pool `pool` (index `k`) is well placed, otherwise the reason.
+func _lava_problem(pool: Dictionary, k: int, terrain: Array, geo: GenGeometry, playable: AABB, main: Dictionary, access: Array) -> String:
+	var H := GenHazardStage
+	if str(pool["id"]) != "lava%d" % k or str(pool["kind"]) != "lava":
+		return "pool %d id %s" % [k, pool["id"]]
+	var c: Vector3 = pool["center"]
+	var level := c.y - H.LAVA_RAISE
+	var radius := HazardKit.radius(pool)
+	for p: Vector3 in main["points"]:
+		if Vector2(c.x, c.z).distance_to(Vector2(p.x, p.z)) < float(main["radius"]) + radius + H.MAIN_CLEARANCE - 0.01:
+			return "pool %d in the main area" % k
+	for p: Vector3 in access:
+		if Vector3(c.x, level, c.z).distance_to(p) < radius + H.ACCESS_CLEARANCE - 0.01:
+			return "pool %d on an access point %s" % [k, p]
+	var ring := HazardKit.footprint(pool)
+	var step := 0.5
+	var x := c.x - radius
+	while x <= c.x + radius:
+		var z := c.z - radius
+		while z <= c.z + radius:
+			var flat := Vector2(x, z)
+			if Geometry2D.is_point_in_polygon(flat, ring):
+				var hit := geo.segment_hit(Vector3(x, playable.end.y, z), Vector3(x, playable.position.y, z))
+				if hit.is_empty() or absf((hit["normal"] as Vector3).y) < 0.999 or absf((hit["position"] as Vector3).y - level) > 0.021 \
+						or str((terrain[geo.piece_of_face(int(hit["face_index"]))] as Dictionary)["material"]) != "ground":
+					return "pool %d not on level ground at %s" % [k, flat]
+				if HazardKit.lethal_at([pool], Vector3(x, level, z)).is_empty():
+					return "pool %d not lethal on its ground at %s" % [k, flat]
+			z += step
+		x += step
+	for i in 24:
+		var angle := TAU * i / 24.0
+		var outside := Vector2(c.x, c.z) + Vector2(cos(angle), sin(angle)) * (radius + 1.0)
+		var around: Variant = geo.ground_at(outside.x, outside.y, playable.end.y, playable.position.y)
+		if around == null or absf((around as Vector3).y - level) > 0.021:
+			return "pool %d has no walkable ring at %s" % [k, outside]
+		if not HazardKit.lethal_at([pool], Vector3(outside.x, level, outside.y)).is_empty():
+			return "pool %d lethal outside its footprint" % k
+	return ""

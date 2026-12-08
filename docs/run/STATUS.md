@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`83/177 completed | 46.9% | 0 in progress | 0 blocked | 94 pending | human validation pending: 57 tasks`
+`84/177 completed | 47.5% | 0 in progress | 0 blocked | 93 pending | human validation pending: 58 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 83 | |
+| Completed | 84 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 94 | Includes deferred tasks |
+| Pending (remaining) | 93 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 57 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 58 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 46.9% | |
+| Overall completion | 47.5% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M04 |
-| Current task | PBZ-084 |
-| Last completed task | PBZ-083 |
-| Next eligible task | PBZ-084 |
+| Current task | PBZ-085 |
+| Last completed task | PBZ-084 |
+| Next eligible task | PBZ-085 |
 | Latest checkpoint commit | M04 checkpoint (recorded with PBZ-078; regression on `08a45ef`; Milestones "M04") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -52,14 +52,14 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M02 | Movement and player representation | 15 | 15 | 100.0% |
 | M03 | Weapons and combat primitives | 23 | 23 | 100.0% |
 | M04 | Session lifecycle and economy | 23 | 23 | 100.0% |
-| M05 | Procedural generation foundation | 20 | 10 | 50.0% |
+| M05 | Procedural generation foundation | 20 | 11 | 55.0% |
 | M06 | Hazards, portals and objectives | 19 | 0 | 0.0% |
 | M07 | Multiplayer recovery and integration | 12 | 0 | 0.0% |
 | M08 | Presentation, art and interface | 21 | 0 | 0.0% |
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **83** | **46.9%** |
+| **Total** | | **177** | **84** | **47.5%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -156,8 +156,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-080 | M05 | PBZ-079 | GEN-06, GEN-11 | completed | unit test_gen_topology (islands: tops, bridge connectivity and continuity, ramp allowance, stone gaps/steps, void share) PASS; 300-seed sweep all first-candidate; related generation tests PASS; compile 236/0; arena map reviewed | `00d8aed` | HUMAN TEST REQUIRED: island traversal feel, bridge/ramp readability and stone jumps in play (after instantiation PBZ-088) |
 | PBZ-081 | M05 | PBZ-080 | GEN-06, GEN-11 | completed | unit test_terrain_kit/test_terrain_collision (masked heightfield) PASS; unit test_gen_topology (soft/rough: slope limit, slide share, relief, surface height, mesas, tiers, spires) PASS; 200-seed sweeps per family; related generation tests PASS; compile 237/0; arena maps reviewed | `d9b8991` | HUMAN TEST REQUIRED: slide feel on soft slopes, mesa tier jumps and spire parkour in play (after instantiation PBZ-088) |
 | PBZ-082 | M05 | PBZ-081 | GEN-06 | completed | test_gen_topology (temple, city, perforated open) and related generation/terrain tests PASS; 120-seed sweeps per family clean; compile 239/0 | `1590f06` | Human check of temple and city readability, stair feel and passage use in play (M11 playtest) |
-| PBZ-083 | M05 | PBZ-082 | GEN-06 | completed | test_arena_look and settings/graphics tests PASS; shaders compile headlessly; compile 242/0; arena_map --look palette previews reviewed | (this commit) | In-game GPU render review of the five biome looks (toon bands, outlines, sky, planet, cloud sea, fog): NOT RUN, headless-only runs; due with PBZ-088/PBZ-180; subjective look HUMAN TEST REQUIRED |
-| PBZ-084 | M05 | PBZ-083 | GEN-05, CMB-16 | pending | — | — | — |
+| PBZ-083 | M05 | PBZ-082 | GEN-06 | completed | test_arena_look and settings/graphics tests PASS; shaders compile headlessly; compile 242/0; arena_map --look palette previews reviewed | `48cdc3a` | In-game GPU render review of the five biome looks (toon bands, outlines, sky, planet, cloud sea, fog): NOT RUN, headless-only runs; due with PBZ-088/PBZ-180; subjective look HUMAN TEST REQUIRED |
+| PBZ-084 | M05 | PBZ-083 | GEN-05, CMB-16 | completed | test_gen_hazards, test_gen_topology and generation/balance tests PASS; compile 244/0; 120-seed sweeps per family all generated; arena_map lava preview reviewed | (this commit) | In-game lava contact/attribution (PBZ-099), lava and void look (PBZ-088/PBZ-180), hazard density and pool size: HUMAN TEST REQUIRED |
 | PBZ-085 | M05 | PBZ-084 | GEN-05, EQ-07 | pending | — | — | — |
 | PBZ-086 | M05 | PBZ-085 | GEN-05, GEN-11 | pending | — | — | — |
 | PBZ-087 | M05 | PBZ-086 | GEN-04 | pending | — | — | — |
@@ -357,6 +357,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-081 | GEN-06, GEN-11 | unit `test_terrain_kit` and `test_terrain_collision` with a rotated masked heightfield (closed, exact volume, refusals of bad masks, collision equals mesh, ray through the hole misses) PASS; unit `test_gen_topology` extended to soft and rough mountains (24 seeds each: valid terrain, extent, bounds, main area, ramp feet, masked heightfield within its slope limit; soft slide share ≥ 0.25 at 10° and relief ≥ 0.04 × diameter, surface_height equals ray-traced ground; rough at least one mesa, summits and spire tops on their records, tier rises single jumps, spire gaps and rises in range; default weights now over six families) PASS; 200-seed sweeps per family: soft all generated (2 candidates retried as too flat, slide share median 0.56), rough all first-candidate with 1–6 mesas and 163 spire chains, about 38/45 ms per arena; `test_gen_streams`, `test_gen_stages`, `test_gen_selection` PASS; compile 237/0; visual: `tools/arena_map.gd` contact sheets (soft and rough, 2, 5, 6 and 7 players) reviewed | PASS |
 | PBZ-082 | GEN-06 | unit `test_gen_topology` with temple and city families and perforated open floors (connected masked floor, open holes, temple modules reachable on the geometry, stairs and ramps climbable step by step, bridges continuous, passages clear); `test_gen_streams`, `test_gen_stages`, `test_gen_selection`, `test_gen_descriptor`, `test_terrain_kit`, `test_terrain_collision` PASS; compile 239/0; 120-seed sweeps per family (temple, city, open) all on the first candidate with no problem; visual: `tools/arena_map.gd` contact sheets reviewed | PASS |
 | PBZ-083 | GEN-06 | unit `test_arena_look` (toon, sky and outline shaders compile in the headless renderer; one profile per biome; every generator material key styled; toon-only terrain in every biome; outline darker than surfaces; sun elevation and shadows; environment sky, ambient, grading, fog and graphics settings; outline pass follows `graphics/outlines` live), `test_graphics_presets`, `test_settings_registry`, `test_settings_window`, `test_settings_migration` PASS; compile 242/0; visual: `tools/arena_map.gd --look` palette previews of all five biomes reviewed; in-game GPU render NOT RUN (headless-only runs) | PASS |
+| PBZ-084 | GEN-05, CMB-16 | unit `test_gen_hazards` (20 seeds per family with lava forced: void floor 15 m below the lowest walkable surface, MatchWorld.classify inside/void/sky around it; lava records valid, level natural ground under every 0.5 m footprint point, walkable ring, clear of main area, access points and each other, area share; determinism; default density 3–28 of 40; fallback none; record and lethal-volume limits; profile digest and validation); `test_gen_topology` (bounds via boundary_error, extent contract), gen_stages, gen_streams, gen_selection, gen_descriptor, arena_look, balance tests PASS; compile 244/0; 120-seed sweeps per family all generated (islands 4 extent retries, irregular retries 18 → 0); arena_map --lava-chance=1 preview reviewed | PASS |
 
 ## Technical decisions
 
@@ -447,6 +448,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-081 | Mountains on one masked heightfield (TerrainKit mask added: seamless single collision shape, any outline, holes for later families); relief under a rim cone and scaled globally to the slope limit (soft 36°, rough 32°): walkable everywhere by construction; soft worlds below 25 % slideable surface are rejected (≈1 %); rough mesas on flattened pads placed along a direction between the main pad and the outline (disc sampling left 10–15 % of worlds without mesas), tiers 1–1.5 m single jumps, spire chains as optional parkour; tier outlines drop points closer than 15 cm. |
 | PBZ-082 | Temples and cities on one masked flat floor, cut only by connectivity-preserving removal; temple access guaranteed on the module graph and tested independently on the geometry; city lanes never fully cut, roof access kept off passages and bridges; real step stairs with treads on a 2 mm grid (sweep found sub-millimetre slits); perforated floor as an open-family variant, not a ninth family; small cities narrow streets before shrinking blocks. |
 | PBZ-083 | Screen-space outline pass (depth Laplacian plus normal creases) instead of inverted hulls (flat-shaded generated meshes would tear), with an Outlines graphics setting (off/low/high) in the presets; procedural world-space toon detail (no UVs, no textures); colour ambient, no reflections, linear tone mapping for authored cel colours; look values in BiomeLooks, not BalanceConfig; lighting totals lowered and snow structures made slate after the palette preview. |
+| PBZ-084 | Void floor = 15 m below the lowest walkable surface (bounds are the death boundary, consistent ring-out depth); lava only on level natural ground with a 2 m walkable ring, off main area and access points, none in mountains; lava_chance 0.35 and lava_max_pools 4 in the generation profile (BALANCE.md §9); topology stage enforces the 0.75–1.3 extent contract; clipped terrace outlines cleaned (FlatTopologies.clean_ring) |
 
 ## Outstanding questions
 

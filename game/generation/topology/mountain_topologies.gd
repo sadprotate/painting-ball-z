@@ -622,13 +622,7 @@ static func _circle_inside(points: Array, centre: Vector2, radius: float) -> boo
 
 ## The ring without points closer than MIN_EDGE to their predecessor (closing edge included).
 static func _clean(points: Array) -> Array:
-	var out: Array = []
-	for p: Vector2 in points:
-		if out.is_empty() or p.distance_to(out[-1]) >= MIN_EDGE:
-			out.append(p)
-	while out.size() > 3 and (out[0] as Vector2).distance_to(out[-1]) < MIN_EDGE:
-		out.pop_back()
-	return out
+	return FlatTopologies.clean_ring(points, MIN_EDGE)
 
 
 ## Smallest distance from `centre` to the polygon's edges.

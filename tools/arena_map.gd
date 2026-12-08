@@ -10,8 +10,13 @@ extends SceneTree
 ## toon materials instead: top and side colours, the three light bands with sun shadows, the ambient
 ## tint and outlines at height steps, over the biome's abyss colour. A palette and contrast preview
 ## from above, not the in-game render (the shaders run only on the GPU).
+## PBZ-084: lava pools (HazardKit lethal surfaces) are drawn in orange in both modes, where the top
+## surface lies in their lethal volume; `--lava-chance=<0..1>` overrides the profile's lava chance
+## for the preview (the arenas then differ from the standard profile's).
 
 const BACKGROUND := Color(0.08, 0.1, 0.22)
+const LAVA := Color(1.0, 0.42, 0.05)
+const LAVA_CORE := Color(1.0, 0.82, 0.2)
 
 
 func _init() -> void:
@@ -28,6 +33,9 @@ func _init() -> void:
 	var look := str(args.get("look", ""))
 	var cfg := Balance.active()
 	var saved := cfg.topology_weights
+	var saved_lava := cfg.lava_chance
+	if args.has("lava-chance"):
+		cfg.lava_chance = clampf(float(args["lava-chance"]), 0.0, 1.0)
 	var sheet := Image.create(px * seeds, px * families.size(), false, Image.FORMAT_RGB8)
 	sheet.fill(BACKGROUND)
 	for row in families.size():
@@ -52,6 +60,7 @@ func _init() -> void:
 				_draw_look(sheet, result.definition, Vector2i(column * px, row * px), px, str(result.definition["biome"]) if look == "auto" else look)
 			print("%s seed %d: %s" % [families[row], first + column, result.descriptor.describe()])
 	cfg.topology_weights = saved
+	cfg.lava_chance = saved_lava
 	var error := sheet.save_png(out)
 	print("arena map %s (%s)" % [out, error_string(error)])
 	quit()
@@ -80,6 +89,7 @@ func _draw(sheet: Image, def: Dictionary, origin: Vector2i, px: int) -> void:
 	for cell: Vector2i in heights:
 		var t := clampf((float(heights[cell]) - low) / (high - low), 0.0, 1.0)
 		sheet.set_pixel(origin.x + cell.x, origin.y + cell.y, Color(0.2 + 0.75 * t, 0.3 + 0.65 * t, 0.2 + 0.55 * t))
+	_draw_lava(sheet, def, origin, heights, to_world)
 	var mark := func(p: Vector3, colour: Color, r: int) -> void:
 		var cx := int((p.x - centre.x) / span * px + px * 0.5)
 		var cy := int((p.z - centre.z) / span * px + px * 0.5)
@@ -143,6 +153,8 @@ func _draw_look(sheet: Image, def: Dictionary, origin: Vector2i, px: int, biome:
 				var level := 0.6 * smoothstep(0.035, 0.085, lit) + 0.4 * smoothstep(0.425, 0.475, lit)
 				colour = Color(base.r * (ambient.r + sun_light.r * level), base.g * (ambient.g + sun_light.g * level), base.b * (ambient.b + sun_light.b * level)).linear_to_srgb()
 			sheet.set_pixel(origin.x + x, origin.y + y, colour)
+	_draw_lava(sheet, def, origin, heights, func(x: int, y: int) -> Vector2:
+		return Vector2(centre.x + (x + 0.5 - px * 0.5) / px * span, centre.z + (y + 0.5 - px * 0.5) / px * span))
 	var outline: Color = profile["outline"]
 	for cell: Vector2i in heights:
 		for step: Vector2i in [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)]:
@@ -152,3 +164,18 @@ func _draw_look(sheet: Image, def: Dictionary, origin: Vector2i, px: int, biome:
 			if not heights.has(other) or float(heights[other]) < float(heights[cell]) - 0.45:
 				sheet.set_pixel(origin.x + cell.x, origin.y + cell.y, outline)
 				break
+
+
+## Orange where a tile's top surface lies in a lava pool's lethal volume (a brighter core inside).
+func _draw_lava(sheet: Image, def: Dictionary, origin: Vector2i, heights: Dictionary, to_world: Callable) -> void:
+	var hazards: Array = def.get("hazards", [])
+	if hazards.is_empty():
+		return
+	for cell: Vector2i in heights:
+		var w: Vector2 = to_world.call(cell.x, cell.y)
+		var pool := HazardKit.lethal_at(hazards, Vector3(w.x, float(heights[cell]), w.y))
+		if not pool.is_empty():
+			var inside := HazardKit.horizontal_distance(pool, w) < 0.001 and HazardKit.footprint(pool).size() > 0
+			var c: Vector3 = pool["center"]
+			var core := Vector2(c.x, c.z).distance_to(w) < HazardKit.radius(pool) * 0.45
+			sheet.set_pixel(origin.x + cell.x, origin.y + cell.y, LAVA_CORE if core and inside else LAVA)

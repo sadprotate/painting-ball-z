@@ -260,6 +260,18 @@ static func disc_point(r: GenRandom, limit: float) -> Vector2:
 	return Vector2(cos(a), sin(a)) * radius
 
 
+## The ring without points closer than `min_edge` to their predecessor (closing edge included):
+## clipping can leave nearly coincident corners, which a prism refuses as a degenerate edge.
+static func clean_ring(points: Array, min_edge: float) -> Array:
+	var out: Array = []
+	for p: Vector2 in points:
+		if out.is_empty() or p.distance_to(out[-1]) >= min_edge:
+			out.append(p)
+	while out.size() > 3 and (out[0] as Vector2).distance_to(out[-1]) < min_edge:
+		out.pop_back()
+	return out
+
+
 ## True if a circle at `centre` with `radius` keeps `gap` from every occupied circle.
 static func free_spot(occupied: Array, centre: Vector2, radius: float, gap: float) -> bool:
 	for o: Array in occupied:
@@ -360,7 +372,11 @@ static func _terrace(terrain: Array, floor_ring: PackedVector2Array, centre: Vec
 	var clipped := Geometry2D.intersect_polygons(PackedVector2Array(star), half)
 	if clipped.size() != 1 or clipped[0].size() < 3 or clipped[0].size() > TerrainKit.MAX_POLYGON_POINTS:
 		return null
-	var polygon: PackedVector2Array = clipped[0]
+	# PBZ-084: corners the clip left nearly coincident are dropped (they made ~15 % of irregular
+	# candidates fail the prism check and retry).
+	var polygon := PackedVector2Array(clean_ring(Array(clipped[0]), MountainTopologies.MIN_EDGE))
+	if polygon.size() < 3:
+		return null
 	var edge := 0.0
 	for k in polygon.size():
 		var a := polygon[k]

@@ -15,6 +15,10 @@ const FAMILY_IDS: Array[String] = ["open", "irregular", "donut", "islands", "sof
 const GROUND_SURFACE := {"grassland": "grass", "snow": "snow", "rocky": "rock", "alien": "alien", "cloud": "cloud"}
 const STRUCTURE_SURFACE := "stone"
 const FALLBACK_FAMILY := "open"
+## PBZ-084: the built terrain's horizontal extent must lie within this range × the selected
+## diameter (the size class contract); otherwise the candidate is rejected and the next attempt
+## tried (an island cluster that lost its unbridgeable satellites can end up too small).
+const EXTENT_RANGE := Vector2(0.75, 1.3)
 
 
 func _init() -> void:
@@ -64,6 +68,11 @@ func run(ctx: GenContext) -> String:
 	var terrain_problem := TerrainKit.terrain_error(terrain)
 	if terrain_problem != "":
 		return terrain_problem
+	var box := GenGeometry.terrain_aabb(terrain)
+	var extent := maxf(box.size.x, box.size.z)
+	var diameter := float(size["diameter"])
+	if extent < diameter * EXTENT_RANGE.x or extent > diameter * EXTENT_RANGE.y:
+		return "%s extent %.1f m for a %.1f m arena" % [family, extent, diameter]
 	ctx.definition["bounds"] = GenGeometry.playable_bounds(terrain)
 	ctx.note("topology %s · %d pieces" % [family, terrain.size()])
 	return ""

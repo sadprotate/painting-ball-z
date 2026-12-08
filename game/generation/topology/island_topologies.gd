@@ -360,13 +360,13 @@ static func _link(x: Dictionary, y: Dictionary) -> Array:
 	var cx: Vector2 = x["center"]
 	var cy: Vector2 = y["center"]
 	var dir := (cy - cx).normalized()
-	var a := cx + dir * _boundary(x["points"], dir)
-	var b := cy - dir * _boundary(y["points"], -dir)
+	var a := cx + dir * boundary(x["points"], dir)
+	var b := cy - dir * boundary(y["points"], -dir)
 	return [maxf((b - a).dot(dir), 0.0), a, b]
 
 
 ## Distance from the origin to the star-shaped outline `points` along the unit direction `dir`.
-static func _boundary(points: Array, dir: Vector2) -> float:
+static func boundary(points: Array, dir: Vector2) -> float:
 	var far := dir * 10000.0
 	var best := 0.0
 	for k in points.size():

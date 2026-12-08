@@ -28,6 +28,8 @@ static func builders() -> Dictionary:
 		"irregular": FlatTopologies.irregular,
 		"donut": FlatTopologies.donut,
 		"islands": IslandTopologies.islands,
+		"soft_mountains": MountainTopologies.soft_mountains,
+		"rough_mountains": MountainTopologies.rough_mountains,
 	}
 
 

@@ -9,7 +9,10 @@ extends RefCounted
 ##   - prism: a simple polygon `points` (local x, z; either orientation) extruded from `bottom` to
 ##     `top` (local y): irregular floors, island plates, ring segments, walls;
 ##   - heightfield: `nx` × `nz` cells of `cell` metres centred on `pos`, `heights` per grid point
-##     (row-major, (nx + 1) × (nz + 1), local y) above a flat `base`: hills and mountains.
+##     (row-major, (nx + 1) × (nz + 1), local y) above a flat `base`: hills and mountains. An
+##     optional `mask` (PBZ-081; row-major nx × nz bytes, 1 = cell present) cuts the grid to any
+##     outline: absent cells have no surface, the present ones are closed by skirts and a base of
+##     their own (cells may not touch only at a corner: the surface would not be a manifold).
 ## Every piece also has `yaw` (radians about +Y), `surface` (SurfaceLibrary id: footsteps, ice),
 ## `material` (visual key resolved by the biome profile, PBZ-083) and optionally `acoustic`. Constructors quantize every
 ## number to QUANTUM, so a piece keeps exactly the values its signature encodes.
@@ -60,12 +63,15 @@ static func prism(pos: Vector3, points: Array, bottom: float, top: float, yaw :=
 
 
 static func heightfield(pos: Vector3, nx: int, nz: int, cell: float, heights: PackedFloat64Array, base: float, yaw := 0.0,
-		surface := "concrete", material := "ground") -> Dictionary:
+		surface := "concrete", material := "ground", mask := PackedByteArray()) -> Dictionary:
 	var quantized := PackedFloat64Array()
 	for h in heights:
 		quantized.append(q(h))
-	return {"kind": "heightfield", "pos": qv(pos), "nx": nx, "nz": nz, "cell": q(cell), "heights": quantized, "base": q(base),
+	var piece := {"kind": "heightfield", "pos": qv(pos), "nx": nx, "nz": nz, "cell": q(cell), "heights": quantized, "base": q(base),
 		"yaw": q(yaw), "surface": surface, "material": material}
+	if not mask.is_empty():
+		piece["mask"] = mask
+	return piece
 
 
 ## Why `piece` is not a valid terrain piece ("" when it is).
@@ -125,6 +131,9 @@ static func triangle_count(piece: Dictionary) -> int:
 		"heightfield":
 			var nx: int = piece.nx
 			var nz: int = piece.nz
+			if piece.has("mask"):
+				var counts := _mask_counts(piece.mask, nx, nz)
+				return 4 * counts.x + 2 * counts.y
 			return 2 * nx * nz + 4 * (nx + nz) + 2 * (nx + nz)
 	return 0
 
@@ -280,10 +289,45 @@ static func _heightfield_error(p: Dictionary) -> String:
 		lowest = minf(lowest, h)
 	if not _number(p.get("base"), -MAX_SIZE, MAX_SIZE) or float(p.base) > lowest - MIN_SIZE:
 		return "heightfield base must lie below every height"
+	if p.has("mask"):
+		var mask: Variant = p.mask
+		if not (mask is PackedByteArray) or (mask as PackedByteArray).size() != nx * nz:
+			return "heightfield mask needs nx × nz cells"
+		var cells: PackedByteArray = mask
+		var present := 0
+		for value in cells:
+			if value > 1:
+				return "heightfield mask values must be 0 or 1"
+			present += value
+		if present == 0:
+			return "heightfield mask has no cell"
+		for j in int(nz) - 1:
+			for i in int(nx) - 1:
+				var a := cells[j * nx + i]
+				var b := cells[j * nx + i + 1]
+				if a != b and cells[(j + 1) * nx + i] == b and cells[(j + 1) * nx + i + 1] == a:
+					return "heightfield mask cells touch only at a corner"
 	return ""
 
 
+## Masked heightfield: Vector2i(present cells, boundary cell edges).
+static func _mask_counts(mask: PackedByteArray, nx: int, nz: int) -> Vector2i:
+	var present := 0
+	var edges := 0
+	for j in nz:
+		for i in nx:
+			if mask[j * nx + i] == 0:
+				continue
+			present += 1
+			edges += int(j == 0 or mask[(j - 1) * nx + i] == 0) + int(j == nz - 1 or mask[(j + 1) * nx + i] == 0) \
+				+ int(i == 0 or mask[j * nx + i - 1] == 0) + int(i == nx - 1 or mask[j * nx + i + 1] == 0)
+	return Vector2i(present, edges)
+
+
 static func _heightfield_triangles(out: PackedVector3Array, piece: Dictionary) -> void:
+	if piece.has("mask"):
+		_masked_heightfield_triangles(out, piece)
+		return
 	var nx: int = piece.nx
 	var nz: int = piece.nz
 	var cell: float = piece.cell
@@ -323,6 +367,48 @@ static func _heightfield_triangles(out: PackedVector3Array, piece: Dictionary) -
 		var edge := low_b - low_a
 		_quad(out, low_a, low_b, top_b, top_a, Vector3(edge.z, 0.0, -edge.x))
 		_tri(out, centre, low_a, low_b, Vector3.DOWN)
+
+
+## A masked heightfield: per present cell its two top triangles (same diagonal as the full grid),
+## two base triangles and a skirt on every side whose neighbour is absent: a closed surface.
+static func _masked_heightfield_triangles(out: PackedVector3Array, piece: Dictionary) -> void:
+	var nx: int = piece.nx
+	var nz: int = piece.nz
+	var cell: float = piece.cell
+	var heights: PackedFloat64Array = piece.heights
+	var base: float = piece.base
+	var mask: PackedByteArray = piece.mask
+	var x0 := -nx * cell * 0.5
+	var z0 := -nz * cell * 0.5
+	for j in nz:
+		for i in nx:
+			if mask[j * nx + i] == 0:
+				continue
+			var xa := x0 + i * cell
+			var xb := xa + cell
+			var za := z0 + j * cell
+			var zb := za + cell
+			var row := j * (nx + 1) + i
+			var v00 := Vector3(xa, heights[row], za)
+			var v10 := Vector3(xb, heights[row + 1], za)
+			var v01 := Vector3(xa, heights[row + nx + 1], zb)
+			var v11 := Vector3(xb, heights[row + nx + 2], zb)
+			var b00 := Vector3(xa, base, za)
+			var b10 := Vector3(xb, base, za)
+			var b01 := Vector3(xa, base, zb)
+			var b11 := Vector3(xb, base, zb)
+			_tri(out, v00, v10, v11, Vector3.UP)
+			_tri(out, v00, v11, v01, Vector3.UP)
+			_tri(out, b00, b11, b10, Vector3.DOWN)
+			_tri(out, b00, b01, b11, Vector3.DOWN)
+			if j == 0 or mask[(j - 1) * nx + i] == 0:
+				_quad(out, b00, b10, v10, v00, Vector3.FORWARD)
+			if j == nz - 1 or mask[(j + 1) * nx + i] == 0:
+				_quad(out, b01, b11, v11, v01, Vector3.BACK)
+			if i == 0 or mask[j * nx + i - 1] == 0:
+				_quad(out, b00, b01, v01, v00, Vector3.LEFT)
+			if i == nx - 1 or mask[j * nx + i + 1] == 0:
+				_quad(out, b10, b11, v11, v10, Vector3.RIGHT)
 
 
 static func _box_corners(lo: Vector3, hi: Vector3) -> PackedVector3Array:

@@ -5659,13 +5659,17 @@ func test_score_ledger() -> void:
 ## PBZ-080 (GEN-06, GEN-11): floating islands: ground at every island top, every island joined by
 ## continuous bridges (ramps within their slope), stone routes with jumpable gaps and steps, and
 ## mostly void around them.
+## PBZ-081 (GEN-06, GEN-11): soft and rough mountains: one masked heightfield within its slope limit
+## (walkable everywhere), soft worlds largely sloped enough to slide, rough worlds with ramped
+## mesas whose higher tiers are single jumps and rising spire chains.
 func test_gen_topology() -> void:
 	var cfg := Balance.active()
 	var saved := cfg.topology_weights
 	var T := GenTopologyStage
 	var problems: PackedStringArray = []
 	var report: PackedStringArray = []
-	for family: String in ["open", "irregular", "donut", "islands"]:
+	var slide_shares: Array[float] = []
+	for family: String in ["open", "irregular", "donut", "islands", "soft_mountains", "rough_mountains"]:
 		var weights := PackedFloat64Array()
 		weights.resize(T.FAMILY_IDS.size())
 		weights.fill(0.0)
@@ -5718,6 +5722,10 @@ func test_gen_topology() -> void:
 							misses += 1
 					if misses < 12:
 						problems.append("donut seed %d: central void covered (%d of 24 rays missed)" % [i, misses])
+				"soft_mountains", "rough_mountains":
+					problems.append_array(_mountain_problems(i, def, geo, slide_shares))
+					variety[topology.get("layout", (topology.get("mesas", []) as Array).size())] = true
+					features += int(topology.get("hills", 0)) + (topology.get("mesas", []) as Array).size() + (topology.get("spires", []) as Array).size()
 				"islands":
 					problems.append_array(_island_problems(i, def, geo))
 					variety[(topology["islands"] as Array).size()] = true
@@ -5728,7 +5736,11 @@ func test_gen_topology() -> void:
 			problems.append("%s shows no variation (%d variants, %d features)" % [family, variety.size(), features])
 	cfg.topology_weights = saved
 	print("INFO topology: %s" % " · ".join(report))
-	check(problems.is_empty(), "topology: open, irregular, donut and island arenas are valid, sized, bounded, with ground at their main area and ramp feet on their floor, islands bridged and routes jumpable, and varied (%s | %s)"
+	var mean_share := 0.0
+	for share in slide_shares:
+		mean_share += share / slide_shares.size()
+	report.append("soft slide share %.2f" % mean_share)
+	check(problems.is_empty(), "topology: open, irregular, donut, island and mountain arenas are valid, sized, bounded, with ground at their main area and ramp feet on their floor, islands bridged and routes jumpable, mountains walkable with jumpable tiers and spires, and varied (%s | %s)"
 		% [" · ".join(report), "; ".join(problems.slice(0, 6))])
 	# Default weights: only implemented families, in proportion.
 	var counts := {}
@@ -5751,6 +5763,65 @@ func test_gen_topology() -> void:
 	check(fb.status == GenResult.Status.FALLBACK and fb.definition["topology"]["family"] == "open" and fb.definition["topology"]["shape"] == "round"
 		and (fb.definition["terrain"] as Array).size() == 1 and fb.definition["topology"]["mounds"] == 0,
 		"topology: the fallback is the plain round open floor")
+
+
+## Mountain arena checks (PBZ-081) for one generated definition; empty when it is sound. Appends the
+## share of soft surfaces steep enough to slide (SLIDE_SLOPE_DEG) to `shares`.
+func _mountain_problems(seed_index: int, def: Dictionary, geo: GenGeometry, shares: Array[float]) -> PackedStringArray:
+	var problems: PackedStringArray = []
+	var M := MountainTopologies
+	var topology: Dictionary = def["topology"]
+	var tag := "%s seed %d" % [topology["family"], seed_index]
+	var ground_piece: Dictionary = {}
+	for piece: Dictionary in def["terrain"]:
+		if piece["kind"] == "heightfield" and piece.has("mask"):
+			ground_piece = piece
+	if ground_piece.is_empty():
+		return PackedStringArray(["%s: no masked heightfield" % tag])
+	var grid := M.grid_of(ground_piece)
+	var heights: PackedFloat64Array = ground_piece["heights"]
+	var steepest := M.max_slope(grid, heights)
+	if steepest > float(topology["slope_limit"]) + 0.2:
+		problems.append("%s: slope %.1f° over the %.0f° limit" % [tag, steepest, topology["slope_limit"]])
+	var diameter: float = def["size"]["diameter"]
+	if topology["family"] == "soft_mountains":
+		var share := M.slope_share(grid, heights, M.SLIDE_SLOPE_DEG)
+		shares.append(share)
+		if share < M.SOFT_MIN_SLIDE_SHARE or float(topology["relief"]) < diameter * 0.04:
+			problems.append("%s: too flat to slide (%.2f of the surface at 10°+, relief %.1f m)" % [tag, share, topology["relief"]])
+		# surface_height() agrees with the triangulated surface.
+		for k in 12:
+			var p := Vector2.from_angle(k * 2.4) * diameter * 0.03 * k
+			var ground: Variant = geo.ground_at(p.x, p.y, 80.0, -80.0)
+			if ground == null or absf((ground as Vector3).y - M.surface_height(grid, heights, p.x, p.y)) > 0.005:
+				problems.append("%s: surface height %.3f at %s, ground %s" % [tag, M.surface_height(grid, heights, p.x, p.y), p, ground])
+				break
+		return problems
+	if (topology["mesas"] as Array).is_empty():
+		problems.append("%s: no mesa" % tag)
+	for mesa: Dictionary in topology["mesas"]:
+		var tops: Array = mesa["tiers"]
+		var summit: Vector3 = mesa["summit"]
+		var ground: Variant = geo.ground_at(summit.x, summit.z, 80.0, -80.0)
+		if ground == null or absf((ground as Vector3).y - summit.y) > 0.06:
+			problems.append("%s: no mesa summit at %s (%s)" % [tag, summit, ground])
+		for k in range(1, tops.size()):
+			if float(tops[k]) - float(tops[k - 1]) > M.TIER_RISE.y + 0.001:
+				problems.append("%s: mesa tier rise %.2f is not a single jump" % [tag, float(tops[k]) - float(tops[k - 1])])
+	for chain: Array in topology["spires"]:
+		if chain.size() < M.SPIRES.x:
+			problems.append("%s: spire chain of %d" % [tag, chain.size()])
+		for k in chain.size():
+			var c: Vector3 = (chain[k] as Dictionary)["center"]
+			var ground: Variant = geo.ground_at(c.x, c.z, 80.0, -80.0)
+			if ground == null or absf((ground as Vector3).y - c.y) > 0.06:
+				problems.append("%s: no spire top at %s (%s)" % [tag, c, ground])
+			if k > 0:
+				var p: Vector3 = (chain[k - 1] as Dictionary)["center"]
+				var edge := Vector2(c.x, c.z).distance_to(Vector2(p.x, p.z)) - 2.0 * float((chain[k] as Dictionary)["radius"])
+				if edge < M.SPIRE_GAP.x - 0.01 or edge > M.SPIRE_GAP.y + 0.01 or c.y - p.y < M.SPIRE_STEP.x - 0.001 or c.y - p.y > M.SPIRE_STEP.y + 0.001:
+					problems.append("%s: spire step %.2f m across, %.2f m up" % [tag, edge, c.y - p.y])
+	return problems
 
 
 ## Island arena checks (PBZ-080) for one generated definition; empty when it is sound.
@@ -5839,7 +5910,8 @@ func test_terrain_kit() -> void:
 	var K := TerrainKit
 	var pieces := _terrain_fixture()
 	var problems: PackedStringArray = []
-	var expected_volumes: Array[float] = [36.0, 64.0, 36.0, 1.5 * 1.5 * sqrt(3.0) * 9.0, 40.0, _heightfield_volume(pieces[5]), 40.0]
+	var expected_volumes: Array[float] = [36.0, 64.0, 36.0, 1.5 * 1.5 * sqrt(3.0) * 9.0, 40.0, _heightfield_volume(pieces[5]), 40.0,
+		_heightfield_volume(pieces[7])]
 	for i in pieces.size():
 		var piece: Dictionary = pieces[i]
 		var tris := K.local_triangles(piece)
@@ -5866,6 +5938,7 @@ func test_terrain_kit() -> void:
 	check(problems.is_empty(), "terrain: every piece kind is closed, outward-wound and has its exact volume (%s)" % "; ".join(problems))
 	check(K.convex_points(pieces[0]).is_empty() and K.convex_points(pieces[2]).size() == 6 and K.convex_points(pieces[3]).size() == 12
 		and K.convex_points(pieces[4]).is_empty() and K.convex_points(pieces[5]).is_empty() and K.convex_points(pieces[6]).size() == 8
+		and K.convex_points(pieces[7]).is_empty()
 		and K.aabb(pieces[0]).is_equal_approx(AABB(Vector3(-3, 0, -3), Vector3(6, 1, 6))),
 		"terrain: convex hulls only for wedges and convex prisms (either winding); bounds")
 	# Quantization and validation.
@@ -5887,9 +5960,15 @@ func test_terrain_kit() -> void:
 	var high_base := K.heightfield(Vector3.ZERO, 1, 1, 1.0, PackedFloat64Array([1, 1, 1, 0.5]), 0.5)
 	var no_cells := K.heightfield(Vector3.ZERO, 0, 1, 1.0, PackedFloat64Array([1, 1]), 0.0)
 	var huge_cell := K.heightfield(Vector3.ZERO, 1, 1, 100.0, PackedFloat64Array([1, 1, 1, 1]), 0.0)
+	var nine := PackedFloat64Array([1, 1, 1, 1, 1, 1, 1, 1, 1])
+	var short_mask := K.heightfield(Vector3.ZERO, 2, 2, 1.0, nine, 0.0, 0.0, "concrete", "ground", PackedByteArray([1, 1, 1]))
+	var corner_mask := K.heightfield(Vector3.ZERO, 2, 2, 1.0, nine, 0.0, 0.0, "concrete", "ground", PackedByteArray([1, 0, 0, 1]))
+	var empty_mask := K.heightfield(Vector3.ZERO, 2, 2, 1.0, nine, 0.0, 0.0, "concrete", "ground", PackedByteArray([0, 0, 0, 0]))
+	var odd_mask := K.heightfield(Vector3.ZERO, 2, 2, 1.0, nine, 0.0, 0.0, "concrete", "ground", PackedByteArray([1, 2, 1, 1]))
 	var errors := [K.piece_error(bad_box), K.piece_error(far_box), K.piece_error(nan_box), K.piece_error(bad_id), K.piece_error(bad_acoustic),
 		K.piece_error(two_points), K.piece_error(bowtie), K.piece_error(flat), K.piece_error(repeated), K.piece_error(few_heights),
-		K.piece_error(high_base), K.piece_error(no_cells), K.piece_error(huge_cell), K.piece_error({"kind": "sphere", "pos": Vector3.ZERO}), K.piece_error(3)]
+		K.piece_error(high_base), K.piece_error(no_cells), K.piece_error(huge_cell), K.piece_error({"kind": "sphere", "pos": Vector3.ZERO}), K.piece_error(3),
+		K.piece_error(short_mask), K.piece_error(corner_mask), K.piece_error(empty_mask), K.piece_error(odd_mask)]
 	var too_many: Array = []
 	too_many.resize(K.MAX_PIECES + 1)
 	too_many.fill(pieces[0])
@@ -5901,6 +5980,7 @@ func test_terrain_kit() -> void:
 	dense.fill(K.heightfield(Vector3.ZERO, K.MAX_GRID, K.MAX_GRID, 1.0, heights, 0.0))
 	var terrain_errors := [K.terrain_error(too_many), K.terrain_error(dense), K.terrain_error([pieces[0], bowtie])]
 	check(errors.all(func(e: String) -> bool: return e != "") and errors[6].contains("intersects itself") and errors[10].contains("base")
+		and errors[15].contains("mask") and errors[16].contains("corner") and errors[17].contains("no cell") and errors[18].contains("0 or 1")
 		and terrain_errors[0].contains("terrain pieces") and terrain_errors[1].contains("triangles") and terrain_errors[2].begins_with("terrain piece 1"),
 		"terrain: invalid sizes, positions, ids, polygons, heightfields, kinds and budgets are refused (%s | %s)" % [str(errors), str(terrain_errors)])
 	# The builder: one mesh per material chunk, one body per surface/acoustic pair, one shape per piece.
@@ -5923,7 +6003,7 @@ func test_terrain_kit() -> void:
 	check(stats.pieces == pieces.size() and stats.triangles == total_triangles and mesh_vertices == 3 * total_triangles and stats.shapes == pieces.size()
 		and body_surfaces == ["concrete/none", "ice/none", "metal/none", "metal/wall"]
 		and shape_kinds == [[0, "BoxShape3D"], [1, "BoxShape3D"], [2, "ConvexPolygonShape3D"], [3, "ConvexPolygonShape3D"], [4, "ConcavePolygonShape3D"],
-			[5, "ConcavePolygonShape3D"], [6, "ConvexPolygonShape3D"]]
+			[5, "ConcavePolygonShape3D"], [6, "ConvexPolygonShape3D"], [7, "ConcavePolygonShape3D"]]
 		and TerrainBuilder.build([bowtie]) == null,
 		"terrain: built meshes hold every triangle; bodies per surface and acoustic; exact shape per kind (%s; %s)" % [str(body_surfaces), str(shape_kinds)])
 	built.free()
@@ -5972,7 +6052,8 @@ func test_terrain_collision() -> void:
 	var ell_xf := TerrainKit.transform_of(pieces[4])
 	compare.call(ell_xf * Vector3(2.0, 1.0, 1.0), ell_xf * Vector3(-2.0, 1.0, 1.0), true)
 	var notch := ell_xf * Vector3(1.0, 0.0, 1.0)
-	for gap: Vector3 in [Vector3(6.5, 0, 7), Vector3(-7, 0, -7), Vector3(20, 0, -8), notch]:
+	var hole := TerrainKit.transform_of(pieces[7]) * Vector3(0.0137, 0.0, 0.0137)
+	for gap: Vector3 in [Vector3(6.5, 0, 7), Vector3(-7, 0, -7), Vector3(20, 0, -8), notch, hole]:
 		compare.call(Vector3(gap.x, 60.0, gap.z), Vector3(gap.x, -60.0, gap.z), false)
 	check(mismatches.is_empty() and samples[0] > 150, "terrain: collision matches the render mesh in %d rays (%s)" % [samples[0], "; ".join(mismatches.slice(0, 6))])
 	terrain.queue_free()
@@ -5980,7 +6061,8 @@ func test_terrain_collision() -> void:
 
 
 ## Fixture terrain: two boxes (one rotated), a wedge, a convex hexagonal prism, a concave L prism
-## (acoustic wall), a bumpy rotated heightfield on ice and a clockwise-ordered square prism.
+## (acoustic wall), a bumpy rotated heightfield on ice, a clockwise-ordered square prism and a
+## rotated masked heightfield (PBZ-081): a ring of cells around an absent 2 × 2 centre.
 func _terrain_fixture() -> Array:
 	var K := TerrainKit
 	var hexagon: Array = []
@@ -5993,6 +6075,14 @@ func _terrain_fixture() -> Array:
 	for j in 7:
 		for i in 9:
 			heights.append(2.0 + sin(i * 0.9) * 0.8 + cos(j * 1.3) * 0.6)
+	var ring_heights := PackedFloat64Array()
+	for j in 7:
+		for i in 7:
+			ring_heights.append(1.0 + cos(i * 0.7) * 0.5 + sin(j * 1.1) * 0.4)
+	var ring_mask := PackedByteArray()
+	for j in 6:
+		for i in 6:
+			ring_mask.append(0 if (i == 2 or i == 3) and (j == 2 or j == 3) else 1)
 	return [
 		K.box(Vector3(0, 0.5, 0), Vector3(6, 1, 6), 0.0, "concrete", "ground"),
 		K.box(Vector3(12, 1, 0), Vector3(4, 2, 8), 0.6, "concrete", "rock"),
@@ -6001,6 +6091,7 @@ func _terrain_fixture() -> Array:
 		ell,
 		K.heightfield(Vector3(30, 0, 16), 8, 6, 1.5, heights, 0.0, 0.25, "ice", "ice"),
 		K.prism(Vector3(-14, 0, -14), [Vector2(-2.5, -2), Vector2(-2.5, 2), Vector2(2.5, 2), Vector2(2.5, -2)], 0.0, 2.0, 0.0, "concrete", "ground"),
+		K.heightfield(Vector3(-30, 0, 16), 6, 6, 1.5, ring_heights, -1.0, -0.35, "ice", "ice", ring_mask),
 	]
 
 
@@ -6032,9 +6123,22 @@ func _terrain_samples(piece: Dictionary) -> PackedVector3Array:
 		"heightfield":
 			var w: float = piece.nx * piece.cell * 0.5
 			var d: float = piece.nz * piece.cell * 0.5
+			var cell: float = piece.cell
 			for i in 7:
 				for j in 7:
-					out.append(Vector3(lerpf(-w + inset, w - inset, i / 6.0) + shift, 0.0, lerpf(-d + inset, d - inset, j / 6.0) + shift))
+					var p := Vector3(lerpf(-w + inset, w - inset, i / 6.0) + shift, 0.0, lerpf(-d + inset, d - inset, j / 6.0) + shift)
+					if piece.has("mask"):
+						# Only points of present cells, away from the cut (absent neighbours' walls).
+						var present := true
+						for dx: float in [-inset, 0.0, inset]:
+							for dz: float in [-inset, 0.0, inset]:
+								var ci := floori((p.x + dx + w) / cell)
+								var cj := floori((p.z + dz + d) / cell)
+								present = present and ci >= 0 and cj >= 0 and ci < int(piece.nx) and cj < int(piece.nz) \
+									and (piece.mask as PackedByteArray)[cj * int(piece.nx) + ci] == 1
+						if not present:
+							continue
+					out.append(p)
 	return out
 
 
@@ -6047,6 +6151,8 @@ func _heightfield_volume(piece: Dictionary) -> float:
 	var volume := 0.0
 	for j in int(piece.nz):
 		for i in nx:
+			if piece.has("mask") and (piece.mask as PackedByteArray)[j * nx + i] == 0:
+				continue
 			var h00 := heights[j * (nx + 1) + i] - base
 			var h10 := heights[j * (nx + 1) + i + 1] - base
 			var h01 := heights[(j + 1) * (nx + 1) + i] - base

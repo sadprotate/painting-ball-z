@@ -1953,9 +1953,9 @@ func test_match_options_wire() -> void:
 	check(not n.teams() and not n.shared_income and o.shared_income, "FFA drops shared income without changing the original")
 	var back := MatchOptions.from_wire(n.to_wire())
 	check(back != null and back.equals(n) and not back.equals(o) and not back.equals(null), "round trip")
-	for bad: Variant in [null, [], {}, {m = 2, si = false, ro = 0, ds = false}, {m = 0.0, si = false, ro = 0, ds = false},
-			{m = 0, si = 1, ro = 0, ds = false}, {m = 0, si = false, ro = 9, ds = false}, {m = 0, si = false, ro = 0, ds = "yes"},
-			{m = -1, si = false, ro = 0, ds = false}]:
+	for bad: Variant in [null, [], {}, {m = 2, si = false, ro = 0, ds = false, rs = []}, {m = 0.0, si = false, ro = 0, ds = false, rs = []},
+			{m = 0, si = 1, ro = 0, ds = false, rs = []}, {m = 0, si = false, ro = 9, ds = false, rs = []}, {m = 0, si = false, ro = 0, ds = "yes", rs = []},
+			{m = -1, si = false, ro = 0, ds = false, rs = []}]:
 		check(MatchOptions.validate(bad) != "" and MatchOptions.from_wire(bad) == null, "hostile options refused: %s" % str(bad))
 	check(var_to_bytes(o.to_wire()).size() < EOS_PACKET_LIMIT - RPC_HEADROOM, "options fit one EOS packet")
 	check(o.describe().begins_with("Free-for-all") and MatchOptions.new().describe().contains("individual income"), "readable description")
@@ -2022,9 +2022,9 @@ func test_match_setup_host() -> void:
 	check(not MatchSetup.options.teams() and GroupConfig.session_teams_enabled == 0, "a client applies the host's options")
 	MatchSetup._replicate_state({m = "x"})
 	check(not MatchSetup.options.teams(), "a client ignores malformed replication")
-	MatchSetup._replicate_state({m = 0, si = true, ro = 0, ds = false})
+	MatchSetup._replicate_state({m = 0, si = true, ro = 0, ds = false, rs = []})
 	check(MatchSetup.options.teams() and MatchSetup.options.shared_income, "a client normalizes and applies")
-	MatchSetup._replicate_state({m = 1, si = true, ro = 0, ds = false})
+	MatchSetup._replicate_state({m = 1, si = true, ro = 0, ds = false, rs = []})
 	check(not MatchSetup.options.shared_income, "a client normalizes FFA shared income away")
 	# Session end resets everything.
 	MatchSetup.solo_cli = cli
@@ -9764,6 +9764,177 @@ func test_arena_resolution() -> void:
 		Online.provider.local_user_id = saved_user
 	GameState.ids.restore(saved_ids)
 	WorldSync.clear_teleport_carry()
+
+
+## PBZ-092 (GEN-03, GEN-15): random, custom and mixed rotations: slots of saved arenas (empty =
+## random) on the wire within one packet, hostile forms refused; each cycle plays the slots from
+## the first, repeating them; the host uses a saved arena's exact request (its original player
+## count) when version and profile match, otherwise a new generation from the same seed announced
+## as not a reproduction; too few spawns for the roster regenerates the same seed for the roster;
+## a saved arena that generates differently is announced; library entries become slots and
+## configuration warnings.
+func test_match_rotation() -> void:
+	var arena := ArenaGenerator.standard().generate(GenDescriptor.create(9201, 4))
+	var saved_a := arena.descriptor
+	var request_b := GenDescriptor.create(9202, 3)
+	var older := GenDescriptor.create(9203, 5)
+	older.version = GenDescriptor.CURRENT_VERSION + 1
+	var small := GenDescriptor.create(9204, 2)
+	var none := PackedByteArray()
+	# Options: slots, kinds and texts; the cycle index loops over the slots.
+	var o := MatchOptions.new()
+	var mixed_ok := o.set_rotation([saved_a.to_bytes(), none, request_b.to_bytes()] as Array[PackedByteArray]) == ""
+	var mixed_text := o.describe()
+	var loop := [o.slot_for(0) == saved_a.to_bytes(), o.slot_for(1).is_empty(), o.slot_for(2) == request_b.to_bytes(), o.slot_for(3) == saved_a.to_bytes(),
+		o.slot_for(-1).is_empty()]
+	var back := MatchOptions.from_wire(o.to_wire())
+	var custom := MatchOptions.new()
+	custom.set_rotation([saved_a.to_bytes(), request_b.to_bytes()] as Array[PackedByteArray])
+	var all_random := MatchOptions.new()
+	all_random.set_rotation([none, none] as Array[PackedByteArray])
+	var eleven: Array[PackedByteArray] = []
+	for k in MatchOptions.MAX_SLOTS + 1:
+		eleven.append(saved_a.to_bytes())
+	var refusals := [MatchOptions.new().set_rotation(eleven), MatchOptions.new().set_rotation([PackedByteArray([1, 2, 3])] as Array[PackedByteArray])]
+	check(mixed_ok and o.rotation == MatchOptions.Rotation.CUSTOM and o.rotation_text() == "Mixed rotation (2 saved, 1 random)" and mixed_text.contains("Mixed rotation")
+		and loop.all(func(b: bool) -> bool: return b) and back != null and back.equals(o) and custom.rotation_text() == "Custom rotation (2 saved arenas)"
+		and all_random.rotation == MatchOptions.Rotation.RANDOM and all_random.slots.is_empty() and all_random.rotation_text() == "Random seeds"
+		and refusals.all(func(e: String) -> bool: return e != "") and MatchOptions.new().slot_for(0).is_empty(),
+		"rotation: random, custom and mixed rotations from slots; each cycle loops over them; too many or invalid slots refused (%s)" % str(loop))
+	# The wire: hostile forms refused; ten resolved arenas fit one packet.
+	var good: Dictionary = o.to_wire()
+	var hostile: Array = []
+	for change: Dictionary in [{rs = null}, {rs = "x"}, {rs = eleven}, {rs = [1]}, {rs = [PackedByteArray([9, 9, 9])]}, {rs = [_bytes_of(GenDescriptor.MAX_BYTES + 1)]},
+			{ro = 0}, {ro = 1, rs = []}, {ro = 1, rs = [none, none]}, {ro = 0, rs = [none]}]:
+		hostile.append(good.merged(change, true))
+	var no_rs := good.duplicate()
+	no_rs.erase("rs")
+	hostile.append(no_rs)
+	var refused := 0
+	for bad: Dictionary in hostile:
+		if MatchOptions.validate(bad) != "" and MatchOptions.from_wire(bad) == null:
+			refused += 1
+	var biggest := MatchOptions.new()
+	biggest.mode = MatchOptions.Mode.FFA
+	biggest.dev_solo = true
+	var ten := eleven.slice(0, MatchOptions.MAX_SLOTS)
+	biggest.set_rotation(ten)
+	var size := var_to_bytes(biggest.to_wire()).size()
+	print("  match options with %d resolved rotation slots: %d bytes" % [MatchOptions.MAX_SLOTS, size])
+	check(refused == hostile.size() and MatchOptions.validate(good) == "" and size < EOS_PACKET_LIMIT - RPC_HEADROOM,
+		"rotation: %d hostile option forms refused; ten resolved arenas fit one packet (%d bytes)" % [refused, size])
+	# The host: each map's request from its slot.
+	var saved_ids := GameState.ids.capture()
+	var was_host := Session.is_host
+	var was_state := Session.state
+	var saved_roster := Session.roster.duplicate(true)
+	var saved_user := Online.provider.local_user_id if Online.provider else ""
+	var saved_seed := MatchArena.test_seed
+	var saved_match := Session.match_id
+	var saved_options := MatchSetup.options
+	if Online.provider:
+		Online.provider.local_user_id = "ua"
+	var me := Session.local_user_id()
+	Session.roster.clear()
+	for entry: Array in [[me, 0], ["ub", 1], ["uc", 2]]:
+		Session.roster[str(entry[0])] = {user_id = str(entry[0]), name = "n-" + str(entry[0]), order = int(entry[1])}
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	Session.match_id = 5151
+	MatchArena.test_seed = 8920
+	var A := MatchArena
+	A._reset_state()
+	var rotation := MatchOptions.new()
+	rotation.set_rotation([saved_a.to_bytes(), older.to_bytes(), none, small.to_bytes()] as Array[PackedByteArray])
+	MatchSetup.options = rotation
+	var chat_before := Session.chat_history.size()
+	var stats_before: Dictionary = A.stats.duplicate()
+	# Map 1: the saved arena's exact request (its own 4 players, not the roster's 3), reproduced.
+	GameState.ids.round_in_cycle = 0
+	A._host_new_arena(false)
+	var first := GenDescriptor.from_bytes(A.descriptor)
+	var made_first := ArenaGenerator.standard().generate(first)
+	var first_answer := A.host_resolved(A.serial, made_first)
+	check(first.request_bytes() == saved_a.request_bytes() and first.players == 4 and not first.is_resolved() and first_answer.is_empty()
+		and A.resolution(A.serial) == saved_a.to_bytes() and int(A.stats.rotation_saved) == int(stats_before.rotation_saved) + 1,
+		"rotation: a matching saved arena is its exact request with its original player count and reproduces exactly")
+	# Map 2: another generator version: a new generation from the same seed, announced.
+	GameState.ids.round_in_cycle = 1
+	A._host_new_arena(false)
+	var second := GenDescriptor.from_bytes(A.descriptor)
+	var told_version := _system_since(chat_before).any(func(t: String) -> bool: return (t.contains(GenDescriptor.seed_text(older.seed_value))
+		and t.contains("another generator version") and t.contains("not a reproduction")))
+	check(second.seed_value == older.seed_value and second.version == GenDescriptor.CURRENT_VERSION and second.players == 5 and told_version,
+		"rotation: a saved arena of another generator version becomes a new generation from the same seed, announced")
+	# Map 3: a random slot.
+	GameState.ids.round_in_cycle = 2
+	A._host_new_arena(false)
+	var third := GenDescriptor.from_bytes(A.descriptor)
+	check(third.seed_value == (8920 + A.serial - 1) and third.players == 3 and not [saved_a.seed_value, older.seed_value, small.seed_value].has(third.seed_value),
+		"rotation: a random slot is a random seed for the roster")
+	# Map 4: a saved request for 2 players with 2 spawns: the same seed regenerated for the 3 players.
+	GameState.ids.round_in_cycle = 3
+	A._host_new_arena(false)
+	var fourth := GenDescriptor.from_bytes(A.descriptor)
+	var made_small := ArenaGenerator.standard().generate(fourth)
+	made_small.definition["spawns"] = (made_small.definition["spawns"] as Array).slice(0, 2)
+	var small_answer := A.host_resolved(A.serial, made_small)
+	var regenerated := GenDescriptor.from_bytes(A.descriptor)
+	var told_spawns := _system_since(chat_before).any(func(t: String) -> bool: return t.contains("has 2 spawns for 3 players"))
+	check(fourth.request_bytes() == small.request_bytes() and small_answer.has("retry") and regenerated.seed_value == small.seed_value
+		and regenerated.players == 3 and not regenerated.is_resolved() and A.resolution(A.serial).is_empty() and told_spawns,
+		"rotation: too few spawns for the roster regenerates the same seed for the roster in place, announced")
+	var made_again := ArenaGenerator.standard().generate(regenerated)
+	check(A.host_resolved(A.serial, made_again).is_empty() and not A.resolution(A.serial).is_empty(),
+		"rotation: the regenerated arena resolves normally")
+	# Map 5 (the next cycle position loops): a saved arena that generates differently here is announced.
+	GameState.ids.round_in_cycle = 4
+	A._host_new_arena(false)
+	var fifth := GenDescriptor.from_bytes(A.descriptor)
+	var made_other := ArenaGenerator.standard().generate(fifth)
+	made_other.descriptor = made_other.descriptor.resolved(made_other.descriptor.attempt, made_other.descriptor.fallback, _bytes_of(CanonicalWriter.SIGNATURE_BYTES))
+	var other_answer := A.host_resolved(A.serial, made_other)
+	var told_differs := _system_since(chat_before).any(func(t: String) -> bool: return t.contains("did not reproduce exactly"))
+	check(fifth.request_bytes() == saved_a.request_bytes() and other_answer.is_empty() and A.resolution(A.serial) == made_other.descriptor.to_bytes()
+		and told_differs and MatchArena.validate(A._capture_state()) == "" and A.describe().contains("saved arenas"),
+		"rotation: the list loops into the next maps; a saved arena that generates differently is kept and announced (%s)" % A.describe())
+	A._reset_state()
+	MatchSetup.options = saved_options
+	MatchArena.test_seed = saved_seed
+	Session.match_id = saved_match
+	Session.is_host = was_host
+	Session.state = was_state
+	Session.roster = saved_roster
+	if Online.provider:
+		Online.provider.local_user_id = saved_user
+	GameState.ids.restore(saved_ids)
+	# The library: entries become slots; configuration warnings for non-exact entries.
+	var lib := SeedLibrary.new(Profile.data_dir.path_join("unit_rotation").path_join(SeedLibrary.FILE))
+	var sky := SeedLibrary.new_entry(saved_a, "Sky", {spawns = 4})
+	var old_entry := SeedLibrary.new_entry(older, "Old")
+	var plain := SeedLibrary.new_entry(request_b, "Plain")
+	for e: Dictionary in [sky, old_entry, plain]:
+		lib.add(e)
+	var slots := lib.rotation_slots(PackedStringArray([sky.id, SeedLibrary.RANDOM_SLOT, plain.id, "gone"]))
+	var warnings := lib.rotation_warnings(PackedStringArray([sky.id, old_entry.id, plain.id]), 6)
+	var no_warnings := lib.rotation_warnings(PackedStringArray([sky.id, plain.id]), 4)
+	check(slots.size() == 4 and slots[0] == saved_a.to_bytes() and slots[1].is_empty() and slots[2] == request_b.to_bytes() and slots[3].is_empty()
+		and warnings.size() == 2 and warnings[0].contains("Sky") and warnings[0].contains("spawns") and warnings[1].contains("another generator version")
+		and no_warnings.is_empty(),
+		"rotation: library entries become slots in order; entries that would not reproduce exactly are warned (%s)" % str(warnings))
+
+
+func _bytes_of(count: int) -> PackedByteArray:
+	var b := PackedByteArray()
+	b.resize(count)
+	b.fill(7)
+	return b
+
+
+## System chat lines since history index `from`.
+func _system_since(from: int) -> Array:
+	return Session.chat_history.slice(from).filter(func(e: Dictionary) -> bool: return str(e.get("kind", "")) == "system") \
+		.map(func(e: Dictionary) -> String: return str(e.get("text", "")))
 
 
 ## PBZ-090 (GEN-03): the persistent seed library: entries survive a save and a fresh load exactly

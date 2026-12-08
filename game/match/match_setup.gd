@@ -33,6 +33,11 @@ func _section_depends() -> Array:
 	return ["session", "groups"]
 
 
+## 2 (PBZ-092): the options carry the rotation's slots.
+func _section_version() -> int:
+	return 2
+
+
 func _capture_state() -> Variant:
 	return options.to_wire()
 

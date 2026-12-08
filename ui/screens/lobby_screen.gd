@@ -330,7 +330,7 @@ func _refresh_match_options() -> void:
 		if _solo != null:
 			_solo.set_pressed_no_signal(o.dev_solo)
 			_solo.disabled = MatchSetup.locked()
-		_match_info.text = "Map rotation: %s" % MatchOptions.ROTATION_LABELS[o.rotation]
+		_match_info.text = "Map rotation: %s" % o.rotation_text()
 	else:
 		_match_info.text = MatchSetup.describe()
 	_match_info.tooltip_text = MatchSetup.describe()

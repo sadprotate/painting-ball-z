@@ -102,7 +102,7 @@ var regenerations := 0
 var local_serial := 0
 var stats := {arenas = 0, reloads = 0, timeouts = 0, late_loads = 0, re_reports = 0, stale_reports = 0, placed = 0,
 	resolved = 0, regenerations = 0, layouts_sent = 0, layouts_refused = 0, layout_requests = 0, layouts_received = 0,
-	layout_errors = 0, load_failures = 0, reconnects = 0}
+	layout_errors = 0, load_failures = 0, reconnects = 0, rotation_saved = 0, rotation_new = 0}
 var _began_at := 0.0  # host: this PC's ms at which loading of the current arena began
 var _pending := 0  # the arena this peer's world loader is building (0 = none)
 var _placed: Dictionary = {}  # host: users put at their spawn in the current arena
@@ -317,6 +317,8 @@ func describe() -> String:
 		extra += " · built from the host's layout"
 	if stats.layouts_sent > 0 or stats.regenerations > 0:
 		extra += " · layouts sent %d · new seeds %d" % [stats.layouts_sent, stats.regenerations]
+	if stats.rotation_saved > 0 or stats.rotation_new > 0:
+		extra += " · saved arenas %d · new generations %d" % [stats.rotation_saved, stats.rotation_new]
 	return "arena %d (round %d, %s%s%s) · this PC %s · loaded %d%s%s%s%s" % [serial, round_id, arena_name(),
 		", match load" if initial else "", ", resolved" if not resolution(serial).is_empty() else "",
 		"ready" if local_serial == serial else "loading", loaded.size(), (" · waiting for " + names) if names != "" else "",
@@ -639,14 +641,91 @@ func _name(user: String) -> String:
 ## sequence) for the connected players (2–8; the size weighting input, GenDescriptor.players).
 ## `replacement` (PBZ-089): always a random seed (the replaced seed failed).
 func _next_descriptor(replacement := false) -> PackedByteArray:
+	var players := _players_now()
+	if not replacement:
+		var planned := _rotation_request(players)
+		if not planned.is_empty():
+			return planned
+	var seed_value := GenDescriptor.random_seed()
+	if test_seed >= 0 and not replacement:
+		seed_value = (test_seed + maxi(serial - 1, 0)) & GenDescriptor.SEED_MAX
+	return GenDescriptor.create(seed_value, players).to_bytes()
+
+
+## The generation player count of a new arena: the players present (not away), 2–8.
+func _players_now() -> int:
 	var players := 0
 	for entry: Dictionary in Session.roster_list():
 		if not bool(entry.get("away", false)):
 			players += 1
-	var seed_value := GenDescriptor.random_seed()
-	if test_seed >= 0 and not replacement:
-		seed_value = (test_seed + maxi(serial - 1, 0)) & GenDescriptor.SEED_MAX
-	return GenDescriptor.create(seed_value, clampi(players, GenDescriptor.MIN_PLAYERS, GenDescriptor.MAX_PLAYERS)).to_bytes()
+	return clampi(players, GenDescriptor.MIN_PLAYERS, GenDescriptor.MAX_PLAYERS)
+
+
+# --- Rotations (PBZ-092) ---------------------------------------------------------------------------
+
+## The saved arena this round's rotation slot names (MatchSetup options, the map's index in its
+## cycle), or null for a random map.
+func _rotation_saved() -> GenDescriptor:
+	var slot := MatchSetup.options.slot_for(GameState.ids.round_in_cycle)
+	return GenDescriptor.from_bytes(slot) if not slot.is_empty() else null
+
+
+## The request for this round's saved arena, or empty for a random map. Exactly the saved request
+## (its original player count: the terrain never follows the roster) when the generator version
+## and profile match; otherwise a new generation from the same seed with this version's settings
+## for at least the roster, announced as not a reproduction (GAME.md §9.4, owner decision
+## 2026-12-07). Too few spawns for the roster is known after generation (host_resolved).
+func _rotation_request(players: int) -> PackedByteArray:
+	var saved := _rotation_saved()
+	if saved == null:
+		return PackedByteArray()
+	var compat := saved.compatibility(players)
+	if compat != GenDescriptor.Compat.EXACT:
+		stats.rotation_new += 1
+		var text := "Saved arena %s: %s." % [GenDescriptor.seed_text(saved.seed_value), GenDescriptor.COMPAT_TEXT[compat]]
+		AppLog.info("match", text)
+		Session.system_message(text)
+		return GenDescriptor.create(saved.seed_value, maxi(saved.players, players)).to_bytes()
+	stats.rotation_saved += 1
+	return request_of(saved).to_bytes()
+
+
+## The request part of a descriptor (its resolution removed).
+static func request_of(d: GenDescriptor) -> GenDescriptor:
+	var r := d.copy()
+	r.attempt = -1
+	r.fallback = false
+	r.signature = PackedByteArray()
+	return r
+
+
+## Host, after its own generation of an unresolved request (host_resolved): {retry} when the arena
+## has fewer spawns than the roster and was generated for fewer players (a saved arena): a new
+## generation from the same seed for the roster, in place (nobody holds the arena yet), announced.
+## A saved resolved arena that generated differently here is announced as not a reproduction.
+func _host_check_rotation(current: GenDescriptor, made: GenResult) -> Dictionary:
+	var players := _players_now()
+	var spawns: Variant = made.definition.get("spawns")
+	var count := (spawns as Array).size() if spawns is Array else 0
+	var label := GenDescriptor.seed_text(current.seed_value)
+	if count < players and current.players < players:
+		stats.rotation_new += 1
+		var text := "Saved arena %s has %d spawns for %d players: a new generation from the same seed, not a reproduction." % [label, count, players]
+		AppLog.info("match", text)
+		Session.system_message(text)
+		descriptor = GenDescriptor.create(current.seed_value, players).to_bytes()
+		progress.clear()
+		publish()
+		arena_changed.emit()
+		return {retry = descriptor}
+	var saved := _rotation_saved()
+	if saved != null and saved.is_resolved() and request_of(saved).request_bytes() == current.request_bytes() \
+			and made.descriptor.to_bytes() != saved.to_bytes():
+		stats.rotation_new += 1
+		var text := "Saved arena %s did not reproduce exactly here: a new generation from the same seed, not a reproduction." % label
+		AppLog.warn("match", text)
+		Session.system_message(text)
+	return {}
 
 
 # --- Descriptor resolution and layout transfer (PBZ-089) ------------------------------------------
@@ -671,6 +750,9 @@ func host_resolved(arena_serial: int, made: GenResult) -> Dictionary:
 		return _host_replace(reason if not usable else "this PC's arena does not match the recorded signature", true)
 	if not usable:
 		return _host_replace(reason, false)
+	var checked := _host_check_rotation(current, made)
+	if not checked.is_empty():
+		return checked
 	descriptor = made.descriptor.to_bytes()
 	_keep_layout(made.definition)
 	stats.resolved += 1

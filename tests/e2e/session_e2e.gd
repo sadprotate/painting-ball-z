@@ -171,6 +171,8 @@ func _ready() -> void:
 		"client_mis_gen": ok = await _client_mis_gen()
 		"host_fail_gen": ok = await _host_fail_gen()
 		"client_fail_gen": ok = await _client_fail_gen()
+		"host_rot_gen": ok = await _host_rot_gen()
+		"client_rot_gen": ok = await _client_rot_gen()
 		"host_respawn": ok = await _host_respawn()
 		"client_respawn": ok = await _client_respawn()
 		"host_protect": ok = await _host_protect()
@@ -6314,6 +6316,76 @@ func _client_mis_gen() -> bool:
 	_mark("mis_rows", "%s|layout:%s|%s" % [_identity_keys(rows), ",".join(from_layout), "ok" if ok else "fail"])
 	if not await _step("mis: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
 	_mark("mis_lobby", "ok" if ok else "fail")
+	return ok
+
+
+# --- PBZ-092: rotations (GEN-03, GEN-15) -----------------------------------------------------------
+
+## The rotation both peers expect: a saved arena (seed 4300 for 2 players, resolved here), a random
+## map, a saved arena of another generator version (seed 4302). Built identically on each PC.
+func _rot_slots() -> Array[PackedByteArray]:
+	var saved := ArenaGenerator.standard().generate(GenDescriptor.create(4300, 2)).descriptor
+	var older := GenDescriptor.create(4302, 2)
+	older.version = GenDescriptor.CURRENT_VERSION + 1
+	return [saved.to_bytes(), PackedByteArray(), older.to_bytes()] as Array[PackedByteArray]
+
+
+## PBZ-092 (GEN-03, GEN-15): the host sets a mixed rotation in the lobby; the client sees it. Map 1
+## is the saved arena reproduced exactly (its resolved descriptor, the same signature on both
+## PCs), map 2 a random seed, map 3 the other version's seed as a new generation, announced to
+## everyone as not a reproduction. Same arenas on both.
+func _host_rot_gen() -> bool:
+	var slots := _rot_slots()
+	var expected_first := slots[0]
+	Session.state_changed.connect(func(s: Session.State) -> void:
+			if s == Session.State.LOBBY and Session.is_host and MatchSetup.options.rotation == MatchOptions.Rotation.RANDOM:
+				var o := MatchSetup.options.duplicate_options()
+				o.set_rotation(slots)
+				_log("rot: options %s (%s)" % [o.describe(), MatchSetup.host_set_options(o)]))
+	if not await _host_until_active(false, false): return false
+	var rows: Array = [_gen_identity()]
+	var ok := await _step("rot: map 1 is the saved arena, reproduced exactly", func() -> bool:
+			return (MatchArena.serial == 1 and MatchArena.resolution(1) == expected_first and int(rows[0][1]) == 4300
+				and MatchSetup.options.rotation_text() == "Mixed rotation (2 saved, 1 random)"), 5)
+	for k in [2, 3]:
+		if not await _step("rot: the host holds arena %d" % k, func() -> bool:
+				return MatchArena.local_serial == k and WorldSync.world is GeneratedArena and WorldSync.local_player() != null, 40): return false
+		rows.append(_gen_identity())
+	if not await _step("rot: cycle results", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.CYCLE_RESULTS, 40): return false
+	var third := WorldSync.world as GeneratedArena
+	_log("rot: host %s; %s" % [_identity_keys(rows), MatchArena.describe()])
+	ok = await _step("rot: map 2 a random seed, map 3 the other version's seed generated anew with this version", func() -> bool:
+			return (int(rows[1][1]) == GEN_SEED + 1 and int(rows[2][1]) == 4302 and third != null and third.descriptor.version == GenDescriptor.CURRENT_VERSION
+				and int(MatchArena.stats.rotation_saved) == 1 and int(MatchArena.stats.rotation_new) == 1), 1) and ok
+	var client_report := (await _mark_wait("rot_rows", 30)).strip_edges().split("|")
+	_log("rot: client reported %s" % str(client_report))
+	ok = await _step("rot: the client saw the rotation and the announcement and holds the same arenas", func() -> bool:
+			return client_report.size() == 2 and client_report[0] == _identity_keys(rows) and client_report[1] == "ok", 1) and ok
+	Session.return_to_lobby()
+	ok = ((await _mark_wait("rot_lobby", 30)).strip_edges() == "ok") and ok
+	return ok
+
+
+func _client_rot_gen() -> bool:
+	var slots := _rot_slots()
+	var lines: Array = []
+	Session.chat_received.connect(func(entry: Dictionary) -> void: lines.append("%s:%s" % [entry.get("kind", ""), entry.get("text", "")]))
+	if not await _client_until_active(false, false): return false
+	var rotation_seen := MatchSetup.options.slots == slots and MatchSetup.options.rotation_text() == "Mixed rotation (2 saved, 1 random)"
+	var rows: Array = [_gen_identity()]
+	var ok := await _step("rot: map 1 is the saved arena (seed 4300, its saved signature)", func() -> bool:
+			return MatchArena.local_serial == 1 and int(rows[0][1]) == 4300 and MatchArena.resolution(1) == slots[0], 5)
+	for k in [2, 3]:
+		if not await _step("rot: this client holds arena %d" % k, func() -> bool:
+				return MatchArena.local_serial == k and WorldSync.world is GeneratedArena and WorldSync.local_player() != null, 40): return false
+		rows.append(_gen_identity())
+	var announced := lines.any(func(l: String) -> bool: return (l.begins_with("system:") and l.contains(GenDescriptor.seed_text(4302))
+			and l.contains("not a reproduction")))
+	_log("rot: client %s; rotation replicated %s; announced %s" % [_identity_keys(rows), str(rotation_seen), str(announced)])
+	ok = ok and rotation_seen and announced
+	_mark("rot_rows", "%s|%s" % [_identity_keys(rows), "ok" if ok else "fail"])
+	if not await _step("rot: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+	_mark("rot_lobby", "ok" if ok else "fail")
 	return ok
 
 

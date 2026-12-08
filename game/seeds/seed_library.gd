@@ -44,6 +44,8 @@ const ID_BYTES := 6
 ## Pasted text accepted by an import (PBZ-091): lines and characters.
 const IMPORT_MAX_LINES := 100
 const IMPORT_MAX_CHARS := 32768
+## A random map in a rotation built from entries (rotation_slots).
+const RANDOM_SLOT := "random"
 ## Display metadata kept with an entry: key -> [type, min, max] (strings: max length). Anything
 ## else is dropped.
 const META_FIELDS := {
@@ -260,6 +262,33 @@ static func meta_of(definition: Dictionary) -> Dictionary:
 		size = (size as Dictionary).get("diameter") if size is Dictionary else null, gravity = definition.get("gravity", 1.0),
 		spawns = (spawns as Array).size() if spawns is Array else null,
 	})
+
+
+# --- Rotations (PBZ-092) --------------------------------------------------------------------------
+
+## Rotation slots (MatchOptions.set_rotation) from entries in order: each entry's descriptor bytes
+## as saved; RANDOM_SLOT (or an unknown id) is a random map. At most MatchOptions.MAX_SLOTS.
+func rotation_slots(ids: PackedStringArray) -> Array[PackedByteArray]:
+	var out: Array[PackedByteArray] = []
+	for id in ids.slice(0, MatchOptions.MAX_SLOTS):
+		var d := descriptor_of(find(id)) if id != RANDOM_SLOT else null
+		out.append(d.to_bytes() if d != null else PackedByteArray())
+	return out
+
+
+## What the host should know before starting a rotation of `ids` with `roster_count` players:
+## one line per entry that would not reproduce exactly ("“Sky bridge”: more players than the
+## layout's spawns: a new generation from the same seed, not a reproduction").
+func rotation_warnings(ids: PackedStringArray, roster_count: int) -> PackedStringArray:
+	var out := PackedStringArray()
+	for id in ids.slice(0, MatchOptions.MAX_SLOTS):
+		var entry := find(id)
+		if entry.is_empty():
+			continue
+		var c := compat(entry, roster_count)
+		if c != GenDescriptor.Compat.EXACT:
+			out.append("\u201c%s\u201d: %s" % [str(entry.label), GenDescriptor.COMPAT_TEXT[c]])
+	return out
 
 
 # --- Copy and import ----------------------------------------------------------------------------

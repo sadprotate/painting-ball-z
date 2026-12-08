@@ -6,17 +6,26 @@ extends RefCounted
 ## every client and locked once the match starts. Compact wire form below the EOS packet limit.
 
 enum Mode { TEAMS = 0, FFA = 1 }
-## Map rotation. RANDOM = a reproducible random seed per map; custom and mixed seed rotations are
-## added with the seed library (PBZ-092).
-enum Rotation { RANDOM = 0 }
+## Map rotation (PBZ-092; generation.md "Rotations"). RANDOM = a reproducible random seed per
+## map. CUSTOM = the host's ordered `slots` of saved arenas, where an empty slot is a random map (a
+## custom rotation with random slots is a mixed rotation). Every cycle plays the slots from the
+## first, repeating them when the cycle has more maps; the host decides at each map how a saved
+## arena reproduces for the roster (MatchArena).
+enum Rotation { RANDOM = 0, CUSTOM = 1 }
 
 const MODE_LABELS := {Mode.TEAMS: "Teams", Mode.FFA: "Free-for-all"}
-const ROTATION_LABELS := {Rotation.RANDOM: "Random seeds"}
+const ROTATION_LABELS := {Rotation.RANDOM: "Random seeds", Rotation.CUSTOM: "Custom rotation"}
+## Rotation slots: one default cycle of maps, so the options stay within one packet (10 resolved
+## descriptors: unit test_match_rotation).
+const MAX_SLOTS := 10
 
 var mode: Mode = Mode.TEAMS
 ## Loot and fighter income split among current teammates (BALANCE.md §10.2); team play only.
 var shared_income := false
 var rotation: Rotation = Rotation.RANDOM
+## CUSTOM: the saved arenas' descriptor bytes in order (GenDescriptor.to_bytes, as saved: a
+## resolved arena or a request); an empty entry is a random map. RANDOM: empty.
+var slots: Array[PackedByteArray] = []
 ## Development only: the host may start with fewer than the minimum number of players. Has no
 ## effect unless Product.developer_mode() on the host; shown to everyone in the lobby.
 var dev_solo := false
@@ -26,12 +35,57 @@ func duplicate_options() -> MatchOptions:
 	return from_wire(to_wire())
 
 
-## FFA has no teams, so no shared team income.
+## FFA has no teams, so no shared team income. A rotation without saved arenas is random.
 func normalized() -> MatchOptions:
 	var o := duplicate_options()
 	if o.mode == Mode.FFA:
 		o.shared_income = false
+	if o.saved_slots() == 0:
+		o.rotation = Rotation.RANDOM
+		o.slots.clear()
 	return o
+
+
+## Sets the rotation from ordered slots (descriptor bytes; empty = a random map): CUSTOM when any
+## slot is a saved arena, else RANDOM. "" or why not (too many slots, an invalid descriptor).
+func set_rotation(list: Array[PackedByteArray]) -> String:
+	if list.size() > MAX_SLOTS:
+		return "A rotation holds at most %d maps." % MAX_SLOTS
+	for slot in list:
+		if not slot.is_empty() and (slot.size() > GenDescriptor.MAX_BYTES or GenDescriptor.from_bytes(slot) == null):
+			return "That rotation contains an invalid seed."
+	slots = list.duplicate()
+	rotation = Rotation.CUSTOM if saved_slots() > 0 else Rotation.RANDOM
+	if rotation == Rotation.RANDOM:
+		slots.clear()
+	return ""
+
+
+func saved_slots() -> int:
+	var n := 0
+	for slot in slots:
+		if not slot.is_empty():
+			n += 1
+	return n
+
+
+## The slot of map `map_in_cycle` (0-based): a saved arena's descriptor bytes, or empty for a
+## random map (always empty in a random rotation).
+func slot_for(map_in_cycle: int) -> PackedByteArray:
+	if rotation != Rotation.CUSTOM or slots.is_empty() or map_in_cycle < 0:
+		return PackedByteArray()
+	return slots[map_in_cycle % slots.size()]
+
+
+## "Random seeds", "Custom rotation (3 saved arenas)" or "Mixed rotation (2 saved, 1 random)".
+func rotation_text() -> String:
+	if rotation != Rotation.CUSTOM:
+		return ROTATION_LABELS[rotation]
+	var saved := saved_slots()
+	var random := slots.size() - saved
+	if random == 0:
+		return "Custom rotation (%d saved arena%s)" % [saved, "" if saved == 1 else "s"]
+	return "Mixed rotation (%d saved, %d random)" % [saved, random]
 
 
 func teams() -> bool:
@@ -39,7 +93,7 @@ func teams() -> bool:
 
 
 func to_wire() -> Dictionary:
-	return {m = int(mode), si = shared_income, ro = int(rotation), ds = dev_solo}
+	return {m = int(mode), si = shared_income, ro = int(rotation), ds = dev_solo, rs = slots.duplicate()}
 
 
 static func validate(data: Variant) -> String:
@@ -52,6 +106,19 @@ static func validate(data: Variant) -> String:
 		return "invalid rotation"
 	if typeof(d.get("si")) != TYPE_BOOL or typeof(d.get("ds")) != TYPE_BOOL:
 		return "invalid switches"
+	var rs: Variant = d.get("rs")
+	if not rs is Array or (rs as Array).size() > MAX_SLOTS:
+		return "invalid rotation slots"
+	var saved := 0
+	for slot: Variant in rs:
+		if not slot is PackedByteArray or (slot as PackedByteArray).size() > GenDescriptor.MAX_BYTES:
+			return "invalid rotation slot"
+		if not (slot as PackedByteArray).is_empty():
+			if GenDescriptor.from_bytes(slot) == null:
+				return "invalid rotation slot"
+			saved += 1
+	if (int(d.ro) == Rotation.RANDOM) != (saved == 0) or (int(d.ro) == Rotation.RANDOM and not (rs as Array).is_empty()):
+		return "rotation and slots disagree"
 	return ""
 
 
@@ -64,6 +131,7 @@ static func from_wire(data: Variant) -> MatchOptions:
 	o.shared_income = bool(data.si)
 	o.rotation = int(data.ro) as Rotation
 	o.dev_solo = bool(data.ds)
+	o.slots.assign(data.rs)
 	return o
 
 
@@ -76,7 +144,7 @@ func describe() -> String:
 	var parts := PackedStringArray([MODE_LABELS[mode]])
 	if mode == Mode.TEAMS:
 		parts.append("shared team income" if shared_income else "individual income")
-	parts.append(ROTATION_LABELS[rotation])
+	parts.append(rotation_text())
 	if dev_solo:
 		parts.append("developer solo start")
 	return " · ".join(parts)

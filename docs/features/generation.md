@@ -500,8 +500,58 @@ PBZ-091:
 - **Plain-text export.** One "token label" line per entry, so a list of seeds can be shared in any chat or text file and imported in one paste.
 
 **Outstanding:**
-- Rotations (PBZ-092) and the screens (PBZ-138, PBZ-141). Clipboard use in a real window: HUMAN TEST REQUIRED with the screens (headless runs have no clipboard).
+- The screens (PBZ-138, PBZ-141); rotations are in "Rotations (PBZ-092)". Clipboard use in a real window: HUMAN TEST REQUIRED with the screens (headless runs have no clipboard).
 - The open-failure path (a locked file) is reviewed but not exercised automatically.
+
+## Rotations (PBZ-092)
+
+**Purpose (GAME.md §9.4, PROCEDURAL_GENERATION.md §12, GEN-03, GEN-15):** the host plays random seeds (the default), its own ordered list of saved arenas (custom), or saved arenas mixed with random maps. A saved arena keeps its terrain whatever the roster, reproduces exactly only when that is true, and is never silently replaced by a random map.
+
+**Code:**
+- `MatchOptions` (match.md "Lobby match configuration"): `rotation` (`RANDOM` 0, `CUSTOM` 1) and `slots`, the saved arenas' descriptor bytes in order (as saved: resolved or a request; an empty slot is a random map). `set_rotation(list)` makes the rotation `CUSTOM` when any slot is a saved arena, else `RANDOM`. A custom rotation with random slots is the mixed rotation. `slot_for(map)` and `rotation_text()`: "Random seeds", "Custom rotation (3 saved arenas)" or "Mixed rotation (2 saved, 1 random)".
+- `MatchArena._rotation_request`, `_host_check_rotation` and `request_of` (the host's decision for each map).
+- `SeedLibrary.rotation_slots(ids)` builds the slots from library entries (`RANDOM_SLOT` is a random map); `rotation_warnings(ids, roster)` lists the entries that would not reproduce exactly, for the configuration screen.
+
+**Order and length (provisional UX policy, PROCEDURAL_GENERATION.md §12):**
+- Every cycle plays the slots from the first, in order. Map k of a cycle (0-based) uses slot k mod the slot count, so a list shorter than the cycle repeats and each continued cycle starts again from the first slot.
+- At most `MatchOptions.MAX_SLOTS` (10, one default cycle) slots, so the options stay within one packet: ten resolved descriptors measure 712 bytes on the wire (unit `test_match_rotation`).
+- Duplicates are allowed: the host may repeat an arena on purpose.
+- Endless arenas follow the rotation until PBZ-071 adds the endless seed choice.
+- A seed replaced after a failed generation (PBZ-089) is a random seed, announced as before.
+
+**The host's decision for each map** (at the arena's creation, from the replicated options and the authoritative cycle index, so a new host decides the same way):
+- **Random slot:** a random seed for the players present (as before).
+- **Saved arena, same generator version and profile:** its exact request, with its original player count. The terrain never follows the roster. A saved resolved arena is then reproduced: the host's resolution equals the saved descriptor (signature included) and every client verifies it as usual (PBZ-089).
+- **Saved arena of another generator version or profile:** a new generation from the same seed with this version's settings, for its original player count or the roster if larger. Announced to everyone: "Saved arena 0000-0000-008CW: made by another generator version: a new generation from the same seed, not a reproduction."
+- **Too few spawns:** after generation, an arena with fewer spawns than the players present, generated for fewer players (a saved arena), is generated again in place from the same seed for the roster. Nobody holds an unresolved arena yet. Announced: "Saved arena … has 5 spawns for 6 players: a new generation from the same seed, not a reproduction." Bounded: the new request's player count is the roster's.
+- **Generated differently:** a saved resolved arena whose generation here differs from its saved signature is kept, being a valid arena from the same request, and announced: "… did not reproduce exactly here: a new generation from the same seed, not a reproduction."
+- F3 counts the saved arenas used and the new generations ("saved arenas 1 · new generations 1").
+
+**Recovery:** the rotation is part of the `match_setup` section (version 2) and the cycle index of `GameState`, so reconnection, host transfer and migration continue the same rotation. A resolved arena stays in the arena record (match.md).
+
+**Interface:** the lobby shows the rotation's text ("Map rotation: Mixed rotation (2 saved, 1 random)"). Building a rotation from the seed library, with its warnings, is the seed library screen (PBZ-141).
+
+**Tests:**
+- Unit `test_match_rotation`:
+  - random, custom and mixed rotations from slots, with their texts; each cycle loops over the slots; too many or invalid slots are refused;
+  - 11 hostile option forms are refused (no, not a list, 11 or invalid slots, oversized bytes, kind and slots disagreeing), and ten resolved arenas fit one packet;
+  - the host's maps:
+    - a matching saved arena is its exact request with its own player count (4 with 3 present) and reproduces exactly;
+    - another version gives a new generation of the same seed, announced;
+    - a random slot gives a random seed for the roster;
+    - a 2-player request with 2 spawns is regenerated in place for the 3 players, announced, and resolves normally;
+    - the list loops into map 5, and a saved arena that generates differently is kept and announced;
+  - library entries become slots in order, and non-exact entries are warned (too few spawns, another version).
+- ENet e2e pair `rot_gen` (testing_diagnostics.md): a mixed rotation set in the lobby and seen by the client; map 1 the saved arena with its saved signature on both PCs, map 2 random, map 3 the other version's seed generated anew and announced to the client; the same arenas on both.
+
+**Decisions:** PBZ-092:
+- **Slots in the options.** The rotation is a list in the match options (empty = random), not a separate mode per kind: mixed is a custom list with random slots, so no inconsistent combinations exist.
+- **Decide when the map starts.** The host decides at each map from the descriptor alone, and checks spawns after generation. Saving spawn counts on the wire would cost packet space and could disagree with the arena.
+- **Restart each cycle.** Each cycle starts again from the first slot, so a continued cycle is predictable.
+
+**Outstanding:**
+- The rotation editor and its warnings in the seed library screen (PBZ-141); endless seeds (PBZ-071).
+- A rotation over real EOS: HUMAN TEST REQUIRED, with the other generated arenas (playtest stage 2).
 
 ## Graybox development arena (PBZ-176)
 

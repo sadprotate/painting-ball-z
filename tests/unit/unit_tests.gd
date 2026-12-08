@@ -4908,6 +4908,304 @@ func test_fall_attribution() -> void:
 	MatchPhases.test_timings = saved_respawn
 
 
+## The terrain the reach analysis of a generated definition saw: without the pieces placed after
+## it (PBZ-096 pads, PBZ-100 portal frames).
+func _reach_terrain(def: Dictionary) -> Array:
+	var late: Array = []
+	for f: Dictionary in def["features"]:
+		if str(f["kind"]) in ["pad", "portal"]:
+			late.append_array(GenFeatureStage.feature_pieces(f))
+	return (def["terrain"] as Array).filter(func(piece: Dictionary) -> bool: return not late.has(piece))
+
+
+## PBZ-100 (PROCEDURAL_GENERATION.md §7, GAME.md §9.2, GEN-10): portal transform mathematics. The
+## link transform carries the entry's centre to the exit's, a motion into the entry out of the
+## exit, keeps speeds and the up direction, inverts its partner's, keeps a body's right on its
+## right and turns facings like velocities. Crossings count only from the front through the
+## opening; tracing follows segments through portals with a bounded number of hops, never
+## re-enters the exit it left, and stops at the next opening past its budget; the topology is
+## checked (every portal leads to another and is the exit of exactly one).
+func test_portal_math() -> void:
+	var size := Vector3(PortalKit.WIDTH, PortalKit.HEIGHT, PortalKit.POCKET)
+	var a := FeatureKit.portal("portal0", Vector3.ZERO, size, 0.0, "portal1", "r0")
+	var b := FeatureKit.portal("portal1", Vector3(20, 6, -8), size, 1.1, "portal0", "r0")
+	var t_ab := PortalKit.link_transform(a, b)
+	var t_ba := PortalKit.link_transform(b, a)
+	var fa := PortalKit.frame(a)
+	var fb := PortalKit.frame(b)
+	var near := func(u: Vector3, v: Vector3) -> bool: return u.distance_to(v) < 1e-4
+	var v := Vector3(3, -2, -7)
+	var transform_ok: bool = (near.call(t_ab * (a["center"] as Vector3), b["center"]) and near.call(t_ab.basis * -fa.basis.z, fb.basis.z)
+		and absf((t_ab.basis * v).length() - v.length()) < 1e-4 and near.call(t_ab.basis * Vector3.UP, Vector3.UP)
+		and near.call(t_ab.basis * fa.basis.x, -fb.basis.x) and (fb.affine_inverse() * (t_ab * Vector3(0.3, 1.0, -0.2))).distance_to(Vector3(-0.3, 1.0, 0.2)) < 1e-4)
+	for q: Vector3 in [Vector3(0.4, 1.2, -0.3), Vector3(-1, 2.5, 0.5), Vector3(5, -3, 2)]:
+		transform_ok = transform_ok and near.call(t_ba * (t_ab * q), q) and near.call(t_ab.basis * (t_ba.basis * q), q)
+	for yaw: float in [-2.5, 0.0, 0.7, 3.0]:
+		var mapped := t_ab.basis * (Basis(Vector3.UP, yaw) * Vector3.FORWARD)
+		transform_ok = transform_ok and near.call(mapped, Basis(Vector3.UP, PortalKit.map_yaw(a, b, yaw)) * Vector3.FORWARD)
+	check(transform_ok, "portals: the link transform maps the entry's centre and inward motion onto the exit's centre and outward motion, keeps speeds, up and a body's right, inverts its partner's; facings turn like velocities")
+	# Crossings of portal0 (at the origin, facing +Z; opening |x| <= 1.1, 0 <= y <= 3).
+	var middle: float = PortalKit.crossing(a, Vector3(0, 1, 2), Vector3(0, 1, -1))
+	var rotated: float = PortalKit.crossing(b, fb * Vector3(0.2, 1.5, 1), fb * Vector3(0.2, 1.5, -1))
+	var refused: Array = [PortalKit.crossing(a, Vector3(0, 1, -1), Vector3(0, 1, 2)), PortalKit.crossing(a, Vector3(1.5, 1, 2), Vector3(1.5, 1, -1)),
+		PortalKit.crossing(a, Vector3(0, 3.2, 1), Vector3(0, 3.2, -1)), PortalKit.crossing(a, Vector3(0, -0.2, 1), Vector3(0, -0.2, -1)),
+		PortalKit.crossing(a, Vector3(-2, 1, 0), Vector3(2, 1, 0)), PortalKit.crossing(a, Vector3(0, 1, 0), Vector3(0, 1, -1)),
+		PortalKit.crossing(a, Vector3(0, 1, 2), Vector3(0, 1, 1)), PortalKit.crossing(b, Vector3(0, 1, 2), Vector3(0, 1, -1))]
+	var crossing_ok := (absf(middle - 2.0 / 3.0) < 1e-5 and absf(rotated - 0.5) < 1e-4 and refused.all(func(t: float) -> bool: return is_nan(t))
+		and absf(float(PortalKit.crossing(a, Vector3(1.5, 1, 2), Vector3(1.5, 1, -1), 0.5)) - 2.0 / 3.0) < 1e-5
+		and is_nan(float(PortalKit.crossing(a, Vector3(1.0, 1, 2), Vector3(1.0, 1, -1), -0.2)))
+		and float(PortalKit.crossing(a, Vector3(0, 1, 1), Vector3(0, 1, 0))) == 1.0)
+	check(crossing_ok, "portals: a crossing counts from the front through the opening only (not from behind, beside, above, below, along the plane, from the plane or short of it), rotated portals alike, with a margin widening or narrowing the opening; got %.4f, %.4f, %s" % [
+		middle, rotated, str(refused)])
+	# Tracing through a pair (with a non-portal feature in the list).
+	var net := PortalNetwork.of([FeatureKit.fan("fan0", Vector3(9, 0.25, 9), Vector3(2.5, 8, 2.5), 0.0, 9.0), a, b])
+	var through := net.trace(Vector3(0, 1, 1), Vector3(0, 1, -1))
+	var out_end: Vector3 = through["end"]
+	var onward := net.trace(out_end, out_end + fb.basis.z * 5.0)
+	var back_in := net.trace(fb * Vector3(0, 1, 1), fb * Vector3(0, 1, -1))
+	var trace_ok: bool = (net.size() == 2 and net.exits == PackedInt32Array([1, 0]) and through["hops"] == PackedInt32Array([0]) and not through["stopped"]
+		and near.call(out_end, fb * Vector3(0, 1, 1)) and near.call((through["points"] as PackedVector3Array)[0], Vector3(0, 1, 0))
+		and (through["transform"] as Transform3D).is_equal_approx(t_ab) and (onward["hops"] as PackedInt32Array).is_empty()
+		and back_in["hops"] == PackedInt32Array([1]) and near.call(back_in["end"], Vector3(0, 1, 1))
+		and absf(net.map_yaw(0, 0.0) - PortalKit.map_yaw(a, b, 0.0)) < 1e-6
+		and (net.trace(Vector3(0, 1, -1), Vector3(0, 1, 2))["hops"] as PackedInt32Array).is_empty())
+	# Two portals facing each other 4 m apart: a long segment loops, bounded by the hop budget (the
+	# quantized half turn of the second portal's yaw bends each loop by a milliradian or so).
+	var c := FeatureKit.portal("portal0", Vector3.ZERO, size, 0.0, "portal1", "r0")
+	var d := FeatureKit.portal("portal1", Vector3(0, 0, 4), size, PI, "portal0", "r0")
+	var loop := PortalNetwork.of([c, d])
+	var bounded := loop.trace(Vector3(0, 1, 1), Vector3(0, 1, -30))
+	var long := loop.trace(Vector3(0, 1, 1), Vector3(0, 1, -30), 100)
+	var loop_ok: bool = (bounded["stopped"] and (bounded["hops"] as PackedInt32Array).size() == PortalNetwork.MAX_HOPS
+		and (bounded["end"] as Vector3).distance_to(Vector3(0, 1, 0)) < 0.05 and not long["stopped"] and (long["hops"] as PackedInt32Array).size() == 8
+		and (long["end"] as Vector3).distance_to(Vector3(0, 1, 2)) < 0.25)
+	# The nearest of two openings on one line.
+	var e := FeatureKit.portal("portal0", Vector3.ZERO, size, 0.0, "portal1", "r0")
+	var f := FeatureKit.portal("portal1", Vector3(0, 0, -5), size, 0.0, "portal0", "r0")
+	var first := PortalNetwork.of([f, e]).first_crossing(Vector3(0, 1, 1), Vector3(0, 1, -10))
+	check(trace_ok and loop_ok and int(first.get("index", -1)) == 1 and absf(float(first.get("t", 0.0)) - 1.0 / 11.0) < 1e-5,
+		"portals: a segment traced through a portal ends beyond its exit with the link transform, never re-enters the exit it left, enters only from the front; facing portals loop at most %d hops per segment and then stop at the next opening; the nearest opening is crossed first; got %s, %s" % [
+			PortalNetwork.MAX_HOPS, str(bounded), str(long["hops"])])
+	# Topology and records.
+	var ring: Array = [FeatureKit.portal("portal2", Vector3(30, 0, 0), size, 0.0, "portal3", "r0"),
+		FeatureKit.portal("portal3", Vector3(40, 0, 0), size, 0.0, "portal4", "r0"), FeatureKit.portal("portal4", Vector3(50, 0, 0), size, 0.0, "portal2", "r0")]
+	var listed: Array = [a, b] + ring
+	var hostile: Array = []
+	for change: Array in [["link", "portal0"], ["link", "portal9"], ["link", ""], ["link", 3], ["size", Vector3(0.5, 3, 0.9)],
+			["size", Vector3(2.2, 9, 0.9)], ["size", Vector3(2.2, 3, 0.2)], ["yaw", NAN], ["region", 2], ["link", null]]:
+		var record := (a as Dictionary).duplicate()
+		if change[1] == null:
+			record.erase(change[0])
+		else:
+			record[change[0]] = change[1]
+		hostile.append([record, b] + ring)
+	var two_in := (ring[2] as Dictionary).duplicate()
+	two_in["link"] = "portal3"  # portal3 the exit of two, portal2 of none
+	hostile.append([a, b, ring[0], ring[1], two_in])
+	var many: Array = []
+	for k in FeatureKit.MAX_PORTALS + 1:
+		many.append(FeatureKit.portal("portal%d" % k, Vector3(k * 10.0, 0, 0), size, 0.0, "portal%d" % ((k + 1) % (FeatureKit.MAX_PORTALS + 1)), "r0"))
+	hostile.append(many)
+	var all_refused := true
+	for features: Array in hostile:
+		all_refused = all_refused and FeatureKit.features_error(features) != ""
+	check(FeatureKit.features_error(listed) == "" and all_refused and PortalKit.groups(listed) == [PackedInt32Array([0, 1]), PackedInt32Array([2, 3, 4])]
+		and FeatureKit.reach(a) > PortalKit.FRONT and GenFeatureStage.feature_reach(a) == FeatureKit.reach(a),
+		"portals: a pair and a ring are valid networks (groups %s); %d malformed lists refused (self link, missing or empty link, opening size, yaw, region, a portal the exit of two, too many portals)" % [
+			str(PortalKit.groups(listed)), hostile.size()])
+
+
+## PBZ-100 (PROCEDURAL_GENERATION.md §7, GEN-10): portal generation. Density values in the
+## profile; with portals forced on, every topology family generates pairs and rings on level
+## ground with their exits clear (the PBZ-100 rules, _portals_problem), deterministically; chance 0
+## and the fallback place none; the built arena holds the network and one membrane per portal,
+## and its frame is solid around an open pocket.
+func test_gen_portals() -> void:
+	var cfg := Balance.active()
+	var values := cfg.generation_values()
+	var bad := cfg.duplicate() as BalanceConfig
+	bad.portal_chance = 1.5
+	bad.portal_ring_share = -0.1
+	bad.portal_max_groups = 9
+	var refused := " | ".join(bad.validate())
+	check(values.get("portal_chance") == cfg.portal_chance and values.get("portal_max_groups") == cfg.portal_max_groups
+		and values.get("portal_ring_share") == cfg.portal_ring_share and refused.contains("portal_chance") and refused.contains("portal_ring_share")
+		and refused.contains("portal_max_groups"),
+		"portals: chance, group count and ring share in the generation profile, out-of-range values refused")
+	var saved := [cfg.portal_chance, cfg.topology_weights, cfg.portal_max_groups, cfg.portal_ring_share]
+	cfg.portal_chance = 1.0
+	cfg.portal_max_groups = 3
+	cfg.portal_ring_share = 0.5
+	var problems: PackedStringArray = []
+	var stats := {groups = 0, rings = 0, portals = 0, away = 0}
+	var sample: GenResult = null
+	for index in GenTopologyStage.FAMILY_IDS.size():
+		var family: String = GenTopologyStage.FAMILY_IDS[index]
+		var weights := PackedFloat64Array()
+		weights.resize(GenTopologyStage.FAMILY_IDS.size())
+		weights.fill(0.0)
+		weights[index] = 1.0
+		cfg.topology_weights = weights
+		var gen := ArenaGenerator.standard()
+		for s in 5:
+			var desc := GenDescriptor.create(100000 + index * 101 + s * 13, 2 + (index + s) % 7)
+			var result := gen.generate(desc)
+			if not result.ok() or result.status == GenResult.Status.FALLBACK:
+				problems.append("%s seed %d: %s %s" % [family, desc.seed_value, GenResult.Status.keys()[result.status], result.error])
+				continue
+			var why := _portals_problem(result.definition, stats)
+			if why != "":
+				problems.append("%s seed %d: %s" % [family, desc.seed_value, why])
+			if sample == null and FeatureKit.of_kind(result.definition["features"], "portal").size() >= 3:
+				sample = result
+			if s == 0 and str(gen.generate(desc).definition) != str(result.definition):
+				problems.append("%s seed %d: not deterministic" % [family, desc.seed_value])
+	cfg.topology_weights = saved[1]
+	cfg.portal_max_groups = saved[2]
+	cfg.portal_ring_share = saved[3]
+	check(problems.is_empty() and sample != null and int(stats["groups"]) >= 8 and int(stats["rings"]) >= 1 and int(stats["rings"]) < int(stats["groups"]),
+		"portals: every family generates with portals forced on; groups, links, sites, regions, exits and clearances hold (%d groups, %d rings, %d portals, %d off the main region) %s" % [
+			stats["groups"], stats["rings"], stats["portals"], stats["away"], "; ".join(problems)])
+	print("  portals: forced on, 40 arenas: %d groups (%d rings), %d portals, %d off the main region" % [stats["groups"], stats["rings"], stats["portals"], stats["away"]])
+	# None: chance 0, and the fallback.
+	cfg.portal_chance = 0.0
+	var none := ArenaGenerator.standard().generate(GenDescriptor.create(100005, 4))
+	cfg.portal_chance = saved[0]
+	var ctx := GenContext.create(GenDescriptor.create(100005, 4), 0, true, 1000000)
+	ctx.values = cfg.generation_values()
+	ctx.definition = {terrain = [TerrainKit.box(Vector3.ZERO, Vector3(20, 1, 20))], bounds = {center = Vector3.ZERO, size = Vector3(70, 60, 70)},
+		size = {diameter = 20.0}, hazards = [], features = [], spawns = [{id = "spawn0", position = Vector3.ZERO}]}
+	var fallback_why := GenPortalStage.new().run(ctx)
+	var hand_made := MatchWorld.new()
+	var hand_made_none := hand_made.portal_network() == null
+	hand_made.free()
+	check(none.ok() and FeatureKit.of_kind(none.definition["features"], "portal").is_empty() and fallback_why == ""
+		and (ctx.definition["features"] as Array).is_empty() and (ctx.definition["terrain"] as Array).size() == 1 and hand_made_none,
+		"portals: chance 0 and the fallback place none; a hand-made map has no network")
+	if sample == null:
+		return
+	# Built: the network and one membrane per portal; the frame is solid around an open pocket.
+	var arena := (load(GeneratedArena.SCENE) as PackedScene).instantiate() as GeneratedArena
+	var setup_why := arena.setup(sample.descriptor, sample.definition, sample.summary())
+	var records := FeatureKit.of_kind(sample.definition["features"], "portal")
+	add_child(arena)
+	for i in 3:
+		await get_tree().physics_frame
+	var space := arena.get_world_3d().direct_space_state
+	var net := arena.portal_network()
+	var built_ok := setup_why == "" and net.size() == records.size() and arena.get_node("Portals").get_child_count() == records.size()
+	var hits := PackedStringArray()
+	for i in records.size():
+		var record: Dictionary = records[i]
+		var frame := PortalKit.frame(record)
+		var exit: Dictionary = records[net.exits[i]]
+		built_ok = (built_ok and net.records[i] == record and str(exit["id"]) == str(record["link"])
+			and net.transforms[i].is_equal_approx(PortalKit.link_transform(record, exit)))
+		# Into the opening: the slab behind the pocket; into a post: the post's front.
+		var pocket := space.intersect_ray(PhysicsRayQueryParameters3D.create(frame * Vector3(0, 1.5, 2.0), frame * Vector3(0, 1.5, -3.0)))
+		var post := space.intersect_ray(PhysicsRayQueryParameters3D.create(frame * Vector3(PortalKit.WIDTH * 0.5 + PortalKit.POST * 0.5, 1.5, 2.0),
+			frame * Vector3(PortalKit.WIDTH * 0.5 + PortalKit.POST * 0.5, 1.5, -3.0)))
+		var pocket_z := (frame.affine_inverse() * (pocket.position as Vector3)).z if not pocket.is_empty() else NAN
+		var post_z := (frame.affine_inverse() * (post.position as Vector3)).z if not post.is_empty() else NAN
+		hits.append("%s %.2f/%.2f" % [record["id"], pocket_z, post_z])
+		built_ok = built_ok and absf(pocket_z + PortalKit.POCKET) < 0.02 and absf(post_z - PortalKit.LIP) < 0.02
+	arena.queue_free()
+	await get_tree().process_frame
+	check(built_ok, "portals: the built arena holds the network (%d portals, link transforms as computed) and one membrane each; rays meet the back slab behind an open pocket and the posts at the frame's front %s" % [
+		records.size(), ", ".join(hits)])
+
+
+## "" when the portals of a generated definition keep every PBZ-100 rule, otherwise the first
+## broken one; counts groups, rings, portals and portals off the main region into `stats`.
+func _portals_problem(def: Dictionary, stats: Dictionary) -> String:
+	var features: Array = def["features"]
+	var records := FeatureKit.of_kind(features, "portal")
+	if records.is_empty():
+		return ""
+	var problem := FeatureKit.features_error(features)
+	if problem != "":
+		return problem
+	var terrain: Array = def["terrain"]
+	var before := _reach_terrain(def)
+	var grid := GenWalkGrid.build(before, def["hazards"])
+	var reach := GenReach.analyze(grid, grid.main_component(def["main_area"]), Balance.active().reach_movement(), float(def["gravity"]))
+	var geometry := GenGeometry.of(before)
+	var box := GenGeometry.terrain_aabb(before)
+	var size := Vector3(PortalKit.WIDTH, PortalKit.HEIGHT, PortalKit.POCKET)
+	for k in records.size():
+		var record: Dictionary = records[k]
+		var id := str(record["id"])
+		if id != "portal%d" % k:
+			return "ids out of order: %s" % id
+		if not (record["size"] as Vector3).is_equal_approx(size):
+			return "%s: opening %s" % [id, str(record["size"])]
+		for piece: Dictionary in GenPortalStage.frame_pieces(record):
+			if not terrain.has(piece):
+				return "%s: a frame piece is missing from the terrain" % id
+	for group: PackedInt32Array in PortalKit.groups(records):
+		if group.size() != 2 and group.size() != GenPortalStage.RING_SIZE:
+			return "a group of %d" % group.size()
+		for j in group.size():
+			if group[j] != group[0] + j:
+				return "group %s not consecutive" % str(group)
+			var record: Dictionary = records[group[j]]
+			var c: Vector3 = record["center"]
+			var c2 := Vector2(c.x, c.z)
+			var frame := PortalKit.frame(record)
+			var front := frame * Vector3(0, 0, PortalKit.FRONT * 0.5)
+			var region := GenPortalStage.region_at(grid, reach, c2, c.y)
+			if region < 0 or GenPortalStage.region_at(grid, reach, Vector2(front.x, front.z), c.y) != region or str(record["region"]) != "r%d" % region:
+				return "%s: region %s, ground on r%d" % [record["id"], record["region"], region]
+			if j == 0 and region != reach.main_region:
+				return "%s: the first of its group off the main region" % record["id"]
+			if region != reach.main_region:
+				if reach.return_mode[region] > GenReach.SKILLED:
+					return "%s: on r%d without a way back" % [record["id"], region]
+				stats["away"] = int(stats["away"]) + 1
+			for other: int in group:
+				if other != group[j] and (records[other]["center"] as Vector3).distance_to(c) < GenPortalStage.SEPARATION - 0.01:
+					return "%s: %s too close" % [record["id"], records[other]["id"]]
+			# Level natural ground under the footprint and its margin.
+			var foot := PortalKit.footprint(record)
+			var half := foot.size * 0.5 + Vector2.ONE * GenPortalStage.MARGIN
+			for ix in 5:
+				for iz in 5:
+					var local := foot.get_center() + Vector2(-half.x + half.x * ix * 0.5, -half.y + half.y * iz * 0.5)
+					var at := frame * Vector3(local.x, 0.0, local.y)
+					var ground := GenHazardStage.level_natural_ground(geometry, before, Vector2(at.x, at.z), box.end.y + 1.0, box.position.y - 1.0, false)
+					if is_nan(ground) or absf(ground - c.y) > GenHazardStage.LEVEL_TOLERANCE + 0.01:
+						return "%s: ground %.2f at %s, sill at %.2f" % [record["id"], ground, str(at), c.y]
+			var own := GenFeatureStage.site_reach(record)
+			for spawn: Dictionary in def["spawns"]:
+				var p: Vector3 = spawn["position"]
+				if c2.distance_to(Vector2(p.x, p.z)) < own + GenPortalStage.SPAWN_GAP - 0.01:
+					return "%s: spawn %s too close" % [record["id"], spawn["id"]]
+			for lava: Dictionary in def["hazards"]:
+				var lc: Vector3 = lava["center"]
+				if c2.distance_to(Vector2(lc.x, lc.z)) < own + HazardKit.radius(lava) + GenFeatureStage.FEATURE_GAP - 0.01:
+					return "%s: too close to %s" % [record["id"], lava["id"]]
+			for other: Dictionary in features:
+				if other == record:
+					continue
+				var oc: Vector3 = other["center"]
+				if str(other["kind"]) != "portal" or int(str(other["id"]).trim_prefix("portal")) < group[j]:
+					if c2.distance_to(Vector2(oc.x, oc.z)) < own + GenFeatureStage.feature_reach(other) + GenFeatureStage.FEATURE_GAP - 0.01:
+						return "%s: too close to %s" % [record["id"], other["id"]]
+				if str(other["kind"]) == "pad":
+					var target: Vector3 = other["target"]
+					if (GenPlatformStage.segment_distance(c2, Vector2(oc.x, oc.z), Vector2(target.x, target.z))
+							< own + GenPadStage.SIDE + GenPortalStage.FLIGHT_GAP - 0.01):
+						return "%s: under the flight of %s" % [record["id"], other["id"]]
+			for p: Vector3 in GenHazardStage.access_points(def.get("topology", {})):
+				if c2.distance_to(Vector2(p.x, p.z)) < own + GenFeatureStage.ACCESS_CLEARANCE - 0.01:
+					return "%s: on an access point" % record["id"]
+		stats["groups"] = int(stats["groups"]) + 1
+		stats["portals"] = int(stats["portals"]) + group.size()
+		if group.size() == GenPortalStage.RING_SIZE:
+			stats["rings"] = int(stats["rings"]) + 1
+	return ""
+
+
 ## PBZ-099 (GAME.md §4.4 and §9.2, CMB-15, GEN-08): lethal hazards. Every hazard kind is an elimination
 ## reason and an environmental cause with a death notice; a generated arena answers lethal_hazard
 ## exactly where the lethal volume is (feet on the ground inside the footprint, not just above
@@ -6914,8 +7212,8 @@ func test_gen_streams() -> void:
 	check(fork_a.next_u32() == fork_b.next_u32() and fork_c.next_u32() != fork_values[0] and parent.draws == 7,
 		"streams: forks depend only on the stream key and label, never consume the parent")
 	check(s0.draw_counts() == {"size": 4, "loot": 4} and s0.describe().contains("candidate 0") and s0.describe().contains("loot 4")
-		and GenStreams.for_attempt(d, 0, true).describe().begins_with("fallback") and GenStreams.NAMES.size() == 15 and GenStreams.NAMES.has("pads") and GenStreams.NAMES.has("platforms")
-		and GenStreams.NAMES.has("collapses"),
+		and GenStreams.for_attempt(d, 0, true).describe().begins_with("fallback") and GenStreams.NAMES.size() == 16 and GenStreams.NAMES.has("pads") and GenStreams.NAMES.has("platforms")
+		and GenStreams.NAMES.has("collapses") and GenStreams.NAMES.has("portals"),
 		"streams: draw counts and description for diagnostics")
 	# Stable orderings.
 	var keys_a := {"b": 1, 3: 2, "a": 3, Vector3(1, 0, 0): 4}
@@ -9356,7 +9654,8 @@ func test_gen_reach() -> void:
 		and str(stranded[0]).contains("no walking exit") and str(cornered[0]).begins_with("main region only"),
 		"reach: the stage rejects a trap, a spawn without a walking exit and a cornered main area, and reads the arena gravity (%s | %s | %s)" % [trapped[0], stranded[0], cornered[0]])
 	# Generated arenas: every family passes with its record; the record rebuilt from the definition
-	# alone is identical (no hidden state); no trap; every spawn on the main region.
+	# alone (its terrain without the pieces placed after the reach stage) is identical (no hidden
+	# state); no trap; every spawn on the main region.
 	var saved := cfg.topology_weights
 	var problems: PackedStringArray = []
 	var report: PackedStringArray = []
@@ -9379,7 +9678,8 @@ func test_gen_reach() -> void:
 			var again := GenReachStage.new()
 			var ctx := GenContext.create(GenDescriptor.create(1, 2), 0, false, 100000000)
 			ctx.values = {"movement": movement}
-			ctx.definition = {"terrain": def["terrain"], "hazards": def["hazards"], "main_area": def["main_area"], "spawns": def["spawns"],
+			# The record describes the terrain the reach stage saw (PBZ-100: before pads and portal frames).
+			ctx.definition = {"terrain": _reach_terrain(def), "hazards": def["hazards"], "main_area": def["main_area"], "spawns": def["spawns"],
 				"gravity": def["gravity"]}
 			ctx.stage = "reach"
 			var why := again.run(ctx)
@@ -9448,8 +9748,12 @@ func test_gen_diagnostics() -> void:
 				or result.rejections.size() != attempts or result.descriptor.attempt != attempts or not result.descriptor.fallback:
 			problems.append("%d players: fallback %s %s, %d spawns, reach %s, reproduced %s" % [players, def["topology"]["family"], def["biome"], (def["spawns"] as Array).size(), def.get("reach", {}).get("shares"), rebuilt.describe()])
 	check(problems.is_empty(), "diagnostics: every player count's fallback is the plain open grassland floor without lava, with enough spawns and validated reach, identical when repeated and reproduced%s" % ("" if problems.is_empty() else ": " + "; ".join(problems)))
-	# Diagnostics of a fallback, a failure and a first-candidate success.
-	var fell := fallback_gen.generate(GenDescriptor.create(4242, 4))
+	# Diagnostics of a fallback, a failure and a first-candidate success. The fallback's comes from
+	# the selection and the veto alone: the real stages' own rejections depend on the generation
+	# profile (PBZ-100: the portal values gave seed 4242 a reach rejection among its candidates);
+	# the real pipeline's fallback is checked above.
+	var veto_only: Array[GenStage] = [GenSelectionStage.new(), veto]
+	var fell := ArenaGenerator.create(veto_only).generate(GenDescriptor.create(4242, 4))
 	var by_stage := fell.rejections_by_stage()
 	var lines := fell.report()
 	check(fell.status == GenResult.Status.FALLBACK and fell.notice() == GenResult.FALLBACK_NOTICE and str(by_stage) == str([["veto", attempts]])
@@ -9477,7 +9781,6 @@ func test_gen_diagnostics() -> void:
 	# the veto may reject here (selection, then veto): the real stages' own rejections depend on
 	# the generation profile (PBZ-096: a new profile value made seed 900's last candidate an
 	# islands topology rejection), and the real pipeline's fallback is checked above.
-	var veto_only: Array[GenStage] = [GenSelectionStage.new(), veto]
 	var sweep := GenSweep.run(ArenaGenerator.create(veto_only), 900, 3, 2, 8)
 	var text := sweep.report("veto")
 	check(sweep.arenas == 3 and sweep.fallback == 3 and sweep.generated == 0 and sweep.failed == 0 and sweep.retries == 3 * attempts
@@ -10415,7 +10718,7 @@ func _pads_problem(def: Dictionary, stats: Dictionary) -> String:
 	var own: Array = []
 	for record: Dictionary in records:
 		own.append(GenPadStage.pad_piece(record))
-	var before := terrain.filter(func(piece: Dictionary) -> bool: return not own.has(piece))
+	var before := _reach_terrain(def)
 	var geometry := GenGeometry.of(before)
 	var grid := GenWalkGrid.build(before, def["hazards"])
 	var reach := GenReach.analyze(grid, grid.main_component(def["main_area"]), Balance.active().reach_movement(), float(def["gravity"]))
@@ -10604,8 +10907,7 @@ func _platforms_problem(def: Dictionary, stats: Dictionary) -> String:
 	var problem := FeatureKit.features_error(features)
 	if problem != "":
 		return problem
-	var pad_pieces: Array = FeatureKit.of_kind(features, "pad").map(func(pad: Dictionary) -> Dictionary: return GenPadStage.pad_piece(pad))
-	var before: Array = (def["terrain"] as Array).filter(func(piece: Dictionary) -> bool: return not pad_pieces.has(piece))
+	var before := _reach_terrain(def)
 	var grid := GenWalkGrid.build(before, def["hazards"])
 	var reach := GenReach.analyze(grid, grid.main_component(def["main_area"]), Balance.active().reach_movement(), float(def["gravity"]))
 	var speeds := Balance.active().moving_platform_speed_range
@@ -10858,8 +11160,7 @@ func _collapses_problem(def: Dictionary, stats: Dictionary) -> String:
 	var problem := FeatureKit.features_error(features)
 	if problem != "":
 		return problem
-	var pad_pieces: Array = FeatureKit.of_kind(features, "pad").map(func(pad: Dictionary) -> Dictionary: return GenPadStage.pad_piece(pad))
-	var before: Array = (def["terrain"] as Array).filter(func(piece: Dictionary) -> bool: return not pad_pieces.has(piece))
+	var before := _reach_terrain(def)
 	var grid := GenWalkGrid.build(before, def["hazards"])
 	var reach := GenReach.analyze(grid, grid.main_component(def["main_area"]), Balance.active().reach_movement(), float(def["gravity"]))
 	var cfg := Balance.active()

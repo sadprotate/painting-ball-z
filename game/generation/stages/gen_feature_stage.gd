@@ -290,6 +290,8 @@ static func feature_pieces(record: Dictionary) -> Array:
 			return [fan_piece(record)]
 		"pad":
 			return [GenPadStage.pad_piece(record)]
+		"portal":
+			return GenPortalStage.frame_pieces(record)  # PBZ-100
 	return []
 
 
@@ -317,6 +319,8 @@ static func site_reach(record: Dictionary) -> float:
 			return FeatureKit.reach(record) + WIND_MARGIN
 		"pad":
 			return GenPadStage.pad_reach() + GenPadStage.PAD_MARGIN
+		"portal":
+			return FeatureKit.reach(record) + GenPortalStage.MARGIN  # PBZ-100: frame and front area
 	return FeatureKit.reach(record) + FAN_MARGIN
 
 
@@ -397,11 +401,14 @@ static func _clear(site: Dictionary, c: Vector2, reach: float, features: Array, 
 	return true
 
 
-## Ground level of a rectangular site (basin, wind zone, fan), or NAN: level natural ground under
-## the rectangle of half extents `half` (local x, local z: the footprint widened by its margin),
-## sampled on a SAMPLE_STEP grid in the record's frame and along its edge, clear of other features
-## (and of the main area when `avoid_main`) and of raised pieces within site_reach.
-static func rect_level(site: Dictionary, record: Dictionary, half: Vector2, features: Array, avoid_main: bool) -> float:
+## Ground level of a rectangular site (basin, wind zone, fan, pad, portal), or NAN: level natural
+## ground under the rectangle of half extents `half` (local x, local z: the footprint widened by
+## its margin) around `offset` (its middle in the record's frame; PBZ-100: a portal's footprint
+## lies mostly in front of it), sampled on a SAMPLE_STEP grid in the record's frame and along its
+## edge, clear of other features (and of the main area when `avoid_main`) and of raised pieces
+## within site_reach. With `natural` false (PBZ-100: portals) any level surface counts.
+static func rect_level(site: Dictionary, record: Dictionary, half: Vector2, features: Array, avoid_main: bool, offset := Vector2.ZERO,
+		natural := true) -> float:
 	var c3: Vector3 = record["center"]
 	var c := Vector2(c3.x, c3.z)
 	if not _clear(site, c, site_reach(record), features, avoid_main):
@@ -412,9 +419,9 @@ static func rect_level(site: Dictionary, record: Dictionary, half: Vector2, feat
 	var nz := int(ceilf(half.y * 2.0 / SAMPLE_STEP))
 	for ix in nx + 1:
 		for iz in nz + 1:
-			var local := Vector2(-half.x + half.x * 2.0 * ix / nx, -half.y + half.y * 2.0 * iz / nz)
+			var local := offset + Vector2(-half.x + half.x * 2.0 * ix / nx, -half.y + half.y * 2.0 * iz / nz)
 			points.append(c + local.rotated(turn))
-	var level := _level_over(site, points)
+	var level := _level_over(site, points, natural)
 	if is_nan(level) or not GenHazardStage.clear_of_obstacles(site["raised"], c, site_reach(record), level):
 		return NAN
 	return level
@@ -446,7 +453,7 @@ static func _sheet_level(site: Dictionary, record: Dictionary, features: Array) 
 
 ## The common level of the topmost surface at `points` (the first is the reference) if it is level
 ## natural ground everywhere, otherwise NAN.
-static func _level_over(site: Dictionary, points: Array[Vector2]) -> float:
+static func _level_over(site: Dictionary, points: Array[Vector2], natural := true) -> float:
 	var box: AABB = site["box"]
 	var ctx: GenContext = site["ctx"]
 	var top := box.end.y + 1.0
@@ -455,7 +462,7 @@ static func _level_over(site: Dictionary, points: Array[Vector2]) -> float:
 	for p in points:
 		if not ctx.work():
 			return NAN
-		var here := GenHazardStage.level_natural_ground(site["geo"], site["terrain"], p, top, bottom)
+		var here := GenHazardStage.level_natural_ground(site["geo"], site["terrain"], p, top, bottom, natural)
 		if is_nan(here) or (not is_nan(level) and absf(here - level) > GenHazardStage.LEVEL_TOLERANCE):
 			return NAN
 		if is_nan(level):

@@ -258,12 +258,13 @@ static func _site_level(ctx: GenContext, geo: GenGeometry, terrain: Array, box: 
 
 
 ## Height of the topmost surface at (p.x, p.y) if it is level natural ground, otherwise NAN (also
-## the site test of the environmental features, GenFeatureStage).
-static func level_natural_ground(geo: GenGeometry, terrain: Array, p: Vector2, top: float, bottom: float) -> float:
+## the site test of the environmental features, GenFeatureStage). PBZ-100: with `natural` false any
+## level surface counts (floors and roofs too: portals).
+static func level_natural_ground(geo: GenGeometry, terrain: Array, p: Vector2, top: float, bottom: float, natural := true) -> float:
 	var hit := geo.segment_hit(Vector3(p.x, top, p.y), Vector3(p.x, bottom, p.y))
 	if hit.is_empty() or absf((hit["normal"] as Vector3).y) < FLAT_NORMAL_Y:
 		return NAN
 	var piece: Dictionary = terrain[geo.piece_of_face(int(hit["face_index"]))]
-	if str(piece.get("material", "")) not in LAVA_GROUND:
+	if natural and str(piece.get("material", "")) not in LAVA_GROUND:
 		return NAN
 	return (hit["position"] as Vector3).y

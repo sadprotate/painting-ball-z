@@ -49,11 +49,20 @@ extends RefCounted
 ##     dock). Its state is collapse_state: a pure function of the arena clock, and for "step" of each
 ##     tile's trigger time, the only mutable state, which the host decides and replicates
 ##     (Collapses). The tiles are CollapseBridge bodies, not terrain pieces; paintballs never break them.
+##   - portal (PBZ-100, GenPortalStage): an upright opening in a frame on the ground, linked to
+##     another portal. `center` (the middle of the sill, on the ground), `size` (opening width,
+##     height, pocket depth), `yaw` (local -z is the way in; the opening faces local +z), `link`
+##     (the id of the portal it leads to), `region` (the reach region "r<k>" of its ground). Its
+##     geometry and transforms: PortalKit; the frame is terrain pieces. Every portal leads to
+##     another and is the exit of exactly one (features_error): pairs and rings, seed-derived, no
+##     mutable state (PortalNetwork).
 
-const KINDS: Array[String] = ["ice", "water", "wind", "fan", "pad", "platform", "collapse"]
+const KINDS: Array[String] = ["ice", "water", "wind", "fan", "pad", "platform", "collapse", "portal"]
 ## Airflow kinds: a ForceVolume box over `center` (FeatureKit.airflow_transform).
 const AIRFLOW: Array[String] = ["wind", "fan"]
 const MAX_FEATURES := 64
+## PBZ-100: portals in one arena at most (bounded traversal tests and portal views).
+const MAX_PORTALS := 24
 const MAX_POINTS := 24
 const MIN_POINTS := 3
 const MAX_ID_LENGTH := 32
@@ -140,6 +149,13 @@ static func collapse(id: String, trigger: String, from: Vector3, to: Vector3, wi
 		"warning": TerrainKit.q(warning), "reset": TerrainKit.q(reset), "first": TerrainKit.q(first), "up": TerrainKit.q(up), "region": region}
 
 
+## PBZ-100: a portal record (quantized like terrain pieces): `sill_center` is the middle of the
+## opening's bottom edge, on the ground.
+static func portal(id: String, sill_center: Vector3, size: Vector3, yaw: float, link: String, region: String) -> Dictionary:
+	return {"id": id, "kind": "portal", "center": TerrainKit.qv(sill_center), "size": TerrainKit.qv(size), "yaw": TerrainKit.q(yaw),
+		"link": link, "region": region}
+
+
 ## "" for a valid feature record, otherwise the reason.
 static func feature_error(feature: Variant) -> String:
 	if not feature is Dictionary:
@@ -173,6 +189,8 @@ static func feature_error(feature: Variant) -> String:
 	if not size is Vector3 or not (size as Vector3).is_finite():
 		return "feature %s: size invalid" % id
 	var s: Vector3 = size
+	if kind == "portal":
+		return _portal_error(f, str(id))
 	var height_limit := MAX_AIR_HEIGHT if kind in AIRFLOW or kind == "pad" else MAX_DEPTH
 	var side_limit := MAX_SIDE
 	if kind == "platform" or kind == "collapse":
@@ -284,7 +302,28 @@ static func _collapse_error(f: Dictionary, id: String) -> String:
 	return ""
 
 
-## "" for a valid feature list (each record valid, ids unique, at most MAX_FEATURES).
+## PBZ-100: the portal-specific fields of a portal record: the opening within the limits, a yaw,
+## a link and a region tag (whether the link leads anywhere: features_error).
+static func _portal_error(f: Dictionary, id: String) -> String:
+	var s: Vector3 = f["size"]
+	if (s.x < PortalKit.WIDTH_RANGE.x or s.x > PortalKit.WIDTH_RANGE.y or s.y < PortalKit.HEIGHT_RANGE.x or s.y > PortalKit.HEIGHT_RANGE.y
+			or s.z < PortalKit.POCKET_RANGE.x or s.z > PortalKit.POCKET_RANGE.y):
+		return "feature %s: size out of range" % id
+	var yaw: Variant = f.get("yaw")
+	if not (yaw is float or yaw is int) or not is_finite(float(yaw)):
+		return "feature %s: yaw invalid" % id
+	var link: Variant = f.get("link")
+	if not link is String or (link as String).is_empty() or (link as String).length() > MAX_ID_LENGTH:
+		return "feature %s: link invalid" % id
+	var region: Variant = f.get("region")
+	if not region is String or (region as String).length() > MAX_ID_LENGTH:
+		return "feature %s: region invalid" % id
+	return ""
+
+
+## "" for a valid feature list (each record valid, ids unique, at most MAX_FEATURES; PBZ-100: at
+## most MAX_PORTALS portals, each leading to another portal of the list and the exit of exactly
+## one, so the links form disjoint cycles).
 static func features_error(features: Array) -> String:
 	if features.size() > MAX_FEATURES:
 		return "too many features"
@@ -297,6 +336,22 @@ static func features_error(features: Array) -> String:
 		if seen.has(id):
 			return "feature id %s repeated" % id
 		seen[id] = true
+	var portals := of_kind(features, "portal")
+	if portals.size() > MAX_PORTALS:
+		return "too many portals"
+	var ids := {}
+	for record: Dictionary in portals:
+		ids[str(record["id"])] = true
+	var entered := {}
+	for record: Dictionary in portals:
+		var link := str(record["link"])
+		if link == str(record["id"]):
+			return "portal %s leads to itself" % record["id"]
+		if not ids.has(link):
+			return "portal %s leads to no portal (%s)" % [record["id"], link]
+		if entered.has(link):
+			return "portal %s is the exit of two portals" % link
+		entered[link] = true
 	return ""
 
 
@@ -315,6 +370,8 @@ static func reach(feature: Dictionary, rim := 0.0) -> float:
 		for p: Vector2 in feature["points"]:
 			r = maxf(r, Vector2(c.x, c.z).distance_to(p))
 		return r
+	if str(feature["kind"]) == "portal":
+		return PortalKit.reach(feature) + rim  # PBZ-100: the frame and the area in front of it
 	var s: Vector3 = feature["size"]
 	var footprint := Vector2(s.x * 0.5 + rim, s.z * 0.5 + rim).length()
 	if str(feature["kind"]) == "platform" or str(feature["kind"]) == "collapse":

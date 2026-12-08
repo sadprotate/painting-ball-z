@@ -14,6 +14,9 @@ extends MatchWorld
 ##     sheets and basin rims are terrain pieces (slippery surface "ice", stone rims);
 ##   - "Platforms" (PBZ-097): one MovingPlatform per platform record, in record order (its index is
 ##     the rider reference of player states), following the arena clock;
+##   - "Portals" (PBZ-100): the portal network (PortalNetwork: frames and link transforms) and on
+##     each opening a translucent membrane in its group's colour, visible from the front only
+##     (development look until the portal views of PBZ-103); the frames are terrain pieces;
 ##   - "SpawnPoints": one Marker3D per spawn slot in slot order, facing the main area (PBZ-085);
 ##   - "RefillZones": the gas refill station of every slot (Area3D, group "refill_zone", meta
 ##     `spawn_slot`, its box; geometric checks only, so monitoring is off);
@@ -33,6 +36,12 @@ const PAD_COLOUR := Color(0.2, 0.85, 0.9, 0.75)
 ## Pad decal: projected down from this height above the spawn over this depth.
 const PAD_HEIGHT := 0.6
 const PAD_DEPTH := 1.2
+
+## PBZ-100 portal membranes (development look until PBZ-103): hue of the first group, hue step
+## between groups, opacity.
+const PORTAL_HUE := 0.78
+const PORTAL_HUE_STEP := 0.29
+const PORTAL_ALPHA := 0.55
 
 ## Water surface (development look until PBZ-180).
 const WATER_COLOUR := Color(0.22, 0.6, 0.95, 0.6)
@@ -66,6 +75,8 @@ var features: Array = []
 var platforms: Array[MovingPlatform] = []
 ## PBZ-098: the collapse bridges in record order (index = CollapseBridge.index, the Collapses key).
 var bridges: Array[CollapseBridge] = []
+## PBZ-100: the portals with their frames and link transforms (empty without portals).
+var portals := PortalNetwork.new()
 ## Respawn countdown camera positions by slot (PBZ-085 `view`; the countdown view, PBZ-139).
 var spawn_views := PackedVector3Array()
 ## The generation summary (GenResult.summary()) and the time the nodes took to build (µs).
@@ -101,6 +112,8 @@ func setup(arena_descriptor: GenDescriptor, arena_definition: Dictionary, summar
 	add_child(_feature_nodes(features))
 	add_child(_platform_nodes(features, ArenaLook.materials(biome)))
 	add_child(_bridge_nodes(features, ArenaLook.materials(biome)))
+	portals = PortalNetwork.of(features)
+	add_child(_portal_nodes(portals))
 	_spawn_nodes(definition["spawns"])
 	set_meta(&"arena_stats", {pieces = pieces.size(), hazards = hazards.size(), features = features.size(), spawns = spawn_points_count()})
 	build_usec = Time.get_ticks_usec() - started
@@ -272,6 +285,38 @@ func _bridge_nodes(records: Array, materials: Dictionary) -> Node3D:
 ## PBZ-098: every collapse bridge of the arena, in record order.
 func collapse_bridges() -> Array[CollapseBridge]:
 	return bridges
+
+
+## PBZ-100: one membrane per portal ("Portal_<id>" under "Portals") on its opening, facing its
+## front, in the colour of its group (development look until PBZ-103).
+func _portal_nodes(net: PortalNetwork) -> Node3D:
+	var root := Node3D.new()
+	root.name = "Portals"
+	var groups := PortalKit.groups(net.records)
+	for g in groups.size():
+		var material := StandardMaterial3D.new()
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		material.albedo_color = Color.from_hsv(fposmod(PORTAL_HUE + g * PORTAL_HUE_STEP, 1.0), 0.7, 1.0, PORTAL_ALPHA)
+		for i: int in groups[g]:
+			var record: Dictionary = net.records[i]
+			var size: Vector3 = record["size"]
+			var membrane := MeshInstance3D.new()
+			membrane.name = "Portal_%s" % str(record["id"])
+			var quad := QuadMesh.new()
+			quad.size = Vector2(size.x, size.y)
+			membrane.mesh = quad
+			membrane.material_override = material
+			membrane.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			membrane.transform = net.frames[i] * Transform3D(Basis.IDENTITY, Vector3(0.0, size.y * 0.5, 0.0))
+			membrane.set_meta(&"feature_id", str(record["id"]))
+			root.add_child(membrane)
+	return root
+
+
+## PBZ-100: the arena's portal network.
+func portal_network() -> PortalNetwork:
+	return portals
 
 
 ## PBZ-096: the LaunchPad trigger of a pad record ("Pad_<id>": its box, the record's launch as

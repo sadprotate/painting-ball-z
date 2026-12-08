@@ -208,6 +208,12 @@ func lethal_hazard(_pos: Vector3) -> Dictionary:
 	return {}
 
 
+## PBZ-100 (PROCEDURAL_GENERATION.md §7): the portals of this world (PortalNetwork), or null: a
+## hand-made map has none; a generated arena answers with its network (GeneratedArena).
+func portal_network() -> PortalNetwork:
+	return null
+
+
 ## PBZ-025: the zone of a player position (see Zone).
 func classify(pos: Vector3) -> Zone:
 	if not pos.is_finite() or absf(pos.x) > TECHNICAL_LIMIT or absf(pos.y) > TECHNICAL_LIMIT or absf(pos.z) > TECHNICAL_LIMIT:

@@ -41,7 +41,7 @@ static func create(stage_list: Array[GenStage], with_profile: GenProfile = null)
 ## task adds its stage here when it is implemented.
 static func standard() -> ArenaGenerator:
 	var stage_list: Array[GenStage] = [GenSelectionStage.new(), GenTopologyStage.new(), GenHazardStage.new(), GenFeatureStage.new(), GenSpawnStage.new(), GenReachStage.new(), GenPadStage.new(),
-		GenPlatformStage.new(), GenCollapseStage.new()]
+		GenPlatformStage.new(), GenCollapseStage.new(), GenPortalStage.new()]
 	return create(stage_list)
 
 

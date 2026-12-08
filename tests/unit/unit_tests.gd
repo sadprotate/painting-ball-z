@@ -5675,7 +5675,7 @@ func test_economy_rewards() -> void:
 		"economy: team play pays the winner bonus to every member of the winning team, directly (not shared)")
 	Groups.config.teams_enabled = false
 	# Saturation at the money limit.
-	M.wallets["ua"] = b.money_limit - 10
+	M.host_credit("ua", b.money_limit - 10 - M.money("ua"))
 	next_round.call()
 	settle.call()
 	check(M.money("ua") == b.money_limit, "economy: a wallet saturates at the money limit")
@@ -5732,16 +5732,23 @@ func test_economy_rewards() -> void:
 	var saved_rewards := M.rewards
 	M.wallets = {}
 	M.rewards = {}
+	var saved_credited := M.credited
+	var saved_claims := M.claimed
 	for i in 8:
 		var user := "0123456789abcdef0123456789abcde%d" % i
 		M.wallets[user] = b.money_limit
 		M.rewards[user] = PackedInt32Array([120, 80, 40])
+	M.credited = 8 * b.money_limit + M.spent + M.removed
+	M.claimed = _bytes(M.MAX_LOOT / 8)
 	var full: Dictionary = M._capture_state()
 	var size := var_to_bytes(full).size()
 	print("  economy, 8 players: %d bytes" % size)
 	check(M.validate(full) == "" and size + RPC_HEADROOM <= EOS_PACKET_LIMIT, "economy: 8 players fit one EOS packet (%d bytes)" % size)
 	M.wallets = saved_wallets
 	M.rewards = saved_rewards
+	M.credited = saved_credited
+	M.claimed = saved_claims
+	check(M.audit(), "economy: the conservation audit holds after every reward")
 	M.rewards_paid.disconnect(on_paid)
 	M._reset_state()
 	L._reset_state()
@@ -5751,6 +5758,107 @@ func test_economy_rewards() -> void:
 	GameState.ids.restore(saved_ids)
 	Session.state = was_state
 	Session.is_host = was_host
+
+
+func test_wallet_accounting() -> void:
+	var M := Economy
+	var b := Balance.active()
+	var was_host := Session.is_host
+	var was_state := Session.state
+	var saved_roster := Session.roster.duplicate(true)
+	var saved_phase := MatchPhases.machine.phase
+	var saved_ids := GameState.ids.capture()
+	Session.roster.clear()
+	for user: String in ["ua", "ub", "uc"]:
+		Session.roster[user] = {user_id = user, name = "n-" + user, order = 0}
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	GameState.ids.reset()
+	GameState.ids.begin_round()
+	ScoreLedger._reset_state()
+	ScoreLedger._host_sync_round()
+	M._reset_state()
+	# Atomic transfers: all entries or none; no wallet goes negative.
+	check(M.host_credit("ua", 100) and M.host_credit("ub", 30) and M.money("ua") == 100 and M.audit(), "wallets: credits")
+	var refusals := int(M.stats.refused)
+	var refused := M.host_transfer({"ua": 50, "ub": -31})
+	check(refused == "insufficient money" and M.money("ua") == 100 and M.money("ub") == 30 and int(M.stats.refused) == refusals + 1,
+		"wallets: a transfer with one debit beyond its wallet applies none of its entries")
+	check(not M.host_spend("ub", 31) and M.money("ub") == 30 and M.host_spend("ub", 30) and M.money("ub") == 0 and not M.host_spend("ub", 1)
+		and M.money("ub") == 0, "wallets: spending more than the wallet is refused; exactly the balance empties it; never negative")
+	check(M.host_transfer({"ua": -40, "uc": 40}) == "" and M.money("ua") == 60 and M.money("uc") == 40 and M.audit(), "wallets: a two-entry transfer moves money without creating any")
+	check(M.host_transfer({"zz": 5}) != "" and M.host_transfer({"ua": 1.5}) != "" and M.host_transfer({7: 5}) != "" and not M.host_credit("ua", -5)
+		and not M.host_spend("ua", -5) and M.money("ua") == 60 and M.audit(), "wallets: unknown players, non-integer amounts and negative credits or spends are refused")
+	# Saturation: the excess is never credited.
+	var saturated_before := int(M.stats.saturated)
+	check(M.host_credit("uc", b.money_limit) and M.money("uc") == b.money_limit and int(M.stats.saturated) == saturated_before + 40 and M.audit(),
+		"wallets: credits saturate at the money limit without breaking the audit")
+	# Loot claims: once per item and arena, in live combat only; the claim and the credit together.
+	M.host_begin_loot(7)
+	MatchPhases.machine.phase = PhaseMachine.Phase.COMBAT
+	var ua_before := M.money("ua")
+	var first := M.host_claim_loot("ua", 7, 3, b.loot_chest_value)
+	var second := M.host_claim_loot("ub", 7, 3, b.loot_chest_value)  # the same item in the same frame
+	var repeated := M.host_claim_loot("ua", 7, 3, b.loot_chest_value)  # a repeated message
+	check(first and not second and not repeated and M.is_claimed(3) and not M.is_claimed(2) and M.money("ua") == ua_before + b.loot_chest_value
+		and M.money("ub") == 0 and M.audit(), "wallets: a loot item is collected once: a simultaneous second pickup and a repeated claim are refused")
+	check(not M.host_claim_loot("ua", 6, 4, 10) and not M.host_claim_loot("ua", 7, M.MAX_LOOT, 10) and not M.host_claim_loot("ua", 7, -1, 10)
+		and not M.host_claim_loot("zz", 7, 4, 10) and not M.host_claim_loot("ua", 7, 4, -10) and M.host_claim_loot("ub", 7, M.MAX_LOOT - 1, 15)
+		and M.is_claimed(M.MAX_LOOT - 1), "wallets: claims for another arena, out of range, by an unknown player or of a negative value are refused")
+	MatchPhases.machine.phase = PhaseMachine.Phase.SHOP
+	var shop_refused := not M.host_claim_loot("ua", 7, 5, 10)
+	MatchPhases.machine.phase = PhaseMachine.Phase.ENDLESS
+	var endless_refused := not M.host_claim_loot("ua", 7, 5, 10)
+	MatchPhases.machine.phase = PhaseMachine.Phase.COMBAT
+	ScoreLedger.host_settle_round(GameState.round_id())
+	var frozen_refused := not M.host_claim_loot("ua", 7, 5, 10)
+	check(shop_refused and endless_refused and frozen_refused and not M.is_claimed(5), "wallets: no loot outside live combat (shop, endless, after the round's end)")
+	M.host_begin_loot(8)
+	check(not M.is_claimed(3) and M.loot_arena == 8 and not M.host_claim_loot("ua", 7, 4, 10), "wallets: a new arena starts with nothing claimed; the old arena's claims are refused")
+	# Departed players take their money out of the audit; replication keeps claims and wallets together.
+	MatchPhases.machine.phase = PhaseMachine.Phase.COMBAT
+	GameState.ids.begin_round()
+	ScoreLedger._host_sync_round()
+	check(M.host_claim_loot("ua", 8, 0, 15), "wallets: a claim in the new arena")
+	Session.roster.erase("uc")
+	M._on_roster()
+	check(not M.wallets.has("uc") and M.removed == b.money_limit and M.audit(), "wallets: a departed player's money leaves the audit as removed")
+	Session.roster["uc"] = {user_id = "uc", name = "n-uc", order = 0}
+	var data: Dictionary = M._capture_state()
+	var h: PackedInt64Array = data.h
+	var bad: Array = [data.merged({h = PackedInt64Array([h[0], h[1], h[2], h[3] + 1, h[4], h[5]])}, true),
+		data.merged({h = PackedInt64Array([h[0], h[1], h[2], h[3], h[3] + 1, h[5]])}, true),
+		data.merged({h = PackedInt64Array([h[0], h[1], -1, h[3], h[4], h[5]])}, true),
+		data.merged({c = [] as Array}, true),
+		data.merged({c = _bytes(M.MAX_LOOT / 8 + 1)}, true),
+		data.merged({h = PackedInt64Array([h[0], h[1], h[2], h[3], h[4]])}, true)]
+	var refused_forms := 0
+	for form: Variant in bad:
+		if M.validate(form) != "":
+			refused_forms += 1
+	check(M.validate(data) == "" and refused_forms == bad.size(), "wallets: the capture validates; %d malformed forms refused (wallets not adding up among them)" % refused_forms)
+	var host_wallets := M.wallets.duplicate()
+	Session.is_host = false
+	M._reset_state()
+	M._restore_state(data, false)
+	var client_ok := M.wallets == host_wallets and M.is_claimed(0) and M.loot_arena == 8 and M.audit()
+	Session.is_host = true
+	M._restore_state(data.merged({h = PackedInt64Array([0, h[1], h[2], h[3], h[4], h[5]])}, true), true)
+	check(client_ok and not M.host_claim_loot("ub", 8, 0, 15) and M.wallets == host_wallets and M.audit(),
+		"wallets: a client holds the same wallets and claims; a new host refuses a claim its replica already holds")
+	M._reset_state()
+	ScoreLedger._reset_state()
+	MatchPhases.machine.phase = saved_phase
+	GameState.ids.restore(saved_ids)
+	Session.roster = saved_roster
+	Session.state = was_state
+	Session.is_host = was_host
+
+
+func _bytes(count: int) -> PackedByteArray:
+	var out := PackedByteArray()
+	out.resize(count)
+	return out
 
 
 func test_combat_feedback() -> void:

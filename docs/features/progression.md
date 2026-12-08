@@ -1,6 +1,6 @@
 # Progression, economy and balance configuration
 
-Actual implementation. Intended rules: GAME.md §§9–11 and BALANCE.md. Shared income, the shop and permanent purchases are added to this document by their roadmap tasks (M04); so far it describes the central balance configuration (PBZ-011), the per-player build store (PBZ-029) and the wallets with their round rewards (PBZ-060).
+Actual implementation. Intended rules: GAME.md §§9–11 and BALANCE.md. Shared income, the shop and permanent purchases are added to this document by their roadmap tasks (M04); so far it describes the central balance configuration (PBZ-011), the per-player build store (PBZ-029), the wallets with their round rewards (PBZ-060) and their atomic accounting with loot claims (PBZ-061).
 
 ## Balance configuration (PBZ-011)
 
@@ -54,11 +54,11 @@ Actual implementation. Intended rules: GAME.md §§9–11 and BALANCE.md. Shared
 - Wallets saturate at `BalanceConfig.money_limit` and never go negative. A match launch (`Session` STARTING on the host, like the builds) sets everyone to 0; a player who leaves the roster (expired reservation, kick) loses its wallet; the session's end clears everything.
 - ECO-01 with the initial values: 120 buys the cheapest first upgrade; a round winner receives at least 200 (unit test).
 
-**Authority and replication:** GameSystem, reliable, at once after every change. Wire form `{h PackedInt64Array [serial, paid round], u PackedStringArray users, m PackedInt64Array money, r PackedInt32Array (per user participation, winner, fighter)}`; eight players with 32-character ids encode to 584 bytes. Validation refuses a wrong header, malformed or duplicate ids, size mismatches, negative money or rewards and money above the hard limit. Clients ignore an older publication and follow a new host from its first one.
+**Authority and replication:** GameSystem, reliable, at once after every change. Wire form `{h PackedInt64Array [serial, paid round, loot arena, credited, spent, removed], u PackedStringArray users, m PackedInt64Array money, r PackedInt32Array (per user participation, winner, fighter), c PackedByteArray (claimed loot bitset)}` (PBZ-061); eight players with 32-character ids and a full claims bitset encode to 668 bytes. Validation refuses a wrong header, malformed or duplicate ids, size mismatches, negative money or rewards, money above the hard limit, an oversized claims bitset and wallets that do not add up to credited - spent - removed. Clients ignore an older publication and follow a new host from its first one.
 
-**Recovery:** StateSync section `economy` (SESSION, after `game_ids`, `match_phases` and `score_ledger`). A new host keeps its replica unless the capture is newer; if the ledger's round is settled but this state has not paid it (the previous host's payment never arrived), it pays it now, once (`stats.late`). Purchases, loot and their transaction ids: PBZ-061 onwards.
+**Recovery:** StateSync section `economy` (SESSION, after `game_ids`, `match_phases` and `score_ledger`). A new host keeps its replica unless the capture is newer; if the ledger's round is settled but this state has not paid it (the previous host's payment never arrived), it pays it now, once (`stats.late`). Loot claims recover with the wallets (PBZ-061).
 
-**Presentation (placeholder until the arcade HUD, PBZ-148, and the results screens, PBZ-140):** the money line at the top right under the aura line, "Money 320", and "Money 320 (+200)" while the paid round's results show. F3 "Economy: paid round 3 · Ann 320 (+200: 120/80/0), … · paid N, participation N, winner N, fighter N".
+**Presentation (placeholder until the arcade HUD, PBZ-148, and the results screens, PBZ-140):** the money line at the top right under the aura line, "Money 320", and "Money 320 (+200)" while the paid round's results show. F3 "Economy: paid round 3 · Ann 320 (+200: 120/80/0), … · paid N, participation N, winner N, fighter N · credited N, spent N, removed N[ AUDIT FAILED] · loot N claimed (arena N)".
 
 **Tests:**
 - Unit `test_economy_rewards`: ECO-01 (participation buys the cheapest first upgrade, a winner receives at least 200); nothing before the first settlement; participation to everyone including an away player, the winner bonus, the fighter reward from combat points only (objective points excluded); a round pays once and an unsettled round nothing; a draw pays participation only; the fighter cap; team play pays the winner bonus to every member of the winning team; saturation; a departed player's wallet goes; 12 malformed forms refused; a client follows and ignores older messages; a new host pays a settled round its replica has not paid, once; a match launch resets; 584 bytes for eight players.
@@ -69,6 +69,23 @@ Actual implementation. Intended rules: GAME.md §§9–11 and BALANCE.md. Shared
 - One `Economy` system for wallets and round rewards, paid from the ledger's settlement (the same frozen evidence as the result) rather than from separate counters.
 - The fighter score excludes only objective occupancy points: removals are combat (a valid enemy knockback exit) and bonuses come from combat events.
 - A match launch resets wallets with the builds; continuation keeping both is PBZ-069.
+
+## Atomic accounting and loot claims (PBZ-061)
+
+**Purpose (GAME.md §13, BALANCE.md §10.1, ECO-07):** every money change is one authoritative, all-or-nothing host transaction; no money is created or lost and no wallet goes negative; each loot item is collected once however many pickups or messages arrive.
+
+**Code:** `Economy` (`game/progression/economy.gd`): `host_transfer(deltas)` (`{user: amount}`; "" or the refusal), `host_credit(user, amount)`, `host_spend(user, amount)` (purchases, PBZ-066), `host_begin_loot(arena)` (on `MatchArena.arena_changed`: every arena, the match load's included), `host_claim_loot(user, arena, index, value)`; queries `is_claimed(index)`, `audit()`. Round rewards (PBZ-060) are one transfer.
+
+**Rules (host):**
+- A transfer applies all its entries or none: a debit beyond its wallet ("insufficient money"), a player outside the roster, a non-integer or oversized amount ("malformed transfer") refuses the whole change (`stats.refused`). Credits saturate at `BalanceConfig.money_limit`: the excess is never credited (`stats.saturated`), so the audit stays exact.
+- Audit: `credited`, `spent` and `removed` (money that left with a departed player) count every change since the match launch; the wallets' sum always equals credited - spent - removed (`audit()`, checked by the section's validation and shown by F3 when broken).
+- Loot claims: the claimed items of the current arena are a bitset (at most `MAX_LOOT` = 256 items) in the same section as the wallets, so a claim and its credit replicate and recover together. The first claim of an item wins; a second pickup in the same frame, a repeated message or a new host replaying it is refused (`stats.claims_refused`), as are claims for another arena, out-of-range items, unknown players, negative values and claims outside live combat (before the start, after the round's end, during the shop, in endless). A new arena clears the claims. The generated loot and its automatic pickup are PBZ-109/PBZ-110 (one-time per round, no respawn); shared loot distribution is PBZ-062.
+
+**Tests:** unit `test_wallet_accounting`: credits; a transfer with one debit beyond its wallet applies nothing; spending more than the wallet is refused, exactly the balance empties it, never negative; a two-entry transfer conserves money; unknown players, non-integer amounts and negative credits or spends refused; saturation keeps the audit; a loot item collected once (a simultaneous second pickup and a repeated claim refused); claims for another arena, out of range, by an unknown player or of a negative value refused; no loot in the shop, in endless or after the round's end; a new arena starts empty and refuses the old arena's claims; a departed player's money leaves the audit as removed; 6 malformed forms refused (wallets not adding up among them); a client holds the same wallets and claims; a new host refuses a claim its replica already holds. `test_economy_rewards`: the audit holds after every reward. Repeated purchase messages (ECO-07's shop half) are PBZ-066.
+
+**Decisions:** PBZ-061:
+- Idempotency lives with the state it protects: the paid round for rewards, the claims bitset for loot (in the wallets' section, for atomic recovery), purchase sequence numbers with the shop (PBZ-066); no unbounded transaction journal.
+- Saturation never credits the excess rather than counting a loss, so conservation is exact.
 
 ## Player builds (PBZ-029)
 

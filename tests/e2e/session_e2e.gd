@@ -2709,6 +2709,10 @@ func _host_migrate() -> bool:
 	Builds.set_levels(follow, {BalanceIds.Upgrade.MARKER_TIER: 3})
 	# PBZ-031: so does ammunition (17 paintballs left, as if 33 shots were fired).
 	_set_paint(follow, 17)
+	# PBZ-061: so do wallets and loot claims (a test-fixture credit and claim through the host entries).
+	var economy_ok := Economy.host_credit(follow, MIGRATE_CREDITS[0]) and Economy.host_claim_loot(follow, MatchArena.serial, 5, MIGRATE_CREDITS[1])
+	_log("economy before the transfer: %s" % Economy.describe())
+	if not await _step("wallet credit and loot claim before the transfer", func() -> bool: return economy_ok and Economy.audit(), 1): return false
 	_mark("ids", "%s|%d" % [GameState.ids.signature(false), event])
 	_mark("state_ready", "%s|%s" % ["1" if door_open else "0", ball.net_id])
 	await get_tree().create_timer(1.0).timeout
@@ -2735,6 +2739,10 @@ func _host_migrate() -> bool:
 	if not await _step("match options kept through the migration", func() -> bool:
 			return MatchSetup.options.shared_income and MatchSetup.options.teams() and Groups.config.teams_enabled and MatchSetup.locked(), 5): return false
 	if not await _step("builds kept through the migration (changed by the lost host)", func() -> bool: return _migrated_build_ok(follow), 5): return false
+	_log("economy after the migration: %s" % Economy.describe())
+	if not await _step("wallets and loot claims kept through the migration (changed by the lost host); a repeated claim refused", func() -> bool:
+			return (Economy.money(follow) == _migrate_money(4) and Economy.is_claimed(5) and Economy.is_claimed(6) and Economy.audit()
+				and not Economy.host_claim_loot(follow, MatchArena.serial, 6, MIGRATE_CREDITS[3]) and Economy.money(follow) == _migrate_money(4)), 5): return false
 	if not await _step("ammunition kept through the migration", func() -> bool: return Markers.ammo_of(follow).paint == 23, 5): return false
 	if not await _step("ball still held by the follower", func() -> bool: return ball.holder == follow, 5): return false
 	if not await _step("door state kept", func() -> bool: return bool(_first_door().get_state().open) == door_open, 5): return false
@@ -2763,11 +2771,17 @@ func _client_succ_migrate() -> bool:
 			return MatchSetup.options.shared_income and MatchSetup.options.teams() and Groups.config.teams_enabled, 5): return false
 	if not await _step("builds carried over by the transfer", func() -> bool: return Builds.level_of(follow, BalanceIds.Upgrade.MARKER_TIER) == 3 \
 			and WorldSync.players[follow].loadout.marker_tier == 3, 5): return false
+	if not await _step("wallets and loot claims carried over by the transfer; a repeated claim refused", func() -> bool:
+			return (Economy.money(follow) == _migrate_money(2) and Economy.is_claimed(5) and Economy.audit()
+				and not Economy.host_claim_loot(follow, MatchArena.serial, 5, MIGRATE_CREDITS[1])), 5): return false
 	if not await _step("ammunition carried over by the transfer", func() -> bool: return Markers.ammo_of(follow).paint == 17, 5): return false
 	await _mark_wait("follow_ids_ok", 30)  # the follower checks the transferred identifiers first
 	GameState.host_begin_round()
 	Builds.set_levels(follow, {BalanceIds.Upgrade.MARKER_TIER: 4, BalanceIds.Upgrade.GAS_CAPACITY: 1})
 	_set_paint(follow, 23)
+	if not (Economy.host_credit(follow, MIGRATE_CREDITS[2]) and Economy.host_claim_loot(follow, MatchArena.serial, 6, MIGRATE_CREDITS[3])):
+		_log("economy change before the crash refused: %s" % Economy.describe())
+		return false
 	_mark("ids2", GameState.ids.signature(false))
 	await _mark_wait("transfer_done", 60)
 	await get_tree().create_timer(2.5).timeout  # the session envelope (1 s heartbeat) carries the new round
@@ -2790,6 +2804,7 @@ func _client_follow_migrate() -> bool:
 	if not await _step("identifiers replicated by the new host", func() -> bool: return GameState.ids.signature(false) == ids[0], 5): return false
 	if not await _step("own build after the host transfer", func() -> bool: return WorldSync.players[me].loadout.marker_tier == 3, 5): return false
 	if not await _step("own ammunition after the host transfer", func() -> bool: return Markers.local_ammo != null and Markers.local_ammo.paint == 17, 5): return false
+	if not await _step("own wallet after the host transfer", func() -> bool: return Economy.money(me) == _migrate_money(2) and Economy.audit(), 5): return false
 	_mark("follow_ids_ok")
 	if not await _step("ball still in hand", func() -> bool: return _first_prop().holder == me, 5): return false
 	if not await _step("nameplates after the host transfer", _nameplates_ok, 5): return false
@@ -2800,6 +2815,7 @@ func _client_follow_migrate() -> bool:
 	if not await _step("match options after the migration", func() -> bool: return MatchSetup.options.shared_income and MatchSetup.options.teams(), 5): return false
 	if not await _step("own build after the migration", func() -> bool: return _migrated_build_ok(me), 10): return false
 	if not await _step("own ammunition after the migration", func() -> bool: return Markers.local_ammo != null and Markers.local_ammo.paint == 23, 10): return false
+	if not await _step("own wallet after the migration", func() -> bool: return Economy.money(me) == _migrate_money(4) and Economy.audit(), 10): return false
 	if not await _step("nameplates after migration (crashed host's hidden while reserved)", func() -> bool: return _nameplates_ok() \
 			and (not WorldSync.players.has(succ) or not Session.is_away(succ) or not WorldSync.players[succ].nameplate.should_show()), 10): return false
 	if Product.voice_enabled() and not await _step("voice channel connected to the new host", func() -> bool: return Voice.transport != null \
@@ -2818,6 +2834,19 @@ func _set_paint(user_id: String, paint: int) -> void:
 	Markers.ammo_of(user_id).paint = paint
 	Session.mark_session_dirty()
 	Markers._send_ammo(user_id, true)
+
+
+## PBZ-061: credits given to the follower in the migration group: the original host's credit and
+## loot claim (item 5), then the successor's credit and claim (item 6) before it crashes.
+const MIGRATE_CREDITS := [77, 40, 50, 15]
+
+
+## PBZ-061: the follower's money after the first `count` MIGRATE_CREDITS.
+func _migrate_money(count: int) -> int:
+	var total := 0
+	for i in count:
+		total += int(MIGRATE_CREDITS[i])
+	return total
 
 
 ## PBZ-029: the build the successor gave the follower before it crashed (marker tier 4, gas tier 1).

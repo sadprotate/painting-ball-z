@@ -77,7 +77,7 @@ Design rules: host-authoritative, requests validated by sender identity, compact
 | Scoring, accuracy chains, attribution | Host only, from authoritative shot results and deaths; unique event IDs | Ledger section | PBZ-041–050, PBZ-056 |
 | Auras and bounties | Host derives tier from scoring; broadcast tier changes; cosmetic only | In the scoring section | PBZ-058 |
 | Loot | Host decides pickups (first valid arrival), once-only reward IDs | Loot availability + transaction IDs | PBZ-109, PBZ-110 |
-| Wallets, shared income | Host-owned integers; idempotent transactions; round rewards paid once per settled round | Section `economy` (PBZ-060: whole table at once, 584 bytes for eight players) | PBZ-060, PBZ-061, PBZ-062 |
+| Wallets, shared income | Host-owned integers; idempotent transactions; round rewards paid once per settled round | Section `economy` (PBZ-060: whole table at once; PBZ-061: atomic transfers, audit counters and the loot claims bitset in the same message, 668 bytes for eight players) | PBZ-060, PBZ-061, PBZ-062 |
 | Upgrades and shop | Client purchase request; host validates phase, price, prerequisites, wallet; atomic | Build + wallet section | PBZ-063–067 |
 | Power aura | Host, from the actor's score events; reset at death, round end and new arena | Section `auras` (PBZ-058: units per player, at once for a tier change, otherwise at most every 100 ms) | PBZ-058 |
 | Hit feedback | Host, from the score events and chain changes, to the player concerned | `_rpc_feedback` (PBZ-057: reliable, 10-byte records batched per frame, at most 100 per packet; once per event id; no recovery: presentation only) | PBZ-057 |

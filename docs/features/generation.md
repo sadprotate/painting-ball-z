@@ -925,7 +925,7 @@ Then per portal: usable ground in front of it ("portal<k> has no usable ground i
 - **Fewer zones than drawn.** The zones placed are kept: a sequential or multiple draw with one zone becomes a single hill, with none a combat-only arena; the note says "(drawn …)". Objectives never reject a candidate (except an exhausted work budget, like every stage).
 - Note: "objectives: sequential, 3 zones of 3.7 m (1 elevated; walk,baseline,walk), 1309 sites".
 
-**Arena markers (development look until PBZ-180):** `Objectives/Zone_<id>` per zone, in record order: a soft gold ring projected on the ground over the disc (the station pads' texture, ground only) and a faint unshaded wall around the cylinder without caps. A zone's marker is shown while it is active; at build time its activation at the combat phase's start (a sequential hill shows its first location). `set_zone_active(id, on)` switches it (the runtime activation, PBZ-107). The HUD's objective status is PBZ-130.
+**Arena markers (development look until PBZ-180):** `Objectives/Zone_<id>` per zone, in record order: a soft gold ring projected on the ground over the disc (the station pads' texture, ground only) and a faint unshaded wall around the cylinder without caps. A zone's marker is shown while it is active; at build time its activation at the combat phase's start (a sequential hill shows its first location). `set_zone_active(id, on)` switches it; at run time `show_zone(index, on, tint, preview)` shows, tints and previews it (objectives.md, PBZ-106 and PBZ-107). The HUD's objective status is PBZ-130.
 
 **Measured (development PC, shared with a running game):**
 - `tools/gen_sweep.gd --seeds=300` (default profile): 300 generated, no fallback or failure, 3 rejected candidates (all topology: islands extent); objectives none 95, single 92, sequential 65, multiple 48 (weights 35/30/20/15), 4 arenas with fewer zones than drawn; 402 zones, 62 elevated, 5 on skilled or upgrade routes; the stage costs 2 498 work units per accepted arena on average (spawns 54 357; budget 1 000 000); time per arena mean 400 ms, 95th percentile 1.14 s, worst 2.84 s (seed 237), on the shared PC under varying load. Timed apart on the five slowest seeds, the stage adds 0–120 ms (seed 294: 560 ms with it, 440 ms without; seeds 237 and 230 equal within noise).
@@ -950,7 +950,7 @@ Then per portal: usable ground in front of it ("portal<k> has no usable ground i
 - **The profile holds `multiple_zone_count` as [least, most]:** a `Vector2i` made the profile digest unencodable and every request invalid (found by the first sweep).
 
 **Outstanding:**
-- Occupancy and contest (PBZ-106), runtime activation and its markers (PBZ-107), removal attribution (PBZ-108), the HUD (PBZ-130), the final zone look (PBZ-180), recovery of objective state (PBZ-114).
+- Removal attribution (PBZ-108), the HUD (PBZ-130), the final zone look (PBZ-180), recovery of objective state (PBZ-114).
 - Zones in play (readability of rings and walls, elevated and difficult zones, radius per player count): HUMAN TEST REQUIRED; the markers' GPU look NOT RUN (headless only).
 
 ## Rejections, fallback and diagnostics (PBZ-087)

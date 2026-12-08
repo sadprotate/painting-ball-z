@@ -102,6 +102,7 @@ E2E_TIMEOUT=300 pair lava_gen host_lava_gen:client_lava_gen
 # PBZ-101 (GEN-10): portal traversal: each peer walks through once, the host accepts every state, the other proxy steps across once.
 E2E_TIMEOUT=300 pair portal_gen host_portal_gen:client_portal_gen
 E2E_TIMEOUT=300 pair hill_gen host_hill_gen:client_hill_gen
+E2E_TIMEOUT=300 pair relocate_gen host_relocate_gen:client_relocate_gen
 pair teamswitch host_teamswitch:client_teamswitch
 # PBZ-053 (SES-04): death, 3 s countdown at the fixed spawn, no control, no target or obstacle, the next life at the respawn.
 pair respawn host_respawn:client_respawn
@@ -131,6 +132,7 @@ if [ "$P" = "enet" ]; then
 	E2E_TIMEOUT=300 pair lava_gen_impaired host_lava_gen:client_lava_gen --net-impair=80,30,0.05
 	E2E_TIMEOUT=300 pair portal_gen_impaired host_portal_gen:client_portal_gen --net-impair=80,30,0.05
 	E2E_TIMEOUT=300 pair hill_gen_impaired host_hill_gen:client_hill_gen --net-impair=80,30,0.05
+	E2E_TIMEOUT=300 pair relocate_gen_impaired host_relocate_gen:client_relocate_gen --net-impair=80,30,0.05
 	# PBZ-178 (NET-12, CMB-20): shot broadcast with four players at 20 shots/s under the same impairment;
 	# the eight-player variant is in docs/features/testing_diagnostics.md.
 	E2E_TIMEOUT=300 group shots host_shots client_shots,client_shots,client_shots --e2e-clients=3 --e2e-soak-sec=8 --net-impair=80,30,0.05

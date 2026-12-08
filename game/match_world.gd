@@ -165,8 +165,9 @@ func objective_record() -> Dictionary:
 	return ObjectiveKit.none()
 
 
-## PBZ-106: shows zone `index` of objective_record() while `on`, tinted `tint` (GeneratedArena).
-func show_zone(_index: int, _on: bool, _tint: Color) -> void:
+## PBZ-106: shows zone `index` of objective_record() while `on`, tinted `tint` (GeneratedArena);
+## PBZ-107: faint as a `preview`.
+func show_zone(_index: int, _on: bool, _tint: Color, _preview := false) -> void:
 	pass
 
 

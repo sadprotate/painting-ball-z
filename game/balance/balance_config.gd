@@ -175,6 +175,9 @@ extends Resource
 @export_range(0.0, 1.0, 0.05, "suffix:m") var hill_radius_per_player := 0.1
 @export_range(0.5, 12.0, 0.1, "suffix:m") var hill_min_radius := 2.5
 @export_range(0.0, 1.0, 0.01) var elevated_hill_chance := 0.25
+## PBZ-107 (objectives.md "Relocation"): seconds before a moving hill's move during which its next
+## location shows a faint preview (presentation only; 0 shows none).
+@export_range(0.0, 60.0, 0.5, "suffix:s") var relocation_warning_seconds := 10.0
 
 @export_group("Generation")
 ## PBZ-074 (PROCEDURAL_GENERATION.md §2.3): deterministic candidate attempts before the validated
@@ -767,6 +770,8 @@ func validate() -> PackedStringArray:
 		errors.append("sequential_zone_count must be between 2 and %d" % ObjectiveKit.MAX_ZONES)
 	if not is_finite(sequential_zone_seconds) or sequential_zone_seconds < 5.0 or sequential_zone_seconds > ObjectiveKit.MAX_PERIOD:
 		errors.append("sequential_zone_seconds must be between 5 and %d" % int(ObjectiveKit.MAX_PERIOD))
+	if not is_finite(relocation_warning_seconds) or relocation_warning_seconds < 0.0 or relocation_warning_seconds > ObjectiveKit.MAX_PERIOD:
+		errors.append("relocation_warning_seconds must be between 0 and %d" % int(ObjectiveKit.MAX_PERIOD))
 	if (not is_finite(hill_radius) or not is_finite(hill_min_radius) or not is_finite(hill_radius_per_player) or hill_min_radius < 0.5
 			or hill_radius < hill_min_radius or hill_radius_per_player < 0.0
 			or hill_radius + hill_radius_per_player * 6.0 > ObjectiveKit.MAX_RADIUS):  # eight players: six beyond two

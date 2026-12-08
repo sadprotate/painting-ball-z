@@ -17,7 +17,8 @@ extends RefCounted
 ## is at most `radius` and its height lies within [`bottom`, `top`] (contains()). Activation is a
 ## pure function of the combat clock (active()): every zone of the other modes is active all
 ## round; the locations of a sequential hill take turns, location `order` active during
-## [order × period, (order + 1) × period) of each cycle through all of them.
+## [order × period, (order + 1) × period) of each cycle through all of them (PBZ-107: in whole
+## milliseconds of the arena clock, turn_at() and next_move_ms()).
 
 const MODES: Array[String] = ["none", "single", "sequential", "multiple"]
 ## Bounds a definition from the wire must respect (objectives_error).
@@ -47,12 +48,46 @@ static func contains(zone_record: Dictionary, pos: Vector3) -> bool:
 
 ## True when `zone_record` of `objectives` is active `seconds` into the combat phase.
 static func active(objectives: Dictionary, zone_record: Dictionary, seconds: float) -> bool:
+	var turn := turn_at(objectives, seconds * 1000.0)
+	return turn < 0 or int(zone_record["order"]) == turn
+
+
+## PBZ-107: a sequential hill's period in whole milliseconds (0 for the other modes and none).
+static func period_ms(objectives: Dictionary) -> int:
 	var count := (objectives.get("zones", []) as Array).size()
 	var period := float(objectives.get("period", 0.0))
-	if str(objectives.get("mode", "")) != "sequential" or period <= 0.0 or count <= 0:
-		return true
-	var turn := posmod(floori(maxf(seconds, 0.0) / period), count)
-	return int(zone_record["order"]) == turn
+	if str(objectives.get("mode", "")) != "sequential" or not is_finite(period) or period <= 0.0 or count <= 0:
+		return 0
+	return roundi(period * 1000.0)
+
+
+## PBZ-107: the `order` of a sequential hill's active location at arena clock `ms` (before 0: the
+## first), or -1 for the other modes (every zone always active).
+static func turn_at(objectives: Dictionary, ms: float) -> int:
+	var step := period_ms(objectives)
+	if step <= 0:
+		return -1
+	var at := maxf(ms, 0.0) if is_finite(ms) else 0.0
+	return posmod(floori(at / float(step)), (objectives.get("zones", []) as Array).size())
+
+
+## PBZ-107: the arena clock (ms) of a sequential hill's next relocation after `ms`; INF for the
+## other modes.
+static func next_move_ms(objectives: Dictionary, ms: float) -> float:
+	var step := period_ms(objectives)
+	if step <= 0:
+		return INF
+	var at := maxf(ms, 0.0) if is_finite(ms) else 0.0
+	return float((floori(at / float(step)) + 1) * step)
+
+
+## PBZ-107: the index (record order) of the zone with activation order `order`, or -1.
+static func index_of_order(objectives: Dictionary, order: int) -> int:
+	var zones: Array = objectives.get("zones", [])
+	for i in zones.size():
+		if int(zones[i]["order"]) == order:
+			return i
+	return -1
 
 
 ## "hill", "moving hill (3 spots)", "2 hills", or "" for a combat-only arena (diagnostics and

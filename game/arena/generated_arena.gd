@@ -44,6 +44,8 @@ const PAD_DEPTH := 1.2
 ## PBZ-105 objective zones (development look until PBZ-180): the ground ring and the faint wall.
 const ZONE_RING_COLOUR := Color(1.0, 0.82, 0.12, 0.9)
 const ZONE_WALL_COLOUR := Color(1.0, 0.86, 0.2, 0.14)
+## PBZ-107: a moving hill's next location (preview) at this share of the markers' transparency.
+const ZONE_PREVIEW_ALPHA := 0.4
 
 ## PBZ-100 portal group colours: hue of the first group, hue step between groups (PBZ-103 surfaces).
 const PORTAL_HUE := 0.78
@@ -458,19 +460,21 @@ func objective_record() -> Dictionary:
 
 
 ## PBZ-106 (Objectives): zone `index` (record order) shown while `on`, its ring and wall tinted
-## `tint` (their own transparency kept).
-func show_zone(index: int, on: bool, tint: Color) -> void:
+## `tint` (their own transparency kept). PBZ-107: `preview` (a moving hill's next location) shows
+## them faint (ZONE_PREVIEW_ALPHA of their transparency).
+func show_zone(index: int, on: bool, tint: Color, preview := false) -> void:
 	var holder := get_node_or_null("Objectives")
 	if holder == null or index < 0 or index >= holder.get_child_count():
 		return
 	var node := holder.get_child(index) as Node3D
 	node.visible = on
+	var faint := ZONE_PREVIEW_ALPHA if preview else 1.0
 	var ring := node.get_node_or_null("Ring") as Decal
 	if ring != null:
-		ring.modulate = Color(tint, ZONE_RING_COLOUR.a)
+		ring.modulate = Color(tint, ZONE_RING_COLOUR.a * faint)
 	var wall := node.get_node_or_null("Wall") as MeshInstance3D
 	if wall != null and wall.material_override is StandardMaterial3D:
-		(wall.material_override as StandardMaterial3D).albedo_color = Color(tint, ZONE_WALL_COLOUR.a)
+		(wall.material_override as StandardMaterial3D).albedo_color = Color(tint, ZONE_WALL_COLOUR.a * faint)
 
 
 func _spawn_nodes(records: Array) -> void:

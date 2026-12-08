@@ -5,8 +5,10 @@ extends GameSystem
 ## who occupies each zone, whether it is held or contested, and the occupancy points.
 ##
 ## Host, every physics frame of live play (MatchPhases: combat or endless, not paused) in the current
-## arena (its own world holds it): a zone is active at the arena clock (ObjectiveKit.active: a
-## sequential hill's locations in turn); its occupants are the eligible players whose feet are
+## arena (its own world holds it): a zone is active at the arena clock (ObjectiveKit.turn_at: a
+## sequential hill's locations in turn; PBZ-107: a step that crosses a relocation is split at the
+## boundary, the time before it counted at the old location and the rest at the new one, and a
+## side's held time follows the hill to its new location, ZoneScoring.gather); its occupants are the eligible players whose feet are
 ## inside its cylinder (ObjectiveKit.contains): in the roster and connected, in play in the current
 ## arena, alive (not counting down a respawn) and not spawn-protected (GAME.md §11: a protected
 ## player neither scores nor contests; it may still collect loot). ZoneScoring decides each zone's
@@ -16,10 +18,14 @@ extends GameSystem
 ## the ledger's "objective points", never money's fighter income nor aura, BALANCE.md §7 and §8).
 ## Nothing counts outside live play, during a recovery freeze, before the round starts or after its
 ## authoritative end (the arena clock holds; the ledger refuses later events).
-## Every peer: zone markers (GeneratedArena.show_zone) show each zone while it is active, tinted by
-## its status (the holder's team or player colour, red while contested, gold when empty); the HUD
+## Every peer: zone markers (GeneratedArena.show_zone) show each zone while it is active at this
+## peer's arena clock (the host's clock as estimated here), tinted by its status (the holder's team
+## or player colour, red while contested, gold when empty); PBZ-107: a sequential hill's next
+## location shows a pale preview during the last `relocation_warning_seconds` (BalanceConfig) before
+## the move, and `relocated` fires when the hill moves during live play (the HUD's notice). The HUD
 ## line (`hud_text`, placeholder until PBZ-130) names each active zone's status from this player's
-## point of view and says when its spawn protection keeps it from scoring.
+## point of view, a moving hill's time to its next move ("· moves in 12 s"), and says when spawn
+## protection keeps this player from scoring.
 ##
 ## Wire form and recovery (section "objectives", after "session", "match_arena" and
 ## "match_phases"; GameSystem, reliable, one EOS packet): {n change serial, a arena serial,
@@ -44,6 +50,9 @@ const MAX_PROGRESS := ObjectiveKit.MAX_ZONES * (GroupConfig.MAX_TEAMS + Product.
 ## Marker tints (the empty one is the arena's own gold).
 const CONTESTED_COLOUR := Color(1.0, 0.24, 0.2)
 
+## Every peer, PBZ-107: the sequential hill moved to zone `index` (record order) during live play.
+signal relocated(index: int)
+
 ## The arena (MatchArena serial) the state belongs to.
 var arena := 0
 ## Change serial (late messages).
@@ -52,7 +61,8 @@ var serial := 0
 var scoring := ZoneScoring.new()
 var stats := {awards = 0, points = 0, changes = 0, takeovers = 0, adopted = 0, ignored = 0, pruned = 0}
 var _last_ms := -1  # host: the arena clock (ms) at the last live step; -1 none
-var _presented: Array = []  # every peer: [world, active flags] last shown
+var _presented: Array = []  # every peer: [world, active flags, preview index] last shown
+var _turn_seen := -1  # every peer, PBZ-107: the sequential hill's order last shown (-1 none)
 
 
 func _ready() -> void:
@@ -109,6 +119,7 @@ func _reset_state() -> void:
 	scoring = ZoneScoring.new()
 	_last_ms = -1
 	_presented = []
+	_turn_seen = -1
 
 
 func _on_authority(_as_host: bool) -> void:
@@ -292,12 +303,8 @@ func _physics_process(_delta: float) -> void:
 	if not is_finite(now) or now < 0.0:
 		return
 	var now_ms := floori(now)
-	var dt := 0 if _last_ms < 0 else now_ms - _last_ms
+	var awards := advance(scoring, record, _last_ms, now_ms, occupants_in(zones, WorldSync.players))
 	_last_ms = now_ms
-	var active: Array = []
-	for zone: Dictionary in zones:
-		active.append(ObjectiveKit.active(record, zone, now / 1000.0))
-	var awards := scoring.step(active, occupants_in(zones, WorldSync.players), dt)
 	if not scoring.changed and awards.is_empty():
 		return
 	if scoring.changed:
@@ -314,6 +321,44 @@ func _physics_process(_delta: float) -> void:
 			{BalanceIds.ScoreEvent.OBJECTIVE_SECOND: points}, str(zones[int(award.zone)]["id"]))
 		if not event.is_empty():
 			stats.points += points
+
+
+## PBZ-107: whether each zone of `record` is active at arena clock `ms` (record order).
+static func active_flags(record: Dictionary, ms: float) -> Array:
+	var turn := ObjectiveKit.turn_at(record, ms)
+	return (record.get("zones", []) as Array).map(func(zone: Dictionary) -> bool: return turn < 0 or int(zone["order"]) == turn)
+
+
+## PBZ-107: the parts of a host step from arena ms `last_ms` (-1: the first step, which counts
+## nothing) to `now_ms`, each [active flags, ms]: one part, or two when a sequential hill's
+## relocation falls inside the step (the time up to the boundary with the old location active,
+## the rest with the new one).
+static func step_plan(record: Dictionary, last_ms: int, now_ms: int) -> Array:
+	if last_ms < 0 or now_ms <= last_ms:
+		return [[active_flags(record, now_ms), 0]]
+	var period := ObjectiveKit.period_ms(record)
+	if period > 0:
+		var boundary := floori(float(now_ms) / float(period)) * period
+		if boundary > last_ms:
+			return [[active_flags(record, boundary - 1), boundary - last_ms], [active_flags(record, now_ms), now_ms - boundary]]
+	return [[active_flags(record, now_ms), now_ms - last_ms]]
+
+
+## Host (and tests): advances `s` over the step from `last_ms` to `now_ms` with the occupants
+## `inside` (occupants_in); a sequential hill's held times follow its active location before each
+## part (ZoneScoring.gather). The awards in order; `s.changed` covers every part.
+static func advance(s: ZoneScoring, record: Dictionary, last_ms: int, now_ms: int, inside: Array) -> Array[Dictionary]:
+	var awards: Array[Dictionary] = []
+	var changed := false
+	var moving := ObjectiveKit.period_ms(record) > 0
+	for part: Array in step_plan(record, last_ms, now_ms):
+		var flags: Array = part[0]
+		if moving:
+			s.gather(flags.find(true))
+		awards.append_array(s.step(flags, inside, int(part[1])))
+		changed = changed or s.changed
+	s.changed = changed
+	return awards
 
 
 ## Host: a player who left the roster takes its free-for-all held times with it.
@@ -349,29 +394,60 @@ func _process(_delta: float) -> void:
 	if world == null:
 		_presented = []
 		return
-	var zones: Array = world.objective_record().get("zones", [])
-	if zones.is_empty():
+	var record := world.objective_record()
+	if (record.get("zones", []) as Array).is_empty():
 		return
-	if _presented.size() != 2 or _presented[0] != world or _presented[1] != _active_flags(world.objective_record()):
+	var ms := MatchPhases.arena_ms()
+	if (_presented.size() != 3 or _presented[0] != world or _presented[1] != active_flags(record, ms)
+			or _presented[2] != preview_index(record, ms, Balance.active().relocation_warning_seconds)):
 		_present()
 
 
-func _active_flags(record: Dictionary) -> Array:
-	var seconds := MatchPhases.arena_ms() / 1000.0
-	return (record.get("zones", []) as Array).map(func(zone: Dictionary) -> bool:
-		return ObjectiveKit.active(record, zone, seconds if is_finite(seconds) else 0.0))
+## PBZ-107: the zone index of a sequential hill's next location while its move is at most
+## `warning_s` away at arena clock `ms`, else -1.
+static func preview_index(record: Dictionary, ms: float, warning_s: float) -> int:
+	var turn := ObjectiveKit.turn_at(record, ms)
+	if turn < 0 or not is_finite(warning_s) or warning_s <= 0.0:
+		return -1
+	var at := maxf(ms, 0.0) if is_finite(ms) else 0.0
+	if ObjectiveKit.next_move_ms(record, at) - at > warning_s * 1000.0:
+		return -1
+	return ObjectiveKit.index_of_order(record, (turn + 1) % (record.get("zones", []) as Array).size())
 
 
-## Every peer: each zone marker shown while its zone is active, tinted by its status.
+## PBZ-107: " · moves in 12 s" for a sequential hill at arena clock `ms` (whole seconds, rounded
+## up), "" for the other modes.
+static func timing_text(record: Dictionary, ms: float) -> String:
+	var at := maxf(ms, 0.0) if is_finite(ms) else 0.0
+	var next := ObjectiveKit.next_move_ms(record, at)
+	if not is_finite(next):
+		return ""
+	return " · moves in %d s" % maxi(1, ceili((next - at) / 1000.0))
+
+
+## Every peer: each zone marker shown while its zone is active, tinted by its status; PBZ-107: a
+## moving hill's next location as a preview shortly before the move; `relocated` when it moves.
 func _present() -> void:
 	var world := WorldSync.world
 	if world == null:
 		return
 	var record := world.objective_record()
-	var flags := _active_flags(record)
-	_presented = [world, flags]
+	var ms := MatchPhases.arena_ms()
+	var flags := active_flags(record, ms)
+	var preview := preview_index(record, ms, Balance.active().relocation_warning_seconds)
+	if _presented.is_empty() or _presented[0] != world:
+		_turn_seen = -1
+	_presented = [world, flags, preview]
+	var gold := tint_of(ZoneScoring.Status.EMPTY, null)
 	for i in flags.size():
-		world.show_zone(i, flags[i], tint_of(status_of(i), holder_of(i)))
+		if flags[i]:
+			world.show_zone(i, true, tint_of(status_of(i), holder_of(i)))
+		else:
+			world.show_zone(i, i == preview, gold, i == preview)
+	var turn := ObjectiveKit.turn_at(record, ms)
+	if turn >= 0 and _turn_seen >= 0 and turn != _turn_seen and Session.is_in_session() and MatchPhases.machine.is_live():
+		relocated.emit(flags.find(true))
+	_turn_seen = turn
 
 
 ## A marker's colour for a zone of status `status` held by `holder`.
@@ -399,13 +475,14 @@ func hud_text() -> String:
 	var zones: Array = record.get("zones", [])
 	if zones.is_empty():
 		return ""
-	var flags := _active_flags(record)
+	var ms := MatchPhases.arena_ms()
+	var flags := active_flags(record, ms)
 	var lines := PackedStringArray()
 	for i in zones.size():
 		if not flags[i]:
 			continue
 		var label := "Hill" if zones.size() == 1 or str(record.get("mode")) == "sequential" else "Hill %d" % (i + 1)
-		lines.append("%s: %s" % [label, status_text(status_of(i), holder_of(i), Session.local_user_id())])
+		lines.append("%s: %s%s" % [label, status_text(status_of(i), holder_of(i), Session.local_user_id()), timing_text(record, ms)])
 	if not lines.is_empty() and Respawns.is_protected(Session.local_user_id()):
 		lines.append("Protected: not scoring")
 	return "\n".join(lines)

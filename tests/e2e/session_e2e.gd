@@ -59,6 +59,7 @@ func _ready() -> void:
 	# PBZ-099: lava deaths and their attribution across two peers (`_lava_gen`, LAVA_TIMINGS);
 	# PBZ-101: portal traversal across two peers (`_portal_gen`, the platform timings);
 	# PBZ-106: objective zones across two peers (`_hill_gen`, LAVA_TIMINGS);
+	# PBZ-107: a moving hill across two peers (`_relocate_gen`, LAVA_TIMINGS);
 	# PBZ-055: spawn protection (`_protect`); PBZ-073: team switching (`_teamswitch`).
 	var role_name := str(_args.get("--e2e-role", ""))
 	# PBZ-051: every role but the phase and arena duels starts playing at once (developer test
@@ -92,6 +93,12 @@ func _ready() -> void:
 			# PBZ-106 (OBJ-02, OBJ-03): one hill, on both peers; the lava duel's long round.
 			MatchPhases.test_timings = LAVA_TIMINGS.duplicate()
 			Balance.active().objective_mode_weights = PackedFloat64Array([0.0, 1.0, 0.0, 0.0])
+		if role_name.ends_with("_relocate_gen"):
+			# PBZ-107 (OBJ-04): a moving hill of short turns with a short preview, on both peers.
+			MatchPhases.test_timings = LAVA_TIMINGS.duplicate()
+			Balance.active().objective_mode_weights = PackedFloat64Array([0.0, 0.0, 1.0, 0.0])
+			Balance.active().sequential_zone_seconds = RELOCATE_PERIOD
+			Balance.active().relocation_warning_seconds = RELOCATE_WARNING
 		MatchArena.test_seed = GEN_SEED
 		if role_name.ends_with("_plat_gen"):
 			Balance.active().platform_chance = 1.0  # PBZ-097: on both peers, so their generation profiles agree
@@ -205,6 +212,8 @@ func _ready() -> void:
 		"client_lava_gen": ok = await _client_lava_gen()
 		"host_portal_gen": ok = await _host_portal_gen()
 		"host_hill_gen": ok = await _host_hill_gen()
+		"host_relocate_gen": ok = await _host_relocate_gen()
+		"client_relocate_gen": ok = await _client_relocate_gen()
 		"client_hill_gen": ok = await _client_hill_gen()
 		"client_portal_gen": ok = await _client_portal_gen()
 		"host_respawn": ok = await _host_respawn()
@@ -7815,6 +7824,172 @@ func _client_hill_gen() -> bool:
 	_log("hill: saw %s; HUD %s" % [";".join(seen), " | ".join(huds)])
 	if not await _step("hill: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 60): return false
 	_mark("hill_lobby", "back")
+	return seen.size() == 3
+
+
+# --- PBZ-107: a moving hill across two peers (OBJ-04) ---------------------------------------------
+
+## The moving hill duel's locations last this long (s), their preview this long before a move.
+const RELOCATE_PERIOD := 8.0
+const RELOCATE_WARNING := 3.0
+
+
+## The first developer seed from GEN_SEED whose two-player arena at gravity ×1 has a moving hill of
+## at least two locations (forced on every peer): the same on every peer.
+static func _relocate_seed() -> int:
+	for s in 60:
+		var result := ArenaGenerator.standard().generate(GenDescriptor.create(GEN_SEED + s, 2))
+		if result.ok() and is_equal_approx(float(result.definition["gravity"]), 1.0):
+			var record: Dictionary = result.definition["objectives"]
+			if str(record["mode"]) == "sequential" and (record["zones"] as Array).size() >= 2:
+				return GEN_SEED + s
+	return GEN_SEED
+
+
+## The moving hill's record of the arena this peer holds, or {}.
+func _moving_hill() -> Dictionary:
+	var world := WorldSync.world as GeneratedArena
+	if world == null or str(world.objectives.get("mode")) != "sequential":
+		return {}
+	return world.objectives
+
+
+## PBZ-107 (GAME.md §10, PROCEDURAL_GENERATION.md §10, OBJ-04): a moving hill on both peers' terms,
+## decided by the host. On a generated arena with a moving hill (forced on both peers, 8 s per
+## location, 3 s preview, gravity ×1), the client waiting at its spawn: (A) just after a move the
+## host stands at the active location: held by its side, the client shows that location only and
+## its HUD counts down to the move; (pre) in the last seconds the client previews the next location;
+## (B) past the move the host stays at the old location: inactive, no point, no stale occupant; the
+## new location is empty and the client shows it (not the old one), its HUD names it, and its notice
+## fired; (C) the host walks to the new location: held, and the awards' seconds plus the held
+## remainder's change equal the time spent at the active location (old turn plus new one, within
+## 150 ms): the hill's fraction followed it, nothing counted twice.
+func _host_relocate_gen() -> bool:
+	MatchArena.test_seed = _relocate_seed()
+	if not await _host_until_active(false, false): return false
+	if not await _step("relocate: combat on a generated arena with a moving hill", func() -> bool:
+			return (MatchPhases.phase() == PhaseMachine.Phase.COMBAT and not _moving_hill().is_empty() and WorldSync.players.size() == 2
+				and WorldSync.local_player() != null), 40): return false
+	var record := _moving_hill()
+	var zones: Array = record["zones"]
+	var mine := Session.local_user_id()
+	var client := _other_user()
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var proxy: PlayerCharacter = WorldSync.players.get(client)
+	var side: Variant = Objectives.side_of(mine)
+	var period := ObjectiveKit.period_ms(record)
+	var events: Array = []
+	Combat.scored.connect(func(event: Dictionary) -> void:
+		if int(event.kind) == BalanceIds.ScoreEvent.OBJECTIVE_SECOND:
+			events.append(event))
+	_log("relocate: seed %d, %d locations every %d ms: %s; the client at %s" % [MatchArena.test_seed, zones.size(), period,
+		str(zones.map(func(z: Dictionary) -> String: return "%s@%s r%.1f" % [str(z["id"]), str(z["center"]), float(z["radius"])])), str(proxy.global_position)])
+	if zones.any(func(z: Dictionary) -> bool: return ObjectiveKit.contains(z, proxy.global_position)) or period != roundi(RELOCATE_PERIOD * 1000.0):
+		_log("relocate: the client must wait outside every location, the period must be the test's")
+		return false
+	if (await _mark_wait("relocate_ready", 30)).strip_edges() != "1": return false
+	var ok := true
+	# (A) Just after a move: the host at the active location.
+	if not await _step("relocate: the arena clock just past a move", func() -> bool:
+			var t := fmod(MatchPhases.arena_ms(), float(period))
+			return t > 300.0 and t < 1500.0, RELOCATE_PERIOD + 2.0): return false
+	var turn := ObjectiveKit.turn_at(record, MatchPhases.arena_ms())
+	var a := ObjectiveKit.index_of_order(record, turn)
+	var b := ObjectiveKit.index_of_order(record, (turn + 1) % zones.size())
+	var boundary := ObjectiveKit.next_move_ms(record, MatchPhases.arena_ms())
+	var count := events.size()
+	var held_start := Objectives.scoring.held_ms(a, side)
+	var t_a := MatchPhases.arena_ms()
+	if not await _hill_place(mine, me, (zones[a]["center"] as Vector3) + Vector3(0, 0.05, 0), 0.0): return false
+	_mark("relocate_a", "%d;%d" % [a, b])
+	ok = await _step("relocate (A): the host holds the active location", func() -> bool:
+			return Objectives.status_of(a) == ZoneScoring.Status.HELD and Objectives.holder_of(a) == side, 3) and ok
+	# (pre) The next location's preview in the warning's last seconds.
+	if not await _step("relocate: the move is near", func() -> bool: return MatchPhases.arena_ms() >= boundary - 2500.0, RELOCATE_PERIOD): return false
+	_mark("relocate_pre")
+	# (B) Past the move, the host still at the old location.
+	if not await _step("relocate: the hill moved", func() -> bool: return MatchPhases.arena_ms() >= boundary + 200.0, RELOCATE_PERIOD): return false
+	var at_move := events.size()
+	await get_tree().create_timer(1.0).timeout
+	_log("relocate (B): %s; %d events before the move, %d after" % [Objectives.describe(), at_move - count, events.size() - at_move])
+	ok = await _step("relocate (B): the old location inactive, no point and no occupant there while the host stays; the new location empty", func() -> bool:
+			return (Objectives.status_of(a) == ZoneScoring.Status.INACTIVE and Objectives.status_of(b) == ZoneScoring.Status.EMPTY
+				and events.size() == at_move and (Objectives.scoring.occupants[a] as Array).is_empty()), 1) and ok
+	_mark("relocate_b")
+	if (await _mark_wait("relocate_b_seen", 5)) == "null": return false
+	# (C) To the new location: the fraction follows, every held millisecond counted once.
+	var t_b := MatchPhases.arena_ms()
+	if not await _hill_place(mine, me, (zones[b]["center"] as Vector3) + Vector3(0, 0.05, 0), 0.0): return false
+	await get_tree().create_timer(2.5).timeout
+	var t_end := MatchPhases.arena_ms()
+	var mine_events := events.slice(count)
+	var counted := mine_events.size() * ZoneScoring.POINT_MS + Objectives.scoring.held_ms(b, side) - held_start
+	var expected := (boundary - t_a) + (t_end - t_b)
+	var zone_order := mine_events.map(func(e: Dictionary) -> String: return str(e.get("zone")))
+	_log("relocate (C): events %s; held time counted %d ms, expected %.0f ms (%.0f at the old location, %.0f at the new one); %s" % [str(zone_order),
+		counted, expected, boundary - t_a, t_end - t_b, Objectives.describe()])
+	var a_id := str(zones[a]["id"])
+	var b_id := str(zones[b]["id"])
+	ok = await _step("relocate (C): held at the new location; awards only for time at the active location, each for the zone active then, nothing twice",
+			func() -> bool:
+				return (Objectives.status_of(b) == ZoneScoring.Status.HELD and Objectives.holder_of(b) == side and absf(counted - expected) <= 150.0
+					and mine_events.all(func(e: Dictionary) -> bool: return str(e.actor) == mine)
+					and zone_order.slice(0, at_move - count).all(func(z: String) -> bool: return z == a_id)
+					and zone_order.slice(at_move - count).all(func(z: String) -> bool: return z == b_id) and zone_order.size() > at_move - count), 1) and ok
+	_mark("relocate_done")
+	var seen := (await _mark_wait("relocate_seen", 20)).strip_edges()
+	_log("relocate: the client saw %s" % seen)
+	ok = await _step("relocate: the client showed the active location, previewed the next one, followed the move with its notice and HUD", func() -> bool:
+			return seen == "a;pre;b", 1) and ok
+	Session.return_to_lobby()
+	ok = await _step("relocate: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 10) and ok
+	ok = ((await _mark_wait("relocate_lobby", 20)).strip_edges() == "back") and ok
+	return ok
+
+
+func _client_relocate_gen() -> bool:
+	if not await _client_until_active(false, false): return false
+	if not await _step("relocate: combat on a generated arena with a moving hill", func() -> bool:
+			return (MatchPhases.phase() == PhaseMachine.Phase.COMBAT and not _moving_hill().is_empty() and WorldSync.players.size() == 2
+				and WorldSync.local_player() != null), 40): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var markers := (WorldSync.world as GeneratedArena).get_node("Objectives")
+	var moved := [0]
+	Objectives.relocated.connect(func(_index: int) -> void: moved[0] += 1)
+	var seen := PackedStringArray()
+	var huds := PackedStringArray()
+	_mark("relocate_ready")
+	var pair := (await _mark_wait("relocate_a", 60)).strip_edges().split(";")
+	if pair.size() != 2: return false
+	var a := int(pair[0])
+	var b := int(pair[1])
+	var alpha := func(index: int) -> float: return (markers.get_child(index).get_node("Ring") as Decal).modulate.a
+	var shown := func(index: int) -> bool: return (markers.get_child(index) as Node3D).visible
+	if await _step("relocate: only the active location shown, the HUD counting down to the move", func() -> bool:
+			var others := range(markers.get_child_count()).filter(func(i: int) -> bool: return i != a)
+			return shown.call(a) and others.all(func(i: int) -> bool: return not shown.call(i)) and Objectives.hud_text().contains("· moves in "), 3):
+		seen.append("a")
+	huds.append(Objectives.hud_text())
+	if (await _mark_wait("relocate_pre", 60)) == "null": return false
+	if await _step("relocate: the next location previewed faint before the move", func() -> bool:
+			return (shown.call(a) and shown.call(b)
+				and is_equal_approx(float(alpha.call(b)), GeneratedArena.ZONE_RING_COLOUR.a * GeneratedArena.ZONE_PREVIEW_ALPHA)), 2):
+		seen.append("pre")
+	huds.append(Objectives.hud_text())
+	if (await _mark_wait("relocate_b", 60)) == "null": return false
+	if await _step("relocate: after the move the new location shown whole, the old one gone, the notice fired, the HUD names the empty hill", func() -> bool:
+			return (not shown.call(a) and shown.call(b) and is_equal_approx(float(alpha.call(b)), GeneratedArena.ZONE_RING_COLOUR.a)
+				and moved[0] >= 1 and Objectives.hud_text().begins_with("Hill: empty · moves in ")), 2.5):
+		seen.append("b")
+	huds.append(Objectives.hud_text())
+	_mark("relocate_b_seen")
+	if (await _mark_wait("relocate_done", 60)) == "null": return false
+	_mark("relocate_seen", ";".join(seen))
+	_log("relocate: saw %s; %d moves; HUD %s" % [";".join(seen), moved[0], " | ".join(huds)])
+	if not await _step("relocate: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 60): return false
+	_mark("relocate_lobby", "back")
 	return seen.size() == 3
 
 

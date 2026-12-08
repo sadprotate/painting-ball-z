@@ -110,6 +110,32 @@ func step(active: Array, inside: Array, dt_ms: int) -> Array[Dictionary]:
 	return awards
 
 
+## PBZ-107: a sequential hill's held times follow its active location: every other zone's held
+## times and award rotation move to zone `into` (the same side's times added, kept just under a
+## point: the move itself never makes an award). Nothing for an index out of range.
+func gather(into: int) -> void:
+	if into < 0 or into >= status.size():
+		return
+	var target: Dictionary = progress.get(into, {})
+	var turn := int(turns.get(into, 0))
+	for zone: int in progress.keys():
+		if zone == into:
+			continue
+		var held: Dictionary = progress[zone]
+		for side: Variant in held:
+			target[side] = mini(int(target.get(side, 0)) + int(held[side]), POINT_MS - 1)
+		progress.erase(zone)
+	for zone: int in turns.keys():
+		if zone == into:
+			continue
+		turn = (turn + int(turns[zone])) % MAX_TURN
+		turns.erase(zone)
+	if not target.is_empty():
+		progress[into] = target
+	if turn > 0:
+		turns[into] = turn
+
+
 ## The held ms (below POINT_MS) of `side` in zone `zone`.
 func held_ms(zone: int, side: Variant) -> int:
 	return int((progress.get(zone, {}) as Dictionary).get(side, 0))

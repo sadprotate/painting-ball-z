@@ -6211,6 +6211,115 @@ func test_objective_occupancy() -> void:
 	arena.free()
 
 
+## PBZ-107 (GAME.md §10, PROCEDURAL_GENERATION.md §10, OBJ-04; objectives.md "Relocation"): a
+## moving (sequential) hill. ObjectiveKit's turns in whole milliseconds of the arena clock; the
+## host's step split at a relocation; held time following the hill (no stale occupancy: the old
+## location scores nothing after its turn; no duplicate: every held millisecond counts once, a
+## hitch across the boundary credited to each location's holder); previews, timing texts, the
+## faint marker and the warning's configuration.
+func test_objective_relocation() -> void:
+	var z0 := ObjectiveKit.zone("zone0", Vector3(0, 0, 0), 3.5, -0.5, 3.0, 0, false, "walk")
+	var z1 := ObjectiveKit.zone("zone1", Vector3(20, 0, 0), 3.5, -0.5, 3.0, 1, false, "walk")
+	var z2 := ObjectiveKit.zone("zone2", Vector3(-20, 0, 0), 3.5, -0.5, 3.0, 2, false, "walk")
+	var moving := {"mode": "sequential", "period": 10.0, "zones": [z0, z1, z2]}
+	var single := {"mode": "single", "period": 0.0, "zones": [z0]}
+	var turns := [-500.0, 0.0, 9999.0, 10000.0, 29999.0, 30000.0, 45000.0].map(func(ms: float) -> int: return ObjectiveKit.turn_at(moving, ms))
+	check(turns == [0, 0, 0, 1, 2, 0, 1] and ObjectiveKit.turn_at(single, 5000.0) == -1 and ObjectiveKit.period_ms(moving) == 10000
+		and ObjectiveKit.next_move_ms(moving, 2500.0) == 10000.0 and ObjectiveKit.next_move_ms(moving, 10000.0) == 20000.0
+		and ObjectiveKit.next_move_ms(single, 2500.0) == INF and ObjectiveKit.index_of_order(moving, 2) == 2 and ObjectiveKit.index_of_order(moving, 5) == -1
+		and ObjectiveKit.active(moving, z1, 10.0) and not ObjectiveKit.active(moving, z0, 10.0) and ObjectiveKit.active(single, z0, 99.0),
+		"relocation: a moving hill's turns in whole milliseconds of the arena clock %s, the next move, other modes always active" % str(turns))
+	# The host's step plan: one part, or two around a relocation.
+	var plans := [Objectives.step_plan(moving, -1, 500), Objectives.step_plan(moving, 4000, 4016), Objectives.step_plan(moving, 9990, 10010),
+		Objectives.step_plan(moving, 9500, 10000), Objectives.step_plan(moving, 10000, 10016), Objectives.step_plan(single, 9990, 10010),
+		Objectives.step_plan(moving, 600, 600)]
+	check(plans == [[[[true, false, false], 0]], [[[true, false, false], 16]], [[[true, false, false], 10], [[false, true, false], 10]],
+		[[[true, false, false], 500], [[false, true, false], 0]], [[[false, true, false], 16]], [[[true], 20]], [[[true, false, false], 0]]],
+		"relocation: the host's step splits at the boundary (the time before it at the old location, the rest at the new one) %s" % str(plans))
+	# OBJ-04: held time follows the hill; the old location scores nothing after its turn.
+	var at_a := [[["ann", 0]], [], []]
+	var at_b := [[], [["ann", 0]], []]
+	var s := ZoneScoring.new(3)
+	var first := _relocate_run(s, moving, at_a, 300, 9900)
+	var held_before := s.held_ms(0, 0)
+	var stale := _relocate_run(s, moving, at_a, 9900, 13000)
+	var after_move := [s.status_of(0), s.status_of(1), s.held_ms(0, 0), s.held_ms(1, 0), s.occupants[0]]
+	var arrive := _relocate_run(s, moving, at_b, 13000, 13300)
+	check(first.size() == 9 and held_before == 600 and stale.is_empty()
+		and after_move == [ZoneScoring.Status.INACTIVE, ZoneScoring.Status.EMPTY, 0, 700, []]
+		and arrive.size() == 1 and arrive[0].zone == 1 and arrive[0].actor == "ann" and s.held_ms(1, 0) == 0,
+		"OBJ-04: 9.7 s at the first location then 0.3 s at the next are ten awards exactly; standing at the old location after its turn earns nothing; the 0.7 s fraction follows the hill %s" % str(after_move))
+	# A hitch across the boundary: each location's holder gets its own part.
+	var duel := ZoneScoring.new(3)
+	var both := [[["ann", 0]], [["dan", 1]], []]
+	var before := _relocate_run(duel, moving, both, 0, 9500)
+	var hitch := Objectives.advance(duel, moving, 9500, 10500, both)
+	check(before.size() == 9 and before.all(func(a: Dictionary) -> bool: return a.actor == "ann") and hitch.size() == 1 and hitch[0].actor == "ann"
+		and hitch[0].zone == 0 and duel.held_ms(1, 1) == 500 and duel.status_of(1) == ZoneScoring.Status.HELD and duel.holder_of(1) == 1
+		and duel.status_of(0) == ZoneScoring.Status.INACTIVE and duel.changed,
+		"OBJ-04: a 1 s step across the move gives its first half to the old location's holder (its tenth award) and the rest to the new one's (500 ms)")
+	# gather: the same side's times add up to just under a point; the rotation follows.
+	var g := ZoneScoring.new(3)
+	g.progress = {0: {0: 600, 1: 300}, 2: {0: 700}}
+	g.turns = {0: 2, 2: 3}
+	g.gather(1)
+	var gathered := [g.progress.duplicate(true), g.turns.duplicate()]
+	g.gather(7)
+	check(gathered == [{1: {0: 999, 1: 300}}, {1: 5}] and g.progress == {1: {0: 999, 1: 300}},
+		"relocation: held times and the rotation gather at the active location, a side's sum kept under a point %s" % str(gathered))
+	# Previews, timing texts and the warning's configuration.
+	var previews := [Objectives.preview_index(moving, 2000.0, 10.0), Objectives.preview_index(moving, 2000.0, 5.0), Objectives.preview_index(moving, 6000.0, 5.0),
+		Objectives.preview_index(moving, 25000.0, 5.0), Objectives.preview_index(single, 9000.0, 5.0), Objectives.preview_index(moving, 9000.0, 0.0)]
+	var texts := [Objectives.timing_text(moving, 2000.0), Objectives.timing_text(moving, 9001.0), Objectives.timing_text(moving, -3000.0),
+		Objectives.timing_text(single, 2000.0)]
+	var cfg := Balance.active()
+	var bad := cfg.duplicate() as BalanceConfig
+	bad.relocation_warning_seconds = -1.0
+	check(previews == [1, -1, 1, 0, -1, -1] and texts == [" · moves in 8 s", " · moves in 1 s", " · moves in 10 s", ""]
+		and " | ".join(bad.validate()).contains("relocation_warning_seconds") and cfg.validate().is_empty(),
+		"relocation: the next location previews in the warning's last seconds %s, the HUD counts down to the move %s, a negative warning is refused" % [str(previews), str(texts)])
+	# The faint marker of a generated moving hill.
+	var saved_weights := cfg.objective_mode_weights
+	cfg.objective_mode_weights = PackedFloat64Array([0.0, 0.0, 1.0, 0.0])
+	var gen := ArenaGenerator.standard()
+	var result: GenResult = null
+	for k in 12:
+		var made := gen.generate(GenDescriptor.create(107000 + k, 2))
+		if made.ok() and (made.definition["objectives"]["zones"] as Array).size() >= 2:
+			result = made
+			break
+	cfg.objective_mode_weights = saved_weights
+	check(result != null, "relocation: a moving-hill arena generated")
+	if result == null:
+		return
+	var arena := (load(GeneratedArena.SCENE) as PackedScene).instantiate() as GeneratedArena
+	var why := arena.setup(result.descriptor, result.definition, result.summary())
+	var marker := arena.get_node("Objectives").get_child(1) as Node3D
+	var ring := marker.get_node("Ring") as Decal
+	var wall := (marker.get_node("Wall") as MeshInstance3D).material_override as StandardMaterial3D
+	var gold := Objectives.tint_of(ZoneScoring.Status.EMPTY, null)
+	arena.show_zone(1, true, gold, true)
+	var faint := [marker.visible, ring.modulate.a, wall.albedo_color.a]
+	arena.show_zone(1, true, gold)
+	check(why == "" and faint[0] and is_equal_approx(faint[1], GeneratedArena.ZONE_RING_COLOUR.a * GeneratedArena.ZONE_PREVIEW_ALPHA)
+		and is_equal_approx(faint[2], GeneratedArena.ZONE_WALL_COLOUR.a * GeneratedArena.ZONE_PREVIEW_ALPHA)
+		and is_equal_approx(ring.modulate.a, GeneratedArena.ZONE_RING_COLOUR.a) and is_equal_approx(wall.albedo_color.a, GeneratedArena.ZONE_WALL_COLOUR.a),
+		"relocation: the next location's marker shows faint as a preview, then whole (seed %d) %s" % [result.descriptor.seed_value, str(faint)])
+	arena.free()
+
+
+## Runs the host's steps of `record` over arena ms (`from_ms`, `to_ms`] in 100 ms steps with the
+## same occupants (Objectives.advance); the awards.
+func _relocate_run(s: ZoneScoring, record: Dictionary, inside: Array, from_ms: int, to_ms: int) -> Array[Dictionary]:
+	var awards: Array[Dictionary] = []
+	var last := from_ms
+	while last < to_ms:
+		var now := mini(last + 100, to_ms)
+		awards.append_array(Objectives.advance(s, record, last, now, inside))
+		last = now
+	return awards
+
+
 ## Runs `s` for `ms` in 100 ms steps with the same activity and occupants; the awards.
 func _zone_run(s: ZoneScoring, active: Array, inside: Array, ms: int) -> Array[Dictionary]:
 	var awards: Array[Dictionary] = []

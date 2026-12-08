@@ -251,7 +251,7 @@ PBZ-080:
 Shapes and clearances are generator constants (generator version), as for lava.
 
 **Placement (`GenFeatureStage`):**
-- **Draws.** The stream decides whether there is water and ice, then how many: 1 to min(1 + diameter / 45 m, `water_max_pools`) basins and 1 to min(1 + diameter / 30 m, `ice_max_patches`) sheets. Each feature then gets up to `TRIES` 24 sites on its own fork of the stream (`water <n>`, `ice <n>`). Basins are placed first because they need the most room. A feature that finds no site is skipped, so an arena may get fewer or none. The fallback places none.
+- **Draws.** The stream decides whether there is water and ice, then how many: 1 to min(1 + diameter / 45 m, `water_max_pools`) basins and 1 to min(1 + diameter / 30 m, `ice_max_patches`) sheets. Each feature then gets up to `TRIES` 24 sites on its own fork of the stream (`water <n>`, `ice <n>`). Basins are placed first because they need the most room; since PBZ-095, wind zones and fans come between basins and ice ("Wind and fans"). A feature that finds no site is skipped, so an arena may get fewer or none. The fallback places none.
 - **Site test.** The whole footprint plus a margin (basins 0.5 m, sheets 0.5 m) must be level natural ground at one height. That is the topmost surface, normal within 2.6° of vertical, height within 2 cm, material `ground`: never roofs, structures, paths, ramps or rock tiers. Every feature keeps `FEATURE_GAP` 3 m beyond the reach of lava and of the other features, and 3 m beyond its own reach from every access point (ramp feet, stair and bridge ends). Basins also stay 3 m beyond the main area. Ice may lie in the main area.
 - **Ice sheet.** A jittered star of 10 corners, radius 2.5 m up to 0.08 × diameter (at most 9 m). All sheets together cover at most 15 % of the arena's disc. The record is {`id` "ice<k>", `kind` "ice", `center` (y = the top), `points` (world x/z)}. Its terrain piece is a prism from 5 cm below to 5 cm above the ground, surface `ice` (slippery: ground acceleration and braking × `ice_friction_factor`), material `ice`. Collision, footsteps and the look come from the terrain like every surface. The 5 cm edge never trips a walking character.
 - **Water basin.**
@@ -263,7 +263,7 @@ Shapes and clearances are generator constants (generator version), as for lava.
   - Access: three 0.3 m risers from the ground to the rim top, within the controller's 0.35 m step height. A basin is entered and left by walking at every gravity, and its floor is part of the main area's walking component.
 - **Checks.** The pieces are appended to `terrain`, and the stage re-checks the terrain limits and the void boundary.
 
-**Spawns:** every spawn site keeps `FEATURE_CLEARANCE` 2 m beyond each feature's reach (basins counted with their rim and steps), so nobody respawns on ice, in water or on a rim (`GenSpawnStage`).
+**Spawns:** every spawn site keeps `FEATURE_CLEARANCE` 2 m beyond each feature's reach (basins counted with their rim and steps), so nobody respawns on ice, in water or on a rim, or (PBZ-095) in wind or on a fan (`GenSpawnStage`).
 
 **Runtime:**
 - `GeneratedArena` (node "Features") builds one `WaterVolume` per basin, with the box of `FeatureKit.water_transform` on the environment layer and a translucent water surface (development look until PBZ-180).
@@ -272,7 +272,7 @@ Shapes and clearances are generator constants (generator version), as for lava.
 - Everything is static map content: it is in the signed definition, generated identically or received with the host's layout, and has no mutable state, replication or recovery of its own.
 - `definition_error` refuses malformed `features`. A definition without the key counts as having none.
 
-**Measured:**
+**Measured** (at PBZ-094; PBZ-095's density values changed the profile digest and so every arena: current figures in "Wind and fans"):
 - Default profile, mixed families, seeds 1–150 (2–8 players): water in 15 arenas (18 basins), ice in 42 (60 sheets); 18 of the 30 snow arenas have ice. Water is rarer than its chance (0.3) because basins need the most flat room outside the main area.
 - Ice and water forced on, 12 seeds per family: every arena generated without fallback. Basins open 11, irregular 4, islands 4, temple 2, city 2, donut 1, soft and rough mountains 0; sheets open 18, irregular 20, donut 22, islands 19, city 16, temple 11, rough mountains 3 (plateaus), soft mountains 0.
 - `tools/gen_sweep.gd --seeds=300` (default profile, mixed): 300 generated, no fallback or failure, 5 rejected candidates; time per arena mean 295 ms, 95th percentile 805 ms, worst 1.93 s (seed 252); features work 108 units per arena (budget 1 000 000). Generation now also includes gravity and features: the PBZ-087 figure (mean 228 ms) predates both.
@@ -280,7 +280,7 @@ Shapes and clearances are generator constants (generator version), as for lava.
 **Tests:**
 - Unit `test_gen_features`:
   - the densities are in the generation profile, and out-of-range values are refused;
-  - ice and water forced on, 5 arenas per family (2–8 players): every arena generates. The records are valid with ids in order, and each record's pieces are in the terrain (ice: surface and material `ice`). The clearances from lava, other features, access points, the main area (basins) and spawn stations hold. Every basin floor is in the main area's walking component. Generation is deterministic. Totals: { water 13, ice 49 } over 40 arenas;
+  - ice and water (since PBZ-095 also wind and fans) forced on, 5 arenas per family (2–8 players): every arena generates. The records are valid with ids in order, and each record's pieces are in the terrain (ice: surface and material `ice`). The clearances from lava, other features, access points, the main area (basins) and spawn stations hold. Every basin floor is in the main area's walking component. Generation is deterministic. Totals at PBZ-094: { water 13, ice 49 } over 40 arenas;
   - chance 0 and the fallback place none;
   - 8 malformed lists are refused, and a definition holding them is not built;
   - `in_water` and `on_ice` queries;
@@ -299,6 +299,66 @@ Shapes and clearances are generator constants (generator version), as for lava.
 - Routes over the features' tags for objectives and loot (later M06 tasks).
 - Feel of ice and water in play: HUMAN TEST REQUIRED.
 - Real EOS: HUMAN TEST REQUIRED.
+
+## Wind and fans (PBZ-095)
+
+**Purpose (PROCEDURAL_GENERATION.md §6 "Wind" and "Fans", GAME.md §9.2, GEN-08, MOV-10):** generated arenas get local wind zones (a directional push on players) and fans (an updraft that boosts jumps, a launch opportunity) as seed-derived features of the features stage, using the `ForceVolume` physics of PBZ-022. Wind is a local zone, not weather (GAME.md: no weather or global modifiers). Both act on players only, never on paintballs.
+
+**Code:** `GenFeatureStage` (constants `WIND_*`, `FAN_*`, `fans_suit`, `fan_piece`, `feature_pieces`, `feature_ground`, `site_reach`); `FeatureKit` (`wind`, `fan`, `AIRFLOW`, `airflow_transform`, `airflow_direction`, `airflow_local_direction`, `in_airflow`); `GeneratedArena._airflow_node` and `arena_airflow`.
+
+**Configuration** (generation profile, `BalanceConfig` group "Generation", BALANCE.md §9, provisional):
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `wind_chance` | 0.25 | chance that an arena has wind zones at all |
+| `wind_max_zones` | 2 | most wind zones in one arena |
+| `fan_chance` | 0.3 | chance that an arena has fans at all |
+| `fan_max_units` | 3 | most fans in one arena |
+| `fan_acceleration_range` | 3–10 m/s² | strengths of wind and fans (BALANCE.md §3.2; now part of the generation profile as `force_range` and validated: finite, 0 < minimum ≤ maximum ≤ 100) |
+
+**Placement (`GenFeatureStage`):**
+- **Order and draws.** Water basins, then wind zones, then fans, then ice sheets (largest first). The stream draws whether there is wind and whether there are fans after the PBZ-094 draws, then 1 to min(1 + diameter / 50 m, `wind_max_zones`) zones and 1 to min(1 + diameter / 35 m, `fan_max_units`) fans. Each gets up to 24 sites on its own fork (`wind <n>`, `fan <n>`). A feature without a site is skipped; the fallback places none.
+- **Site test.** The same as for basins: the footprint plus a margin (wind 2 m, fans 1 m) is level natural ground at one height. No solid piece stands on or over it within the site reach (`GenHazardStage.obstacles`: so nothing hangs over an updraft or a zone). It keeps the feature gap from lava and the other features, and the access clearance. Wind zones and fans may lie in the main area.
+- **Wind zone.** A rectangle 5–9 m wide (local x) and 8–14 m long (local z, the airflow's axis), 4 m high, turned at random. It blows along its local −z with a strength of lerp(minimum, maximum, share) of `fan_acceleration_range`, share drawn in 0–0.6 (3–7.2 m/s² by default). Record {`id` "wind<k>", `kind` "wind", `center` (y = the ground), `size` (width, height, length), `yaw`, `strength`}. It has no terrain pieces.
+- **Fan.** A square housing 2.5 m wide and 0.25 m high (a step up, under the controller's 0.35 m step height; surface `metal`, material `accent`), with an updraft column of the same footprint 8 m high above it.
+  - Strength: clamp(arena gravity × share, `fan_acceleration_range`), share drawn in 0.45–0.6. A fan is therefore always weaker than gravity: it never lifts a standing player and nobody is trapped (walking off the housing leaves it). A jump in the updraft rises to jump_speed² / (2 (g − strength)), 1.8–2.5 times an ordinary jump.
+  - Gravity: `fans_suit` allows fans only where the clamped strength stays between 0.3 and 0.6 × the arena's gravity. With the default range and table that is ×0.5, ×1 and ×1.5. At ×0.1 the weakest fan (3 m/s²) would lift everyone; at ×2.5 the strongest (10 m/s²) barely helps a jump.
+  - Record {`id` "fan<k>", `kind` "fan", `center` (y = the housing top, where the updraft starts), `size` (side, updraft height, side), `yaw`, `strength`}.
+
+**Spawns:** spawn stations keep `FEATURE_CLEARANCE` 2 m beyond each zone's and fan's reach, like every feature: nobody respawns in wind or on a fan.
+
+**Runtime:**
+- `GeneratedArena` builds one `ForceVolume` per record ("Wind_<id>", "Fan_<id>"). It has the record's box (`airflow_transform`), local direction (FORWARD or UP), strength and kind (presentation). The look is a faint unshaded box; wind zones also get three flat arrows on the ground pointing downwind (development look until PBZ-180).
+- `MovementEnvironment.sample` sums the acceleration for the owner's simulation and the host's check alike (PBZ-022):
+  - horizontal airflow always (ground braking cancels most of it when standing);
+  - vertical airflow in the air or when it exceeds gravity (never, for generated fans).
+- The host's speed and rise envelopes already include the airflow at the previous and claimed positions (movement.md "Arena gravity and environment"). Static map content: no mutable state, no replication or recovery of its own.
+
+**Measured:**
+- Default profile, mixed families, seeds 1–150 (2–8 players): wind in 11 arenas (15 zones), fans in 26 (49 fans: 18 arenas at ×1, 5 at ×1.5, 3 at ×0.5, none at ×0.1 or ×2.5), ice in 38 (68 sheets), water in 7 (7 basins); 12 of the 36 snow arenas have ice. Ice now comes last and shares the flat ground with wind and fans; the drop in water (7 against 15 at PBZ-094) is the new profile digest reshuffling every arena (basins still come first).
+- All four kinds forced on, 12 seeds per family: every arena generated without fallback. Wind open 10, irregular 7, donut 5, islands 5, city 4, temple, soft and rough mountains 0; fans open 22, donut 20, irregular 17, temple 17, city 16, islands 15, rough mountains 3, soft mountains 0.
+- `tools/gen_sweep.gd --seeds=300` (default profile, mixed): 300 generated, no fallback or failure, 2 rejected candidates (topology); features work 175 units per arena (108 at PBZ-094; budget 1 000 000). Time per arena mean 563 ms, 95th percentile 1.59 s, worst 3.46 s, measured while the PC was also running a game. A same-load comparison of 60 seeds against the PBZ-094 commit gave 497–498 ms (old) against 466–491 ms (new): no regression; the PBZ-094 figure (295 ms) was taken on an idle machine.
+
+**Tests:**
+- Unit `test_gen_features` (extended):
+  - densities and `force_range` are in the generation profile; out-of-range densities and an inverted range are refused;
+  - `fans_suit` holds exactly for ×0.5, ×1 and ×1.5;
+  - all four kinds forced on, 5 arenas per family: no fans at an unsuitable gravity. Fan housing tops are at the record's height and a step above the ground, with strength at most 0.6 × gravity; wind strengths are within their share. The ids, pieces, clearances, obstacle checks and determinism of PBZ-094 hold. Totals: { fan 43, ice 30, water 9, wind 9 } over 40 arenas;
+  - 12 malformed lists are refused (zero, nonfinite or missing strength, an updraft over 20 m, …);
+  - `in_airflow` and `airflow_direction` queries;
+  - built arena: one ForceVolume per zone and fan with the record's kind, sampled with exactly the record's (clamped) acceleration inside and nothing above. Each fan housing is solid at its record's height, and spawn 0 is calm.
+- Probe `feature_probe` (regression `features_course`), second arena (open, 1×, wind and fans forced on): standing on a fan housing (8.46 m/s² at 18 m/s² gravity) the character is never lifted (0.000 m); a jump in the updraft peaks at 3.42 m (expected 3.35 m, ordinary 1.78 m) and lands; walking off the housing it stands on the ground outside the updraft. Standing in a 6.05 m/s² wind zone it drifts 0.20 m in 2 s; a jump (0.90 s in the air) is carried 2.59 m downwind and lands at 5.55 m/s downwind; walking upwind it crosses the whole 10.5 m zone.
+
+**Decisions:** PBZ-095:
+- **Fans boost jumps, they do not lift.** At the 18 m/s² base gravity the configured range (≤ 10 m/s²) cannot lift anyone at ×1 anyway. Tying the strength to a share of gravity keeps a fan's effect similar across gravities and guarantees an easy exit. Fans are left out where they would lift everyone or barely help, rather than widening the balance range.
+- **Wind on flat open ground.** Wind zones lie on level natural ground with a 2 m margin, so wind never acts across a gap or ledge. It cannot invalidate the jump routes the reach stage proved, and walking upwind always works (the probe crosses a zone against the wind). A jump inside a zone is carried a few metres; air control can counter it.
+- **Air features may lie in the main area.** Like ice, they change how players fight there.
+- **Densities and shares.** The densities and the wind and fan shares are provisional generation values (BALANCE.md §9).
+
+**Outstanding:**
+- Finished wind and fan look (streaks, rotor, particles) and their sounds (PBZ-180, M09 audio).
+- Feel of wind and fans in play: HUMAN TEST REQUIRED.
+- Host acceptance of generated airflow is covered by the shared sampling and the PBZ-022 ENet test on the graybox. A real client crossing a generated zone over ENet and real EOS: HUMAN TEST REQUIRED.
 
 ## Spawn slots and refill stations (PBZ-085)
 

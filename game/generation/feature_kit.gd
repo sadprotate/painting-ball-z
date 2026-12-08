@@ -1,7 +1,7 @@
 class_name FeatureKit
 extends RefCounted
-## PBZ-094 (PROCEDURAL_GENERATION.md §6 "Ice" and "Water", GAME.md §9.2, GEN-08, MOV-10;
-## generation.md "Ice and water"): the environmental feature records of arena definitions
+## PBZ-094/PBZ-095 (PROCEDURAL_GENERATION.md §6 "Ice", "Water", "Wind" and "Fans", GAME.md §9.2,
+## GEN-08, MOV-10; generation.md "Ice and water", "Wind and fans"): the environmental feature records of arena definitions
 ## (`features`), placed by GenFeatureStage after the hazards and read by the spawn stage (clearance),
 ## the arena (water volumes and their look) and later placement stages (objectives, loot). A
 ## feature is plain data (signable, replicable, seed-derived, no mutable state):
@@ -16,8 +16,18 @@ extends RefCounted
 ##     steps are terrain pieces; the water itself is a WaterVolume over the inner rectangle from the
 ##     floor to the water surface (gait and accelerations × water_movement_factor, drag, sink limit
 ##     and swim jumps, PBZ-022). No drowning and no damage.
+##   - wind (PBZ-095): `center` (x, z of the zone's middle; y = the ground under it), `size` (width
+##     along local x, height, length along local z), `yaw`, `strength` (m/s²). A ForceVolume over
+##     the box pushes characters along the zone's local -z (FORWARD) axis; it has no pieces.
+##   - fan (PBZ-095): `center` (x, z of the fan's middle; y = the top of its housing, where the
+##     updraft starts), `size` (side along local x, updraft height, side along local z), `yaw`,
+##     `strength` (m/s², upward). The housing is a terrain piece; the updraft a ForceVolume.
+## Wind and fans act on players only, never on paintballs (GAME.md §9.2); strengths are clamped
+## to BalanceConfig.fan_acceleration_range by ForceVolume at runtime.
 
-const KINDS: Array[String] = ["ice", "water"]
+const KINDS: Array[String] = ["ice", "water", "wind", "fan"]
+## Airflow kinds: a ForceVolume box over `center` (FeatureKit.airflow_transform).
+const AIRFLOW: Array[String] = ["wind", "fan"]
 const MAX_FEATURES := 64
 const MAX_POINTS := 24
 const MIN_POINTS := 3
@@ -25,6 +35,9 @@ const MAX_ID_LENGTH := 32
 ## Water depth and basin size limits (m).
 const MAX_DEPTH := 3.0
 const MAX_SIDE := 40.0
+## Airflow height and strength limits (m, m/s²).
+const MAX_AIR_HEIGHT := 20.0
+const MAX_STRENGTH := 100.0
 
 
 ## An ice sheet record (quantized like terrain pieces).
@@ -38,6 +51,18 @@ static func ice(id: String, center: Vector3, points: Array) -> Dictionary:
 ## A water basin record (quantized like terrain pieces).
 static func water(id: String, floor_center: Vector3, size: Vector3, yaw: float) -> Dictionary:
 	return {"id": id, "kind": "water", "center": TerrainKit.qv(floor_center), "size": TerrainKit.qv(size), "yaw": TerrainKit.q(yaw)}
+
+
+## A wind zone record (quantized like terrain pieces): `ground_center` y is the ground under it.
+static func wind(id: String, ground_center: Vector3, size: Vector3, yaw: float, strength: float) -> Dictionary:
+	return {"id": id, "kind": "wind", "center": TerrainKit.qv(ground_center), "size": TerrainKit.qv(size), "yaw": TerrainKit.q(yaw),
+		"strength": TerrainKit.q(strength)}
+
+
+## A fan record (quantized like terrain pieces): `base_center` y is the top of the housing.
+static func fan(id: String, base_center: Vector3, size: Vector3, yaw: float, strength: float) -> Dictionary:
+	return {"id": id, "kind": "fan", "center": TerrainKit.qv(base_center), "size": TerrainKit.qv(size), "yaw": TerrainKit.q(yaw),
+		"strength": TerrainKit.q(strength)}
 
 
 ## "" for a valid feature record, otherwise the reason.
@@ -73,11 +98,16 @@ static func feature_error(feature: Variant) -> String:
 	if not size is Vector3 or not (size as Vector3).is_finite():
 		return "feature %s: size invalid" % id
 	var s: Vector3 = size
-	if s.x <= 0.0 or s.z <= 0.0 or s.x > MAX_SIDE or s.z > MAX_SIDE or s.y <= 0.0 or s.y > MAX_DEPTH:
+	var height_limit := MAX_AIR_HEIGHT if kind in AIRFLOW else MAX_DEPTH
+	if s.x <= 0.0 or s.z <= 0.0 or s.x > MAX_SIDE or s.z > MAX_SIDE or s.y <= 0.0 or s.y > height_limit:
 		return "feature %s: size out of range" % id
 	var yaw: Variant = f.get("yaw")
 	if not (yaw is float or yaw is int) or not is_finite(float(yaw)):
 		return "feature %s: yaw invalid" % id
+	if kind in AIRFLOW:
+		var strength: Variant = f.get("strength")
+		if not (strength is float or strength is int) or not is_finite(float(strength)) or float(strength) <= 0.0 or float(strength) > MAX_STRENGTH:
+			return "feature %s: strength invalid" % id
 	return ""
 
 
@@ -103,7 +133,8 @@ static func of_kind(features: Array, kind: String) -> Array:
 
 
 ## Largest horizontal distance from a feature's centre to its footprint: the ice polygon, or the
-## water basin's inner rectangle widened by `rim` on every side (its rim and steps).
+## rectangle of a water basin (inner, widened by `rim` on every side: its rim and steps), a wind
+## zone or a fan.
 static func reach(feature: Dictionary, rim := 0.0) -> float:
 	var c: Vector3 = feature["center"]
 	if str(feature["kind"]) == "ice":
@@ -122,12 +153,41 @@ static func water_transform(feature: Dictionary) -> Transform3D:
 	return Transform3D(Basis(Vector3.UP, float(feature["yaw"])), c + Vector3.UP * s.y * 0.5)
 
 
+## The airflow box of a wind zone or fan record: transform of the box's centre (its size is the
+## record's `size`).
+static func airflow_transform(feature: Dictionary) -> Transform3D:
+	var c: Vector3 = feature["center"]
+	var s: Vector3 = feature["size"]
+	return Transform3D(Basis(Vector3.UP, float(feature["yaw"])), c + Vector3.UP * s.y * 0.5)
+
+
+## Direction of a wind zone's or fan's airflow in the box's local frame (ForceVolume.direction).
+static func airflow_local_direction(feature: Dictionary) -> Vector3:
+	return Vector3.UP if str(feature.get("kind", "")) == "fan" else Vector3.FORWARD
+
+
+## World-space unit direction of a wind zone's or fan's airflow.
+static func airflow_direction(feature: Dictionary) -> Vector3:
+	return Basis(Vector3.UP, float(feature["yaw"])) * airflow_local_direction(feature)
+
+
 ## True when `pos` lies in the water of a basin record (inside the box, faces included).
 static func in_water(feature: Dictionary, pos: Vector3) -> bool:
 	if str(feature.get("kind", "")) != "water":
 		return false
-	var local := water_transform(feature).affine_inverse() * pos
-	var half: Vector3 = (feature["size"] as Vector3) * 0.5
+	return _in_box(water_transform(feature), feature["size"], pos)
+
+
+## True when `pos` lies in the airflow of a wind zone or fan record (inside the box, faces included).
+static func in_airflow(feature: Dictionary, pos: Vector3) -> bool:
+	if str(feature.get("kind", "")) not in AIRFLOW:
+		return false
+	return _in_box(airflow_transform(feature), feature["size"], pos)
+
+
+static func _in_box(box: Transform3D, size: Vector3, pos: Vector3) -> bool:
+	var local := box.affine_inverse() * pos
+	var half := size * 0.5
 	return absf(local.x) <= half.x + 0.001 and absf(local.y) <= half.y + 0.001 and absf(local.z) <= half.z + 0.001
 
 

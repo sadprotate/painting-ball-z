@@ -34,9 +34,17 @@ const PAD_DEPTH := 1.2
 ## Water surface (development look until PBZ-180).
 const WATER_COLOUR := Color(0.22, 0.6, 0.95, 0.6)
 const WATER_GLOW := Color(0.05, 0.2, 0.35)
+## Airflow of wind zones and fans (development look until PBZ-180): a faint unshaded box and, for
+## wind, flat arrows on the ground pointing downwind.
+const AIRFLOW_COLOUR := Color(0.9, 0.96, 1.0, 0.1)
+const ARROW_COLOUR := Color(0.95, 0.98, 1.0, 0.55)
+const ARROW_SIZE := Vector3(1.2, 1.6, 0.03)
+const ARROW_LIFT := 0.08
 
 static var _lava_material: StandardMaterial3D
 static var _water_material: StandardMaterial3D
+static var _airflow_material: StandardMaterial3D
+static var _arrow_material: StandardMaterial3D
 static var _pad_texture: GradientTexture2D
 
 ## The resolved descriptor and definition this arena was built from.
@@ -44,7 +52,8 @@ var descriptor: GenDescriptor
 var definition: Dictionary = {}
 ## The lethal records (HazardKit) for the runtime (PBZ-099).
 var hazards: Array = []
-## The environmental feature records (FeatureKit, PBZ-094): ice sheets and water basins.
+## The environmental feature records (FeatureKit, PBZ-094/095): ice sheets, water basins, wind
+## zones and fans.
 var features: Array = []
 ## Respawn countdown camera positions by slot (PBZ-085 `view`; the countdown view, PBZ-139).
 var spawn_views := PackedVector3Array()
@@ -205,7 +214,54 @@ func _feature_nodes(records: Array) -> Node3D:
 		surface.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		volume.add_child(surface)
 		root.add_child(volume)
+	for record: Dictionary in arena_airflow(records):
+		root.add_child(_airflow_node(record))
 	return root
+
+
+## The wind zone and fan records of `records`, in list order.
+static func arena_airflow(records: Array) -> Array:
+	return records.filter(func(f: Dictionary) -> bool: return str(f.get("kind", "")) in FeatureKit.AIRFLOW)
+
+
+## PBZ-095: the ForceVolume of a wind zone or fan record ("Wind_<id>", "Fan_<id>") with its box,
+## direction and strength, and its development look.
+func _airflow_node(record: Dictionary) -> ForceVolume:
+	var size: Vector3 = record["size"]
+	var fan := str(record["kind"]) == "fan"
+	var volume := ForceVolume.new()
+	volume.name = "%s_%s" % ["Fan" if fan else "Wind", str(record["id"])]
+	volume.kind = ForceVolume.Kind.FAN if fan else ForceVolume.Kind.WIND
+	volume.direction = FeatureKit.airflow_local_direction(record)
+	volume.strength = float(record["strength"])
+	volume.transform = FeatureKit.airflow_transform(record)
+	volume.set_meta(&"feature_id", str(record["id"]))
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = size
+	shape.shape = box
+	volume.add_child(shape)
+	var look := MeshInstance3D.new()
+	look.name = "Airflow"
+	var box_mesh := BoxMesh.new()
+	box_mesh.size = size
+	look.mesh = box_mesh
+	look.material_override = airflow_material()
+	look.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	volume.add_child(look)
+	if not fan:
+		# Arrows lying on the ground along the zone's axis, pointing downwind (local -z).
+		var arrow_mesh := PrismMesh.new()
+		arrow_mesh.size = ARROW_SIZE
+		for k in 3:
+			var arrow := MeshInstance3D.new()
+			arrow.name = "Arrow%d" % k
+			arrow.mesh = arrow_mesh
+			arrow.material_override = arrow_material()
+			arrow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			arrow.transform = Transform3D(Basis(Vector3.RIGHT, -PI * 0.5), Vector3(0.0, -size.y * 0.5 + ARROW_LIFT, size.z * (k - 1) * 0.3))
+			volume.add_child(arrow)
+	return volume
 
 
 func _spawn_nodes(records: Array) -> void:
@@ -277,6 +333,27 @@ static func water_material() -> StandardMaterial3D:
 		_water_material.roughness = 0.08
 		_water_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	return _water_material
+
+
+## Shared airflow box material (wind zones and fans).
+static func airflow_material() -> StandardMaterial3D:
+	if _airflow_material == null:
+		_airflow_material = StandardMaterial3D.new()
+		_airflow_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_airflow_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_airflow_material.albedo_color = AIRFLOW_COLOUR
+		_airflow_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return _airflow_material
+
+
+## Shared wind arrow material.
+static func arrow_material() -> StandardMaterial3D:
+	if _arrow_material == null:
+		_arrow_material = StandardMaterial3D.new()
+		_arrow_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_arrow_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_arrow_material.albedo_color = ARROW_COLOUR
+	return _arrow_material
 
 
 ## A soft ring (transparent centre and outside) for the refill station decals.

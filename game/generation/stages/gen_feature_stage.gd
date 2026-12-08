@@ -14,11 +14,22 @@ extends GenStage
 ##     star-shaped sheets (ICE_RADIUS, scaled with the arena) flush with flat natural ground
 ##     (ICE_TOP above it): a slippery floor (surface "ice"). Allowed in the main area: ice changes
 ##     how players move, never whether they can.
+##   - PBZ-095 wind zones: with `wind_chance`, up to `wind_max_zones` rectangular zones (WIND_WIDTH
+##     × WIND_LENGTH, WIND_HEIGHT high, turned at random) blowing horizontally along their length
+##     with a strength in the lower part of fan_acceleration_range (WIND_STRENGTH_SHARE). Allowed
+##     in the main area: standing players barely drift (ground braking), jumps are carried.
+##   - PBZ-095 fans: with `fan_chance`, up to `fan_max_units` square housings (FAN_SIDE, FAN_BASE
+##     high, a step up) with an updraft column (FAN_HEIGHT) above them. The strength is a share of
+##     the arena's gravity (FAN_SHARE), so a fan never lifts a standing player (nobody is trapped:
+##     walking off the housing leaves it) but multiplies a jump's height by 1 / (1 − share). Arenas
+##     whose gravity puts the clamped strength outside [FAN_MIN_SHARE, FAN_SHARE.y] × gravity get
+##     no fans (the 0.1× and 2.5× extremes with the default range).
 ##   - Every feature keeps clear of lava, of the other features and of every recorded access point
 ##     (ramp feet, stair and bridge ends), and needs level natural ground (material "ground") under
 ##     its whole footprint and a margin around it, at one height, with no solid piece standing on
-##     it (GenHazardStage.obstacles). A feature that finds no site in TRIES is skipped.
-## Writes `features` (always, possibly empty) and appends the features' pieces to `terrain`.
+##     or over it (GenHazardStage.obstacles). A feature that finds no site in TRIES is skipped.
+## Order: water basins, wind zones, fans, ice sheets (largest first). Writes `features` (always,
+## possibly empty) and appends the features' pieces to `terrain`.
 
 ## Ice sheet radius range (m); the upper end also scales with the arena (ICE_RADIUS_PER_DIAMETER).
 const ICE_RADIUS := Vector2(2.5, 9.0)
@@ -53,6 +64,30 @@ const EMBED := 0.05
 const WATER_MARGIN := 0.5
 ## At most one basin per this many metres of diameter (plus one), capped by water_max_pools.
 const WATER_DIAMETER_PER_POOL := 45.0
+## Wind zone: width (local x) and length (local z, the airflow's axis) ranges, height (m); level
+## ground required around it (m); its strength is lerp(range.x, range.y, share) of
+## fan_acceleration_range with the share drawn from WIND_STRENGTH_SHARE; at most one zone per
+## WIND_DIAMETER_PER_ZONE metres of diameter (plus one), capped by wind_max_zones.
+const WIND_WIDTH := Vector2(5.0, 9.0)
+const WIND_LENGTH := Vector2(8.0, 14.0)
+const WIND_HEIGHT := 4.0
+const WIND_MARGIN := 2.0
+const WIND_STRENGTH_SHARE := Vector2(0.0, 0.6)
+const WIND_DIAMETER_PER_ZONE := 50.0
+## Fan: housing side and height (m, below the controller's step height), updraft height above it,
+## level ground required around the housing; strength = clamp(gravity × share, range) with the
+## share drawn from FAN_SHARE; no fans when the clamped strength is below FAN_MIN_SHARE × gravity
+## (too weak to matter) or above FAN_SHARE.y × gravity (it would lift standing players). At most one
+## fan per FAN_DIAMETER_PER_FAN metres of diameter (plus one), capped by fan_max_units.
+const FAN_SIDE := 2.5
+const FAN_BASE := 0.25
+const FAN_HEIGHT := 8.0
+const FAN_MARGIN := 1.0
+const FAN_SHARE := Vector2(0.45, 0.6)
+const FAN_MIN_SHARE := 0.3
+const FAN_DIAMETER_PER_FAN := 35.0
+const FAN_SURFACE := "metal"
+const FAN_MATERIAL := "accent"
 ## Room between features (and lava) beyond their reaches, between a basin and the main area's
 ## edge, and between a feature and an access point (m).
 const FEATURE_GAP := 3.0
@@ -86,15 +121,31 @@ func run(ctx: GenContext) -> String:
 	var max_pools := int(ctx.values.get("water_max_pools", -1))
 	var ice_chance := float(ctx.values.get("ice_snow_chance" if str(ctx.definition.get("biome", "")) == "snow" else "ice_chance", -1.0))
 	var max_patches := int(ctx.values.get("ice_max_patches", -1))
-	if water_chance < 0.0 or max_pools < 0 or ice_chance < 0.0 or max_patches < 0:
+	var wind_chance := float(ctx.values.get("wind_chance", -1.0))
+	var max_zones := int(ctx.values.get("wind_max_zones", -1))
+	var fan_chance := float(ctx.values.get("fan_chance", -1.0))
+	var max_fans := int(ctx.values.get("fan_max_units", -1))
+	var force_value: Variant = ctx.values.get("force_range")
+	var movement: Dictionary = ctx.values.get("movement", {})
+	if (water_chance < 0.0 or max_pools < 0 or ice_chance < 0.0 or max_patches < 0 or wind_chance < 0.0 or max_zones < 0
+			or fan_chance < 0.0 or max_fans < 0 or not force_value is Vector2 or float(movement.get("gravity", 0.0)) <= 0.0):
 		return "feature configuration incomplete"
+	var force_range: Vector2 = force_value
 	var diameter := float(size["diameter"])
 	var r := ctx.rng("features")
 	var want_water := r.chance(water_chance) and max_pools > 0
 	var want_ice := r.chance(ice_chance) and max_patches > 0
 	var pool_target := r.range_int(1, clampi(1 + int(diameter / WATER_DIAMETER_PER_POOL), 1, maxi(max_pools, 1))) if want_water else 0
 	var ice_target := r.range_int(1, clampi(1 + int(diameter / ICE_DIAMETER_PER_PATCH), 1, maxi(max_patches, 1))) if want_ice else 0
-	if pool_target == 0 and ice_target == 0:
+	var want_wind := r.chance(wind_chance) and max_zones > 0
+	var want_fans := r.chance(fan_chance) and max_fans > 0
+	var wind_target := r.range_int(1, clampi(1 + int(diameter / WIND_DIAMETER_PER_ZONE), 1, maxi(max_zones, 1))) if want_wind else 0
+	var fan_target := r.range_int(1, clampi(1 + int(diameter / FAN_DIAMETER_PER_FAN), 1, maxi(max_fans, 1))) if want_fans else 0
+	var arena_gravity := float(movement["gravity"]) * float(ctx.definition.get("gravity", 1.0))
+	if fan_target > 0 and not fans_suit(force_range, arena_gravity):
+		ctx.note("features: no fans at gravity %.1f m/s²" % arena_gravity)
+		fan_target = 0
+	if pool_target == 0 and ice_target == 0 and wind_target == 0 and fan_target == 0:
 		ctx.note("features: none")
 		return ""
 	var geo := GenGeometry.of(terrain)
@@ -115,7 +166,7 @@ func run(ctx: GenContext) -> String:
 			var yaw := pool_rng.range_float(-PI, PI)
 			var c := Vector2(pool_rng.range_float(box.position.x, box.end.x), pool_rng.range_float(box.position.z, box.end.z))
 			var record := FeatureKit.water("water%d" % pools, Vector3(c.x, 0.0, c.y), Vector3(width, WATER_DEPTH, length), yaw)
-			var level := _basin_level(site, record, features)
+			var level := _rect_level(site, record, basin_half_extents(record) + Vector2(WATER_MARGIN, WATER_MARGIN), features, true)
 			if is_nan(level):
 				if ctx.exhausted():
 					return "work budget exhausted"
@@ -124,6 +175,46 @@ func run(ctx: GenContext) -> String:
 			pieces.append_array(basin_pieces(record))
 			features.append(record)
 			pools += 1
+			break
+	var zones := 0
+	for n in wind_target:
+		var wind_rng := r.fork("wind %d" % n)
+		for attempt in TRIES:
+			if not ctx.work():
+				return "work budget exhausted"
+			var width := wind_rng.range_float(WIND_WIDTH.x, WIND_WIDTH.y)
+			var length := wind_rng.range_float(WIND_LENGTH.x, WIND_LENGTH.y)
+			var yaw := wind_rng.range_float(-PI, PI)
+			var strength := lerpf(force_range.x, force_range.y, wind_rng.range_float(WIND_STRENGTH_SHARE.x, WIND_STRENGTH_SHARE.y))
+			var c := Vector2(wind_rng.range_float(box.position.x, box.end.x), wind_rng.range_float(box.position.z, box.end.z))
+			var record := FeatureKit.wind("wind%d" % zones, Vector3(c.x, 0.0, c.y), Vector3(width, WIND_HEIGHT, length), yaw, strength)
+			var level := _rect_level(site, record, Vector2(width, length) * 0.5 + Vector2(WIND_MARGIN, WIND_MARGIN), features, false)
+			if is_nan(level):
+				if ctx.exhausted():
+					return "work budget exhausted"
+				continue
+			features.append(FeatureKit.wind("wind%d" % zones, Vector3(c.x, level, c.y), Vector3(width, WIND_HEIGHT, length), yaw, strength))
+			zones += 1
+			break
+	var fans := 0
+	for n in fan_target:
+		var fan_rng := r.fork("fan %d" % n)
+		for attempt in TRIES:
+			if not ctx.work():
+				return "work budget exhausted"
+			var yaw := fan_rng.range_float(-PI, PI)
+			var strength := clampf(arena_gravity * fan_rng.range_float(FAN_SHARE.x, FAN_SHARE.y), force_range.x, force_range.y)
+			var c := Vector2(fan_rng.range_float(box.position.x, box.end.x), fan_rng.range_float(box.position.z, box.end.z))
+			var record := FeatureKit.fan("fan%d" % fans, Vector3(c.x, 0.0, c.y), Vector3(FAN_SIDE, FAN_HEIGHT, FAN_SIDE), yaw, strength)
+			var level := _rect_level(site, record, Vector2(FAN_SIDE, FAN_SIDE) * 0.5 + Vector2(FAN_MARGIN, FAN_MARGIN), features, false)
+			if is_nan(level):
+				if ctx.exhausted():
+					return "work budget exhausted"
+				continue
+			record = FeatureKit.fan("fan%d" % fans, Vector3(c.x, level + FAN_BASE, c.y), Vector3(FAN_SIDE, FAN_HEIGHT, FAN_SIDE), yaw, strength)
+			pieces.append(fan_piece(record))
+			features.append(record)
+			fans += 1
 			break
 	var area_left := ICE_MAX_SHARE * PI * diameter * diameter * 0.25
 	var radius_cap := clampf(diameter * ICE_RADIUS_PER_DIAMETER, ICE_RADIUS.x, ICE_RADIUS.y)
@@ -158,8 +249,63 @@ func run(ctx: GenContext) -> String:
 		problem = GenHazardStage.boundary_error(terrain, bounds)
 	if problem != "":
 		return problem
-	ctx.note("features: %d of %d water basins, %d of %d ice sheets" % [pools, pool_target, sheets, ice_target])
+	ctx.note("features: %d of %d water basins, %d of %d wind zones, %d of %d fans, %d of %d ice sheets"
+		% [pools, pool_target, zones, wind_target, fans, fan_target, sheets, ice_target])
 	return ""
+
+
+## True when fans suit an arena of `gravity` (m/s²): the strongest fan strength the arena could
+## draw, clamped to `force_range`, stays at most FAN_SHARE.y × gravity (never lifts a standing
+## player) and the weakest at least FAN_MIN_SHARE × gravity (a noticeable boost).
+static func fans_suit(force_range: Vector2, gravity: float) -> bool:
+	if gravity <= 0.0 or not is_finite(gravity):
+		return false
+	var weakest := clampf(gravity * FAN_SHARE.x, force_range.x, force_range.y)
+	var strongest := clampf(gravity * FAN_SHARE.y, force_range.x, force_range.y)
+	return strongest <= gravity * FAN_SHARE.y + 0.001 and weakest >= gravity * FAN_MIN_SHARE - 0.001
+
+
+## The terrain piece of a fan record: its housing, a FAN_BASE high box under the updraft.
+static func fan_piece(record: Dictionary) -> Dictionary:
+	var c: Vector3 = record["center"]
+	var s: Vector3 = record["size"]
+	var at := c + Vector3.DOWN * (FAN_BASE + EMBED) * 0.5
+	return TerrainKit.box(at, Vector3(s.x, FAN_BASE + EMBED, s.z), float(record["yaw"]), FAN_SURFACE, FAN_MATERIAL)
+
+
+## The terrain pieces a feature record adds (wind zones add none).
+static func feature_pieces(record: Dictionary) -> Array:
+	match str(record["kind"]):
+		"ice":
+			return [sheet_piece(record)]
+		"water":
+			return basin_pieces(record)
+		"fan":
+			return [fan_piece(record)]
+	return []
+
+
+## The natural ground level under a feature record.
+static func feature_ground(record: Dictionary) -> float:
+	var y := float((record["center"] as Vector3).y)
+	match str(record["kind"]):
+		"ice":
+			return y - ICE_TOP
+		"fan":
+			return y - FAN_BASE
+	return y
+
+
+## The level ground a feature's site test requires around its centre: its reach plus its margin.
+static func site_reach(record: Dictionary) -> float:
+	match str(record["kind"]):
+		"ice":
+			return FeatureKit.reach(record) + ICE_MARGIN
+		"water":
+			return feature_reach(record) + WATER_MARGIN
+		"wind":
+			return FeatureKit.reach(record) + WIND_MARGIN
+	return FeatureKit.reach(record) + FAN_MARGIN
 
 
 ## The terrain piece of an ice sheet record: a prism from ICE_BOTTOM to ICE_TOP around the ground
@@ -235,14 +381,15 @@ static func _clear(site: Dictionary, c: Vector2, reach: float, features: Array, 
 	return true
 
 
-## Ground level of a basin site, or NAN: level natural ground under the outer footprint widened by
-## WATER_MARGIN, sampled on a SAMPLE_STEP grid in the basin's frame and along its edge.
-static func _basin_level(site: Dictionary, record: Dictionary, features: Array) -> float:
+## Ground level of a rectangular site (basin, wind zone, fan), or NAN: level natural ground under
+## the rectangle of half extents `half` (local x, local z: the footprint widened by its margin),
+## sampled on a SAMPLE_STEP grid in the record's frame and along its edge, clear of other features
+## (and of the main area when `avoid_main`) and of raised pieces within site_reach.
+static func _rect_level(site: Dictionary, record: Dictionary, half: Vector2, features: Array, avoid_main: bool) -> float:
 	var c3: Vector3 = record["center"]
 	var c := Vector2(c3.x, c3.z)
-	if not _clear(site, c, feature_reach(record) + WATER_MARGIN, features, true):
+	if not _clear(site, c, site_reach(record), features, avoid_main):
 		return NAN
-	var half := basin_half_extents(record) + Vector2(WATER_MARGIN, WATER_MARGIN)
 	var turn := -float(record["yaw"])  # Basis(UP, yaw) turns local +x to (cos yaw, −sin yaw) in x/z
 	var points: Array[Vector2] = [c]
 	var nx := int(ceilf(half.x * 2.0 / SAMPLE_STEP))
@@ -252,7 +399,7 @@ static func _basin_level(site: Dictionary, record: Dictionary, features: Array) 
 			var local := Vector2(-half.x + half.x * 2.0 * ix / nx, -half.y + half.y * 2.0 * iz / nz)
 			points.append(c + local.rotated(turn))
 	var level := _level_over(site, points)
-	if is_nan(level) or not GenHazardStage.clear_of_obstacles(site["raised"], c, feature_reach(record) + WATER_MARGIN, level):
+	if is_nan(level) or not GenHazardStage.clear_of_obstacles(site["raised"], c, site_reach(record), level):
 		return NAN
 	return level
 

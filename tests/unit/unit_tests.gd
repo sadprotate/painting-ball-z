@@ -9782,22 +9782,40 @@ func test_gen_features() -> void:
 	var cfg := Balance.active()
 	var values := cfg.generation_values()
 	var keys_ok := true
-	for key: String in ["ice_chance", "ice_snow_chance", "ice_max_patches", "water_chance", "water_max_pools"]:
+	for key: String in ["ice_chance", "ice_snow_chance", "ice_max_patches", "water_chance", "water_max_pools", "wind_chance", "wind_max_zones",
+			"fan_chance", "fan_max_units"]:
 		keys_ok = keys_ok and values.has(key) and values[key] == cfg.get(key)
+	keys_ok = keys_ok and values.get("force_range") == cfg.fan_acceleration_range
 	var bad := cfg.duplicate() as BalanceConfig
 	bad.ice_chance = 1.5
 	bad.water_max_pools = 17
+	bad.wind_chance = -0.1
+	bad.fan_max_units = -1
+	bad.fan_acceleration_range = Vector2(5.0, 2.0)
 	var refused := " | ".join(bad.validate())
-	check(keys_ok and refused.contains("ice_chance") and refused.contains("water_max_pools"),
-		"features: densities in the generation profile, out-of-range values refused")
-	var saved := [cfg.ice_chance, cfg.ice_snow_chance, cfg.water_chance, cfg.topology_weights]
+	check(keys_ok and refused.contains("ice_chance") and refused.contains("water_max_pools") and refused.contains("wind_chance")
+		and refused.contains("fan_max_units") and refused.contains("fan_acceleration_range"),
+		"features: densities and the airflow range in the generation profile, out-of-range values refused")
+	# PBZ-095: fans only where they never lift a standing player and still matter.
+	var base_g := cfg.gravity
+	var fan_gravity := PackedStringArray()
+	for m: float in cfg.gravity_multipliers:
+		if GenFeatureStage.fans_suit(cfg.fan_acceleration_range, base_g * m):
+			fan_gravity.append(GenSelectionStage.gravity_text(m))
+	check(fan_gravity == PackedStringArray(["0.5", "1", "1.5"]) and not GenFeatureStage.fans_suit(Vector2(3, 10), 0.0)
+		and not GenFeatureStage.fans_suit(Vector2(3, 10), NAN),
+		"features: fans suit the gravities ×%s of the table (not ×0.1, where any fan lifts, nor ×2.5, where it barely helps)" % ", ×".join(fan_gravity))
+	var saved := [cfg.ice_chance, cfg.ice_snow_chance, cfg.water_chance, cfg.topology_weights, cfg.wind_chance, cfg.fan_chance]
 	cfg.ice_chance = 1.0
 	cfg.ice_snow_chance = 1.0
 	cfg.water_chance = 1.0
+	cfg.wind_chance = 1.0
+	cfg.fan_chance = 1.0
 	var problems: PackedStringArray = []
 	var counts := {}
 	var sample_water: GenResult = null
 	var sample_ice: GenResult = null
+	var sample_air: GenResult = null
 	for index in GenTopologyStage.FAMILY_IDS.size():
 		var family: String = GenTopologyStage.FAMILY_IDS[index]
 		var weights := PackedFloat64Array()
@@ -9822,24 +9840,27 @@ func test_gen_features() -> void:
 				sample_water = result
 			if sample_ice == null and not FeatureKit.of_kind(features, "ice").is_empty():
 				sample_ice = result
+			if sample_air == null and not FeatureKit.of_kind(features, "wind").is_empty() and not FeatureKit.of_kind(features, "fan").is_empty():
+				sample_air = result
+			var arena_g := cfg.gravity * float(result.definition["gravity"])
+			if not FeatureKit.of_kind(features, "fan").is_empty() and not GenFeatureStage.fans_suit(cfg.fan_acceleration_range, arena_g):
+				problems.append("%s seed %d: fans at gravity %.1f" % [family, d.seed_value, arena_g])
 			if s == 0 and str(gen.generate(d).definition) != str(result.definition):
 				problems.append("%s seed %d: not deterministic" % [family, d.seed_value])
 	cfg.topology_weights = saved[3]
-	check(problems.is_empty() and sample_water != null and sample_ice != null,
-		"features: every family generates with ice and water forced on; records, pieces, clearances and walking access hold (%s) %s" % [str(counts), "; ".join(problems)])
-	if sample_water == null or sample_ice == null:
-		cfg.ice_chance = saved[0]
-		cfg.ice_snow_chance = saved[1]
-		cfg.water_chance = saved[2]
+	check(problems.is_empty() and sample_water != null and sample_ice != null and sample_air != null,
+		"features: every family generates with ice, water, wind and fans forced on; records, pieces, clearances and walking access hold (%s) %s" % [str(counts), "; ".join(problems)])
+	if sample_water == null or sample_ice == null or sample_air == null:
+		_restore_feature_chances(cfg, saved)
 		return
 	# None: chance 0, and the fallback.
 	cfg.ice_chance = 0.0
 	cfg.ice_snow_chance = 0.0
 	cfg.water_chance = 0.0
+	cfg.wind_chance = 0.0
+	cfg.fan_chance = 0.0
 	var none := ArenaGenerator.standard().generate(GenDescriptor.create(61005, 4))
-	cfg.ice_chance = saved[0]
-	cfg.ice_snow_chance = saved[1]
-	cfg.water_chance = saved[2]
+	_restore_feature_chances(cfg, saved)
 	var ctx := GenContext.create(GenDescriptor.create(61005, 4), 0, true, 1000000)
 	ctx.values = cfg.generation_values()
 	ctx.definition = {terrain = [TerrainKit.box(Vector3.ZERO, Vector3(20, 1, 20))], bounds = {center = Vector3.ZERO, size = Vector3(70, 60, 70)},
@@ -9851,18 +9872,25 @@ func test_gen_features() -> void:
 	# Records: malformed ones are refused, and a definition carrying them is not built.
 	var ice := FeatureKit.ice("ice0", Vector3(0, 0.05, 0), [Vector2(1, 0), Vector2(0, 1), Vector2(-1, 0), Vector2(0, -1)])
 	var water := FeatureKit.water("water0", Vector3(10, 0, 0), Vector3(5, 0.8, 4), 0.3)
+	var wind := FeatureKit.wind("wind0", Vector3(-20, 0, 0), Vector3(6, 4, 10), PI * 0.5, 5.0)
+	var fan := FeatureKit.fan("fan0", Vector3(0, 0.25, 20), Vector3(2.5, 8, 2.5), 0.0, 9.0)
 	var hostile: Array = [
+		[FeatureKit.wind("w", Vector3.ZERO, Vector3(6, 4, 10), 0.0, 0.0)], [FeatureKit.fan("f", Vector3.ZERO, Vector3(2.5, 25, 2.5), 0.0, 9.0)],
+		[FeatureKit.fan("f", Vector3.ZERO, Vector3(2.5, 8, 2.5), 0.0, INF)], [{id = "w", kind = "wind", center = Vector3.ZERO, size = Vector3(6, 4, 10), yaw = 0.0}],
 		[ice, ice], [{id = "x", kind = "lava", center = Vector3.ZERO}], [FeatureKit.water("w", Vector3.ZERO, Vector3(5, 4, 4), 0.0)],
 		[FeatureKit.water("w", Vector3.ZERO, Vector3(-1, 0.8, 4), 0.0)], [FeatureKit.ice("i", Vector3.ZERO, [Vector2(0, 0), Vector2(1, 1)])],
 		[FeatureKit.ice("i", Vector3.ZERO, [Vector2(0, 0), Vector2(1, 1), Vector2(1, 0), Vector2(0, 1)])], [{id = "w", kind = "water", center = Vector3(NAN, 0, 0),
 		size = Vector3(5, 0.8, 4), yaw = 0.0}], ["water"]]
-	var refused_all := FeatureKit.features_error([ice, water]) == ""
+	var refused_all := FeatureKit.features_error([ice, water, wind, fan]) == ""
 	for list: Array in hostile:
 		refused_all = refused_all and FeatureKit.features_error(list) != ""
 	var built := sample_water.definition.duplicate(true)
 	built["features"] = [ice, ice]
 	check(refused_all and GeneratedArena.definition_error(built).begins_with("features:") and FeatureKit.in_water(water, Vector3(10, 0.4, 0))
-		and not FeatureKit.in_water(water, Vector3(10, 0.9, 0)) and FeatureKit.on_ice(ice, Vector2(0.2, 0.2)) and not FeatureKit.on_ice(ice, Vector2(2, 0)),
+		and not FeatureKit.in_water(water, Vector3(10, 0.9, 0)) and FeatureKit.on_ice(ice, Vector2(0.2, 0.2)) and not FeatureKit.on_ice(ice, Vector2(2, 0))
+		and FeatureKit.in_airflow(wind, Vector3(-15.1, 3.9, 2.9)) and not FeatureKit.in_airflow(wind, Vector3(-20, 4.1, 0)) and not FeatureKit.in_airflow(wind, Vector3(-20, 1, 3.1))
+		and FeatureKit.airflow_direction(wind).distance_to(Vector3.LEFT) < 0.001 and FeatureKit.airflow_direction(fan).is_equal_approx(Vector3.UP)
+		and FeatureKit.in_airflow(fan, Vector3(0, 8.2, 20)) and not FeatureKit.in_airflow(fan, Vector3(0, 0.2, 20)) and not FeatureKit.in_airflow(water, Vector3(10, 0.4, 0)),
 		"features: valid records accepted, %d malformed lists refused, an arena with them is not built" % hostile.size())
 	# Built: a water volume per basin, sampled as water; ice sheets read as slippery.
 	var arena := (load(GeneratedArena.SCENE) as PackedScene).instantiate() as GeneratedArena
@@ -9872,7 +9900,7 @@ func test_gen_features() -> void:
 	await get_tree().physics_frame
 	var space := arena.get_world_3d().direct_space_state
 	var basins := FeatureKit.of_kind(sample_water.definition["features"], "water")
-	var volumes_ok := arena.get_node("Features").get_child_count() == basins.size()
+	var volumes_ok := arena.get_node("Features").get_children().filter(func(n: Node) -> bool: return n is WaterVolume).size() == basins.size()
 	for basin: Dictionary in basins:
 		var volume := arena.get_node_or_null("Features/Water_%s" % str(basin["id"])) as WaterVolume
 		var floor_at: Vector3 = basin["center"]
@@ -9897,9 +9925,42 @@ func test_gen_features() -> void:
 				and absf((hit.position as Vector3).y - (sheet["center"] as Vector3).y) < 0.01)
 		ice_arena.queue_free()
 		await get_tree().process_frame
-	check(setup_why == "" and volumes_ok and spawn_dry and ground_plain and ice_ok,
-		"features: the built arena holds one sampled water volume per basin (%d) and slippery ice sheets at their records' height" % basins.size())
+	# Built: a ForceVolume per wind zone and fan, sampled with the record's acceleration inside and
+	# nothing outside; fan housings are terrain.
+	var air_arena := (load(GeneratedArena.SCENE) as PackedScene).instantiate() as GeneratedArena
+	var air_ok := air_arena.setup(sample_air.descriptor, sample_air.definition, sample_air.summary()) == ""
+	add_child(air_arena)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var air_space := air_arena.get_world_3d().direct_space_state
+	var airflow := GeneratedArena.arena_airflow(sample_air.definition["features"])
+	for record: Dictionary in airflow:
+		var fan_kind := str(record["kind"]) == "fan"
+		var node := air_arena.get_node_or_null("Features/%s_%s" % ["Fan" if fan_kind else "Wind", str(record["id"])]) as ForceVolume
+		var c: Vector3 = record["center"]
+		var s: Vector3 = record["size"]
+		var expected := FeatureKit.airflow_direction(record) * clampf(float(record["strength"]), cfg.fan_acceleration_range.x, cfg.fan_acceleration_range.y)
+		var inside := MovementEnvironment.sample(air_space, c + Vector3.UP * 0.2).force
+		var above := MovementEnvironment.sample(air_space, c + Vector3.UP * (s.y + 0.2)).force
+		var hit := air_space.intersect_ray(PhysicsRayQueryParameters3D.create(c + Vector3.UP * 0.5, c + Vector3.DOWN * 0.5))
+		air_ok = (air_ok and node != null and node.kind == (ForceVolume.Kind.FAN if fan_kind else ForceVolume.Kind.WIND)
+			and inside.is_equal_approx(expected) and above == Vector3.ZERO
+			and (not fan_kind or (not hit.is_empty() and absf((hit.position as Vector3).y - c.y) < 0.01)))
+	var spawn_calm := MovementEnvironment.sample(air_space, air_arena.spawn_transform(0).origin).force == Vector3.ZERO
+	air_arena.queue_free()
+	await get_tree().process_frame
+	check(setup_why == "" and volumes_ok and spawn_dry and ground_plain and ice_ok and air_ok and spawn_calm,
+		"features: the built arena holds one sampled water volume per basin (%d), slippery ice sheets at their records' height, one ForceVolume per wind zone and fan (%d) with the record's acceleration inside only, fan housings under the updraft" % [basins.size(), airflow.size()])
 	print("  features: forced on, 40 arenas: %s" % str(counts))
+
+
+func _restore_feature_chances(cfg: BalanceConfig, saved: Array) -> void:
+	cfg.ice_chance = saved[0]
+	cfg.ice_snow_chance = saved[1]
+	cfg.water_chance = saved[2]
+	cfg.topology_weights = saved[3]
+	cfg.wind_chance = saved[4]
+	cfg.fan_chance = saved[5]
 
 
 ## "" when the features of a generated definition keep every PBZ-094 rule, otherwise the first
@@ -9910,17 +9971,27 @@ func _features_problem(def: Dictionary) -> String:
 	var problem := FeatureKit.features_error(features)
 	if problem != "":
 		return problem
-	var next := {ice = 0, water = 0}
+	var next := {ice = 0, water = 0, wind = 0, fan = 0}
 	for f: Dictionary in features:
 		if str(f["id"]) != "%s%d" % [f["kind"], next[f["kind"]]]:
 			return "ids out of order: %s" % f["id"]
 		next[f["kind"]] += 1
-		var pieces: Array = [GenFeatureStage.sheet_piece(f)] if f["kind"] == "ice" else GenFeatureStage.basin_pieces(f)
+		var pieces := GenFeatureStage.feature_pieces(f)
 		for piece: Dictionary in pieces:
 			if not terrain.has(piece):
 				return "%s: a piece is missing from the terrain" % f["id"]
 		if f["kind"] == "ice" and (pieces[0]["surface"] != "ice" or pieces[0]["material"] != "ice"):
 			return "%s: sheet is not ice" % f["id"]
+		if f["kind"] == "fan":
+			var arena_g := Balance.active().gravity * float(def["gravity"])
+			var top: float = TerrainKit.aabb(pieces[0]).end.y
+			if absf(top - float((f["center"] as Vector3).y)) > 0.01 or top - GenFeatureStage.feature_ground(f) > PlayerConfig.load_default().step_height \
+					or float(f["strength"]) > arena_g * GenFeatureStage.FAN_SHARE.y + 0.01:
+				return "%s: housing or strength wrong (strength %.2f at gravity %.1f)" % [f["id"], float(f["strength"]), arena_g]
+		if f["kind"] == "wind":
+			var range_ := Balance.active().fan_acceleration_range
+			if float(f["strength"]) < range_.x - 0.01 or float(f["strength"]) > lerpf(range_.x, range_.y, GenFeatureStage.WIND_STRENGTH_SHARE.y) + 0.01:
+				return "%s: strength %.2f out of the wind share" % [f["id"], float(f["strength"])]
 		var c: Vector3 = f["center"]
 		var c2 := Vector2(c.x, c.z)
 		var reach := GenFeatureStage.feature_reach(f)
@@ -9945,15 +10016,12 @@ func _features_problem(def: Dictionary) -> String:
 	# No solid piece of the arena (the features' own pieces aside) stands on a feature or its margin.
 	var own: Array = []
 	for f: Dictionary in features:
-		own.append_array([GenFeatureStage.sheet_piece(f)] if f["kind"] == "ice" else GenFeatureStage.basin_pieces(f))
+		own.append_array(GenFeatureStage.feature_pieces(f))
 	var raised := GenHazardStage.obstacles(terrain.filter(func(piece: Dictionary) -> bool: return not own.has(piece)))
 	for f: Dictionary in features:
 		var c: Vector3 = f["center"]
-		var ice := str(f["kind"]) == "ice"
-		var level := c.y - GenFeatureStage.ICE_TOP if ice else c.y
-		var reach := FeatureKit.reach(f) + GenFeatureStage.ICE_MARGIN if ice else GenFeatureStage.feature_reach(f) + GenFeatureStage.WATER_MARGIN
-		if not GenHazardStage.clear_of_obstacles(raised, Vector2(c.x, c.z), reach - 0.01, level):
-			return "%s: a solid piece stands on it" % f["id"]
+		if not GenHazardStage.clear_of_obstacles(raised, Vector2(c.x, c.z), GenFeatureStage.site_reach(f) - 0.01, GenFeatureStage.feature_ground(f)):
+			return "%s: a solid piece stands on or over it" % f["id"]
 	# Every basin floor lies in the walking component of the main area.
 	var basins := FeatureKit.of_kind(features, "water")
 	if not basins.is_empty():

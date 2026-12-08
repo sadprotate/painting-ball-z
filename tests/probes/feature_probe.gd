@@ -1,5 +1,5 @@
-## PBZ-094 (GEN-08, MOV-10): headless physics checks of the generated environmental features with a
-## scripted local character, no session:
+## PBZ-094/PBZ-095 (GEN-08, MOV-10): headless physics checks of the generated environmental features
+## with a scripted local character, no session:
 ##   godot --headless --fixed-fps 60 --path . res://tests/probes/feature_probe.tscn -- --profile=dev7 --provider=none
 ## Generates an open arena with ice and water forced on (chances 1, normal gravity), builds it and:
 ##   - basins: at 1× and 2.5× gravity the character walks from outside a basin over its steps and
@@ -8,12 +8,20 @@
 ##   - ice: standing on a sheet reports ice (slippery floor), braking from 4 m/s slides several
 ##     times farther than on the arena's ordinary ground beside a spawn; the sheet has no edge a
 ##     walking character trips on (walks on and off it).
+## Then a second open arena with wind and fans forced on (normal gravity):
+##   - fans: standing on the housing never lifts the character; a jump in the updraft rises to
+##     about jump_speed² / (2 (g − strength)) (well above an ordinary jump) and lands again; walking
+##     off the housing leaves the updraft onto the ground;
+##   - wind: standing in a zone drifts little (ground braking); a jump is carried downwind
+##     (about strength × air time); walking upwind crosses the whole zone.
 ## Exit 0 = all checks passed.
 extends Node3D
 
 const SEARCH_SEEDS := 60
 const BASIN_SECONDS := 15.0
 const SLIDE_SPEED := 4.0
+const STAND_SECONDS := 2.0
+const UPWIND_SECONDS := 8.0
 
 var arena: GeneratedArena
 var player: PlayerCharacter
@@ -22,49 +30,64 @@ var _checks := 0
 
 
 func _ready() -> void:
-	var result := _generate()
+	var result := _generate({ice_chance = 1.0, water_chance = 1.0}, func(features: Array) -> bool:
+		return not FeatureKit.of_kind(features, "water").is_empty() and FeatureKit.of_kind(features, "ice").any(func(f: Dictionary) -> bool: return FeatureKit.reach(f) >= 2.5))
 	if result == null:
 		print("FEATURE_PROBE 1 checks, 1 failures [\"no arena with a basin and an ice sheet in %d seeds\"]" % SEARCH_SEEDS)
 		get_tree().quit(1)
 		return
-	arena = (load(GeneratedArena.SCENE) as PackedScene).instantiate() as GeneratedArena
-	var why := arena.setup(result.descriptor, result.definition, result.summary())
-	_check(why == "", "the arena builds", why)
-	add_child(arena)
 	player = (load("res://game/player/player.tscn") as PackedScene).instantiate() as PlayerCharacter
 	player.setup("feature-probe", true, PlayerConfig.load_default())
 	player.input.scripted = true
+	await _enter(result)
 	add_child(player)
 	await _frames(10)
-	print("  arena %s: %s" % [GenDescriptor.seed_text(result.descriptor.seed_value), ", ".join(PackedStringArray(arena.features.map(func(f: Dictionary) -> String: return str(f["id"]))))])
 	await _run()
+	arena.queue_free()
+	await _frames(2)
+	var airy := _generate({ice_chance = 0.0, ice_snow_chance = 0.0, water_chance = 0.0, wind_chance = 1.0, fan_chance = 1.0}, func(features: Array) -> bool:
+		return not FeatureKit.of_kind(features, "wind").is_empty() and not FeatureKit.of_kind(features, "fan").is_empty())
+	_check(airy != null, "an open arena with a wind zone and a fan", "none in %d seeds" % SEARCH_SEEDS)
+	if airy != null:
+		await _enter(airy)
+		await _frames(10)
+		await _run_airflow()
+		arena.queue_free()
 	print("FEATURE_PROBE %d checks, %d failures %s" % [_checks, _failures.size(), str(_failures)])
 	player.queue_free()
-	arena.queue_free()
 	await Audio.shutdown()
 	get_tree().quit(0 if _failures.is_empty() else 1)
 
 
-## The first open arena (4 players, normal gravity) with a water basin and an ice sheet, with ice and
-## water forced on; the balance values are restored afterwards.
-func _generate() -> GenResult:
+## Builds `result` as the probe's arena (before the player in the tree order).
+func _enter(result: GenResult) -> void:
+	arena = (load(GeneratedArena.SCENE) as PackedScene).instantiate() as GeneratedArena
+	var why := arena.setup(result.descriptor, result.definition, result.summary())
+	_check(why == "", "the arena builds", why)
+	add_child(arena)
+	move_child(arena, 0)
+	await _frames(2)
+	print("  arena %s: %s" % [GenDescriptor.seed_text(result.descriptor.seed_value), ", ".join(PackedStringArray(arena.features.map(func(f: Dictionary) -> String: return str(f["id"]))))])
+
+
+## The first open arena (4 players, normal gravity) whose features satisfy `wanted`, with the
+## balance values of `chances` forced; every forced value is restored afterwards.
+func _generate(chances: Dictionary, wanted: Callable) -> GenResult:
 	var cfg := Balance.active()
-	var saved := [cfg.ice_chance, cfg.water_chance, cfg.topology_weights, cfg.gravity_weights]
-	cfg.ice_chance = 1.0
-	cfg.water_chance = 1.0
+	var saved := {topology_weights = cfg.topology_weights, gravity_weights = cfg.gravity_weights}
+	for key: String in chances:
+		saved[key] = cfg.get(key)
+		cfg.set(key, chances[key])
 	cfg.topology_weights = _one_hot(GenTopologyStage.FAMILY_IDS.size(), GenTopologyStage.FAMILY_IDS.find("open"))
 	cfg.gravity_weights = _one_hot(cfg.gravity_multipliers.size(), cfg.gravity_multipliers.find(1.0))
 	var found: GenResult = null
 	for s in SEARCH_SEEDS:
 		var result := ArenaGenerator.standard().generate(GenDescriptor.create(9400 + s, 4))
-		if result.ok() and not FeatureKit.of_kind(result.definition["features"], "water").is_empty() \
-				and FeatureKit.of_kind(result.definition["features"], "ice").any(func(f: Dictionary) -> bool: return FeatureKit.reach(f) >= 2.5):
+		if result.ok() and wanted.call(result.definition["features"]):
 			found = result
 			break
-	cfg.ice_chance = saved[0]
-	cfg.water_chance = saved[1]
-	cfg.topology_weights = saved[2]
-	cfg.gravity_weights = saved[3]
+	for key: String in saved:
+		cfg.set(key, saved[key])
 	return found
 
 
@@ -127,6 +150,102 @@ func _run() -> void:
 			break
 	player.input.move = Vector2.ZERO
 	_check(crossed and was_on and player.grounded, "ice: walking onto the sheet and off its far side", "crossed %s, on ice %s" % [crossed, was_on])
+
+
+## PBZ-095: fans and wind in the second arena.
+func _run_airflow() -> void:
+	player.refresh_movement_stats({}, 1.0)
+	var range_ := Balance.active().fan_acceleration_range
+	var g := player.stats.gravity
+	var js := player.stats.jump_speed
+	var fan: Dictionary = FeatureKit.of_kind(arena.features, "fan")[0]
+	var top: Vector3 = fan["center"]
+	var s := clampf(float(fan["strength"]), range_.x, range_.y)
+	# Standing on the housing: never lifted.
+	player.teleport(top + Vector3.UP * 0.05, 0.0)
+	await _frames(int(STAND_SECONDS * 60.0))
+	var stood := player.grounded and absf(player.global_position.y - top.y) < 0.05
+	_check(stood, "fan: standing on the housing (updraft %.2f m/s², gravity %.1f) never lifts the character" % [s, g],
+		"grounded %s, height above the housing %.3f m" % [player.grounded, player.global_position.y - top.y])
+	# A jump in the updraft: about js² / (2 (g − s)) high, then down again.
+	player.input.press("jump")
+	var apex := 0.0
+	var landed := false
+	var left_ground := false
+	for f in 300:
+		await get_tree().physics_frame
+		apex = maxf(apex, player.global_position.y - top.y)
+		left_ground = left_ground or not player.grounded
+		if left_ground and player.grounded:
+			landed = true
+			break
+	var expected := js * js / (2.0 * (g - s))
+	var plain := js * js / (2.0 * g)
+	_check(landed and apex > plain * 1.5 and absf(apex - expected) < expected * 0.12 + 0.1,
+		"fan: a jump in the updraft rises well above an ordinary jump and lands again",
+		"apex %.2f m (expected %.2f m, ordinary %.2f m), landed %s" % [apex, expected, plain, landed])
+	# Walking off the housing: out of the updraft and down onto the ground.
+	await _frames(10)
+	player.input.move = Vector2(0, 1)
+	for f in 120:
+		await get_tree().physics_frame
+		if not FeatureKit.in_airflow(fan, player.global_position + Vector3.UP * MovementEnvironment.SAMPLE_HEIGHT) and player.grounded:
+			break
+	player.input.move = Vector2.ZERO
+	await _frames(30)
+	var feet := player.global_position
+	var ground := GenFeatureStage.feature_ground(fan)
+	_check(player.grounded and not FeatureKit.in_airflow(fan, feet + Vector3.UP * MovementEnvironment.SAMPLE_HEIGHT) and absf(feet.y - ground) < 0.1,
+		"fan: walking off the housing leaves the updraft onto the ground",
+		"grounded %s at %s (ground %.2f)" % [player.grounded, str(feet), ground])
+	# Wind: the largest zone.
+	var zones := FeatureKit.of_kind(arena.features, "wind")
+	zones.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return (a["size"] as Vector3).z > (b["size"] as Vector3).z)
+	var zone: Dictionary = zones[0]
+	var c: Vector3 = zone["center"]
+	var d := FeatureKit.airflow_direction(zone)
+	var w := clampf(float(zone["strength"]), range_.x, range_.y)
+	var half_length := (zone["size"] as Vector3).z * 0.5
+	player.teleport(c + Vector3.UP * 0.05, 0.0)
+	await _frames(10)
+	var start := player.global_position
+	await _frames(int(STAND_SECONDS * 60.0))
+	var drift := Vector2(player.global_position.x - start.x, player.global_position.z - start.z).length()
+	_check(player.grounded and drift < 0.6, "wind: standing in a %.2f m/s² zone drifts little (ground braking)" % w,
+		"drift %.2f m in %.0f s" % [drift, STAND_SECONDS])
+	# A jump from the zone's upwind third is carried downwind.
+	player.teleport(c - d * half_length * 0.4 + Vector3.UP * 0.05, 0.0)
+	await _frames(10)
+	start = player.global_position
+	player.input.press("jump")
+	var air := 0.0
+	left_ground = false
+	var carried := 0.0
+	for f in 240:
+		await get_tree().physics_frame
+		if not player.grounded:
+			left_ground = true
+			air += 1.0 / 60.0
+		elif left_ground:
+			carried = player.velocity.dot(d)
+			break
+	var moved := (player.global_position - start).dot(d)
+	_check(left_ground and moved > 0.25 * w * air * air and carried > 0.0,
+		"wind: a jump is carried downwind",
+		"air %.2f s, carried %.2f m downwind (pure push %.2f m), downwind speed at landing %.2f m/s" % [air, moved, 0.5 * w * air * air, carried])
+	# Walking upwind from the downwind end crosses the zone.
+	player.teleport(c + d * (half_length - 0.5) + Vector3.UP * 0.05, float(zone["yaw"]) + PI)
+	await _frames(10)
+	player.input.move = Vector2(0, 1)
+	var crossed := false
+	for f in int(UPWIND_SECONDS * 60.0):
+		await get_tree().physics_frame
+		if (player.global_position - c).dot(d) < -half_length - 0.3:
+			crossed = true
+			break
+	player.input.move = Vector2.ZERO
+	_check(crossed, "wind: walking upwind crosses the whole %.1f m zone" % (half_length * 2.0),
+		"reached %.2f m from the centre along the wind" % (player.global_position - c).dot(d))
 
 
 ## Teleports to `at` (facing -Z), gives the character SLIDE_SPEED forward and lets it brake without

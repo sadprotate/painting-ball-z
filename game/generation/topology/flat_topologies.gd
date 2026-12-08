@@ -6,7 +6,8 @@ extends RefCounted
 ## boundary (PBZ-084). Every raised level gets a straight ramp at RAMP_SLOPE_DEG, so basic movement
 ## reaches it (validated by PBZ-086).
 ##   - open: one broad floor (round, oval or squarish outline, slight noise), optional smooth mounds
-##     (heightfields sunk into the floor) and small plateaus with ramps;
+##     (heightfields sunk into the floor), small plateaus with ramps and cover; perforated floors
+##     (PBZ-082) have distributed holes;
 ##   - irregular: a strongly noisy main floor with two to five terraces at distinct heights around
 ##     it, overhanging its edge, each with a straight cut edge carrying its ramp down to the floor;
 ##   - donut: a ring of segments (inner and outer radius vary smoothly) around a central void,
@@ -41,6 +42,11 @@ const OPEN_PLATEAUS_PER_40M := Vector2(0.0, 1.2)
 const OPEN_MAX_PLATEAUS := 3
 const PLATEAU_APOTHEM := Vector2(2.5, 6.0)
 const PLATEAU_HEIGHT := Vector2(1.2, 3.0)
+## PBZ-082: open floors may be perforated (StructureTopologies.perforated) and carry cover.
+const OPEN_PERFORATED_CHANCE := 0.4
+const OPEN_COVER_CHANCE := 0.7
+const OPEN_COVER_PER_15M := Vector2(0.5, 1.5)
+const MAIN_AREA_SHARE := 0.3
 
 const IRREGULAR_RADIUS := 0.42
 const IRREGULAR_POINTS := 40
@@ -82,11 +88,20 @@ static func open(ctx: GenContext, diameter: float, surface: String) -> String:
 	var radius := diameter * 0.5
 	var ring := outline(detail.fork("outline"), radius, OPEN_POINTS, 0.0 if plain else OPEN_ROUGHNESS, shape, aspect)
 	var terrain: Array = ctx.definition["terrain"]
-	terrain.append(TerrainKit.prism(Vector3.ZERO, ring, -FLOOR_THICKNESS, 0.0, 0.0, surface, "ground"))
-	var safe := inner_radius(ring)
 	var occupied: Array = []
+	var holes: Array = []
+	if not plain and choice.chance(OPEN_PERFORATED_CHANCE):
+		# PBZ-082: a perforated floor; mounds, plateaus and cover keep clear of its holes.
+		holes = StructureTopologies.perforated(ctx, detail.fork("holes"), ring, diameter, radius * MAIN_AREA_SHARE + 2.0, surface)
+		for hole: Dictionary in holes:
+			var at: Vector3 = hole["center"]
+			occupied.append([Vector2(at.x, at.z), float(hole["radius"]) + StructureTopologies.PERFORATED_CELL.y])
+	else:
+		terrain.append(TerrainKit.prism(Vector3.ZERO, ring, -FLOOR_THICKNESS, 0.0, 0.0, surface, "ground"))
+	var safe := inner_radius(ring)
 	var feet: Array = []
 	var mounds := 0
+	var cover := 0
 	if not plain:
 		var mound_target := mini(OPEN_MAX_MOUNDS, roundi(diameter / 40.0 * choice.range_float(OPEN_MOUNDS_PER_40M.x, OPEN_MOUNDS_PER_40M.y)))
 		for i in mound_target:
@@ -97,8 +112,12 @@ static func open(ctx: GenContext, diameter: float, surface: String) -> String:
 			var foot: Variant = _open_plateau(ctx, detail.fork("plateau %d" % i), terrain, safe, occupied, surface)
 			if foot != null:
 				feet.append(foot)
-	(ctx.definition["topology"] as Dictionary).merge({"shape": shape, "mounds": mounds, "plateaus": feet.size(), "ramp_feet": feet})
-	ctx.definition["main_area"] = {"points": [Vector3.ZERO], "radius": TerrainKit.q(radius * 0.3)}
+		if choice.chance(OPEN_COVER_CHANCE):
+			var count := roundi(diameter / 15.0 * choice.range_float(OPEN_COVER_PER_15M.x, OPEN_COVER_PER_15M.y))
+			cover = StructureTopologies.scatter_cover(ctx, detail.fork("cover"), count, safe - 2.5, occupied)
+	(ctx.definition["topology"] as Dictionary).merge({"shape": shape, "mounds": mounds, "plateaus": feet.size(), "ramp_feet": feet, "holes": holes,
+		"cover": cover})
+	ctx.definition["main_area"] = {"points": [Vector3.ZERO], "radius": TerrainKit.q(radius * MAIN_AREA_SHARE)}
 	return ""
 
 

@@ -30,6 +30,8 @@ static func builders() -> Dictionary:
 		"islands": IslandTopologies.islands,
 		"soft_mountains": MountainTopologies.soft_mountains,
 		"rough_mountains": MountainTopologies.rough_mountains,
+		"temple": StructureTopologies.temple,
+		"city": StructureTopologies.city,
 	}
 
 

@@ -5662,6 +5662,11 @@ func test_score_ledger() -> void:
 ## PBZ-081 (GEN-06, GEN-11): soft and rough mountains: one masked heightfield within its slope limit
 ## (walkable everywhere), soft worlds largely sloped enough to slide, rough worlds with ramped
 ## mesas whose higher tiers are single jumps and rising spire chains.
+## PBZ-082 (GEN-06): temples and cities on one connected masked floor: every temple module reachable
+## from the courtyard through its doorways (checked on the geometry), pits open, stairs climbing in
+## steps the controller takes to the roof; city sinkholes open, roof stairs and ramps climbable,
+## rooftop bridges continuous, passages open through their buildings; perforated open floors with
+## open holes and the floor in one piece.
 func test_gen_topology() -> void:
 	var cfg := Balance.active()
 	var saved := cfg.topology_weights
@@ -5669,7 +5674,7 @@ func test_gen_topology() -> void:
 	var problems: PackedStringArray = []
 	var report: PackedStringArray = []
 	var slide_shares: Array[float] = []
-	for family: String in ["open", "irregular", "donut", "islands", "soft_mountains", "rough_mountains"]:
+	for family: String in ["open", "irregular", "donut", "islands", "soft_mountains", "rough_mountains", "temple", "city"]:
 		var weights := PackedFloat64Array()
 		weights.resize(T.FAMILY_IDS.size())
 		weights.fill(0.0)
@@ -5709,7 +5714,17 @@ func test_gen_topology() -> void:
 			features += (topology["ramp_feet"] as Array).size() + int(topology.get("mounds", 0))
 			match family:
 				"open":
-					variety[topology["shape"]] = true
+					variety["%s %s" % [topology["shape"], not (topology["holes"] as Array).is_empty()]] = true
+					features += (topology["holes"] as Array).size() + int(topology["cover"])
+					problems.append_array(_floor_problems("open seed %d" % i, def, geo, topology["holes"]))
+				"temple":
+					problems.append_array(_temple_problems(i, def, geo))
+					variety[topology["modules"]] = true
+					features += (topology["stairs"] as Array).size() + int(topology["pits"]) + int(topology["doors"]) + int(topology["cover"])
+				"city":
+					problems.append_array(_city_problems(i, def, geo))
+					variety["%d %s" % [topology["blocks"], topology["layout"]]] = true
+					features += (topology["access"] as Array).size() + (topology["bridges"] as Array).size() + (topology["passages"] as Array).size()
 				"irregular":
 					variety[topology["terraces"]] = true
 				"donut":
@@ -5740,7 +5755,7 @@ func test_gen_topology() -> void:
 	for share in slide_shares:
 		mean_share += share / slide_shares.size()
 	report.append("soft slide share %.2f" % mean_share)
-	check(problems.is_empty(), "topology: open, irregular, donut, island and mountain arenas are valid, sized, bounded, with ground at their main area and ramp feet on their floor, islands bridged and routes jumpable, mountains walkable with jumpable tiers and spires, and varied (%s | %s)"
+	check(problems.is_empty(), "topology: open, irregular, donut, island, mountain, temple and city arenas are valid, sized, bounded, with ground at their main area and ramp feet on their floor, islands bridged and routes jumpable, mountains walkable with jumpable tiers and spires, structures connected and climbable, and varied (%s | %s)"
 		% [" · ".join(report), "; ".join(problems.slice(0, 6))])
 	# Default weights: only implemented families, in proportion.
 	var counts := {}
@@ -5821,6 +5836,144 @@ func _mountain_problems(seed_index: int, def: Dictionary, geo: GenGeometry, shar
 				var edge := Vector2(c.x, c.z).distance_to(Vector2(p.x, p.z)) - 2.0 * float((chain[k] as Dictionary)["radius"])
 				if edge < M.SPIRE_GAP.x - 0.01 or edge > M.SPIRE_GAP.y + 0.01 or c.y - p.y < M.SPIRE_STEP.x - 0.001 or c.y - p.y > M.SPIRE_STEP.y + 0.001:
 					problems.append("%s: spire step %.2f m across, %.2f m up" % [tag, edge, c.y - p.y])
+	return problems
+
+
+## PBZ-082: the masked floor of a structure or perforated arena is one connected region and every
+## listed hole ({center, …} or a point) is open.
+func _floor_problems(tag: String, def: Dictionary, geo: GenGeometry, holes: Array) -> PackedStringArray:
+	var problems: PackedStringArray = []
+	var floor_piece: Dictionary = {}
+	for piece: Dictionary in def["terrain"]:
+		if piece["kind"] == "heightfield" and piece.has("mask"):
+			floor_piece = piece
+	if not holes.is_empty() or def["topology"]["family"] != "open":
+		if floor_piece.is_empty() or not StructureKit.connected(floor_piece["mask"], int(floor_piece["nx"])):
+			problems.append("%s: masked floor missing or split" % tag)
+	for hole: Variant in holes:
+		var at: Vector3 = (hole as Dictionary)["center"] if hole is Dictionary else hole
+		if geo.ground_at(at.x, at.z, 0.5, -10.0) != null:
+			problems.append("%s: hole at %s has floor" % [tag, at])
+	return problems
+
+
+## PBZ-082: a climb from `foot` to `top` (on the floor plane; `top` at the summit height) samples
+## the ground along it: it starts on the floor, never descends, rises at most a step (0.31 m) between
+## samples closer than a stair tread, and ends at the summit. "" when sound.
+func _climb_problem(geo: GenGeometry, foot: Vector3, top: Vector3) -> String:
+	var dir := Vector3(top.x - foot.x, 0.0, top.z - foot.z).normalized()
+	var start := foot - dir * 0.5
+	var finish := Vector3(top.x, 0.0, top.z)
+	var samples := maxi(8, ceili(start.distance_to(finish) / 0.25))
+	var last := -1.0
+	for k in samples + 1:
+		# Off the step boundaries (a ray exactly on a shared edge may slip between the triangles).
+		var p := start.lerp(finish, float(k) / samples) + Vector3(0.0137, 0.0, 0.0071)
+		var ground: Variant = geo.ground_at(p.x, p.z, top.y + 0.5, -1.0)
+		if ground == null:
+			return "no ground at %s" % p
+		var y := (ground as Vector3).y
+		if k == 0 and absf(y) > 0.06:
+			return "starts at %.2f m, not on the floor" % y
+		if k > 0 and (y < last - 0.01 or y - last > StructureKit.STEP_RISE + 0.01):
+			return "rises %.2f m at %s" % [y - last, p]
+		last = y
+	return "" if absf(last - top.y) < 0.06 else "ends at %.2f m, not %.2f m" % [last, top.y]
+
+
+## Temple checks (PBZ-082) for one generated definition; empty when it is sound.
+func _temple_problems(seed_index: int, def: Dictionary, geo: GenGeometry) -> PackedStringArray:
+	var tag := "temple seed %d" % seed_index
+	var topology: Dictionary = def["topology"]
+	var count: int = topology["modules"]
+	var module: float = topology["module"]
+	var layout: String = topology["layout"]
+	var x0 := -count * module * 0.5
+	var centre := func(mi: int, mj: int) -> Vector2: return Vector2(x0 + (mi + 0.5) * module, x0 + (mj + 0.5) * module)
+	var pits: Array = []
+	for index in layout.length():
+		if layout[index] == "p":
+			var c: Vector2 = centre.call(index % count, int(index / float(count)))
+			pits.append(Vector3(c.x, 0.0, c.y))
+	var problems := _floor_problems(tag, def, geo, pits)
+	if layout[(count >> 1) * count + (count >> 1)] != "c" or pits.size() != int(topology["pits"]):
+		problems.append("%s: layout %s" % [tag, layout])
+	# Passable edges on the geometry: some short crossing at chest height without a hit.
+	var passable := func(m: Vector2i, n: Vector2i) -> bool:
+		var a: Vector2 = centre.call(m.x, m.y)
+		var b: Vector2 = centre.call(n.x, n.y)
+		var mid := (a + b) * 0.5
+		var across := (b - a).normalized()
+		var along := Vector2(-across.y, across.x)
+		for k in 9:
+			var p := mid + along * module * (k - 4) / 10.0
+			if geo.segment_hit(Vector3(p.x - across.x, 1.5, p.y - across.y), Vector3(p.x + across.x, 1.5, p.y + across.y)).is_empty():
+				return true
+		return false
+	var reached := {Vector2i(count >> 1, count >> 1): true}
+	var frontier: Array[Vector2i] = [Vector2i(count >> 1, count >> 1)]
+	var terrace := false
+	while not frontier.is_empty():
+		var m: Vector2i = frontier.pop_back()
+		for step: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var n := m + step
+			var inside := n.x >= 0 and n.y >= 0 and n.x < count and n.y < count
+			if (inside and reached.has(n)) or not passable.call(m, n):
+				continue
+			if inside:
+				reached[n] = true
+				frontier.append(n)
+			elif not terrace:
+				terrace = true
+				for k in count:
+					for edge: Array in [[Vector2i(k, 0), Vector2i(k, -1)], [Vector2i(k, count - 1), Vector2i(k, count)], [Vector2i(0, k), Vector2i(-1, k)],
+							[Vector2i(count - 1, k), Vector2i(count, k)]]:
+						if not reached.has(edge[0]) and passable.call(edge[0], edge[1]):
+							reached[edge[0]] = true
+							frontier.append(edge[0])
+	if reached.size() != count * count:
+		problems.append("%s: %d of %d modules reachable from the courtyard" % [tag, reached.size(), count * count])
+	for stairs: Dictionary in topology["stairs"]:
+		var climb := _climb_problem(geo, stairs["foot"], stairs["top"])
+		var roof: Vector3 = stairs["roof"]
+		var ground: Variant = geo.ground_at(roof.x, roof.z, roof.y + 0.5, -1.0)
+		if climb != "" or ground == null or absf((ground as Vector3).y - roof.y) > 0.06:
+			problems.append("%s: stairs %s: %s, roof %s" % [tag, stairs["foot"], climb, ground])
+	return problems
+
+
+## City checks (PBZ-082) for one generated definition; empty when it is sound.
+func _city_problems(seed_index: int, def: Dictionary, geo: GenGeometry) -> PackedStringArray:
+	var tag := "city seed %d" % seed_index
+	var topology: Dictionary = def["topology"]
+	var problems := _floor_problems(tag, def, geo, topology["sinkholes"])
+	var count: int = topology["blocks"]
+	if (topology["layout"] as String).length() != count * count or (topology["buildings"] as Array).is_empty():
+		problems.append("%s: layout %s, %d buildings" % [tag, topology["layout"], (topology["buildings"] as Array).size()])
+	for access: Dictionary in topology["access"]:
+		var top: Vector3 = access["top"]
+		var roof: Vector3 = access["roof"]
+		var climb := _climb_problem(geo, access["foot"], Vector3(top.x, roof.y, top.z))
+		var ground: Variant = geo.ground_at(roof.x, roof.z, roof.y + 0.5, -1.0)
+		if climb != "" or ground == null or absf((ground as Vector3).y - roof.y) > 0.06:
+			problems.append("%s: %s %s: %s, roof %s" % [tag, access["kind"], access["foot"], climb, ground])
+	for bridge: Dictionary in topology["bridges"]:
+		var from: Vector3 = bridge["from"]
+		var to: Vector3 = bridge["to"]
+		for k in 9:
+			var p := from.lerp(to, k / 8.0)
+			var ground: Variant = geo.ground_at(p.x, p.z, p.y + 0.5, p.y - 2.0)
+			if ground == null or absf((ground as Vector3).y - p.y) > 0.06:
+				problems.append("%s: bridge %s→%s broken at %s (%s)" % [tag, from, to, p, ground])
+				break
+	for passage: Dictionary in topology["passages"]:
+		var c: Vector3 = passage["center"]
+		var reach: float = float(passage["length"]) * 0.5 + 0.3
+		var axis := Vector3(1, 0, 0) if int(passage["axis"]) == 0 else Vector3(0, 0, 1)
+		var through := geo.segment_hit(c + Vector3(0, 1.5, 0) - axis * reach, c + Vector3(0, 1.5, 0) + axis * reach)
+		var under: Variant = geo.ground_at(c.x, c.z, 2.0, -1.0)
+		if not through.is_empty() or under == null or absf((under as Vector3).y) > 0.06:
+			problems.append("%s: passage at %s blocked (%s) or without floor (%s)" % [tag, c, through.get("position"), under])
 	return problems
 
 

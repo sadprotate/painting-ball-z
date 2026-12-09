@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`153/177 completed | 86.4% | 0 in progress | 0 blocked | 24 pending | human validation pending: 126 tasks`
+`154/177 completed | 87.0% | 0 in progress | 0 blocked | 23 pending | human validation pending: 127 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 153 | |
+| Completed | 154 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 24 | Includes deferred tasks |
+| Pending (remaining) | 23 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 126 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
-| Automated test failures open | 1 | `ui_layout_probe`: the F3 diagnostics panel is taller than the screen at every window shape (7 of 133 checks; found by PBZ-127's first headless run; fixed by PBZ-152, see Known issues) |
-| Overall completion | 86.4% | |
+| Human validation pending | 127 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Automated test failures open | 0 | The F3 layout failure (`ui_layout_probe` 7 FAIL since PBZ-127) is fixed by PBZ-152 (Known issues) |
+| Overall completion | 87.0% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M10 |
-| Current task | PBZ-152 |
-| Last completed task | PBZ-151 |
-| Next eligible task | PBZ-152 |
+| Current task | PBZ-153 |
+| Last completed task | PBZ-152 |
+| Next eligible task | PBZ-153 |
 | Latest checkpoint commit | M06 checkpoint (recorded with PBZ-113; regression on `fa1403d`, pushed with PBZ-112 at `ef37335`; Milestones "M06") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -57,9 +57,9 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M07 | Multiplayer recovery and integration | 12 | 12 | 100.0% |
 | M08 | Presentation, art and interface | 21 | 21 | 100.0% |
 | M09 | Audio and effects | 8 | 8 | 100.0% |
-| M10 | Developer tools and performance | 12 | 0 | 0.0% |
+| M10 | Developer tools and performance | 12 | 1 | 8.3% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **153** | **86.4%** |
+| **Total** | | **177** | **154** | **87.0%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -229,8 +229,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-148 | M09 | PBZ-147 | UI-05, UI-09 | completed | unit impact_effects and kill_feed PASS (pooled splash/spray/star, splat and hit sounds spaced, enemy headshot stars and bonk, elimination pop, void star, lava steam and sizzle, victim stinger, remover's ring, loot glints and sounds, bounded at 100 impacts; kill feed words, YOU, cut names, hidden when narrow or under F3); 13 related unit tests PASS; ui_layout_probe HUD plates apart with full feed at 7 shapes (7 known F3 failures unchanged); compile 332/0; smoke clean; e2e fire pair PASS | `06c72d1` | GPU look of impact, elimination, removal and loot effects and the kill feed on screen; listening test of the feedback and impact sounds under sustained fire: HUMAN TEST REQUIRED |
 | PBZ-149 | M09 | PBZ-148 | UI-05, UI-07, UI-09 | completed | unit announcer_voice, match_cues, respawn_cues PASS (40 announcer calls + 3 kill takes, one line at a time with queue, stale, urgent countdown and chatter rules; feedback and aura call mapping; countdown, round, final round, endless, round over, shop, victory calls once per phase entry; final UI, purchase, countdown, round-end, respawn, shield and aura sounds); 16 related unit tests PASS; recognizer proxy 43/43; generators deterministic; compile 334/0; smoke clean; e2e phases and respawn pairs PASS | `5aa3631` | Listening test of the announcer (energy, clarity over gunfire and music) and all PBZ-149 cues; owner decision on the Windows voice (redistribution terms unverified, private builds only): HUMAN TEST REQUIRED |
 | PBZ-150 | M09 | PBZ-149 | UI-09, UI-12 | completed | unit audio_voices PASS (Announcer bus and volume; per-category voice limits, replacement by distance, rank stealing, busy by length; 8 markers at 20 shots/s for 5 s within limits with no own shot or event lost); 12 audio unit tests PASS; settings_probe PASS (7 buses); ui_layout_probe Settings > Audio PASS (7 known F3 failures, PBZ-152); compile 334/0; smoke clean; e2e hits pair PASS | `5d47309` | Balance between music, effects, announcer, ambience and interface by ear; dense fire under eight real players: HUMAN TEST REQUIRED |
-| PBZ-151 | M09 | PBZ-150 | UI-10, NET-06 | completed | audit of every sound source across recovery; phase calls only for live entries (growing serial, 2 s window, not while recovering; countdown silent while recovering); unit recovery_cues and match_cues PASS; e2e presentation audit on every role; with the app: phases pair, phaserec group, liferec group PASS (no call repeated in a round, no music bounce); compile 334/0 | (this commit) | Real EOS host migration and reconnection heard by ear (music continuity, no repeated calls): HUMAN TEST REQUIRED |
-| PBZ-152 | M10 | PBZ-151 | DEV-01 | pending | — | — | — |
+| PBZ-151 | M09 | PBZ-150 | UI-10, NET-06 | completed | audit of every sound source across recovery; phase calls only for live entries (growing serial, 2 s window, not while recovering; countdown silent while recovering); unit recovery_cues and match_cues PASS; e2e presentation audit on every role; with the app: phases pair, phaserec group, liferec group PASS (no call repeated in a round, no music bounce); compile 334/0 | `859d81e` | Real EOS host migration and reconnection heard by ear (music continuity, no repeated calls): HUMAN TEST REQUIRED |
+| PBZ-152 | M10 | PBZ-151 | DEV-01 | completed | unit test_diagnostics_pages + test_lobby_code_privacy PASS; ui_layout_probe 589 screens 0 failures (F3 every page, all 7 window shapes); compile 334/0; smoke clean | (this commit) | F3 readability on a real display: HUMAN TEST REQUIRED |
 | PBZ-153 | M10 | PBZ-152 | DEV-02 | pending | — | — | — |
 | PBZ-154 | M10 | PBZ-153 | DEV-03, GEN-05 | pending | — | — | — |
 | PBZ-155 | M10 | PBZ-154 | DEV-03 | pending | — | — | — |
@@ -423,6 +423,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-149 | UI-05, UI-07, UI-09 | Unit `test_announcer_voice` PASS (40 calls and the kill's 3 steady takes at 44.1 kHz, countdown under 0.9 s; one line at a time, more important first, 2 waiting at most, no repeats, stale dropped, countdown cuts in, chatter only when quiet and 1.5 s apart; entries and aura tiers map to calls; HUD: own kill's call then aura calls, others' only from Super Strong Man), `test_match_cues` PASS (final interface, purchase, countdown, round-end and aura sounds; round, final round, endless calls; countdown on the beat; each phase entry's call once, round end only from combat, victory or good game; another player's tier heard at that player only), `test_respawn_cues` PASS (ticks, shield forming, shield pop); `test_auras` (cosmetic-only audit kept: the remote tier sound lives in the HUD), `test_sound_library`, `test_audio_settings`, `test_shop_ready`, `test_shop_panel`, `test_arcade_hud`, `test_arcade_feedback`, `test_aura_effects`, `test_music`, `test_combat_feedback`, `test_impact_effects`, `test_kill_feed`, `test_movement_sounds`, `test_arena_sounds`, `test_marker_sounds` PASS; announcer intelligibility proxy (offline Windows recognizer, `make_announcer.py --check`) 43/43; `make_sfx.py` and `make_announcer.py` deterministic; `generate_audio.py`'s remaining output byte-identical; compile 334/0; smoke exit 0; e2e `phases` and `respawn` pairs (ENet) PASS both peers. Announcer voice = Windows built-in voice, redistribution terms NOT verified (private builds only, replaceable). Listening HUMAN TEST REQUIRED |
 | PBZ-150 | UI-09, UI-12 | Unit `test_audio_voices` PASS (Announcer bus to Master with its own visible volume, applied; every library sound in a voice category with a limit and a rank; at the limit a farther sound dropped, a nearer or equally near one replacing the farthest or oldest; busy for length over pitch; with the 32-voice pool full a more important sound takes the farthest of the least important lower category, never an equal or higher one; eight markers at 20 shots/s for 5 s: peaks at the limits, pool 32, no own shot, elimination or pickup lost); `test_audio_settings`, `test_announcer_voice`, `test_match_cues`, `test_sound_library`, `test_marker_sounds`, `test_movement_sounds`, `test_arena_sounds`, `test_impact_effects`, `test_respawn_cues`, `test_music`, `test_combat_feedback`, `test_gameplay_noise` PASS; `settings_probe` --set/--check PASS (7 buses); `ui_layout_probe` 568 screens, Settings > Audio PASS at every aspect ratio, only the 7 known F3 failures (PBZ-152); compile 334/0; smoke exit 0; e2e `hits` pair (ENet) PASS both peers. Bus balance by ear HUMAN TEST REQUIRED |
 | PBZ-151 | UI-10, NET-06 | Audit of every sound source across recovery (music state-derived and unchanged by recovery phases; one host message per elimination, loot, removal and feedback event, never replayed; event ids jump after a takeover; aura restores silent; protections end only on the host's word; arena tile sounds settle). Fixed: phase calls now only for live entries (serial only grows, within 2 s of the phase's start, not while recovering; countdown silent while recovering; a HUD built just after an entry still calls it). Unit `test_recovery_cues`, `test_match_cues` PASS; e2e presentation audit added to every role (no phase call twice in a round, no music bounce); with `--e2e-with-app`: `phases` pair PASS, `phaserec` group (host crash at settlement, transfer at cycle results) PASS, `liferec` group (reconnection, transfer in respawn, migration in combat) PASS; compile 334/0. Known leftover recorded (PBZ-120 phantom elimination announcement). Real EOS migration HUMAN TEST REQUIRED |
+| PBZ-152 | DEV-01 | F3 reworked into pages stepped by the same key (Overview, Match, Network, Systems, then hidden): the overview shows frame time average and worst over 2 s, process and physics time, rendering counters (none headless), nodes and memory ("not tracked" in release builds; no Jolt body count, unimplemented there), the bounded load (balls drawn, paint splats against the decal budget, sound voices of the pool), the arena's descriptor (seed token, generator version, profile, candidate or fallback, signature bytes), authority (host, this PC's role, epoch, recovery phase, frozen) and phase; the match page adds per-category sound voice counters. Lines are measured and packed into up to three columns and, when still too tall, parts the key steps through; fixed 13 px text. Unit `test_diagnostics_pages` PASS (packing; every page and part inside the window, then hidden; a low panel splits Match into 3 parts, each inside; content; no credential value on any page, 5 checked), `test_lobby_code_privacy` PASS (every page masked); `ui_layout_probe` 589 screens, 0 failures (was 7 F3 failures since PBZ-127; every page at all seven window shapes in a match); compile 334/0; smoke clean. On-screen readability on a real display HUMAN TEST REQUIRED |
 | PBZ-125, PBZ-138 to PBZ-141, PBZ-180 | (see ledger) | Evidence recorded in the task ledger rows |
 
 ## Technical decisions
@@ -594,7 +595,7 @@ The PBZ-00 owner questions were answered on 2026-12-07 (`docs/run/PREPARATION.md
 | `tools/gen_sweep.gd` (a `-s` script) prints compile errors for autoload names (`Builds`, `WorldSync`) before it runs, through the launch pad → surface library → player dependency chain (PBZ-096) | Developer sweep output only | Harmless and documented (generation.md "Sweep tool"): the sweep runs and reports normally |
 | STATUS "Current milestone" stayed M04 from the M03 checkpoint to PBZ-097 (the ledger tool kept the task fields but not this one) | Progress header only; counters, ledger and milestone table were right | Resolved by PBZ-098: `tools/run_ledger.py` now sets it to the current task's milestone on every update |
 | E2E `phases` step "a forged shot before the start is refused" failed once in three runs during PBZ-144 (the client's forged shot was not refused as out of round within 3 s; the next two runs passed). Neither PBZ-143 nor PBZ-144 touches firing or phase timing; most likely the client fires right at the end of the short test countdown and the shot reaches the host in combat | E2E reliability only | Open: watch in the final regression; harden the step (fire earlier in the countdown) if it recurs |
-| F3 diagnostics panel taller than the screen (`ui_layout_probe` 7 FAIL, every window shape: the panel grew with the M03–M07 system lines and the PBZ-124 theme's larger panel margins; the font already shrinks to its 11 px minimum) | Diagnostics readability (developer overlay only) | Open, automated failure: fixed by PBZ-152 (F3 rework) |
+| F3 diagnostics panel taller than the screen (`ui_layout_probe` 7 FAIL, every window shape: the panel grew with the M03–M07 system lines and the PBZ-124 theme's larger panel margins; the font already shrinks to its 11 px minimum) | Diagnostics readability (developer overlay only) | Fixed by PBZ-152: F3 pages packed to the window (layout probe: every page and part fits at all seven window shapes) |
 
 ## Human validation pending
 

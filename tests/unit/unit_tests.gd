@@ -88,7 +88,7 @@ func test_lobby_code_privacy() -> void:
 	add_child(overlay)
 	overlay.visible = true
 	overlay._process(1.0)
-	check(not (code in overlay._label.text) and overlay._label.text.contains("Lobby code: ••••••"), "F3 overlay text masked")
+	check(not (code in overlay.all_text()) and overlay.all_text().contains("Lobby code: ••••••"), "F3 overlay text masked")
 	overlay.queue_free()
 	Session._reset_session()
 	check(not Session.code_revealed, "new session starts hidden")
@@ -17243,6 +17243,78 @@ func test_impact_effects() -> void:
 	Online.provider.local_user_id = saved.user
 	fx.queue_free()
 	bob.queue_free()
+
+
+## PBZ-152 (DEV-01): F3 pages. Lines pack in order into columns no taller than the room, a line
+## taller than the room alone, more parts when a page needs them; the key steps through every page
+## and part, then hides. The overview shows performance, load, the arena's seed and authority; the
+## panel fits the window on every page; no page holds a credential value or the unmasked lobby code.
+func test_diagnostics_pages() -> void:
+	var packed := DiagnosticsOverlay.pack(PackedFloat32Array([10, 10, 10, 10, 10, 10]), 25.0, 2)
+	var tall := DiagnosticsOverlay.pack(PackedFloat32Array([10, 50, 10]), 25.0, 3)
+	var none := DiagnosticsOverlay.pack(PackedFloat32Array(), 25.0, 2)
+	check(str(packed) == "[[[0, 1], [2, 3]], [[4, 5]]]" and str(tall) == "[[[0], [1], [2]]]" and str(none) == "[[]]",
+		"diagnostics: lines pack in order into columns and parts, a tall line alone (%s, %s, %s)" % [packed, tall, none])
+	var overlay := DiagnosticsOverlay.new()
+	add_child(overlay)
+	var visited: Array[String] = []
+	overlay.advance()
+	var presses := 1
+	while overlay.visible and presses < 30:
+		overlay.refresh()
+		await get_tree().process_frame
+		var room := get_viewport().get_visible_rect().size.y
+		visited.append("%s %d/%d%s" % [DiagnosticsOverlay.PAGES[overlay.page], overlay.part + 1, overlay.parts,
+			"" if overlay.position.y + overlay.size.y <= room + 1.0 else " overflows (%.0f > %.0f)" % [overlay.position.y + overlay.size.y, room]])
+		overlay.advance()
+		presses += 1
+	var pages_seen: Array[String] = []
+	for entry in visited:
+		var name := entry.get_slice(" ", 0)
+		if pages_seen.is_empty() or pages_seen[-1] != name:
+			pages_seen.append(name)
+	var expected: Array[String] = []
+	expected.assign(Array(DiagnosticsOverlay.PAGES))
+	check(not overlay.visible and not DiagnosticsOverlay.shown and pages_seen == expected
+		and not visited.any(func(v: String) -> bool: return v.contains("overflows")),
+		"diagnostics: the key steps through every page and part, each fitting the window, then hides (%s)" % [visited])
+	# Little room (the panel low in the window): pages continue on parts, each still inside the window.
+	var view_height := get_viewport().get_visible_rect().size.y
+	overlay.position.y = view_height - 340.0
+	var low: Array[String] = []
+	overlay.advance()
+	presses = 1
+	while overlay.visible and presses < 60:
+		overlay.refresh()
+		await get_tree().process_frame
+		var bottom := overlay.position.y + overlay.size.y
+		low.append("%s %d/%d%s" % [DiagnosticsOverlay.PAGES[overlay.page], overlay.part + 1, overlay.parts,
+			"" if bottom <= view_height + 1.0 else " overflows (%.0f)" % bottom])
+		overlay.advance()
+		presses += 1
+	overlay.position.y = 12.0
+	check(not overlay.visible and low.any(func(v: String) -> bool: return not v.contains("/1"))
+		and not low.any(func(v: String) -> bool: return v.contains("overflows")),
+		"diagnostics: with little room pages continue on parts, each inside the window (%s)" % [low])
+	var overview := "\n".join(overlay.page_lines(0))
+	check(["Performance: ", "Rendering: ", "Engine: ", "Load: ", "Arena: ", "Authority: ", "Match phase: "].all(func(p: String) -> bool: return overview.contains(p))
+		and "\n".join(overlay.page_lines(1)).contains("Sound voices: ") and "\n".join(overlay.page_lines(2)).contains("Lobby code: "),
+		"diagnostics: the overview shows performance, load, the arena and authority; voices on the match page")
+	# No credential value on any page (the values are never printed).
+	var text := overlay.all_text()
+	var leaked: Array[String] = []
+	var credentials := ConfigFile.new()
+	var checked := 0
+	if credentials.load("res://config/eos_credentials.cfg") == OK:
+		for section in credentials.get_sections():
+			for key in credentials.get_section_keys(section):
+				var value := str(credentials.get_value(section, key))
+				if value.length() >= 6:
+					checked += 1
+					if text.contains(value):
+						leaked.append("%s/%s" % [section, key])
+	check(leaked.is_empty(), "diagnostics: no credential value on any page (%d values checked; leaked keys %s)" % [checked, leaked])
+	overlay.queue_free()
 
 
 ## PBZ-151 (UI-10, NET-06): phase audio across recovery. Phase calls only for live entries: newer

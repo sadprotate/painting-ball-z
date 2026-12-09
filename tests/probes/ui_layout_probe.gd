@@ -101,13 +101,25 @@ func _screens(size_label: String) -> void:
 		await _check_hud_overlap(size_label, hud)
 		hud.chat.close()
 		await _check_respawn_cues(size_label, hud)
-	var overlay := _find(app, "DiagnosticsOverlay") as Control
+	var overlay := _find(app, "DiagnosticsOverlay") as DiagnosticsOverlay
 	if overlay:
-		overlay.visible = true
+		# PBZ-152: every page and part the key steps through fits the window.
+		overlay.advance()
 		await _wait(0.4)
-		_check_all(size_label, "F3 diagnostics")
-		_shot(size_label, "match")
-		overlay.visible = false
+		var steps := 0
+		while overlay.visible and steps < 24:
+			overlay.refresh()
+			await _wait(0.1)
+			_check_all(size_label, "F3 diagnostics: %s %d/%d" % [DiagnosticsOverlay.PAGES[overlay.page], overlay.part + 1, overlay.parts])
+			if steps == 0:
+				_shot(size_label, "match")
+				if size_label == "16:9":
+					print("  F3 overview in a match:\n    " + "\n    ".join(overlay.page_lines(0)))
+			overlay.advance()
+			steps += 1
+		if overlay.visible:
+			_fail("%s · F3 diagnostics" % size_label, "still shown after %d presses" % steps)
+			overlay.advance()
 	app._open_escape_menu()
 	await _wait(0.3)
 	_check_all(size_label, "escape menu")

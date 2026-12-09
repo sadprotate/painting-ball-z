@@ -107,7 +107,7 @@ func create_host_peer(epoch: int = 0) -> MultiplayerPeer:
 		AppLog.error("enet", "Could not listen on UDP port %d." % _port(epoch))
 		return null
 	AppLog.info("enet", "Listening on UDP port %d (epoch %d)." % [_port(epoch), epoch])
-	return peer
+	return _metered(peer)
 
 
 func create_client_peer(_host_user_id: String, epoch: int = 0) -> MultiplayerPeer:
@@ -115,7 +115,12 @@ func create_client_peer(_host_user_id: String, epoch: int = 0) -> MultiplayerPee
 	if peer.create_client(_address, _port(epoch)) != OK:
 		return null
 	AppLog.info("enet", "Connecting to %s:%d (epoch %d)." % [_address, _port(epoch), epoch])
-	return peer
+	return _metered(peer)
+
+
+## PBZ-119: with `--net-meter` (developer mode), every packet's size is measured (MeteredPeer).
+func _metered(peer: ENetMultiplayerPeer) -> MultiplayerPeer:
+	return MeteredPeer.new(peer) if MeteredPeer.requested() else peer
 
 
 ## Shared local lobby record (written by whoever hosts; see the class comment).

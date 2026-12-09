@@ -7263,6 +7263,29 @@ func test_match_arena() -> void:
 ## PBZ-053: respawn countdowns: wire form and refusals, the countdown and the life beginning at
 ## the respawn, zero countdown at once, departures and new arenas, clients following and a new host
 ## keeping its own estimate, the HUD line, the developer timing.
+## PBZ-119 (NET-12): the development packet meter counts every packet handed to the transport,
+## the largest per transfer mode and those above the EOS budget and maximum; unwrap() gives the
+## wrapped ENet peer (Session and Builds read its links).
+func test_metered_peer() -> void:
+	var enet := ENetMultiplayerPeer.new()
+	var meter := MeteredPeer.new(enet)
+	meter.transfer_mode = MultiplayerPeer.TRANSFER_MODE_UNRELIABLE
+	meter.put_packet(PackedByteArray([1, 2, 3]))
+	meter.transfer_mode = MultiplayerPeer.TRANSFER_MODE_RELIABLE
+	var sizes := [MeteredPeer.BUDGET, MeteredPeer.BUDGET + 1, MeteredPeer.EOS_PACKET_LIMIT + 1]
+	for size: int in sizes:
+		var packet := PackedByteArray()
+		packet.resize(size)
+		meter.put_packet(packet)
+	var st := meter.stats()
+	check(int(st.sent) == 4 and int(st.bytes) == 3 + MeteredPeer.BUDGET * 2 + 1 + MeteredPeer.EOS_PACKET_LIMIT + 1 and int(st.over_budget) == 2 and int(st.over_limit) == 1
+		and int(st.largest[MultiplayerPeer.TRANSFER_MODE_UNRELIABLE]) == 3 and int(st.largest[MultiplayerPeer.TRANSFER_MODE_RELIABLE]) == MeteredPeer.EOS_PACKET_LIMIT + 1
+		and MeteredPeer.unwrap(meter) == enet and MeteredPeer.unwrap(enet) == enet and meter.transfer_mode == MultiplayerPeer.TRANSFER_MODE_RELIABLE
+		and enet.transfer_mode == MultiplayerPeer.TRANSFER_MODE_RELIABLE and MeteredPeer.BUDGET < MeteredPeer.EOS_PACKET_LIMIT,
+		"metered peer: %s; %s" % [str(st), meter.describe()])
+	MeteredPeer.all.erase(meter)
+
+
 ## PBZ-118 (NET-11): the inherited lobby requests' budget: a burst, then refusals; per player and
 ## operation; cleared with the session.
 func test_request_budget() -> void:

@@ -141,7 +141,7 @@ static func decode(data: Variant) -> Dictionary:
 ## Host: one build to every connected client (skips ENet peers already torn down, like
 ## Session._rpc_clients).
 func _send_to_clients(user_id: String, data: PackedInt32Array) -> void:
-	var enet := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	var enet := MeteredPeer.unwrap(multiplayer.multiplayer_peer) as ENetMultiplayerPeer
 	for peer in multiplayer.get_peers():
 		if enet != null:
 			var link := enet.get_peer(peer)

@@ -304,6 +304,14 @@ func _ready() -> void:
 		"client_protect": ok = await _client_protect()
 		"host_shots": ok = await _host_shots()
 		"client_shots": ok = await _client_shots()
+	if MeteredPeer.requested():
+		# PBZ-119 (NET-12): every packet this process sent, measured; none may exceed the EOS budget.
+		var meter := MeteredPeer.summary()
+		for connection in MeteredPeer.all:
+			_log("net meter: connection: %s" % connection.describe())
+		_log("net meter: %d packets over %d connections, largest %d B; above %d B: %d; above %d B: %d" % [int(meter.sent), MeteredPeer.all.size(),
+			int(meter.largest), MeteredPeer.BUDGET, int(meter.over_budget), MeteredPeer.EOS_PACKET_LIMIT, int(meter.over_limit)])
+		ok = ok and int(meter.over_budget) == 0
 	_log("RESULT %s %s" % [role, "PASS" if ok else "FAIL"])
 	# Exit like the application does (App.quit_app): leave any session first (bounded), so the
 	# peer, lobby and voice resources are released before the tree goes away (Batch 06 Task 24).

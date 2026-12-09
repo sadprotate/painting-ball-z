@@ -1761,7 +1761,7 @@ func _broadcast_chat(entry: Dictionary) -> void:
 ## being handled also addresses ENet peers already torn down whose disconnect has not been
 ## delivered yet ("Unable to send packet on channel 0, max channels: 0"; B06-S11).
 func _rpc_clients(method: Callable, arg: Variant) -> void:
-	var enet := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	var enet := MeteredPeer.unwrap(multiplayer.multiplayer_peer) as ENetMultiplayerPeer
 	for peer_id in multiplayer.get_peers():
 		if enet != null:
 			var link := enet.get_peer(peer_id)

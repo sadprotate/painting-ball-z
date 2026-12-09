@@ -6,7 +6,7 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 | Item | Value |
 | --- | --- |
-| Run | **Autonomous Run 01 — in progress** (started 2026-12-07) |
+| Run | **Autonomous Run 01 — in progress** (started 2026-12-07; paused by the owner on 2026-12-08 for a PC restart during PBZ-119, resumed on the owner's instruction the same day) |
 | Authorization reference | Owner's master authorization for Autonomous Run 01 (2026-12-07), saved verbatim in `docs/run/PROMPT.md` |
 | Run branch | `PBZ-01-PG`, created 2026-12-07 from clean synchronized `main` at `f4b4fd0` |
 | Baseline | MFT v1.1.0, tag `v1.1.0`, commit `52fa40c8089f4ad6f9e54eff139c0285d5ea635a`, protocol 5; plus the PBZ-00 initialization (merged into `main`: PRs #1–#3, last merge `f4b4fd0`) |
@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`119/177 completed | 67.2% | 0 in progress | 0 blocked | 58 pending | human validation pending: 92 tasks`
+`120/177 completed | 67.8% | 0 in progress | 0 blocked | 57 pending | human validation pending: 93 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 119 | |
+| Completed | 120 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 58 | Includes deferred tasks |
+| Pending (remaining) | 57 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 92 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 93 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 67.2% | |
+| Overall completion | 67.8% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M07 |
-| Current task | PBZ-119 |
-| Last completed task | PBZ-118 |
-| Next eligible task | PBZ-119 |
+| Current task | PBZ-120 |
+| Last completed task | PBZ-119 |
+| Next eligible task | PBZ-120 |
 | Latest checkpoint commit | M06 checkpoint (recorded with PBZ-113; regression on `fa1403d`, pushed with PBZ-112 at `ef37335`; Milestones "M06") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -54,12 +54,12 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M04 | Session lifecycle and economy | 23 | 23 | 100.0% |
 | M05 | Procedural generation foundation | 20 | 20 | 100.0% |
 | M06 | Hazards, portals and objectives | 19 | 19 | 100.0% |
-| M07 | Multiplayer recovery and integration | 12 | 7 | 58.3% |
+| M07 | Multiplayer recovery and integration | 12 | 8 | 66.7% |
 | M08 | Presentation, art and interface | 21 | 0 | 0.0% |
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **119** | **67.2%** |
+| **Total** | | **177** | **120** | **67.8%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -194,8 +194,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-115 | M07 | PBZ-114 | NET-06, NET-07 | completed | ENet group phaserec PASS clean (three runs) and with 80 ± 30 ms lag and 5 % loss: transfers in the overview, combat, shop and cycle results and a host crash one frame after a round's settlement; every phase once, in order and on time on every peer; rounds settled and paid once; the shop ready set kept; the cycle finalized once; verification only, no product gap | `4bfe283` | Real EOS phase, shop and results recovery: HUMAN TEST REQUIRED |
 | PBZ-116 | M07 | PBZ-115 | NET-04 | completed | Unit test_away_body PASS, suite 175/0; ENet pair reserve PASS twice (the away body hidden, no target and no obstacle with its state kept; after expiry every game state released and the reconnection refused; kicked with a ball in the air: no result or push, refused by its exclusion in the lobby); respawn, recovery, liferec, adverse rerun PASS | `f55a348` | Real EOS reservation expiry and kick (EOS lobby block): HUMAN TEST REQUIRED |
 | PBZ-117 | M07 | PBZ-116 | NET-05, NET-06, NET-07 | completed | Unit test_new_authority_adoption PASS; suite 176/0. ENet pair stalehost PASS (woken former host's stale round end, settlement and payment replaced by the new host's state; one settlement and payment; one takeover); fails with the adoption disabled. Reruns: phaserec, shoprec, migration, genrec groups and host_leave pair PASS. | `11548d4` | Real EOS owner change with a stalled host: HUMAN TEST REQUIRED |
-| PBZ-118 | M07 | PBZ-117 | NET-11 | completed | Audit of 22 client entry points (networking.md). ENet pair gameauthz PASS (forged host messages of every game system and hostile requests in combat and shop change nothing; 0 script errors); FAILS with the old inherited handlers (5 script errors). Unit test_request_budget PASS; suite 177/0. Reruns authz, admin, teamswitch, session_ui, devkeys, vote, groups, migration PASS; phaserec test corrected for crash detection gaps, PASS x2 clean + impaired. | (this commit) | — |
-| PBZ-119 | M07 | PBZ-118 | NET-12, CMB-20 | pending | — | — | — |
+| PBZ-118 | M07 | PBZ-117 | NET-11 | completed | Audit of 22 client entry points (networking.md). ENet pair gameauthz PASS (forged host messages of every game system and hostile requests in combat and shop change nothing; 0 script errors); FAILS with the old inherited handlers (5 script errors). Unit test_request_budget PASS; suite 177/0. Reruns authz, admin, teamswitch, session_ui, devkeys, vote, groups, migration PASS; phaserec test corrected for crash detection gaps, PASS x2 clean + impaired. | `daa6853` | — |
+| PBZ-119 | M07 | PBZ-118 | NET-12, CMB-20 | completed | MeteredPeer (--net-meter) measured every packet: 13 runs (2-4 players, clean, 80/30/5 %, 150/60/10 %) PASS with none above 1162 B (largest 1083 B); unit test_metered_peer PASS, suite 178/0; heavy impairment: exactly-once results in order, client lead-shot accuracy 10/13 recorded as observed limit; queues audited, all capped | (this commit) | Feel and accuracy at real internet latency; 8 players live |
 | PBZ-120 | M07 | PBZ-119 | ECO-11, CMB-19 | pending | — | — | — |
 | PBZ-121 | M07 | PBZ-120 | NET-09 | pending | — | — | — |
 | PBZ-122 | M07 | PBZ-121 | NET-14, SES-11 | pending | — | — | — |
@@ -395,6 +395,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-116 | NET-04 | Unit `test_away_body` PASS (away: hidden, no obstacle, no target, no pose, no bridge trigger; own character never away; back while respawning stays no obstacle; a departed shooter's balls end without a result, its ammunition and clock go); unit suite 175/0. ENet pair `reserve` PASS twice (reservation 20 s: two balls through the away body with no result, push or enemy hit, the host inside it, money, build and points kept, hit again once back; after expiry wallet (700 into `removed`, audit intact), build, row, ammunition and poses gone, the reconnection refused for no late join; kicked with a ball in the air: the flight ended without a result or push, excluded, its join refused by the exclusion in the lobby). Rerun unchanged: `respawn` pair, `recovery` and `liferec` groups PASS; `adverse` pair PASS |
 | PBZ-117 | NET-05, NET-06, NET-07 | Unit `test_new_authority_adoption` PASS (a lower serial ignored on the same connection; the first replication of a new host connection adopted; ordered again after it). ENet pair `stalehost` PASS (the host stalls 24 s with 22 s of combat left; the client takes over in combat; the woken former host's stale step ends, settles and pays its round alone (phase serial 5), then, following the new host, it shows combat #4, nothing settled or paid, then one settlement and payment identical on both; the new host's round timer 39 992/40 000 ms; one takeover). With the adoption disabled the same test FAILS (the former host stays in "results #5" while the new host plays combat #4). Unit suite 176/0. Rerun after the change: ENet groups `phaserec`, `shoprec`, `migration`, `genrec` and pair `host_leave` PASS. |
 | PBZ-118 | NET-11 | Audit of all 22 client-callable entry points (networking.md "Client request validation"). ENet pair `gameauthz` PASS: in combat and in the shop, forged host messages of every game system and malformed, out-of-range, wrong-phase, impersonating and flooding requests changed nothing (wallets, builds, scores, teams, shots, ammunition, purchases, ready, phase, host); shop, layout and team refusal counters rose; 0 script errors on the host. With the inherited handlers as before it FAILS (5 script errors: transfer reply, ack, loaded, pong, vote cast). Unit `test_request_budget` PASS. World requests with wrong types refused by the engine before any code runs (typed parameters). Unit suite 177/0. Reruns: authz, admin, teamswitch, session_ui, devkeys pairs and vote, groups, migration groups PASS. `phaserec` failed once spuriously: one survivor's ENet timeout fired 4.2 s before the new host's, and the test assumed both noticed the crash together; the test now checks a crash follower against the run the new host recorded: `phaserec` PASS twice clean (gaps -4512 ms and -95 ms, predicted within 24 ms) and impaired PASS (+608 ms). |
+| PBZ-119 | NET-12, CMB-20 | Development packet meter (`--net-meter`, `MeteredPeer`) measuring every packet of local ENet runs; unit `test_metered_peer` PASS; suite 178/0. Measured sweep PASS with no packet above the 1162-byte budget: session_ui, objects, hits, chains, mis_gen, automation, loot_rounds_gen, full_gen, full_gen_impaired, shoprec, genrec, capacity (4 players), shots (4 players at 20 shots/s, 80 ± 30 ms, 5 %): largest 1083 B (a full shot broadcast), 937 B (a snapshot chunk). Heavier impairment 150 ± 60 ms, 10 % loss: firing, chains, phases, shots PASS (exactly once, in order); hits FAILS its 90 % accuracy threshold for the client's leading shots at a moving target (10/13): observed limitation recorded (combat.md), no duplicate or reordered result. Queue audit: every growing container capped (networking.md). Eight players live NOT RUN (unit encodings cover them) |
 
 ## Technical decisions
 
@@ -521,6 +522,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-116 | A reserved player's frozen body is hidden and out of play on every peer (not shown frozen: an intangible figure would read as a bug), applied with the other out-of-play states by `Respawns._present`; a departed shooter's balls are dropped rather than resolved (a result needs its roster entry; pushes by a departed player would be effects without a player) |
 | PBZ-117 | Clients adopt the first replication of each new host connection whatever its serial (per connection, not per epoch: the epoch changes before the old connection is replaced); the old host's traffic is already excluded by per-epoch sockets and ports |
 | PBZ-118 | Inherited handlers check types before converting; lobby requests that the host broadcasts (ready, groups, votes) get per-player budgets in a small inherited `RequestBudget`; engine error lines a hostile client can provoke (authority refusals, typed parameters) are left as a log-volume limitation |
+| PBZ-119 | Packet sizes verified by a development meter on real local traffic rather than only per-codec estimates; budget 1162 B (8 bytes assumed for EOSG's header, unverified); the heavy-impairment accuracy shortfall for leading shots is recorded as a limit of the PBZ-178 rewind model, not changed in a verification task |
 
 ## Outstanding questions
 

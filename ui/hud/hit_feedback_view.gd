@@ -46,6 +46,13 @@ const STRIPE_WIDTH := 260.0
 ## tier increase.
 const EDGE_SHARE := 0.07
 const EDGE_BURST_SEC := 0.6
+## PBZ-134 (GAME.md §13 "fast speed lines"): the local player's speed (m/s) where the first-person
+## speed lines start (MovementEffects.FAST_SPEED) and reach full strength; the share of the screen's
+## half-size (an ellipse around the crosshair) they never enter; how often they are redrawn (per s).
+const SPEED_LINES_FROM := 13.0
+const SPEED_LINES_FULL := 26.0
+const SPEED_LINES_CLEAR := 0.62
+const SPEED_LINES_HZ := 20.0
 ## Room left free on each side of the banner for HudStatus's plates (their width and margins).
 const SIDE_CLEARANCE := 250.0
 const MIN_TITLE_SIZE := 24
@@ -75,6 +82,7 @@ var _shown_repeats := 1
 var _aim_aids := true
 var _edge_burst_until := 0.0  # PBZ-132: seconds (ticks) when the own tier-up flare ends
 var _punch: Tween
+var _speed_strength := 0.0  # PBZ-134: smoothed 0..1
 
 
 func _ready() -> void:
@@ -132,7 +140,7 @@ func _label(variation: StringName) -> Label:
 	return label
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	var now := Time.get_ticks_msec()
 	var sound := &""
 	var strongest := -1
@@ -156,6 +164,10 @@ func _process(_delta: float) -> void:
 	_show_banner()
 	_show_points(now)
 	_show_chain()
+	var me := WorldSync.local_player()
+	var speed := me.velocity.length() if me != null and me.is_first_person() and not me.respawning else 0.0
+	var goal := clampf((speed - SPEED_LINES_FROM) / (SPEED_LINES_FULL - SPEED_LINES_FROM), 0.0, 1.0)
+	_speed_strength = move_toward(_speed_strength, goal, delta * 4.0)
 	queue_redraw()
 
 
@@ -263,6 +275,7 @@ func feedback_rects() -> Dictionary:
 
 
 func _draw() -> void:
+	_draw_speed_lines()
 	_draw_aura_edges()
 	var now := Time.get_ticks_msec()
 	var left := announcer.marker_left(now)
@@ -340,6 +353,36 @@ func _draw_aura_edges() -> void:
 	for p in edge_sparkles(size, sec, int(GraphicsSettings.effects().screen_sparkles)):
 		var fade := 1.0 - absf(p.y / h * 2.0 - 1.0)  # brightest halfway up
 		draw_circle(p, 2.0, Color(sparkle, 0.55 * fade))
+
+
+## PBZ-134: anime speed lines radiating toward the screen's edges while the local player moves very
+## fast (knocked flight, launch pads, long bunny hops), thicker and reaching further in with speed;
+## never inside the clear ellipse around the crosshair. Count from the Effects level.
+func _draw_speed_lines() -> void:
+	if _speed_strength <= 0.01:
+		return
+	var sec := Time.get_ticks_msec() * 0.001
+	for line in speed_lines(size, sec, int(GraphicsSettings.effects().get("speed_lines", 0)), _speed_strength):
+		draw_line(line[0], line[1], Color(1, 1, 1, 0.12 + 0.28 * _speed_strength), 1.0 + 2.0 * _speed_strength * line[2], true)
+
+
+## PBZ-134: `count` speed lines on a `view` sized screen at time `sec` and `strength` 0..1: [from,
+## to, weight 0..1] each, from inside the edge (at least SPEED_LINES_CLEAR of the half-size ellipse
+## from the centre) out past the edge. They change SPEED_LINES_HZ times a second.
+static func speed_lines(view: Vector2, sec: float, count: int, strength: float) -> Array:
+	var out := []
+	if strength <= 0.0 or count <= 0:
+		return out
+	var c := view * 0.5
+	var step := floori(sec * SPEED_LINES_HZ)
+	for i in count:
+		var h := absi(hash(Vector2i(step, i)))
+		var angle := TAU * (float(i) + fmod(float(h % 1000) / 1000.0, 1.0)) / count
+		var weight := float(floori(h / 1000.0) % 1000) / 1000.0
+		var start := SPEED_LINES_CLEAR + (1.0 - SPEED_LINES_CLEAR) * (1.0 - strength) * 0.7 + 0.1 * weight
+		var dir := Vector2(cos(angle) * c.x, sin(angle) * c.y)
+		out.append([c + dir * start, c + dir * 1.15, weight])
+	return out
 
 
 ## PBZ-132: sparkle positions inside the left and right edge bands of a `view` sized screen at

@@ -50,6 +50,8 @@ const PLAYER_LAYER := 2
 const SLIDE_SPEED_MARGIN := 0.25
 ## PBZ-023: every character (local and proxies) is in this group for player-contact checks.
 const PLAYER_GROUP := &"player_characters"
+## PBZ-134: how long a teleport's starting point counts as the place of an announced death (ms).
+const DEPARTURE_MEMORY_MS := 1500
 ## PBZ-023: a carrier moving further than this in one physics frame (teleport, respawn) drops its rider.
 const MAX_CARRY_STEP := 1.5
 ## PBZ-101: below this share of a step left after a portal traversal the move waits for the next step.
@@ -191,6 +193,10 @@ var impulse_ack := 0
 var safety_clamps := 0
 var _impulse_burst := 0.0  # seconds left of the knockback ground-braking pause
 var _clamp_logged_msec := -100000
+# PBZ-134: where the character was before its last teleport and when (ticks ms): the elimination
+# effect shows where a player died, not the spawn the death sent it to.
+var _departure := Vector3.ZERO
+var _departure_msec := -100000
 
 @onready var head: Node3D = $Head
 @onready var _collision: CollisionShape3D = $Collision
@@ -257,6 +263,10 @@ func _ready() -> void:
 	sounds.name = "Sounds"
 	sounds.player = self
 	add_child(sounds)
+	var effects := MovementEffects.new()  # PBZ-134: dust, streaks and the elimination effect
+	effects.name = "MovementEffects"
+	effects.player = self
+	add_child(effects)
 	_prev_yaw = rotation.y
 	if is_local:
 		refresh_look_settings()
@@ -1098,6 +1108,7 @@ func push_net_state(s: Dictionary) -> void:
 		net_buffer.delay_ms = float(ProjectSettings.get_setting("game/interpolation_delay_ms", 100))
 	if int(s.tp) != _net_tp:
 		if _net_tp != -1:
+			_note_departure()
 			net_buffer.clear()  # teleported: snap instead of sliding across the map
 		_net_tp = int(s.tp)
 	# PBZ-097: a rider's offset from its platform at the arena time the owner simulated it.
@@ -1109,6 +1120,7 @@ func push_net_state(s: Dictionary) -> void:
 
 ## Host view of a remote player after a correction: snap and wait for fresh states.
 func reset_net_state(pos: Vector3, yaw: float) -> void:
+	_note_departure()
 	if net_buffer:
 		net_buffer.clear()
 	_net_tp = -2
@@ -1132,7 +1144,21 @@ func restore_remote(state: Dictionary) -> void:
 
 
 ## Local player: applies a host correction or recovery (position, facing, zero velocity).
+## PBZ-134: the place of a death announced now: where the character stood before a teleport within
+## DEPARTURE_MEMORY_MS (the death's teleport, which may arrive before or after the announcement),
+## else where it stands.
+func death_position() -> Vector3:
+	return _departure if Time.get_ticks_msec() - _departure_msec <= DEPARTURE_MEMORY_MS else global_position
+
+
+func _note_departure() -> void:
+	if is_inside_tree() and global_position.is_finite():
+		_departure = global_position
+		_departure_msec = Time.get_ticks_msec()
+
+
 func teleport(pos: Vector3, yaw: float) -> void:
+	_note_departure()
 	riding = null
 	on_platform = null
 	global_position = pos
@@ -1275,6 +1301,8 @@ func _update_rig(delta: float) -> void:
 	rig.look_pitch = pitch
 	rig.yaw_rate = yaw_rate
 	rig.hold_point = hold_point
+	rig.sliding = sliding  # PBZ-134
+	rig.lowered = respawning
 	if camera_rig and is_first_person():
 		rig.view_transform = camera_rig.view_transform()
 		rig.fp_hand_offset = camera_rig.hand_offset

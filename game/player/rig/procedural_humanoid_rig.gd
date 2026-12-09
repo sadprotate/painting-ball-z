@@ -9,7 +9,12 @@ extends CharacterRig
 ## masked head, gloves, boots; cel materials of CharacterLook) holding its marker (MarkerModel, built
 ## from the player's Loadout through set_equipment) in the world view; the local first-person view
 ## shows a view model (the marker and gloves in front of the camera, PlayerCamera.VIEW_MODEL_LAYER)
-## while its world-view arms, gloves and marker move to SELF_LAYER like the head. Arms and legs
+## while its world-view arms, gloves and marker move to SELF_LAYER like the head. PBZ-134: one-shot
+## actions (play_action) for the jump tuck, the dodge lean with trailing legs, the firing kick, the
+## hit flinch with flailing arms in a knocked flight, the equipment flourish and the first-person
+## raise; the slide pose (CharacterRig.sliding) and the lowered first-person marker while respawning
+## (CharacterRig.lowered); each also moves the first-person view model. Short and small so the drawn
+## body stays near its hit volumes (docs/features/presentation.md "Animation"). Arms and legs
 ## use two-bone IK, so idle, breathing, walking, running, crouching, crouch walking, airborne,
 ## landing, turning in place, reaching, holding, throwing and dropping all come from the same
 ## few inputs (see CharacterRig). Proportions, motion amounts and materials are exported.
@@ -56,6 +61,18 @@ const TINTS: PackedFloat32Array = [0.55, 0.42, 0.68, 0.34, 0.6, 0.47, 0.76, 0.28
 const MARKER_OFFSET := Vector3(-0.07, 0.0, 0.0)
 ## PBZ-133: the first-person view model's grip in camera space (lower right, clear of the crosshair).
 const FP_GRIP := Vector3(0.21, -0.4, -0.36)
+## PBZ-134: animation amounts. Spine lean (rad) of the slide (backwards), a dodge (into it) and a hit
+## (away from it); the jump's knee tuck (m); the shot's kick of the hands (aim frame) and of the view
+## model (camera space, m); how long a hit makes an airborne character flail (s); the first-person
+## raise at a new life (s).
+const SLIDE_LEAN := 0.3
+const DODGE_LEAN := 0.16
+const HIT_LEAN := 0.14
+const JUMP_TUCK := 0.16
+const FIRE_KICK := 0.03
+const FP_KICK := 0.025
+const FLAIL_SEC := 1.2
+const RAISE_SEC := 0.35
 
 var _pelvis: Node3D
 var _spine: Node3D
@@ -88,6 +105,19 @@ var _fp_gear: Node3D
 var _fp_marker: MarkerModel
 var _arm_meshes: Array[GeometryInstance3D] = []
 var _equipment: Loadout
+# PBZ-134: seconds since each one-shot action (large = idle), the hit's push direction (rig space,
+# horizontal) and the slide and lowering blends.
+var _jump_t := 10.0
+var _dodge_t := 10.0
+var _fire_t := 10.0
+var _hit_t := 10.0
+var _hit_dir := Vector3.BACK
+var _equip_t := 10.0
+var _raise_t := 10.0
+var _slide_blend := 0.0
+var _lower_blend := 0.0
+var _flail_blend := 0.0
+var _anim_clock := 0.0
 
 
 func _ready() -> void:
@@ -143,10 +173,13 @@ func set_view_mode(local_first_person: bool) -> void:
 ## world-view marker and the first-person view model.
 func set_equipment(loadout: Loadout) -> void:
 	_equipment = loadout
+	var before := _marker.signature if _marker != null else ""
 	if _marker != null:
 		_marker.build(loadout, _top)
 	if _fp_marker != null:
 		_fp_marker.build(loadout, _top)
+	if before != "" and _marker.signature != before:
+		play_action(&"equip")  # PBZ-134: show the new equipment off
 
 
 ## PBZ-133: the muzzle as drawn: the view model's in first person, else the held marker's.
@@ -195,6 +228,22 @@ func play_action(action: StringName, point: Vector3 = Vector3.ZERO, strength: fl
 			_action = action
 			_action_t = 0.0
 			_action_point = point
+		&"jump":
+			_jump_t = 0.0
+		&"dodge":
+			_dodge_t = 0.0
+		&"fire":
+			_fire_t = 0.0
+		&"hit":
+			# Pushed away from the impact (horizontal, rig space); straight back without a point.
+			var away := to_local(point) if point.is_finite() and point != Vector3.ZERO and is_inside_tree() else Vector3.FORWARD
+			away = -Vector3(away.x, 0.0, away.z)
+			_hit_dir = away.normalized() if away.length() > 0.01 else Vector3.BACK
+			_hit_t = 0.0
+		&"equip":
+			_equip_t = 0.0
+		&"raise":
+			_raise_t = 0.0
 
 
 func update_pose(delta: float) -> void:
@@ -221,6 +270,20 @@ func update_pose(delta: float) -> void:
 		_action_t += delta
 		if _action_t > 0.6:
 			_action = &""
+	# PBZ-134: one-shot actions, slide, knocked flight and lowering.
+	_anim_clock += delta
+	_jump_t += delta
+	_dodge_t += delta
+	_fire_t += delta
+	_hit_t += delta
+	_equip_t += delta
+	_raise_t += delta
+	_slide_blend = move_toward(_slide_blend, 1.0 if sliding and grounded else 0.0, delta * 8.0)
+	_lower_blend = move_toward(_lower_blend, 1.0 if lowered else 0.0, delta * 4.0)
+	_flail_blend = move_toward(_flail_blend, 1.0 if not grounded and _hit_t < FLAIL_SEC else 0.0, delta * 6.0)
+	var jump_w := _envelope(_jump_t, 0.08, 0.12, 0.3) * _air_blend
+	var dodge_w := _envelope(_dodge_t, 0.05, 0.1, 0.25)
+	var hit_w := _envelope(_hit_t, 0.04, 0.05, 0.3)
 	var crouch := crouch_amount
 
 	# Pelvis: height (crouch, walking bob, landing dip) and forward lean.
@@ -238,8 +301,12 @@ func update_pose(delta: float) -> void:
 	hip_y -= 0.03 * _move_blend * absf(cos(gait_phase))
 	hip_y -= _land_strength * 0.14 * _envelope(_land_t, 0.05, 0.0, 0.3)
 	hip_y += 0.08 * _air_blend
+	hip_y -= 0.04 * _slide_blend
 	_pelvis.position = Vector3(0.0, hip_y, pelvis_back)
-	_spine.rotation.x = -lean
+	# PBZ-134: the slide leans back, a dodge into its direction, a hit away from the impact.
+	lean -= SLIDE_LEAN * _slide_blend
+	_spine.rotation.x = -lean + DODGE_LEAN * dodge_w * move_dir.z + HIT_LEAN * hit_w * _hit_dir.z
+	_spine.rotation.z = -DODGE_LEAN * dodge_w * move_dir.x - HIT_LEAN * hit_w * _hit_dir.x
 	var breath := sin(_breath) * (1.0 - _move_blend)
 	_spine.scale = Vector3(1.0 + 0.008 * breath, 1.0 + 0.006 * breath, 1.0 + 0.02 * breath)
 	if proportions:
@@ -258,6 +325,15 @@ func update_pose(delta: float) -> void:
 		foot.y += maxf(0.0, -sin(phase)) * lift
 		foot.y += maxf(0.0, sin(_turn_phase + (0.0 if side < 0 else PI))) * 0.06 * _turn_blend
 		foot = foot.lerp(Vector3(side * hip_half_width, hip_y - 0.62, 0.12), _air_blend)
+		# PBZ-134: knees tucked after a jump, legs trailing a dodge, splayed in a knocked flight; in a
+		# slide the right leg reaches ahead along the ground and the left folds under the body.
+		foot.y += JUMP_TUCK * jump_w
+		foot += (-move_dir * 0.22 + Vector3(0.0, 0.08, 0.0)) * dodge_w
+		foot += Vector3(side * 0.12, 0.05 * sin(_anim_clock * 9.0 + side), 0.0) * _flail_blend
+		var slide_foot := Vector3(side * hip_half_width, ankle_height, 0.0)
+		slide_foot += move_dir * (0.5 if side > 0 else -0.12)
+		slide_foot.y += 0.0 if side > 0 else 0.1
+		foot = foot.lerp(slide_foot, _slide_blend)
 		var hip := _pelvis.position + Vector3(side * hip_half_width, 0.0 if proportions else -0.05, 0.0)
 		var bones: Array = _limbs["leg_%d" % side]
 		var knee := _ik(hip, foot, thigh_length, shin_length, Vector3(side * 0.15, 0.0, -1.0))
@@ -283,6 +359,14 @@ func update_pose(delta: float) -> void:
 			target = pivot + aim * (proportions.right_hand if side > 0 else proportions.left_hand)
 			target += move_dir * (0.25 * swing * cos(arm_phase))
 			target.y += 0.01 * breath
+			# PBZ-134: both hands kick back with a shot (the aim frame's +Z points at the body), lift
+			# the marker to show new equipment off, are thrown out by a hit and windmill in a
+			# knocked flight.
+			target += aim * Vector3(0.0, 0.012, FIRE_KICK) * _envelope(_fire_t, 0.02, 0.0, 0.09)
+			target += aim * Vector3(0.0, 0.08, -0.04) * _envelope(_equip_t, 0.25, 0.5, 0.3)
+			target += Vector3(side * 0.1, 0.1, 0.0) * hit_w
+			var wind := _anim_clock * 14.0 + (0.0 if side > 0 else PI)
+			target += Vector3(side * 0.18, 0.2 + 0.12 * sin(wind), 0.12 * cos(wind)) * _flail_blend
 			pole = aim * Vector3(side * 1.0, -0.6, 0.2)
 		elif first_person:
 			var local := Vector3(side * fp_hand_position.x, fp_hand_position.y, fp_hand_position.z)
@@ -307,21 +391,36 @@ func update_pose(delta: float) -> void:
 		_place(bones[0], shoulder, elbow, pole)
 		_place(bones[1], elbow, wrist, pole)
 		_place(bones[2], wrist, wrist + (wrist - elbow).normalized() * 0.08, pole)
-	_pose_equipment(view_local)
+	_pose_equipment(view_local, move_dir, jump_w, dodge_w, hit_w)
 
 
 ## PBZ-133: the held marker follows the right glove with the aim; the first-person view model
-## follows the camera (sway, walking bob) and drops out of view while an object is held.
-func _pose_equipment(view_local: Transform3D) -> void:
+## follows the camera (sway, walking bob) and drops out of view while an object is held. PBZ-134:
+## the world marker turns to show new equipment off; the view model kicks back with each shot (only
+## the model: the aim never moves), dips with jumps and landings, lags behind a dodge, tilts low in a
+## slide, jolts with a hit, turns toward the camera to show new equipment, stays lowered while
+## respawning and rises at the new life.
+func _pose_equipment(view_local: Transform3D, move_dir: Vector3, jump_w: float, dodge_w: float, hit_w: float) -> void:
+	var equip_w := _envelope(_equip_t, 0.25, 0.5, 0.3)
 	if _marker != null:
 		var aim := Basis(Vector3.RIGHT, clampf(look_pitch, -proportions.arm_pitch_limit, proportions.arm_pitch_limit))
 		var grip := (_limbs["arm_1"][2] as Node3D).position
-		_marker.transform = Transform3D(aim, grip + aim * MARKER_OFFSET)
+		var show := Basis(Vector3.UP, 0.6 * equip_w) * Basis(Vector3.BACK, 0.35 * equip_w)
+		_marker.transform = Transform3D(aim * show, grip + aim * MARKER_OFFSET)
 		_marker.visible = _hold_blend < 0.5
 	if _fp_gear != null:
 		var bob := Vector3(0.0, 0.008 * sin(2.0 * gait_phase), 0.015 * cos(gait_phase)) * _move_blend
-		var lower := Vector3(0.0, -0.45, 0.1) * _hold_blend
-		_fp_gear.transform = view_local * Transform3D(Basis.IDENTITY, FP_GRIP + fp_hand_offset + bob + lower)
+		var away := maxf(maxf(_hold_blend, _lower_blend), 1.0 - smoothstep(0.0, RAISE_SEC, _raise_t))
+		var lower := Vector3(0.0, -0.45, 0.1) * away
+		var kick := _envelope(_fire_t, 0.02, 0.0, 0.09)
+		var land := _land_strength * _envelope(_land_t, 0.05, 0.0, 0.3)
+		var offset := Vector3(0.0, 0.006, FP_KICK) * kick
+		offset.y -= 0.03 * jump_w + 0.04 * land + 0.03 * _slide_blend
+		offset += Vector3(-move_dir.x * 0.06, 0.0, -move_dir.z * 0.04) * dodge_w
+		offset += Vector3(_hit_dir.x * 0.03, 0.02, _hit_dir.z * 0.03) * hit_w + Vector3(-0.06, 0.04, 0.02) * equip_w
+		var turn := Basis.from_euler(Vector3(0.05 * kick + 0.15 * equip_w, 0.5 * equip_w,
+			0.12 * dodge_w * move_dir.x + 0.12 * _slide_blend + 0.08 * hit_w * _hit_dir.x + 0.3 * equip_w))
+		_fp_gear.transform = view_local * Transform3D(turn, FP_GRIP + fp_hand_offset + bob + lower + offset)
 
 
 func _apply_action(side: int, target: Vector3, shoulder: Vector3, view_local: Transform3D) -> Vector3:

@@ -213,6 +213,7 @@ Each peer computes it; nothing extra is sent. A rider's state carries the arena 
 - Not an obstacle: `PlayerCharacter.set_respawning` clears its collision layer and the contact code skips it, so other characters walk through it; the world still holds it.
 - Not a scoring participant (objectives check it from M06).
 - It cannot die again: `WorldSync.eliminate` refuses (`stats.respawning_deaths`).
+- Presentation (PBZ-134, presentation.md "Animation and movement effects"): other peers see a paint burst and the stickman popping away where it died (`PlayerCharacter.death_position`, not for the void); the owner's first-person marker stays lowered during the countdown and rises at the new life.
 - Its character blinks (`BLINK_HZ`, 6 Hz).
 - The owner's HUD shows "Respawning in 3", "2", "1", then "GO" (placeholder above the centre until PBZ-148). It never shows 0: a client's clock may reach the end a moment before the host's respawn arrives.
 

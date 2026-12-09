@@ -35,6 +35,10 @@ var hold_radius := 0.25
 var fp_hand_offset := Vector3.ZERO
 ## True for the locally controlled character in first-person view.
 var first_person := false
+## PBZ-134: sliding (crouch-held momentum, PlayerCharacter.sliding) and lowered (respawning: the
+## first-person marker stays down until the new life).
+var sliding := false
+var lowered := false
 ## PBZ-027: the stickman's shape and the body heights it is posed for, set by PlayerCharacter before
 ## the rig enters the tree. The hit volumes use the same values (StickmanHitboxes), so a rig built
 ## from them shows where the player can be hit. Null: the rig keeps its own proportions.
@@ -49,7 +53,8 @@ func set_view_mode(local_first_person: bool) -> void:
 
 
 ## One-shot animation: &"reach" (point = global target), &"throw", &"drop", &"jump",
-## &"land" (strength 0..1).
+## &"land" (strength 0..1); PBZ-134: &"dodge", &"fire", &"hit" (point = global impact point),
+## &"equip" (new equipment shown off) and &"raise" (the first-person marker comes up at a new life).
 func play_action(_action: StringName, _point: Vector3 = Vector3.ZERO, _strength: float = 1.0) -> void:
 	pass
 

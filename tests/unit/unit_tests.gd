@@ -14918,3 +14918,205 @@ func test_character_models() -> void:
 	await get_tree().process_frame
 	Session._reset_session()
 	Groups._reset()
+
+
+## PBZ-134 (UI-06, UI-08): animations of the world and first-person views and the movement effects.
+func test_movement_animations() -> void:
+	_groups_lobby(["host", "p2"])
+	Groups.colors["p2"] = 1
+	var scene := load("res://game/player/player.tscn") as PackedScene
+	var remote := scene.instantiate() as PlayerCharacter
+	remote.setup("p2", false)
+	add_child(remote)
+	await get_tree().process_frame
+	var rig := remote.rig as ProceduralHumanoidRig
+	rig.breathing_rate = 0.0  # poses compared over time: no breathing between them
+	var still := func() -> void:  # standing still on the ground, looking level
+		rig.velocity_local = Vector3.ZERO
+		rig.gait = PlayerCharacter.Gait.IDLE
+		rig.grounded = true
+		rig.crouch_amount = 0.0
+		rig.sliding = false
+		rig.lowered = false
+		rig.look_pitch = 0.0
+		for i in 40:
+			rig.update_pose(0.05)
+	still.call()
+	# Firing: the marker kicks back toward the body and returns.
+	var rest: Vector3 = rig.to_local(rig.muzzle_position())
+	rig.play_action(&"fire")
+	rig.update_pose(0.02)
+	var kicked: Vector3 = rig.to_local(rig.muzzle_position())
+	for i in 10:
+		rig.update_pose(0.03)
+	var back: Vector3 = rig.to_local(rig.muzzle_position())
+	check(kicked.z > rest.z + 0.015 and kicked.z < rest.z + 0.06 and back.distance_to(rest) < 0.002,
+		"animation: a shot kicks the held marker back %.3f m and it returns (%.4f m off)" % [kicked.z - rest.z, back.distance_to(rest)])
+	# Dodging to the right: the body leans into it (bounded) and the legs trail.
+	var head_rest := rig._head.global_position
+	var foot_rest := (rig._limbs["leg_1"][2] as Node3D).position
+	rig.velocity_local = Vector3(9.0, 0.0, 0.0)
+	rig.gait = PlayerCharacter.Gait.WALK
+	rig.play_action(&"dodge")
+	rig.update_pose(0.08)
+	var lean := rig._spine.rotation.z
+	var head_shift := Vector2(rig._head.global_position.x - head_rest.x, rig._head.global_position.z - head_rest.z).length()
+	var trailing := (rig._limbs["leg_1"][2] as Node3D).position.x < foot_rest.x + 0.05
+	check(lean < -0.08 and lean >= -ProceduralHumanoidRig.DODGE_LEAN - 0.001 and head_shift < 0.15 and trailing,
+		"animation: a dodge to the right leans into it (%.2f rad, head %.2f m off its volume) with trailing legs (%s)" % [lean, head_shift, trailing])
+	still.call()
+	# Sliding: lower, leaning back, the right leg reaching ahead and the left folded under.
+	rig.crouch_amount = 1.0
+	rig.velocity_local = Vector3(0.0, 0.0, -7.0)
+	rig.gait = PlayerCharacter.Gait.CROUCH
+	for i in 10:
+		rig.update_pose(0.05)
+	var crouch_lean := rig._spine.rotation.x
+	rig.sliding = true
+	for i in 10:
+		rig.update_pose(0.05)
+	var ahead := (rig._limbs["leg_1"][2] as Node3D).position.z
+	var under := (rig._limbs["leg_-1"][2] as Node3D).position.z
+	check(rig._spine.rotation.x > crouch_lean + 0.2 and ahead < under - 0.4,
+		"animation: a slide leans back (%.2f → %.2f rad), the right foot %.2f m ahead of the left" % [crouch_lean, rig._spine.rotation.x, under - ahead])
+	still.call()
+	# Jumping: the knees tuck in the air.
+	rig.grounded = false
+	for i in 10:
+		rig.update_pose(0.05)
+	var air_foot := (rig._limbs["leg_1"][2] as Node3D).position.y
+	rig.play_action(&"jump")
+	rig.update_pose(0.1)
+	var tucked := (rig._limbs["leg_1"][2] as Node3D).position.y
+	check(tucked > air_foot + 0.08, "animation: a jump tucks the knees (%.2f m higher)" % (tucked - air_foot))
+	# A hit from the front: the body is pushed back; airborne afterwards the arms flail.
+	still.call()
+	rig.play_action(&"hit", rig.to_global(Vector3(0.0, 1.0, -2.0)))
+	rig.update_pose(0.06)
+	var pushed := rig._spine.rotation.x > 0.05 and rig._hit_dir.z > 0.9
+	rig.grounded = false
+	for i in 6:
+		rig.update_pose(0.05)
+	var hand_a := (rig._limbs["arm_-1"][2] as Node3D).position
+	rig.update_pose(0.05)
+	var flailing := rig._flail_blend > 0.9 and (rig._limbs["arm_-1"][2] as Node3D).position.distance_to(hand_a) > 0.01
+	for i in 30:
+		rig.update_pose(0.05)
+	check(pushed and flailing and rig._flail_blend < 0.01,
+		"animation: a hit from the front pushes the body back (%s), the arms flail in the knocked flight (%s) and stop after it" % [pushed, flailing])
+	still.call()
+	# New equipment: the marker is shown off; an unchanged build plays nothing.
+	rig.set_equipment(rig._equipment)
+	var replayed := rig._equip_t < 1.0
+	var better := Loadout.new()
+	better.marker_tier = 3
+	better.barrel_tier = 2
+	rig.set_equipment(better)
+	rig.update_pose(0.5)
+	var shown := rig._marker.basis.get_euler().y > 0.3
+	check(not replayed and shown, "animation: new equipment is shown off (marker turned %.2f rad); an unchanged build plays nothing" % rig._marker.basis.get_euler().y)
+	still.call()
+	# First person: the view model kicks toward the camera, lowers while respawning and rises at the
+	# new life; the aim (view transform) never moves.
+	rig.view_transform = rig.global_transform * Transform3D(Basis.IDENTITY, Vector3(0.0, 1.7, -0.12))
+	rig.set_view_mode(true)
+	still.call()
+	var gear := rig.get_node("ViewModel") as Node3D
+	var to_view := rig.view_transform.affine_inverse()
+	var fp_rest := (to_view * gear.global_transform).origin
+	var aim_before := rig.view_transform
+	rig.play_action(&"fire")
+	rig.update_pose(0.02)
+	var fp_kick := (to_view * gear.global_transform).origin
+	rig.lowered = true
+	for i in 20:
+		rig.update_pose(0.05)
+	var fp_low := (to_view * gear.global_transform).origin
+	rig.lowered = false
+	rig.play_action(&"raise")
+	rig.update_pose(0.02)
+	var fp_rising := (to_view * gear.global_transform).origin
+	for i in 20:
+		rig.update_pose(0.05)
+	var fp_up := (to_view * gear.global_transform).origin
+	check(fp_kick.z > fp_rest.z + 0.01 and fp_kick.z < fp_rest.z + 0.05 and fp_low.y < fp_rest.y - 0.35 and fp_rising.y < fp_rest.y - 0.3
+		and fp_up.distance_to(fp_rest) < 0.002 and rig.view_transform == aim_before,
+		"animation: the view model kicks %.3f m with a shot, is %.2f m lower while respawning and back after the raise (%.4f m off); the aim never moves"
+		% [fp_kick.z - fp_rest.z, fp_rest.y - fp_low.y, fp_up.distance_to(fp_rest)])
+	rig.set_view_mode(false)
+	still.call()
+	# Movement effects: dust bursts on jumps and landings, slide dust, streaks in fast flight, the
+	# per-peer burst cap.
+	var effects := remote.get_node_or_null("MovementEffects") as MovementEffects
+	var alive := MovementEffects.alive()
+	remote.jumped.emit()
+	remote.landed.emit(0.8)
+	remote.landed.emit(0.05)  # a soft landing: no dust
+	var dust := MovementEffects.alive() - alive
+	var world_bursts := remote.get_parent().find_children("Burst_*", "GPUParticles3D", false, false).size()
+	remote.sliding = true
+	remote.grounded = true
+	remote.velocity = Vector3(0.0, 0.0, -8.0)
+	effects._process(0.016)
+	var slide_on := effects.slide_dust.emitting
+	remote.sliding = false
+	remote.grounded = false
+	remote.velocity = Vector3(16.0, 2.0, 0.0)
+	effects._process(0.016)
+	var streaking := effects.streaks != null and effects.streaks.emitting and effects.streaks.global_basis.y.dot(Vector3(-1, 0, 0)) > 0.9
+	remote.velocity = Vector3.ZERO
+	remote.grounded = true
+	effects._process(0.016)
+	var capped := 0
+	for i in MovementEffects.MAX_BURSTS + 10:
+		if MovementEffects.burst(remote.get_parent(), Vector3(0, 1, 0), &"dust", Color.WHITE, 1.0) != null:
+			capped += 1
+	check(effects != null and dust == 2 and world_bursts >= 2 and slide_on and streaking and not effects.streaks.emitting
+		and MovementEffects.alive() == MovementEffects.MAX_BURSTS and capped < MovementEffects.MAX_BURSTS + 10,
+		"effects: dust at a jump and a hard landing only (%d), slide dust %s, streaks trailing a fast flight %s, bursts capped at %d"
+		% [dust, slide_on, streaking, MovementEffects.MAX_BURSTS])
+	# Elimination: the paint burst and the popping stickman where the player died (before its
+	# teleport), none for the void; the pop shrinks away and frees itself.
+	var died_at := Vector3(3.0, 0.0, -4.0)
+	remote.global_position = died_at
+	remote.reset_net_state(Vector3(-20.0, 0.0, 10.0), 0.0)  # the death's teleport to the spawn
+	var place := remote.death_position()
+	effects._on_eliminated("p2", "host", &"void", 1)
+	var none := remote.get_parent().find_children("EliminationPop", "EliminationPop", false, false).is_empty()
+	effects._on_eliminated("p2", "host", &"hits", 2)
+	var pops := remote.get_parent().find_children("EliminationPop", "EliminationPop", false, false)
+	var pop := pops[0] as EliminationPop if pops.size() == 1 else null
+	var start_ok := pop != null and pop.global_position.distance_to(died_at) < 0.01 and pop.rig != null and pop.rig.muzzle_position() != null
+	await get_tree().create_timer(EliminationPop.LIFE_SEC * 0.5).timeout
+	var rising := pop != null and is_instance_valid(pop) and pop.global_position.y > died_at.y + 0.5 and pop.global_basis.get_scale().x < 1.0
+	await get_tree().create_timer(EliminationPop.LIFE_SEC * 0.5 + 0.2).timeout
+	var gone := pop == null or not is_instance_valid(pop)
+	check(place.distance_to(died_at) < 0.01 and none and start_ok and rising and gone,
+		"effects: the elimination shows where the player died (%s), not for the void (%s); the stickman with its marker pops up and shrinks (%s) and is gone after %.1f s (%s)"
+		% [place, none, rising, EliminationPop.LIFE_SEC, gone])
+	# Every peer: shots kick the shooter's marker, hits make the target flinch (Projectiles).
+	var saved := WorldSync.players.duplicate()
+	WorldSync.players["p2"] = remote
+	rig._hit_t = 10.0
+	Projectiles._on_shot_result("host", 7, {kind = 1, target = "p2", index = 0, point = remote.global_position + Vector3(0, 1.2, -1)})
+	var flinched := rig._hit_t < 0.01
+	rig._hit_t = 10.0
+	Projectiles._on_shot_result("host", 8, {kind = 0, target = "", index = -1, point = Vector3.ZERO})
+	var missed := rig._hit_t > 9.0
+	WorldSync.players = saved
+	# First-person speed lines: at the edges only, more with the Effects level, none when slow.
+	var view := Vector2(1920, 1080)
+	var lines := HitFeedbackView.speed_lines(view, 12.34, int(GraphicsSettings.EFFECTS.high.speed_lines), 1.0)
+	var clear := true
+	for line: Array in lines:
+		var p := ((line[0] as Vector2) - view * 0.5) / (view * 0.5)
+		clear = clear and p.length() >= HitFeedbackView.SPEED_LINES_CLEAR - 0.001
+	check(flinched and missed and lines.size() == int(GraphicsSettings.EFFECTS.high.speed_lines) and clear
+		and HitFeedbackView.speed_lines(view, 1.0, 14, 0.0).is_empty()
+		and int(GraphicsSettings.EFFECTS.low.speed_lines) < int(GraphicsSettings.EFFECTS.high.speed_lines),
+		"effects: a hit makes its target flinch on every peer (%s), a miss none (%s); %d speed lines, all outside the clear ellipse (%s)"
+		% [flinched, missed, lines.size(), clear])
+	remote.queue_free()
+	await get_tree().process_frame
+	Session._reset_session()
+	Groups._reset()

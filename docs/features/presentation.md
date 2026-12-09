@@ -200,7 +200,7 @@ Flame height (share of the character's height), width, sparkle count and glow ra
 
 **First person (`HitFeedbackView`):** the edge bands of PBZ-058 (outer 7 % of the screen) take the stage's colour (the rainbow stage cycles), flare for 0.6 s when the local player reaches a higher tier, and from Fantastic! show a few sparkles rising inside the left and right bands. Nothing is drawn nearer the centre: aiming stays clear. The local character carries no world aura.
 
-**Budgets (`graphics/effects`, settings_ui.md "Graphics"; `GraphicsSettings.EFFECTS`):** Low: 35 % of each stage's sparkles, no rocks, half the lightning, no screen sparkles; Medium: 65 %, half the rocks, 6 screen sparkles; High: all (at most 48 sparkles and 12 rocks per aura). Read when a tier is set. Eight Super God Man! auras on High: 8 flame quads, 32 ring quads, 384 sparkles, 96 rocks.
+**Budgets (`graphics/effects`, settings_ui.md "Graphics"; `GraphicsSettings.EFFECTS`):** Low: 35 % of each stage's sparkles, no rocks, half the lightning, no screen sparkles; Medium: 65 %, half the rocks, 6 screen sparkles; High: all (at most 48 sparkles and 12 rocks per aura). PBZ-134: the same `particles` share scales the movement effects, and `speed_lines` sets the first-person speed lines (8/14/22; "Animation and movement effects"). Read when a tier is set. Eight Super God Man! auras on High: 8 flame quads, 32 ring quads, 384 sparkles, 96 rocks.
 
 **Tests:**
 - Unit `test_aura_effects`: eight stages, each more spectacular, features from their tiers; the flame, ring and sparkle shaders compile in the headless renderer (it reports shader errors: a deliberately broken shader was rejected while checking this); an effect per tier builds its stage's parts with the budget, casts no shadow and has no collision; Low has fewer sparkles and no rocks; lightning builds bolts; a rise flares, a lower tier does not; Normal empties it; a remote character shows the effect through `set_aura` with its own materials unchanged and loses it at Normal; the local character has none; first-person sparkles stay inside the side bands, Low has none; edge colours per stage. `test_auras` (cosmetic contract) unchanged and passing.
@@ -251,12 +251,50 @@ Flame height (share of the character's height), width, sparkle count and glow ra
 
 **Outstanding checks:** PBZ-133: the models as drawn by the GPU (proportions against the character sheet, readability of team colours, cel highlights, the view model's size and place on screen, clipping of the barrel into walls at close range, the shop render) are NOT RUN (headless only while the owner uses this PC; `tests/probes/character_shot.tscn` and `screenshot_probe` need a window); look and comfort: HUMAN TEST REQUIRED (UI-06).
 
+## Animation and movement effects (PBZ-134)
+
+**Purpose (GAME.md §13 "fast speed lines", ART_DIRECTION.md §4 and §10, UI-06, UI-08):** the stickman moves like an arcade fighter in both views: jumps, dodges, slides, shots, hits and eliminations each read at a glance, with dust, streaks and speed lines, and equipment changes show on the model. Presentation only: nothing here is sent, recovered or read by gameplay; the hit volumes stay `StickmanHitboxes` (the animations are short and small so the drawn body stays near them).
+
+**Animation (`ProceduralHumanoidRig`, player.md "Character rig and animation"):** one-shot actions from `play_action`, each a short envelope over the existing procedural pose, all amounts in the rig's constants:
+- `&"jump"` (owner at takeoff, other peers from the replicated jump count): knees tucked `JUMP_TUCK` in the air.
+- `&"dodge"` (same sources): the spine leans into the dodge's direction (at most `DODGE_LEAN`), the legs trail and skip.
+- Slide (`CharacterRig.sliding`, the replicated slide flag): lower and leaning back (`SLIDE_LEAN`), the right leg reaching ahead along the ground, the left folded under.
+- `&"fire"` (Projectiles, every peer: the owner's predicted shot, others' announced shots): both hands kick the marker `FIRE_KICK` toward the body and back within 0.11 s. Only the model moves: the aim never does (no weapon recoil, GAME.md §5).
+- `&"hit"` (Projectiles `shot_result`, every peer gets every hit, friendly and own hits included): the body is pushed away from the impact (`HIT_LEAN`) with the arms thrown out; airborne within `FLAIL_SEC` after a hit (a knocked flight) the arms windmill and the legs splay.
+- `&"equip"` (`set_equipment` when the marker's parts change, e.g. a shop purchase): the marker is lifted and turned to show it off.
+- Landing dip (existing, by landing strength) and the respawn: `CharacterRig.lowered` while respawning; `&"raise"` at the new life (`Respawns.respawned`).
+
+**First person (the view model):** kicks `FP_KICK` toward the camera with each shot, dips with jumps and landings, lags behind a dodge, tilts low in a slide, jolts with a hit, turns toward the camera to show new equipment, stays down while respawning (no blinking marker in the player's face during the countdown) and rises over `RAISE_SEC` at the new life. The camera and aim are untouched.
+
+**Movement effects (`MovementEffects`, `game/player/movement_effects.gd`, a child of every character, every peer):**
+- dust ring when jumping off the ground and at landings stronger than 0.15 (larger with the strength); an air ring for jumps in the air; dust at a grounded dodge;
+- a dust trail while sliding;
+- streaks trailing the body during a dodge and in fast airborne flight (over `FAST_SPEED` 13 m/s: knockback, launch pads), aligned with the motion; not on the local character (its first-person view has the screen speed lines);
+- elimination of another player (`Combat.eliminated`; not for the void, where the character fell out of sight, and not for the local player): a burst of paint in the victim's colour and `EliminationPop` (`game/player/elimination_pop.gd`): a copy of the victim's rig with its colour and marker knocked up and back, tumbling with flailing limbs and shrinking away over `LIFE_SEC` 0.9 s, ending in a gold sparkle. It appears where the player died: `PlayerCharacter.death_position()` is where the character stood before a teleport within `DEPARTURE_MEMORY_MS` (the death's teleport may reach a peer before or after the announcement), else where it stands.
+- Particles use `motion_fx.gdshader` (cel puffs facing the camera; streaks along their velocity turned to the camera) and the aura sparkle shader. One-shot bursts are world nodes freed after their lifetime and capped at `MAX_BURSTS` 48 alive per peer; amounts follow the Effects level (`particles`).
+
+**Speed lines (`HitFeedbackView`, first person):** while the local player moves faster than `SPEED_LINES_FROM` 13 m/s (full at 26 m/s, smoothed; not while respawning), white lines radiate from inside the screen's edges outward, redrawn 20 times a second; they never enter the ellipse of `SPEED_LINES_CLEAR` 62 % of the half-size around the crosshair. Count: `speed_lines` of the Effects level (Low 8, Medium 14, High 22).
+
+**Tests:**
+- Unit `test_movement_animations`: a shot kicks the held marker back 1.5-6 cm and it returns; a dodge to the right leans into it within `DODGE_LEAN` with the head under 0.15 m from its volume and trailing legs; a slide leans back and puts the right foot 0.4 m ahead of the left; a jump tucks the knees; a hit from the front pushes the body back, the arms flail in the knocked flight and stop after it; new equipment is shown off, an unchanged build plays nothing; the first-person view model kicks 1-5 cm, is lower while respawning, rises after the raise and the aim never moves; dust at jumps and hard landings only, slide dust, streaks trailing a fast flight, bursts capped at 48; the elimination pop starts where the player died before its teleport (none for the void), rises, shrinks and frees itself; a hit makes its target flinch through Projectiles, a miss none; speed lines outside the clear ellipse, more with the Effects level, none when slow.
+- Unchanged and passing: `test_character_models`, `test_graphics_settings`, `test_graphics_presets`, `test_paintball_view`, `test_projectile_hits`, `test_paintball_results`, `test_portal_paintballs`, `test_respawns`, `test_arcade_feedback`, `test_aura_effects`, `test_combat_feedback`, `test_slide_acceleration`, `test_jump_accounting`, `test_dodge_charges`; compile 294/294; player course probe (`PLAYER_PROBE`) 0 failures.
+- E2E ENet pairs PASS: `chains`: on the host the client's character kicks its marker with its shots and flinches at hits, and its elimination pops on the lane where it died, not at its spawn; on the client the host's marker kicks with its shots and its own character flinches at hits. `respawn`: the client's first-person marker stays down while counting down and rises at the new life.
+
+**Decisions:** PBZ-134:
+- Procedural animation layered on the existing IK rig instead of keyframed clips: the rig's poses already come from a few inputs; each action is an envelope over them, which keeps hands on the marker and feet on the ground at any build or speed and needs no animation assets.
+- Hit reactions come from the presentation `shot_result` every peer receives, not from the host's knockback signal (host-only), so every peer shows them at once without new messages.
+- The elimination shows a temporary copy of the victim's rig rather than delaying the real character's teleport: the authoritative death and respawn timing stay unchanged.
+- First-person speed lines scale with the Effects level instead of a separate comfort setting: they stay at the screen's edges, never near the crosshair, and are thin and translucent.
+
+**Outstanding checks:** PBZ-134: the animations and effects as drawn by the GPU (readability of the dodge lean and slide at range, dust and streak density, the elimination pop, the view model's motion, speed lines at 60 FPS) are NOT RUN (headless only); feel and comfort: HUMAN TEST REQUIRED (UI-06, UI-08).
+
 ## Asset provenance
 
 | Asset | Origin | Licence |
 | --- | --- | --- |
 | `game/look/*.gdshader`, biome palettes (`BiomeLooks`) | Written for Painting Ball Z during PBZ-083 (no external sources, no textures) | Project-owned |
 | `game/look/toon_character.gdshader`, `game/player/model/*` (character and equipment meshes, colours) | Written for Painting Ball Z during PBZ-133 after the owner's character and equipment concept sheets (procedural geometry; no external sources, no textures) | Project-owned |
+| `game/player/motion_fx.gdshader`, `MovementEffects`, `EliminationPop` (movement and elimination effects, speed lines) | Written for Painting Ball Z during PBZ-134 (procedural particles and drawing; no external sources, no textures) | Project-owned |
 | `game/player/aura_*.gdshader`, aura stages (`AuraLook`) | Written for Painting Ball Z during PBZ-132 from the owner's concept sheet's stage colours (no external sources, no textures) | Project-owned |
 | `ui/branding/pbz_logo.png` | Cleaned, resized copy of the owner's `concept_art/Logo.png` (owner-supplied branding, 2026-12-07) made by `tools/art/make_logo.py` (PBZ-124) | Owner's branding |
 | `ui/branding/pbz_icon.png`, `ui/branding/pbz_icon.ico` | Drawn by `tools/art/make_icon.py` after the owner's logo (PBZ-124) | Project-owned |

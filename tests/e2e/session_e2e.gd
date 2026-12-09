@@ -4620,6 +4620,22 @@ func _host_chains() -> bool:
 	Auras.tier_changed.connect(func(user: String, tier: int, previous: int) -> void:
 		host_tier_ups[user] = int(host_tier_ups.get(user, 0)) + (1 if tier > previous else 0))
 	var hits_before := int(Combat.stats.enemy_hits)
+	# PBZ-134: on this peer the client's character kicks its marker with its shots and flinches at
+	# hits; its elimination pops where it died.
+	var anim := {kick = 0, flinch = 0}
+	var pops: Array = []
+	Projectiles.remote_shot.connect(func(user: String, _shot: Dictionary) -> void:
+		var shooter := WorldSync.players.get(user) as PlayerCharacter
+		anim.kick += 1 if shooter != null and (shooter.rig as ProceduralHumanoidRig)._fire_t == 0.0 else 0)
+	Projectiles.shot_result.connect(func(_user: String, _seq: int, result: Dictionary) -> void:
+		var hit := WorldSync.players.get(str(result.get("target", ""))) as PlayerCharacter
+		anim.flinch += 1 if hit != null and hit.user_id == client and (hit.rig as ProceduralHumanoidRig)._hit_t == 0.0 else 0)
+	get_tree().node_added.connect(func(node: Node) -> void:
+		if node is EliminationPop:
+			var note := func() -> void:
+				if is_instance_valid(node):
+					pops.append((node as EliminationPop)._start.origin)
+			note.call_deferred())
 	for u: String in [mine, client]:
 		Builds.set_levels(u, HITS_LEVELS)
 	var proxy := WorldSync.players[client] as PlayerCharacter
@@ -4669,10 +4685,14 @@ func _host_chains() -> bool:
 				and target_body.global_position.distance_to(spawn) < 1.0 and target_body.global_position.distance_to(target_pos) > 3.0, 3):
 			_log("chains: deaths %s, target at %s (spawn %s)" % [str(deaths), str(target_body.global_position), str(spawn)])
 			return false
+		if n == 0 and not await _step("chains 1: the client's character popped away where it died, not at its spawn (%s)" % str(pops), func() -> bool:
+				return pops.size() == 1 and (pops[0] as Vector3).distance_to(HITS_CLIENT_POS) < 1.0, 2): return false
 		if n == 0:
 			_mark("chains_host_done")
 			await _mark_wait("chains_seen", 20)
 	if not await _chains_burst(me, proxy, client, kills, deaths, chain_log, resolved): return false
+	if not await _step("chains: the client's character kicked its marker with its shots (%d) and flinched at hits (%d)" % [anim.kick, anim.flinch],
+			func() -> bool: return int(anim.kick) >= 3 and int(anim.flinch) >= 3, 1): return false
 	_log("chains: %s" % Combat.describe())
 	# PBZ-050 (CMB-19, SCORE-01): one score event per enemy hit and per elimination, unique ids, the
 	# elimination's score event under the announced death's id, every part the configured value.
@@ -4891,6 +4911,14 @@ func _client_chains() -> bool:
 	Projectiles.shot_result.connect(func(user: String, _seq: int, _result: Dictionary) -> void:
 		if user == mine:
 			own[0] += 1)
+	# PBZ-134: on this peer the host's character kicks its marker with its shots; mine flinches at
+	# hits (the respawn duel covers the lowered first-person marker: respawns here are instant).
+	var anim := {kick = 0, flinch = 0}
+	Projectiles.remote_shot.connect(func(user: String, _shot: Dictionary) -> void:
+		var shooter := WorldSync.players.get(user) as PlayerCharacter
+		anim.kick += 1 if shooter != null and (shooter.rig as ProceduralHumanoidRig)._fire_t == 0.0 else 0)
+	Projectiles.shot_result.connect(func(_user: String, _seq: int, result: Dictionary) -> void:
+		anim.flinch += 1 if str(result.get("target", "")) == mine and (me.rig as ProceduralHumanoidRig)._hit_t == 0.0 else 0)
 	await _mark_wait("chains_placed", 60)
 	var host := ""
 	for user: String in WorldSync.players:
@@ -4937,6 +4965,8 @@ func _client_chains() -> bool:
 			var effect := proxy.get_node_or_null("Aura") as AuraEffect
 			var shown := effect.tier if effect != null and not effect.is_queued_for_deletion() else 0
 			return shown == Auras.tier_of(host) and proxy.aura_tier == Auras.tier_of(host), 5): return false
+	if not await _step("chains: the host's marker kicked with its shots (%d); mine flinched at hits (%d)" % [anim.kick, anim.flinch],
+			func() -> bool: return int(anim.kick) >= 3 and int(anim.flinch) >= 3, 1): return false
 	_mark("chains_report", "%s|%s|%d|%s|%s|%d/%d|%s|%d" % [",".join(PackedStringArray(kills)), ",".join(PackedStringArray(deaths)), int(Combat.stats.bad_announcements),
 		_ledger_signature(), ",".join(PackedStringArray(feedback_lines)), int(CombatFeedback.stats.duplicates), int(CombatFeedback.stats.bad), _aura_signature(),
 		my_tier_ups[0]])
@@ -6939,8 +6969,14 @@ func _client_respawn() -> bool:
 	)
 	var refused: Array = []
 	Markers.local_refused.connect(func(_seq: int, reason: int) -> void: refused.append(reason))
+	# PBZ-134: the first-person marker stays down while counting down and rises at the new life.
+	var anim := {lowered = false, raised = 0}
+	Respawns.respawned.connect(func(user: String) -> void:
+		anim.raised += 1 if user == mine and (me.rig as ProceduralHumanoidRig)._raise_t == 0.0 else 0)
 	var hud: Array = []
 	var sample := func() -> void:
+		if Respawns.is_respawning(mine) and (me.rig as ProceduralHumanoidRig)._lower_blend > 0.9:
+			anim.lowered = true
 		if int(counts[0]) < 1:
 			return
 		var text := Respawns.hud_text()
@@ -6994,6 +7030,8 @@ func _client_respawn() -> bool:
 			return refused.has(ShotClock.Refusal.RESPAWNING), 3)
 	_log("respawn: while counting down moved %.3f m, fired %d; refusals %s" % [float(tried[0]), int(tried[1]), str(refused)])
 	if not await _step("respawn: respawned", func() -> bool: return counts[1] == 1, 6): return false
+	if not await _step("respawn: my first-person marker stayed down while counting down and rose at the new life", func() -> bool:
+			return bool(anim.lowered) and int(anim.raised) == 1, 1): return false
 	# PBZ-054: both dodge charges at once right after the respawn.
 	var dodges_before := me.dodge_count
 	me.input.move = Vector2(-1, 0)

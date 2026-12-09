@@ -17,7 +17,8 @@ extends Node
 ## (HitFeedbackView), match phase calls on every peer (MatchHud). Local presentation only: nothing
 ## is sent or recovered.
 
-const BUS := "Effects"
+## PBZ-150: its own bus, so Settings > Audio > Announcer Volume sets it apart from the effects.
+const BUS := "Announcer"
 const MAX_QUEUE := 2
 const MAX_WAIT_MS := 1600
 const CHATTER_PRIORITY := 2

@@ -7,7 +7,7 @@
 ## checks instead that the push-to-talk action no longer exists (the Voice bus stays internal).
 extends Node
 
-const LAYOUT_BUSES: PackedStringArray = ["Master", "Music", "UI", "Effects", "Ambience", "Voice"]
+const LAYOUT_BUSES: PackedStringArray = ["Master", "Music", "UI", "Effects", "Ambience", "Voice", "Announcer"]
 const PROBE_PLAYER := "probe-player-0001"
 
 

@@ -17245,6 +17245,150 @@ func test_impact_effects() -> void:
 	bob.queue_free()
 
 
+## PBZ-150 (UI-09, UI-12): audio routing, volumes and positional voice limits. The announcer speaks
+## on its own bus with its own visible volume in Settings > Audio; every library sound has a voice
+## category with a limit and a rank. At a category's limit a nearer sound replaces the farthest (the
+## oldest without a listener) and a farther one is dropped; with the pool full a sound takes the
+## farthest voice of the least important lower category, never an equal or higher one; a voice is
+## busy for its stream's length over the pitch. Eight markers at 20 shots a second with splats, hits,
+## steps, movement, eliminations and pickups for five seconds: no category over its limit, the pool
+## never over its size, no elimination or pickup dropped, the own marker always heard.
+func test_audio_voices() -> void:
+	Settings.reset_category("audio")
+	var bus := AudioServer.get_bus_index(AnnouncerVoice.BUS)
+	var voice := AnnouncerVoice.new()
+	add_child(voice)
+	var definition := Settings.definition("audio/announcer_volume")
+	Settings.set_setting("audio/announcer_volume", 0.4)
+	var applied := bus != -1 and absf(AudioServer.get_bus_volume_db(bus) - linear_to_db(0.4)) < 0.01
+	check(AnnouncerVoice.BUS == "Announcer" and bus != -1 and AudioServer.get_bus_send(bus) == &"Master"
+		and voice._player.bus == AnnouncerVoice.BUS and str(definition.get("category", "")) == "audio"
+		and Settings.is_visible("audio/announcer_volume") and applied
+		and AudioServer.get_bus_index("Effects") != bus,
+		"audio voices: the announcer on its own bus to Master, its volume in Settings > Audio applied to it (%s)" % definition.get("label", ""))
+	voice.queue_free()
+	Settings.reset_category("audio")
+	var categories := {
+		&"marker_fire_co2": &"shot", &"marker_fire_air": &"shot", &"paint_splat": &"impact", &"ball_impact_metal": &"impact",
+		&"impact_concrete": &"impact", &"paint_hit": &"hit", &"paint_headshot": &"hit", &"move_step_ice": &"step",
+		&"step_concrete": &"step", &"land_metal": &"step", &"move_land_heavy": &"step", &"move_dodge": &"movement",
+		&"move_jump": &"movement", &"jump": &"movement", &"env_portal_whoosh": &"movement", &"env_launch_pad": &"movement",
+		&"env_tile_crack": &"event", &"elim_pop": &"event", &"loot_coins": &"event", &"shield_pop": &"event",
+		&"aura_transform": &"event", &"marker_reload_pour": &"event", &"removal_burst": &"event", &"door_open": &"event",
+	}
+	var wrong: Array = categories.keys().filter(func(id: StringName) -> bool: return AudioManager.voice_category(id) != categories[id])
+	var unranked: Array = []
+	for id: StringName in Audio.library.extra.keys():
+		var category := AudioManager.voice_category(id)
+		if not AudioManager.VOICE_LIMITS.has(category) or not AudioManager.VOICE_RANK.has(category):
+			unranked.append(id)
+	check(wrong.is_empty() and unranked.is_empty(), "audio voices: every sound has a category with a limit and a rank (wrong %s, unranked %s)" % [wrong, unranked])
+	# The rules, on a clock of their own (the pool is cleared afterwards).
+	var saved_stats: Dictionary = Audio.voice_stats.duplicate(true)
+	Audio._ensure_pool()
+	Audio._voice_until.fill(0)
+	Audio.voice_stats.clear()
+	var shot := Audio.library.get_stream(&"marker_fire_co2")
+	var t := Time.get_ticks_msec() + 100000
+	var near := func(category: StringName, at: Vector3, listener: Variant, stream: AudioStream, now: int) -> int:
+		var index := Audio.pick_voice(category, at, listener, now)
+		if index >= 0:
+			Audio._claim_voice(index, category, at, now, stream, 1.0)
+		return index
+	var listener := Vector3.ZERO
+	var picked: Array[int] = []
+	for i in 10:
+		picked.append(near.call(&"shot", Vector3(5.0 + i, 0.0, 0.0), listener, shot, t))
+	var far_drop: int = near.call(&"shot", Vector3(20.0, 0.0, 0.0), listener, shot, t)
+	var near_take: int = near.call(&"shot", Vector3(2.0, 0.0, 0.0), listener, shot, t)
+	check(not picked.has(-1) and Audio.voices_busy(&"shot", t) == 10 and far_drop == -1 and near_take == picked[9]
+		and int(Audio.voice_stats[&"shot"].dropped) == 1 and int(Audio.voice_stats[&"shot"].replaced) == 1,
+		"audio voices: at its limit a farther shot is dropped, a nearer one replaces the farthest (%s)" % Audio.voice_stats[&"shot"])
+	Audio._voice_until.fill(0)
+	var oldest: int = near.call(&"hit", Vector3.ZERO, null, shot, t)
+	for i in 5:
+		near.call(&"hit", Vector3.ZERO, null, shot, t + 1 + i)
+	var replaced: int = near.call(&"hit", Vector3.ZERO, null, shot, t + 10)
+	var length := AudioManager.stream_length(shot)
+	var slow := Audio.pick_voice(&"event", Vector3.ZERO, null, t)
+	Audio._claim_voice(slow, &"event", Vector3.ZERO, t, shot, 0.5)
+	var busy_until := Audio._voice_until[slow]
+	check(replaced == oldest and length > 0.0 and busy_until == t + int(length / 0.5 * 1000.0) + 20
+		and Audio.voices_busy(&"event", busy_until - 1) == 1 and Audio.voices_busy(&"event", busy_until) == 0,
+		"audio voices: without a listener the oldest is replaced; a voice is busy for its length over the pitch (%.3f s)" % length)
+	Audio._voice_until.fill(0)
+	var fill: Dictionary[StringName, int] = {&"impact": 8, &"step": 6, &"movement": 6, &"shot": 10, &"event": 2}
+	var d := 1.0
+	for category: StringName in fill:
+		for i in fill[category]:
+			near.call(category, Vector3(d, 0.0, 0.0), listener, shot, t)
+			d += 1.0
+	var full := Audio.voices_busy(&"", t)
+	var farthest_impact := Audio._voice_position.find(Vector3(8.0, 0.0, 0.0))
+	var hit_takes: int = near.call(&"hit", Vector3(50.0, 0.0, 0.0), listener, shot, t)
+	var impact_dropped: int = near.call(&"impact", Vector3(0.5, 0.0, 0.0), listener, shot, t)
+	var event_takes: int = near.call(&"event", Vector3(60.0, 0.0, 0.0), listener, shot, t)
+	var shot_category: int = near.call(&"shot", Vector3(0.5, 0.0, 0.0), listener, shot, t)
+	check(full == AudioManager.POOL_SIZE and hit_takes == farthest_impact and impact_dropped == -1 and event_takes >= 0
+		and Audio._voice_category[event_takes] == &"event" and Audio.voices_busy(&"impact", t) == 6 and shot_category >= 0
+		and Audio.voices_busy(&"shot", t) == 10 and Audio.voices_busy(&"", t) == AudioManager.POOL_SIZE,
+		"audio voices: with the pool full a hit and an elimination take the farthest splats, a splat is dropped, a near shot replaces a far one")
+	# Eight markers at 20 shots a second for five seconds, on a deterministic clock.
+	Audio._voice_until.fill(0)
+	Audio.voice_stats.clear()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 150
+	var markers: Array[Vector3] = [Vector3(0.6, 0.0, 0.0)]
+	for i in 7:
+		markers.append(Vector3.FORWARD.rotated(Vector3.UP, TAU * i / 7.0) * rng.randf_range(4.0, 35.0))
+	var streams := {}
+	for id: StringName in [&"marker_fire_co2", &"paint_splat", &"paint_hit", &"move_step_ice", &"move_dodge", &"elim_pop", &"loot_coins"]:
+		streams[id] = Audio.library.get_stream(id)
+	var landings: Array[Array] = []  # [at ms, id, position]
+	var peak := {}
+	var own_dropped := 0
+	var events_dropped := 0
+	var played := 0
+	for step in 500:
+		var now := t + 1000000 + step * 10
+		for m in markers.size():
+			if step % 5 == m % 5:
+				var at := markers[m]
+				var index: int = near.call(&"shot", at, listener, streams[&"marker_fire_co2"], now)
+				own_dropped += int(m == 0 and index < 0)
+				var lands := at + Vector3(rng.randf_range(-20.0, 20.0), 0.0, rng.randf_range(-20.0, 20.0))
+				landings.append([now + 400, &"paint_hit" if rng.randf() < 0.2 else &"paint_splat", lands])
+			if step % 35 == m:
+				near.call(&"step", markers[m], listener, streams[&"move_step_ice"], now)
+			if step % 90 == m * 7:
+				near.call(&"movement", markers[m], listener, streams[&"move_dodge"], now)
+		while not landings.is_empty() and int(landings[0][0]) <= now:
+			var landing: Array = landings.pop_front()
+			var id: StringName = landing[1]
+			near.call(AudioManager.voice_category(id), landing[2], listener, streams[id], now)
+		if step % 50 == 25:
+			for id: StringName in [&"elim_pop", &"loot_coins"]:
+				var at := markers[rng.randi_range(1, 7)]
+				events_dropped += int(near.call(&"event", at, listener, streams[id], now) < 0)
+		for category: StringName in AudioManager.VOICE_LIMITS:
+			peak[category] = maxi(int(peak.get(category, 0)), Audio.voices_busy(category, now))
+		peak[&"all"] = maxi(int(peak.get(&"all", 0)), Audio.voices_busy(&"", now))
+	for category: StringName in Audio.voice_stats:
+		played += int(Audio.voice_stats[category].played)
+	var over: Array = AudioManager.VOICE_LIMITS.keys().filter(func(c: StringName) -> bool: return int(peak.get(c, 0)) > int(AudioManager.VOICE_LIMITS[c]))
+	check(over.is_empty() and int(peak[&"all"]) <= AudioManager.POOL_SIZE and own_dropped == 0 and events_dropped == 0
+		and int(Audio.voice_stats[&"shot"].played) > 0 and int(Audio.voice_stats[&"impact"].dropped) > 0,
+		"audio voices: eight markers at 20 shots/s for 5 s: no category over its limit, the pool never overflows, no own shot, elimination or pickup lost (peaks %s; %d played; stats %s)" % [peak, played, Audio.voice_stats])
+	Audio._voice_until.fill(0)
+	Audio.voice_stats = saved_stats
+	# The real entry point: a positional sound takes a voice of its category.
+	var heard: Variant = Acoustics.listener_position()
+	Audio.play_at(&"elim_pop", (heard as Vector3) + Vector3(0.0, 0.0, 3.0) if heard is Vector3 else Vector3(0.0, 0.0, 3.0))
+	check(Audio.voices_busy(&"event") == 1 and Audio._pool.any(func(p: AudioStreamPlayer3D) -> bool: return p.stream == Audio.library.get_stream(&"elim_pop")),
+		"audio voices: play_at plays through the category voices")
+	Audio._voice_until.fill(0)
+
+
 ## PBZ-149 (UI-05, UI-09, GAME.md §14): the announcer. Every call is in the library at 44.1 kHz (the
 ## kill's three takes without random pitch), the countdown's short enough for its beat. One line at a
 ## time: a call waits while another speaks, the more important first, at most MAX_QUEUE waiting (the

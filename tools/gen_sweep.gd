@@ -88,6 +88,7 @@ func _init() -> void:
 		failures += sweep.failed + sweep.reproduce_failed
 		print(sweep.report(family + (" gravity ×%s" % args["gravity"] if args.has("gravity") else "") + (" portals %s" % portals if portals != "" else "")
 			+ (" forced fallback" if forced else "") + (" reverse order" if options.reverse else ""), SLOWEST))
+		print(sweep.play_report(cfg.generation_values(), cfg.move_speed))  # PBZ-162: what players get
 		for detail in sweep.details:
 			print("  rejected candidates of %s" % detail.replace("\n", "\n    "))
 		for line in sweep.signature_lines:

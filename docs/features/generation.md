@@ -1104,6 +1104,61 @@ Every next candidate was accepted. Each kind occurs at 0.41 % or less and costs 
 
 **Outstanding checks:** identity on a second machine (the laptop): run the mixed sweep there with `--compare=<the desktop's file>` (HUMAN TEST REQUIRED, needs the second PC); node building time with a GPU and the rendering pipeline on the slowest arenas (HUMAN TEST REQUIRED); generation times on lower-spec hardware (PBZ-163).
 
+## Play measures for tuning (PBZ-162)
+
+**Purpose (BALANCE.md §9 and §12, PROCEDURAL_GENERATION.md §4.1, PERF-07):** measure what the generated arenas give players, to tune the size, gravity and feature weights from evidence. BALANCE.md §9 asks to "validate encounter frequency and refill travel time rather than simply enlarging bounds".
+
+**Code:** `GenSweep.play_report(values, move_speed)`, printed by `tools/gen_sweep.gd` after each sweep's report. It works per generation player band (2, 3–4, 5–6, 7–8) and reports, as lowest · median · highest:
+- size classes against their configured weights, and the diameter;
+- for the spawn slots a match of that size uses (the first ones, the most spread), each spawn's nearest other spawn and the meeting time when two players walk towards each other at the base gait;
+- the straight distance from each spawn to the main area, and the time at the gait (a refill trip runs the other way);
+- loot money per player.
+
+Then, over all bands: gravity multipliers against their weights, families, and the share of arenas with each feature or hazard kind.
+
+**Measured (seeds 1–1000, 2–8 players, default profile, 2026-12-09):** 1000 generated, 0 fallback, 0 failed, 9 rejected candidates; time per arena {TIMES}.
+
+| Players | Arenas | Small · medium · large · huge (weight) | Diameter (m) | Nearest other spawn (m) / meeting (s) | Spawn to main area (m) / at the gait (s) | Loot per player |
+| --- | ---: | --- | --- | --- | --- | --- |
+| 2 | 143 | 66 · 25 · 7 · 1 % (65 · 25 · 9 · 1) | 35 · 49 · 179 | 16 · 41 · 173 / 1.0 · 2.6 · 10.8 | 5 · 21 · 91 / 0.6 · 2.6 · 11.4 | 50 · 68 · 85 |
+| 3–4 | 286 | 36 · 43 · 19 · 2 % (40 · 40 · 17 · 3) | 35 · 64 · 175 | 10 · 38 · 134 / 0.6 · 2.4 · 8.4 | 5 · 25 · 91 / 0.6 · 3.1 · 11.4 | 36 · 53 · 70 |
+| 5–6 | 286 | 23 · 44 · 27 · 6 % (20 · 45 · 30 · 5) | 36 · 76 · 175 | 6 · 31 · 110 / 0.4 · 2.0 · 6.9 | 2 · 26 · 107 / 0.2 · 3.3 · 13.3 | 31 · 43 · 57 |
+| 7–8 | 285 | 6 · 33 · 46 · 14 % (10 · 30 · 45 · 15) | 36 · 95 · 179 | 6 · 33 · 85 / 0.4 · 2.0 · 5.3 | 2 · 31 · 106 / 0.2 · 3.9 · 13.2 | 29 · 39 · 51 |
+
+- *Gravity:* ×0.1 4.7 %, ×0.5 14.9 %, ×1 59.4 %, ×1.5 16.5 %, ×2.5 4.5 % (weights 5 · 15 · 60 · 15 · 5).
+- *Families:* 11–14 % each.
+- *Objective modes:* none 34.8 %, single 31.7 %, sequential 20.9 %, multiple 12.6 % (weights 35 · 30 · 20 · 15, "conditional on compatible geometry").
+- *Loot:* 97.0 % of the budget placed; no arena without loot.
+- *Arenas with each kind* (configured chance, then geometry permitting):
+
+  | Kind | Arenas | Chance |
+  | --- | ---: | ---: |
+  | Fans | 22 % | 0.3 |
+  | Ice | 21 % | 0.25 |
+  | Pads | 19 % | 0.35 |
+  | Portals | 16 % | 0.3 |
+  | Platforms | 13 % | 0.4 |
+  | Lava | 12 % | 0.35 |
+  | Collapse bridges | 10 % | 0.35 |
+  | Water | 9 % | 0.3 |
+  | Wind | 6 % | 0.25 |
+
+  Mountains take no lava, platforms, bridges or portals, and pads and fans are rare at the gravity extremes (sections above).
+
+**Reading:**
+- *Sizes and gravity:* follow their weights within sampling noise.
+- *Size by group:* the median arena grows with the group (49 m for two players, 95 m for eight), while the median spawn spacing stays at 31–41 m. Two players meet in about 2.6 s of walking; eight players' nearest opponent is about 2 s away.
+- *Refill trip:* the median from the fight is 2.6–3.9 s. The longest, 11–13 s, happen only in the rare huge arenas, which are 1–15 % by group and valid rare outcomes (PROCEDURAL_GENERATION.md §4.1).
+- *Close spawns:* the 6 m nearest spawns occur only when five to eight players share a small arena. That is the generator's `SPACING`; spawn protection covers it.
+- *Loot:* a smaller group earns more loot per player (68 against 39), which BALANCE.md §10.1 intends (budget 80 + 30 per player).
+- *Conclusion:* nothing contradicts the intent, so no weight changes (decision below).
+
+**Decisions:** PBZ-162: weights unchanged.
+- The measures confirm the configured distributions and give no evidence of empty arenas, long refill trips at typical sizes or spawn crowding beyond the documented rare cases.
+- What to watch in playtests, and which keys to adjust, is in progression.md "Balance evidence and tuning".
+
+**Tests:** unit `test_balance_evidence` (play measures counted per band over the used slots, lowest · median · highest).
+
 ## Developer seed, inspection and connectivity tools (PBZ-154)
 In developer mode the F5 menu (testing_diagnostics.md "Developer menu (F5) and inspection (F4)") holds the generation tools of PROCEDURAL_GENERATION.md §15 (DEV-03, GEN-05):
 - *Arena Report* (`DevArenaTools.report`): bounds, the overview camera's circle against them, spawn slots, the reach and route records, portals' tags, hazards and features, objectives, loot by kind (hidden kinds included, developer view only) and the generation summary of the arena this PC plays.

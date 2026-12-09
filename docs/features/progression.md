@@ -230,5 +230,61 @@ In the endless arena (match.md "Endless arena") `Economy.frozen()` is true: `_tr
 
 **Decisions:** PBZ-029 — builds are stored as upgrade levels, not as derived equipment, so movement, equipment, shop and recovery share one source; per-player replication instead of `GameSystem` whole-state replication because of the EOS packet limit; departed players' builds are dropped (no late join, so they can never come back). PBZ-052 — the equal start is enforced at the match launch on the host (not by refusing grants in the lobby), so any path that changed a build before the start is undone in one place.
 
+## Balance evidence and tuning (PBZ-162)
+
+**Purpose (BALANCE.md §10 and §12, ECO-01, PERF-07):** check the provisional economy and combat pacing against their documented intent with measured evidence, and leave the owner's playtests a concrete tuning guide. BALANCE.md §10.1: "Prices and income should be reviewed after observed two-, four- and eight-player games, not optimized exclusively for perfect aim simulations."
+
+**Tool:** `<godot> --headless --path . -s res://tools/balance_report.gd -- --provider=none --profile=dev9 [--placed=0.97]`. It reads only the active `BalanceConfig` and prints:
+- the catalogue's first prices and path totals;
+- what the first round's guaranteed money buys;
+- ten-map income for representative players at 2, 4 and 8 players (loot shared equally, the placed share from the generation sweep);
+- how many first purchases each income pays;
+- per marker tier, the effective fire rate (`fire_rate`), the shortest times to five hits and three headshots and a starting hopper's duration;
+- per barrel tier, the flight times to 10, 20 and 40 m.
+
+Arena measures come from the generation sweep (generation.md "Play measures for tuning").
+
+**Measured with the default values (balance 9479f54bffac, 2026-12-09):**
+- *ECO-01:* participation (120) buys 13 of the 17 first purchases (cheapest 80); a round winner (200) buys 16 (all but the 220 electric conversion).
+- *Ten maps of income:*
+
+  | Players | Loot share per map | Never winning | Winning half, half the fighter cap | Winning all at the cap |
+  | ---: | ---: | ---: | ---: | ---: |
+  | 2 | 68 | 1,880 | 2,480 | 3,080 |
+  | 4 | 49 | 1,690 | 2,290 | 2,890 |
+  | 8 | 39 | 1,590 | 2,190 | 2,790 |
+
+  Even the minimum pays 14–16 first purchases. Every finite path together costs 10,315 and every equipment path 4,680, so one cycle buys breadth or depth, not both; continued cycles allow deeper specialization (BALANCE.md §10.1).
+- *Pacing at perfect aim:*
+  - starting marker (1/s): five hits 4.0 s, three headshots 2.0 s, the 50-ball hopper lasts 50 s;
+  - gravity feed: at most 5/s (five hits 0.8 s);
+  - electric 20/s: five hits 0.2 s, the 50-ball hopper lasts 2.5 s;
+  - flight to 20 m: 0.83 s at the starting barrel, 0.33 s at the fastest.
+
+**Reading:** the economy meets ECO-01 and the §10.1 intent at every group size. The values are the owner-approved provisional ones; nothing measured here contradicts them. Fun, fairness and pacing need real players, so no value is changed without playtest evidence (decision below).
+
+**Tuning guide for the playtests** (BALANCE.md §12 metrics; adjust in `game/balance/default_balance.tres` or `balance_config.gd` defaults, which changes the balance fingerprint so every player needs the new build; keep Fixed rules):
+
+| Watch | Measured baseline | Key | If players report… |
+| --- | --- | --- | --- |
+| Eliminations in round 1 | Five hits ≥ 4 s at 1/s | `marker_rates[0]` (Fixed range 1–20/s) | Almost none: try 2/s for tier 0 |
+| First purchase after round 1 | 13 of 17 affordable at 120 | `participation_reward`, prices | Nothing useful affordable: lower the first price or raise participation (keep ECO-01) |
+| Wallet spread after ten maps | 1,590–3,080 | `winner_reward`, `fighter_reward_cap`, `fighter_score_divisor` | Winners run away: lower the winner bonus; aim never pays: raise the fighter cap |
+| Loot hunting against fighting | 39–68 per player per map | `loot_budget_base`, `loot_budget_per_player` | Loot ignored or dominant: scale the budget |
+| Build variety | Uncapped ×1.5 per level; marker path 2,920 | `price_multiplier`, tier prices | Everyone buys the same path: adjust that path's prices |
+| Time without contact | Meeting 2.0–2.6 s median, 5–11 s worst | `size_weights_*` | Empty rounds at 2–4 players: shift weight to small |
+| Refill trips | 2.6–3.9 s median, 11–13 s in huge arenas | `size_weights_*`, `gas_capacities` | Long trips: fewer huge arenas or more gas |
+| Ring-outs and knockback | 5 m/s base, 0.25 s burst | `base_impact_delta_v`, `knockback_burst_seconds` | Too few or too many ring-outs |
+| Hazard and feature frequency | 6–22 % of arenas per kind | `*_chance`, `*_max_*` | A feature never or always seen |
+| Gravity extremes | ×0.1 and ×2.5 each about 5 % | `gravity_weights` | Extremes too rare or too frequent |
+
+**Decisions:** PBZ-162:
+- *No provisional value changed:* the measured evidence matches the documented intent, and the remaining questions (fun, perceived fairness, pacing, build variety) are human tests (CLAUDE.md §2.3: human playtests are the authority for feel and balance).
+- *Separate tool:* the evidence tool is separate from the game and from the generation code, so it never influences what is generated or decided in a match.
+
+**Tests:** unit `test_balance_evidence` (the report's first-round line), `test_economy_rewards` (ECO-01).
+
+**Outstanding checks:** HUMAN TEST REQUIRED (TESTING.md §15 stage 3), every row of the tuning guide with real 2-, 4- and 8-player groups, individual and shared economy.
+
 ## Developer grants (PBZ-155)
 In developer mode the F5 menu's "Player (shared, for yourself)" section holds *Grant Money* (`Economy._dev_grant`: an ordinary `host_transfer` credit to the requester, saturating at `money_limit`, refused while the endless economy is frozen) and *Set Upgrade Level* (`Builds._dev_set_upgrade`, `Builds.parse_upgrade`: one entry of the requester's build set to a level within its cap, replicated like a purchase, no money or purchase record). Both are DevControl shared actions: the host runs them only in its own developer mode, for the transport identity, and announces each with its detail (testing_diagnostics.md "Test grants and phase controls"). Unit `test_dev_match_tools`; pair `devmatch`.

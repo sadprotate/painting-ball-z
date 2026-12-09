@@ -11740,6 +11740,43 @@ func test_gen_reach() -> void:
 
 
 
+
+## PBZ-162 (BALANCE.md §12, ECO-01): the balance evidence tools measure what they claim. The
+## sweep's play measures count every accepted arena in its player band, the spawn spacing of the
+## slots a match of that size uses (one value per used slot), the run to the main area and loot
+## per player; the balance report finds what the first round's guaranteed money buys.
+func test_balance_evidence() -> void:
+	var sweep := GenSweep.run(ArenaGenerator.standard(), 700, 7, 2, 8)
+	var used := 0
+	for i in 7:
+		used += 2 + i % 7
+	var arenas := 0
+	var sizes := 0
+	var spacing := 0
+	var runs := 0
+	var loot := 0
+	for band in GenSweep.BAND_NAMES.size():
+		arenas += sweep.band_arenas[band]
+		for k in 4:
+			sizes += int(sweep.band_sizes[band][k])
+		spacing += (sweep.band_spacing[band] as Array).size()
+		runs += (sweep.band_run[band] as Array).size()
+		loot += (sweep.band_loot[band] as Array).size()
+	var b := Balance.active()
+	var text := sweep.play_report(b.generation_values(), b.move_speed)
+	check(arenas == sweep.generated + sweep.fallback and sizes == arenas and loot == arenas and spacing == used and runs == used
+		and text.contains("2 players") and text.contains("7–8 players") and text.contains("gravity: x0.1"),
+		"evidence: play measures per band over the used spawn slots (%d arenas, %d slot measures of %d)" % [arenas, spacing, used])
+	check(GenSweep.spread([3.0, 1.0, 2.0]) == "1 · 2 · 3" and GenSweep.spread([]) == "—", "evidence: lowest · median · highest")
+	var lines: PackedStringArray = load("res://tools/balance_report.gd").report(b, 0.97)
+	var first_round := ""
+	for line in lines:
+		if line.begins_with("round 1:"):
+			first_round = line
+	check(first_round.contains("participation %d buys" % b.participation_reward) and not first_round.contains("buys 0 of"),
+		"evidence: the balance report finds the first purchases the guaranteed reward buys (%s)" % first_round)
+
+
 ## PBZ-087 (GEN-04; generation.md "Rejections, fallback and diagnostics"): rejected candidates fall
 ## back to the validated fallback of the same seed for every player count, failures stay failures,
 ## and the diagnostics (summary, report, notices, per-stage counts, times, sweeps) say what happened.

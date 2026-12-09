@@ -12,6 +12,9 @@ extends RefCounted
 ## (signature_line) for comparison with another process's sweep (compare_lines), and reproducing
 ## every accepted arena on a second generator as a client would (reproducer); the first seed of
 ## each rejection kind and the accepted candidate that needed the most retries are reported.
+## PBZ-162 (BALANCE.md §12): what the accepted arenas offer players, per generation player band
+## (play_report): size classes against their weights, families, gravity, features and hazards,
+## spawn spacing, the run from a spawn to the main area and loot per player.
 
 const MAX_LISTED := 12
 
@@ -70,6 +73,22 @@ var stage_time_usec: Array[int] = []
 ## candidates, for investigating them.
 var detail_limit := 0
 var details: PackedStringArray = []
+## PBZ-162: per generation player band (GenSelectionStage.size_band: 2, 3–4, 5–6, 7–8): accepted
+## arenas, size classes (GenSelectionStage.SIZE_IDS order) and diameters; for the slots a match of
+## the generation player count uses (the first ones), each spawn's nearest other one and its
+## straight distance to the nearest main area point (m); loot money per player. Over
+## all bands: arenas per family, per gravity multiplier and with at least one feature or hazard of
+## each kind. Plain arrays (passed by reference).
+const BAND_NAMES := ["2", "3–4", "5–6", "7–8"]
+var band_arenas: Array[int] = [0, 0, 0, 0]
+var band_sizes: Array = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]
+var band_diameters: Array = [[], [], [], []]
+var band_spacing: Array = [[], [], [], []]
+var band_run: Array = [[], [], [], []]
+var band_loot: Array = [[], [], [], []]
+var family_arenas := {}
+var gravity_arenas := {}
+var kind_arenas := {}
 
 
 ## Options (PBZ-157): `reverse` (bool: last seed first; each seed keeps its player count),
@@ -159,6 +178,109 @@ func add(seed_value: int, players: int, result: GenResult) -> void:
 		loot_worth += LootKit.total(loot)
 		loot_budget += int(loot.get("budget", 0))
 		loot_empty += 1 if (loot.get("items", []) as Array).is_empty() else 0
+		_add_play(result.definition, players)
+
+
+## PBZ-162: the player-facing measures of one accepted arena (see band_arenas).
+func _add_play(definition: Dictionary, players: int) -> void:
+	var band := GenSelectionStage.size_band(players)
+	band_arenas[band] += 1
+	var size: Dictionary = definition.get("size", {})
+	var size_class := GenSelectionStage.SIZE_IDS.find(str(size.get("class", "")))
+	if size_class >= 0:
+		band_sizes[band][size_class] += 1
+	band_diameters[band].append(float(size.get("diameter", 0.0)))
+	_tally(family_arenas, str((definition.get("topology", {}) as Dictionary).get("family", "?")))
+	_tally(gravity_arenas, GenSelectionStage.gravity_text(float(definition.get("gravity", 1.0))))
+	var kinds := {}
+	for record: Dictionary in definition.get("features", []) + definition.get("hazards", []):
+		kinds[str(record.get("kind", "?"))] = true
+	for kind: String in kinds:
+		_tally(kind_arenas, kind)
+	# The first `players` slots are the ones a match of that size uses (the most spread ones).
+	var spots: Array = []
+	for spawn: Dictionary in definition.get("spawns", []):
+		if int(spawn.get("slot", 0)) < players:
+			spots.append(spawn["position"] as Vector3)
+	var main: Array = (definition.get("main_area", {}) as Dictionary).get("points", [])
+	for i in spots.size():
+		var a: Vector3 = spots[i]
+		var nearest := INF
+		for j in spots.size():
+			if j != i:
+				nearest = minf(nearest, Vector2(a.x, a.z).distance_to(Vector2((spots[j] as Vector3).x, (spots[j] as Vector3).z)))
+		if is_finite(nearest):
+			band_spacing[band].append(nearest)
+		var run := INF
+		for p: Vector3 in main:
+			run = minf(run, Vector2(a.x, a.z).distance_to(Vector2(p.x, p.z)))
+		if is_finite(run):
+			band_run[band].append(run)
+	band_loot[band].append(float(LootKit.total(definition.get("loot", LootKit.none()))) / maxi(players, 1))
+
+
+static func _tally(counts: Dictionary, key: String) -> void:
+	counts[key] = int(counts.get(key, 0)) + 1
+
+
+## PBZ-162: the lowest, median and highest of `values` ("—" when empty).
+static func spread(values: Array, digits := 0) -> String:
+	if values.is_empty():
+		return "—"
+	var sorted := values.duplicate()
+	sorted.sort()
+	var f := "%." + str(digits) + "f"
+	return (f + " · " + f + " · " + f) % [float(sorted[0]), float(sorted[sorted.size() / 2]), float(sorted[-1])]
+
+
+## PBZ-162 (BALANCE.md §12): the player-facing measures, one block per generation player band, then
+## families, gravity and features over all bands. `values` (BalanceConfig.generation_values()) gives
+## the configured size and gravity weights to compare with; `move_speed` turns distances into
+## seconds at the base gait.
+func play_report(values: Dictionary, move_speed: float) -> String:
+	var lines: PackedStringArray = []
+	var accepted := maxi(generated + fallback, 1)
+	for band in BAND_NAMES.size():
+		var n := band_arenas[band]
+		if n == 0:
+			continue
+		var weights := GenSelectionStage.size_weights(values, [2, 3, 5, 7][band])
+		var total := 0.0
+		for w in weights:
+			total += w
+		var sizes: PackedStringArray = []
+		for k in GenSelectionStage.SIZE_IDS.size():
+			sizes.append("%s %.0f %% (weight %.0f %%)" % [GenSelectionStage.SIZE_IDS[k], 100.0 * band_sizes[band][k] / n,
+				100.0 * weights[k] / total if total > 0.0 and k < weights.size() else 0.0])
+		lines.append("  %s players (%d arenas): %s; diameter %s m" % [BAND_NAMES[band], n, ", ".join(sizes), spread(band_diameters[band])])
+		var runs: Array = band_run[band]
+		var gaps: Array = band_spacing[band]
+		lines.append("    nearest other spawn %s m (meeting at the base gait %s s); spawn to the main area %s m (%s s); loot per player %s"
+			% [spread(gaps), spread(gaps.map(func(d: float) -> float: return d / (2.0 * move_speed)), 1), spread(runs),
+			spread(runs.map(func(d: float) -> float: return d / move_speed), 1), spread(band_loot[band])])
+	var gravity_weights: PackedFloat64Array = values.get("gravity_weights", PackedFloat64Array())
+	var multipliers: PackedFloat64Array = values.get("gravity_multipliers", PackedFloat64Array())
+	var weight_total := 0.0
+	for w in gravity_weights:
+		weight_total += w
+	var gravity: PackedStringArray = []
+	for k in multipliers.size():
+		var key := GenSelectionStage.gravity_text(multipliers[k])
+		gravity.append("x%s %.1f %% (weight %.0f %%)" % [key, 100.0 * int(gravity_arenas.get(key, 0)) / accepted,
+			100.0 * gravity_weights[k] / weight_total if weight_total > 0.0 and k < gravity_weights.size() else 0.0])
+	lines.append("  gravity: %s" % ", ".join(gravity))
+	lines.append("  families: %s" % ", ".join(_shares(family_arenas, accepted)))
+	lines.append("  arenas with each feature or hazard: %s" % ", ".join(_shares(kind_arenas, accepted)))
+	return "\n".join(lines)
+
+
+static func _shares(counts: Dictionary, total: int) -> PackedStringArray:
+	var keys := counts.keys()
+	keys.sort()
+	var out: PackedStringArray = []
+	for key: String in keys:
+		out.append("%s %.0f %%" % [key, 100.0 * int(counts[key]) / maxi(total, 1)])
+	return out
 
 
 ## PBZ-157: replaces `generator`'s stages with wrappers of the same names that run them unchanged

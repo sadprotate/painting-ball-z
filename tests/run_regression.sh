@@ -111,6 +111,8 @@ pair knock host_knock:client_knock
 # PBZ-158 (CMB-08, NET-12): a shooter pushed at 40 m/s fires from beyond the host copy's tolerance:
 # accepted near its latest accepted state; a forged origin 60 m away still refused.
 pair pushfire host_pushfire:client_pushfire
+# PBZ-161 (PERF-05, MOV-12): floods, launches, wall impacts, extreme levels at gravity x2.5 and x0.1.
+pair extreme host_extreme:client_extreme
 # PBZ-047 (CMB-13): teammates push each other with the same formula but never build a chain or eliminate.
 pair friendly host_friendly:client_friendly
 # PBZ-048 (CMB-14): a ball falling back on its shooter pushes it, interrupts its chain and never eliminates.

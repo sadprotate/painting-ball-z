@@ -537,7 +537,7 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats, user_id: Str
 			rec.grace = DODGE_GRACE_SEC + move.knockback_burst_seconds
 		rec.hspeed = minf(Vector2((s.vel as Vector3).x, (s.vel as Vector3).z).length(), maxf(float(rec.get("hspeed", 0.0)), move.move_speed) + first_kick.x)
 		rec.flags = int(s.flags)
-		rec.vcap = move.jump_speed + first_kick.y
+		rec.vcap = minf(move.jump_speed + first_kick.y, rise_limit())
 		s.vel = Vector3((s.vel as Vector3).x, minf((s.vel as Vector3).y, float(rec.vcap) * 1.5), (s.vel as Vector3).z)
 		var start: Vector3 = rec.pos
 		return "" if pos.distance_to(start) < 3.0 else "started %.1f m away from the expected position" % pos.distance_to(start)
@@ -563,7 +563,9 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats, user_id: Str
 		origin = (chain["transform"] as Transform3D) * previous
 	var horizontal := Vector2(pos.x - origin.x, pos.z - origin.z).length()
 	# PBZ-010: no sprint or stamina; PBZ-026 extends these checks for jumps, impulses, pads and portals.
-	var max_speed := move.move_speed
+	# PBZ-161: a gait above the safety envelope (an extreme Movement speed level) allows no more than
+	# the owner's simulation can move.
+	var max_speed := minf(move.move_speed, Balance.active().max_safe_speed)
 	# PBZ-018 speed envelope: the claimed horizontal speed may only rise above the gait through
 	# dodges the host paid (PBZ-016); standing on the ground it must brake. The distance moved is
 	# checked against the larger of the previous and the new allowed speed.
@@ -615,7 +617,7 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats, user_id: Str
 	# PBZ-022/026 rise envelope: the fastest upward speed possible since the previous state, falling
 	# with gravity (less any upward airflow); raised by a paid jump, an impulse, a pad or (on the
 	# ground) climbing at up to 45° at the horizontal speed.
-	var vcap_before := maxf(0.0, float(rec.get("vcap", 0.0))) + kick.y
+	var vcap_before := minf(maxf(0.0, float(rec.get("vcap", 0.0))) + kick.y, rise_limit())
 	var vcap := maxf(0.0, vcap_before - (move.gravity - lift) * dt)
 	if jumps > 0:
 		vcap = maxf(vcap, move.jump_speed)
@@ -638,6 +640,7 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats, user_id: Str
 			limit = maxf(limit, Vector2(launch.x, launch.z).length() + SPEED_TOLERANCE)
 			vcap = maxf(vcap, launch.y + SPEED_TOLERANCE)
 			rise_allowance = vcap * dt + cfg.step_height + RISE_SLACK
+	vcap = minf(vcap, rise_limit())
 	rec.vcap = vcap
 	if claimed.length() > limit:
 		claimed = claimed.limit_length(limit)
@@ -652,6 +655,14 @@ func _validate(rec: Dictionary, s: Dictionary, move: MovementStats, user_id: Str
 	if excess > 3.0 or rec.budget > 2.0:
 		return "moved %.2f m more than allowed" % (excess if excess > 3.0 else float(rec.budget))
 	return ""
+
+
+## PBZ-161 (PERF-05, MOV-12): the highest rise envelope (m/s) the host keeps for a client: the
+## owner's simulation never moves faster than max_safe_speed, so a burst of acknowledged upward
+## impulses, pads or jumps cannot leave the host accepting any rise for seconds afterwards (the
+## envelope only decays with gravity, very slowly at 0.1× gravity).
+static func rise_limit() -> float:
+	return Balance.active().max_safe_speed + SPEED_TOLERANCE
 
 
 ## PBZ-101, host: the chain of `count` portals (PortalNetwork.explain: {hops, transform}) that
@@ -774,7 +785,10 @@ static func credit_impulses(rec: Dictionary, ack: int, now_msec: int) -> Vector2
 		pending.pop_front()
 	rec.impulses = pending
 	rec.impulse_seen = ack
-	return credit
+	# PBZ-161 (PERF-05): many impulses acknowledged together never credit more than the owner's own
+	# simulation can reach (it limits every velocity to max_safe_speed).
+	var envelope := Balance.active().max_safe_speed
+	return Vector2(minf(credit.x, envelope), minf(credit.y, envelope))
 
 
 ## PBZ-024 (GAME.md §4.3, MOV-12), host: applies an external velocity change (knockback, boost) to
@@ -810,7 +824,9 @@ func apply_impulse(user_id: String, delta_v: Vector3) -> Vector3:
 	var entry: Dictionary
 	if pending.size() >= MAX_PENDING_IMPULSES:
 		entry = pending.back()  # same sequence again: acknowledged together
-		entry.credit = (entry.credit as Vector2) + credit
+		var merged := (entry.credit as Vector2) + credit
+		var envelope := Balance.active().max_safe_speed
+		entry.credit = Vector2(minf(merged.x, envelope), minf(merged.y, envelope))  # PBZ-161: bounded
 		entry.msec = Time.get_ticks_msec()
 	else:
 		rec.impulse_seq = int(rec.impulse_seq) % 255 + 1  # 1..255; 0 means none since the teleport

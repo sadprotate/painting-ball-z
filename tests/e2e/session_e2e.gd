@@ -109,7 +109,7 @@ func _ready() -> void:
 			or role_name.ends_with("_liferec") or role_name.ends_with("_shoprec") or role_name.ends_with("_genrec")
 			or role_name.ends_with("_phaserec") or role_name.ends_with("_reserve") or role_name.ends_with("_stalehost")
 			or role_name.ends_with("_gameauthz") or role_name.ends_with("_settlerec") or role_name.ends_with("_devmatch")
-			or role_name.ends_with("_load") or role_name.ends_with("_endure")):
+			or role_name.ends_with("_load") or role_name.ends_with("_endure") or role_name.ends_with("_extreme")):
 		Session.match_scene_override = TEST_MAP
 	elif role_name.ends_with("_genrec"):
 		# PBZ-114 (GEN-14, NET-06): every feature on every peer (whichever hosts generates the same
@@ -202,7 +202,7 @@ func _ready() -> void:
 			or role_name.ends_with("_liferec") or role_name.ends_with("_shoprec") or role_name.ends_with("_genrec") \
 			or role_name.ends_with("_phaserec") or role_name.ends_with("_reserve") or role_name.ends_with("_stalehost") \
 			or role_name.ends_with("_gameauthz") or role_name.ends_with("_settlerec") or role_name.ends_with("_devmatch") \
-			or role_name.ends_with("_load") or role_name.ends_with("_endure"):
+			or role_name.ends_with("_load") or role_name.ends_with("_endure") or role_name.ends_with("_extreme"):
 		Session.state_changed.connect(_load_world_without_app)
 		MatchArena.arena_requested.connect(_load_arena_without_app)  # PBZ-179: a new round's arena
 		MatchArena.arena_changed.connect(_on_arena_known)  # PBZ-088: a generated match load's arena
@@ -270,6 +270,8 @@ func _ready() -> void:
 		"client_pushfire": ok = await _client_pushfire()
 		"host_endure": ok = await _host_endure()
 		"client_endure": ok = await _client_endure()
+		"host_extreme": ok = await _host_extreme()
+		"client_extreme": ok = await _client_extreme()
 		"host_friendly": ok = await _host_friendly()
 		"client_friendly": ok = await _client_friendly()
 		"host_self": ok = await _host_self()
@@ -4912,6 +4914,229 @@ func _client_endure() -> bool:
 	Session.acknowledge_failure()
 	await get_tree().create_timer(1.5).timeout
 	_mark("endure_client_menu", var_to_str(_endure_sample("menu after", "menu", true)))
+	return true
+
+
+# --- PBZ-161: extreme force, speed and gravity across the network (PERF-05, MOV-12) ---------------
+
+## PBZ-161: impulses the host sends to the client in one frame (more than MAX_PENDING_IMPULSES).
+const EXTREME_FLOOD := 100
+## PBZ-161: the client's place on the bunny-hop lane before each phase, and the host's, 35 m west.
+const EXTREME_CLIENT_POS := Vector3(5, 0, 36)
+const EXTREME_HOST_POS := Vector3(-30, 0, 36)
+## PBZ-161: the phases run at each arena gravity, in order (the client reports its position after each).
+const EXTREME_PHASES := ["flood", "launch", "wall", "force", "resist", "walk"]
+
+
+## PBZ-161: this peer's arena gravity multiplier for every character and paintball (fixture: in a
+## match it is the generated arena's, the same on every peer).
+func _extreme_gravity(g: float) -> void:
+	WorldSync.world.gravity_multiplier = g
+	for user: String in WorldSync.players:
+		(WorldSync.players[user] as PlayerCharacter).refresh_movement_stats(Builds.levels_of(user), WorldSync.world.gravity_multiplier_value())
+
+
+## PBZ-161 (PERF-05, MOV-12): at the highest and the lowest arena gravity of the table the host
+## drives the client to the limits, from rest on the bunny-hop lane each time:
+## - flood: 100 impulses in one frame, ±60 m/s in pairs on two axes (every tenth requested at 10^9
+##   m/s and limited), then nonfinite ones (refused);
+## - launch: 120 m/s up (the client limits it to the 100 m/s envelope), a second later 180 m/s down;
+## - wall: 120 m/s east into the perimeter wall;
+## - force: a real shot at the largest storable Knockback level against Resistance 0;
+## - resist: a real shot against the largest storable Resistance level (a negligible push);
+## - walk: the client walks east at the largest storable Movement speed level.
+## Pass: every change sent finite and within max_impact_delta_v, the pending list at the cap and
+## never above it, the host's rise envelope within the safety envelope after the flood; after each
+## phase the client at rest inside the arena, its own position and the host's view equal (10 cm),
+## never eliminated, no correction; the client applied exactly what the host sent and every velocity
+## it simulated stayed finite and within max_safe_speed.
+func _host_extreme() -> bool:
+	if not await _host_until_active(): return false
+	var b := Balance.active()
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var mine := Session.local_user_id()
+	var client := ""
+	for user: String in Session.roster:
+		if user != mine:
+			client = user
+	var proxy := WorldSync.players[client] as PlayerCharacter
+	var sent: Array = []  # every velocity change sent to the client, in order
+	var knocks: Array = []
+	var hits := {count = 0}
+	Combat.knocked.connect(func(attacker: String, target: String, dv: Vector3) -> void:
+		if attacker == mine and target == client:
+			knocks.append(dv)
+			sent.append(dv))
+	Projectiles.flight_ended.connect(func(user: String, _seq: int, result: Dictionary) -> void:
+		if user == mine and str(result.get("target", "")) == client:
+			hits.count = int(hits.count) + 1)
+	var watch := {respawning = false, finite = true, top = 0.0}
+	var watcher := func() -> void:
+		watch.respawning = bool(watch.respawning) or Respawns.is_respawning(client)
+		watch.finite = bool(watch.finite) and proxy.global_position.is_finite()
+		watch.top = maxf(float(watch.top), proxy.global_position.y)
+	get_tree().physics_frame.connect(watcher)
+	var corrections := int(WorldSync.stats.corrections)
+	var clamps := int(WorldSync.stats.impulse_clamps)
+	var knock_clamps := int(Combat.stats.knockback_clamps)
+	var g_low := b.gravity_multipliers[0]
+	var g_high := b.gravity_multipliers[0]
+	for m in b.gravity_multipliers:
+		g_low = minf(g_low, m)
+		g_high = maxf(g_high, m)
+	var pending_peak := 0
+	var vcap_peak := 0.0
+	var ok := true
+	for gi in 2:
+		var g: float = [g_high, g_low][gi]
+		_extreme_gravity(g)
+		_mark("extreme_g%d" % gi, str(g))
+		await _mark_wait("extreme_g%d_set" % gi, 30)
+		for phase: String in EXTREME_PHASES:
+			var tag := "%d_%s" % [gi, phase]
+			var label := "extreme x%s %s" % [g, phase]
+			Combat.chains.interrupt(mine)  # fixture: the five-hit rule must not eliminate the target here
+			var host_levels := HITS_LEVELS.duplicate()
+			if phase == "force":
+				host_levels[BalanceIds.Upgrade.KNOCKBACK] = Builds.MAX_STORED_LEVEL
+			Builds.set_levels(mine, host_levels)
+			var client_levels := {}
+			if phase == "resist":
+				client_levels[BalanceIds.Upgrade.RESISTANCE] = Builds.MAX_STORED_LEVEL
+			elif phase == "walk":
+				client_levels[BalanceIds.Upgrade.MOVE_SPEED] = Builds.MAX_STORED_LEVEL
+			Builds.set_levels(client, client_levels)
+			Markers.host_refill(mine)
+			WorldSync.teleport_player(mine, EXTREME_HOST_POS, -PI / 2.0)
+			WorldSync.teleport_player(client, EXTREME_CLIENT_POS, -PI / 2.0 if phase == "walk" else PI / 2.0)
+			if not await _step("%s: client at rest on the lane" % label, func() -> bool:
+					return proxy.global_position.distance_to(EXTREME_CLIENT_POS) < 0.1 and proxy.velocity.length() < 0.05, 5): return false
+			await get_tree().create_timer(0.3).timeout  # the new builds reach the client
+			match phase:
+				"flood":
+					for i in EXTREME_FLOOD:
+						var axis := Vector3.RIGHT if (i / 2) % 2 == 0 else Vector3.UP
+						var size := 1.0e9 if i % 10 == 9 else b.max_impact_delta_v
+						var dv := WorldSync.apply_impulse(client, axis * size * (1.0 if i % 2 == 0 else -1.0))
+						if dv != Vector3.ZERO:
+							sent.append(dv)
+						pending_peak = maxi(pending_peak, (WorldSync._records[client].impulses as Array).size())
+					var refused := WorldSync.apply_impulse(client, Vector3(NAN, 0, 0)) == Vector3.ZERO \
+						and WorldSync.apply_impulse(client, Vector3(0, INF, 0)) == Vector3.ZERO
+					ok = await _step("%s: nonfinite impulses refused" % label, func() -> bool: return refused, 1) and ok
+					if not await _step("%s: every impulse acknowledged" % label, func() -> bool:
+							return (WorldSync._records[client].impulses as Array).is_empty(), 5): return false
+					vcap_peak = maxf(vcap_peak, float(WorldSync._records[client].get("vcap", 0.0)))
+				"launch":
+					for i in 2:
+						sent.append(WorldSync.apply_impulse(client, Vector3(0, b.max_impact_delta_v, 0)))
+					await get_tree().create_timer(1.0).timeout
+					for i in 3:
+						sent.append(WorldSync.apply_impulse(client, Vector3(0, -b.max_impact_delta_v, 0)))
+				"wall":
+					for i in 2:
+						sent.append(WorldSync.apply_impulse(client, Vector3(b.max_impact_delta_v, 0, 0)))
+				"force", "resist":
+					var before_hits := int(hits.count)
+					var before_knocks := knocks.size()
+					var seq := await _fire_once(me, func() -> void: _aim_ballistic(me, proxy.global_position + Vector3.UP * CHAINS_TORSO))
+					if not await _step("%s: the shot hit the client" % label, func() -> bool: return seq >= 0 and int(hits.count) > before_hits, 4): return false
+					await get_tree().create_timer(0.2).timeout
+					if phase == "force":
+						var dv: Vector3 = knocks[-1] if knocks.size() > before_knocks else Vector3.ZERO
+						_log("%s: pushed %s (%.3f m/s)" % [label, str(dv), dv.length()])
+						ok = await _step("%s: the impact limited to max_impact_delta_v" % label, func() -> bool:
+								return knocks.size() == before_knocks + 1 and dv.is_finite() and absf(dv.length() - b.max_impact_delta_v) < 0.001, 1) and ok
+					else:
+						var raw := b.impact_delta_v(0, Builds.MAX_STORED_LEVEL)
+						_log("%s: impact %s m/s, nothing sent" % [label, str(raw)])
+						ok = await _step("%s: a negligible push, positive, never sent" % label, func() -> bool:
+								return knocks.size() == before_knocks and raw > 0.0 and is_finite(raw), 1) and ok
+				"walk":
+					_mark("extreme_walk_%d" % gi)
+					await _mark_wait("extreme_walked_%d" % gi, 30)
+			if not await _step("%s: the client comes to rest on the floor" % label, func() -> bool:
+					return proxy.velocity.length() < 0.05 and absf(proxy.global_position.y) < 0.3, 20): return false
+			await get_tree().create_timer(0.5).timeout
+			_mark("extreme_where_%s" % tag)
+			var where := (await _mark_wait("extreme_here_%s" % tag, 30)).split(",")
+			var own := Vector3(float(where[0]), float(where[1]), float(where[2])) if where.size() == 3 else Vector3.INF
+			_log("%s: client at %s by its own simulation, %s in the host's view; highest %.1f m so far" % [label, str(own), str(proxy.global_position), float(watch.top)])
+			ok = await _step("%s: the client's own position and the host's view agree, inside the arena" % label, func() -> bool:
+					return own.distance_to(proxy.global_position) < 0.1 and WorldSync.world.classify(own) == MatchWorld.Zone.INSIDE, 1) and ok
+	get_tree().physics_frame.disconnect(watcher)
+	_mark("extreme_done")
+	var report: Variant = str_to_var(await _mark_wait("extreme_report", 30))
+	if not report is Dictionary:
+		return await _step("extreme: the client's report", func() -> bool: return false, 1)
+	var applied: PackedStringArray = (report as Dictionary).get("applied", PackedStringArray())
+	# An impulse the envelope limited changes the velocity less than it asked (the change applied is
+	# reported); every other one exactly as sent.
+	var applied_ok := applied.size() == sent.size()
+	var sent_ok := true
+	var limited := 0
+	for i in sent.size():
+		var dv: Vector3 = sent[i]
+		sent_ok = sent_ok and dv.is_finite() and dv.length() <= b.max_impact_delta_v + 0.001 and dv != Vector3.ZERO
+		if i < applied.size():
+			var parts := applied[i].split(",")
+			var got := Vector3(float(parts[0]), float(parts[1]), float(parts[2])) if parts.size() == 4 else Vector3.INF
+			var was_limited := parts.size() == 4 and parts[3] == "1"
+			limited += 1 if was_limited else 0
+			var same := got.distance_to(dv) < 0.001 if not was_limited else (got.is_finite() and got.length() <= dv.length() + 0.001)
+			if not same:
+				_log("extreme: change %d sent %s, applied %s" % [i, str(dv), applied[i]])
+			applied_ok = applied_ok and same
+	_log("extreme: sent %d changes, client applied %d (%d limited by the envelope); pending peak %d (cap %d); rise envelope after the floods %.2f m/s (limit %.2f); impulse clamps +%d, knockback clamps +%d; client report %s; corrections %d -> %d; highest %.1f m"
+		% [sent.size(), applied.size(), limited, pending_peak, WorldSync.MAX_PENDING_IMPULSES, vcap_peak, WorldSync.rise_limit(), int(WorldSync.stats.impulse_clamps) - clamps,
+		int(Combat.stats.knockback_clamps) - knock_clamps, str({top = report.get("top"), high = report.get("high"), nonfinite = report.get("nonfinite"), clamps = report.get("clamps")}),
+		corrections, int(WorldSync.stats.corrections), float(watch.top)])
+	ok = await _step("extreme: every change finite and within max_impact_delta_v; the client applied exactly them", func() -> bool:
+			return sent_ok and applied_ok, 1) and ok
+	ok = await _step("extreme: the pending list reached its cap and never more; the rise envelope within the safety envelope", func() -> bool:
+			return pending_peak == WorldSync.MAX_PENDING_IMPULSES and vcap_peak <= WorldSync.rise_limit() + 0.001, 1) and ok
+	ok = await _step("extreme: the requested 10^9 m/s impulses limited (20) and both extreme Knockback hits clamped", func() -> bool:
+			return int(WorldSync.stats.impulse_clamps) - clamps == 20 and int(Combat.stats.knockback_clamps) - knock_clamps >= 2, 1) and ok
+	ok = await _step("extreme: the client's simulation finite and within max_safe_speed; never eliminated; no correction", func() -> bool:
+			return (int(report.get("nonfinite", 1)) == 0 and float(report.get("top", INF)) <= b.max_safe_speed + 0.001 and bool(watch.finite)
+				and not bool(watch.respawning) and int(WorldSync.stats.corrections) == corrections), 1) and ok
+	return ok
+
+
+func _client_extreme() -> bool:
+	if not await _client_until_active(): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var applied := PackedStringArray()  # the change each impulse made and whether the envelope limited it
+	me.impulsed.connect(func(dv: Vector3, clamped: bool) -> void: applied.append("%.5f,%.5f,%.5f,%d" % [dv.x, dv.y, dv.z, int(clamped)]))
+	var watch := {top = 0.0, high = 0.0, nonfinite = 0}
+	var watcher := func() -> void:
+		watch.top = maxf(float(watch.top), me.velocity.length())
+		watch.high = maxf(float(watch.high), me.global_position.y)
+		if not (me.velocity.is_finite() and me.global_position.is_finite()):
+			watch.nonfinite = int(watch.nonfinite) + 1
+	get_tree().physics_frame.connect(watcher)
+	var clamps := me.safety_clamps
+	for gi in 2:
+		var g := float(await _mark_wait("extreme_g%d" % gi, 120))
+		_extreme_gravity(g)
+		_mark("extreme_g%d_set" % gi)
+		for phase: String in EXTREME_PHASES:
+			if phase == "walk":
+				await _mark_wait("extreme_walk_%d" % gi, 120)
+				me.input.move = Vector2(0, 1)
+				await get_tree().create_timer(0.3).timeout
+				me.input.move = Vector2.ZERO
+				_mark("extreme_walked_%d" % gi)
+			await _mark_wait("extreme_where_%d_%s" % [gi, phase], 120)
+			var at := me.global_position
+			_mark("extreme_here_%d_%s" % [gi, phase], "%.4f,%.4f,%.4f" % [at.x, at.y, at.z])
+	await _mark_wait("extreme_done", 120)
+	await get_tree().create_timer(0.5).timeout
+	get_tree().physics_frame.disconnect(watcher)
+	_mark("extreme_report", var_to_str({applied = applied, top = watch.top, high = watch.high, nonfinite = watch.nonfinite,
+		clamps = me.safety_clamps - clamps}))
 	return true
 
 

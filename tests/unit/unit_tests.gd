@@ -1815,6 +1815,86 @@ func test_impulse_credit() -> void:
 	check(is_equal_approx(limit, gait + WorldSync.SPEED_TOLERANCE + 5.0), "credit: knockback raises the envelope by its horizontal size")
 
 
+## PBZ-161 (PERF-05, MOV-12): extreme speed, force, resistance and gravity stay finite and bounded.
+## Movement values at every arena gravity and at extreme purchased levels; arena multipliers outside
+## the table limited to it; paintball flight at the gravity extremes and the fastest barrel finite
+## and ended by its lifetime; a player state at the envelope round-trips within its precision and a
+## nonfinite one is refused; a flood of acknowledged impulses credits at most the envelope.
+func test_extreme_stability() -> void:
+	var b := Balance.active()
+	var envelope := b.max_safe_speed
+	var table := b.gravity_multipliers
+	var g_low := table[0]
+	var g_high := table[0]
+	for m in table:
+		g_low = minf(g_low, m)
+		g_high = maxf(g_high, m)
+	# Movement values: every gravity of the table, every upgrade at the same extreme level.
+	var bad := PackedStringArray()
+	for g: float in table:
+		for level: int in [0, 4, 38, 1000000, Builds.MAX_STORED_LEVEL]:
+			var raw := {}
+			for id: int in BalanceIds.Upgrade.values():
+				raw[id] = level
+			var stats := MovementStats.resolve(b, Builds.sanitize(raw), g)
+			for prop in stats.get_property_list():
+				if (prop.type == TYPE_FLOAT or prop.type == TYPE_INT) and not is_finite(float(stats.get(prop.name))):
+					bad.append("%s (gravity %s, level %d)" % [prop.name, g, level])
+			if not (is_equal_approx(stats.gravity, b.gravity * g) and stats.move_speed > 0.0 and stats.jump_speed > 0.0
+					and stats.dodge_cooldown > 0.0 and stats.jump_charges <= 3 and stats.dodge_charges <= 3):
+				bad.append("values (gravity %s, level %d)" % [g, level])
+	check(bad.is_empty(), "extreme: movement values finite and valid at every arena gravity and extreme levels %s" % str(bad))
+	# Arena multipliers outside the table never reach physics.
+	var map := MatchWorld.new()
+	var limited := true
+	for raw_g: float in [NAN, INF, -INF, -1.0, 0.0, 1e-9, 1e9, g_low * 0.5, g_high * 2.0]:
+		map.gravity_multiplier = raw_g
+		var v := map.gravity_multiplier_value()
+		limited = limited and is_finite(v) and v >= g_low and v <= g_high
+	map.free()
+	check(limited, "extreme: arena gravity multipliers outside the table are limited to it (%s to %s)" % [g_low, g_high])
+	# Paintballs at the gravity extremes and the fastest barrel, straight up, level, straight down.
+	var fastest := b.barrel_speeds[b.barrel_speeds.size() - 1]
+	var flight_ok := true
+	for g: float in [g_low, g_high]:
+		var gv := Ballistics.gravity(b, g)
+		for dir: Vector3 in [Vector3.UP, Vector3(0, 0, -1), Vector3(1, -1, 0), Vector3.DOWN]:
+			var v0 := Ballistics.launch_velocity(dir, fastest)
+			var t := 0.0
+			while t <= b.projectile_lifetime:
+				var p := Ballistics.position_at(Vector3(0, 1.5, 0), v0, gv, t)
+				var v := Ballistics.velocity_at(v0, gv, t)
+				flight_ok = flight_ok and p.is_finite() and v.is_finite() and v.length() <= fastest + gv.length() * b.projectile_lifetime + 0.001
+				t += 0.25
+			var reach := Ballistics.ground_range(v0, gv, 1.5, b.projectile_lifetime)
+			flight_ok = flight_ok and is_finite(reach) and reach <= fastest * b.projectile_lifetime + 0.001
+	check(flight_ok, "extreme: paintball flight finite at gravity x%s and x%s with the fastest barrel (%s m/s), ended by the %s s lifetime"
+		% [g_low, g_high, fastest, b.projectile_lifetime])
+	# Player state at the envelope: within half-precision; beyond the encodable range limited; nonfinite refused.
+	var state := {order = 1, seq = 7, tp = 0, t = 1000, pos = Vector3(-9999.5, 9999.25, 4321.125), vel = Vector3(envelope, -envelope, envelope),
+		yaw = 1.0, pitch = 0.2, flags = 0, jump = 0, land = 0, land_strength = 0.0, action_seq = 0}
+	var back := PlayerStateCodec.decode(PlayerStateCodec.encode(state))
+	var round_ok := not back.is_empty() and (back.pos as Vector3) == (state.pos as Vector3) and (back.vel as Vector3).distance_to(state.vel) < 0.1
+	state.vel = Vector3(1e30, -1e30, 0)
+	back = PlayerStateCodec.decode(PlayerStateCodec.encode(state))
+	round_ok = round_ok and not back.is_empty() and (back.vel as Vector3).is_finite()
+	state.vel = Vector3(NAN, 0, 0)
+	round_ok = round_ok and PlayerStateCodec.decode(PlayerStateCodec.encode(state)).is_empty()
+	state.vel = Vector3.ZERO
+	state.pos = Vector3(0, INF, 0)
+	round_ok = round_ok and PlayerStateCodec.decode(PlayerStateCodec.encode(state)).is_empty()
+	check(round_ok, "extreme: a state at the envelope round-trips within 0.1 m/s; beyond the range finite; nonfinite refused")
+	# A flood of acknowledged impulses: at most the envelope, on both axes; the rise envelope bounded.
+	var pending: Array = []
+	for i in WorldSync.MAX_PENDING_IMPULSES:
+		pending.append({seq = i + 1, credit = Vector2(b.max_impact_delta_v, b.max_impact_delta_v), msec = 1000 + i})
+	var rec := {impulses = pending, impulse_seq = WorldSync.MAX_PENDING_IMPULSES, impulse_seen = 0}
+	var credit := WorldSync.credit_impulses(rec, WorldSync.MAX_PENDING_IMPULSES, 1100)
+	check(credit == Vector2(envelope, envelope) and (rec.impulses as Array).is_empty()
+		and is_equal_approx(WorldSync.rise_limit(), envelope + WorldSync.SPEED_TOLERANCE),
+		"extreme: %d acknowledged impulses credit at most the envelope %s (credit %s)" % [WorldSync.MAX_PENDING_IMPULSES, envelope, str(credit)])
+
+
 ## PBZ-025 (MOV-13): positions below or beside the arena are the void (gameplay elimination), above
 ## it open sky, nonfinite or beyond the technical limit invalid (technical recovery); the host's
 ## stuck and malformed-state timers run on its own clock and reset on a usable state.

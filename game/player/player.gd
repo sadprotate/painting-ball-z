@@ -998,7 +998,10 @@ func apply_impulse(delta_v: Vector3) -> Vector3:
 	var clamped := not dv.is_equal_approx(delta_v) or not velocity.is_equal_approx(wanted)
 	if clamped:
 		safety_clamps += 1
-		AppLog.warn("movement", "Impulse limited by the safety envelope (%.1f m/s requested, speed %.1f m/s)." % [delta_v.length(), velocity.length()])
+		var now := Time.get_ticks_msec()
+		if now - _clamp_logged_msec > 1000:  # PBZ-161: a flood of limited impulses logs once a second
+			_clamp_logged_msec = now
+			AppLog.warn("movement", "Impulse limited by the safety envelope (%.1f m/s requested, speed %.1f m/s)." % [delta_v.length(), velocity.length()])
 	if Vector2(dv.x, dv.z).length() > 0.01:
 		_impulse_burst = stats.knockback_burst_seconds
 		bunny_hop_left = 0.0  # the knockback burst governs the ground speed now

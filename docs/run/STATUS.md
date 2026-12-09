@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`162/177 completed | 91.5% | 0 in progress | 0 blocked | 15 pending | human validation pending: 135 tasks`
+`163/177 completed | 92.1% | 0 in progress | 0 blocked | 14 pending | human validation pending: 136 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 162 | |
+| Completed | 163 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 15 | Includes deferred tasks |
+| Pending (remaining) | 14 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 135 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 136 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | The F3 layout failure (`ui_layout_probe` 7 FAIL since PBZ-127) is fixed by PBZ-152 (Known issues) |
-| Overall completion | 91.5% | |
+| Overall completion | 92.1% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M10 |
-| Current task | PBZ-161 |
-| Last completed task | PBZ-160 |
-| Next eligible task | PBZ-161 |
+| Current task | PBZ-162 |
+| Last completed task | PBZ-161 |
+| Next eligible task | PBZ-162 |
 | Latest checkpoint commit | M06 checkpoint (recorded with PBZ-113; regression on `fa1403d`, pushed with PBZ-112 at `ef37335`; Milestones "M06") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -57,9 +57,9 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M07 | Multiplayer recovery and integration | 12 | 12 | 100.0% |
 | M08 | Presentation, art and interface | 21 | 21 | 100.0% |
 | M09 | Audio and effects | 8 | 8 | 100.0% |
-| M10 | Developer tools and performance | 12 | 9 | 75.0% |
+| M10 | Developer tools and performance | 12 | 10 | 83.3% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **162** | **91.5%** |
+| **Total** | | **177** | **163** | **92.1%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -238,8 +238,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-157 | M10 | PBZ-156 | PERF-07, GEN-01, GEN-04 | completed | 6680 arenas (4680 standard incl. 3180 distinct; 2000 forced fallbacks): 0 failed, 0 standard fallbacks; 2500 identical across processes in reverse order; 1500 reproductions matched; 24 rejections each a correct contract rejection; arena_load_probe longest frame 107-274 ms; unit test_gen_diagnostics PASS; compile 341/0 | `fdf9a5c` | Identity on a second machine (--compare): HUMAN TEST REQUIRED; GPU node building on the slowest arenas: HUMAN TEST REQUIRED |
 | PBZ-158 | M10 | PBZ-157 | PERF-01, EQ-12, GEN-16 | completed | e2e load group (8 players, ENet, one PC, E2E_MAX_FPS=60) PASS: 1971 shots resolved once, flights/balls/pools bounded, splats faded, nodes = first-use pools; host step 27.2 -> 6.3 ms after hit-test culling (unit test_pose_culling PASS); pushfire pair PASS; fire pair PASS; unit 218/218; compile 341/0 | `6e4d2a2` | eight PCs over EOS at maximum fire rate: HUMAN TEST REQUIRED; GPU frame time NOT RUN (headless only; HUMAN TEST REQUIRED); eight-player shots soak unreliable receipt at one client (known issue) |
 | PBZ-159 | M10 | PBZ-158 | PERF-02, PERF-03 | completed | render_load_probe (new, regression render_load) PASS: seeds 4100 and 868 (8 portals each, 1920x1080 view); portal views within budget/cap, one pass-through at most, no recursion, freed at off; extra render targets 13/51/100 % of the screen at low/medium/high; dense effects (8 top auras, full paint) 1.16-1.23 ms CPU frame, pools bounded and faded, no collider, nodes back to baseline | `9446b06` | GPU time per portal-view and effects level at 1920x1080: HUMAN TEST REQUIRED (headless only) |
-| PBZ-160 | M10 | PBZ-159 | PERF-04 | completed | ENet pair endure (new, regression) PASS: 20 maps + 11 endless arenas on one full-feature arena; nodes, objects, resources, orphans, timers, tweens, connections flat on both peers; memory +0.10 MB / 18 maps; no autoload or static container growing; menu after = before + voice pool | (this commit) | hours-long sessions and real EOS: HUMAN TEST REQUIRED |
-| PBZ-161 | M10 | PBZ-160 | PERF-05, MOV-12 | pending | — | — | — |
+| PBZ-160 | M10 | PBZ-159 | PERF-04 | completed | ENet pair endure (new, regression) PASS: 20 maps + 11 endless arenas on one full-feature arena; nodes, objects, resources, orphans, timers, tweens, connections flat on both peers; memory +0.10 MB / 18 maps; no autoload or static container growing; menu after = before + voice pool | `0c20cd4` | hours-long sessions and real EOS: HUMAN TEST REQUIRED |
+| PBZ-161 | M10 | PBZ-160 | PERF-05, MOV-12 | completed | unit test_extreme_stability (new) PASS; ENet pair extreme (new, regression) PASS at gravity x2.5 and x0.1: floods, launches, wall, extreme Knockback/Resistance/Speed levels, 216 changes applied, pending cap 64, rise envelope 100.31 <= 100.5, no correction; fix: host credit, rise envelope and gait capped at the safety envelope; regression knock, pushfire, falls, plat_gen, portal_gen, movement group, unit 219/219, compile 341 PASS | (this commit) | real EOS and player-made extremes in real matches: HUMAN TEST REQUIRED |
 | PBZ-162 | M10 | PBZ-161 | ECO-01, PERF-07 | pending | — | — | — |
 | PBZ-163 | M10 | PBZ-162 | PERF-06 | pending | — | — | — |
 | PBZ-164 | M11 | PBZ-163 | BASE-05 | pending | — | — | — |
@@ -432,6 +432,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-158 | PERF-01, EQ-12, GEN-16 | Eight-player maximum fire-rate load (e2e `load` group: host + seven clients, local ENet, one PC, headless, `E2E_MAX_FPS=60`; generated portal-heavy arena, tier 6 electric feed at 20 shots/s, two bursts of 9.5 s) PASS: 1971 shots accepted, 19 refused (all RESPAWNING, 21 eliminations), 1971 results with none lost or duplicated, 280 through portals; at most 186 flights (2048) and 181 drawn balls (768); host frame p99 46.6 ms, max 190.8 ms, physics 59.9 ticks/s; clients p99 20.5–23.6 ms; host projectile step 6.28 ms (worst 34.6); host 51.4 → 132.4 kB/s sent; memory +1.5 MB; splat pool full at 512 and every splat faded on every peer 62 s later, no new orphan, nodes left = first-use pools (census). Found and fixed: the host's hit test posed every player for every ball (step 27.2 ms, physics 16.5–29.5 ticks/s, shots refused as too old): unit `test_pose_culling` (new) PASS; and pushed shooters' shots refused as BAD_ORIGIN: e2e `pushfire` pair (new) PASS (2 of 35 accepted near the latest state, forged origin refused). `fire` pair PASS; four-player impaired `shots` PASS; eight-player `shots` soak: host side PASS, one client's unreliable receipt 56.6 % (known issue). Full unit suite 218/218 PASS; compile probe 341 files, 0 failed. GPU frame time NOT RUN (headless only; HUMAN TEST REQUIRED); eight PCs over EOS: HUMAN TEST REQUIRED |
 | PBZ-159 | PERF-02, PERF-03 | `render_load_probe` (new; regression `render_load`) PASS on seeds 4100 and 868 at 8 players with portals forced (8 portals each), arenas built at the high effects level, 1920 × 1080 view, headless, i5-7600K. Portal views over 48 camera positions per level: within budget and cap, at most one pass-through view, no recursion, all freed at off; worst extra render targets 0 / 0.26 / 1.05 / 2.07 Mpx (0 / 13 / 51 / 100 % of the screen; bounds 0 / 18 / 92 / 265 %) at off / low / medium / high, up to 5 extra scene passes at high; planning 0.07–0.09 ms mean, max 0.22. Dense effects per level (eight Super God Man! auras, ten hits each, splat pool filled to twice its budget at 2,500–7,500/s): uncapped CPU frame 1.16–1.23 ms (characters alone 1.01–1.07, arena alone 0.14–0.18); pools at their budgets, faded to zero, colliders unchanged, nodes back to the baseline exactly, memory returns. Found while building it: Godot's TIME_PROCESS monitor is the worst frame of each second (the e2e load's text was relabelled in the PBZ-158 commit) and headless frames sleep 6.9 ms. GPU time per level NOT RUN (headless only): HUMAN TEST REQUIRED |
 | PBZ-160 | PERF-04 | ENet pair `endure` (new; regression) PASS: ten maps, a continuation of ten more and eleven endless arenas (the same full-feature arena, both players firing), 3 min 41 s. On both peers after warm-up: nodes (host 845, client 849; 77 outside the arena), objects (4,256–4,260), resources (585), orphans (0), Timer nodes (5), tweens (0) and connections (177) flat; memory +0.10 MB over 18 maps and +0.05 MB over 9 endless arenas; none of 179 autoload and 22 class static containers growing (AppLog and chat histories within their caps of 100; CycleResults steps once at the first cycle's end); main menu after = before plus the 32-voice pool, the same 139 connections. Test-side findings fixed: the first sample waits for the autoloads' deferred connections; samples packed (a dictionary per sample had looked like a 0.04 MB-per-map leak). Hours-long sessions and real EOS: HUMAN TEST REQUIRED |
+| PBZ-161 | PERF-05, MOV-12 | Unit `test_extreme_stability` (new) PASS: movement values finite at every arena gravity and levels up to 2147483647; out-of-table multipliers limited; paintball flight finite at x0.1/x2.5 with the fastest barrel; envelope state round trip, nonfinite refused; 64 acknowledged 60 m/s impulses credit at most 100 m/s. ENet pair `extreme` (new; regression) PASS at x2.5 and x0.1: 100-impulse floods, 120 m/s launches and 180 m/s slams, 120 m/s into the perimeter wall, real shots at the largest Knockback and Resistance levels, a walk at the largest Movement speed level; 216 changes sent and applied (5 limited by the client's envelope), pending peak 64 = cap, rise envelope 100.31 m/s (limit 100.5), 20 impulse and 2 knockback clamps, client top speed 100.00001 m/s, nothing nonfinite, host view within 1 mm after every phase, no correction, no elimination. Fixed: the host's credit and rise envelope uncapped (about 1,500 m/s after the flood) and the distance check unbounded at an extreme speed level, both now capped at the safety envelope; limited-impulse warnings rate-limited. Regression after the fix: unit 219/219, compile 341/341, player_probe 0 failures, pairs knock, pushfire, falls, plat_gen, portal_gen PASS, impaired four-player movement group PASS (0 corrections). Real EOS: HUMAN TEST REQUIRED |
 | PBZ-125, PBZ-138 to PBZ-141, PBZ-180 | (see ledger) | Evidence recorded in the task ledger rows |
 
 ## Technical decisions
@@ -580,6 +581,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-158 | The host's hit test culls players with a conservative box (recorded feet positions grown by the farthest pose extent and the ball's radius) before posing them, instead of a lower hit-test rate or coarser volumes. A shot origin is also accepted near the owner's latest accepted state (`WorldSync.reported_motion`), instead of a wider base tolerance. Eight-process load measurements cap headless frame rates at 60 (`E2E_MAX_FPS`). Step timing counters kept for diagnostics | Measured: the host's projectile step took 27.2 ms with eight players firing (physics 16.5–29.5 ticks/s), 6.3 ms after culling with identical results (unit `test_pose_culling`); a pushed shooter's shots were refused as BAD_ORIGIN while the forged-origin refusal still holds (combat.md "Maximum fire-rate load") |
 | PBZ-159 | Portal rendering and dense effects are profiled by a single headless process through a SubViewport the size of the target screen (`render_load_probe`) instead of another eight-process group, and frames are timed by the wall clock with no frame limit and no headless frame sleep instead of the engine's TIME_PROCESS monitor. The GPU cost of each portal-view level is reported as the render targets it asks for (observed worst and bound) and left to the playtest | View planning depends on the screen and camera, not the network; TIME_PROCESS holds the worst frame of each second, and a headless process sleeps 6.9 ms a frame; the owner uses this PC for games, so runs are headless (no GPU measurement) |
 | PBZ-160 | Endurance measured on one repeated full-feature arena (one-slot rotation and endless choice) instead of random arenas, so counts must be equal rather than similar; growth judged by the last three samples against the first three after two warm-up samples; bounded logs accepted only within their documented caps | Random arenas change node and object counts by hundreds per map and would hide a small leak; the full-feature arena exercises every feature's cleanup |
+| PBZ-161 | The host's impulse credit, rise envelope and distance-check gait are capped at the safety envelope (`max_safe_speed`, plus `SPEED_TOLERANCE` for the rise) | The owner's simulation can never exceed it, so the cap rejects nothing legitimate while closing a window in which a burst of acknowledged pushes let the host accept any rise for minutes |
 
 ## Outstanding questions
 

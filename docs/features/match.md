@@ -67,7 +67,7 @@ Actual implementation. Intended rules: GAME.md §3 (session flow) and §§4–6,
 
 **Recovery:** StateSync section `match_phases` (version 1, session scope, depends on `session` and `game_ids`).
 - While a recovery freezes the session (host transfer, migration, restoring), the timer pauses on the host (`pause`/`resume`, published) and on each client, from that client's own estimate of the phase's end in its own clock (`_local_end`, kept while the host clock is known).
-- A client that takes over (`_take_over`) continues the phase from its own estimate of the time left. It uses the captured value only if the capture is newer than its replica, and never an older capture. The timer stays paused until the freeze ends. A transfer or migration therefore neither restarts nor skips a phase; only the delay before the loss was detected counts against it.
+- A client that takes over (`_take_over`) continues the phase from its own estimate of the time left. It uses the captured value only if the capture is newer than its replica, and never an older capture. The timer stays paused until the freeze ends. A transfer or migration therefore neither restarts nor skips a phase; only the delay before the loss was detected counts against it (PBZ-115: locally about 9.5 s for a killed host; a phase shorter than that ends on the clients' estimates and the new host continues with the next one; recovery.md "Phase timers, shop ready state and results").
 - The new host's own clock replaces the old host's (`_adopt_clock`); the next replication gives every client the new deadline.
 - PBZ-097: a phase without a deadline (ENDLESS) holds its stopwatch instead (`hold`/`release`, published): `base_ms` is the time it had run when it (re)started at `started_at`, `held_ms` its value while held. A client tracks the stopwatch's start in its own clock (`_local_start`) and holds its own estimate while frozen. A new host continues it from its own hold, else the capture, as the base of a stopwatch started on its own clock, so a host whose process clock is younger than the phase continues it too (stamps never go below 0). Shots are compared with `began_at()` (the start less the base).
 - Reconnecting clients receive the current phase with the other replicated state. Session end resets the machine.
@@ -97,7 +97,7 @@ Each peer computes it; nothing extra is sent. A rider's state carries the arena 
   - the client saw the same phases with its timers within 0.3 s;
   - return to the lobby ends the match on both.
   Results: docs/run/STATUS.md "Focused tests".
-- Recovery of a running phase across a real host change: unit-tested here; the M07 recovery tasks verify it end to end (with real players: HUMAN TEST REQUIRED).
+- Recovery of a running phase across real host changes: ENet group `phaserec` (PBZ-115; recovery.md): transfers in the overview, combat, shop and cycle results and a host crash at round 1's settlement; every peer sees each phase once, in order, each timed phase within 0.75 s of its length (within 20 ms through transfers). With real players: HUMAN TEST REQUIRED.
 
 **Decisions:** PBZ-097:
 - The arena clock is derived from the phase machine instead of a new replicated clock: it inherits the freeze, takeover and HUD handling of PBZ-051.
@@ -392,7 +392,7 @@ Each peer computes it; nothing extra is sent. A rider's state carries the arena 
 
 **Authority and replication:** in the ledger's section (header: settled round and result; map wins in the player rows and team rows), published at once when settled. Clients only display it.
 
-**Recovery:** a new host never settles a round twice; if its replica shows the round ended (RESULTS, SHOP or CYCLE_RESULTS of the ledger's round) but not settled (the previous host's settlement publication lost), it settles it from its replica (`stats.late_settlements`; PBZ-113: once the peer is the host, `GameSystem._after_takeover`); a host change during COMBAT lets the new host's own timer end and settle the round. Migration at settlement, results and continuation across phases is verified in M07 (PBZ-115, PBZ-120).
+**Recovery:** a new host never settles a round twice; if its replica shows the round ended (RESULTS, SHOP or CYCLE_RESULTS of the ledger's round) but not settled (the previous host's settlement publication lost), it settles it from its replica (`stats.late_settlements`; PBZ-113: once the peer is the host, `GameSystem._after_takeover`); a host change during COMBAT lets the new host's own timer end and settle the round. PBZ-115 (`phaserec`): a host crash one frame after the settlement and payment leaves the round settled and paid once on the new host, and a transfer at the cycle results neither finalizes again nor blocks the continuation; PBZ-120 verifies recovery during settlement further.
 
 **Presentation (placeholder):** the second HUD line with `result_text()` while frozen; F3 "Score:" shows the result or "live" and the map wins. Results screens: PBZ-140.
 

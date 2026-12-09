@@ -80,6 +80,8 @@ func _ready() -> void:
 		MatchPhases.test_timings = RESPAWN_TIMINGS.duplicate()
 	elif role_name.ends_with("_protect"):
 		MatchPhases.test_timings = PROTECT_TIMINGS.duplicate()
+	elif role_name.ends_with("_phaserec"):
+		MatchPhases.test_timings = PHASEREC_TIMINGS.duplicate()  # PBZ-115: two maps of short real phases, a long shop
 	elif role_name.ends_with("_shoprec"):
 		MatchPhases.test_timings = SHOPREC_TIMINGS.duplicate()  # PBZ-113: one short round, then a long shop
 	elif role_name.ends_with("_liferec"):
@@ -94,7 +96,8 @@ func _ready() -> void:
 			or role_name.ends_with("_hits") or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly")
 			or role_name.ends_with("_self") or role_name.ends_with("_falls") or role_name.ends_with("_phases") or role_name.ends_with("_arena")
 			or role_name.ends_with("_respawn") or role_name.ends_with("_protect") or role_name.ends_with("_teamswitch") or role_name.ends_with("_gen")
-			or role_name.ends_with("_liferec") or role_name.ends_with("_shoprec") or role_name.ends_with("_genrec")):
+			or role_name.ends_with("_liferec") or role_name.ends_with("_shoprec") or role_name.ends_with("_genrec")
+			or role_name.ends_with("_phaserec")):
 		Session.match_scene_override = TEST_MAP
 	elif role_name.ends_with("_genrec"):
 		# PBZ-114 (GEN-14, NET-06): every feature on every peer (whichever hosts generates the same
@@ -164,7 +167,8 @@ func _ready() -> void:
 			or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly") or role_name.ends_with("_self") \
 			or role_name.ends_with("_falls") or role_name.ends_with("_phases") or role_name.ends_with("_arena") or role_name.ends_with("_respawn") \
 			or role_name.ends_with("_protect") or role_name.ends_with("_teamswitch") or role_name.ends_with("_gen") \
-			or role_name.ends_with("_liferec") or role_name.ends_with("_shoprec") or role_name.ends_with("_genrec"):
+			or role_name.ends_with("_liferec") or role_name.ends_with("_shoprec") or role_name.ends_with("_genrec") \
+			or role_name.ends_with("_phaserec"):
 		Session.state_changed.connect(_load_world_without_app)
 		MatchArena.arena_requested.connect(_load_arena_without_app)  # PBZ-179: a new round's arena
 		MatchArena.arena_changed.connect(_on_arena_known)  # PBZ-088: a generated match load's arena
@@ -269,6 +273,9 @@ func _ready() -> void:
 		"client_succ_shoprec": ok = await _client_succ_shoprec()
 		"client_follow_shoprec": ok = await _client_follow_shoprec()
 		"host_genrec": ok = await _host_genrec()
+		"host_phaserec": ok = await _host_phaserec()
+		"client_succ_phaserec": ok = await _client_succ_phaserec()
+		"client_follow_phaserec": ok = await _client_follow_phaserec()
 		"client_succ_genrec": ok = await _client_succ_genrec()
 		"client_follow_genrec": ok = await _client_follow_genrec()
 		"client_loot_rounds_gen": ok = await _client_loot_round()
@@ -8329,6 +8336,325 @@ func _client_follow_liferec() -> bool:
 	if not await _step("session ended by the host (no migration)", func() -> bool: return Session.state == Session.State.FAILED \
 			and Session.last_error.contains("ended"), 60): return false
 	Session.acknowledge_failure()
+	return true
+
+
+# --- PBZ-115: phase timers, the shop ready state and round and cycle results through host changes ---
+
+## PBZ-115 phase timings: two maps of short real phases, results long enough that a crash at the
+## settlement is noticed before they end (ENet notices a killed host only after its peer timeout,
+## about 10 s locally), and a long shop.
+const PHASEREC_TIMINGS := {overview = 6.0, countdown = 3.0, round = 14.0, results = 22.0, shop = 40.0, maps = 2, arena = 30.0,
+	respawn = 1.0, protection = 0.0}
+## Phases that always run to their deadline in this test: each one's running time is compared with its
+## length.
+const PHASEREC_TIMED: Array[String] = ["overview", "countdown", "combat", "results"]
+const PHASEREC_TOLERANCE_MS := 750
+## The phases every peer enters, loading left out.
+const PHASEREC_ORDER := "overview,countdown,combat,results,shop,overview,countdown,combat,results,cycle results,shop"
+
+## PBZ-115, every peer: phases entered [serial, name, round id, cycle], and per phase serial its name,
+## its length and the ms its timer ran on this peer (neither frozen nor paused); "epoch:phase" each
+## time this peer became the host.
+var _pr := {seen = [], names = {}, durations = {}, run = {}, hosted = []}
+
+
+## PBZ-115: starts this peer's phase record.
+func _phaserec_watch() -> void:
+	MatchPhases.phase_changed.connect(func(p: PhaseMachine.Phase, _previous: PhaseMachine.Phase) -> void:
+		var serial := MatchPhases.machine.serial
+		(_pr.seen as Array).append([serial, PhaseMachine.name_of(p), GameState.round_id(), GameState.ids.cycle])
+		_pr.names[serial] = PhaseMachine.name_of(p)
+		_pr.durations[serial] = MatchPhases.machine.duration_ms)
+	Session.host_changed.connect(func(_user: String) -> void:
+		if Session.is_host:
+			(_pr.hosted as Array).append("%d:%s" % [Session.epoch, PhaseMachine.name_of(MatchPhases.phase())]))
+	(func() -> void:
+		var last := Time.get_ticks_msec()
+		var was_frozen := false
+		while is_inside_tree():
+			await get_tree().process_frame
+			var now := Time.get_ticks_msec()
+			var serial := MatchPhases.machine.serial
+			if Session.is_in_session() and not Session.is_frozen() and not MatchPhases.machine.is_paused():
+				_pr.run[serial] = int(_pr.run.get(serial, 0)) + (now - last)
+			if Session.is_frozen() != was_frozen:
+				was_frozen = Session.is_frozen()
+				_log("phaserec: %s during %s #%d after %d ms of it" % ["frozen" if was_frozen else "unfrozen",
+					PhaseMachine.name_of(MatchPhases.phase()), serial, int(_pr.run.get(serial, 0))])
+			last = now).call()
+
+
+## PBZ-115: this peer's phase record: the phases it entered (loading left out) are the first entries
+## of PHASEREC_ORDER, at least `count`, each once (rising serials); every timed phase that ended ran
+## within PHASEREC_TOLERANCE_MS of its length. [ok, text].
+func _phaserec_check(count: int) -> Array:
+	var names := PackedStringArray()
+	var rising := true
+	var previous := -1
+	for entry: Array in _pr.seen:
+		rising = rising and int(entry[0]) > previous
+		previous = int(entry[0])
+		if str(entry[1]) != "loading":
+			names.append(str(entry[1]))
+	var expected := PHASEREC_ORDER.split(",")
+	var order_ok := rising and names.size() >= count and names.size() <= expected.size() and names == expected.slice(0, names.size())
+	var timers_ok := true
+	var lines := PackedStringArray()
+	for serial: int in _pr.names:
+		if not str(_pr.names[serial]) in PHASEREC_TIMED or serial >= MatchPhases.machine.serial:
+			continue
+		var run := int(_pr.run.get(serial, 0))
+		var length := int(_pr.durations[serial])
+		var good := absi(run - length) <= PHASEREC_TOLERANCE_MS
+		timers_ok = timers_ok and good
+		lines.append("%s#%d %d/%d%s" % [_pr.names[serial], serial, run, length, "" if good else " (!)"])
+	return [order_ok and timers_ok and not lines.is_empty(), "order %s%s; timers %s" % [",".join(names), "" if order_ok else " (!)", " ".join(lines)]]
+
+
+## PBZ-115: the last finalized cycle as this peer holds it (equal on every peer once replicated).
+func _phaserec_cycle() -> String:
+	var users: Array = CycleResults.rows.keys()
+	users.sort()
+	var rows := PackedStringArray()
+	for user: Variant in users:
+		rows.append("%s:%s" % [str(user), str(Array(CycleResults.rows[user] as PackedInt32Array))])
+	return "%d|%d|%d|%d|%s|%s" % [CycleResults.finalized, CycleResults.cycle, CycleResults.last_round, CycleResults.by,
+		",".join(PackedStringArray(CycleResults.winners.map(func(w: Variant) -> String: return str(w)))), ";".join(rows)]
+
+
+## PBZ-115 (the original host and the successor, after the follower's crash at round 1's
+## settlement): whichever takes over (X) and the other (Y). (C) The results continue; round 1 was
+## settled and paid once: every wallet is exactly its round reward, as the follower paid it. (D) In
+## the shop Y is ready; X hands the host role to Y: the same shop, Y still ready; X's ready ends it
+## early (the reserved follower never holds it). (E) Round 2 on Y: settled and paid once more (the
+## wallets are both rewards), the cycle finalized once; at the cycle results Y hands the host role
+## back to X: the same finalized results, never finalized again; X continues: the shop of cycle 2,
+## once. Both check their phase record (order and every timer).
+func _phaserec_tail(follow: String) -> bool:
+	var paid := (await _mark_wait("pr_c_paid", 90)).strip_edges().split("|")
+	if paid.size() != 2: return false
+	if not await _step("phaserec (C): a new host after the follower's crash", func() -> bool: return Session.epoch == 3 \
+			and not Session.recovery.is_active() and Session.state == Session.State.ACTIVE and (Session.is_host or Session.link_up()), 120): return false
+	var x := Session.is_host
+	var me := Session.local_user_id()
+	_log("phaserec (C): %s; successor rule: %s; hosted %s" % ["took over" if x else "following the new host", Session.recovery_node.last_choice,
+		str(_pr.hosted)])
+	if x and not (_pr.hosted as Array).has("3:results"):
+		return false
+	var round_1 := GameState.round_id()
+	if not await _step("phaserec (C): round 1's results continue", func() -> bool:
+			return MatchPhases.phase() == PhaseMachine.Phase.RESULTS and ScoreLedger.round_id == round_1, 5): return false
+	if not await _step("phaserec (C): round 1 settled once and paid once: every wallet is its round reward, as the follower paid it", func() -> bool:
+			var each := Session.roster.keys().all(func(user: String) -> bool:
+				return Economy.reward(user) > 0 and Economy.money(user) == Economy.reward(user))
+			return (ScoreLedger.settled_round == round_1 and Economy.paid_round == round_1 and each and _wallet_signature() == paid[0]
+				and _settlement_signature() == paid[1] and Economy.audit()), 10):
+		_log("phaserec (C): wallets %s (the follower paid %s); settlement %s (%s); %s" % [_wallet_signature(), paid[0], _settlement_signature(), paid[1],
+			Economy.describe()])
+		return false
+	var r1 := {}
+	for user: String in Session.roster:
+		r1[user] = Economy.money(user)
+	_log("phaserec (C): %s; %s" % [_wallet_signature(), Economy.describe()])
+	# (D) The shop.
+	if not await _step("phaserec (D): the shop", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.SHOP, 20): return false
+	var shop_serial := MatchPhases.machine.serial
+	if x:
+		var other := ""
+		for user: String in Session.roster:
+			if user != me and user != follow:
+				other = user
+		if not await _step("phaserec (D): the other player is ready", func() -> bool: return Shop.ready_users.has(other), 10): return false
+		var left := MatchPhases.left_ms()
+		var offer := Session.recovery_node.offer_transfer(other)
+		if offer != "":
+			_log("offer refused: %s" % offer)
+			return false
+		if not await _step("phaserec (D): a regular player of the other in the shop", func() -> bool: return not Session.is_host and Session.epoch == 4 \
+				and Session.state == Session.State.ACTIVE and not Session.recovery.is_active() and Session.link_up() \
+				and str(Session.host_entry().get("user_id", "")) == other, 60): return false
+		if not await _step("phaserec (D): the same shop, the other still ready, its time not extended", func() -> bool:
+				return (MatchPhases.machine.serial == shop_serial and MatchPhases.phase() == PhaseMachine.Phase.SHOP and Shop.ready_users.has(other)
+					and not Shop.ready_users.has(me) and MatchPhases.left_ms() <= left + 200.0), 5): return false
+		if (await _mark_wait("pr_d_y", 20)).strip_edges() != "ok": return false
+		var before_ready := MatchPhases.left_ms()
+		if Shop.request_ready_state(true) != "": return false
+		if not await _step("phaserec (D): every eligible player ready: the shop ends early (the reserved follower never holds it)", func() -> bool:
+				return MatchPhases.machine.serial > shop_serial, 10): return false
+		_log("phaserec (D): the shop ended with %.1f s of %.1f s left when this player readied" % [before_ready / 1000.0, left / 1000.0])
+	else:
+		if Shop.request_ready_state(true) != "": return false
+		if not await _step("phaserec (D): became host in the shop", func() -> bool: return Session.is_host and Session.epoch == 4 \
+				and not Session.recovery.is_active() and (_pr.hosted as Array).has("4:shop"), 60): return false
+		if not await _step("phaserec (D): the other player back", func() -> bool: return Session.connected_count() == 2 \
+				and Session.roster.values().filter(func(e: Dictionary) -> bool: return not e.get("away", false)).all(
+					func(e: Dictionary) -> bool: return e.loaded), 40): return false
+		if not await _step("phaserec (D): the same shop, this player still ready", func() -> bool:
+				return MatchPhases.machine.serial == shop_serial and MatchPhases.phase() == PhaseMachine.Phase.SHOP and Shop.ready_users.has(me), 5):
+			_mark("pr_d_y", "fail")
+			return false
+		_mark("pr_d_y", "ok")
+		if not await _step("phaserec (D): the other's ready ends the shop early", func() -> bool: return MatchPhases.machine.serial > shop_serial, 30): return false
+	# (E) Round 2 and the cycle results.
+	if not await _step("phaserec (E): round 2's combat", func() -> bool:
+			return MatchPhases.phase() == PhaseMachine.Phase.COMBAT and GameState.ids.round_in_cycle == 1, 40): return false
+	if not x:
+		for user: String in Session.roster:
+			if not Session.is_away(user) and not _inject_points(user, 2 if user == me else 1):
+				return false
+	if not await _step("phaserec (E): the cycle results", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.CYCLE_RESULTS, 70): return false
+	if not await _step("phaserec (E): round 2 settled and paid once: every wallet is its two round rewards; the cycle finalized once", func() -> bool:
+			var each := Session.roster.keys().all(func(user: String) -> bool:
+				return r1.has(user) and Economy.reward(user) > 0 and Economy.money(user) == int(r1[user]) + Economy.reward(user))
+			return (Economy.paid_round == GameState.round_id() and ScoreLedger.settled_round == GameState.round_id() and each and Economy.audit()
+				and CycleResults.finalized == 1 and CycleResults.has_result()), 10):
+		_log("phaserec (E): wallets %s (after round 1 %s); %s; cycle %s" % [_wallet_signature(), str(r1), Economy.describe(), _phaserec_cycle()])
+		return false
+	var phase_serial := MatchPhases.machine.serial
+	if not x:  # Y hosts the cycle results (the roles are fixed: X may already be host again when it gets here)
+		var cycle := _phaserec_cycle()
+		var other := ""
+		for user: String in Session.roster:
+			if user != me and not Session.is_away(user):
+				other = user
+		_mark("pr_e", cycle)
+		var offer := Session.recovery_node.offer_transfer(other)
+		if offer != "":
+			_log("offer refused: %s" % offer)
+			return false
+		# The new host may continue before this player's sync completes: the cycle results or the shop after them.
+		if not await _step("phaserec (E): a regular player of the other; the same finalized results", func() -> bool:
+				return (not Session.is_host and Session.epoch == 5 and not Session.recovery.is_active() and Session.link_up()
+					and str(Session.host_entry().get("user_id", "")) == other
+					and MatchPhases.machine.serial >= phase_serial and MatchPhases.machine.serial <= phase_serial + 1
+					and _phaserec_cycle() == cycle), 60): return false
+		if not await _step("phaserec (E): the new host continues: the continuation shop, the finalized results kept", func() -> bool:
+				return (MatchPhases.phase() == PhaseMachine.Phase.SHOP and MatchPhases.continues_cycle() and GameState.ids.cycle == 0
+					and _phaserec_cycle() == cycle
+					and MatchPhases.machine.serial == phase_serial + 1), 30): return false
+	else:
+		var cycle := (await _mark_wait("pr_e", 60)).strip_edges()
+		if not await _step("phaserec (E): became host at the cycle results", func() -> bool: return Session.is_host and Session.epoch == 5 \
+				and not Session.recovery.is_active() and (_pr.hosted as Array).has("5:cycle results") \
+				and MatchPhases.phase() == PhaseMachine.Phase.CYCLE_RESULTS, 60): return false
+		if not await _step("phaserec (E): the cycle finalized once, its results unchanged, never finalized here", func() -> bool:
+				return (_phaserec_cycle() == cycle and int(CycleResults.stats.finalized) == 0 and int(CycleResults.stats.late) == 0
+					and MatchPhases.machine.serial == phase_serial), 5): return false
+		if MatchPhases.host_continue() != "": return false
+		if not await _step("phaserec (E): the continuation shop, once", func() -> bool:
+				return (MatchPhases.phase() == PhaseMachine.Phase.SHOP and MatchPhases.continues_cycle() and GameState.ids.cycle == 0
+					and CycleResults.finalized == 1 and int(MatchPhases.stats.continuations) == 1
+					and MatchPhases.machine.serial == phase_serial + 1), 10): return false
+	var check := _phaserec_check(11)
+	_log("phaserec: %s" % check[1])
+	if not await _step("phaserec: every phase entered once, in order; every timed phase ran its length (host changes excluded)", func() -> bool:
+			return check[0], 1): return false
+	if Session.is_host:
+		if (await _mark_wait("pr_timers_other", 30)).strip_edges() != "ok": return false
+		if (await _mark_wait("pr_f", 5)).strip_edges() != "ok": return false
+		_mark("pr_end")
+		await get_tree().create_timer(0.5).timeout
+		if Session.end_session() != "": return false
+		return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
+	_mark("pr_timers_other", "ok")
+	await _mark_wait("pr_end", 60)
+	if not await _step("session ended by the host (no migration)", func() -> bool: return Session.state == Session.State.FAILED \
+			and Session.last_error.contains("ended"), 60): return false
+	Session.acknowledge_failure()
+	return true
+
+
+## PBZ-115 (NET-06, NET-07; recovery.md "Phase timers, shop ready state and results"): three
+## players, free for all, the graybox arena, two maps of short real phases. (A) This host hands the
+## host role to the successor during round 1's overview; (B) the successor gives scores and hands it
+## to the follower during combat; (C) the follower settles and pays round 1 and crashes one frame
+## later; (D), (E): _phaserec_tail. Every peer records the phases it enters and how long each
+## phase's timer ran there: each phase once and in order, every timed phase its length.
+func _host_phaserec() -> bool:
+	_clear_marks()
+	_phaserec_watch()
+	Session.recovery_node.transfer_offered.connect(func(_n: String, _s: float) -> void: Session.recovery_node.answer_transfer(true))
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	Session.host_lobby({name = "E2E phase recovery", public = false, capacity = 4, late_join = false})
+	if not await _step("lobby created", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+	var options := MatchOptions.new()
+	options.mode = MatchOptions.Mode.FFA
+	if MatchSetup.host_set_options(options) != "": return false
+	_mark("id_host", Session.local_user_id())
+	_write_code()
+	var succ := (await _mark_wait("id_client_succ_phaserec", 90)).strip_edges()
+	var follow := (await _mark_wait("id_client_follow_phaserec", 90)).strip_edges()
+	if not await _step("three players", func() -> bool: return Session.roster.has(succ) and Session.roster.has(follow), 60): return false
+	Session.set_ready(true)
+	if not await _step("all ready", func() -> bool: return Session.all_ready(), 30): return false
+	if Session.start_match() != "": return false
+	# (A) A transfer during the overview.
+	if not await _step("phaserec (A): round 1's overview, 4 s left", func() -> bool:
+			return MatchPhases.phase() == PhaseMachine.Phase.OVERVIEW and MatchPhases.left_ms() <= 4000.0, 40): return false
+	var serial := MatchPhases.machine.serial
+	var left := MatchPhases.left_ms()
+	var offer := Session.recovery_node.offer_transfer(succ)
+	if offer != "":
+		_log("offer refused: %s" % offer)
+		return false
+	if not await _step("phaserec (A): a regular player of the successor", func() -> bool: return not Session.is_host and Session.epoch == 1 \
+			and Session.state == Session.State.ACTIVE and not Session.recovery.is_active() and Session.link_up() \
+			and str(Session.host_entry().get("user_id", "")) == succ, 60): return false
+	if not await _step("phaserec (A): the same overview or its successors, never restarted", func() -> bool:
+			return MatchPhases.machine.serial >= serial and (MatchPhases.machine.serial > serial or MatchPhases.left_ms() <= left + 200.0), 5): return false
+	return await _phaserec_tail(follow)
+
+
+func _client_succ_phaserec() -> bool:
+	_phaserec_watch()
+	Session.recovery_node.transfer_offered.connect(func(_n: String, _s: float) -> void: Session.recovery_node.answer_transfer(true))
+	if not await _join_and_ready("id_client_succ_phaserec"): return false
+	var follow := (await _mark_wait("id_client_follow_phaserec", 30)).strip_edges()
+	var original := (await _mark_wait("id_host", 5)).strip_edges()
+	if not await _step("phaserec (A): became host during the overview", func() -> bool: return Session.is_host and Session.epoch == 1 \
+			and not Session.recovery.is_active() and (_pr.hosted as Array).has("1:overview"), 60): return false
+	if not await _step("phaserec (A): everyone back", func() -> bool: return Session.connected_count() == 3 \
+			and Session.roster.values().all(func(e: Dictionary) -> bool: return e.loaded), 40): return false
+	# (B) Scores, then a transfer to the follower during combat.
+	if not await _step("phaserec (B): combat, 10 s left", func() -> bool:
+			return MatchPhases.phase() == PhaseMachine.Phase.COMBAT and MatchPhases.left_ms() <= 10000.0, 30): return false
+	if not (_inject_points(original, 3) and _inject_points(Session.local_user_id(), 2) and _inject_points(follow, 1)): return false
+	if not await _step("phaserec (B): 7 s of combat left", func() -> bool: return MatchPhases.left_ms() <= 7000.0, 10): return false
+	var offer := Session.recovery_node.offer_transfer(follow)
+	if offer != "":
+		_log("offer refused: %s" % offer)
+		return false
+	if not await _step("phaserec (B): a regular player of the follower", func() -> bool: return not Session.is_host and Session.epoch == 2 \
+			and Session.state == Session.State.ACTIVE and not Session.recovery.is_active() and Session.link_up() \
+			and str(Session.host_entry().get("user_id", "")) == follow, 60): return false
+	return await _phaserec_tail(follow)
+
+
+func _client_follow_phaserec() -> bool:
+	_phaserec_watch()
+	Session.recovery_node.transfer_offered.connect(func(_n: String, _s: float) -> void: Session.recovery_node.answer_transfer(true))
+	if not await _join_and_ready("id_client_follow_phaserec"): return false
+	if not await _step("phaserec (B): became host during combat", func() -> bool: return Session.is_host and Session.epoch == 2 \
+			and not Session.recovery.is_active() and (_pr.hosted as Array).has("2:combat"), 90): return false
+	if not await _step("phaserec (B): everyone back", func() -> bool: return Session.connected_count() == 3 \
+			and Session.roster.values().all(func(e: Dictionary) -> bool: return e.loaded), 40): return false
+	# (C) Settle and pay round 1, then crash one frame later.
+	var round_1 := GameState.round_id()
+	if not await _step("phaserec (C): round 1 settled and paid here", func() -> bool:
+			return MatchPhases.phase() == PhaseMachine.Phase.RESULTS and Economy.paid_round == round_1 and ScoreLedger.settled_round == round_1, 30): return false
+	var check := _phaserec_check(4)
+	_log("phaserec (C): %s" % check[1])
+	_mark("pr_f", "ok" if check[0] else "fail")
+	_mark("pr_c_paid", "%s|%s" % [_wallet_signature(), _settlement_signature()])
+	_log("phaserec (C): paid %s (%s); crashing one frame later" % [_wallet_signature(), Economy.describe()])
+	_log("simulating host crash at the round's settlement (process kill)")
+	if not check[0]:
+		return false
+	# Every check of this role passed; the kill is the scenario (run_regression.sh reads this line).
+	_log("RESULT client_follow_phaserec PASS (ends by a deliberate process kill)")
+	await get_tree().process_frame
+	OS.kill(OS.get_process_id())
 	return true
 
 

@@ -145,7 +145,7 @@ In the endless arena (match.md "Endless arena") `Economy.frozen()` is true: `_tr
 **Tests:**
 - Unit `test_shop_ready`: only connected roster players and the current shop phase count (stale and future serials, an away and an unknown player refused); a repeat changes nothing; taking ready back; every connected player ready, the away one never holding it; the last player not ready disconnecting leaves everyone ready and its return holds the shop again; replication; a new host keeps the same shop's set and drops another phase's; a host without the set starts it at the first request; a new phase clears it; refused and no early end outside the shop; 10 malformed forms refused; 368 bytes.
 - ENet phases duel (regression `phases`, `phases_impaired`, shop 20 s): the client's stale ready (an earlier phase serial) is refused; its ready reaches the host and shows on the client; the client alone holds the shop open (ready 1 of 2); the host's ready ends it at once with more than 10 s left, exactly once, and clears the set; the client's timers show the 20 s shop.
-- Real EOS with more players, a ready player leaving and a shop across a host migration: HUMAN TEST REQUIRED (TESTING.md stage 2, NET-06); PBZ-115 verifies the recovery registration.
+- Real EOS with more players, a ready player leaving and a shop across a host migration: HUMAN TEST REQUIRED (TESTING.md stage 2, NET-06). PBZ-115's ENet group `phaserec` verifies the ready set kept through a transfer in the shop and the shop ended by the remaining players' ready (recovery.md).
 
 **Decisions:** PBZ-067:
 - The ready request names the shop phase's serial instead of a request sequence: late and replayed messages can never ready the next shop.

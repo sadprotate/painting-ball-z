@@ -69,7 +69,12 @@ func _ready() -> void:
 	_window = box.get_parent()
 	_fit_window()
 	get_viewport().size_changed.connect(_fit_window)
-	box.add_child(UIKit.title_block("Settings"))
+	var title_row := UIKit.hbox(UIKit.SPACING)
+	title_row.add_child(UIKit.expand(UIKit.title_block("Settings")))
+	var hint := UIKit.nav_hint("category")  # PBZ-142: the controller's menu buttons, controller only
+	hint.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	title_row.add_child(hint)
+	box.add_child(title_row)
 	var body := UIKit.hbox(UIKit.SPACING * 2)
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	box.add_child(body)

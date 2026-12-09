@@ -388,6 +388,19 @@ Flame height (share of the character's height), width, sparkle count and glow ra
 
 **Outstanding checks:** PBZ-137: the GPU look of trails and splats (readability, shader compilation on the GPU, sorting against other transparent effects), and frame time with full pools under eight-player maximum fire, are NOT RUN here (headless only; PBZ-158 profiles the load). Look HUMAN TEST REQUIRED (GEN-16, PERF-03).
 
+## Controller navigation and prompts on the screens (PBZ-142)
+
+**Purpose (UI-02, UI-03, MOV-14; GAME.md §6, §14):** every Painting Ball Z screen works with a controller as well as with keyboard and mouse, and names the right buttons. Behaviour and code: controls.md "Painting Ball Z menus"; scaling decision: settings_ui.md "UI scaling".
+
+What the player sees:
+- a dim right-aligned line, only while a controller is the active device, naming the menu's buttons ("LB/RB: pages · A: select · B: back") in the settings window (beside the title), the seed library and the endless configuration (in their footers); the shop's hint names LB/RB for its categories;
+- prompts that switch with the device: the Match Menu's Players button, the close line of signs and recorders, the cycle-results status, the chat placeholder's cancel key;
+- the seed library's Import page has Paste from Clipboard next to Add to Library (a controller cannot type) on its own row under the player count; the text box takes focus by click only.
+
+**Decisions:** PBZ-142: focus containment in `App` rather than explicit neighbours on every panel (one rule, new panels covered automatically); no interface-scale setting (settings_ui.md); no on-screen keyboard (inherited decision, controls.md "Text chat").
+
+**Outstanding checks:** PBZ-142: real controller navigation of the shop, results, seed library and endless configuration, prompt switching while a menu is open: HUMAN TEST REQUIRED.
+
 ## Seed library and endless configuration screens (PBZ-141)
 
 **Purpose (GAME.md §3 "Endless", §9.4, §17; PROCEDURAL_GENERATION.md §12; GEN-03, SES-09, SES-10, UI-11; ART_DIRECTION.md §7):**

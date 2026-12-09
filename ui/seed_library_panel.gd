@@ -11,7 +11,9 @@ extends Control
 ##     reproduction); Rename, Favorite, Copy Seed and Delete (confirmed);
 ##   - Import page: pasted tokens (one per line, a name after each) or one typed seed, with the
 ##     player count a typed seed is generated for; what was added, the duplicates, the errors and
-##     the notes are reported;
+##     the notes are reported; PBZ-142: Paste from Clipboard imports the clipboard directly (a
+##     controller cannot type), and the text box takes focus by click only, so the D-pad never
+##     gets caught in it;
 ##   - Rotation page (the host, in the lobby): the match's map rotation (PBZ-092) built from
 ##     library entries and random maps (at most MatchOptions.MAX_SLOTS), reordered and applied at
 ##     once through MatchSetup, with a warning for each map that would not reproduce exactly;
@@ -47,6 +49,7 @@ var _list: ItemList
 var _empty: Label
 var _tabs: Array[Button] = []
 var _pages: Array[Control] = []
+var _scroll: ScrollContainer
 var _ids := PackedStringArray()
 var _selected := ""
 # Arena page
@@ -65,6 +68,7 @@ var _nothing: Label
 var _import_text: TextEdit
 var _players: OptionButton
 var _import_button: Button
+var _paste_button: Button
 var _import_result: Label
 # Rotation page
 var _slots: Array[PackedByteArray] = []
@@ -156,14 +160,14 @@ func _ready() -> void:
 		tab.custom_minimum_size.x = 120
 		tab_row.add_child(tab)
 		_tabs.append(tab)
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.follow_focus = true
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	right.add_child(scroll)
+	_scroll = ScrollContainer.new()
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.follow_focus = true
+	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right.add_child(_scroll)
 	var pages := UIKit.vbox(0)
 	UIKit.expand(pages)
-	scroll.add_child(pages)
+	_scroll.add_child(pages)
 	for builder: Callable in [_build_arena_page, _build_import_page, _build_rotation_page]:
 		var p: Control = builder.call()
 		pages.add_child(p)
@@ -178,6 +182,7 @@ func _ready() -> void:
 	_feedback.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	UIKit.expand(_feedback)
 	footer.add_child(_feedback)
+	footer.add_child(UIKit.nav_hint("pages"))  # PBZ-142: controller only
 	footer.add_child(UIKit.button("Back", close, &"back"))
 	box.add_child(footer)
 	library.changed.connect(refresh)
@@ -238,8 +243,10 @@ func _build_import_page() -> Control:
 	_import_text.custom_minimum_size.y = 120
 	_import_text.placeholder_text = "PBZ-… Sky bridge"
 	_import_text.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	_import_text.focus_mode = Control.FOCUS_CLICK  # PBZ-142: its arrows move the caret; never a D-pad trap
 	page_box.add_child(_import_text)
 	var row := UIKit.hbox(8)
+	page_box.add_child(row)
 	row.add_child(UIKit.label("A typed seed is generated for"))
 	_players = OptionButton.new()
 	for n in range(GenDescriptor.MIN_PLAYERS, GenDescriptor.MAX_PLAYERS + 1):
@@ -248,10 +255,14 @@ func _build_import_page() -> Control:
 	_players.select(_players.get_item_index(count))
 	_players.tooltip_text = "Tokens carry their own player count; only a typed seed needs one."
 	row.add_child(_players)
-	row.add_child(UIKit.expand(Control.new()))
+	var actions := UIKit.hbox(8)
+	actions.alignment = BoxContainer.ALIGNMENT_END
+	page_box.add_child(actions)
+	_paste_button = UIKit.button("Paste from Clipboard", paste_clipboard)
+	_paste_button.tooltip_text = "Add the seeds on the clipboard to your library."
+	actions.add_child(_paste_button)
 	_import_button = UIKit.accent(UIKit.button("Add to Library", import_pasted, &"confirm"))
-	row.add_child(_import_button)
-	page_box.add_child(row)
+	actions.add_child(_import_button)
 	_import_result = UIKit.label("", &"", true)
 	page_box.add_child(_import_result)
 	return page_box
@@ -306,6 +317,8 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		Audio.play_ui(&"back")
 		close()
+	elif UIKit.scroll_at_edge(event, _scroll):  # PBZ-142: warnings and results below the last button
+		get_viewport().set_input_as_handled()
 
 
 func close() -> void:
@@ -340,6 +353,7 @@ func show_page(which: int) -> void:
 		_tabs[p].visible = _shown_pages().has(p)
 	if which == Page.ROTATION:
 		_refresh_rotation()
+	UIKit.link_tabs(_tabs, _tabs[which], _pages[which])  # PBZ-142: the D-pad goes from the tab into its page
 
 
 static func rotation_editable() -> bool:
@@ -372,6 +386,7 @@ func refresh() -> void:
 	_notice.visible = not notes.is_empty()
 	_copy_all.disabled = _ids.is_empty()
 	_import_button.disabled = library.read_only
+	_paste_button.disabled = library.read_only
 	_refresh_detail()
 	if page == Page.ROTATION:
 		_refresh_rotation()
@@ -511,6 +526,12 @@ func copy_all() -> void:
 		return
 	DisplayServer.clipboard_set(library.export_text(_ids))
 	show_feedback("Copied %d saved arena%s as text." % [_ids.size(), "" if _ids.size() == 1 else "s"], false)
+
+
+## PBZ-142: imports the clipboard's text as if pasted into the box.
+func paste_clipboard() -> void:
+	_import_text.text = DisplayServer.clipboard_get()
+	import_pasted()
 
 
 func import_pasted() -> void:

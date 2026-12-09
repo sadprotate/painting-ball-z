@@ -152,6 +152,7 @@ func _ready() -> void:
 	_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	UIKit.expand(_status)
 	footer.add_child(_status)
+	footer.add_child(UIKit.nav_hint("source"))  # PBZ-142: controller only
 	footer.add_child(UIKit.button("Cancel", close, &"back"))
 	_go = UIKit.accent(UIKit.button("Start Endless Arena" if starting() else "Load New Arena", go, &"confirm"))
 	_go.custom_minimum_size.x = 220

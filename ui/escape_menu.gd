@@ -18,8 +18,10 @@ func _ready() -> void:
 	var resume := UIKit.accent(UIKit.button("Resume", _resume, &"confirm"))
 	box.add_child(resume)
 	if Admin.player_management_enabled():
-		box.add_child(UIKit.button("Players%s (%s)" % [" and Host Controls" if Session.is_host else "", PlayerInput.action_label(&"player_management")],
-			func() -> void: App.instance.open_player_panel()))
+		var players := UIKit.button("", func() -> void: App.instance.open_player_panel())
+		UIKit.live_text(players, func() -> String:  # PBZ-142: the key follows the active device
+			return "Players%s (%s)" % [" and Host Controls" if Session.is_host else "", PlayerInput.action_label(&"player_management")])
+		box.add_child(players)
 	box.add_child(UIKit.button("Seed Library", func() -> void: App.instance.open_seed_library()))
 	box.add_child(UIKit.button("Settings", func() -> void: App.instance.open_settings()))
 	box.add_child(UIKit.label("Lobby code"))

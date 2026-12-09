@@ -233,6 +233,83 @@ func _check_all(size_label: String, screen: String) -> void:
 		print("PASS %s · %s" % [size_label, screen])
 	else:
 		_fail("%s · %s" % [size_label, screen], "; ".join(bad.slice(0, 4)) + (" (+%d more)" % (bad.size() - 4) if bad.size() > 4 else ""))
+	_check_focus(size_label, screen)
+
+
+## PBZ-142 (UI-03): in the top-most menu (App.top_menu; not the match HUD), every visible, enabled
+## control that takes keyboard or controller focus can be reached from the menu's first one with the
+## four directions alone (the D-pad and arrow keys), and no direction leads out of the menu into a
+## screen or panel behind it (App focus containment).
+func _check_focus(size_label: String, screen: String) -> void:
+	var top := App.instance.top_menu()
+	if top == null or top == App.instance.hud():
+		return
+	var found := _focus_problems(top)
+	if int(found.count) == 0:
+		return
+	var missing: PackedStringArray = found.missing
+	var leaks: PackedStringArray = found.leaks
+	_checked += 1
+	var what := "%s · focus (%s)" % [size_label, screen]
+	if leaks.is_empty() and missing.is_empty():
+		print("PASS %s: %d controls reachable with the D-pad, none outside" % [what, int(found.count)])
+	else:
+		var problems := PackedStringArray()
+		if not missing.is_empty():
+			problems.append("unreachable: " + ", ".join(missing.slice(0, 4)) + (" (+%d)" % (missing.size() - 4) if missing.size() > 4 else ""))
+		if not leaks.is_empty():
+			problems.append("leaves the menu: " + ", ".join(leaks.slice(0, 3)))
+		_fail(what, "; ".join(problems))
+
+
+## {count, missing, leaks}: the menu's focusable controls, those the four directions never reach from
+## the first one, and the moves that leave the menu.
+func _focus_problems(top: Control) -> Dictionary:
+	var focusable: Array[Control] = []
+	_collect_focusable(top, focusable)
+	var missing := PackedStringArray()
+	var leaks := PackedStringArray()
+	if focusable.is_empty():
+		return {count = 0, missing = missing, leaks = leaks}
+	var seen := {focusable[0]: true}
+	var queue: Array[Control] = [focusable[0]]
+	while not queue.is_empty():
+		var control: Control = queue.pop_front()
+		for side: Side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+			var next := control.find_valid_focus_neighbor(side)
+			if next == null:
+				continue
+			if next != top and not top.is_ancestor_of(next):
+				leaks.append("%s -> %s" % [_describe(control), _describe(next)])
+				continue
+			if not seen.has(next):
+				seen[next] = true
+				queue.append(next)
+	for control in focusable:
+		if not seen.has(control):
+			missing.append(_describe(control))
+	if not missing.is_empty() and OS.get_environment("PBZ_FOCUS_DEBUG") == "1":
+		for control: Control in seen:
+			var sides := PackedStringArray()
+			for side: Side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+				var next := control.find_valid_focus_neighbor(side)
+				sides.append(_describe(next) if next != null else "-")
+			print("FOCUSDBG %s @%s: %s" % [_describe(control), control.get_global_rect(), " | ".join(sides)])
+		for control in focusable:
+			if not seen.has(control):
+				print("FOCUSDBG missing %s @%s" % [_describe(control), control.get_global_rect()])
+	return {count = focusable.size(), missing = missing, leaks = leaks}
+
+
+func _collect_focusable(node: Node, out: Array[Control]) -> void:
+	var control := node as Control
+	if control != null:
+		if not control.is_visible_in_tree():
+			return
+		if control.get_focus_mode_with_override() == Control.FOCUS_ALL and not (control is BaseButton and (control as BaseButton).disabled):
+			out.append(control)
+	for child in node.get_children():
+		_collect_focusable(child, out)
 
 
 ## PBZ-130: the HUD's plates, the open chat and the warning line never cover each other; PBZ-131:
@@ -371,6 +448,24 @@ func _check_results(size_label: String) -> void:
 ## configuration's three pages at the cycle results. The rotation page is shown with the lobby
 ## state set by hand for the check only.
 func _check_seed_screens(size_label: String) -> void:
+	await _check_seed_screens_once(size_label, false)
+	# PBZ-142: the same screens and the settings window with a controller active (its button hints).
+	InputDevices.using_controller = true
+	InputDevices.prompts_changed.emit()
+	await _check_seed_screens_once(size_label, true)
+	App.instance.open_settings()
+	await _wait(0.5)
+	_check_all(size_label, "settings with a controller (button hints)")
+	var settings := App.instance.top_menu() as SettingsPanel
+	if settings != null:
+		settings._close()
+	InputDevices.using_controller = false
+	InputDevices.prompts_changed.emit()
+	await _wait(0.3)
+
+
+func _check_seed_screens_once(size_label: String, controller: bool) -> void:
+	var mode := " (controller)" if controller else ""
 	var file := Profile.data_dir.path_join("layout_seed_library.json")
 	DirAccess.remove_absolute(file)
 	var lib := SeedLibrary.new(file)
@@ -389,13 +484,14 @@ func _check_seed_screens(size_label: String) -> void:
 	App.instance.overlay_layer().add_child(panel)
 	await _wait(0.6)
 	panel.select(lib.ordered_ids()[0])
-	_check_all(size_label, "seed library, 40 long names, arena page")
-	_shot(size_label, "seed_library")
+	_check_all(size_label, "seed library, 40 long names, arena page" + mode)
+	if not controller:
+		_shot(size_label, "seed_library")
 	panel.show_page(SeedLibraryPanel.Page.IMPORT)
 	panel._import_text.text = "PBZ-BAD1\nPBZ-BAD2\nnot a token\nPBZ-BAD3"
 	panel.import_pasted()
 	await _wait(0.2)
-	_check_all(size_label, "seed library, import page with errors")
+	_check_all(size_label, "seed library, import page with errors" + mode)
 	var state := Session.state
 	Session.state = Session.State.LOBBY
 	panel._slots = older_slots
@@ -404,7 +500,7 @@ func _check_seed_screens(size_label: String) -> void:
 	if panel.page != SeedLibraryPanel.Page.ROTATION or panel._slot_list.item_count != 10 or not panel._warnings.visible:
 		_fail("%s · seed library rotation" % size_label, "not shown with 10 maps and their warnings")
 	else:
-		_check_all(size_label, "seed library, rotation page with 10 warned maps")
+		_check_all(size_label, "seed library, rotation page with 10 warned maps" + mode)
 	Session.state = state
 	panel.close()
 	await _wait(0.2)
@@ -425,8 +521,22 @@ func _check_seed_screens(size_label: String) -> void:
 				config._seed_edit.text = lib.entries[0].token
 				config._refresh()
 			await _wait(0.2)
-			_check_all(size_label, "endless configuration, %s" % EndlessConfigPanel.SOURCE_NAMES[source].to_lower())
-		_shot(size_label, "endless_config")
+			_check_all(size_label, "endless configuration, %s%s" % [EndlessConfigPanel.SOURCE_NAMES[source].to_lower(), mode])
+		if not controller:
+			_shot(size_label, "endless_config")
+		# PBZ-142: a negative control of the focus check and of the App's containment: with the final
+		# results behind it focusable again, the D-pad leaves the configuration for their buttons.
+		var behind := FinalResultsPanel.current()
+		if behind != null and size_label == "16:9" and not controller:
+			behind.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_ENABLED
+			var leaked := _focus_problems(config)
+			behind.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
+			var contained := _focus_problems(config)
+			_checked += 1
+			if (leaked.leaks as PackedStringArray).is_empty() or not (contained.leaks as PackedStringArray).is_empty():
+				_fail("focus containment", "expected leaks without containment (%d) and none with it (%d)" % [(leaked.leaks as PackedStringArray).size(), (contained.leaks as PackedStringArray).size()])
+			else:
+				print("PASS focus containment: without it the D-pad leaves for the panel behind (%d moves, e.g. %s); with it none" % [(leaked.leaks as PackedStringArray).size(), (leaked.leaks as PackedStringArray)[0]])
 		config.close()
 	MatchPhases.machine.phase = phase
 	await _wait(0.3)

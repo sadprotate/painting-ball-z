@@ -429,6 +429,12 @@ static func code_label(code: String, style: String = "xbox") -> String:
 static func prompt_label(id: StringName, controller: bool, style: String = "xbox") -> String:
 	if controller:
 		var joy := controller_binding(id)
+		if joy == "" and MENU_BUTTONS.has(id):
+			# PBZ-142: Godot's built-in menu actions get their pad button at run time (MENU_BUTTONS), not
+			# in the project's Input Map, so without this a controller prompt named Enter or Escape.
+			var pad := InputEventJoypadButton.new()
+			pad.button_index = MENU_BUTTONS[id] as JoyButton
+			joy = event_code(pad)
 		if joy != "":
 			return code_label(joy, style)
 	for code in keyboard_bindings(id):

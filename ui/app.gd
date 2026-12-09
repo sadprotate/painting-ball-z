@@ -31,6 +31,8 @@ var _player_panel: PlayerManagementPanel
 var _consent_open := false
 var _exiting := false
 var _modal_panels := 0
+var _recovery: RecoveryOverlay
+var _focus_key := ""  # PBZ-142: the layers and top-most menu the focus containment was set for
 
 
 func _enter_tree() -> void:
@@ -68,7 +70,8 @@ func _ready() -> void:
 		_background.add_child(MenuScene.new())  # PBZ-125: the live islands scene over it (presentation.md "Main-menu scene")
 	_screen_holder = _full_rect_holder(ui_layer)
 	_overlay = _full_rect_holder(_layer(5))
-	_layer(7).add_child(RecoveryOverlay.new())
+	_recovery = RecoveryOverlay.new()
+	_layer(7).add_child(_recovery)
 	_dialogs = _full_rect_holder(_layer(10))
 	_layer(20).add_child(DiagnosticsOverlay.new())
 	if DevTools.requested():
@@ -409,26 +412,73 @@ func window_focused() -> bool:
 
 
 ## Controller/keyboard navigation with nothing focused (InputDevices): focuses the first control
-## of the top-most menu (dialog, settings, player panel, escape menu, overlay panel, screen). Does
-## nothing while the match owns the input.
+## of the top-most menu (top_menu: dialog, settings, player panel, escape menu, recovery notice,
+## overlay panel, screen; never the match HUD). Does nothing while the match owns the input.
 func focus_default() -> void:
 	if gameplay_input_allowed():
 		return
-	var candidates: Array[Node] = []
+	var top := top_menu()
+	if top == null or (top == _screen and _screen_kind == "match"):
+		return
+	var control := _first_focusable(top)
+	if control:
+		control.grab_focus()
+
+
+## PBZ-142 (UI-03): the menu that owns keyboard and controller focus: the newest dialog, then the
+## settings window, the player panel, the Match Menu, the recovery notice, the newest visible
+## overlay panel (shop, results, seed library, signs…), else the screen (the match HUD included).
+func top_menu() -> Control:
 	if _dialogs.get_child_count() > 0:
-		candidates.append(_dialogs.get_child(_dialogs.get_child_count() - 1))
-	for node: Node in [_settings, _player_panel, _escape_menu]:
-		if is_instance_valid(node):
-			candidates.append(node)
-	if _overlay.get_child_count() > 0:
-		candidates.append(_overlay.get_child(_overlay.get_child_count() - 1))
-	if is_instance_valid(_screen) and _screen_kind != "match":
-		candidates.append(_screen)
-	for node in candidates:
-		var control := _first_focusable(node)
-		if control:
-			control.grab_focus()
-			return
+		return _dialogs.get_child(_dialogs.get_child_count() - 1) as Control
+	for node: Control in [_settings, _player_panel, _escape_menu, _recovery]:
+		if is_instance_valid(node) and node.visible and not node.is_queued_for_deletion():
+			return node
+	for i in range(_overlay.get_child_count() - 1, -1, -1):
+		var panel := _overlay.get_child(i) as Control
+		if panel != null and panel.visible and not panel.is_queued_for_deletion():
+			return panel
+	return _screen if is_instance_valid(_screen) else null
+
+
+## The menus and screens focus can live in (the candidates of top_menu).
+func _focus_layers() -> Array[Control]:
+	var out: Array[Control] = []
+	for parent: Control in [_dialogs, _overlay]:
+		for child in parent.get_children():
+			if child is Control:
+				out.append(child as Control)
+	if is_instance_valid(_recovery):
+		out.append(_recovery)
+	if is_instance_valid(_screen):
+		out.append(_screen)
+	return out
+
+
+func _process(_delta: float) -> void:
+	_contain_focus()
+
+
+## PBZ-142 (UI-03): keyboard and controller navigation stays inside the top-most menu. Godot looks
+## for a focus neighbour across the whole window, so without this the D-pad could walk from a panel
+## into the screen or panel behind it (a hidden lobby, a covered shop). Every other layer has its
+## focus disabled (focus_behavior_recursive) until it is on top again; the mouse is unaffected. A
+## text field being typed in keeps its layer until the typing ends (chat under a panel that opened
+## by itself), so no keystroke is lost.
+func _contain_focus() -> void:
+	var top := top_menu()
+	var layers := _focus_layers()
+	var key := "%d" % (top.get_instance_id() if top != null else 0)
+	for layer in layers:
+		key += ",%d" % layer.get_instance_id()
+	if key == _focus_key:
+		return
+	var focus := get_viewport().gui_get_focus_owner()
+	if text_input_focused() and top != null and focus != null and not top.is_ancestor_of(focus):
+		return
+	_focus_key = key
+	for layer in layers:
+		layer.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_ENABLED if layer == top else Control.FOCUS_BEHAVIOR_DISABLED
 
 
 static func _first_focusable(node: Node) -> Control:

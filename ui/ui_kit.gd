@@ -28,6 +28,89 @@ const FLASH_TINT := Color(1.8, 1.8, 1.5)
 const FLASH_SEC := 0.45
 
 
+## PBZ-142 (UI-03, MOV-14): keeps `target`'s text, built by `build` (a Callable returning the text,
+## usually with PlayerInput.action_label), current when the bindings or the active device change
+## (InputDevices.prompts_changed) for as long as `target` is in the tree. With `hide_empty` the
+## control hides while the text is empty.
+static func live_text(target: Control, build: Callable, hide_empty := false) -> void:
+	var apply := func() -> void:
+		if is_instance_valid(target):
+			var text := str(build.call())
+			target.set(&"text", text)
+			if hide_empty:
+				target.visible = text != ""
+	apply.call()
+	InputDevices.prompts_changed.connect(apply)
+	target.tree_exited.connect(func() -> void:
+		if InputDevices.prompts_changed.is_connected(apply):
+			InputDevices.prompts_changed.disconnect(apply), CONNECT_ONE_SHOT)
+
+
+## PBZ-142: a line naming a menu's controller buttons, shown only while a controller is the active
+## device: "LB/RB: pages · A: select · B: back" (`pages` names what LB/RB switch; "" for none).
+static func nav_hint(pages := "") -> Label:
+	var hint := label("", &"DimLabel")
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	live_text(hint, nav_hint_text.bind(pages), true)
+	return hint
+
+
+static func nav_hint_text(pages := "") -> String:
+	if InputDevices == null or not InputDevices.using_controller:
+		return ""
+	var parts := PackedStringArray()
+	if pages != "":
+		parts.append("%s/%s: %s" % [PlayerInput.action_label(&"ui_category_prev"), PlayerInput.action_label(&"ui_category_next"), pages])
+	parts.append("%s: select" % PlayerInput.action_label(&"ui_accept"))
+	parts.append("%s: back" % PlayerInput.action_label(&"ui_cancel"))
+	return " \u00b7 ".join(parts)
+
+
+## PBZ-142 (UI-03): the first control under `root` that keyboard and controller focus can enter
+## (shown, FOCUS_ALL, not a disabled button), in tree order; null if none.
+static func first_focus(root: Node) -> Control:
+	for child in root.get_children():
+		var control := child as Control
+		if control != null:
+			if not control.visible:
+				continue
+			if control.focus_mode == Control.FOCUS_ALL and not (control is BaseButton and (control as BaseButton).disabled):
+				return control
+		var found := first_focus(child)
+		if found != null:
+			return found
+	return null
+
+
+## PBZ-142 (UI-03): down from every tab enters `page` (a text box taking focus by click only, or a
+## list beside it, could otherwise be the nearer neighbour), and up from the page's first control
+## returns to `selected`. Call when the page shown changes.
+static func link_tabs(tabs: Array[Button], selected: Button, page: Control) -> void:
+	var first := first_focus(page)
+	for tab in tabs:
+		tab.focus_neighbor_bottom = tab.get_path_to(first) if first != null else NodePath()
+	if first != null and selected != null:
+		first.focus_neighbor_top = first.get_path_to(selected)
+
+
+## PBZ-142 (UI-03): up/down (D-pad, arrows) scroll `scroll` when focus cannot move further that
+## way, so text below or above the last focusable control (awards, warnings) stays readable with a
+## controller. Lists and text boxes keep their own up/down. True when it scrolled (the menu then
+## marks the event handled).
+static func scroll_at_edge(event: InputEvent, scroll: ScrollContainer, step := 80) -> bool:
+	var down := event.is_action_pressed(&"ui_down", true)
+	if not (down or event.is_action_pressed(&"ui_up", true)) or scroll == null or not scroll.is_visible_in_tree():
+		return false
+	var focus := scroll.get_viewport().gui_get_focus_owner()
+	if focus is ItemList or focus is TextEdit or focus is Tree:
+		return false
+	if focus != null and focus.find_valid_focus_neighbor(SIDE_BOTTOM if down else SIDE_TOP) != null:
+		return false
+	var before := scroll.scroll_vertical
+	scroll.scroll_vertical += step if down else -step
+	return scroll.scroll_vertical != before
+
+
 ## A rebindable action that closes a menu (pause_menu, interact, player_management). Menus read it
 ## in _input, before their buttons: a mouse button or the accept input bound to it would cancel
 ## every click or A press (B06-U03), so those always belong to the control instead.

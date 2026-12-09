@@ -189,7 +189,8 @@ func hud_text() -> String:
 		PhaseMachine.Phase.SHOP:
 			return "Shop · next %s in %s" % ["cycle" if continues_cycle() else "round", clock]
 		PhaseMachine.Phase.CYCLE_RESULTS:  # PBZ-069: the host's choice (placeholder until the results screen, PBZ-140)
-			return "Cycle complete · %s" % ("choose what follows in the player panel (Tab)" if Session.is_host else "waiting for the host")
+			return "Cycle complete · %s" % ("choose what follows in the player panel (%s)" % PlayerInput.action_label(&"player_management")
+				if Session.is_host else "waiting for the host")
 		PhaseMachine.Phase.ENDLESS:
 			return "Endless arena · no timer · money and upgrades frozen"
 	return ""

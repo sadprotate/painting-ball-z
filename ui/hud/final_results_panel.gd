@@ -15,7 +15,8 @@ extends Control
 ##     other players see that the host chooses. Only the host has the buttons, and the host
 ##     validates the choice itself. A host change moves the buttons to the new host.
 ## While open the cursor is free (App.push_modal_panel) for the buttons and the scrolling body; a
-## controller starts on Next Cycle; Tab opens the scoreboard over it. Reads replicated state only
+## controller starts on Next Cycle; Tab opens the scoreboard over it; PBZ-142: up/down scroll the
+## standings and awards (UIKit.scroll_at_edge), for the host and for the players who wait. Reads replicated state only
 ## (CycleResults, Groups, Session): nothing new is sent or recovered.
 
 const WIDTH := 1080.0
@@ -188,6 +189,8 @@ func _input(event: InputEvent) -> void:
 	if UIKit.menu_key(event, &"player_management"):
 		get_viewport().set_input_as_handled()
 		App.instance.open_player_panel()
+	elif UIKit.scroll_at_edge(event, _body):  # PBZ-142: the standings and awards scroll with the D-pad
+		get_viewport().set_input_as_handled()
 
 
 ## True while no menu, settings window or dialog lies over the results.

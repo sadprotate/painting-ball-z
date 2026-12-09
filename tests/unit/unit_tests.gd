@@ -16497,3 +16497,116 @@ func test_seed_screens() -> void:
 	Online.provider.local_user_id = saved.user
 	_clear_dir(dir)
 	await get_tree().process_frame
+
+
+## PBZ-142 (UI-03, MOV-14): controller navigation helpers. Prompts built with UIKit.live_text follow
+## the active device and stop listening when their control leaves; the controller's menu-button hint
+## shows only with a controller; the first focusable control skips hidden and disabled ones; tabs
+## lead down into their page; up/down scroll a menu once focus cannot move further.
+func test_controller_navigation() -> void:
+	var saved_controller := InputDevices.using_controller
+	var holder := Control.new()
+	holder.size = Vector2(1152, 648)
+	add_child(holder)
+	# Live prompts.
+	var listeners := InputDevices.prompts_changed.get_connections().size()
+	var word := ["KEY"]
+	var label := UIKit.label("")
+	holder.add_child(label)
+	UIKit.live_text(label, func() -> String: return "Press %s" % word[0])
+	var first_text := label.text
+	word[0] = "PAD"
+	InputDevices.prompts_changed.emit()
+	var second_text := label.text
+	var hidden := UIKit.label("")
+	holder.add_child(hidden)
+	UIKit.live_text(hidden, func() -> String: return "", true)
+	check(first_text == "Press KEY" and second_text == "Press PAD" and not hidden.visible
+		and InputDevices.prompts_changed.get_connections().size() == listeners + 2,
+		"live prompt: built at once, rebuilt when the bindings or the device change, hidden while empty")
+	holder.remove_child(label)
+	label.free()
+	holder.remove_child(hidden)
+	hidden.free()
+	InputDevices.prompts_changed.emit()
+	check(InputDevices.prompts_changed.get_connections().size() == listeners, "live prompt: stops listening when its control leaves")
+	# The controller's menu-button hint.
+	InputDevices.using_controller = false
+	var keyboard_hint := UIKit.nav_hint_text("pages")
+	var key_accept := PlayerInput.action_label(&"ui_accept")
+	InputDevices.using_controller = true
+	var pad_hint := UIKit.nav_hint_text("pages")
+	var pad_plain := UIKit.nav_hint_text()
+	var pad_accept := PlayerInput.action_label(&"ui_accept")
+	var expected := "%s/%s: pages \u00b7 %s: select \u00b7 %s: back" % [PlayerInput.action_label(&"ui_category_prev"),
+		PlayerInput.action_label(&"ui_category_next"), pad_accept, PlayerInput.action_label(&"ui_cancel")]
+	var pad_back := PlayerInput.action_label(&"ui_cancel")
+	InputDevices.using_controller = saved_controller
+	check(keyboard_hint == "" and pad_hint == expected and not pad_plain.contains(": pages") and pad_accept != key_accept
+		and pad_accept != InputActions.UNBOUND_TEXT and pad_back != "Escape",
+		"controller hint: only with a controller; names the page buttons when the menu has pages, and the pad's own select and back buttons")
+	# First focusable control and the tab links.
+	var tabs: Array[Button] = []
+	var tab_row := UIKit.hbox(8)
+	holder.add_child(tab_row)
+	for i in 2:
+		var tab := UIKit.button("Tab %d" % i, func() -> void: pass)
+		tab_row.add_child(tab)
+		tabs.append(tab)
+	var page := UIKit.vbox(8)
+	holder.add_child(page)
+	var hidden_button := UIKit.button("Hidden", func() -> void: pass)
+	hidden_button.visible = false
+	page.add_child(hidden_button)
+	var disabled_button := UIKit.button("Disabled", func() -> void: pass)
+	disabled_button.disabled = true
+	page.add_child(disabled_button)
+	var text_box := TextEdit.new()
+	text_box.focus_mode = Control.FOCUS_CLICK
+	page.add_child(text_box)
+	var row := UIKit.hbox(8)
+	page.add_child(row)
+	var choice := OptionButton.new()
+	row.add_child(choice)
+	var first := UIKit.first_focus(page)
+	UIKit.link_tabs(tabs, tabs[1], page)
+	check(first == choice and tabs[0].get_node(tabs[0].focus_neighbor_bottom) == choice and tabs[1].get_node(tabs[1].focus_neighbor_bottom) == choice
+		and choice.get_node(choice.focus_neighbor_top) == tabs[1],
+		"tabs: down from every tab enters the page at its first usable control (not hidden, disabled or click-only); up returns to the selected tab")
+	tab_row.free()
+	page.free()
+	# Scrolling at the edge.
+	var scroll := ScrollContainer.new()
+	scroll.size = Vector2(400, 200)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	holder.add_child(scroll)
+	var column := UIKit.vbox(8)
+	scroll.add_child(column)
+	var top_button := UIKit.button("Top", func() -> void: pass)
+	column.add_child(top_button)
+	var bottom_button := UIKit.button("Bottom", func() -> void: pass)
+	column.add_child(bottom_button)
+	var tall := Control.new()
+	tall.custom_minimum_size.y = 900
+	column.add_child(tall)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var down := InputEventAction.new()
+	down.action = &"ui_down"
+	down.pressed = true
+	top_button.grab_focus()
+	var moved_on := UIKit.scroll_at_edge(down, scroll)
+	bottom_button.grab_focus()
+	scroll.scroll_vertical = 0
+	var scrolled := UIKit.scroll_at_edge(down, scroll)
+	var after := scroll.scroll_vertical
+	var up := InputEventAction.new()
+	up.action = &"ui_up"
+	up.pressed = true
+	top_button.grab_focus()
+	var top_up := UIKit.scroll_at_edge(up, scroll)
+	check(not moved_on and scrolled and after > 0 and top_up and scroll.scroll_vertical < after,
+		"menu scrolling: up/down scroll only once focus cannot move further that way")
+	InputDevices.using_controller = saved_controller
+	holder.queue_free()
+	await get_tree().process_frame

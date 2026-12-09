@@ -11,6 +11,8 @@ extends Control
 ## (Shop.purchase_result) shows as feedback. Ready toggles Shop.request_ready_state; buying stays
 ## possible after Ready until the shop ends. Keyboard, mouse and controller: categories, rows and
 ## Buy form one focus chain (left and right move between them); Tab opens the scoreboard on top.
+## PBZ-142: LB/RB switch categories (as in the settings window); the hint names them while a
+## controller is the active device.
 ## The panel only reads replicated state (Economy, Builds, Shop, MatchPhases): nothing of its own
 ## needs recovery, and after a host change it shows the new host's state.
 
@@ -158,6 +160,18 @@ func _input(event: InputEvent) -> void:
 	if UIKit.menu_key(event, &"player_management"):
 		get_viewport().set_input_as_handled()
 		App.instance.open_player_panel()
+	elif event.is_action_pressed("ui_category_next") or event.is_action_pressed("ui_category_prev"):
+		get_viewport().set_input_as_handled()
+		switch_category(1 if event.is_action_pressed("ui_category_next") else -1)
+
+
+## PBZ-142: LB/RB: the next or previous category, its selected row focused.
+func switch_category(step: int) -> void:
+	if _categories.is_empty():
+		return
+	Audio.play_ui(&"select")
+	show_category(posmod(_category + step, _categories.size()))
+	_focus_selected_row()
 
 
 ## True while no menu, settings window or dialog lies over the shop.
@@ -390,6 +404,7 @@ func _refresh() -> void:
 	_refresh_detail(levels, wallet, balance)
 	var affordable := ShopOffers.anything_affordable(levels, wallet, balance)
 	_hint.text = ("Nothing more you can afford: press Ready whenever you like. " if not affordable else "") \
+		+ ("%s/%s: category · " % [PlayerInput.action_label(&"ui_category_prev"), PlayerInput.action_label(&"ui_category_next")] if InputDevices.using_controller else "") \
 		+ "%s: scoreboard · Buying stays possible after Ready until the shop ends." % PlayerInput.action_label(&"player_management")
 
 

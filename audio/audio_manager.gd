@@ -10,7 +10,8 @@ extends Node
 ## Interface sounds are wired automatically for every BaseButton that enters the tree:
 ##   pressed -> "click" (override per button with meta "ui_sound" = &"confirm"/&"back"/&"none"),
 ##   hover/keyboard focus -> "select". The same sound never plays twice within MIN_REPEAT_MSEC.
-## Music keeps playing across menu screens; play_music() with the current id is a no-op.
+## Music keeps playing across menu screens; play_music() with the current id is a no-op. PBZ-144:
+## MusicDirector picks the track (menu, lobby, combat); a change crossfades between two players.
 
 const BUSES: PackedStringArray = ["Master", "Music", "UI", "Effects", "Ambience", "Voice"]
 const LIBRARY_PATH := "res://audio/audio_library.tres"
@@ -18,6 +19,8 @@ const MIN_REPEAT_MSEC := 60
 const OUTPUT_DEFAULT := "Default"
 ## Source buses at or above this cutoff bypass their acoustic low-pass.
 const CUTOFF_BYPASS_HZ := 19000.0
+## PBZ-144: the level a fading track starts from and ends at.
+const SILENT_DB := -40.0
 const DEFAULT_VOLUMES := {Master = 0.8, Music = 0.5, UI = 0.8, Effects = 0.8, Ambience = 0.8, Voice = 0.8}
 ## Volume sliders in menu order: bus, label, settings category (incoming voice is on the Voice page).
 const VOLUME_SETTINGS: Array[Dictionary] = [
@@ -33,6 +36,9 @@ var library: AudioLibrary
 var _music: AudioStreamPlayer
 var _music_id := &""
 var _music_tween: Tween
+## PBZ-144: the player fading out during a crossfade (the two swap roles at each change).
+var _music_old: AudioStreamPlayer
+var _music_old_tween: Tween
 var _players: Dictionary = {}  # sound id -> AudioStreamPlayer
 var _last_played: Dictionary = {}  # sound id -> msec
 var _pool: Array[AudioStreamPlayer3D] = []  # positional one-shots (play_at)
@@ -75,6 +81,9 @@ func _ready() -> void:
 	_music.bus = "Music"
 	_music.finished.connect(_on_music_finished)
 	add_child(_music)
+	_music_old = AudioStreamPlayer.new()
+	_music_old.bus = "Music"
+	add_child(_music_old)
 	get_tree().node_added.connect(_on_node_added)
 
 
@@ -100,8 +109,11 @@ func stop_all() -> void:
 	_music_id = &""
 	if _music_tween:
 		_music_tween.kill()
-	_music.stop()
-	_music.stream = null
+	if _music_old_tween:
+		_music_old_tween.kill()
+	for music: AudioStreamPlayer in [_music, _music_old]:
+		music.stop()
+		music.stream = null
 	for player: AudioStreamPlayer in _players.values():
 		player.stop()
 		player.stream = null
@@ -222,22 +234,42 @@ static func apply_profile(player: AudioStreamPlayer3D, profile: StringName) -> v
 	player.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
 
 
-func play_music(id: StringName = &"menu_music") -> void:
+## Plays music `id` from the library, looping, at `volume_db`. PBZ-144: with `fade_sec` > 0 and a
+## track already playing, the new one fades in while the old one fades out (crossfade); the same id
+## again is a no-op. Under --headless only the choice is recorded (the dummy audio driver never
+## releases a playing stream: leak warning at exit).
+func play_music(id: StringName = &"menu_music", fade_sec: float = 0.0, volume_db: float = 0.0) -> void:
 	if _stopped:
 		return
-	if _music_id == id and _music.playing:
+	if _music_id == id and (_music.playing or DisplayServer.get_name() == "headless"):
 		return
-	if DisplayServer.get_name() == "headless":
-		return  # the dummy audio driver never releases a playing stream (leak warning at exit)
 	var stream := library.get_stream(id)
 	if stream == null:
 		return
+	_music_id = id
+	if DisplayServer.get_name() == "headless":
+		return
+	_set_looping(stream)
 	if _music_tween:
 		_music_tween.kill()
-	_music_id = id
-	_music.volume_db = 0.0
+	if fade_sec > 0.0 and _music.playing:
+		# The current player becomes the outgoing one; the other starts the new track.
+		var outgoing := _music
+		_music.finished.disconnect(_on_music_finished)
+		_music = _music_old
+		_music_old = outgoing
+		_music.finished.connect(_on_music_finished)
+		if _music_old_tween:
+			_music_old_tween.kill()
+		_music_old_tween = create_tween()
+		_music_old_tween.tween_property(_music_old, "volume_db", SILENT_DB, fade_sec)
+		_music_old_tween.tween_callback(_music_old.stop)
 	_music.stream = stream
+	_music.volume_db = SILENT_DB if fade_sec > 0.0 else volume_db
 	_music.play()
+	if fade_sec > 0.0:
+		_music_tween = create_tween()
+		_music_tween.tween_property(_music, "volume_db", volume_db, fade_sec)
 
 
 func stop_music(fade_sec: float = 0.6) -> void:
@@ -246,13 +278,23 @@ func stop_music(fade_sec: float = 0.6) -> void:
 	_music_id = &""
 	if _music_tween:
 		_music_tween.kill()
+	if not _music.playing:
+		return
 	_music_tween = create_tween()
-	_music_tween.tween_property(_music, "volume_db", -40.0, fade_sec)
+	_music_tween.tween_property(_music, "volume_db", SILENT_DB, fade_sec)
 	_music_tween.tween_callback(_music.stop)
 
 
 func current_music() -> StringName:
 	return _music_id
+
+
+## PBZ-144: music loops in the stream itself (no gap); the replay on `finished` stays as a fallback.
+static func _set_looping(stream: AudioStream) -> void:
+	if stream is AudioStreamOggVorbis:
+		(stream as AudioStreamOggVorbis).loop = true
+	elif stream is AudioStreamWAV and (stream as AudioStreamWAV).loop_mode == AudioStreamWAV.LOOP_DISABLED:
+		pass  # WAV loops come from their import settings; replayed on `finished` otherwise
 
 
 ## Output device for all game audio, voices included ("Default" follows the system default).

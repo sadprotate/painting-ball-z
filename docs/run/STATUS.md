@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`145/177 completed | 81.9% | 0 in progress | 0 blocked | 32 pending | human validation pending: 118 tasks`
+`146/177 completed | 82.5% | 0 in progress | 0 blocked | 31 pending | human validation pending: 119 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 145 | |
+| Completed | 146 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 32 | Includes deferred tasks |
+| Pending (remaining) | 31 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 118 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 119 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 1 | `ui_layout_probe`: the F3 diagnostics panel is taller than the screen at every window shape (7 of 133 checks; found by PBZ-127's first headless run; fixed by PBZ-152, see Known issues) |
-| Overall completion | 81.9% | |
+| Overall completion | 82.5% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M09 |
-| Current task | PBZ-144 |
-| Last completed task | PBZ-143 |
-| Next eligible task | PBZ-144 |
+| Current task | PBZ-145 |
+| Last completed task | PBZ-144 |
+| Next eligible task | PBZ-145 |
 | Latest checkpoint commit | M06 checkpoint (recorded with PBZ-113; regression on `fa1403d`, pushed with PBZ-112 at `ef37335`; Milestones "M06") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -56,10 +56,10 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M06 | Hazards, portals and objectives | 19 | 19 | 100.0% |
 | M07 | Multiplayer recovery and integration | 12 | 12 | 100.0% |
 | M08 | Presentation, art and interface | 21 | 21 | 100.0% |
-| M09 | Audio and effects | 8 | 0 | 0.0% |
+| M09 | Audio and effects | 8 | 1 | 12.5% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **145** | **81.9%** |
+| **Total** | | **177** | **146** | **82.5%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -221,8 +221,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-140 | M08 | PBZ-139 | UI-11, SES-07 | completed | Unit test_results_screens 7/7 PASS (loot statistic live/frozen, draw with shared places, rewards and loot line, decided round in gold, six awards with ties and none for 0, identical on client and new host, departed player keeps award, final results host choice and client session totals); test_wallet_accounting, score_ledger, cycle_results, round_settlement, continuation, endless, loot_pickups, round_intro, shop_panel, arcade_hud PASS; intro_live_probe 15/15 PASS (real settlement results, final results, Next Cycle opens continuation shop); ui_layout_probe 217 checks, 28 new results checks PASS at seven shapes, only the 7 known F3 failures (PBZ-152); ENet phases and loot_rounds_gen PASS; shop_ui_probe 0 failures; compile 315/315; smoke clean; ledger 1088 B and cycle results 1004 B inside one EOS packet | `dec8af4` | HUMAN TEST REQUIRED: readability of round and final results after real rounds and a real ten-map cycle, host choice over real EOS (SES-07, UI-11). NOT RUN headless: GPU rendering of the screens |
 | PBZ-141 | M08 | PBZ-140 | UI-11, GEN-03 | completed | Unit test_seed_screens 7/7 PASS (list order, details and reproduction texts, rename/favorite/copy/delete saved at once, import with duplicates, typed seed and invalid token, host rotation editor in the lobby with random/mixed/reorder/warnings/client refused/clear, LB/RB and B, endless configuration random/library/typed/token, Start loads saved request, Load New Arena loads typed seed); intro_live_probe 19/19 PASS (seed saved from round results with cursor free, seed library over final results, Endless Arena opens the configuration, Cancel returns); ui_layout_probe 259 checks, 42 new PASS at seven shapes, only the 7 known F3 failures (PBZ-152); unit results_screens, seed_library, seed_operations, match_rotation, endless, endless_arena, match_options_wire, menu_screens, settings_and_match_menu, team_menu, lobby_reset, menu_scene PASS; menu_live, hud_live, shop_ui probes 0 failures; compile 318/318; smoke clean | `f703341` | HUMAN TEST REQUIRED: clipboard copy/paste/import between two PCs over real EOS, rotation and endless arena chosen from the screens with real players, controller use of the screens. NOT RUN: windowed input_gate_probe (needs a focused window), GPU rendering |
 | PBZ-142 | M08 | PBZ-141 | UI-02, UI-03, MOV-14 | completed | unit controller_navigation 5/5 + rebinding, controller_defaults, management_controller, dodge_input, fire_input, display_resolutions, display_confirmation, settings_window, seed_screens, results_screens, menu_screens, settings_and_match_menu, team_menu, shop_panel, arcade_hud, round_intro, group_chat, voice_recorder, cycle_results, continuation, endless PASS; layout probe 568 checks incl. D-pad reachability and containment on every menu at 7 shapes, controller-mode hints, negative control (only the 7 known F3 failures, PBZ-152); intro_live, menu_live, hud_live, shop_ui 0 failures; e2e phases PASS (ENet); compile 318/318; smoke clean | `ca7e4a3` | real controller navigation of shop/results/seed library/endless config and prompt switching; windowed display_probe and input_gate_probe NOT RUN (owner PC in use) |
-| PBZ-143 | M08 | PBZ-142 | UI-06 | completed | unit player_outlines 6/6 (hull shader compiles, front faces culled, depth-tested; 60-91 character meshes of a remote stickman and marker outlined in the lightened colour, rebuilt marker at once; aura not outlined, colours kept, nameplate above the aura with its depth test; setting off/on; local character and view model none); nameplates, aura_effects, auras, character_models, pbz_identity_config, settings_registry, settings_window, respawn_cues PASS; full unit suite 201/201 PASS (500 s) after fixing two stale tests (test_auras reader list missed PBZ-140's Auras.tier_name; test_round_intro depended on process uptime via MatchArena._began_at); layout probe 568 checks, only the 7 known F3 failures; compile 319/319 | (this commit) | GPU look of the outline band (width, colour per biome, under auras, portals, fog), its cost with eight players, readability in real fights |
-| PBZ-144 | M09 | PBZ-143 | UI-09 | pending | — | — | — |
+| PBZ-143 | M08 | PBZ-142 | UI-06 | completed | unit player_outlines 6/6 (hull shader compiles, front faces culled, depth-tested; 60-91 character meshes of a remote stickman and marker outlined in the lightened colour, rebuilt marker at once; aura not outlined, colours kept, nameplate above the aura with its depth test; setting off/on; local character and view model none); nameplates, aura_effects, auras, character_models, pbz_identity_config, settings_registry, settings_window, respawn_cues PASS; full unit suite 201/201 PASS (500 s) after fixing two stale tests (test_auras reader list missed PBZ-140's Auras.tier_name; test_round_intro depended on process uptime via MatchArena._began_at); layout probe 568 checks, only the 7 known F3 failures; compile 319/319 | `0daf4f8` | GPU look of the outline band (width, colour per biome, under auras, portals, fog), its cost with eight players, readability in real fights |
+| PBZ-144 | M09 | PBZ-143 | UI-09 | completed | unit music PASS (four looping OGG tracks 46-56 s in the library, menu_music = menu theme, template loop removed; MusicDirector choice per session state and phase, combat alternating by round, endless; change reaches Audio); sound_library, settings_registry, menu_scene PASS; make_music.py deterministic (identical PCM and OGG SHA-256 on rerun), peak 0.92, RMS -12.3 to -13.4 dBFS, loop seams 0.03-0.82; compile 320/320; smoke clean; menu_live, hud_live, intro_live 0 failures; e2e phases PASS twice after one intermittent unrelated step failure (STATUS Known issues) | (this commit) | listening: musical quality, mix and loudness against effects, crossfades in a real match (windowed audio NOT RUN) |
 | PBZ-145 | M09 | PBZ-144 | UI-09 | pending | — | — | — |
 | PBZ-146 | M09 | PBZ-145 | UI-09, UI-08 | pending | — | — | — |
 | PBZ-147 | M09 | PBZ-146 | UI-09 | pending | — | — | — |
@@ -413,6 +413,10 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-135 | UI-08, EQ-04 | Unit `test_pod_reload` PASS (pod hidden at rest, left hand to the hip and over the hopper, 5 paintballs pouring into it, right hand and firing kick unchanged, hand back; first person pod 4.5° and hand 3.7° from the crosshair, marker 11°, rest 16° before and after; owner and remote progress, death stop, codec) plus `test_movement_animations`, `test_character_models`, `test_marker_reload`, `test_player_state_codec` PASS; compile 294/294; player probe 0 failures; e2e `fire` ENet pair PASS (both client reloads drawn on its character with the pod; own first-person pod). GPU look NOT RUN; HUMAN TEST REQUIRED |
 | PBZ-134 | UI-06, UI-08 | Unit `test_movement_animations` PASS (firing kick returns; dodge lean bounded, head within 0.15 m; slide pose; jump tuck; hit flinch and knocked-flight flailing; equipment flourish; view model kick, lowered while respawning, raised; aim unchanged; dust, slide dust, streaks, 48-burst cap; elimination pop at the death place, none for the void, freed; Projectiles flinch; speed lines outside the clear ellipse) plus 14 related tests unchanged PASS; compile 294/294; player probe 0 failures; e2e ENet pairs `chains` and `respawn` PASS (kicks, flinches, the pop where the client died; lowered and raised view model). GPU look and feel NOT RUN; HUMAN TEST REQUIRED |
 | PBZ-133 | UI-06 | Unit `test_character_models` PASS (kit meshes face outward and are cached; cel character shader compiles; masked head within 7 % of the head radius, gloves within their volume, soles on the ground; team colour per character on body and marker; tier tables match BALANCE.md, all 17 equipment variants distinct, barrels longer, hoppers and tanks larger; held marker in the right glove following the aim; first-person view model of the largest equipment on its own layer, ≥ 10° from the crosshair; world arms leave the player's camera; a build change rebuilds the marker); `test_shop_panel` PASS with the marker preview; unchanged PASS: `skin_colors`, `nameplates`, `portal_views`, `stickman_hitboxes`, `paintball_view`, `paintball_results`, `projectile_hits`, `aura_effects`, `auras`; compile 292/292; player course probe 108 checks 0 failures; `shop_ui_probe` 0 failures; `ui_layout_probe` 154 screens, only the 7 known F3 failures (PBZ-152); e2e `chains` ENet pair PASS. GPU render, look and view-model comfort NOT RUN (headless only); HUMAN TEST REQUIRED (UI-06). |
+| PBZ-142 | UI-02, UI-03, MOV-14 | Unit `test_controller_navigation` PASS (live prompts follow the device and release with their control; controller-only hint naming the pad's buttons; tabs lead into their page; edge scrolling); layout probe 568 checks with D-pad reachability and containment on every menu at seven window shapes, controller-mode hints and a negative control (only the 7 known F3 failures); intro, menu, HUD and shop probes 0 failures; e2e `phases` PASS. Real controller and windowed probes: HUMAN TEST REQUIRED / NOT RUN |
+| PBZ-143 | UI-06 | Unit `test_player_outlines` PASS (hull shader compiles, front faces culled, depth-tested; every part of a remote stickman and marker outlined in the lightened colour, a rebuilt marker at once; aura not outlined, nameplate above it in the player's colour with its depth test; setting off/on; local character and view model never); full unit suite 201/201 PASS after two stale tests were fixed (`test_auras`, `test_round_intro`); GPU look and cost: NOT RUN (headless) |
+| PBZ-144 | UI-09 | Unit `test_music` PASS (four looping OGG tracks of 40-70 s in the library, menu theme as `menu_music`, template loop gone; director choice per state and phase, combat alternating by round; a change reaches the audio manager); `test_sound_library`, `test_settings_registry`, `test_menu_scene` PASS; `make_music.py` deterministic (same PCM and OGG SHA-256 on rerun), peak 0.92, RMS -12 to -13 dBFS, loop seams 0.03-0.82; smoke clean; menu, HUD and intro probes 0 failures; e2e `phases` 2 of 3 runs PASS (one intermittent step, Known issues). Listening: HUMAN TEST REQUIRED |
+| PBZ-125, PBZ-138 to PBZ-141, PBZ-180 | (see ledger) | Evidence recorded in the task ledger rows |
 
 ## Technical decisions
 
@@ -582,6 +586,7 @@ The PBZ-00 owner questions were answered on 2026-12-07 (`docs/run/PREPARATION.md
 | A unit-test helper aborted silently: PBZ-096's `_features_problem` hit a GDScript runtime error on a feature kind it did not know, so its later checks never ran and the test still passed | `test_gen_features` coverage between PBZ-096 and PBZ-097 | Resolved by PBZ-097: helper fixed (platform records measured by their path), and the unit runner now fails any test during which a GDScript runtime error occurs (a `Logger` counts them) |
 | `tools/gen_sweep.gd` (a `-s` script) prints compile errors for autoload names (`Builds`, `WorldSync`) before it runs, through the launch pad → surface library → player dependency chain (PBZ-096) | Developer sweep output only | Harmless and documented (generation.md "Sweep tool"): the sweep runs and reports normally |
 | STATUS "Current milestone" stayed M04 from the M03 checkpoint to PBZ-097 (the ledger tool kept the task fields but not this one) | Progress header only; counters, ledger and milestone table were right | Resolved by PBZ-098: `tools/run_ledger.py` now sets it to the current task's milestone on every update |
+| E2E `phases` step "a forged shot before the start is refused" failed once in three runs during PBZ-144 (the client's forged shot was not refused as out of round within 3 s; the next two runs passed). Neither PBZ-143 nor PBZ-144 touches firing or phase timing; most likely the client fires right at the end of the short test countdown and the shot reaches the host in combat | E2E reliability only | Open: watch in the final regression; harden the step (fire earlier in the countdown) if it recurs |
 | F3 diagnostics panel taller than the screen (`ui_layout_probe` 7 FAIL, every window shape: the panel grew with the M03–M07 system lines and the PBZ-124 theme's larger panel margins; the font already shrinks to its 11 px minimum) | Diagnostics readability (developer overlay only) | Open, automated failure: fixed by PBZ-152 (F3 rework) |
 
 ## Human validation pending

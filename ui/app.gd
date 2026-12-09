@@ -251,10 +251,6 @@ func _on_session_state(state: Session.State) -> void:
 	if state in [Session.State.MAIN_MENU, Session.State.FAILED, Session.State.LEAVING, Session.State.DISCOVERY]:
 		_unload_world()
 	_background.visible = state != Session.State.ACTIVE
-	if state == Session.State.ACTIVE:
-		Audio.stop_music()
-	else:
-		Audio.play_music()
 	_update_mouse()
 
 
@@ -457,6 +453,7 @@ func _focus_layers() -> Array[Control]:
 
 func _process(_delta: float) -> void:
 	_contain_focus()
+	MusicDirector.update()  # PBZ-144: the track for the current screen and phase
 
 
 ## PBZ-142 (UI-03): keyboard and controller navigation stays inside the top-most menu. Godot looks

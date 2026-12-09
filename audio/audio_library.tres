@@ -14,7 +14,7 @@
 [ext_resource type="AudioStream" path="res://assets/audio/interactions/ball_drop.wav" id="6_0qo07"]
 [ext_resource type="AudioStream" path="res://assets/audio/ui/error.wav" id="7"]
 [ext_resource type="AudioStream" path="res://assets/audio/interactions/ball_impact_concrete.wav" id="7_ni27t"]
-[ext_resource type="AudioStream" path="res://assets/audio/music/menu_loop.wav" id="8"]
+[ext_resource type="AudioStream" path="res://assets/audio/music/menu_theme.ogg" id="8"]
 [ext_resource type="AudioStream" path="res://assets/audio/interactions/ball_impact_metal.wav" id="8_86pxo"]
 [ext_resource type="AudioStream" path="res://assets/audio/interactions/impact_concrete.wav" id="9_jiekr"]
 [ext_resource type="AudioStream" path="res://assets/audio/interactions/impact_metal.wav" id="10_px7uv"]
@@ -32,6 +32,9 @@
 [ext_resource type="AudioStream" path="res://assets/audio/feedback/hit_removal.wav" id="22_px7uv"]
 [ext_resource type="AudioStream" path="res://assets/audio/feedback/aura_up.wav" id="23_86pxo"]
 [ext_resource type="AudioStream" path="res://assets/audio/feedback/aura_major.wav" id="24_jiekr"]
+[ext_resource type="AudioStream" path="res://assets/audio/music/lobby_theme.ogg" id="25_eg01u"]
+[ext_resource type="AudioStream" path="res://assets/audio/music/combat_a.ogg" id="26_m1mco"]
+[ext_resource type="AudioStream" path="res://assets/audio/music/combat_b.ogg" id="27_f0ujs"]
 
 [resource]
 script = ExtResource("1")
@@ -50,6 +53,8 @@ extra = Dictionary[StringName, AudioStream]({
 &"ball_impact_metal": ExtResource("8_86pxo"),
 &"ball_pickup": ExtResource("4_ssafa"),
 &"ball_throw": ExtResource("5_oqhk4"),
+&"combat_music_a": ExtResource("26_m1mco"),
+&"combat_music_b": ExtResource("27_f0ujs"),
 &"door_close": ExtResource("12_m1mco"),
 &"door_open": ExtResource("11_eg01u"),
 &"emitter_hum": ExtResource("15_7cl0v"),
@@ -64,6 +69,7 @@ extra = Dictionary[StringName, AudioStream]({
 &"jump": ExtResource("3_7s8xb"),
 &"land_concrete": ExtResource("1_fmk5k"),
 &"land_metal": ExtResource("2_jyhnp"),
+&"lobby_music": ExtResource("25_eg01u"),
 &"step_concrete": ExtResource("16_ihyf1"),
 &"step_metal": ExtResource("17_innq0"),
 &"switch_click": ExtResource("13_f0ujs")

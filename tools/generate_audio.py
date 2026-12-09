@@ -1,7 +1,8 @@
-"""Generate MFT's original placeholder sounds and menu music (Python 3 standard library only).
+"""Generate MFT's original placeholder sounds (Python 3 standard library only). PBZ-144: the music
+is made by tools/audio/make_music.py; the template's sine-pad menu loop is gone.
 
 Usage (from the project root):  python tools/generate_audio.py
-Output: assets/audio/ui/*.wav, assets/audio/music/menu_loop.wav, assets/audio/player/*.wav,
+Output: assets/audio/ui/*.wav, assets/audio/player/*.wav,
 assets/audio/interactions/*.wav, assets/audio/environment/*.wav, assets/audio/feedback/*.wav
 (16-bit mono PCM; `python tools/generate_audio.py feedback` writes only the PBZ-057 hit feedback set).
 Then run tools/build_audio_library.gd (Godot) to register new ids in audio/audio_library.tres.
@@ -16,7 +17,6 @@ import wave
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 UI_RATE = 22050
-MUSIC_RATE = 16000
 
 
 def write_wav(rel_path, samples, rate):
@@ -68,34 +68,6 @@ def ui_sounds():
     write_wav("assets/audio/ui/back.wav", sweep(700, 420, 0.12, UI_RATE, 0.4), UI_RATE)
     write_wav("assets/audio/ui/notify.wav", tone([(880, 1.0), (1320, 0.5), (1760, 0.2)], 0.35, UI_RATE, 0.35, decay=0.12), UI_RATE)
     write_wav("assets/audio/ui/error.wav", tone([(196, 1.0), (207.65, 0.9), (392, 0.3)], 0.32, UI_RATE, 0.4, decay=0.15), UI_RATE)
-
-
-def menu_music():
-    """16 s seamless loop: four soft sine-pad chords, circular overlap-add crossfades."""
-    rate, seconds = MUSIC_RATE, 16.0
-    n = int(rate * seconds)
-    chords = [  # Cmaj7, Am7, Fmaj7, Gsus2 (Hz), mid register, neutral
-        [130.81, 196.00, 246.94, 329.63],
-        [110.00, 164.81, 196.00, 261.63],
-        [87.31, 130.81, 174.61, 220.00],
-        [98.00, 146.83, 196.00, 220.00],
-    ]
-    seg = n // len(chords)
-    out = [0.0] * n
-    rng = random.Random(1234)
-    for ci, chord in enumerate(chords):
-        center = ci * seg + seg // 2
-        detune = [rng.uniform(-0.4, 0.4) for _ in chord]
-        for k in range(-seg, seg):
-            idx = (center + k) % n  # wrap around: the loop point is seamless
-            w = 0.5 + 0.5 * math.cos(math.pi * k / seg)  # raised cosine, sums to 1 with neighbours
-            t = idx / rate
-            s = 0.0
-            for f, d in zip(chord, detune):
-                s += math.sin(2 * math.pi * (f + d) * t) + 0.25 * math.sin(2 * math.pi * 2 * (f + d) * t)
-            tremolo = 0.85 + 0.15 * math.sin(2 * math.pi * 0.25 * t)
-            out[idx] += s * w * tremolo
-    write_wav("assets/audio/music/menu_loop.wav", [s * 0.12 for s in out], rate)
 
 
 # --- Batch 02: movement, interaction and environment sounds -------------------------------
@@ -261,7 +233,6 @@ if __name__ == "__main__":
         feedback_sounds()
         sys.exit(0)
     ui_sounds()
-    menu_music()
     movement_sounds()
     interaction_sounds()
     environment_sounds()

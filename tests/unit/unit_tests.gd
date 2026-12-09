@@ -16717,3 +16717,49 @@ func test_player_outlines() -> void:
 	Settings.set_setting(PlayerOutline.SETTING, saved_setting)
 	await get_tree().process_frame
 
+
+## PBZ-144 (UI-09, GAME.md §15, ART_DIRECTION.md §11): the original music. The menu, lobby and two
+## combat tracks are in the library as looping OGG Vorbis of about a minute; the template's sine-pad
+## loop is gone; the director picks menu music around the menus, lobby music in the lobby and the
+## match load, combat music in combat (alternating by round) and endless play, and nothing in the
+## other match phases (PBZ-145); a change reaches the audio manager once.
+func test_music() -> void:
+	var ids: Array[StringName] = [MusicDirector.MENU, MusicDirector.LOBBY]
+	ids.append_array(MusicDirector.COMBAT)
+	var wrong := PackedStringArray()
+	for id in ids:
+		var stream := Audio.library.get_stream(id)
+		var ogg := stream as AudioStreamOggVorbis
+		if ogg == null or not ogg.loop or ogg.get_length() < 40.0 or ogg.get_length() > 70.0:
+			wrong.append("%s (%s, %s)" % [id, stream, ogg.get_length() if ogg else -1.0])
+	check(wrong.is_empty() and Audio.library.menu_music == Audio.library.get_stream(MusicDirector.MENU)
+		and Audio.library.menu_music.resource_path.ends_with("music/menu_theme.ogg")
+		and not FileAccess.file_exists("res://assets/audio/music/menu_loop.wav"),
+		"music: menu, lobby and two combat tracks in the library, looping OGG of about a minute; the template loop is gone (wrong: %s)" % ", ".join(wrong))
+	var S := Session.State
+	var P := PhaseMachine.Phase
+	var menus := [S.MAIN_MENU, S.DISCOVERY, S.CREATING, S.JOINING, S.LEAVING, S.FAILED].all(
+		func(state: int) -> bool: return MusicDirector.track_for(state, P.NONE, 0) == MusicDirector.MENU)
+	var lobby := [S.LOBBY, S.STARTING, S.LOADING].all(
+		func(state: int) -> bool: return MusicDirector.track_for(state, P.NONE, 0) == MusicDirector.LOBBY)
+	var quiet := [P.NONE, P.LOADING, P.OVERVIEW, P.COUNTDOWN, P.RESULTS, P.SHOP, P.CYCLE_RESULTS].all(
+		func(phase: int) -> bool: return MusicDirector.track_for(S.ACTIVE, phase, 3) == &"")
+	var rounds := [MusicDirector.track_for(S.ACTIVE, P.COMBAT, 1), MusicDirector.track_for(S.ACTIVE, P.COMBAT, 2),
+		MusicDirector.track_for(S.ACTIVE, P.COMBAT, 3), MusicDirector.track_for(S.ACTIVE, P.ENDLESS, 4)]
+	check(menus and lobby and quiet and rounds[0] != rounds[1] and rounds[0] == rounds[2] and rounds[3] in MusicDirector.COMBAT
+		and MusicDirector.COMBAT.has(rounds[0]) and MusicDirector.COMBAT.has(rounds[1]),
+		"music director: menu music around the menus, lobby music in the lobby and the match load, combat music alternating by round and in endless play, silence in the other phases until PBZ-145 (%s)" % [rounds])
+	var saved_state := Session.state
+	var saved_music := Audio.current_music()
+	Session.state = S.LOBBY
+	MusicDirector.update()
+	var in_lobby := Audio.current_music()
+	Session.state = S.MAIN_MENU
+	MusicDirector.update()
+	var in_menu := Audio.current_music()
+	Session.state = saved_state
+	Audio.stop_music(0.0)
+	if saved_music != &"":
+		Audio.play_music(saved_music)
+	check(in_lobby == MusicDirector.LOBBY and in_menu == MusicDirector.MENU,
+		"music director: the wanted track reaches the audio manager (lobby %s, menu %s)" % [in_lobby, in_menu])

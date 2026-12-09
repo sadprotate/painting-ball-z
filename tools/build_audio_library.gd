@@ -1,7 +1,8 @@
 extends SceneTree
 ## Registers the generated gameplay sounds in audio/audio_library.tres (AudioLibrary.extra) and
 ## builds AudioStreamRandomizer resources for sounds with variations (audio/streams/<id>.tres).
-## Run after `python tools/generate_audio.py` and an import:
+## Run after `python tools/generate_audio.py` (sounds), `python tools/audio/make_music.py` (music,
+## PBZ-144) and an import:
 ##   godot --headless --path . --import
 ##   godot --headless --path . -s res://tools/build_audio_library.gd -- --provider=none
 ## To replace a sound, overwrite the WAV at the same path (or assign another stream to the id in
@@ -32,7 +33,13 @@ const SINGLE := {
 	# PBZ-058: aura tiers.
 	&"aura_up": "feedback/aura_up.wav",
 	&"aura_major": "feedback/aura_major.wav",
+	# PBZ-144: music (tools/audio/make_music.py; MusicDirector). The menu theme is `menu_music`.
+	&"lobby_music": "music/lobby_theme.ogg",
+	&"combat_music_a": "music/combat_a.ogg",
+	&"combat_music_b": "music/combat_b.ogg",
 }
+const MENU_MUSIC := "music/menu_theme.ogg"
+
 const VARIED := {
 	&"step_concrete": ["player/step_concrete_1.wav", "player/step_concrete_2.wav", "player/step_concrete_3.wav", "player/step_concrete_4.wav"],
 	&"step_metal": ["player/step_metal_1.wav", "player/step_metal_2.wav", "player/step_metal_3.wav", "player/step_metal_4.wav"],
@@ -57,6 +64,9 @@ func _initialize() -> void:
 		var path := "res://audio/streams/%s.tres" % id
 		ResourceSaver.save(randomizer, path)
 		library.extra[id] = load(path)
+	library.menu_music = load("res://assets/audio/" + MENU_MUSIC) as AudioStream
+	if library.menu_music == null:
+		push_error("Missing %s (run tools/audio/make_music.py and an import first)." % MENU_MUSIC)
 	var err := ResourceSaver.save(library, "res://audio/audio_library.tres")
 	print("Audio library updated (%d extra sounds), error %d." % [library.extra.size(), err])
 	quit()

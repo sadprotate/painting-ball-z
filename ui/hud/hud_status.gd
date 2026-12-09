@@ -6,7 +6,8 @@ extends Control
 ##     shop) and the scores either side: each team's round points with its colour chip and name
 ##     ("YOU" for your team), or in free-for-all your points and the best opponent's; outside
 ##     combat the phase line under it (results, shop ready count, cycle end, loading).
-##   - top right: your round score (cycle total under it), the aura line, money (the round's
+##   - top right: your round score (cycle total under it), the power streak (PBZ-131: the aura tier,
+##     a bar toward the next tier and "14/22 TO MAJESTIC!"), money (the round's
 ##     reward while it shows, "frozen" in endless play), the objective lines and, at the cycle's
 ##     end, the cycle standings.
 ##   - bottom right: hopper paint and gas as numbers and bars with the propellant, the running
@@ -18,7 +19,8 @@ extends Control
 ##     low gas, low paint.
 ## No health or stamina bar exists. Everything is read from replicated or locally predicted state
 ## (MatchPhases, ScoreLedger, Auras, Economy, Objectives, CycleResults, Respawns, Markers.local_now,
-## the local player); the HUD sends nothing and needs no recovery. Words, numbers and shapes carry
+## the local player); the HUD sends nothing and needs no recovery. PBZ-131: the warning hides with
+## the crosshair while a menu, dialog or the chat owns the input (set_aim_aids, MatchHud). Words, numbers and shapes carry
 ## every state; colours only reinforce them. Hidden outside a match.
 
 const REFRESH_SEC := 0.05
@@ -37,6 +39,8 @@ var _score_plate: PanelContainer
 var _score: Label
 var _cycle: Label
 var _aura: Label
+var _aura_bar: ProgressBar
+var _aura_next: Label
 var _money: Label
 var _reward: Label
 var _objectives: Label
@@ -153,8 +157,19 @@ func _build_score() -> void:
 	column.add_child(score_row)
 	_cycle = _text(&"HudCaption", HORIZONTAL_ALIGNMENT_RIGHT)
 	column.add_child(_cycle)
-	_aura = _text(&"HudLabel", HORIZONTAL_ALIGNMENT_RIGHT)
-	column.add_child(_aura)
+	var streak_row := UIKit.hbox(10)
+	var streak_caption := _text(&"HudCaption")
+	streak_caption.text = "STREAK"
+	streak_caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	streak_caption.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	streak_row.add_child(streak_caption)
+	_aura = _text(&"HudStreak", HORIZONTAL_ALIGNMENT_RIGHT)
+	streak_row.add_child(_aura)
+	column.add_child(streak_row)
+	_aura_bar = _bar(&"HudBarAura")
+	column.add_child(_aura_bar)
+	_aura_next = _text(&"HudCaption", HORIZONTAL_ALIGNMENT_RIGHT)
+	column.add_child(_aura_next)
 	var money_row := UIKit.hbox(10)
 	var money_caption := _text(&"HudCaption")
 	money_caption.text = "MONEY"
@@ -265,8 +280,11 @@ func refresh() -> void:
 	_phase_line.visible = _phase_line.text != ""
 	_score.text = str(ScoreLedger.points(me))
 	_cycle.text = "CYCLE %d" % ScoreLedger.points(me, true)
-	_aura.text = Auras.hud_text()
-	_aura.visible = _aura.text != ""
+	var streak := streak_view(me)
+	_aura.text = streak.name
+	_aura_bar.max_value = 1.0
+	_aura_bar.value = streak.fraction
+	_aura_next.text = streak_text(streak)
 	_money.text = ShopOffers.money_text(Economy.money(me))
 	_reward.text = reward_text(me)
 	_reward.visible = _reward.text != ""
@@ -304,6 +322,11 @@ func refresh() -> void:
 	_dodge_time.text = "%.1f S" % maxf(0.0, player.stats.dodge_cooldown - player.dodge_recharge) if recovering else ""
 	var alive := Respawns.hud_text() == "" and MatchPhases.controls_live()
 	warning.text = warning_text(ammo) if alive else ""
+
+
+## PBZ-131: the warning under the crosshair shows only while gameplay owns the input.
+func set_aim_aids(on: bool) -> void:
+	warning.visible = on
 
 
 ## Team play: each team's round points (chip, "YOU" for your team, else its name); free-for-all:
@@ -393,6 +416,29 @@ static func phase_line() -> String:
 	if MatchPhases.phase() in [PhaseMachine.Phase.COMBAT, PhaseMachine.Phase.ENDLESS, PhaseMachine.Phase.NONE]:
 		return ""
 	return MatchPhases.hud_text() + Shop.ready_text()
+
+
+## PBZ-131: the power streak of `me` (GAME.md §5): {tier, name ("FANTASTIC!"), units, next (the next
+## tier's threshold, -1 at the top), next_name, fraction (0–1 of the way from this tier to the next)}.
+static func streak_view(me: String) -> Dictionary:
+	var b := Balance.active()
+	var units := Auras.units_of(me)
+	var tier := Auras.tier_of(me)
+	var view := {tier = tier, name = b.aura_tier_name(tier).to_upper(), units = units, next = -1, next_name = "", fraction = 1.0}
+	if tier + 1 < b.aura_thresholds.size():
+		var low := int(b.aura_thresholds[tier])
+		var high := int(b.aura_thresholds[tier + 1])
+		view.next = high
+		view.next_name = b.aura_tier_name(tier + 1).to_upper()
+		view.fraction = clampf(float(units - low) / float(maxi(1, high - low)), 0.0, 1.0)
+	return view
+
+
+## "14/22 TO MAJESTIC!", "120 · TOP TIER".
+static func streak_text(view: Dictionary) -> String:
+	if int(view.next) < 0:
+		return "%d · TOP TIER" % int(view.units)
+	return "%d/%d TO %s" % [int(view.units), int(view.next), view.next_name]
 
 
 ## "+$200" while the paid round's reward shows, "FROZEN" in endless play, else "".

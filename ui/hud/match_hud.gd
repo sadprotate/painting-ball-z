@@ -97,6 +97,8 @@ func _process(delta: float) -> void:
 	_vapor.set_intensity(player.vapor_intensity() if player != null else 0.0)
 	var input_active := App.instance != null and App.instance.gameplay_input_allowed()
 	_crosshair.visible = input_active and player != null and bool(Settings.get_setting("gameplay/show_crosshair"))
+	status.set_aim_aids(input_active)  # PBZ-131: the warning and chain under the crosshair hide with it
+	feedback.set_aim_aids(input_active)
 	_indicator_timer -= delta
 	if _indicator_timer <= 0.0:
 		_indicator_timer = INDICATOR_REFRESH_SEC

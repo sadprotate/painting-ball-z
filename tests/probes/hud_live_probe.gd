@@ -79,7 +79,11 @@ func _ready() -> void:
 		"empty hopper: %s, warning \"%s\"" % [status._paint.text, status.warning.text])
 	Markers.reload_local(player)
 	await _wait(Builds.loadout(me).reload_seconds() + 0.3)
-	_check(status.warning.text == "" and status._paint.text == "%d/%d" % [cap, cap], "reloaded: no warning (%s)" % status._paint.text)
+	# The fast build may also have emptied the tank (gas use is per shot): then "OUT OF GAS" rightly stays.
+	var after := Markers.local_now()
+	_check(not status.warning.text.begins_with("HOPPER EMPTY") and status.warning.text == HudStatus.warning_text(after)
+		and status._paint.text == "%d/%d" % [cap, cap] and status._gas.text == "%d/%d" % [after.gas, gas_cap],
+		"reloaded: the hopper warning cleared (%s, gas %s, warning \"%s\")" % [status._paint.text, status._gas.text, status.warning.text])
 	_finish()
 
 

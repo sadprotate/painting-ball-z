@@ -14508,3 +14508,99 @@ func test_arcade_hud() -> void:
 	Groups.config.teams_enabled = saved.enabled
 	Groups.config.color_override = saved.override
 	Online.provider.local_user_id = saved.user
+
+
+## PBZ-131 (UI-05, GAME.md §14): arcade hitmarkers, streak counters and announcements. Every line
+## has a kind for its colour (head, kill, ring-out, removal, aura, hit); the banner takes the kind's
+## theme variation and stroke colour, punches in and pulses on a repeat; a 20/s burst keeps one
+## banner; the chain meter fills a cell per hit and a diamond per headshot and pops the new one; the
+## points rise and fade; the streak view and text; banner, chain and warning stay apart and inside
+## 1152 x 648; the palette's feedback colours differ and the theme has every announcement style.
+func test_arcade_feedback() -> void:
+	var T := FeedbackCodec.Type
+	var kinds := [FeedbackAnnouncer.announcement_of({type = T.HIT, flags = FeedbackCodec.FLAG_HEAD}).kind,
+		FeedbackAnnouncer.announcement_of({type = T.HIT, flags = FeedbackCodec.FLAG_DOUBLE_HIT}).kind,
+		FeedbackAnnouncer.announcement_of({type = T.HIT, flags = FeedbackCodec.FLAG_DOUBLE_HEADSHOT}).kind,
+		FeedbackAnnouncer.announcement_of({type = T.KILL, flags = 0}).kind,
+		FeedbackAnnouncer.announcement_of({type = T.RING_OUT, flags = FeedbackCodec.FLAG_DOUBLE_KILL}).kind,
+		FeedbackAnnouncer.announcement_of({type = T.REMOVAL, count = 1}).kind]
+	check(kinds == [&"head", &"hit", &"head", &"kill", &"ring_out", &"removal"] and kinds.all(func(k: StringName) -> bool: return HitFeedbackView.KINDS.has(k))
+		and HitFeedbackView.KINDS.has(&"aura"), "arcade feedback: every announcement has a kind with a style (%s)" % str(kinds))
+	var theme := ThemeDB.get_project_theme()
+	var styles_ok := true
+	var colours := {}
+	for k: StringName in HitFeedbackView.KINDS:
+		var variation: StringName = HitFeedbackView.KINDS[k][0]
+		styles_ok = styles_ok and theme.get_type_variation_base(variation) == &"Label" and theme.has_color("font_color", variation)
+		colours[theme.get_color("font_color", variation)] = true
+	var hits := [UIPalette.HIT_BODY, UIPalette.HIT_HEAD, UIPalette.HIT_KILL, UIPalette.HIT_RING_OUT, UIPalette.HIT_REMOVAL]
+	var distinct := {}
+	for c: Color in hits:
+		distinct[c] = true
+	check(styles_ok and colours.size() == HitFeedbackView.KINDS.size() and distinct.size() == hits.size()
+		and theme.get_type_variation_base(&"PointsLabel") == &"Label" and theme.get_type_variation_base(&"HudBarAura") == &"ProgressBar",
+		"arcade feedback: a distinct announcement colour per kind, distinct hit colours, points and streak styles")
+	var meter := ChainMeter.new()
+	add_child(meter)
+	meter.set_chain(2, 5, 0, 3)
+	var wide := meter.custom_minimum_size.x
+	meter.set_chain(3, 5, 1, 3)
+	var popped := meter.popping()
+	meter.set_chain(9, 5, 7, 3)
+	check(meter.hits() == 5 and meter.heads() == 3 and popped and wide > 5 * ChainMeter.CELL.x + 3 * ChainMeter.DIAMOND,
+		"arcade feedback: the chain meter clamps, sizes for both chains and pops a new cell")
+	meter.queue_free()
+	var b := Balance.active()
+	var saved_units: Dictionary = Auras.units.duplicate()
+	Auras.units["ua"] = b.aura_thresholds[2] + 1
+	var mid := HudStatus.streak_view("ua")
+	Auras.units["ua"] = b.aura_thresholds[b.aura_thresholds.size() - 1] + 10
+	var top := HudStatus.streak_view("ua")
+	Auras.units.erase("ua")
+	var none := HudStatus.streak_view("ua")
+	Auras.units = saved_units
+	var span := float(b.aura_thresholds[3] - b.aura_thresholds[2])
+	check(mid.tier == 2 and mid.next == b.aura_thresholds[3] and is_equal_approx(mid.fraction, 1.0 / span)
+		and HudStatus.streak_text(mid) == "%d/%d TO %s" % [b.aura_thresholds[2] + 1, b.aura_thresholds[3], b.aura_tier_name(3).to_upper()]
+		and top.next == -1 and top.fraction == 1.0 and HudStatus.streak_text(top).ends_with("TOP TIER")
+		and none.tier == 0 and none.fraction == 0.0 and none.name == b.aura_tier_name(0).to_upper(),
+		"arcade feedback: streak view at a middle tier, the top tier and none (%s, %s)" % [HudStatus.streak_text(mid), HudStatus.streak_text(top)])
+	# The view: a burst at 20/s, kinds on the banner, the punch, the chain, points.
+	var saved_roster := Session.roster.duplicate(true)
+	Session.roster["ub"] = {user_id = "ub", name = "Bob", order = 1}
+	var holder := Control.new()
+	holder.size = Vector2(1152, 648)
+	add_child(holder)
+	var view := HitFeedbackView.new()
+	holder.add_child(view)
+	await get_tree().process_frame
+	var F := CombatFeedback
+	F.feedback.emit({type = T.KILL, flags = FeedbackCodec.FLAG_DOUBLE_KILL, other = "ub", count = 0, hits = 0, heads = 0, points = 20, event = 0})
+	view._process(0.0)
+	var kill_style := view._title.theme_type_variation == &"AnnounceKill" and view._stripe.color == UIPalette.HIT_KILL and view._banner.visible
+	var punched := view._banner.scale.x > 1.2
+	await get_tree().create_timer(HitFeedbackView.PUNCH_SEC + 0.1).timeout
+	var settled := is_equal_approx(view._banner.scale.x, 1.0)
+	view.announcer.reset()
+	var banners := 0
+	MatchPhases.machine.phase = PhaseMachine.Phase.COMBAT
+	for i in 20:
+		F.feedback.emit({type = T.HIT, flags = FeedbackCodec.FLAG_HEAD, other = "ub", count = 0, hits = mini(i + 1, 4), heads = mini(i + 1, 2), points = 3, event = 0})
+		view._process(0.0)
+		banners += 1 if view._banner.visible else 0
+	var repeat_text := view._title.text
+	var head_style := view._title.theme_type_variation == &"AnnounceHead"
+	var chain_ok := view._chain_box.visible and view._meter.hits() == 4 and view._meter.heads() == 2 and view._chain.text.begins_with("Chain 4/")
+	var points_ok := view._points.visible and view._points.text == "+60"
+	var rects := view.feedback_rects()
+	var area := Rect2(holder.global_position, holder.size)
+	var apart: bool = not (rects.banner as Rect2).intersects(rects.chain) and area.encloses(rects.banner) and area.encloses(rects.chain)
+	MatchPhases.machine.phase = PhaseMachine.Phase.NONE
+	check(kill_style and punched and settled and head_style and repeat_text == "HEADSHOT x20" and banners == 20 and chain_ok and points_ok and apart,
+		"arcade feedback: kill style and punch (%s, %s, %s); a 20/s headshot burst keeps one line (%s), the chain meter (%s) and one points pop-up (%s); banner and chain apart (%s)"
+		% [kill_style, punched, settled, repeat_text, view._chain.text, view._points.text, apart])
+	holder.queue_free()
+	view.announcer.reset()
+	Session.roster = saved_roster
+	F._forget()
+	F.sent_log.clear()

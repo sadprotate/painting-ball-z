@@ -1,43 +1,105 @@
 class_name HitFeedbackView
 extends Control
-## PBZ-057 (GAME.md §15, UI-05; combat.md "Feedback stream", settings_ui.md "Match HUD"): the local
-## player's placeholder hit feedback until the arcade HUD (PBZ-148) and the audio production:
-## hitmarkers around the crosshair that differ in shape as well as colour (body: short white ticks;
-## headshot: longer gold ticks with cardinal marks; kill: long red strokes in a ring; ring-out:
-## orange strokes in a dashed ring; removal: cyan strokes in a square), a "+N" pop-up beside it, the
-## consecutive-hit counter under it ("Chain 3/5 · Heads 1/3 · Bob") while a chain lives, and the
-## announcement line in the upper third ("DOUBLE HIT", "HEADSHOT KILL", "RING OUT + REVENGE" with the
-## other player's name). One sound per frame, the strongest event's (Audio, Effects bus). State and
-## aggregation: FeedbackAnnouncer; input: CombatFeedback.feedback.
+## PBZ-057 (GAME.md §15, UI-05; combat.md "Feedback stream", presentation.md "Combat feedback"): the
+## local player's hit feedback. State and aggregation: FeedbackAnnouncer; input:
+## CombatFeedback.feedback. One sound per frame, the strongest event's (Audio, Effects bus).
 ## PBZ-058: aura tiers: the local player's own increases ("FANTASTIC!") and, from Super Strong Man!,
 ## every player's ("ANN: SUPER STRONG MAN!") as the most important lines (only the highest newly
 ## reached tier of one change), with their sounds; a subtle glow at the screen's edges in first person
 ## while the local player has an aura (never near the crosshair).
+## PBZ-131 (UI-05): the arcade presentation:
+##   - hitmarkers that differ in shape as well as colour (UIPalette HIT_*): body short white ticks;
+##     headshot longer gold ticks with cardinal marks; kill long red strokes in a ring with a burst of
+##     rays; ring-out orange strokes in a dashed ring with a burst; removal cyan strokes in a square.
+##     Each one punches in (larger for MARKER_PUNCH_MS) and fades;
+##   - the announcement as a banner in the upper third: the line in the display face in its kind's
+##     colour (Announce* theme variations), a paint stroke under it, the other player's name under
+##     that; a new line punches in, a repeat ("HEADSHOT x3") pulses; a long line shrinks to stay
+##     between the side plates (SIDE_CLEARANCE); the banner waits while the respawn countdown shows
+##     (the announcer keeps time, so a line that outlasts the countdown appears after it);
+##   - the points pop-up ("+7") beside the crosshair rises and fades with its window;
+##   - the consecutive-accuracy chain under the crosshair as a ChainMeter (a cell per hit, a diamond
+##     per headshot) with the numbers and the target's name under it; like the crosshair it hides
+##     while a menu, dialog or the chat owns the input (set_aim_aids, MatchHud).
+## Nothing here is sent or recovered: it only presents the host's feedback entries.
 
-const BODY_COLOR := Color(1.0, 1.0, 1.0)
-const HEAD_COLOR := Color(1.0, 0.82, 0.2)
-const KILL_COLOR := Color(1.0, 0.25, 0.2)
-const RING_OUT_COLOR := Color(1.0, 0.55, 0.15)
-const REMOVAL_COLOR := Color(0.35, 0.9, 1.0)
-const OUTLINE := Color(0, 0, 0, 0.6)
+const BODY_COLOR := UIPalette.HIT_BODY
+const HEAD_COLOR := UIPalette.HIT_HEAD
+const KILL_COLOR := UIPalette.HIT_KILL
+const RING_OUT_COLOR := UIPalette.HIT_RING_OUT
+const REMOVAL_COLOR := UIPalette.HIT_REMOVAL
+const OUTLINE := Color(UIPalette.INK, 0.6)
+## Banner centre above the crosshair (px); chain meter top below it; points beside it.
+const BANNER_Y := -175.0
+const CHAIN_Y := 40.0
+const POINTS_OFFSET := Vector2(40, -14)
+const POINTS_RISE := 18.0
+const PUNCH_SCALE := 1.35
+const REPEAT_SCALE := 1.15
+const PUNCH_SEC := 0.18
+const MARKER_PUNCH_MS := 90.0
+const MARKER_PUNCH := 0.4
+const BURST_RAYS := 8
+const STRIPE_WIDTH := 260.0
+## Room left free on each side of the banner for HudStatus's plates (their width and margins).
+const SIDE_CLEARANCE := 250.0
+const MIN_TITLE_SIZE := 24
+## Announcement kind → [label theme variation, stroke colour, accent colour].
+const KINDS := {
+	&"hit": [&"Announce", UIPalette.HIT_BODY, UIPalette.BLUE_EDGE],
+	&"head": [&"AnnounceHead", UIPalette.HIT_HEAD, UIPalette.ORANGE],
+	&"kill": [&"AnnounceKill", UIPalette.HIT_KILL, UIPalette.GOLD],
+	&"ring_out": [&"AnnounceRingOut", UIPalette.HIT_RING_OUT, UIPalette.GOLD],
+	&"removal": [&"AnnounceRemoval", UIPalette.HIT_REMOVAL, UIPalette.BLUE_EDGE],
+	&"aura": [&"AnnounceAura", UIPalette.GOLD_LIGHT, UIPalette.ORANGE],
+}
 
 var announcer := FeedbackAnnouncer.new()
 var _pending: Array[Dictionary] = []
+var _banner: VBoxContainer
 var _title: Label
+var _stripe: PaintStripe
 var _sub: Label
+var _chain_box: VBoxContainer
+var _meter: ChainMeter
 var _chain: Label
 var _points: Label
 var _tier_lines: Array[Dictionary] = []  # PBZ-058: {text, sub, priority, sound} waiting for the next frame
+var _shown := ""  # the announcement on the banner, for the punch
+var _shown_repeats := 1
+var _aim_aids := true
+var _punch: Tween
 
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_title = _label(&"TitleLabel", Vector2(0, -190))
-	_sub = _label(&"HudLabel", Vector2(0, -150))
-	_chain = _label(&"HudLabel", Vector2(0, 56))
-	_points = _label(&"HudLabel", Vector2(64, -14))
+	_banner = UIKit.vbox(0)
+	_banner.alignment = BoxContainer.ALIGNMENT_CENTER
+	_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_title = _label(&"Announce")
+	_banner.add_child(_title)
+	_stripe = PaintStripe.new()
+	_stripe.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_stripe.custom_minimum_size.x = STRIPE_WIDTH
+	_banner.add_child(_stripe)
+	_sub = _label(&"HudValue")
+	_banner.add_child(_sub)
+	_banner.visible = false
+	add_child(_banner)
+	_chain_box = UIKit.vbox(2)
+	_chain_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	_chain_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_meter = ChainMeter.new()
+	_meter.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_chain_box.add_child(_meter)
+	_chain = _label(&"HudCaption")
+	_chain_box.add_child(_chain)
+	_chain_box.visible = false
+	add_child(_chain_box)
+	_points = _label(&"PointsLabel")
 	_points.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	add_child(_points)
 	CombatFeedback.feedback.connect(func(entry: Dictionary) -> void: _pending.append(entry))
 	MatchArena.arena_replaced.connect(func(_arena: int) -> void: announcer.reset())
 	Session.host_changed.connect(func(_user_id: String) -> void: announcer.reset())
@@ -56,14 +118,10 @@ func _on_tier_changed(user: String, tier: int, previous: int) -> void:
 		_tier_lines.append({text = "%s: %s" % [FeedbackAnnouncer.name_of(user), title], sub = "", priority = 10 + tier, sound = &"aura_major"})
 
 
-func _label(variation: StringName, offset: Vector2) -> Label:
+func _label(variation: StringName) -> Label:
 	var label := UIKit.label("", variation)
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	label.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	label.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	label.position += offset
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(label)
 	return label
 
 
@@ -88,11 +146,98 @@ func _process(_delta: float) -> void:
 		announcer.chain_hits = 0  # the round ended: no live chain
 		announcer.chain_heads = 0
 	announcer.update(now)
-	_title.text = announcer.text()
-	_sub.text = announcer.subtitle
-	_points.text = "+%d" % announcer.points if announcer.points > 0 else ""
-	_chain.text = chain_text()
+	_show_banner()
+	_show_points(now)
+	_show_chain()
 	queue_redraw()
+
+
+func _show_banner() -> void:
+	var text := announcer.text()
+	_banner.visible = text != "" and Respawns.hud_text() == ""
+	if text == "":
+		_shown = ""
+		return
+	var kind: Array = KINDS.get(announcer.kind, KINDS[&"hit"])
+	if announcer.announcement != _shown:
+		_title.theme_type_variation = kind[0]
+		_stripe.color = kind[1]
+		_stripe.accent = kind[2]
+		_stripe.progress = 0.0
+		_title.text = text
+		_fit_title()
+		_sub.text = announcer.subtitle
+		_sub.visible = announcer.subtitle != ""
+		_place_banner()
+		_punch_banner(PUNCH_SCALE, true)
+	elif announcer.repeats != _shown_repeats:
+		_title.text = text
+		_fit_title()
+		_place_banner()
+		_punch_banner(REPEAT_SCALE, false)
+	else:
+		_place_banner()  # follows a window resize
+	_shown = announcer.announcement
+	_shown_repeats = announcer.repeats
+
+
+## A smaller size for a line too wide for the room between the side plates.
+func _fit_title() -> void:
+	_title.remove_theme_font_size_override(&"font_size")
+	var base := _title.get_theme_font_size(&"font_size")
+	var font := _title.get_theme_font(&"font")
+	var wide := font.get_string_size(_title.text, HORIZONTAL_ALIGNMENT_LEFT, -1, base).x + 2.0 * _title.get_theme_constant(&"outline_size")
+	var room := maxf(200.0, size.x - 2.0 * SIDE_CLEARANCE)
+	if wide > room:
+		_title.add_theme_font_size_override(&"font_size", maxi(MIN_TITLE_SIZE, floori(base * room / wide)))
+
+
+func _place_banner() -> void:
+	_banner.reset_size()
+	_banner.size = _banner.get_combined_minimum_size()
+	_banner.position = Vector2((size.x - _banner.size.x) * 0.5, size.y * 0.5 + BANNER_Y - _banner.size.y * 0.5)
+	_banner.pivot_offset = _banner.size * 0.5
+
+
+func _punch_banner(from: float, paint: bool) -> void:
+	if _punch and _punch.is_valid():
+		_punch.kill()
+	_banner.scale = Vector2.ONE * from
+	_punch = create_tween().set_parallel()
+	_punch.tween_property(_banner, "scale", Vector2.ONE, PUNCH_SEC).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	if paint:
+		_punch.tween_property(_stripe, "progress", 1.0, PaintStripe.PAINT_IN_SEC).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
+
+## "+7" beside the crosshair: rises and fades over the points window.
+func _show_points(now: int) -> void:
+	_points.visible = announcer.points > 0
+	if announcer.points <= 0:
+		return
+	_points.text = "+%d" % announcer.points
+	var left := clampf(float(announcer.points_until - now) / float(FeedbackAnnouncer.POINTS_WINDOW_MS), 0.0, 1.0)
+	_points.reset_size()
+	_points.position = size * 0.5 + POINTS_OFFSET + Vector2(0, -POINTS_RISE * (1.0 - left) - _points.size.y * 0.5)
+	_points.modulate.a = clampf(left * 3.0, 0.0, 1.0)
+
+
+func _show_chain() -> void:
+	var b := Balance.active()
+	_chain_box.visible = announcer.chain_hits > 0 and _aim_aids
+	_meter.set_chain(announcer.chain_hits, b.hits_to_eliminate, announcer.chain_heads, b.headshots_to_eliminate)
+	if not _chain_box.visible:
+		return
+	_chain.text = chain_text()
+	_chain_box.reset_size()
+	_chain_box.size = _chain_box.get_combined_minimum_size()
+	_chain_box.position = Vector2((size.x - _chain_box.size.x) * 0.5, size.y * 0.5 + CHAIN_Y)
+
+
+## PBZ-131: whether the aiming aids under the crosshair show (false while a menu, dialog or the chat
+## owns the input; MatchHud, like the crosshair).
+func set_aim_aids(on: bool) -> void:
+	_aim_aids = on
+	_chain_box.visible = on and announcer.chain_hits > 0
 
 
 ## "Chain 3/5 · Heads 1/3 · Bob" while the local player's chain lives, "" otherwise.
@@ -105,33 +250,51 @@ func chain_text() -> String:
 		(" · " + who) if who != "" else ""]
 
 
+## The banner and chain rectangles (layout checks).
+func feedback_rects() -> Dictionary:
+	return {banner = _banner.get_global_rect(), chain = _chain_box.get_global_rect()}
+
+
 func _draw() -> void:
 	_draw_aura_edges()
-	var left := announcer.marker_left(Time.get_ticks_msec())
+	var now := Time.get_ticks_msec()
+	var left := announcer.marker_left(now)
 	if left <= 0.0:
 		return
 	var c := size * 0.5
 	var alpha := clampf(0.35 + left, 0.0, 1.0)
+	var k := 1.0 + MARKER_PUNCH * clampf(1.0 - float(now - announcer.marker_since) / MARKER_PUNCH_MS, 0.0, 1.0)
 	match announcer.marker:
 		FeedbackAnnouncer.Marker.BODY:
-			_ticks(c, 7.0, 13.0, 2.0, BODY_COLOR, alpha)
+			_ticks(c, 7.0 * k, 13.0 * k, 2.0, BODY_COLOR, alpha)
 		FeedbackAnnouncer.Marker.HEAD:
-			_ticks(c, 7.0, 17.0, 2.5, HEAD_COLOR, alpha)
+			_ticks(c, 7.0 * k, 17.0 * k, 2.5, HEAD_COLOR, alpha)
 			for i in 4:
 				var d := Vector2.from_angle(i * TAU / 4.0)
-				_stroke(c + d * 20.0, c + d * 25.0, 2.5, HEAD_COLOR, alpha)
+				_stroke(c + d * 20.0 * k, c + d * 25.0 * k, 2.5, HEAD_COLOR, alpha)
 		FeedbackAnnouncer.Marker.KILL:
-			_ticks(c, 6.0, 21.0, 3.5, KILL_COLOR, alpha)
-			draw_arc(c, 25.0, 0.0, TAU, 32, Color(OUTLINE, OUTLINE.a * alpha), 5.0, true)
-			draw_arc(c, 25.0, 0.0, TAU, 32, Color(KILL_COLOR, alpha), 2.5, true)
+			_ticks(c, 6.0 * k, 21.0 * k, 3.5, KILL_COLOR, alpha)
+			draw_arc(c, 25.0 * k, 0.0, TAU, 32, Color(OUTLINE, OUTLINE.a * alpha), 5.0, true)
+			draw_arc(c, 25.0 * k, 0.0, TAU, 32, Color(KILL_COLOR, alpha), 2.5, true)
+			_burst(c, left, KILL_COLOR)
 		FeedbackAnnouncer.Marker.RING_OUT:
-			_ticks(c, 6.0, 21.0, 3.5, RING_OUT_COLOR, alpha)
+			_ticks(c, 6.0 * k, 21.0 * k, 3.5, RING_OUT_COLOR, alpha)
 			for i in 8:
 				var a := i * TAU / 8.0
-				draw_arc(c, 25.0, a, a + TAU / 16.0, 6, Color(RING_OUT_COLOR, alpha), 3.0, true)
+				draw_arc(c, 25.0 * k, a, a + TAU / 16.0, 6, Color(RING_OUT_COLOR, alpha), 3.0, true)
+			_burst(c, left, RING_OUT_COLOR)
 		FeedbackAnnouncer.Marker.REMOVAL:
-			_ticks(c, 7.0, 15.0, 2.5, REMOVAL_COLOR, alpha)
-			draw_rect(Rect2(c - Vector2(20, 20), Vector2(40, 40)), Color(REMOVAL_COLOR, alpha), false, 2.5)
+			_ticks(c, 7.0 * k, 15.0 * k, 2.5, REMOVAL_COLOR, alpha)
+			var half := Vector2(20, 20) * k
+			draw_rect(Rect2(c - half, half * 2.0), Color(REMOVAL_COLOR, alpha), false, 2.5)
+
+
+## PBZ-131: kill and ring-out bursts: short rays flying outward from the ring as the marker fades.
+func _burst(c: Vector2, left: float, color: Color) -> void:
+	var travel := 1.0 - left
+	for i in BURST_RAYS:
+		var d := Vector2.from_angle(TAU / 16.0 + i * TAU / BURST_RAYS)
+		_stroke(c + d * (30.0 + 16.0 * travel), c + d * (36.0 + 22.0 * travel), 2.0, color, left)
 
 
 ## PBZ-058: the first-person aura: soft bands at the screen's edges in the aura's colour, stronger
@@ -144,7 +307,7 @@ func _draw_aura_edges() -> void:
 	var t := float(tier)
 	var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.001 * TAU * (0.5 + 0.15 * t))
 	var skin: Variant = Groups.skin_color(me)
-	var color := (skin as Color if skin is Color else Color(1, 1, 1)).lerp(AuraGlow.GOLD, clampf(t / 7.0, 0.0, 0.85))
+	var color := (skin as Color if skin is Color else UIPalette.TEXT).lerp(AuraGlow.GOLD, clampf(t / 7.0, 0.0, 0.85))
 	var outer := Color(color, (0.04 + 0.018 * t) * (0.75 + 0.25 * pulse))
 	var inner := Color(color, 0.0)
 	var band := minf(size.x, size.y) * 0.07

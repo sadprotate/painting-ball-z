@@ -155,6 +155,24 @@ godot --headless --path . -s tools/art/build_theme.gd -- --profile=dev8 --provid
 
 **Outstanding checks:** PBZ-130: the HUD as drawn by the GPU over real arenas is NOT RUN (headless only while the owner uses this PC); readability during rapid combat and at a distance from the screen: HUMAN TEST REQUIRED (UI-04).
 
+**Combat feedback (PBZ-131, GAME.md §14, UI-05):** `HitFeedbackView` (`ui/hud/hit_feedback_view.gd`, rules and aggregation in `FeedbackAnnouncer`, combat.md "Feedback stream"):
+- Hitmarkers in `UIPalette.HIT_*` (body `#f2f4ff`, headshot `#ffc21a`, elimination `#ff3348`, ring-out `#ff5a1f`, removal `#3fe0ff`), each also a different shape (ticks; long ticks with cardinal marks; a ring; a dashed ring; a square), ink-outlined; every marker punches in 40 % larger for 90 ms; kills and ring-outs throw a burst of eight rays outward as they fade.
+- Announcements as a banner in the upper third (175 px above the crosshair): the line in the display face, 46 px, in its kind's colour (`Announce` white for hits, `AnnounceHead` gold, `AnnounceKill` red, `AnnounceRingOut` orange, `AnnounceRemoval` cyan, `AnnounceAura` light gold; ink outline 12 px and a drop shadow), a `PaintStripe` under it that paints in with the kind's colour and accent, and the other player's name under that (`HudValue`). A new line punches in from 135 % (0.18 s, back easing); a repeat ("HEADSHOT x3") pulses from 115 %. A line too wide for the room between the side plates (`SIDE_CLEARANCE` 250 px each side) shrinks, down to 24 px. While the respawn countdown shows the banner waits (the announcer keeps time).
+- Points: "+N" in `PointsLabel` (display 26, gold) beside the crosshair, rising 18 px and fading over its 700 ms window.
+- Streak counters: the accuracy chain as a `ChainMeter` (`ui/widgets/chain_meter.gd`) under the crosshair, a slanted cell per hit (white) and a diamond per headshot (gold), filled when landed, the newest popping, with "Chain 3/5 · Heads 1/3 · Bob" under it (`HudCaption`); the power streak in the HUD's score plate (`HudStatus`): STREAK with the aura tier (`HudStreak`, light gold), a bar toward the next tier (`HudBarAura`) and "14/22 TO MAJESTIC!" ("120 · TOP TIER" at Super God Man!).
+- The chain meter and the ammunition warning hide with the crosshair while a menu, dialog or the chat owns the input (`set_aim_aids`, from `MatchHud`): the open chat covers the centre on 16:9 windows.
+
+**Tests (PBZ-131):**
+- Unit `test_arcade_feedback`: every announcement has a kind with a style; a distinct colour per kind and per hit type; points and streak styles exist; the chain meter clamps, sizes for both chains and pops a new cell; the streak view at a middle tier, the top tier and none; in a 1152 × 648 view a double kill shows in `AnnounceKill` with a red stroke, punches in and settles; a 20/s headshot burst keeps one banner ("HEADSHOT x20"), fills the chain meter and adds up to one "+60"; banner and chain apart and inside the view. `test_combat_feedback` (aggregation at a high rate) unchanged and passing.
+- `ui_layout_probe` "HUD plates apart": with the chat open the plates, the chat and the longest banner ("TRIPLE KILL + RING OUT + SHUTDOWN + REVENGE" with a long name) are apart and the warning and chain hidden; with it closed the plates, banner, chain and warning are apart; all 7 window shapes.
+
+**Decisions:** PBZ-131:
+- Colour per kind follows GAME.md §14's proposal (white body, gold headshot, red elimination) plus orange ring-outs and cyan removals; shapes and words always differ too.
+- The power streak's counter lives in the score plate (a bar to the next tier), the accuracy chain's under the crosshair: GAME.md §5 keeps them independent, and only the chain matters while aiming.
+- No reduced-motion setting: the punches are 0.18 s scale changes and nothing flashes or shakes the screen.
+
+**Outstanding checks:** PBZ-131: the feedback as drawn by the GPU and its feel under fire (marker punch, bursts, banner timing) NOT RUN headless; readability and feel: HUMAN TEST REQUIRED (UI-05). Final sounds and announcer voices: PBZ-148, PBZ-149.
+
 **Decisions:** PBZ-128: one panel stays the scoreboard and the management screen (GAME.md: "Tab becomes the scoreboard plus accessible player/team management"); the statistic columns appear only during a match so the lobby list stays short; the round's values are shown with the cycle's in tooltips because the round decides the map winner, and map wins are always the cycle's.
 
 **Decisions:** PBZ-127: the in-match menu keeps its inherited name in the bindings ("Pause Menu") but its title says "Match Menu" and that the match keeps running, since nothing pauses (SES-12).

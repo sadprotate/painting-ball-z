@@ -98,7 +98,7 @@ func _screens(size_label: String) -> void:
 		hud.chat.open()
 		await _wait(0.2)
 		_check_all(size_label, "match HUD with chat open")
-		_check_hud_overlap(size_label, hud)
+		await _check_hud_overlap(size_label, hud)
 		hud.chat.close()
 	var overlay := _find(app, "DiagnosticsOverlay") as Control
 	if overlay:
@@ -178,10 +178,47 @@ func _check_all(size_label: String, screen: String) -> void:
 		_fail("%s · %s" % [size_label, screen], "; ".join(bad.slice(0, 4)) + (" (+%d more)" % (bad.size() - 4) if bad.size() > 4 else ""))
 
 
-## PBZ-130: the HUD's plates, the open chat and the warning line never cover each other.
+## PBZ-130: the HUD's plates, the open chat and the warning line never cover each other; PBZ-131:
+## nor do the longest announcement banner (with a name) and the chain meter. With the chat open the
+## aiming aids under the crosshair (warning, chain) hide; with it closed they show apart from the rest.
 func _check_hud_overlap(size_label: String, hud: MatchHud) -> void:
 	var st := hud.status
-	var parts := {clock = st._clock_plate, score = st._score_plate, gear = st._gear_plate, move = st._move_plate, chat = hud.chat}
+	var fb := hud.feedback
+	st.set_process(false)
+	fb.set_process(false)
+	st.warning.text = "HOPPER EMPTY · R TO RELOAD"
+	fb.announcer.reset()
+	fb.announcer.push_line("TRIPLE KILL + RING OUT + SHUTDOWN + REVENGE", "Maximilian Longname", 9, Time.get_ticks_msec(), &"ring_out")
+	fb.announcer.chain_hits = 4
+	fb.announcer.chain_heads = 2
+	fb._show_banner()
+	fb._show_chain()
+	await get_tree().create_timer(HitFeedbackView.PUNCH_SEC + 0.1).timeout
+	var bad := _apart({clock = st._clock_plate, score = st._score_plate, gear = st._gear_plate, move = st._move_plate, chat = hud.chat,
+		banner = fb._banner})
+	if st.warning.is_visible_in_tree() or fb._chain_box.is_visible_in_tree():
+		bad.append("warning or chain shown while the chat is open")
+	hud.chat.close()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	bad.append_array(_apart({clock = st._clock_plate, score = st._score_plate, gear = st._gear_plate, move = st._move_plate,
+		warning = st.warning, banner = fb._banner, chain = fb._chain_box}))
+	hud.chat.open()
+	fb.announcer.reset()
+	fb._show_banner()
+	fb._show_chain()
+	st.warning.text = ""
+	st.set_process(true)
+	fb.set_process(true)
+	_checked += 1
+	if bad.is_empty():
+		print("PASS %s · HUD plates apart" % size_label)
+	else:
+		_fail("%s · HUD plates apart" % size_label, ", ".join(bad))
+
+
+## The names of the parts in `parts` that are hidden or cover another part.
+func _apart(parts: Dictionary) -> PackedStringArray:
 	var names := parts.keys()
 	var bad := PackedStringArray()
 	for i in names.size():
@@ -193,11 +230,7 @@ func _check_hud_overlap(size_label: String, hud: MatchHud) -> void:
 			var b := parts[names[j]] as Control
 			if b != null and b.is_visible_in_tree() and a.get_global_rect().intersects(b.get_global_rect()):
 				bad.append("%s overlaps %s" % [names[i], names[j]])
-	_checked += 1
-	if bad.is_empty():
-		print("PASS %s · HUD plates apart" % size_label)
-	else:
-		_fail("%s · HUD plates apart" % size_label, ", ".join(bad))
+	return bad
 
 
 ## Inside a scroll container or a clipping parent: that ancestor is checked instead.

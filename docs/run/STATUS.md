@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`130/177 completed | 73.4% | 0 in progress | 0 blocked | 47 pending | human validation pending: 103 tasks`
+`131/177 completed | 74.0% | 0 in progress | 0 blocked | 46 pending | human validation pending: 104 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 130 | |
+| Completed | 131 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 47 | Includes deferred tasks |
+| Pending (remaining) | 46 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 103 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 104 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 1 | `ui_layout_probe`: the F3 diagnostics panel is taller than the screen at every window shape (7 of 133 checks; found by PBZ-127's first headless run; fixed by PBZ-152, see Known issues) |
-| Overall completion | 73.4% | |
+| Overall completion | 74.0% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M08 |
-| Current task | PBZ-131 |
-| Last completed task | PBZ-130 |
-| Next eligible task | PBZ-131 |
+| Current task | PBZ-132 |
+| Last completed task | PBZ-131 |
+| Next eligible task | PBZ-132 |
 | Latest checkpoint commit | M06 checkpoint (recorded with PBZ-113; regression on `fa1403d`, pushed with PBZ-112 at `ef37335`; Milestones "M06") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -55,11 +55,11 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M05 | Procedural generation foundation | 20 | 20 | 100.0% |
 | M06 | Hazards, portals and objectives | 19 | 19 | 100.0% |
 | M07 | Multiplayer recovery and integration | 12 | 12 | 100.0% |
-| M08 | Presentation, art and interface | 21 | 6 | 28.6% |
+| M08 | Presentation, art and interface | 21 | 7 | 33.3% |
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **130** | **73.4%** |
+| **Total** | | **177** | **131** | **74.0%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -206,8 +206,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-127 | M08 | PBZ-126 | UI-01, UI-12, SES-12 | completed | Settings (painted title, SideTab categories, Save accented, rows fade in), in-match menu ('Match Menu', match keeps running, Resume accented) and dialogs reskinned; UIKit.scrim; interact binding and voice wording hidden; unit test_settings_and_match_menu PASS, unit 183/183, compile 281/281; menu_live_probe 10/10 (SES-12: timer, physics, no pause, input gated); headless ui_layout_probe 126 PASS, 7 FAIL all F3 diagnostics overflow (pre-existing, open for PBZ-152) | `5ca8097` | In-game render NOT RUN (headless only); look and controller use (UI-01): HUMAN TEST REQUIRED |
 | PBZ-128 | M08 | PBZ-127 | UI-01, NET-08 | completed | Tab panel is the match scoreboard: phase subtitle, team strips, per-player score, kills, ring-outs, headshots, removals and map wins (ScoreLedger, cycle tooltips) beside the team, vote-kick and host controls; rows by team then score, own row gold-edged, skin/team chips; unit test_scoreboard PASS, unit 184/184, compile 281/281; headless ui_layout_probe player management lobby+match PASS in 7 shapes | `6ce69d1` | In-game render NOT RUN (headless only); readability and controller use in a real match (UI-01): HUMAN TEST REQUIRED |
 | PBZ-129 | M08 | PBZ-128 | UI-01, ECO-08 | completed | Categorized shop panel (Marker/Movement/Dodge/Knockback) opening with the shop phase: wallet, time left, Ready, rows with level and price, preview card (now/next/price/notes/reason), marker-hopper bottleneck notes, explicit Buy with host answer feedback; unit test_shop_panel PASS, unit 185/185, compile 283/283; shop_ui_probe 12/12 (real solo ENet match: buy, Tab, Ready ends shop); ui_layout_probe shop PASS in 7 shapes | `e1fef37` | In-game render NOT RUN (headless only); shop usability with keyboard, mouse and controller in a real multiplayer match (UI-01, ECO-08): HUMAN TEST REQUIRED |
-| PBZ-130 | M08 | PBZ-129 | UI-04 | completed | Arcade HUD (HudStatus): round, clock and team or free-for-all scores top centre; score, aura, money and objectives top right; hopper and gas bars with propellant, reload progress and fire rate bottom right; jump and dodge charge pips with recovery bottom left; one ammunition warning under the crosshair; display face gains $ and ·. Unit test_arcade_hud PASS, unit 186/186, compile 285/285; hud_live_probe 10/10 PASS (solo ENet match); ui_layout_probe HUD fits and plates apart at 7 window shapes (F3 7 FAIL unchanged, PBZ-152) | (this commit) | In-game render NOT RUN (headless only); HUD readability in rapid combat HUMAN TEST REQUIRED (UI-04) |
-| PBZ-131 | M08 | PBZ-130 | UI-05 | pending | — | — | — |
+| PBZ-130 | M08 | PBZ-129 | UI-04 | completed | Arcade HUD (HudStatus): round, clock and team or free-for-all scores top centre; score, aura, money and objectives top right; hopper and gas bars with propellant, reload progress and fire rate bottom right; jump and dodge charge pips with recovery bottom left; one ammunition warning under the crosshair; display face gains $ and ·. Unit test_arcade_hud PASS, unit 186/186, compile 285/285; hud_live_probe 10/10 PASS (solo ENet match); ui_layout_probe HUD fits and plates apart at 7 window shapes (F3 7 FAIL unchanged, PBZ-152) | `a5e8b06` | In-game render NOT RUN (headless only); HUD readability in rapid combat HUMAN TEST REQUIRED (UI-04) |
+| PBZ-131 | M08 | PBZ-130 | UI-05 | completed | Arcade combat feedback: hitmarkers in UIPalette HIT_* colours and distinct shapes with punch and kill/ring-out bursts; announcement banners coloured by kind with paint stroke, punch-in and repeat pulse, long lines fitted between the plates; rising points pop-up; ChainMeter under the crosshair; power-streak bar in the score plate; chain and warning hide with the crosshair while typing. Unit test_arcade_feedback PASS plus 7 targeted tests, compile 286/286; ui_layout_probe HUD plates apart PASS at 7 shapes (F3 7 FAIL unchanged, PBZ-152); hud_live_probe 10/10 PASS twice | (this commit) | In-game render and feel NOT RUN (headless only); feedback readability under fire HUMAN TEST REQUIRED (UI-05) |
 | PBZ-132 | M08 | PBZ-131 | UI-07 | pending | — | — | — |
 | PBZ-133 | M08 | PBZ-132 | UI-06 | pending | — | — | — |
 | PBZ-134 | M08 | PBZ-133 | UI-06, UI-08 | pending | — | — | — |
@@ -406,6 +406,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-128 | UI-01, NET-08 | Unit `test_scoreboard` PASS (title and phase subtitle, team strips with round points, map wins (singular) and cycle points, rows by team then score, the local row `RowPanelSelf`, score, kills, ring-outs and map wins from `ScoreLedger` with cycle tooltips, headings aligned over their values, skin and team chips, fits 1152 × 648, every management control in the focus chain, focus back on Close after a rebuild, the plain Players list outside a match, no colours of its own); `management_controller` PASS unchanged; unit 184/184, compile 281/281. Headless `ui_layout_probe`: player management in the lobby and in a match PASS in all 7 window shapes; the 7 F3 diagnostics failures unchanged (open, PBZ-152). In-game render NOT RUN (headless only). |
 | PBZ-129 | UI-01, ECO-08 | Unit `test_shop_panel` PASS (categories cover the catalogue once, Other for unknown entries; offers too expensive / buyable / highest level / technical limit with previews and reasons; bottleneck and compatibility notes; money text; the panel in a host shop phase: tabs, rows, firing summary, wallet, ready count, focus chain row ↔ Buy, selecting spends nothing, Buy disabled when unaffordable, Buy spends exactly the price and raises one level with feedback, Ready toggles, category switch, fits 1152 × 648, closes with the phase, no colours of its own); unit 185/185, compile 283/283. New `shop_ui_probe` (headless, ENet, solo development match) 12/12 PASS: no panel in combat or results, opens with the shop phase and blocks gameplay input, paid wallet shown, select spends nothing, Buy spends $80 and raises one level, Tab opens and closes the scoreboard over it, Ready ends the shop at once, the panel closes, round 2 has the level. `ui_layout_probe`: shop and scoreboard over the shop PASS at all 7 window shapes (F3 7 FAIL unchanged, PBZ-152). Clients use the same `Shop.request_purchase` path as the ENet `phases` duel. In-game render NOT RUN (headless only). |
 | PBZ-130 | UI-04 | Unit `test_arcade_hud` PASS (ammunition warnings by urgency with the bound reload key; charge pips; round label; free-for-all and team score entries with chips; plates inside 1152 × 648; hidden outside a match; plate text contrast over a white sky; no colours of their own); `test_pbz_branding` PASS with "$" and "·" in the display face; unit 186/186, compile 285/285. New `hud_live_probe` (headless, ENet, solo development match) 10/10 PASS: plates shown with round 1/10, clock, score and money; hopper 47/50 after three shots; reload row with its progress, full hopper after it; jump pips; a dodge spends a pip with its recovery time and the pip returns; a fast test build fired empty shows "HOPPER EMPTY · R TO RELOAD" and a reload clears it. `ui_layout_probe` 154 checks: match HUD with chat open and "HUD plates apart" PASS at all 7 window shapes (F3 7 FAIL unchanged, PBZ-152). In-game render NOT RUN (headless only); readability in combat HUMAN TEST REQUIRED. |
+| PBZ-131 | UI-05 | Unit `test_arcade_feedback` PASS (a kind and style per announcement; distinct colours; chain meter clamp, size and pop; streak view at middle, top and no tier; double kill in the kill style with punch and settle; a 20/s headshot burst keeps one banner "HEADSHOT x20", fills the meter, one "+60"; banner and chain apart); targeted unit PASS: `combat_feedback`, `arcade_hud`, `pbz_branding`, `menu_screens`, `settings_and_match_menu`, `hud_indicators`, `auras` (suite now 187 tests; the full suite last ran on PBZ-130: 186/186); compile 286/286. `ui_layout_probe`: "HUD plates apart" with the longest banner, chain and warning PASS at all 7 window shapes (first run: the open chat covered the chain and warning at 16:9, 16:10 and the minimum; fixed by hiding them with the crosshair while typing); F3 7 FAIL unchanged (PBZ-152). `hud_live_probe` 10/10 PASS twice (its last check now accepts a dry tank's "OUT OF GAS": one run refilled at the spawn, the other did not). In-game render and feel NOT RUN; HUMAN TEST REQUIRED (UI-05). |
 
 ## Technical decisions
 
@@ -543,6 +544,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-128 | The Tab panel stays one screen: scoreboard and player/team management together (GAME.md §14). Statistic columns only during a match (the lobby list stays short); this map's values with the cycle's in tooltips (the map decides the round winner), map wins always the cycle's; rows by team then score. The panel reads the replicated `ScoreLedger` only: no new state, message or recovery section. |
 | PBZ-129 | Shop as categorized panels (Marker, Movement, Dodge, Knockback; Other for unlisted entries) with a preview card and an explicit Buy, rather than a skill tree (GAME.md §8.3 leaves the choice open). The marker/hopper bottleneck is explained in notes and the firing summary, not enforced (BALANCE.md §5 keeps purchases independent). The panel opens by itself with the shop phase on every peer (players cannot move then) and has no Close: Ready ends it, the Match Menu and scoreboard open over it. |
 | PBZ-130 | HUD as plates on the screen's edges (round, clock and scores top centre; score, aura, money and objectives top right; hopper, gas, reload and fire rate bottom right; jump and dodge pips bottom left under the chat) with one ammunition warning under the crosshair, so the centre stays clear for aiming and PBZ-131's feedback. Ammunition figures follow the owner's prediction. Free-for-all shows only you and the leader at the top; the scoreboard lists everyone. The display face gained "$" and "·" rather than mixing in a fallback font. |
+| PBZ-131 | Announcements keep PBZ-057's aggregation (one banner, repeats counted, bounded queue) and gain a kind for their colour; the accuracy chain is a meter under the crosshair and the power streak a bar in the score plate (GAME.md §5 keeps them independent). The chain meter and ammunition warning hide with the crosshair while the chat or a menu owns the input, since the open chat covers the centre on 16:9 windows. Long lines shrink to stay between the side plates; the banner waits during the respawn countdown. |
 
 ## Outstanding questions
 

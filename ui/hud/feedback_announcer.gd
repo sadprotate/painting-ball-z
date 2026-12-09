@@ -11,6 +11,8 @@ extends RefCounted
 ##   - points of close events add up in one pop-up ("+7");
 ##   - the consecutive-hit counter follows the host's chain (CHAIN_END clears it);
 ##   - at most one sound per frame: the strongest event's (sound_of).
+## PBZ-131: every line has a kind (hit, head, kill, ring_out, removal, aura) for its colour on the
+## banner (HitFeedbackView.KINDS).
 
 enum Marker { NONE, BODY, HEAD, REMOVAL, KILL, RING_OUT }
 const MARKER_MS: Array[int] = [0, 180, 260, 320, 480, 480]
@@ -25,6 +27,8 @@ var marker_until := 0
 ## The announcement showing ("" for none), its second line (the other player's name) and repeats.
 var announcement := ""
 var subtitle := ""
+## PBZ-131: the showing line's kind (&"" for none).
+var kind := &""
 var repeats := 1
 var queue: Array[Dictionary] = []
 var points := 0
@@ -75,6 +79,7 @@ func update(now: int) -> void:
 	if announcement != "" and now >= _until:
 		announcement = ""
 		subtitle = ""
+		kind = &""
 		_priority = -1
 		if not queue.is_empty():
 			var best := 0
@@ -98,14 +103,15 @@ func marker_left(now: int) -> float:
 
 
 ## PBZ-058: a line from outside the feedback stream (aura tiers), with its priority.
-func push_line(line: String, sub: String, priority: int, now: int) -> void:
-	_announce({text = line, sub = sub, priority = priority}, now)
+func push_line(line: String, sub: String, priority: int, now: int, line_kind: StringName = &"aura") -> void:
+	_announce({text = line, sub = sub, priority = priority, kind = line_kind}, now)
 
 
 func reset() -> void:
 	marker = Marker.NONE
 	announcement = ""
 	subtitle = ""
+	kind = &""
 	repeats = 1
 	queue.clear()
 	points = 0
@@ -141,7 +147,7 @@ static func sound_of(type: int, flags: int) -> StringName:
 	return &""
 
 
-## {text, sub, priority} for an entry worth announcing, {} otherwise (plain body hits, chain ends).
+## {text, sub, priority, kind} for an entry worth announcing, {} otherwise (plain body hits, chain ends).
 static func announcement_of(entry: Dictionary) -> Dictionary:
 	var type := int(entry.get("type", 0))
 	var flags := int(entry.get("flags", 0))
@@ -149,14 +155,15 @@ static func announcement_of(entry: Dictionary) -> Dictionary:
 	match type:
 		FeedbackCodec.Type.HIT:
 			var head := " + HEADSHOT" if flags & FeedbackCodec.FLAG_HEAD else ""
+			var hit_kind := &"head" if flags & FeedbackCodec.FLAG_HEAD else &"hit"
 			if flags & FeedbackCodec.FLAG_DOUBLE_HEADSHOT:
-				return {text = "DOUBLE HEADSHOT", sub = "", priority = 3}
+				return {text = "DOUBLE HEADSHOT", sub = "", priority = 3, kind = &"head"}
 			if flags & FeedbackCodec.FLAG_TRIPLE_HIT:
-				return {text = "TRIPLE HIT" + head, sub = "", priority = 2}
+				return {text = "TRIPLE HIT" + head, sub = "", priority = 2, kind = hit_kind}
 			if flags & FeedbackCodec.FLAG_DOUBLE_HIT:
-				return {text = "DOUBLE HIT" + head, sub = "", priority = 1}
+				return {text = "DOUBLE HIT" + head, sub = "", priority = 1, kind = hit_kind}
 			if flags & FeedbackCodec.FLAG_HEAD:
-				return {text = "HEADSHOT", sub = "", priority = 1}
+				return {text = "HEADSHOT", sub = "", priority = 1, kind = &"head"}
 		FeedbackCodec.Type.KILL, FeedbackCodec.Type.RING_OUT:
 			var words := PackedStringArray()
 			var priority := 6
@@ -175,14 +182,14 @@ static func announcement_of(entry: Dictionary) -> Dictionary:
 				priority = maxi(priority, 7)
 			if flags & FeedbackCodec.FLAG_REVENGE:
 				words.append("REVENGE")
-			return {text = " + ".join(words), sub = name_of(other), priority = priority}
+			return {text = " + ".join(words), sub = name_of(other), priority = priority, kind = &"ring_out" if type == FeedbackCodec.Type.RING_OUT else &"kill"}
 		FeedbackCodec.Type.REMOVAL:
 			var count := int(entry.get("count", 1))
 			if count >= 3:
-				return {text = "TRIPLE REMOVAL", sub = name_of(other), priority = 5}
+				return {text = "TRIPLE REMOVAL", sub = name_of(other), priority = 5, kind = &"removal"}
 			if count == 2:
-				return {text = "DOUBLE REMOVAL", sub = name_of(other), priority = 5}
-			return {text = "REMOVAL", sub = name_of(other), priority = 4}
+				return {text = "DOUBLE REMOVAL", sub = name_of(other), priority = 5, kind = &"removal"}
+			return {text = "REMOVAL", sub = name_of(other), priority = 4, kind = &"removal"}
 	return {}
 
 
@@ -223,6 +230,7 @@ func _announce(said: Dictionary, now: int) -> void:
 func _show(said: Dictionary, now: int) -> void:
 	announcement = str(said.text)
 	subtitle = str(said.get("sub", ""))
+	kind = StringName(said.get("kind", &"hit"))
 	_priority = int(said.priority)
 	repeats = 1
 	_since = now

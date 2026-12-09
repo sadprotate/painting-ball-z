@@ -20,6 +20,13 @@ const DISABLED_BG := Color("262c52")
 const DISABLED_TEXT := Color("7c84aa")
 const READY := Color("6df29a")        ## "Ready" and success text (always with a word, never colour alone)
 const AWAY := Color("ffb347")         ## "Away" and attention text
+## PBZ-131: combat feedback (hitmarkers, chain meter, announcements; GAME.md §14 proposes white body,
+## gold headshot, red elimination). Every kind also differs in shape and words, never colour alone.
+const HIT_BODY := Color("f2f4ff")
+const HIT_HEAD := Color("ffc21a")
+const HIT_KILL := Color("ff3348")
+const HIT_RING_OUT := Color("ff5a1f")
+const HIT_REMOVAL := Color("3fe0ff")
 ## Dim layer behind overlays (menus, settings, dialogs) at UIKit's strengths.
 const SCRIM := Color("0d0f26")
 

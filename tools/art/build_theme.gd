@@ -15,7 +15,9 @@ extends SceneTree
 ## rows: navy, the selected one gold-edged, readable under light and gold text), PriceLabel (gold
 ## prices) and MoneyLabel (the shop's wallet and timer figures); PBZ-130 adds the arcade HUD's
 ## HudPlate (translucent dark plates at the screen edges), HudCaption, HudValue, HudTimer,
-## HudMoney, HudWarning and the HudBar, HudBarGas and HudBarReload progress bars.
+## HudMoney, HudWarning and the HudBar, HudBarGas and HudBarReload progress bars; PBZ-131 the combat
+## announcements (Announce, AnnounceHead, AnnounceKill, AnnounceRingOut, AnnounceRemoval,
+## AnnounceAura), PointsLabel, HudStreak and HudBarAura.
 
 const OUT := "res://ui/theme/pbz_theme.tres"
 ## PBZ-130: opacity of the HUD plates (TEXT_DIM captions keep 4.5:1 even over a white sky).
@@ -107,6 +109,15 @@ func _labels(t: Theme, display: Font) -> void:
 		HudTimer = [display, 32, GOLD, 8, Vector2(2, 2)],
 		HudMoney = [display, 22, GOLD, 6, Vector2(2, 2)],
 		HudWarning = [display, 22, ORANGE, 7, Vector2(2, 2)],
+		HudStreak = [display, 18, GOLD_LIGHT, 5, Vector2(2, 2)],  # PBZ-131: the aura tier
+		# PBZ-131: combat announcements (one per kind; shapes and words differ too) and points.
+		Announce = [display, 46, P.HIT_BODY, 12, Vector2(3, 4)],
+		AnnounceHead = [display, 46, P.HIT_HEAD, 12, Vector2(3, 4)],
+		AnnounceKill = [display, 46, P.HIT_KILL, 12, Vector2(3, 4)],
+		AnnounceRingOut = [display, 46, P.HIT_RING_OUT, 12, Vector2(3, 4)],
+		AnnounceRemoval = [display, 46, P.HIT_REMOVAL, 12, Vector2(3, 4)],
+		AnnounceAura = [display, 46, GOLD_LIGHT, 12, Vector2(3, 4)],
+		PointsLabel = [display, 26, GOLD, 7, Vector2(2, 2)],
 	}
 	for name: String in variations:
 		var v: Array = variations[name]
@@ -297,7 +308,7 @@ func _containers(t: Theme, display: Font) -> void:
 	# PBZ-130: the HUD's plates (dark enough for dim captions over a bright sky) and bars.
 	t.set_type_variation("HudPlate", "PanelContainer")
 	t.set_stylebox("panel", "HudPlate", box(Color(NAVY_DEEP, HUD_PLATE_ALPHA), Color(BLUE_EDGE, 0.85), 2, 10, Vector4(12, 6, 12, 6)))
-	for bar: Array in [["HudBar", GOLD], ["HudBarGas", CYAN], ["HudBarReload", ORANGE]]:
+	for bar: Array in [["HudBar", GOLD], ["HudBarGas", CYAN], ["HudBarReload", ORANGE], ["HudBarAura", GOLD_LIGHT]]:
 		t.set_type_variation(bar[0], "ProgressBar")
 		t.set_stylebox("background", bar[0], box(Color(INK, 0.85), Color(BLUE_EDGE, 0.6), 1, 3, Vector4.ZERO))
 		t.set_stylebox("fill", bar[0], box(bar[1], Color.TRANSPARENT, 0, 3, Vector4.ZERO))

@@ -80,10 +80,19 @@ func _ready() -> void:
 		MatchPhases.test_timings = RESPAWN_TIMINGS.duplicate()
 	elif role_name.ends_with("_protect"):
 		MatchPhases.test_timings = PROTECT_TIMINGS.duplicate()
+	elif role_name.ends_with("_liferec"):
+		# PBZ-112 (NET-03, NET-06): the configured countdown and protection; 6 s reloads on every
+		# peer, so a reload started before the successor's crash outlives it.
+		MatchPhases.test_timings = LIFEREC_TIMINGS.duplicate()
+		var reloads := PackedFloat64Array()
+		for _i in Balance.active().hopper_reload_seconds.size():
+			reloads.append(LIFEREC_RELOAD_SECONDS)
+		Balance.active().hopper_reload_seconds = reloads
 	if not (role_name.ends_with("_play") or role_name.ends_with("_auto") or role_name.ends_with("_move") or role_name.ends_with("_fire") or role_name.ends_with("_shots")
 			or role_name.ends_with("_hits") or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly")
 			or role_name.ends_with("_self") or role_name.ends_with("_falls") or role_name.ends_with("_phases") or role_name.ends_with("_arena")
-			or role_name.ends_with("_respawn") or role_name.ends_with("_protect") or role_name.ends_with("_teamswitch") or role_name.ends_with("_gen")):
+			or role_name.ends_with("_respawn") or role_name.ends_with("_protect") or role_name.ends_with("_teamswitch") or role_name.ends_with("_gen")
+			or role_name.ends_with("_liferec")):
 		Session.match_scene_override = TEST_MAP
 	elif role_name.ends_with("_gen"):
 		MatchPhases.test_timings = (PLAT_TIMINGS if role_name.ends_with("_plat_gen") or role_name.ends_with("_bridge_gen")
@@ -141,7 +150,8 @@ func _ready() -> void:
 			or role_name.ends_with("_move") or role_name.ends_with("_fire") or role_name.ends_with("_shots") or role_name.ends_with("_hits") \
 			or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly") or role_name.ends_with("_self") \
 			or role_name.ends_with("_falls") or role_name.ends_with("_phases") or role_name.ends_with("_arena") or role_name.ends_with("_respawn") \
-			or role_name.ends_with("_protect") or role_name.ends_with("_teamswitch") or role_name.ends_with("_gen"):
+			or role_name.ends_with("_protect") or role_name.ends_with("_teamswitch") or role_name.ends_with("_gen") \
+			or role_name.ends_with("_liferec"):
 		Session.state_changed.connect(_load_world_without_app)
 		MatchArena.arena_requested.connect(_load_arena_without_app)  # PBZ-179: a new round's arena
 		MatchArena.arena_changed.connect(_on_arena_known)  # PBZ-088: a generated match load's arena
@@ -239,6 +249,9 @@ func _ready() -> void:
 		"host_loot_rounds_gen": ok = await _host_loot_round()
 		"host_full_gen": ok = await _host_full_gen()
 		"client_full_gen": ok = await _client_full_gen()
+		"host_liferec": ok = await _host_liferec()
+		"client_succ_liferec": ok = await _client_succ_liferec()
+		"client_follow_liferec": ok = await _client_follow_liferec()
 		"client_loot_rounds_gen": ok = await _client_loot_round()
 		"client_loot_gen": ok = await _client_loot_gen()
 		"client_removal_gen": ok = await _client_removal_gen()
@@ -7866,6 +7879,438 @@ func _client_hill_gen() -> bool:
 	if not await _step("hill: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 60): return false
 	_mark("hill_lobby", "back")
 	return seen.size() == 3
+
+
+# --- PBZ-112: equipment, pending shots, life and movement through a reconnection, a host transfer
+# and a host migration (NET-03, NET-06) ----------------------------------------------------------------
+# Group host_liferec (H, dev1), client_succ_liferec (S, dev2), client_follow_liferec (F, dev3), free for
+# all on the graybox arena, `--reservation-sec=30`:
+#   (A) reconnection (NET-03): F (a build with two dodge charges) fires and spends both charges, drops
+#       its connection and comes back: the host re-sends its ammunition on the new connection, the
+#       prediction equals the host's, its life is the same, every dodge it believes it has is paid
+#       without a correction and its next shots need none;
+#   (B) host transfer during a respawn (NET-06): H fires (its own hopper and tank), drops F into the
+#       void and hands the host role to S during F's countdown: F respawns exactly once (one new life,
+#       one counted death, one protection that expires), H keeps its hopper and tank as a client;
+#   (C) host migration during combat (NET-06): F fires, starts a 6 s reload and spends both charges;
+#       S (host) drops H into the void, fires one ball at F and crashes with it in the air: H takes
+#       over, H respawns exactly once, F's reload continues on the new host and completes (hopper full,
+#       tank as it was: restored, not refilled), the ball in the air never resolves (no hit, death or
+#       life change for F), F hears its ammunition on its new connection and its dodges are paid
+#       without a correction.
+
+const LIFEREC_TIMINGS := {overview = 0.0, countdown = 0.0, round = 3600.0, respawn = 3.0, protection = 3.0}
+const LIFEREC_RELOAD_SECONDS := 6.0
+
+
+## PBZ-112 (host): 4 m from `user`'s spawn toward the arena's centre (outside its refill zone), facing
+## away from it: [position, yaw, spawn, direction toward the centre].
+func _liferec_spot(user: String) -> Array:
+	var world := WorldSync.world
+	var spawn := world.spawn_transform(world.assigned_spawn(user)).origin
+	var flat := Vector3(-spawn.x, 0.0, -spawn.z).normalized()
+	return [spawn + flat * 4.0, atan2(flat.x, flat.z), spawn, flat]
+
+
+## PBZ-112 (owner): fires for `seconds` (raised, facing away from everyone), optionally starts a
+## reload, spends both dodge charges, then waits until the host acknowledged every event; returns
+## "paint|gas|reloading" of its prediction (then equal to the host's).
+func _liferec_spend(me: PlayerCharacter, seconds: float, reload: bool) -> String:
+	_log("liferec: before spending: ammunition %s at host time %d (epoch %d, %d acknowledgements, applied %d/%d, clock ready %s)" % [
+		str(Markers.local_ammo.to_wire()) if Markers.local_ammo != null else "none", roundi(Session.host_msec()), Session.epoch,
+		Markers.local_acks, Markers._applied_epoch, Markers._applied_version, str(Markers.can_stamp())])
+	me.pitch = 0.3
+	me.input.fire = true
+	await get_tree().create_timer(seconds).timeout
+	me.input.fire = false
+	await get_tree().create_timer(0.1).timeout
+	if reload:
+		me.input.press("reload")
+		await get_tree().create_timer(0.1).timeout
+	me.input.move = Vector2(1, 0)
+	me.input.press("dodge")
+	await get_tree().create_timer(0.2).timeout
+	me.input.press("dodge")
+	await get_tree().create_timer(0.1).timeout
+	me.input.move = Vector2.ZERO
+	await _step("liferec: every event acknowledged", func() -> bool: return Markers._pending.is_empty(), 5)
+	var a := Markers.local_ammo
+	_log("liferec: spent %s, %d dodge charge(s) left" % [a.describe(Session.host_msec()), me.dodge_charges])
+	return "%d|%d|%d" % [a.paint, a.gas, 1 if a.reloading() else 0]
+
+
+## PBZ-112 (owner): waits until its charges recharged (the host's mirror recharges in step), then
+## dodges once per charge it believes it has, at once; returns [charges, dodges].
+func _liferec_dodge_all(me: PlayerCharacter) -> Array:
+	_log("liferec: %d of %d dodge charge(s) now" % [me.dodge_charges, me.stats.dodge_charges])
+	await _step("liferec: dodge charges recharged", func() -> bool: return me.dodge_charges == me.stats.dodge_charges, 8)
+	var charges := me.dodge_charges
+	var before := me.dodge_count
+	me.input.move = Vector2(-1, 0)
+	for _i in charges:
+		me.input.press("dodge")
+		await get_tree().create_timer(0.15).timeout
+	me.input.move = Vector2.ZERO
+	await get_tree().create_timer(0.2).timeout
+	return [charges, (me.dodge_count - before + 256) % 256]
+
+
+## PBZ-112 (host): `user`'s ammunition now (a reload completes when its time has come: the stored
+## state is advanced lazily, MarkerAmmo.advance).
+func _liferec_ammo_now(user: String) -> MarkerAmmo:
+	var a := Markers.ammo_of(user).copy()
+	a.advance(Session.host_msec())
+	return a
+
+
+## PBZ-112 (host): the owner's dodges marked by `dodged_mark` ("charges|dodges") were all made and
+## paid without a correction.
+func _liferec_dodges_paid(label: String, go_mark: String, dodged_mark: String) -> bool:
+	var corrections: int = WorldSync.stats.corrections
+	_mark(go_mark)
+	var dodged := (await _mark_wait(dodged_mark, 30)).strip_edges().split("|")
+	await get_tree().create_timer(0.6).timeout
+	_log("liferec %s: the follower dodged %s of %s charge(s); corrections %d -> %d" % [label, dodged[1] if dodged.size() > 1 else "?",
+		dodged[0], corrections, WorldSync.stats.corrections])
+	return await _step("liferec %s: every dodge the follower believed it had made and paid, no correction" % label, func() -> bool:
+			return dodged.size() == 2 and int(dodged[0]) >= 1 and dodged[0] == dodged[1] and WorldSync.stats.corrections == corrections, 1)
+
+
+func _host_liferec() -> bool:
+	_clear_marks()
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	Session.host_lobby({name = "E2E life recovery", public = false, capacity = 4, late_join = false})
+	if not await _step("lobby created", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+	var options := MatchOptions.new()
+	options.mode = MatchOptions.Mode.FFA  # every player an enemy of every other
+	if MatchSetup.host_set_options(options) != "": return false
+	_mark("id_host", Session.local_user_id())
+	_write_code()
+	var succ := (await _mark_wait("id_client_succ_liferec", 90)).strip_edges()
+	var follow := (await _mark_wait("id_client_follow_liferec", 90)).strip_edges()
+	if not await _step("three players", func() -> bool: return Session.roster.has(succ) and Session.roster.has(follow), 60): return false
+	Session.set_ready(true)
+	if not await _step("all ready", func() -> bool: return Session.all_ready(), 30): return false
+	if Session.start_match() != "": return false
+	if not await _step("match active", func() -> bool: return _match_live() and WorldSync.players.size() == 3, 40): return false
+	var mine := Session.local_user_id()
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var counts := {follow = 0, mine = 0, succ_results = 0}
+	var counting_succ := [false]
+	Respawns.respawned.connect(func(user: String) -> void:
+		if user == follow:
+			counts.follow += 1
+		elif user == mine:
+			counts.mine += 1)
+	Projectiles.shot_result.connect(func(user: String, _seq: int, _result: Dictionary) -> void:
+		if counting_succ[0] and user == succ:
+			counts.succ_results += 1)
+	Projectiles.shot_resolved.connect(func(user: String, _seq: int, _result: Dictionary) -> void:
+		if counting_succ[0] and user == succ:
+			counts.succ_results += 1)
+
+	# (A) NET-03: the follower spends, drops its connection and comes back.
+	Builds.set_levels(follow, LIFE_LEVELS)
+	Markers.host_refill(follow)
+	var spot: Array = _liferec_spot(follow)
+	WorldSync.teleport_player(follow, spot[0], spot[1])
+	await get_tree().create_timer(0.5).timeout
+	_mark("lr_a")
+	var spent := (await _mark_wait("lr_a_spent", 30)).strip_edges().split("|")
+	var life := GameState.life_of(follow)
+	var mirror := func() -> int: return int(WorldSync.capture_player(follow).get("dodge_charges", -1))
+	_log("liferec (A): the follower spent %s; host: %s, %d dodge charge(s) in the host's mirror" % [str(spent),
+		Markers.ammo_of(follow).describe(Session.host_msec()), mirror.call()])
+	if not await _step("liferec (A): the host's ammunition of the follower equals its prediction", func() -> bool:
+			var a := Markers.ammo_of(follow)
+			return spent.size() == 3 and a.paint == int(spent[0]) and a.gas == int(spent[1]) and a.paint < a.capacity and a.gas < a.gas_capacity, 3): return false
+	var seen := {away = false}
+	Session.roster_changed.connect(func() -> void:
+		if Session.is_away(follow) and Session.reservation_left(follow) > 0.0:
+			seen.away = true)
+	var old_peer := int(Session.roster[follow].peer_id)
+	_mark("lr_a_drop")
+	if not await _step("liferec (A): the follower's place reserved", func() -> bool: return seen.away, 20): return false
+	if not await _step("liferec (A): the follower back and synchronized", func() -> bool: return Session.roster.has(follow) \
+			and not Session.is_away(follow) and Session.roster[follow].loaded, 40): return false
+	var back := (await _mark_wait("lr_a_back", 30)).strip_edges().split("|")
+	_log("liferec (A): back on connection %d (was %d), its prediction %s; host: %s, life %d" % [int(Session.roster[follow].peer_id), old_peer,
+		str(back), Markers.ammo_of(follow).describe(Session.host_msec()), GameState.life_of(follow)])
+	if not await _step("liferec (A): the same ammunition and life after the reconnection, re-sent on the new connection", func() -> bool:
+			var a := Markers.ammo_of(follow)
+			var peer := int(Session.roster[follow].peer_id)
+			return (back.size() == 3 and a.paint == int(spent[0]) and a.gas == int(spent[1]) and back[0] == spent[0] and back[1] == spent[1]
+				and int(back[2]) == life and GameState.life_of(follow) == life and not Respawns.is_respawning(follow)
+				and peer != old_peer and int(Markers._ack_peers.get(follow, 0)) == peer), 3): return false
+	if not await _liferec_dodges_paid("(A)", "lr_a_dodge", "lr_a_dodged"): return false
+	var fired := (await _mark_wait("lr_a_fired", 30)).strip_edges().split("|")
+	_log("liferec (A): after more shots the follower predicts %s; host: %s" % [str(fired), Markers.ammo_of(follow).describe(Session.host_msec())])
+	if not await _step("liferec (A): later shots need no correction", func() -> bool:
+			var a := Markers.ammo_of(follow)
+			return fired.size() == 3 and a.paint == int(fired[0]) and a.paint < int(spent[0]) and a.gas == int(fired[1]) and fired[2] == "0", 3): return false
+
+	# (B) NET-06: this host fires, drops the follower into the void and hands the host role to the
+	# successor during the follower's countdown.
+	var my_spot: Array = _liferec_spot(mine)
+	WorldSync.teleport_player(mine, my_spot[0], my_spot[1])
+	await get_tree().create_timer(0.3).timeout
+	me.pitch = 0.3
+	me.input.fire = true
+	await get_tree().create_timer(0.3).timeout
+	me.input.fire = false
+	await get_tree().create_timer(0.3).timeout
+	var own := Markers.ammo_of(mine)
+	var own_mark := [own.paint, own.gas]
+	var deaths := ScoreLedger.stat(follow, ScoreLedger.Stat.DEATHS)
+	var life_b := GameState.life_of(follow)
+	_log("liferec (B): own ammunition %s; the follower's life %d, deaths %d" % [own.describe(Session.host_msec()), life_b, deaths])
+	if own.paint >= own.capacity or own.gas >= own.gas_capacity:
+		_log("liferec (B): this host fired nothing")
+		return false
+	WorldSync.teleport_player(follow, FALLS_OUT_POS, 0.0)
+	if not await _step("liferec (B): the follower's void death starts its countdown", func() -> bool: return Respawns.is_respawning(follow), 8): return false
+	_mark("lr_b", "%d|%d|%d|%d" % [life_b, deaths, own_mark[0], own_mark[1]])
+	var offer := Session.recovery_node.offer_transfer(succ)
+	if offer != "":
+		_log("offer refused: %s" % offer)
+		return false
+	if not await _step("liferec (B): a regular player of the successor", func() -> bool: return not Session.is_host and Session.epoch == 1 \
+			and Session.state == Session.State.ACTIVE and not Session.recovery.is_active() and Session.link_up() \
+			and str(Session.host_entry().get("user_id", "")) == succ, 60): return false
+	if not await _step("liferec (B): the follower respawned", func() -> bool:
+			return not Respawns.is_respawning(follow) and GameState.life_of(follow) == life_b + 1, 15): return false
+	await get_tree().create_timer(4.0).timeout  # the protection expires; no second respawn
+	_log("liferec (B): the follower respawned %d time(s), life %d -> %d, deaths %d -> %d; own ammunition %s" % [counts.follow, life_b,
+		GameState.life_of(follow), deaths, ScoreLedger.stat(follow, ScoreLedger.Stat.DEATHS),
+		Markers.local_ammo.describe(Session.host_msec()) if Markers.local_ammo != null else "none"])
+	if not await _step("liferec (B): the follower respawned once, one death counted; this player's hopper and tank kept as a client", func() -> bool:
+			return (counts.follow == 1 and GameState.life_of(follow) == life_b + 1 and ScoreLedger.stat(follow, ScoreLedger.Stat.DEATHS) == deaths + 1
+				and not Respawns.is_protected(follow) and Markers.local_ammo != null and Markers.local_ammo.paint == int(own_mark[0])
+				and Markers.local_ammo.gas == int(own_mark[1])), 3): return false
+	_mark("lr_b_done")
+
+	# (C) NET-06: the successor drops this player into the void, fires at the follower and crashes.
+	var my_life := GameState.life_of(mine)
+	var my_deaths := ScoreLedger.stat(mine, ScoreLedger.Stat.DEATHS)
+	await _mark_wait("lr_c_ready", 120)
+	counting_succ[0] = true
+	if not await _step("liferec (C): died in the void (the successor's host decision)", func() -> bool: return Respawns.is_respawning(mine), 10): return false
+	var died_life := GameState.life_of(mine)
+	if not await _step("liferec (C): took over after the successor was lost", func() -> bool: return Session.is_host and Session.epoch == 2 \
+			and not Session.recovery.is_active(), 120): return false
+	_log("successor rule: %s" % Session.recovery_node.last_choice)
+	var c := (await _mark_wait("lr_c_spent", 5)).strip_edges().split("|")
+	var at_takeover := Markers.ammo_of(follow)
+	_log("liferec (C): the follower spent %s before the crash; restored: %s" % [str(c), at_takeover.describe(Session.host_msec())])
+	if not await _step("liferec (C): the follower's reload continued on the new host and completed: hopper full, tank as it was", func() -> bool:
+			var a := _liferec_ammo_now(follow)
+			return c.size() == 3 and c[2] == "1" and not a.reloading() and a.paint == a.capacity and a.gas == int(c[1]) and a.gas < a.gas_capacity, 15): return false
+	if not await _step("liferec (C): the follower back on the new host", func() -> bool: return Session.roster.has(follow) \
+			and not Session.is_away(follow) and Session.roster[follow].loaded, 40): return false
+	if not await _step("liferec (C): this player respawned", func() -> bool: return not Respawns.is_respawning(mine), 15): return false
+	await get_tree().create_timer(1.0).timeout
+	_log("liferec (C): own respawns %d, life %d -> %d (died in life %d), deaths %d -> %d; successor results after its shot %d; follower life %d, deaths %d" % [
+		counts.mine, my_life, GameState.life_of(mine), died_life, my_deaths, ScoreLedger.stat(mine, ScoreLedger.Stat.DEATHS), counts.succ_results,
+		GameState.life_of(follow), ScoreLedger.stat(follow, ScoreLedger.Stat.DEATHS)])
+	if not await _step("liferec (C): this player respawned once (one death); the successor's ball in the air never resolved; the follower untouched", func() -> bool:
+			return (counts.mine == 1 and died_life == my_life and GameState.life_of(mine) == my_life + 1
+				and ScoreLedger.stat(mine, ScoreLedger.Stat.DEATHS) == my_deaths + 1 and counts.succ_results == 0
+				and GameState.life_of(follow) == life_b + 1 and ScoreLedger.stat(follow, ScoreLedger.Stat.DEATHS) == deaths + 1), 3): return false
+	var back_c := (await _mark_wait("lr_c_back", 30)).strip_edges().split("|")
+	if not await _step("liferec (C): the follower's prediction equals the new host's, sent on its new connection", func() -> bool:
+			var a := _liferec_ammo_now(follow)
+			return (back_c.size() == 2 and a.paint == int(back_c[0]) and a.gas == int(back_c[1])
+				and int(Markers._ack_peers.get(follow, 0)) == int(Session.roster[follow].peer_id)), 3): return false
+	if not await _liferec_dodges_paid("(C)", "lr_c_dodge", "lr_c_dodged"): return false
+	_mark("lr_end")
+	await get_tree().create_timer(0.5).timeout
+	if Session.end_session() != "": return false
+	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
+
+
+func _client_succ_liferec() -> bool:
+	Session.recovery_node.transfer_offered.connect(func(_n: String, _s: float) -> void: Session.recovery_node.answer_transfer(true))
+	if not await _join_and_ready("id_client_succ_liferec"): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var original := (await _mark_wait("id_host", 5)).strip_edges()
+	var follow := (await _mark_wait("id_client_follow_liferec", 30)).strip_edges()
+	var counts := {respawned = 0, protected = 0, unprotected = 0}
+	Respawns.respawned.connect(func(user: String) -> void:
+		if user == follow:
+			counts.respawned += 1)
+	Respawns.protection_changed.connect(func(user: String, on: bool) -> void:
+		if user == follow:
+			counts["protected" if on else "unprotected"] += 1)
+	var b := (await _mark_wait("lr_b", 150)).strip_edges().split("|")
+	if not await _step("liferec (B): became host during the follower's countdown", func() -> bool: return Session.is_host and Session.epoch == 1 \
+			and not Session.recovery.is_active(), 60): return false
+	if not await _step("liferec (B): everyone back", func() -> bool: return Session.connected_count() == 3 \
+			and Session.roster.values().all(func(e: Dictionary) -> bool: return e.loaded), 40): return false
+	me = WorldSync.local_player()
+	me.input.scripted = true
+	var theirs := Markers.ammo_of(original)
+	_log("liferec (B): acknowledgement connections %s; roster connections %s; peers %s" % [str(Markers._ack_peers),
+		str(Session.roster.values().map(func(e: Dictionary) -> String: return "%s:%d:%s" % [str(e.user_id).substr(0, 6), int(e.peer_id), str(e.loaded)])),
+		str(multiplayer.get_peers())])
+	_log("liferec (B): the original host's ammunition carried over: %s (marked %s)" % [theirs.describe(Session.host_msec()), str(b)])
+	if not await _step("liferec (B): the original host's hopper and tank carried over by the transfer", func() -> bool:
+			return b.size() == 4 and Markers.ammo_of(original).paint == int(b[2]) and Markers.ammo_of(original).gas == int(b[3]), 3): return false
+	if not await _step("liferec (B): the follower respawned", func() -> bool:
+			return not Respawns.is_respawning(follow) and GameState.life_of(follow) == int(b[0]) + 1, 15): return false
+	await get_tree().create_timer(4.0).timeout
+	_log("liferec (B): on the new host the follower respawned %d time(s), protected %d, unprotected %d, life %d, deaths %d; %s" % [
+		counts.respawned, counts.protected, counts.unprotected, GameState.life_of(follow), ScoreLedger.stat(follow, ScoreLedger.Stat.DEATHS),
+		Respawns.describe()])
+	if not await _step("liferec (B): one respawn, one protection that expired, one death", func() -> bool:
+			return (counts.respawned == 1 and counts.protected == 1 and counts.unprotected == 1 and GameState.life_of(follow) == int(b[0]) + 1
+				and ScoreLedger.stat(follow, ScoreLedger.Stat.DEATHS) == int(b[1]) + 1), 3): return false
+	await _mark_wait("lr_b_done", 30)
+	await _mark_wait("lr_b_follow_ok", 30)
+
+	# (C) The follower spends and reloads; this host drops the original host into the void, fires at
+	# the follower and crashes with the ball in the air.
+	var spot: Array = _liferec_spot(follow)
+	WorldSync.teleport_player(follow, spot[0], spot[1])
+	WorldSync.teleport_player(Session.local_user_id(), (spot[0] as Vector3) + (spot[3] as Vector3) * 4.0, 0.0)  # the respawn duel's spot
+	await get_tree().create_timer(0.5).timeout
+	_mark("lr_c")
+	var c := (await _mark_wait("lr_c_spent", 30)).strip_edges().split("|")
+	var a := Markers.ammo_of(follow)
+	_log("liferec (C): the follower spent %s; host: %s" % [str(c), a.describe(Session.host_msec())])
+	if not await _step("liferec (C): the follower reloads; the host's ammunition equals its prediction", func() -> bool:
+			return c.size() == 3 and a.reloading() and a.paint == int(c[0]) and a.gas == int(c[1]), 3): return false
+	WorldSync.teleport_player(original, FALLS_OUT_POS, 0.0)
+	if not await _step("liferec (C): the original host's void death starts its countdown", func() -> bool: return Respawns.is_respawning(original), 8): return false
+	_mark("lr_c_ready")
+	await get_tree().create_timer(1.3).timeout  # a session envelope (1 s heartbeat) carries the reload and the death
+	var proxy := WorldSync.players[follow] as PlayerCharacter
+	var aim := func() -> void: _aim_ballistic(me, proxy.global_position + Vector3.UP * CHAINS_TORSO)
+	if await _fire_once(me, aim) < 0:
+		_log("liferec (C): the shot at the follower was not fired")
+		return false
+	await get_tree().physics_frame
+	var flying := Projectiles.flights_in_air()
+	_log("liferec (C): %d ball(s) in the air; the follower %s" % [flying, Markers.ammo_of(follow).describe(Session.host_msec())])
+	if flying < 1:
+		return false
+	_mark("lr_c_crash")
+	_log("simulating new host crash (process kill)")
+	# Every check of this role passed; the kill is the scenario (run_regression.sh reads this line).
+	_log("RESULT client_succ_liferec PASS (ends by a deliberate process kill)")
+	OS.kill(OS.get_process_id())
+	return true
+
+
+func _client_follow_liferec() -> bool:
+	if not await _join_and_ready("id_client_follow_liferec"): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var mine := Session.local_user_id()
+	var original := (await _mark_wait("id_host", 5)).strip_edges()
+	var succ := (await _mark_wait("id_client_succ_liferec", 5)).strip_edges()
+	var counts := {started = 0, respawned = 0, succ_results = 0}
+	var counting_succ := [false]
+	Respawns.respawn_started.connect(func(user: String) -> void:
+		if user == mine:
+			counts.started += 1)
+	Respawns.respawned.connect(func(user: String) -> void:
+		if user == mine:
+			counts.respawned += 1)
+	Projectiles.shot_result.connect(func(user: String, _seq: int, _result: Dictionary) -> void:
+		if counting_succ[0] and user == succ:
+			counts.succ_results += 1)
+
+	# (A) Spend, drop the connection, come back.
+	await _mark_wait("lr_a", 90)
+	var capacity := Loadout.from_levels(LIFE_LEVELS, Balance.active()).hopper_capacity()
+	if not await _step("liferec (A): the build arrived", func() -> bool: return me.stats.dodge_charges == 2 and me.dodge_charges == 2 \
+			and Markers.local_ammo != null and Markers.local_ammo.capacity == capacity, 10): return false
+	var spent := await _liferec_spend(me, 0.4, false)
+	var life := GameState.life_of(mine)
+	var corrections := Markers.local_corrections
+	_mark("lr_a_spent", spent)
+	await _mark_wait("lr_a_drop", 30)
+	var acks := Markers.local_acks
+	Session.recovery_node.dev_interrupt()
+	if not await _step("liferec (A): recovering", func() -> bool: return Session.recovery.is_active(), 5): return false
+	if not await _step("liferec (A): reconnected and synchronized", func() -> bool: return not Session.recovery.is_active() \
+			and Session.state == Session.State.ACTIVE and Session.link_up() and WorldSync.local_player() != null, 40): return false
+	me = WorldSync.local_player()
+	me.input.scripted = true
+	var parts := spent.split("|")
+	if not await _step("liferec (A): the host re-sent the ammunition on the new connection; the prediction unchanged", func() -> bool:
+			return (Markers.local_acks > acks and Markers.local_ammo != null and Markers.local_ammo.paint == int(parts[0])
+				and Markers.local_ammo.gas == int(parts[1]) and Markers._pending.is_empty()), 5): return false
+	_log("liferec (A): back with %s, %d dodge charge(s), life %d" % [Markers.local_ammo.describe(Session.host_msec()), me.dodge_charges,
+		GameState.life_of(mine)])
+	_mark("lr_a_back", "%d|%d|%d" % [Markers.local_ammo.paint, Markers.local_ammo.gas, GameState.life_of(mine)])
+	await _mark_wait("lr_a_dodge", 30)
+	var dodged_a: Array = await _liferec_dodge_all(me)
+	_mark("lr_a_dodged", "%d|%d" % dodged_a)
+	me.pitch = 0.3
+	me.input.fire = true
+	await get_tree().create_timer(0.2).timeout
+	me.input.fire = false
+	await _step("liferec (A): every later shot acknowledged", func() -> bool: return Markers._pending.is_empty(), 5)
+	_mark("lr_a_fired", "%d|%d|%d" % [Markers.local_ammo.paint, Markers.local_ammo.gas, Markers.local_corrections - corrections])
+	if GameState.life_of(mine) != life:
+		_log("liferec (A): the life changed through the reconnection")
+		return false
+
+	# (B) A void death; the host role moves to the successor during the countdown.
+	var b := (await _mark_wait("lr_b", 60)).strip_edges().split("|")
+	if not await _step("liferec (B): following the successor", func() -> bool: return Session.epoch == 1 \
+			and str(Session.host_entry().get("user_id", "")) == succ and not Session.recovery.is_active() and Session.link_up(), 60): return false
+	me = WorldSync.local_player()
+	me.input.scripted = true
+	if not await _step("liferec (B): respawned", func() -> bool: return counts.respawned >= 1, 15): return false
+	await get_tree().create_timer(4.0).timeout
+	_log("liferec (B): countdowns %d, respawns %d, life %d (was %s), deaths %d; %s, %d dodge charge(s)" % [counts.started, counts.respawned,
+		GameState.life_of(mine), b[0], ScoreLedger.stat(mine, ScoreLedger.Stat.DEATHS), Markers.local_ammo.describe(Session.host_msec()), me.dodge_charges])
+	if not await _step("liferec (B): one countdown, one respawn, one new life and death; full hopper, tank and charges", func() -> bool:
+			var a := Markers.local_ammo
+			return (counts.started == 1 and counts.respawned == 1 and GameState.life_of(mine) == int(b[0]) + 1
+				and ScoreLedger.stat(mine, ScoreLedger.Stat.DEATHS) == int(b[1]) + 1 and a != null and a.paint == a.capacity
+				and a.gas == a.gas_capacity and me.dodge_charges == 2), 3): return false
+	_mark("lr_b_follow_ok")
+
+	# (C) Spend and reload; the successor crashes with a ball in the air toward this player.
+	await _mark_wait("lr_c", 60)
+	var spent_c := await _liferec_spend(me, 0.4, true)
+	var life_c := GameState.life_of(mine)
+	var deaths_c := ScoreLedger.stat(mine, ScoreLedger.Stat.DEATHS)
+	_mark("lr_c_spent", spent_c)
+	await _mark_wait("lr_c_ready", 30)
+	counting_succ[0] = true
+	if not await _step("liferec (C): with the original host after the crash", func() -> bool: return Session.epoch == 2 \
+			and str(Session.host_entry().get("user_id", "")) == original and not Session.recovery.is_active() and Session.link_up(), 120): return false
+	me = WorldSync.local_player()
+	me.input.scripted = true
+	var gas_c := int(spent_c.split("|")[1])
+	# Until the new host's first acknowledgement the prediction still runs on the lost host's clock.
+	if not await _step("liferec (C): the new host's ammunition and clock arrived on the new connection", func() -> bool:
+			return Markers._applied_epoch == Session.epoch and Markers.can_stamp(), 10): return false
+	_log("liferec (C): from the new host: %s" % Markers.local_now().describe(Session.host_msec()))
+	if not await _step("liferec (C): the reload completed on the new host: hopper full, tank as it was", func() -> bool:
+			var a := Markers.local_now()
+			return a != null and not a.reloading() and a.paint == a.capacity and a.gas == gas_c, 15): return false
+	await get_tree().create_timer(0.5).timeout
+	_log("liferec (C): %s, %d dodge charge(s), life %d (was %d), deaths %d (was %d), the successor's results %d" % [
+		Markers.local_now().describe(Session.host_msec()), me.dodge_charges, GameState.life_of(mine), life_c,
+		ScoreLedger.stat(mine, ScoreLedger.Stat.DEATHS), deaths_c, counts.succ_results])
+	if not await _step("liferec (C): the successor's ball in the air never resolved; same life, no death", func() -> bool:
+			return counts.succ_results == 0 and GameState.life_of(mine) == life_c and ScoreLedger.stat(mine, ScoreLedger.Stat.DEATHS) == deaths_c, 3): return false
+	_mark("lr_c_back", "%d|%d" % [Markers.local_now().paint, Markers.local_now().gas])
+	await _mark_wait("lr_c_dodge", 30)
+	var dodged_c: Array = await _liferec_dodge_all(me)
+	_mark("lr_c_dodged", "%d|%d" % dodged_c)
+	await _mark_wait("lr_end", 60)
+	if not await _step("session ended by the host (no migration)", func() -> bool: return Session.state == Session.State.FAILED \
+			and Session.last_error.contains("ended"), 60): return false
+	Session.acknowledge_failure()
+	return true
 
 
 # --- PBZ-111: the full generated arena lifecycle across two peers (GEN-14, GEN-15) --------------------

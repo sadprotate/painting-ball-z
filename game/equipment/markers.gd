@@ -117,6 +117,7 @@ var _ammo: Dictionary = {}  # host: user_id -> MarkerAmmo (authoritative)
 var _processed: Dictionary = {}  # host: user_id -> sequence number of the last event processed
 var _ack_due: Dictionary = {}  # host: user_id -> ticks msec when an acknowledgement is due
 var _ack_version: Dictionary = {}  # host: user_id -> last acknowledgement version sent
+var _ack_peers: Dictionary = {}  # host, PBZ-112: user_id -> the connection its last acknowledgement went to
 var _seq := 0  # owner: sequence number of this peer's last event
 var _pending: Array = []  # owner: [seq, kind, stamp, reload msec] events not acknowledged yet, oldest first
 var _applied_version := 0  # owner: last acknowledgement applied (this authority epoch)
@@ -132,6 +133,7 @@ func _ready() -> void:
 	Builds.changed.connect(_on_build_changed)
 	WorldSync.player_eliminated.connect(_on_eliminated)
 	Session.state_changed.connect(_on_state)
+	Session.roster_changed.connect(_send_to_returning)
 	(func() -> void: MatchArena.arena_replaced.connect(func(_serial: int) -> void: _reset_ammo())).call_deferred()  # PBZ-179: full again
 
 
@@ -193,6 +195,7 @@ func _on_authority(_as_host: bool) -> void:
 	_clocks.clear()
 	_clock_peers.clear()
 	_processed.clear()
+	_ack_peers.clear()
 
 
 ## Every hopper starts full again (new match world, a new round's arena (PBZ-179), session end).
@@ -201,6 +204,7 @@ func _reset_ammo() -> void:
 	_processed.clear()
 	_ack_due.clear()
 	_ack_version.clear()
+	_ack_peers.clear()
 	local_ammo = null
 	_pending.clear()
 	_applied_version = 0
@@ -632,7 +636,25 @@ func _send_ammo(user: String, refill: bool = false) -> void:
 		return
 	var peer := int((Session.roster.get(user, {}) as Dictionary).get("peer_id", 0))
 	if peer > 1 and Session.link_up() and multiplayer.get_peers().has(peer):
+		_ack_peers[user] = peer
 		WorldSync.send_gameplay(func() -> void: _rpc_ammo.rpc_id(peer, version, ack, data, refill), true)
+
+
+## Host, PBZ-112 (NET-03, NET-06): a player synchronized on a new connection (a reconnection, a
+## restarted game, every follower after a host migration) hears its authoritative ammunition at
+## once, as a host refill: its hopper, tank and running reload, never the full hopper its owner
+## assumes before its first acknowledgement. Players whose ammunition was never touched are full on
+## both sides and get nothing.
+func _send_to_returning() -> void:
+	if not Session.is_host:
+		return
+	for user: String in _ammo:
+		var entry: Dictionary = Session.roster.get(user, {})
+		if entry.is_empty() or user == Session.local_user_id() or bool(entry.get("away", false)) or not bool(entry.get("loaded", false)):
+			continue
+		var peer := int(entry.get("peer_id", 0))
+		if peer > 1 and int(_ack_peers.get(user, 0)) != peer and multiplayer.get_peers().has(peer):
+			_send_ammo(user, true)
 
 
 ## PBZ-065 (EQ-10): a purchase that changes the hopper or tank capacity adapts the capacities and
@@ -673,7 +695,10 @@ func _restore_ammo(data: Variant, ctx: Dictionary) -> void:
 		return
 	_ammo.clear()
 	_processed.clear()
-	var now := Session.host_msec()
+	# PBZ-112: the new host's own clock is the host time from now on. A takeover restores before this
+	# peer is the host, while its estimate of the lost host's clock is reset (host_msec() NAN), which
+	# would turn every running reload and refill cut into an absurd time.
+	var now := float(Time.get_ticks_msec())
 	for user: Variant in data:
 		_ammo[str(user)] = MarkerAmmo.from_section((data as Dictionary)[user], now)
 	for user: String in _ammo:

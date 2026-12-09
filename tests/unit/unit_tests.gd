@@ -3697,6 +3697,16 @@ func test_marker_ammo() -> void:
 	check(Markers.local_ammo.paint == 30 and Markers.local_ammo.gas == 20, "ammo: a new host's first version is applied")
 	check(Markers.validate_ammo({"p1": PackedInt64Array([3, 50, 3, 50, -1, -1])}) == "" and Markers.validate_ammo({"p1": PackedInt64Array([60, 50, 3, 50, -1, -1])}) != ""
 		and Markers.validate_ammo({1: PackedInt64Array([3, 50, 3, 50, -1, -1])}) != "" and Markers.validate_ammo(null) == "", "ammo: section validation")
+	# PBZ-112: a takeover restores before this peer is the host, with its estimate of the lost host's
+	# clock reset (host_msec() NAN): the running reload and the refill cut follow its own clock.
+	Session.is_host = false
+	Session.host_clock.reset()
+	var t0 := Time.get_ticks_msec()
+	Markers._restore_ammo({"p1": PackedInt64Array([12, 100, 7, 50, 4000, 1500])}, {as_host = true})
+	var taken := Markers._ammo.get("p1") as MarkerAmmo
+	check(taken != null and taken.reloading() and taken.reload_end >= t0 + 4000 and taken.reload_end <= Time.get_ticks_msec() + 4000
+		and taken.filled_at <= Time.get_ticks_msec() - 1500 and taken.filled_at >= t0 - 1500,
+		"ammo: a takeover restore before this peer is the host keeps the reload and the refill cut on its own clock")
 	Session.is_host = true
 	Markers._restore_ammo({"p1": PackedInt64Array([12, 100, 7, 50, -1, -1])}, {as_host = true})
 	check(Markers.ammo_of("p1").paint == 12 and Markers.ammo_of("p1").gas == 7 and Markers.ammo_of("p2").paint == 50,
@@ -3726,6 +3736,8 @@ func test_marker_reload() -> void:
 	check(ammo.start_reload(10000, 1000) and ammo.reloading() and ammo.reload_end == 11000, "reload: starts at its stamp")
 	check(not ammo.start_reload(10500, 1000) and ammo.reload_end == 11000, "reload: a repeated press does not restart it")
 	check(not ammo.advance(10999.0) and ammo.paint == 30 and is_equal_approx(ammo.reload_left(10500.0), 0.5), "reload: nothing before its end")
+	check(not ammo.advance(NAN) and not ammo.advance(-INF) and ammo.reloading() and ammo.paint == 30,
+		"reload: an unknown host time (no clock yet) completes nothing (PBZ-112)")
 	check(ammo.spend() and ammo.paint == 29 and ammo.gas == 29, "reload: firing continues during the reload")
 	check(ammo.advance(11000.0) and ammo.paint == 50 and ammo.gas == 29 and not ammo.reloading() and ammo.reloads_done == 1,
 		"reload: completes once at its end: hopper full, gas untouched")

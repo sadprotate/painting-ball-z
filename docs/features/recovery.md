@@ -412,3 +412,37 @@ unsent work is lost. Players see "Recovering session..." and then "X is now the 
 - Snapshots (R05/R07): every resend is a fresh capture under a new sequence number; WorldSync applies held-back entity states whenever no transfer is in progress.
 - New host (V02/W06/R09): its own global mute is cleared; props restored while frozen stay frozen with the restored velocity; a kicked expected player ends the restore wait.
 - Verified: unit, ENet `recovery`, `migration`, `host_leave`, `host_crash`, `devkeys` PASS; EOS promotion timing and three-player cases are HUMAN (PLAYTEST.md).
+
+## Painting Ball Z game state (M07)
+
+Each Painting Ball Z system registers its own section and host validation in the task that created
+it (CLAUDE.md §4.2); the M07 tasks verify every group end to end across a reconnection, a host
+transfer and a host migration, and complete what is missing.
+
+### Equipment, pending shots, life and movement (PBZ-112)
+
+| State | Where it lives | Reconnection | Transfer, migration |
+| --- | --- | --- | --- |
+| Upgrade levels (loadout, movement statistics) | `builds` section (PBZ-029) | replicated | the new host adopts and resends every build |
+| Hopper, tank, running reload, refill cut | `marker_ammo` section (PBZ-031 to PBZ-034): times as age and time left | re-sent on the new connection (PBZ-112) | restored on the new host's own clock, then sent to every owner as a host refill, and again to each owner when it is synchronized on its new connection (PBZ-112) |
+| Shot cadence, shot ledgers, balls in flight, accuracy chains, fall attribution | transient (combat.md) | kept by the host | void: a ball in the air never resolves (no hit, push, chain or death); chains and attribution start afresh; a fall in progress becomes uncredited |
+| Lives, deaths | `game_ids` and `score_ledger` sections | replicated | kept; a death counts once |
+| Respawn countdown and protection | `respawns` section (PBZ-053, PBZ-055) | replicated | the new host keeps its own estimate of each countdown and protection; the player respawns exactly once, protected once |
+| Dodge charges and recharge | world snapshot players (`capture_player`, PBZ-016) | the owner restores the host's mirror | the new host's mirror starts from the captured pool |
+| Jump charges, slides, hop windows, pending impulses | transient owner state (movement.md) | reset by landing | the same |
+
+**Completed (PBZ-112):**
+- `Markers._send_to_returning` (host, on every roster change): a player synchronized on a new connection (a reconnection, a restarted game, every follower reaching the new host after a migration) is sent its authoritative ammunition at once, as a host refill; `_ack_peers` remembers the connection of each player's last acknowledgement, so it is sent once per connection. Before, such a player kept its own prediction (a restarted game assumed a full hopper; after a migration the prediction kept the lost host's clock) until its next shot.
+- `Markers._restore_ammo` uses the new host's own clock. A takeover restores the section before this peer is the host, while its estimate of the lost host's clock is reset (`Session.host_msec()` NAN): `roundi(NAN)` wrapped every running reload and refill cut to about 2^63, and the owner's next shots and reload were refused locally as stamped before the last refill (found by the group test: the follower fired nothing after the transfer).
+- `MarkerAmmo.advance` completes nothing at an unknown time: `NAN < reload_end` is false, so a client's view before its first ping from a new host showed every running reload as finished.
+
+**Tests:** ENet group `liferec` (`bash tests/e2e/run_group.sh <godot> <dir> host_liferec client_succ_liferec,client_follow_liferec --provider=enet --reservation-sec=30 [--net-impair=80,30,0.05]`; regression `liferec`, ENet only also `liferec_impaired`), free for all on the graybox arena, reloads 6 s on every peer: PASS clean and with 80 ± 30 ms lag and 5 % loss (2026-12-08).
+- (A) reconnection: the follower (two dodge charges) fires and spends both charges, drops its connection and returns on a new connection (hopper 199/200, gas 99/100 kept on both sides, re-sent on the new connection, same life); it then dodges twice, both paid with 0 corrections; its later shots need no correction.
+- (B) transfer during a respawn: the host fires (49/50), drops the follower into the void and hands the host role to the successor during the countdown: the follower respawns once (life 1 → 2, deaths 0 → 1, one protection that expires), the old host keeps 49/50 as a client.
+- (C) migration during combat: the follower fires, starts a 6 s reload and spends both charges; the successor drops the original host into the void, fires one ball at the follower and crashes with it in the air: the original host takes over (reload restored with 1.7 s left clean, 0.9 s impaired), completes it (hopper full, tank 99/100: restored, not refilled), respawns itself once (life 1 → 2, one death); the ball never resolves (0 results, the follower's life and deaths unchanged); the follower receives its ammunition on its new connection and its two dodges are paid with 0 corrections.
+- Unit `test_marker_ammo` (a takeover restore before this peer is the host keeps the reload and refill cut on its own clock: fails without the fix), `test_marker_reload` (an unknown host time completes nothing).
+- Not covered: a restarted game rejoining during combat (the same host path as the follower after the migration; HUMAN TEST REQUIRED), real EOS (HUMAN TEST REQUIRED).
+
+**Decisions:** PBZ-112:
+- **Re-send on every new connection rather than only at the takeover:** the takeover's sends reach only the peers already connected, and a reconnection or a restarted game never passes through a takeover; one rule on the host covers all three.
+- **A ball in flight at a host change stays void** (combat.md, PBZ-178): the new host never saw its flight and replaying it would need trusting the old host's last frame; the test proves it never resolves.

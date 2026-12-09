@@ -126,7 +126,9 @@ func start_reload(at: int, duration_msec: int) -> bool:
 
 ## Applies a reload that has completed by host time `now`: hopper to capacity. True when it did.
 func advance(now: float) -> bool:
-	if not reloading() or now < float(reload_end):
+	# PBZ-112: an unknown time (a client before its first ping from a new host: host_msec() NAN)
+	# completes nothing; `NAN < reload_end` alone is false and would end every running reload.
+	if not reloading() or not is_finite(now) or now < float(reload_end):
 		return false
 	paint = capacity
 	reload_end = NO_RELOAD

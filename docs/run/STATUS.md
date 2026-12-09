@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`125/177 completed | 70.6% | 0 in progress | 0 blocked | 52 pending | human validation pending: 98 tasks`
+`126/177 completed | 71.2% | 0 in progress | 0 blocked | 51 pending | human validation pending: 99 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 125 | |
+| Completed | 126 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 52 | Includes deferred tasks |
+| Pending (remaining) | 51 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 98 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 99 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 70.6% | |
+| Overall completion | 71.2% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M08 |
-| Current task | PBZ-125 |
-| Last completed task | PBZ-124 |
-| Next eligible task | PBZ-125 |
+| Current task | PBZ-127 |
+| Last completed task | PBZ-126 |
+| Next eligible task | PBZ-127 |
 | Latest checkpoint commit | M06 checkpoint (recorded with PBZ-113; regression on `fa1403d`, pushed with PBZ-112 at `ef37335`; Milestones "M06") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -55,11 +55,11 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M05 | Procedural generation foundation | 20 | 20 | 100.0% |
 | M06 | Hazards, portals and objectives | 19 | 19 | 100.0% |
 | M07 | Multiplayer recovery and integration | 12 | 12 | 100.0% |
-| M08 | Presentation, art and interface | 21 | 1 | 4.8% |
+| M08 | Presentation, art and interface | 21 | 2 | 9.5% |
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **125** | **70.6%** |
+| **Total** | | **177** | **126** | **71.2%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -200,9 +200,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-121 | M07 | PBZ-120 | NET-09 | completed | ENet teamswitch (balls in the air across switches both ways; respawn at the unchanged spawn after four switches) and hill_gen phase (E) (switch inside a contested hill) PASS clean and at 80/30/5 %; no product change | `169c897` | Switching under fire with real players via the Tab menu (TESTING.md stage 3) |
 | PBZ-122 | M07 | PBZ-121 | NET-14, SES-11 | completed | Unit test_session_residue PASS (179/179); ENet abandon_gen PASS twice (leave mid-combat with a ball in the air, host abandon, cancel during LOADING, rejoin and fresh match: no residue on either peer); failures/timeouts: fail_gen, arena, session_ui, badproto, host_leave, host_crash | `8cb7e24` | Leave, abandon and cancel over real EOS: HUMAN TEST REQUIRED |
 | PBZ-123 | M07 | PBZ-122 | NET-13 | completed | ENet session_ui, session_private, admin, vote, groups PASS on the run branch; unit test_management_controller PASS (180/180): no voice transport or controls, every administration control in the focus chain; lobby code audit: no PBZ reader | `75a89de` | input_gate_probe chat-versus-fire/reload/dodge checks NOT RUN (windowed); real EOS chat/kick/vote kick and physical controller on the Tab panel: HUMAN TEST REQUIRED |
-| PBZ-124 | M08 | PBZ-123 | UI-01 | completed | Logo (owner's Logo.png cleaned, 1280 px transparent), vector icon (six sizes, export .ico), original PBZ Display TTF (58 glyphs) and generated pbz_theme.tres; unit test_pbz_branding PASS (glyphs, transparency, paths, variations, focus ring, WCAG contrast), unit 181/181, compile 278/278; Windows export OK (icon embedded, no concept art), exported smoke exit 0 | (this commit) | In-game render of theme, menu logo and boot splash NOT RUN (headless only); look and readability (UI-01): HUMAN TEST REQUIRED |
-| PBZ-125 | M08 | PBZ-124 | UI-01, UI-10 | pending | — | — | — |
-| PBZ-126 | M08 | PBZ-125 | UI-01, UI-03 | pending | — | — | — |
+| PBZ-124 | M08 | PBZ-123 | UI-01 | completed | Logo (owner's Logo.png cleaned, 1280 px transparent), vector icon (six sizes, export .ico), original PBZ Display TTF (58 glyphs) and generated pbz_theme.tres; unit test_pbz_branding PASS (glyphs, transparency, paths, variations, focus ring, WCAG contrast), unit 181/181, compile 278/278; Windows export OK (icon embedded, no concept art), exported smoke exit 0 | `1200b1c` | In-game render of theme, menu logo and boot splash NOT RUN (headless only); look and readability (UI-01): HUMAN TEST REQUIRED |
+| PBZ-126 | M08 | PBZ-124 | UI-01, UI-03 | completed | Main menu (logo + large slanted buttons left, player card, version strip; slide/fade entrance), host, join, progress and lobby reskinned with UIKit title strokes, MainMenuButton/AccentButton/StripPanel, colour chips (roster, team/colour choices), drawn MenuBackdrop; unit test_menu_screens PASS (variations, contrast, chips, no own colours, main-menu layout at 16:9/21:9/4:3, focus, entrance, lobby chips and status colours); unit 182/182, compile 281/281. Headless ui_layout_probe: after the M07 regression (shared ENet port) | (this commit) | In-game render of the reskinned screens NOT RUN (headless only); look, feel and controller use (UI-01, UI-03): HUMAN TEST REQUIRED |
 | PBZ-127 | M08 | PBZ-126 | UI-01, UI-12, SES-12 | pending | — | — | — |
 | PBZ-128 | M08 | PBZ-127 | UI-01, NET-08 | pending | — | — | — |
 | PBZ-129 | M08 | PBZ-128 | UI-01, ECO-08 | pending | — | — | — |
@@ -215,7 +214,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-136 | M08 | PBZ-135 | UI-08, EQ-08 | pending | — | — | — |
 | PBZ-137 | M08 | PBZ-136 | GEN-16, PERF-03 | pending | — | — | — |
 | PBZ-180 | M08 | PBZ-137 | GEN-06, GEN-08, PERF-03 | pending | — | — | — |
-| PBZ-138 | M08 | PBZ-180 | GEN-13, GEN-17 | pending | — | — | — |
+| PBZ-125 | M08 | PBZ-180 | UI-01, UI-10 | pending | — | — | — |
+| PBZ-138 | M08 | PBZ-125 | GEN-13, GEN-17 | pending | — | — | — |
 | PBZ-139 | M08 | PBZ-138 | SES-04, SES-05 | pending | — | — | — |
 | PBZ-140 | M08 | PBZ-139 | UI-11, SES-07 | pending | — | — | — |
 | PBZ-141 | M08 | PBZ-140 | UI-11, GEN-03 | pending | — | — | — |
@@ -532,6 +532,8 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-122 | No new cleanup code: every leave, abandon and cancel already ended clean; `MatchCleanup.session_residue()` audits the real reset paths (as PBZ-072's lobby audit does) instead of adding a central reset. The world frees at the end of the state change's frame, so checks wait for it (bounded). |
 | PBZ-123 | Controller reachability checked through the focus chain in a unit test (headless) rather than a windowed probe; the windowed `input_gate_probe` carries the chat-versus-firing checks for the final regression. No text-chat mute added (PBZ-009 decision stands). |
 | PBZ-124 | The display face is a TrueType outline font written by script instead of the bitmap atlas ART_DIRECTION §15.5 suggested (crisp at every size, Godot outlines and shadows; still original and scripted). The logo is the owner's own branding cleaned, the icon redrawn from it (the logo's "Z" is fused with its neighbours). The theme is generated by `tools/art/build_theme.gd`; its text contrast is checked against WCAG by a unit test. MFT's icon and grey theme removed. |
+| PBZ-125 | Local reordering (CLAUDE.md §2.2; ART_DIRECTION §8 provides for it): the animated main-menu background is built from the character and environment kits, so PBZ-125 runs after PBZ-133 and PBZ-180 (before PBZ-138); PBZ-126 follows PBZ-124 directly (the menu reskin does not need the background). Scope unchanged. |
+| PBZ-126 | Colour chips (16 px, dark border, beside the name) replace MFT's archived grayscale rule in the lobby roster and team/colour choices. A drawn 2D sky backdrop (`MenuBackdrop`) sits under every out-of-match screen and later under PBZ-125's live scene. The big-button variation is `MainMenuButton` because `MenuButton` is a Godot class (its styles would have reached the lobby's Invite… menus). The palette moved to `UIPalette` (`ui/theme/ui_palette.gd`), read by the theme script and the screens. `ui_layout_probe` runs headless (root viewport sizes) so layouts are checked without a window. |
 
 ## Outstanding questions
 

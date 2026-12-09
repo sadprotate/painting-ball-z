@@ -13925,3 +13925,158 @@ static func _contrast(a: Color, b: Color) -> float:
 	var la := _luminance(a)
 	var lb := _luminance(b)
 	return (maxf(la, lb) + 0.05) / (minf(la, lb) + 0.05)
+
+
+## PBZ-126 (UI-01, UI-03; ART_DIRECTION.md §7–8): the menu components and the reskinned main
+## menu, host, join, progress and lobby screens. Theme: MainMenuButton, AccentButton and StripPanel
+## variations (the built-in MenuButton keeps the ordinary look), readable accent and strip text;
+## swatches cached with a dark border; the backdrop's splashes fixed; the screens draw no colours
+## of their own. Main menu: column slides in to its margin, every control fades in, focus lands on
+## a usable button, the player card and footer never overlap the buttons or leave the screen at
+## 16:9, 21:9 and 4:3. Host: painted title that paints in, Create Lobby accented and focused.
+## Progress: the busy stroke runs. Lobby: colour chips beside player, team and colour names, the
+## status word coloured, the accent leaving Ready once ready.
+func test_menu_screens() -> void:
+	var theme := ThemeDB.get_project_theme()
+	var accent_bg := (theme.get_stylebox("normal", "AccentButton") as StyleBoxFlat).bg_color
+	var accent_pressed := (theme.get_stylebox("pressed", "AccentButton") as StyleBoxFlat).bg_color
+	var strip_bg := UIPalette.SKY_TOP.blend((theme.get_stylebox("panel", "StripPanel") as StyleBoxFlat).bg_color)
+	var ratios := [_contrast(theme.get_color("font_color", "AccentButton"), accent_bg),
+		_contrast(theme.get_color("font_pressed_color", "AccentButton"), accent_pressed),
+		_contrast(theme.get_color("font_color", "DimLabel"), strip_bg),
+		_contrast(theme.get_color("font_color", "MainMenuButton"), (theme.get_stylebox("normal", "MainMenuButton") as StyleBoxFlat).bg_color)]
+	check(theme.get_type_variation_base(&"MainMenuButton") == &"Button" and theme.get_type_variation_base(&"AccentButton") == &"Button"
+		and theme.get_type_variation_base(&"StripPanel") == &"PanelContainer" and not theme.has_stylebox("normal", "MenuButton")
+		and theme.get_font_size("font_size", "MainMenuButton") == 28 and ratios.all(func(r: float) -> bool: return r >= 4.5),
+		"menu screens: MainMenuButton, AccentButton and StripPanel variations, the built-in MenuButton unstyled, text contrast ≥ 4.5 (%s)" % str(ratios))
+	var chip := UIKit.swatch(Color.RED)
+	var chip_image := chip.get_image()
+	check(chip == UIKit.swatch(Color(1, 0, 0, 0.5)) and chip.get_width() == UIKit.SWATCH_SIZE
+		and chip_image.get_pixel(0, 0).to_html(false) == UIPalette.INK.to_html(false) and chip_image.get_pixel(8, 8).to_html(false) == "ff0000"
+		and str(MenuBackdrop.splashes()) == str(MenuBackdrop.splashes()) and MenuBackdrop.splashes().size() == 4,
+		"menu screens: colour chips cached per colour with a dark border; backdrop splashes the same every run")
+	var colour_code := PackedStringArray()
+	for path in ["res://ui/screens/main_menu.gd", "res://ui/screens/host_screen.gd", "res://ui/screens/join_screen.gd", "res://ui/screens/lobby_screen.gd",
+			"res://ui/screens/progress_screen.gd", "res://ui/lobby_groups_panel.gd", "res://ui/lobby_code_field.gd"]:
+		var source := FileAccess.get_file_as_string(path)
+		for pattern in ["Color(", "Color.", "add_theme_color_override", "add_theme_stylebox_override", "add_theme_font"]:
+			if source.contains(pattern):
+				colour_code.append("%s: %s" % [path.get_file(), pattern])
+	check(colour_code.is_empty(), "menu screens: no colour, style or font of their own (theme and UIPalette only): %s" % ", ".join(colour_code))
+	# Main menu.
+	var holder := Control.new()
+	holder.size = Vector2(1152, 648)
+	add_child(holder)
+	var menu: Control = load("res://ui/screens/main_menu.gd").new()
+	holder.add_child(menu)
+	await get_tree().create_timer(0.9).timeout
+	var buttons: Array[Button] = []
+	for child in menu._column.get_children():
+		if child is Button:
+			buttons.append(child)
+	var footer: Control = null
+	for child in menu.get_children():
+		if child is PanelContainer and (child as Control).theme_type_variation == &"StripPanel":
+			footer = child
+	var card := menu._name_edit.get_parent().get_parent().get_parent() as Control
+	var shown := card.modulate.a == 1.0 and footer != null and footer.modulate.a == 1.0
+	for b in buttons:
+		shown = shown and is_equal_approx(b.modulate.a, 1.0) and b.theme_type_variation == &"MainMenuButton" and b.alignment == HORIZONTAL_ALIGNMENT_LEFT
+	var focus := get_viewport().gui_get_focus_owner()
+	check(buttons.size() >= 4 and shown and is_equal_approx(menu._column.position.x, menu.MARGIN)
+		and (focus == menu._host or focus == menu._settings_button) and not (focus as Button).disabled,
+		"main menu: the column slides in to its margin, every button (large, left-aligned) and both cards fade in, focus on a usable button (%s)" % [
+			focus.name if focus else "none"])
+	var overlaps := PackedStringArray()
+	for screen_size: Vector2 in [Vector2(1152, 648), Vector2(1512, 648), Vector2(1152, 864)]:
+		holder.size = screen_size
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var area := Rect2(holder.global_position, screen_size)
+		var stack := buttons[0].get_global_rect()
+		for b in buttons:
+			stack = stack.merge(b.get_global_rect())
+		for named: Array in [["buttons", stack], ["player card", card.get_global_rect()], ["footer", footer.get_global_rect()]]:
+			if not area.encloses(named[1]):
+				overlaps.append("%s outside at %s" % [named[0], screen_size])
+		for pair: Array in [["card", card], ["footer", footer]]:
+			if (pair[1] as Control).get_global_rect().intersects(stack):
+				overlaps.append("%s over the buttons at %s" % [pair[0], screen_size])
+		if card.get_global_rect().intersects(footer.get_global_rect()):
+			overlaps.append("card over footer at %s" % screen_size)
+	check(overlaps.is_empty(), "main menu: buttons, player card and footer inside the screen and apart at 16:9, 21:9 and 4:3 (%s)" % ", ".join(overlaps))
+	menu.queue_free()
+	# Host screen.
+	holder.size = Vector2(1152, 648)
+	var host: Control = load("res://ui/screens/host_screen.gd").new()
+	holder.add_child(host)
+	await get_tree().create_timer(0.8).timeout
+	var stripes := host.find_children("*", "PaintStripe", true, false)
+	var accented := host.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.theme_type_variation == &"AccentButton")
+	focus = get_viewport().gui_get_focus_owner()
+	check(stripes.size() == 1 and is_equal_approx((stripes[0] as PaintStripe).progress, 1.0) and accented.size() == 1
+		and (accented[0] as Button).text == "Create Lobby" and focus == accented[0],
+		"host screen: painted title painted in, Create Lobby the one accented action and focused")
+	host.queue_free()
+	# Progress screen: the busy stroke sweeps.
+	var progress: Control = load("res://ui/screens/progress_screen.gd").new()
+	progress.title = "Creating lobby"
+	progress.cancel_text = ""
+	holder.add_child(progress)
+	await get_tree().create_timer(0.3).timeout
+	var busy := progress.find_children("*", "PaintStripe", true, false)
+	check(busy.size() == 1 and (busy[0] as PaintStripe).loop and (busy[0] as PaintStripe)._phase > 0.0, "progress screen: the busy paint stroke runs")
+	progress.queue_free()
+	# Lobby: three players, team colours on, the local player ready.
+	var saved := {roster = Session.roster.duplicate(true), lobby = Session.lobby.duplicate(true), state = Session.state, host = Session.is_host,
+		teams = Groups.teams.duplicate(), enabled = Groups.config.teams_enabled, override = Groups.config.color_override}
+	var me := Session.local_user_id()
+	Session.roster.clear()
+	Session.roster[me] = {user_id = me, name = "Me", order = 0, host = true, peer_id = 1, ready = true, loaded = false}
+	Session.roster["ub"] = {user_id = "ub", name = "Other", order = 1, host = false, peer_id = 2, ready = false, loaded = false}
+	Session.roster["uc"] = {user_id = "uc", name = "Third", order = 2, host = false, peer_id = 3, ready = false, loaded = false, away = true}
+	Session.lobby = {name = "Paint party", public = true, capacity = 8, late_join = false, code = "ABC123"}
+	Session.state = Session.State.LOBBY
+	Session.is_host = true
+	Groups.config.teams_enabled = true
+	Groups.config.color_override = true
+	Groups.teams = {me: 0, "ub": 1, "uc": 1}
+	var lobby: Control = load("res://ui/screens/lobby_screen.gd").new()
+	holder.add_child(lobby)
+	await get_tree().create_timer(0.3).timeout
+	var tree: Tree = lobby._roster
+	var columns: Array = tree.get_meta(&"columns", [])
+	var team_column := columns.find("Team")
+	var status_column := columns.size() - 1
+	var rows := {}
+	var item := tree.get_root().get_first_child() if tree.get_root() else null
+	while item:
+		rows[item.get_text(0).strip_edges()] = item
+		item = item.get_next()
+	var mine: TreeItem = null
+	for key: String in rows:
+		if key.contains("Me"):
+			mine = rows[key]
+	var team_colour := Groups.palette().color_at(Groups.config.team_colors[0])
+	var chips := mine != null and mine.get_icon(0) == UIKit.swatch(team_colour) and team_column > 0 and mine.get_icon(team_column) == UIKit.swatch(team_colour) \
+		and mine.get_text(team_column) == Groups.team_name(0)
+	var away_row: TreeItem = null
+	for key: String in rows:
+		if key.contains("Third"):
+			away_row = rows[key]
+	var status_colours := mine != null and mine.get_text(status_column).begins_with("Ready") and mine.get_custom_color(status_column) == UIPalette.READY \
+		and away_row != null and away_row.get_text(status_column).begins_with("Away") and away_row.get_custom_color(status_column) == UIPalette.AWAY
+	var team_option: OptionButton = lobby._groups._team
+	check(chips and status_colours and lobby._ready_button.text == "Unready" and lobby._ready_button.theme_type_variation == &"Button"
+		and lobby._start_button.theme_type_variation == &"AccentButton" and team_option.get_item_icon(0) != null,
+		"lobby: team colour chips beside the player and team names and in the team choices, Ready green and Away amber beside their words, the accent off Unready")
+	lobby.queue_free()
+	holder.queue_free()
+	await get_tree().process_frame
+	Session.roster = saved.roster
+	Session.lobby = saved.lobby
+	Session.state = saved.state
+	Session.is_host = saved.host
+	Groups.teams = saved.teams
+	Groups.config.teams_enabled = saved.enabled
+	Groups.config.color_override = saved.override

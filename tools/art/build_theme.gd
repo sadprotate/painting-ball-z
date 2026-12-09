@@ -7,25 +7,28 @@ extends SceneTree
 ## and paint-orange when pressed; a thick cyan focus ring for keyboard and controller navigation;
 ## the display face for titles, headers, buttons and tabs, Godot's default font for body text.
 ## Type variations used by UIKit and the screens keep their names (TitleLabel, HeaderLabel,
-## SectionLabel, DimLabel, FeedbackLabel, HudLabel).
+## SectionLabel, DimLabel, FeedbackLabel, HudLabel); PBZ-126 adds MainMenuButton (large main-menu
+## buttons with a gold edge bar), AccentButton (a screen's primary action, paint-orange) and
+## StripPanel (small dark strips over the menu backdrop).
 
 const OUT := "res://ui/theme/pbz_theme.tres"
 const DISPLAY_FONT := "res://ui/theme/fonts/pbz_display.ttf"
 
-# Palette (presentation.md "Interface theme").
-const INK := Color("0d0f26")          # outlines, shadows, text on gold
-const NAVY_DEEP := Color("0a1030")    # fields, tracks, lists
-const NAVY := Color("141d4a")         # panels
-const NAVY_LIGHT := Color("23307a")   # buttons, unselected tabs
-const BLUE_EDGE := Color("3a5bd9")    # panel and field borders
-const GOLD := Color("ffc21a")         # primary accent
-const GOLD_LIGHT := Color("ffe066")
-const ORANGE := Color("ff5a1f")       # pressed, paint accent
-const CYAN := Color("3fe0ff")         # focus
-const TEXT := Color("f2f4ff")
-const TEXT_DIM := Color("a3add9")
-const DISABLED_BG := Color("262c52")
-const DISABLED_TEXT := Color("7c84aa")
+# Palette: ui/theme/ui_palette.gd (UIPalette), shared with the screens.
+const P := preload("res://ui/theme/ui_palette.gd")
+const INK := P.INK
+const NAVY_DEEP := P.NAVY_DEEP
+const NAVY := P.NAVY
+const NAVY_LIGHT := P.NAVY_LIGHT
+const BLUE_EDGE := P.BLUE_EDGE
+const GOLD := P.GOLD
+const GOLD_LIGHT := P.GOLD_LIGHT
+const ORANGE := P.ORANGE
+const CYAN := P.CYAN
+const TEXT := P.TEXT
+const TEXT_DIM := P.TEXT_DIM
+const DISABLED_BG := P.DISABLED_BG
+const DISABLED_TEXT := P.DISABLED_TEXT
 
 const BUTTON_SKEW := 0.16
 const CHAMFER := 10
@@ -154,6 +157,31 @@ func _buttons(t: Theme, display: Font) -> void:
 	_button_styles(t, "Button", BUTTON_SKEW)
 	t.set_font("font", "Button", display)
 	t.set_font_size("font_size", "Button", 19)
+	# PBZ-126: main-menu buttons, large with a thick gold bar on the leading edge.
+	t.set_type_variation("MainMenuButton", "Button")
+	_button_styles(t, "MainMenuButton", BUTTON_SKEW)
+	for state: String in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
+		var s := t.get_stylebox(state, "MainMenuButton") as StyleBoxFlat
+		s.border_width_left = 9
+		s.content_margin_left = 30
+		s.content_margin_right = 26
+		s.content_margin_top = 9
+		s.content_margin_bottom = 9
+	(t.get_stylebox("hover", "MainMenuButton") as StyleBoxFlat).border_color = ORANGE
+	t.set_font_size("font_size", "MainMenuButton", 28)
+	# PBZ-126: a screen's primary action (Create Lobby, Join, Ready, Start Match): paint-orange.
+	t.set_type_variation("AccentButton", "Button")
+	_button_styles(t, "AccentButton", BUTTON_SKEW)
+	var accent := t.get_stylebox("normal", "AccentButton") as StyleBoxFlat
+	accent.bg_color = ORANGE
+	accent.border_color = INK
+	var accent_pressed := t.get_stylebox("pressed", "AccentButton").duplicate() as StyleBoxFlat
+	accent_pressed.bg_color = GOLD_LIGHT
+	t.set_stylebox("pressed", "AccentButton", accent_pressed)
+	t.set_stylebox("hover_pressed", "AccentButton", accent_pressed)
+	for color: String in ["font_color", "font_hover_color", "font_focus_color", "font_pressed_color", "font_hover_pressed_color",
+			"icon_normal_color", "icon_hover_color", "icon_focus_color"]:
+		t.set_color(color, "AccentButton", INK)
 	# Values (resolutions, devices, names) keep the body font: it has every symbol.
 	_button_styles(t, "OptionButton", 0.0)
 	t.set_color("font_hover_color", "OptionButton", INK)
@@ -212,6 +240,9 @@ func _containers(t: Theme, display: Font) -> void:
 	var panel := shadowed(box(Color(NAVY, 0.96), BLUE_EDGE, 3, PANEL_CHAMFER, Vector4(22, 18, 22, 18)), Vector2(8, 8))
 	t.set_stylebox("panel", "Panel", panel)
 	t.set_stylebox("panel", "PanelContainer", panel)
+	# PBZ-126: small dark strips (status lines, footers) over the menu backdrop.
+	t.set_type_variation("StripPanel", "PanelContainer")
+	t.set_stylebox("panel", "StripPanel", box(Color(NAVY_DEEP, 0.88), Color(BLUE_EDGE, 0.7), 2, 12, Vector4(14, 7, 14, 7)))
 	var line := StyleBoxLine.new()
 	line.color = Color(BLUE_EDGE, 0.9)
 	line.thickness = 2

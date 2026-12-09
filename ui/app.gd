@@ -63,6 +63,8 @@ func _ready() -> void:
 		rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_background.add_child(rect)
+	else:
+		_background.add_child(MenuBackdrop.new())  # PBZ-126: drawn sky backdrop (presentation.md "Menu screens")
 	_screen_holder = _full_rect_holder(ui_layer)
 	_overlay = _full_rect_holder(_layer(5))
 	_layer(7).add_child(RecoveryOverlay.new())

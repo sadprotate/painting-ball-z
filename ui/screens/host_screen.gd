@@ -2,6 +2,7 @@ extends Control
 ## Host Game: lobby name, visibility, capacity (BalanceConfig.min_players..product/max_players, 2–8;
 ## PBZ-177; team play, income and rotation are chosen in the lobby). Painting Ball Z never lets
 ## new players join a running match (PBZ-008); reconnection into a reserved place always works.
+## PBZ-126: Painting Ball Z panel with a painted title; Create Lobby is the accented primary action.
 
 var _name: LineEdit
 var _visibility: OptionButton
@@ -10,8 +11,10 @@ var _capacity: SpinBox
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var box := UIKit.centered_panel(self, Vector2(520, 0), 10)
-	box.add_child(UIKit.label("Host Game", &"HeaderLabel"))
+	var box := UIKit.centered_panel(self, Vector2(560, 0), 10)
+	box.add_child(UIKit.title_block("Host Game", "Open a lobby for your friends: %d to %d players." % [
+		Balance.active().min_players, Product.max_players()]))
+	box.add_child(UIKit.spacer(2))
 	box.add_child(UIKit.label("Lobby name"))
 	_name = UIKit.line_edit("Lobby name", 32)
 	_name.text = "%s's lobby" % Settings.get_player_name()
@@ -37,10 +40,11 @@ func _ready() -> void:
 	var row := UIKit.hbox()
 	row.alignment = BoxContainer.ALIGNMENT_END
 	row.add_child(UIKit.button("Back", func() -> void: App.instance.show_main_menu(), &"back"))
-	var create := UIKit.button("Create Lobby", _create, &"confirm")
+	var create := UIKit.accent(UIKit.button("Create Lobby", _create, &"confirm"))
 	row.add_child(create)
 	box.add_child(row)
 	create.grab_focus.call_deferred()
+	UIKit.reveal(self, box.get_children())
 
 
 func _create() -> void:

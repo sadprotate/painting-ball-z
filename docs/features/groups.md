@@ -91,13 +91,13 @@ The host sends its configuration to each client (`_rpc_config`), so every peer s
 - Colour preference: the chosen colour is saved (`[player] skin_color`) once the host's state shows it (`_save_confirmed_color`), so a refused colour never becomes the preference (v1.1.0 Task 14).
 
 ## Lobby interface (v1.1.0 Task 09)
-`ui/lobby_groups_panel.gd` (`LobbyGroupsPanel`, a `VBoxContainer` in the lobby's right column above the chat; standard grayscale controls, no swatches):
+`ui/lobby_groups_panel.gd` (`LobbyGroupsPanel`, a `VBoxContainer` in the lobby's right column above the chat; PBZ-126: theme controls with colour chips beside team and colour names, presentation.md "Menu screens"):
 - Team row: `Team` selector ("Team 1 (2/4)"; teams that would be refused are disabled; "Choose a team" while the player has none; disabled without `manual_selection`) and `Colour` selector (palette names, used colours "(taken)" and disabled; a single "Blue (team colour)" entry while the team colour applies; hidden in `shades`/`uniform`).
 - Party: "No party" / "Party: Ann (leader), Bo (away)" and Create Party, Leave Party, Invite… (connected players outside the party; "(invited)" disabled), Remove… (leader). Invitations to the local player appear as rows "Ann invited you to a party (42 s)" with Accept/Decline (a notification sound when one arrives).
 - Host row (host, teams on, `host_assignment` or `auto_balance`): Assign Teams… (a submenu per player with every team; full teams disabled) and Balance Teams.
 - Empty rows take no room (the invitation list only while invitations exist); with teams, parties and individual colours all off the panel hides itself, giving the original 1.0.0 lobby (v1.1.0 Task 16).
 - A request the client already knows is refused shows a status line for 6 s; host refusals and party news arrive in the chat as private lines. Everything is disabled outside the lobby; each row hides when its system is off.
-- The roster table shows each player's team, colour name and party number ("1 (leader)") (settings_ui.md "Lobby").
+- The roster table shows each player's team, colour name and party number ("1 (leader)") (settings_ui.md "Lobby"); PBZ-126: with colour chips before the player, team and colour names.
 - Test: compile probe; visual check `screenshot_probe --shot-host --shot-groups` (three sample players, a party, an invitation, a team line; inspected at 1152 × 648, v1.1.0 Task 09).
 
 ## Queries for games

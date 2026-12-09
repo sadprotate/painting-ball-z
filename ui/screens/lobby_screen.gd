@@ -5,7 +5,9 @@ extends Control
 ## the match options row (Teams/Free-for-all, shared team income, map rotation; host-editable in
 ## the lobby, read-only for others; MatchSetup).
 ## Permissions are enforced by Session and Groups on the host; hiding controls is cosmetic only.
-## Everything is grayscale text: skin colours are shown by name only (groups.md).
+## PBZ-126: Painting Ball Z panel with the lobby name as a painted title; the roster shows each
+## player's character colour and team colour as chips beside their names (never colour alone) and
+## the ready state in colour beside its word; Ready and Start Match are the accented actions.
 
 const PANEL_SIZE := Vector2(1100, 600)
 const ROSTER_WIDTH := 560
@@ -35,21 +37,27 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var box := UIKit.centered_panel(self, PANEL_SIZE, 10)
 	var header := UIKit.hbox(12)
-	header.add_child(UIKit.expand(UIKit.label(str(Session.lobby.get("name", "Lobby")), &"HeaderLabel")))
-	header.add_child(UIKit.label("Code"))
+	var title := UIKit.title_block(str(Session.lobby.get("name", "Lobby")), "%s lobby · %s" % [
+		"Public" if Session.lobby.get("public", true) else "Private",
+		"joining a match in progress allowed" if Session.lobby.get("late_join", false) else "no joining once the match starts"])
+	(title.get_child(0) as Label).clip_text = true
+	(title.get_child(0) as Label).text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	header.add_child(UIKit.expand(title))
+	var code_label := UIKit.label("Code")
+	code_label.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	header.add_child(code_label)
 	var code := LobbyCodeField.new()
+	code.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	code.copied.connect(func() -> void: _start_hint.text = "Lobby code copied to the clipboard.")
 	header.add_child(code)
 	box.add_child(header)
-	box.add_child(UIKit.label("%s lobby · %s" % ["Public" if Session.lobby.get("public", true) else "Private",
-		"joining a match in progress allowed" if Session.lobby.get("late_join", false) else "no joining once the match starts"], &"DimLabel"))
 	box.add_child(_build_match_options())
 	var columns := UIKit.hbox(14)
 	UIKit.expand(columns, true)
 	box.add_child(columns)
 	var left := UIKit.vbox()
 	left.custom_minimum_size.x = ROSTER_WIDTH
-	_count = UIKit.label("")
+	_count = UIKit.label("", &"SectionLabel")
 	left.add_child(_count)
 	_roster = Tree.new()
 	_roster.focus_mode = Control.FOCUS_NONE
@@ -100,10 +108,10 @@ func _ready() -> void:
 		row.add_child(UIKit.button("Players", func() -> void: App.instance.open_player_panel()))
 	row.add_child(UIKit.button("Settings", func() -> void: App.instance.open_settings()))
 	row.add_child(UIKit.button("Leave Lobby", _leave, &"back"))
-	_ready_button = UIKit.button("Ready", func() -> void: Session.set_ready(not _local_ready()), &"confirm")
+	_ready_button = UIKit.accent(UIKit.button("Ready", func() -> void: Session.set_ready(not _local_ready()), &"confirm"))
 	_ready_button.custom_minimum_size.x = 140
 	row.add_child(_ready_button)
-	_start_button = UIKit.button("Start Match", _start, &"confirm")
+	_start_button = UIKit.accent(UIKit.button("Start Match", _start, &"confirm"))
 	_start_button.visible = Session.is_host
 	row.add_child(_start_button)
 	box.add_child(row)
@@ -117,6 +125,7 @@ func _ready() -> void:
 		_append_chat(entry, false)
 	_refresh()
 	_ready_button.grab_focus.call_deferred()
+	UIKit.reveal(self, box.get_children())
 
 
 var _refresh_timer := 0.0
@@ -142,6 +151,8 @@ func _refresh() -> void:
 	_fill_roster(list)
 	_refresh_channels()
 	_ready_button.text = "Unready" if _local_ready() else "Ready"
+	# Once ready, the accent moves to Start Match (host) or nothing: Unready is an ordinary button.
+	_ready_button.theme_type_variation = &"Button" if _local_ready() else &"AccentButton"
 	var ready_problem := Groups.ready_problem(Session.local_user_id())
 	_ready_button.disabled = ready_problem != "" and not _local_ready()
 	if _voice.visible:
@@ -172,6 +183,9 @@ func _refresh() -> void:
 
 ## Columns: player (speaking mark, host, you), then team, colour and party when those systems are
 ## on, then ready state and ping. Long names are cut with "…"; the tooltip shows the whole row.
+## PBZ-126: the player's character colour as a chip before the name, the team's colour as a chip
+## before the team name (team colours on), the colour's chip beside its name, and the status word
+## in colour (Ready green, Away amber).
 func _fill_roster(list: Array[Dictionary]) -> void:
 	var cfg := Groups.config
 	var columns: Array[String] = ["Player"]
@@ -214,6 +228,20 @@ func _fill_roster(list: Array[Dictionary]) -> void:
 			item.set_text_overrun_behavior(i, TextServer.OVERRUN_TRIM_ELLIPSIS)
 			item.set_tooltip_text(i, " · ".join(cells).strip_edges())
 			item.set_selectable(i, false)
+		var skin: Variant = Groups.skin_color(user_id)
+		if skin is Color:
+			item.set_icon(0, UIKit.swatch(skin))
+			if columns.has("Colour"):
+				item.set_icon(columns.find("Colour"), UIKit.swatch(skin))
+		var team := Groups.team_of(user_id)
+		if cfg.teams_enabled and team >= 0 and cfg.team_colors_apply() and team < cfg.team_colors.size() \
+				and Groups.palette().is_valid_index(cfg.team_colors[team]):
+			item.set_icon(columns.find("Team"), UIKit.swatch(Groups.palette().color_at(cfg.team_colors[team])))
+		var status := columns.size() - 1
+		if entry.get("away", false):
+			item.set_custom_color(status, UIPalette.AWAY)
+		elif entry.ready:
+			item.set_custom_color(status, UIPalette.READY)
 
 
 ## Channels the local player can write to now (Groups.chat_channels); the selector hides when

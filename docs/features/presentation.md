@@ -93,6 +93,37 @@ godot --headless --path . -s tools/art/build_theme.gd -- --profile=dev8 --provid
 
 **Outstanding checks:** the in-game render of the theme, the logo on the main menu and the boot splash is NOT RUN (headless runs only while the owner uses this PC); due with the screen reskins (PBZ-126 to PBZ-128), which also replace the remaining per-screen colours. Overall look and readability (UI-01): HUMAN TEST REQUIRED.
 
+## Menu screens (PBZ-126)
+
+**Purpose (ART_DIRECTION.md §7–8, UI-01, UI-03):** the main menu, host, join, progress and lobby screens in the Painting Ball Z style, on MFT's functional screens: the same controls, settings sources, signals, focus order and navigation, restyled through the theme and a few shared components.
+
+**Components** (`UIKit`, `ui/widgets/`; colours only from `UIPalette`, `ui/theme/ui_palette.gd`, the palette the theme script also uses):
+- `UIKit.title_block(title, subtitle)`: the display-face header over a `PaintStripe`, an optional dim subtitle.
+- `PaintStripe` (`ui/widgets/paint_stripe.gd`): a slanted gold brush stroke with a ragged end, a thinner orange stroke under it and two flicked drops; paints itself in from the left in 0.4 s; with `loop` a stroke sweeps across continuously (busy indicator of the progress screen). Polygons only.
+- `UIKit.menu_button()` → `MainMenuButton` variation (display face 28, left-aligned, thick gold bar on the leading edge, orange when hovered); `UIKit.accent()` → `AccentButton` (paint-orange with dark text: a screen's primary action); `UIKit.strip_panel()` → `StripPanel` (small dark strip for text laid over the backdrop). (`MenuButton` is a Godot class, so the variation is `MainMenuButton`; the lobby's real `MenuButton`s keep the ordinary button look.)
+- `UIKit.swatch(color)`: a 16 px colour chip with a dark border, cached per colour; always beside the colour's or team's name (colour is never the only information).
+- `UIKit.reveal(host, controls, step)`: entrance animation, the controls fading in one after another (0.045 s apart, 0.22 s each), on a tween owned by the screen.
+- `MenuBackdrop` (`ui/widgets/menu_backdrop.gd`, under every screen outside a match, in `App`'s background when `product/menu_background` is empty): a bright sky gradient darkening toward the bottom (`SKY_TOP` → `SKY_MID` → `SKY_BOTTOM`), seven broad light rays leaning from the top-right drifting left at 14 px/s, four faint paint splashes in the corners (fixed seed). A 4 × 256 gradient texture and about 40 polygons; redrawn only while visible (hidden in a match with the background). The live menu scene of PBZ-125 goes over it.
+
+**Screens:**
+- Main menu (after `Main Menu.png`): the logo (200 px) and a column of large slanted buttons on the left (Rejoin <lobby> when available, Host Game, Join Game, Settings, Exit Game), the column sliding in from the left (0.45 s, slight overshoot) and its buttons fading in one after another; the player card at the top right (Player: name field with Save and its message, then the online status with Retry); version, network protocol, studio and development profile in a strip at the bottom right. The right side stays open for the backdrop and the PBZ-125 scene. Focus starts on Host Game (Settings while not signed in), as before.
+- Host: painted title "Host Game" with the player range, the inherited fields, Create Lobby accented (and focused).
+- Join: painted title, the code row with Join by Code accented, "Public lobbies" as a section heading, Join Selected accented.
+- Progress (creating, joining, loading, leaving): the title with the busy paint stroke under it. The arena loading screen proper is PBZ-138.
+- Lobby: the lobby name as a painted title (cut with "…" when long) with the visibility line as its subtitle, the code field beside it; "Players n/m" as a section heading; roster rows with the player's character colour as a chip before the name, the team's colour as a chip before the team name (team colours on), the colour's chip in the Colour column, and the status word coloured (Ready green, Away amber, beside the word); the team and colour choices (`LobbyGroupsPanel`) carry the same chips; Ready is accented until the player is ready (Unready is an ordinary button), Start Match is accented.
+- Every screen: no colours, styles or fonts of its own (checked by the unit test), everything else from the theme.
+
+**Tests:**
+- Unit `test_menu_screens`: the new variations (built-in `MenuButton` unstyled), contrast ≥ 4.5:1 of accent text (normal and pressed), main-menu button text and dim text on a strip over the brightest sky; chips cached with a dark border; fixed splashes; the seven screen scripts contain no colour, style or font code; main menu: column at its margin after the slide, every button large and left-aligned and fully faded in with both cards, focus on a usable button, buttons/player card/footer inside the screen and apart at 16:9, 21:9 and 4:3; host: the title stroke painted in, Create Lobby the one accented button and focused; progress: the busy stroke running; lobby (three sample players, team colours on, the local player ready, one away): team colour chips on the player and team cells and in the team choices, "Ready" green and "Away" amber, the accent moved from Unready to Start Match. PASS. Full unit 182/182, compile 281/281.
+- `ui_layout_probe` now also runs headless (no window opens; the root viewport takes each size): see the PBZ-126 row of `docs/run/STATUS.md` for the result.
+
+**Decisions:** PBZ-126:
+- Colour chips replace MFT's grayscale rule (archived template history): team colours are part of Painting Ball Z's presentation (GAME.md), always next to the name.
+- The 2D backdrop is part of the menu identity now and stays under PBZ-125's live scene (and behind the host, join and lobby screens), so menus never show a flat colour.
+- No reduced-motion option exists; the menu motions are short (≤ 0.45 s) one-time entrances and a slow drift, and nothing flashes.
+
+**Outstanding checks:** in-game render of the reskinned screens (the backdrop, strokes, chips and animations as drawn by the GPU) is NOT RUN (headless runs only while the owner uses this PC); look, feel and controller use: HUMAN TEST REQUIRED (UI-01, UI-03).
+
 ## Asset provenance
 
 | Asset | Origin | Licence |
@@ -101,4 +132,5 @@ godot --headless --path . -s tools/art/build_theme.gd -- --profile=dev8 --provid
 | `ui/branding/pbz_logo.png` | Cleaned, resized copy of the owner's `concept_art/Logo.png` (owner-supplied branding, 2026-12-07) made by `tools/art/make_logo.py` (PBZ-124) | Owner's branding |
 | `ui/branding/pbz_icon.png`, `ui/branding/pbz_icon.ico` | Drawn by `tools/art/make_icon.py` after the owner's logo (PBZ-124) | Project-owned |
 | `ui/theme/fonts/pbz_display.ttf` ("PBZ Display") | Original typeface drawn and written by `tools/art/make_font.py` (PBZ-124) | Project-owned |
-| `ui/theme/pbz_theme.tres` | Built by `tools/art/build_theme.gd` (PBZ-124) | Project-owned |
+| `ui/theme/pbz_theme.tres` | Built by `tools/art/build_theme.gd` (PBZ-124, PBZ-126) | Project-owned |
+| `MenuBackdrop`, `PaintStripe`, colour chips | Drawn in code from `UIPalette` (PBZ-126) | Project-owned |

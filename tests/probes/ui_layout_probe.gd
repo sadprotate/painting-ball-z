@@ -1,13 +1,16 @@
-## Interface layout across window shapes (v1.1.0 Task 13). Runs the real app in a window (not
-## headless) and, for each window size, opens every screen and checks that every visible control
+## Interface layout across window shapes (v1.1.0 Task 13). Runs the real app and, for each window
+## size, opens every screen and checks that every visible control
 ## lies inside the window (controls inside scroll or clipping containers are checked through that
 ## container) and that buttons, lists and fields are not squeezed below their minimum size.
 ## The interface stretches with canvas_items/expand from 1152 × 648, so the layout depends only on
 ## the window's aspect ratio: 1280 × 720 stands for 1920 × 1080, 2560 × 1440, 3840 × 2160 and
 ## 7680 × 4320; 1680 × 720 for 2560 × 1080, 3440 × 1440, 3840 × 1600 and 5120 × 2160; 1792 × 504
 ## for 3840 × 1080, 5120 × 1440 and 7680 × 2160.
-## Run: godot --path . res://tests/probes/ui_layout_probe.tscn -- --profile=dev8 --provider=enet [--shots=<dir>]
-## --shots saves one PNG of the lobby and of the match HUD per size. Exit 0 = all checks passed.
+## Run: godot [--headless] --path . res://tests/probes/ui_layout_probe.tscn -- --profile=dev8 --provider=enet [--shots=<dir>]
+## PBZ-126: also runs headless (no window opens): the root viewport takes each size and the layout
+## is computed the same way, since it depends only on the stretched viewport; only the screenshots
+## need a window. --shots saves one PNG of the lobby and of the match HUD per size (windowed only).
+## Exit 0 = all checks passed.
 extends Node
 
 const SIZES := {
@@ -27,11 +30,11 @@ func _ready() -> void:
 			_shots = arg.get_slice("=", 1)
 	add_child(load("res://ui/app.tscn").instantiate())
 	await _wait(2.0)
-	if DisplayServer.get_name() == "headless":
-		_fail("window", "run without --headless")
-		return _finish()
 	var window := get_window()
-	window.mode = Window.MODE_WINDOWED
+	if DisplayServer.get_name() == "headless":
+		_shots = ""  # nothing is rendered headless
+	else:
+		window.mode = Window.MODE_WINDOWED
 	for label: String in SIZES:
 		window.size = SIZES[label]
 		await _wait(0.4)

@@ -1,10 +1,14 @@
 class_name UIKit
 extends RefCounted
-## Small helpers for building neutral interface layouts in code. All styling comes from the
-## project theme (gui/theme/custom = res://ui/theme/pbz_theme.tres, built by tools/art/build_theme.gd); nothing here sets colors.
+## Small helpers for building interface layouts in code. All styling comes from the project theme
+## (gui/theme/custom = res://ui/theme/pbz_theme.tres, built by tools/art/build_theme.gd) and the
+## palette (UIPalette); nothing here invents colours.
 ## Theme type variations: TitleLabel, HeaderLabel, SectionLabel (settings sections), DimLabel
-## (notes), FeedbackLabel (save confirmations), HudLabel (outlined gameplay text). Spacing and
-## widths below are the shared layout values (docs/features/settings_ui.md "Theme and components").
+## (notes), FeedbackLabel (save confirmations), HudLabel (outlined gameplay text), MainMenuButton,
+## AccentButton, StripPanel. Spacing and widths below are the shared layout values
+## (docs/features/settings_ui.md "Theme and components"); the Painting Ball Z components (title
+## block, menu and accent buttons, strips, colour swatches, entrance animation) are described in
+## presentation.md "Menu screens".
 
 const SPACING := 12  ## between controls of a row, and around sections
 const PAGE_SPACING := 10  ## between rows of a page
@@ -12,6 +16,9 @@ const ROW_LABEL_WIDTH := 240  ## every settings control starts at the same x
 const CONTROL_MIN_WIDTH := 220
 const CHECK_MIN_WIDTH := 90
 const FOCUS_MARK := "› "  ## shown before a row's name while its control has keyboard/controller focus
+const SWATCH_SIZE := 16  ## colour chips in lists and option buttons
+const REVEAL_STEP := 0.045  ## seconds between controls fading in when a screen opens
+const REVEAL_SEC := 0.22
 
 
 ## A rebindable action that closes a menu (pause_menu, interact, player_management). Menus read it
@@ -84,6 +91,70 @@ static func readonly_field(text: String) -> LineEdit:
 	e.selecting_enabled = true
 	e.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	return e
+
+
+# --- Painting Ball Z components (PBZ-126) ------------------------------------------------------
+
+## A screen's title: the display-face header over a paint stroke that paints itself in, and an
+## optional dim subtitle. The header label is the block's first child.
+static func title_block(title: String, subtitle: String = "") -> VBoxContainer:
+	var block := vbox(2)
+	block.add_child(label(title, &"HeaderLabel"))
+	block.add_child(PaintStripe.new())
+	if subtitle != "":
+		block.add_child(label(subtitle, &"DimLabel", true))
+	return block
+
+
+## Large left-aligned main-menu button (MainMenuButton: display face, gold bar on the leading edge).
+static func menu_button(text: String, on_pressed: Callable = Callable(), sound: StringName = &"click") -> Button:
+	var b := button(text, on_pressed, sound)
+	b.theme_type_variation = &"MainMenuButton"
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	return b
+
+
+## Marks a screen's primary action (AccentButton: paint-orange with dark text).
+static func accent(b: Button) -> Button:
+	b.theme_type_variation = &"AccentButton"
+	return b
+
+
+## Small dark strip for status lines and footers laid directly over the menu backdrop.
+static func strip_panel() -> PanelContainer:
+	var panel := PanelContainer.new()
+	panel.theme_type_variation = &"StripPanel"
+	return panel
+
+
+static var _swatches := {}
+
+
+## Colour chip for lists and option buttons, cached per colour. Always placed beside the colour's
+## name: colour is never the only information.
+static func swatch(color: Color) -> Texture2D:
+	var key := Color(color, 1.0).to_html(false)
+	if not _swatches.has(key):
+		var image := Image.create(SWATCH_SIZE, SWATCH_SIZE, false, Image.FORMAT_RGBA8)
+		image.fill(UIPalette.INK)
+		image.fill_rect(Rect2i(2, 2, SWATCH_SIZE - 4, SWATCH_SIZE - 4), Color(color, 1.0))
+		_swatches[key] = ImageTexture.create_from_image(image)
+	return _swatches[key]
+
+
+## Entrance animation: the controls fade in one after another, `step` seconds apart. The tween
+## belongs to `host`, so it ends with the screen.
+static func reveal(host: Node, controls: Array, step: float = REVEAL_STEP) -> void:
+	var items: Array[CanvasItem] = []
+	for c: Variant in controls:
+		if c is CanvasItem and is_instance_valid(c):
+			items.append(c)
+	if items.is_empty():
+		return
+	var tween := host.create_tween().set_parallel(true)
+	for i in items.size():
+		items[i].modulate.a = 0.0
+		tween.tween_property(items[i], "modulate:a", 1.0, REVEAL_SEC).set_delay(i * step)
 
 
 static func expand(control: Control, vertical: bool = false) -> Control:

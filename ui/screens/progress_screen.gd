@@ -2,6 +2,7 @@ extends Control
 ## Progress screen for creating, joining, loading and leaving. Always offers Cancel while a
 ## network operation can be abandoned; every operation behind it has a finite timeout.
 ## While a recovery phase runs (joining a match in progress), its message is the title.
+## PBZ-126: a paint stroke sweeps under the title while the operation runs.
 
 var title := ""
 var cancel_text := "Cancel"
@@ -19,6 +20,9 @@ func _ready() -> void:
 	var box := UIKit.centered_panel(self, Vector2(520, 0), 12)
 	_title = UIKit.label(title, &"HeaderLabel")
 	box.add_child(_title)
+	var busy := PaintStripe.new()
+	busy.loop = true
+	box.add_child(busy)
 	_detail = UIKit.label("", &"", true)
 	box.add_child(_detail)
 	_elapsed = UIKit.label("", &"DimLabel")

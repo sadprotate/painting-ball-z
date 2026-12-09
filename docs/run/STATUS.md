@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`124/177 completed | 70.1% | 0 in progress | 0 blocked | 53 pending | human validation pending: 97 tasks`
+`125/177 completed | 70.6% | 0 in progress | 0 blocked | 52 pending | human validation pending: 98 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 124 | |
+| Completed | 125 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 53 | Includes deferred tasks |
+| Pending (remaining) | 52 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 97 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 98 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 70.1% | |
+| Overall completion | 70.6% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M08 |
-| Current task | PBZ-124 |
-| Last completed task | PBZ-123 |
-| Next eligible task | PBZ-124 |
+| Current task | PBZ-125 |
+| Last completed task | PBZ-124 |
+| Next eligible task | PBZ-125 |
 | Latest checkpoint commit | M06 checkpoint (recorded with PBZ-113; regression on `fa1403d`, pushed with PBZ-112 at `ef37335`; Milestones "M06") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -55,11 +55,11 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M05 | Procedural generation foundation | 20 | 20 | 100.0% |
 | M06 | Hazards, portals and objectives | 19 | 19 | 100.0% |
 | M07 | Multiplayer recovery and integration | 12 | 12 | 100.0% |
-| M08 | Presentation, art and interface | 21 | 0 | 0.0% |
+| M08 | Presentation, art and interface | 21 | 1 | 4.8% |
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **124** | **70.1%** |
+| **Total** | | **177** | **125** | **70.6%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -199,8 +199,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-120 | M07 | PBZ-119 | ECO-11, CMB-19 | completed | ENet group settlerec PASS clean x2 and impaired 80/30/5 % (final version): crash in the frame of an elimination and a loot claim, then crash in the last map's settlement frame; no duplicate money, deaths or loot; settlement-order bug found (fails without the fix) and fixed; phases, phaserec, shoprec, loot_rounds_gen PASS; unit 178/0; compile 278/0 | `34d9e0d` | Real EOS host crash during settlement (immediate sends may differ from ENet) |
 | PBZ-121 | M07 | PBZ-120 | NET-09 | completed | ENet teamswitch (balls in the air across switches both ways; respawn at the unchanged spawn after four switches) and hill_gen phase (E) (switch inside a contested hill) PASS clean and at 80/30/5 %; no product change | `169c897` | Switching under fire with real players via the Tab menu (TESTING.md stage 3) |
 | PBZ-122 | M07 | PBZ-121 | NET-14, SES-11 | completed | Unit test_session_residue PASS (179/179); ENet abandon_gen PASS twice (leave mid-combat with a ball in the air, host abandon, cancel during LOADING, rejoin and fresh match: no residue on either peer); failures/timeouts: fail_gen, arena, session_ui, badproto, host_leave, host_crash | `8cb7e24` | Leave, abandon and cancel over real EOS: HUMAN TEST REQUIRED |
-| PBZ-123 | M07 | PBZ-122 | NET-13 | completed | ENet session_ui, session_private, admin, vote, groups PASS on the run branch; unit test_management_controller PASS (180/180): no voice transport or controls, every administration control in the focus chain; lobby code audit: no PBZ reader | (this commit) | input_gate_probe chat-versus-fire/reload/dodge checks NOT RUN (windowed); real EOS chat/kick/vote kick and physical controller on the Tab panel: HUMAN TEST REQUIRED |
-| PBZ-124 | M08 | PBZ-123 | UI-01 | pending | — | — | — |
+| PBZ-123 | M07 | PBZ-122 | NET-13 | completed | ENet session_ui, session_private, admin, vote, groups PASS on the run branch; unit test_management_controller PASS (180/180): no voice transport or controls, every administration control in the focus chain; lobby code audit: no PBZ reader | `75a89de` | input_gate_probe chat-versus-fire/reload/dodge checks NOT RUN (windowed); real EOS chat/kick/vote kick and physical controller on the Tab panel: HUMAN TEST REQUIRED |
+| PBZ-124 | M08 | PBZ-123 | UI-01 | completed | Logo (owner's Logo.png cleaned, 1280 px transparent), vector icon (six sizes, export .ico), original PBZ Display TTF (58 glyphs) and generated pbz_theme.tres; unit test_pbz_branding PASS (glyphs, transparency, paths, variations, focus ring, WCAG contrast), unit 181/181, compile 278/278; Windows export OK (icon embedded, no concept art), exported smoke exit 0 | (this commit) | In-game render of theme, menu logo and boot splash NOT RUN (headless only); look and readability (UI-01): HUMAN TEST REQUIRED |
 | PBZ-125 | M08 | PBZ-124 | UI-01, UI-10 | pending | — | — | — |
 | PBZ-126 | M08 | PBZ-125 | UI-01, UI-03 | pending | — | — | — |
 | PBZ-127 | M08 | PBZ-126 | UI-01, UI-12, SES-12 | pending | — | — | — |
@@ -400,6 +400,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-121 | NET-09 | ENet `teamswitch` extended: a ball in the air when the target becomes a teammate lands friendly (no chain, no hit points), one in the air when the target becomes an opponent lands as a hit starting a chain at one and scoring for the shooter; after four switches the client's death returns it to its unchanged assigned spawn. ENet `hill_gen` phase (E): the client moved to the host's team inside the contested hill: held by that team at once, awards to it only, the old team keeps its points; the client's HUD follows. Both PASS clean and with 80 ± 30 ms lag and 5 % loss. No product change |
 | PBZ-122 | NET-14, SES-11 | New `MatchCleanup.session_residue()` (F3 "out of a session"); unit `test_session_residue` PASS (unit 179/179); new ENet pair `abandon_gen` PASS twice: a client leaving mid-combat with a ball in the air (released on the host), the host abandoning, a cancel during LOADING, a rejoin to the lobby and a fresh match, nothing left on either peer. Existing coverage for failures and timeouts: `fail_gen`, `arena`, `session_ui`, `badproto`, `host_leave`, `host_crash`. Real EOS: HUMAN TEST REQUIRED. |
 | PBZ-123 | NET-13 | Inherited ENet `session_ui`, `session_private`, `admin`, `vote`, `groups` PASS on the run branch; unit `test_management_controller` PASS (unit 180/180; no voice transport or controls; every administration control in the focus chain); lobby code audit (no Painting Ball Z reader). `input_gate_probe` extended with chat versus fire, reload and dodge: NOT RUN (windowed; owner's PC in use). Real EOS and physical controller: HUMAN TEST REQUIRED. |
+| PBZ-124 | UI-01 | Logo (owner's `Logo.png` cleaned to 1280 px with transparency), icon (vector-drawn, six sizes, `.ico` in the export preset), original typeface PBZ Display (TrueType written by script, 58 glyphs) and the shared theme (`pbz_theme.tres` built by script). Unit `test_pbz_branding` PASS (characters, transparency, paths outside `concept_art/`, type variations, focus ring, WCAG contrast); unit 181/181, compile 278/278. Windows export OK: six icon images inside `PBZ.exe`, pack without concept art or the MFT theme, exported smoke exit 0. In-game render of the theme, logo and boot splash NOT RUN (headless only). |
 
 ## Technical decisions
 
@@ -530,6 +531,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-120 | ScoreLedger sends the settlement at once before `round_settled` (bug found by the new test: a host crash in the settlement's frame let a new host settle a map differently from the cycle results already sent); phantom elimination announcements after a crash in the elimination's frame recorded as a cosmetic leftover (nothing counted twice) |
 | PBZ-122 | No new cleanup code: every leave, abandon and cancel already ended clean; `MatchCleanup.session_residue()` audits the real reset paths (as PBZ-072's lobby audit does) instead of adding a central reset. The world frees at the end of the state change's frame, so checks wait for it (bounded). |
 | PBZ-123 | Controller reachability checked through the focus chain in a unit test (headless) rather than a windowed probe; the windowed `input_gate_probe` carries the chat-versus-firing checks for the final regression. No text-chat mute added (PBZ-009 decision stands). |
+| PBZ-124 | The display face is a TrueType outline font written by script instead of the bitmap atlas ART_DIRECTION §15.5 suggested (crisp at every size, Godot outlines and shadows; still original and scripted). The logo is the owner's own branding cleaned, the icon redrawn from it (the logo's "Z" is fused with its neighbours). The theme is generated by `tools/art/build_theme.gd`; its text contrast is checked against WCAG by a unit test. MFT's icon and grey theme removed. |
 
 ## Outstanding questions
 

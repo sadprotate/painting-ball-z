@@ -1,7 +1,7 @@
 class_name UIKit
 extends RefCounted
 ## Small helpers for building neutral interface layouts in code. All styling comes from the
-## project theme (gui/theme/custom = res://ui/theme/mft_theme.tres); nothing here sets colors.
+## project theme (gui/theme/custom = res://ui/theme/pbz_theme.tres, built by tools/art/build_theme.gd); nothing here sets colors.
 ## Theme type variations: TitleLabel, HeaderLabel, SectionLabel (settings sections), DimLabel
 ## (notes), FeedbackLabel (save confirmations), HudLabel (outlined gameplay text). Spacing and
 ## widths below are the shared layout values (docs/features/settings_ui.md "Theme and components").

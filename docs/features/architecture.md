@@ -32,7 +32,7 @@ The four classes below are kept current as roadmap tasks land. "Inherited" means
 | `PlayerConfig` movement values (walk 3.5 m/s, jump 5.6, gravity 18; sprint removed by PBZ-010) | Done: BALANCE.md values in `BalanceConfig` (PBZ-011, progression.md), resolved per player by `MovementStats` for the simulation and the host check (PBZ-014, movement.md); `PlayerConfig` keeps controller technicalities only | PBZ-011, PBZ-014 |
 | One map scene per match (`game/match_scene`, `MatchWorld`) | A different arena every round, load barrier between rounds; generated arenas built from the arena record's descriptor (`GeneratedArena`, `ArenaLoader`) | PBZ-179, PBZ-088 |
 | Development keys F7 (voice setup preview), F8 (client interruption), F9 (host crash) | F4 inspection and F5 developer menu; consolidate F7–F9 | PBZ-153 |
-| Neutral grey MFT theme (`ui/theme/mft_theme.tres`), placeholder sounds | Original anime arcade presentation and audio | PBZ-124 to PBZ-150 |
+| Neutral grey MFT theme (removed by PBZ-124 for `ui/theme/pbz_theme.tres`), placeholder sounds | Original anime arcade presentation and audio | PBZ-124 to PBZ-150 |
 
 **3. Planned (not implemented; see ROADMAP.md):** dodge/jump charges, sliding and bunny hopping, markers/hopper/gas/reload, ballistic projectiles and hit registration, five-hit and three-headshot elimination, knockback and resistance, environmental attribution, round/cycle phase machine, respawn and protection, scoring, auras and bounties, wallets, shared income, upgrades and shop, continuation and endless, procedural arenas with hazards, gravity, portals, objectives and loot, seed library, cinematic, HUD and presentation, original audio, F4/F5 tools, performance work, final delivery.
 
@@ -177,7 +177,7 @@ Single source: **project.godot** (Project Settings, "Advanced Settings"), read o
 | `product/max_players` | `8` | Maximum lobby capacity, clamped to 1..8 (`Product.HARD_MAX_PLAYERS`) |
 | `dotnet/project/assembly_name` | `PBZ` | Mono-editor entry only (no C# code) |
 | `online/*` | inherited | Provider (`eos`), credentials path, timeouts, lobby code length, chat limits, Host Game defaults |
-| `product/logo`, `product/menu_background`, `application/config/icon`, `gui/theme/custom` | inherited (empty logo, MFT theme `ui/theme/mft_theme.tres`) | Presentation identity, replaced by the M08 tasks |
+| `product/logo`, `product/menu_background`, `application/config/icon`, `gui/theme/custom` | PBZ-124: `ui/branding/pbz_logo.png`, no menu picture (PBZ-125 animates the menu), `ui/branding/pbz_icon.png`, `ui/theme/pbz_theme.tres`; boot splash and the export icon from the same branding (presentation.md "Branding, typography and interface theme") | Presentation identity |
 
 Export metadata: `tools/export_windows.ps1` copies `config/name`, `config/version` (four-part) and `product/studio_name` into the Windows preset right before exporting (CLI exports ignore editor-plugin overrides).
 

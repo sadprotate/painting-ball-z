@@ -20,9 +20,10 @@ func _ready() -> void:
 		rect.texture = logo
 		rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		rect.custom_minimum_size.y = 120
+		rect.custom_minimum_size.y = 230  # PBZ-124: the Painting Ball Z logo carries the game's name
 		box.add_child(rect)
-	box.add_child(UIKit.label(Product.game_name(), &"TitleLabel"))
+	else:
+		box.add_child(UIKit.label(Product.game_name(), &"TitleLabel"))
 	box.add_child(UIKit.label("Version %s · network protocol %d" % [Product.version(), Product.protocol_version()], &"DimLabel"))
 	box.add_child(UIKit.spacer(4))
 	box.add_child(UIKit.label("Player name"))

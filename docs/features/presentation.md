@@ -41,8 +41,64 @@ Actual implementation of Painting Ball Z's look: rendering foundation, biome loo
 
 **Outstanding checks:** in-game GPU render of every biome (toon bands, outlines, sky, planet, cloud sea, fog) is NOT RUN: the run avoids windowed Godot runs because they disturbed the owner's use of this PC (headless runs only); due when the arena is instantiated in a match (PBZ-088) and at the environment art pass (PBZ-180). Outline cost per level is measured with the performance tasks (PBZ-158). Subjective look: HUMAN TEST REQUIRED.
 
+## Branding, typography and interface theme (PBZ-124)
+
+**Purpose (ART_DIRECTION.md §7, §8, §15.5; UI-01):** Painting Ball Z's own identity in every menu: the owner's logo, an application icon from the same branding, an original display typeface and one shared anime-arcade theme replacing MFT's grey one.
+
+**Logo:** `ui/branding/pbz_logo.png` (1280 × 698, transparent), a cleaned, resized copy of the owner's `concept_art/Logo.png` made by `tools/art/make_logo.py`; the reference itself stays in `concept_art/` (never imported or exported).
+- Background removal: the flat background colour is the median of the border pixels; the background is every background-like pixel connected to the border, so white highlights enclosed by the letters' outline stay; edge pixels get their alpha by unmixing between the background and the nearest solid colour; far glows keep only coloured light (the reference's grey watercolour haze read as smudges over a dark menu); colours un-premultiplied; cropped and area-filtered to 1280 px.
+- Used by `product/logo` (`Product.logo()`): the main menu shows it 230 px tall, and the text title only when there is no logo (the logo carries the name); the boot splash (`application/boot_splash/image`) on the navy `boot_splash/bg_color`. Its animation in the menu belongs to PBZ-125/PBZ-126.
+
+**Icon:** drawn as vectors by `tools/art/make_icon.py` and rendered at each size (no downscaled bitmap): a navy badge with a gold rim, PBZ Display's red "Z" with a thick black outline and a light top edge, the logo's gold orbit ring passing behind and in front of it, and from 48 px the logo's red paintball with a yellow star. `ui/branding/pbz_icon.png` (256 px, `application/config/icon`) and `ui/branding/pbz_icon.ico` (256, 128, 64, 48, 32, 16 px PNG images; `application/icon` of the "Windows Desktop" export preset, embedded into `PBZ.exe`). The logo's own "Z" is fused with its neighbouring letters, so it could not be cut out cleanly.
+
+**Display typeface "PBZ Display":** `ui/theme/fonts/pbz_display.ttf` (58 glyphs, 7.6 KB), drawn and written as TrueType by `tools/art/make_font.py` (no font tool, no download, no existing font traced):
+- angular, heavy, slanted about 12°; every glyph a union of chamfered bars and thick diagonals on a 700-unit cap height, the signature corner cut top-left and bottom-right (round letters cut all four);
+- A–Z, 0–9 and `! ? . , : ; - + = _ / ' " ( ) % # < > *`; lower case maps to the capitals (a display face); other characters (·, ×, —, accented letters) come from the font fallback;
+- used for titles, headers, section headings, buttons and tabs; body text, fields and values keep Godot's default font (ART_DIRECTION §15.5).
+
+**Theme:** `ui/theme/pbz_theme.tres`, the project theme (`gui/theme/custom`), built by `tools/art/build_theme.gd` (every value in one script):
+| Role | Colour |
+| --- | --- |
+| Panels (`NAVY`, 96 %), with a `BLUE_EDGE` border and a hard drop shadow | `#141d4a`, `#3a5bd9` |
+| Fields, tracks, lists (`NAVY_DEEP`) | `#0a1030` |
+| Buttons (`NAVY_LIGHT` with a `GOLD` edge); hover `GOLD` with `INK` text; pressed `ORANGE` | `#23307a`, `#ffc21a`, `#0d0f26`, `#ff5a1f` |
+| Focus ring (keyboard and controller), 3 px with a 3 px expansion | `CYAN` `#3fe0ff` |
+| Text, dim text, disabled | `#f2f4ff`, `#a3add9`, `#7c84aa` |
+- Shapes: chamfered corners (StyleBoxFlat `corner_detail = 1`) top-left and bottom-right like the typeface; buttons slanted (`skew` 0.16; the focus ring shares the slant); panels 22 px chamfers.
+- Type variations keep their names and roles: `TitleLabel` (display 56, gold, ink outline and shadow), `HeaderLabel` (display 30, gold), `SectionLabel` (display 22, cyan), `DimLabel` (15), `FeedbackLabel` (16), `HudLabel` (16, outlined). Buttons use the display face at 19; option buttons the body font (values have every symbol). Tabs (settings window) gold when selected.
+- Screens still carrying their own colour overrides (33 in `ui/`) are restyled with their screens (PBZ-126 to PBZ-128).
+
+**Removed:** MFT's `icon.svg` and `ui/theme/mft_theme.tres` (template visuals; kept in Git history and `docs/archive/`).
+
+**Pipeline:** `tools/art/image_raw.gd` converts PNG to and from raw RGBA so the Python scripts need no imaging library:
+```
+godot --headless --path . -s tools/art/image_raw.gd -- --profile=dev8 --provider=none decode <abs path>/concept_art/Logo.png logo_src.rgba
+python tools/art/make_logo.py logo_src.rgba logo.rgba 1280        # then encode to ui/branding/pbz_logo.png
+python tools/art/make_icon.py <dir>                               # icon_<size>.rgba; encode each to PNG
+python tools/art/make_icon.py --ico ui/branding/pbz_icon.ico <png256> <png128> <png64> <png48> <png32> <png16>
+python tools/art/make_font.py ui/theme/fonts/pbz_display.ttf [specimen.rgba]
+godot --headless --path . --import
+godot --headless --path . -s tools/art/build_theme.gd -- --profile=dev8 --provider=none
+```
+
+**Tests:**
+- Unit `test_pbz_branding`: the display face has every listed character and lower case renders as the capitals; the logo (1280 px) and the icon (256 px) are transparent at the corners and opaque in the middle; the icon file holds six sizes; every branding path (icon, boot splash, logo, theme, export icon) exists and none points into `concept_art/` (which keeps its `.gdignore`); the theme keeps the six type variations, uses the display face for titles and buttons and the default font for fields, and has a 3 px focus ring; WCAG contrast of label, dim label, button, hovered button and field text and selected list items ≥ 4.5:1, of pressed buttons, titles and section headings ≥ 3:1 (large text). PASS. Full unit 181/181, compile 278/278 PASS.
+- Windows export with the new icon (`tools/export_windows.ps1`): OK; all six icon images found inside `PBZ.exe`; the pack contains the logo, theme and font, and no `concept_art` path or MFT theme; the exported `PBZ.exe --headless -- --smoke-exit=4` exits 0 without errors. PASS (2026-12-09).
+- Review renders (scripted previews, not the engine): the logo over dark and light backgrounds, the font specimen and the icon at 256/48/32/16 px.
+
+**Decisions:** PBZ-124:
+- The typeface is a TrueType outline font written by script rather than a bitmap atlas (ART_DIRECTION §15.5 suggested an atlas): it stays crisp at every size and takes Godot's outlines and shadows; it is still original and drawn by script.
+- The logo is the owner's own branding cleaned (ART_DIRECTION §8), not redrawn; the icon is redrawn from it.
+- The theme is generated by a script so palette and shapes have one source; contrast is checked by the unit test instead of by eye.
+
+**Outstanding checks:** the in-game render of the theme, the logo on the main menu and the boot splash is NOT RUN (headless runs only while the owner uses this PC); due with the screen reskins (PBZ-126 to PBZ-128), which also replace the remaining per-screen colours. Overall look and readability (UI-01): HUMAN TEST REQUIRED.
+
 ## Asset provenance
 
 | Asset | Origin | Licence |
 | --- | --- | --- |
 | `game/look/*.gdshader`, biome palettes (`BiomeLooks`) | Written for Painting Ball Z during PBZ-083 (no external sources, no textures) | Project-owned |
+| `ui/branding/pbz_logo.png` | Cleaned, resized copy of the owner's `concept_art/Logo.png` (owner-supplied branding, 2026-12-07) made by `tools/art/make_logo.py` (PBZ-124) | Owner's branding |
+| `ui/branding/pbz_icon.png`, `ui/branding/pbz_icon.ico` | Drawn by `tools/art/make_icon.py` after the owner's logo (PBZ-124) | Project-owned |
+| `ui/theme/fonts/pbz_display.ttf` ("PBZ Display") | Original typeface drawn and written by `tools/art/make_font.py` (PBZ-124) | Project-owned |
+| `ui/theme/pbz_theme.tres` | Built by `tools/art/build_theme.gd` (PBZ-124) | Project-owned |

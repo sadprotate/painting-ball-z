@@ -16,7 +16,9 @@ config/custom_user_dir_name="Sad Dev/PBZ"
 config/version="0.0.1"
 run/main_scene="res://ui/app.tscn"
 config/features=PackedStringArray("4.7", "Forward Plus")
-config/icon="res://icon.svg"
+config/icon="res://ui/branding/pbz_icon.png"
+boot_splash/bg_color=Color(0.0549, 0.0824, 0.2196, 1)
+boot_splash/image="res://ui/branding/pbz_logo.png"
 
 [administration]
 
@@ -105,7 +107,7 @@ interpolation_delay_ms=100
 
 [gui]
 
-theme/custom="res://ui/theme/mft_theme.tres"
+theme/custom="res://ui/theme/pbz_theme.tres"
 
 [input]
 
@@ -276,9 +278,9 @@ executable_name="PBZ"
 template_origin="MFT 1.1.0"
 network_protocol_version=6
 max_players=8
-logo=""
+logo="res://ui/branding/pbz_logo.png"
 menu_background=""
-menu_background_color=Color(0.1, 0.1, 0.1, 1)
+menu_background_color=Color(0.0549, 0.0824, 0.2196, 1)
 
 [teams]
 

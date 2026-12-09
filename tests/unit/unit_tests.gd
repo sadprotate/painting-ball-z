@@ -13847,3 +13847,81 @@ class FakeArbiter:
 
 	func failed(arena_serial: int, error: String) -> void:
 		failures.append([arena_serial, error])
+
+
+## PBZ-124 (UI-01, ART_DIRECTION.md §3, §7, §8, §15.5): the branding and the shared theme. The
+## display face (original, drawn by tools/art/make_font.py) has every letter, digit and the common
+## punctuation, lower case mapping to the capitals; the logo and the icon have transparent
+## backgrounds; the icon file holds six sizes; every branding path the project uses exists and none
+## points into concept_art/ (kept out of the build); the theme keeps the inherited type variations,
+## uses the display face for titles and buttons, gives controller focus a thick ring, and its text
+## colours meet WCAG contrast on their backgrounds (4.5:1 for body text, 3:1 for large titles).
+func test_pbz_branding() -> void:
+	var theme := ThemeDB.get_project_theme()
+	var display := load("res://ui/theme/fonts/pbz_display.ttf") as FontFile
+	var missing := PackedStringArray()
+	if display != null:
+		for ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!?.,:;-+=_/'\"()%#<>*":
+			if not display.has_char(ch.unicode_at(0)):
+				missing.append(ch)
+	var upper := display.get_string_size("PAINTING BALL Z", HORIZONTAL_ALIGNMENT_LEFT, -1, 40) if display != null else Vector2.ZERO
+	var lower := display.get_string_size("painting ball z", HORIZONTAL_ALIGNMENT_LEFT, -1, 40) if display != null else Vector2.ONE
+	check(display != null and missing.is_empty() and upper.x > 200.0 and upper == lower,
+		"branding: the display face has every letter, digit and common sign, lower case as capitals (missing: %s; width %.0f px at 40)" % [
+			", ".join(missing), upper.x])
+	var logo := Product.logo()
+	var logo_image := logo.get_image() if logo != null else null
+	var icon := load(str(ProjectSettings.get_setting("application/config/icon"))) as Texture2D
+	var icon_image := icon.get_image() if icon != null else null
+	var transparent := logo_image != null and icon_image != null and logo_image.get_pixel(0, 0).a < 0.05 \
+		and logo_image.get_pixel(logo_image.get_width() - 1, logo_image.get_height() - 1).a < 0.05 \
+		and logo_image.get_pixel(logo_image.get_width() / 2, logo_image.get_height() / 2).a > 0.95 \
+		and icon_image.get_pixel(0, 0).a < 0.05 and icon_image.get_pixel(128, 128).a > 0.95
+	var ico := FileAccess.get_file_as_bytes("res://ui/branding/pbz_icon.ico")
+	var ico_sizes := ico.decode_u16(4) if ico.size() > 6 and ico.decode_u16(2) == 1 else 0
+	var preset := ConfigFile.new()
+	preset.load("res://export_presets.cfg")
+	var paths := [str(ProjectSettings.get_setting("application/config/icon")), str(ProjectSettings.get_setting("application/boot_splash/image")),
+		str(ProjectSettings.get_setting("product/logo")), str(ProjectSettings.get_setting("gui/theme/custom")),
+		str(preset.get_value("preset.0.options", "application/icon", ""))]
+	var bad_paths := paths.filter(func(p: String) -> bool: return not ResourceLoader.exists(p) and not FileAccess.file_exists(p) or p.contains("concept_art"))
+	check(transparent and logo_image.get_width() == 1280 and icon_image.get_width() == 256 and ico_sizes == 6 and bad_paths.is_empty()
+		and FileAccess.file_exists("res://concept_art/.gdignore"),
+		"branding: transparent logo (1280 px) and icon (256 px), a six-size icon file, every branding path present and outside concept_art (%s)" % [
+			", ".join(bad_paths)])
+	var variations := ["TitleLabel", "HeaderLabel", "SectionLabel", "DimLabel", "FeedbackLabel", "HudLabel"]
+	var kept := variations.all(func(v: String) -> bool: return theme.get_type_variation_base(v) == &"Label")
+	var focus := theme.get_stylebox("focus", "Button") as StyleBoxFlat
+	var display_used := theme.get_font("font", "TitleLabel") == display and theme.get_font("font", "Button") == display \
+		and not theme.has_font("font", "LineEdit")
+	check(theme != null and kept and display_used and focus != null and not focus.draw_center and focus.border_width_left >= 3,
+		"branding: the theme keeps the inherited type variations, the display face on titles and buttons, body text on the default font, a thick focus ring")
+	var panel := (theme.get_stylebox("panel", "PanelContainer") as StyleBoxFlat).bg_color
+	var pairs := {
+		"label on a panel": [theme.get_color("font_color", "Label"), panel, 4.5],
+		"dim label on a panel": [theme.get_color("font_color", "DimLabel"), panel, 4.5],
+		"button text": [theme.get_color("font_color", "Button"), (theme.get_stylebox("normal", "Button") as StyleBoxFlat).bg_color, 4.5],
+		"hovered button text": [theme.get_color("font_hover_color", "Button"), (theme.get_stylebox("hover", "Button") as StyleBoxFlat).bg_color, 4.5],
+		"pressed button text": [theme.get_color("font_pressed_color", "Button"), (theme.get_stylebox("pressed", "Button") as StyleBoxFlat).bg_color, 3.0],
+		"field text": [theme.get_color("font_color", "LineEdit"), (theme.get_stylebox("normal", "LineEdit") as StyleBoxFlat).bg_color, 4.5],
+		"selected list text": [theme.get_color("font_selected_color", "ItemList"), (theme.get_stylebox("selected", "ItemList") as StyleBoxFlat).bg_color, 4.5],
+		"title": [theme.get_color("font_color", "TitleLabel"), panel, 3.0],
+		"section": [theme.get_color("font_color", "SectionLabel"), panel, 3.0],
+	}
+	var low := PackedStringArray()
+	for name: String in pairs:
+		var ratio := _contrast(pairs[name][0], pairs[name][1])
+		if ratio < float(pairs[name][2]):
+			low.append("%s %.1f" % [name, ratio])
+	check(low.is_empty(), "branding: theme text contrast meets WCAG (below: %s)" % ", ".join(low))
+
+
+static func _luminance(c: Color) -> float:
+	var channel := func(v: float) -> float: return v / 12.92 if v <= 0.03928 else pow((v + 0.055) / 1.055, 2.4)
+	return 0.2126 * channel.call(c.r) + 0.7152 * channel.call(c.g) + 0.0722 * channel.call(c.b)
+
+
+static func _contrast(a: Color, b: Color) -> float:
+	var la := _luminance(a)
+	var lb := _luminance(b)
+	return (maxf(la, lb) + 0.05) / (minf(la, lb) + 0.05)

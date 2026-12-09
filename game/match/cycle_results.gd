@@ -88,6 +88,10 @@ func _section_depends() -> Array:
 	return ["session", "game_ids", "match_phases", "score_ledger"]
 
 
+func _section_version() -> int:
+	return 2  # PBZ-140: the record holds the ledger's loot statistic too (RECORD)
+
+
 func _capture_state() -> Variant:
 	var users := PackedStringArray(rows.keys())
 	for user: String in totals:

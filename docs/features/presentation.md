@@ -388,6 +388,82 @@ Flame height (share of the character's height), width, sparkle count and glow ra
 
 **Outstanding checks:** PBZ-137: the GPU look of trails and splats (readability, shader compilation on the GPU, sorting against other transparent effects), and frame time with full pools under eight-player maximum fire, are NOT RUN here (headless only; PBZ-158 profiles the load). Look HUMAN TEST REQUIRED (GEN-16, PERF-03).
 
+## Results screens and final awards (PBZ-140)
+
+**Purpose (GAME.md §3 steps 7-10, §15 "Post-round screen" and "Final scoreboard", §17 "Final awards", SES-03, SES-07, UI-11):** after every map, who won it, how everyone did, what each player earned and what comes next. After the cycle's last map, the final scoreboard with the awards and the host's choice.
+
+Presentation only, over replicated state (ScoreLedger, Economy, CycleResults, MatchPhases, Groups): nothing new is networked or recovered, so a host change shows the same screens. The rules are match.md "Round settlement and ties", "Cycle results", "Continuation" and "Endless arena".
+
+**Round results (`RoundResultsPanel`, `ui/hud/round_results_panel.gd`):**
+- When it shows: during the results phase, once the host's settlement has arrived (`ScoreLedger.is_frozen`); never in endless play. It closes with the phase and has no buttons, so input stays as the phase holds it.
+- Banner: the round ("ROUND 3/10 · RESULTS") and the outcome in large letters: "BLUE TEAM WINS THE MAP" (in the team's colour), "ANN WINS THE MAP" (gold) or "DRAW".
+- Team play: one line with every team's round points, best first, the winner in gold. A single line keeps the screen within 648 px of height with four teams.
+- Every player's row (`ResultsKit` table): placement (equal round points share it), colour chip, name, round points, kills, headshots, ring-outs, objective removals and the round's reward (`Economy.reward`, "…" until the payment arrives). Winners are in gold.
+- This player's line: "Your reward $122: participation $120 · winner $0 · fighter $2 · loot collected $30".
+- What follows: "SHOP OPENS IN 6", or "FINAL RESULTS IN 6" after the cycle's last map.
+
+**Final results (`FinalResultsPanel`, `ui/hud/final_results_panel.gd`):**
+- When it shows: during the cycle results of the current cycle (`CycleResults.is_current`).
+- Banner: "CYCLE 1 COMPLETE" and the result ("ANN WINS THE CYCLE ON POINTS (4 MAP WINS, 300 POINTS)"; most map wins, then cumulative points, an exact tie shared).
+- A scrolling body sized to the window, so eight players, four teams, every award and the session totals always fit:
+  - team standings in team play (map wins, points);
+  - every player's placement (shared on an exact tie), map wins, points, kills, headshots and ring-outs, the winners in gold;
+  - after more than one cycle, "SESSION · 2 CYCLES" with each team's and player's cycles won, map wins and points, kept apart from the cycle;
+  - the awards as cards: the award, the winners, what it is for and the value.
+- The host's choice:
+  - **Next Cycle** (`MatchPhases.host_continue`; a controller starts on it);
+  - **Endless Arena** (`host_endless`, confirmed);
+  - **Back to Lobby** (`Admin.return_to_lobby`, confirmed);
+  - the answer shows under the buttons ("Starting the next cycle.", or the refusal).
+
+  The other players read "The host chooses what follows: another cycle, the endless arena or the lobby." The buttons follow the host role, so after a host change the new host has them. The host validates the choice itself, as from the player panel, whose buttons remain.
+- Input: the panel frees the cursor while open (`App.push_modal_panel`, released when it closes); Tab opens the scoreboard over it; Escape opens the menu.
+- `CycleResults.hud_text()` keeps the same results in words (F3, the e2e duels).
+
+**Final awards (`FinalAwards`, `game/match/final_awards.gd`):** recognition only, never a victory rule; no achievements framework and nothing kept after the session.
+- The awards, in display order:
+
+  | Award | Goes to | Statistic |
+  | --- | --- | --- |
+  | Top Eliminator | most eliminations | `KILLS` |
+  | Sharpshooter | most headshots | `HEADSHOTS` |
+  | Ring-Out Master | most ring-outs | `RING_OUTS` |
+  | Zone Breaker | most objective removals | `REMOVALS` |
+  | Zone Holder | most objective points | `OBJECTIVE` |
+  | Unstoppable | longest elimination streak | `BEST_STREAK` |
+  | Power Peak | highest aura reached, shown by name | `BEST_AURA` |
+  | Treasure Hunter | most loot collected, in money | `LOOT` |
+- Rules: each award goes to every player with the highest value (ties shared, names sorted by id); none is given when the highest value is 0; departed players keep theirs ("Departed player").
+- Authority: computed from the finalized cycle record (`CycleResults.rows`). That record holds the host's authoritative cycle statistics, frozen at the last settlement, replicated to every peer and recovered after a host change. Because the computation is a pure function of it, every client and a new host show exactly the same awards without anything new on the wire.
+- Loot statistic (`ScoreLedger.Stat.LOOT`, new): the money value of the loot a player collected itself, before any shared-income split. The host notes it at each accepted claim (`Economy.host_claim_loot` → `ScoreLedger.host_note_loot`), once per item and only in live play; it is refused after the round's settlement. It is a ledger statistic like the others (round and cycle values), so it replicates, recovers and enters the cycle record with them.
+
+**Tests:**
+- Unit `test_results_screens`:
+  - the loot statistic counts in live play and is refused after the settlement;
+  - a 50-50-20 round reads "DRAW" with places 1, 1 and 3, this player's reward and loot line and "SHOP OPENS IN 6";
+  - a decided round names its winner in gold and leads to "FINAL RESULTS IN 8" after the cycle's last map; the panel closes with the phase;
+  - six awards from a finalized cycle, with ties shared (eliminations, ring-outs, aura), none for 0 (removals, objective points), the right values and texts ("12 eliminations", "1 headshot", "$1,240", "6 in a row", the aura's name);
+  - identical awards on a client and on a new host restored from the record; a departed player keeps its award;
+  - the final results: standings, six awards, the host's buttons, no session totals after one cycle;
+  - after a second cycle a client sees the session totals and waits, its choice refused; the host's Next Cycle opens the shop and the panel closes.
+- `test_wallet_accounting`: each accepted claim counts once for its collector.
+- Probe `intro_live_probe` (real App, solo ENet match of two maps), 15/15 PASS:
+  - round 1's results show after the real settlement ("RED TEAM WINS THE MAP", "SHOP OPENS IN 2") and close with their phase;
+  - after round 2 the final results show with the host's buttons, Next Cycle focused and the cursor free;
+  - pressing Next Cycle opens the continuation shop and closes them.
+- `ui_layout_probe`: both screens at their fullest, in free-for-all and in team play with four teams (eight long names, every award with one shared by all eight, the session totals), inside the window at all seven window shapes.
+- ENet duels `phases` and `loot_rounds_gen` PASS with the larger ledger rows.
+- Sizes: eight players with 32-character ids and ten teams encode the ledger to 1088 bytes (was 1056) and the cycle results to 1004 bytes (was 988), both inside one EOS packet (unit tests).
+
+**Decisions:** PBZ-140:
+- Awards are derived on every peer from the replicated finalized record instead of being sent: the same authority (the host's statistics), no new message, and nothing that could disagree after a host change.
+- "Most treasure collected" needed a per-player loot figure, so it became a ledger statistic rather than a separate counter: it then shares the ledger's exactly-once rules, freeze, replication, recovery and cycle reset. It costs 2 to 3 bytes per player in the ledger's message. That message now has 18 bytes to spare at the worst case, so later per-player figures belong in their own section.
+- The round results have no buttons and keep the cursor captured: the shop follows within seconds. The final results free the cursor for the host's choice and for scrolling.
+
+**Outstanding checks:** PBZ-140:
+- NOT RUN headless: the screens as drawn by the GPU.
+- HUMAN TEST REQUIRED: readability of the results after a real round and of the final results after a real ten-map cycle (SES-07, UI-11, TESTING.md stage 2), and the host's choice over real EOS.
+
 ## Respawn and protection cues (PBZ-139)
 
 **Purpose (GAME.md §11, SES-04, SES-05):** a player who dies sees its fixed spawn with its own character blinking there and a clear three-second countdown, then knows at a glance that it is protected, for how long, and that firing ends it. Other players see who is protected. The rules (countdown, hold, protection) are match.md "Death and respawn" and "Spawn protection"; this is their presentation. It reads `Respawns` only (every peer keeps the countdowns and protections), so nothing new is sent or recovered.
@@ -616,6 +692,7 @@ Presentation only: everything reads replicated state (MatchPhases, MatchArena, S
 | --- | --- | --- |
 | `game/look/*.gdshader`, biome palettes (`BiomeLooks`) | Written for Painting Ball Z during PBZ-083 (no external sources, no textures) | Project-owned |
 | `game/look/toon_character.gdshader`, `game/player/model/*` (character and equipment meshes, colours) | Written for Painting Ball Z during PBZ-133 after the owner's character and equipment concept sheets (procedural geometry; no external sources, no textures) | Project-owned |
+| `RoundResultsPanel`, `FinalResultsPanel`, `ResultsKit`, `FinalAwards` (results screens, the award names and texts) | Written for Painting Ball Z during PBZ-140 (code and original award names; no external sources) | Project-owned |
 | `RespawnCamera`, `RespawnCues`, `protection_shield.gdshader` (respawn view, countdown and protection cues, the shield's look) | Written for Painting Ball Z during PBZ-139 (code and shader; no external sources) | Project-owned |
 | `ArenaCinematic`, `CinematicPanel`, `ArenaLoadingPanel`, `LoadingRoster`, `ArenaFacts` (round intro: camera path, panels and the arena-name word lists) | Written for Painting Ball Z during PBZ-138 (code and original word lists; no external sources) | Project-owned |
 | `MenuWorld`, `MenuScene`, `waterfall.gdshader`, `AnimatedLogo`, `logo_shine.gdshader` (main-menu scene and logo animation; the logo bitmap itself is the owner's, see below) | Written for Painting Ball Z during PBZ-125 (procedural geometry, shaders and drawing; no external sources) | Project-owned |

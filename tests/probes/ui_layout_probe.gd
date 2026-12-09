@@ -185,6 +185,7 @@ func _screens(size_label: String) -> void:
 	_check_all(size_label, "loading between rounds (eight long names)")
 	loading_screen.queue_free()
 	await _wait(0.1)
+	await _check_results(size_label)
 	Session.leave()
 	await _until(func() -> bool: return Session.state == Session.State.MAIN_MENU, 15.0)
 	await _wait(0.3)
@@ -304,6 +305,64 @@ func _check_respawn_cues(size_label: String, hud: MatchHud) -> void:
 		print("PASS %s · respawn countdown and protection badge apart from the plates and notice" % size_label)
 	else:
 		_fail("%s · respawn cues" % size_label, ", ".join(bad))
+
+
+## PBZ-140: the round results and the final results at their fullest, in free-for-all and in team
+## play with four teams: eight players with long names, every award (one shared by all eight), the
+## session totals after two cycles. The probe's round is settled by hand: its session ends right after.
+func _check_results(size_label: String) -> void:
+	var added: Array[String] = []
+	for i in 7:
+		var id := "layout-r%d" % i
+		Session._add_roster_entry(id, 40 + i, "Maximilian Longname %d" % i, false)
+		added.append(id)
+	var users: Array[String] = []
+	users.assign(Session.roster.keys())
+	for i in users.size():
+		var row := ScoreLedger._row(users[i])
+		for stat in ScoreLedger.STATS:
+			row[stat] = 100 + i
+			row[ScoreLedger.STATS + stat] = 10000 + i * 7
+		row[ScoreLedger.STATS + ScoreLedger.Stat.KILLS] = 999  # one award shared by all eight
+		row[ScoreLedger.STATS + ScoreLedger.Stat.BEST_AURA] = BalanceIds.AuraTier.SUPER_GOD_MAN
+		ScoreLedger.rows[users[i]] = row
+	var phase := MatchPhases.machine.phase
+	var teams_were := Groups.config.teams_enabled
+	var saved_teams := Groups.teams.duplicate()
+	ScoreLedger.host_settle_round(GameState.round_id())
+	CycleResults.host_finalize()
+	CycleResults.host_finalize()  # two cycles: the session totals show
+	for team_play: bool in [false, true]:
+		Groups.config.teams_enabled = team_play
+		if team_play:
+			for i in users.size():
+				Groups.teams[users[i]] = i % 4
+			ScoreLedger.teams.clear()
+			for team in 4:
+				ScoreLedger.teams[team] = PackedInt32Array([1000 + team, 20000 + team, 3])
+			CycleResults.host_finalize()
+		var mode := "team play" if team_play else "free-for-all"
+		MatchPhases.machine.phase = PhaseMachine.Phase.RESULTS
+		await _wait(0.6)
+		if RoundResultsPanel.current() == null or RoundResultsPanel.current().row_count() != 8:
+			_fail("%s · round results (%s)" % [size_label, mode], "not shown with eight players")
+		else:
+			_check_all(size_label, "round results, eight long names (%s)" % mode)
+			_shot(size_label, "round_results_" + mode.replace(" ", "_"))
+		MatchPhases.machine.phase = PhaseMachine.Phase.CYCLE_RESULTS
+		await _wait(0.8)
+		var panel := FinalResultsPanel.current()
+		if panel == null or panel.award_count() != FinalAwards.AWARDS.size() or panel.player_rows() != 8 or not panel._session_title.visible:
+			_fail("%s · final results (%s)" % [size_label, mode], "not shown with eight players, every award and the session totals")
+		else:
+			_check_all(size_label, "final results, eight long names, every award, session totals (%s)" % mode)
+			_shot(size_label, "final_results_" + mode.replace(" ", "_"))
+	MatchPhases.machine.phase = phase
+	Groups.config.teams_enabled = teams_were
+	Groups.teams = saved_teams
+	for id in added:
+		Session.roster.erase(id)
+	await _wait(0.3)
 
 
 ## The names of the parts in `parts` that are hidden or cover another part.

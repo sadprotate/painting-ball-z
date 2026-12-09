@@ -26,6 +26,9 @@ extends Control
 ## round's overview (CinematicPanel, opened from here when the overview begins) and the start
 ## countdown in the centre ("3", "2", "1", then "GO!" as the round begins; countdown_text). The
 ## status plates hide under the loading screen and the overview; the chat stays above both.
+## PBZ-140: the round results (RoundResultsPanel, during the results phase once the settlement has
+## arrived) and the final results with the awards and the host's choice (FinalResultsPanel, during
+## the cycle results), opened from here like the overview; the status plates hide under both.
 
 const NOTICE_SECONDS := 4.0
 ## PBZ-109: the loot notice's name of each kind (LootKit.KINDS).
@@ -141,11 +144,13 @@ func _process(delta: float) -> void:
 
 
 ## PBZ-138: the overview opens when wanted (it closes itself), the loading screen shows while an
-## arena loads, the status plates hide under both.
+## arena loads, the status plates hide under both. PBZ-140: likewise the round and final results.
 func _sync_intro() -> void:
 	CinematicPanel.sync()
+	RoundResultsPanel.sync()
+	FinalResultsPanel.sync()
 	loading.visible = ArenaLoadingPanel.wanted()
-	var covered := loading.visible or CinematicPanel.is_open()
+	var covered := loading.visible or CinematicPanel.is_open() or RoundResultsPanel.is_open() or FinalResultsPanel.is_open()
 	if covered != status.covered:
 		status.covered = covered
 		if not covered:

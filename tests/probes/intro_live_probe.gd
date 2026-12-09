@@ -1,13 +1,16 @@
 ## GEN-13, GEN-17 (PBZ-138): the round's intro in a real match through the App. Hosts alone over
 ## ENet (development solo start) with short test timings (overview 4 s, countdown 1 s, round 3 s,
-## results and shop 0.5 s, two maps) and checks:
+## results 1.5 s, shop 0.5 s, two maps) and checks:
 ##   - the overview opens by itself over the generated arena: the cinematic camera is the current
 ##     one, placed on its orbit for the overview's progress and turning; the card names the arena and
 ##     shows its seed; the status plates are hidden; gameplay input is off and nobody can move;
 ##   - at the countdown the overview closes, its camera is freed, the player's camera is current
 ##     again and the centre shows the count; live play shows "GO!" and gameplay input is back;
 ##   - between rounds the loading screen covers the view while the next arena loads;
-##   - round 2's overview circles the new arena.
+##   - round 2's overview circles the new arena;
+##   - PBZ-140: round 1's results show the settled round with every player's row; after round 2 the
+##     final results show with the host's buttons and the cursor free; the host's Next Cycle opens the
+##     continuation shop and closes them.
 ## Runs headless (no window needed):
 ##   godot --headless --path . res://tests/probes/intro_live_probe.tscn -- --profile=dev7 --provider=enet
 ## ENet: never beside an e2e run (one port). Exit 0 = PASS.
@@ -17,7 +20,7 @@ var _failures := PackedStringArray()
 
 
 func _ready() -> void:
-	MatchPhases.test_timings = {overview = 4.0, countdown = 1.0, round = 3.0, results = 0.5, shop = 0.5, maps = 2}
+	MatchPhases.test_timings = {overview = 4.0, countdown = 1.0, round = 3.0, results = 1.5, shop = 0.5, maps = 2}
 	add_child(load("res://ui/app.tscn").instantiate())
 	await _wait(1.5)
 	Session.host_lobby({name = "Intro probe", public = false, capacity = 2, late_join = false})
@@ -69,8 +72,15 @@ func _ready() -> void:
 		saw_go = saw_go or hud._countdown.text == "GO!"
 		await get_tree().process_frame
 	_check(saw_go and app.gameplay_input_allowed() and MatchPhases.controls_live(), "live play: GO!, gameplay input back, controls live")
+	# PBZ-140: the round's results once the settlement has arrived.
+	await _until(func() -> bool: return RoundResultsPanel.is_open(), 20.0)
+	var results := RoundResultsPanel.current()
+	_check(results != null and MatchPhases.phase() == PhaseMachine.Phase.RESULTS and results.row_count() == 1 and results._outcome.text != ""
+		and not hud.status.visible and results._next.text.begins_with("SHOP OPENS IN"),
+		"round 1's results: %s, 1 row, %s" % [results._outcome.text if results else "?", results._next.text if results else "?"])
 	# Between rounds: the loading screen.
 	await _until(func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.LOADING, 20.0)
+	_check(not RoundResultsPanel.is_open(), "the round's results closed with their phase")
 	var shown_frames := 0
 	var frames := 0
 	while MatchPhases.phase() == PhaseMachine.Phase.LOADING and Session.state == Session.State.ACTIVE and frames < 2000:
@@ -85,6 +95,19 @@ func _ready() -> void:
 	var second := CinematicPanel.current()
 	_check(second != null and WorldSync.world != first_world and second.camera.get_parent() == WorldSync.world and second._round.text == "ROUND 2/2",
 		"round 2's overview circles the new arena (%s, %s)" % [second._round.text if second else "?", second._name.text if second else "?"])
+	# PBZ-140: after the cycle's last map, the final results and the host's choice.
+	await _until(func() -> bool: return FinalResultsPanel.is_open(), 30.0)
+	await _wait(0.3)
+	var final := FinalResultsPanel.current()
+	_check(final != null and MatchPhases.phase() == PhaseMachine.Phase.CYCLE_RESULTS and final._host_box.visible and final.player_rows() == 1
+		and final._result.text != "" and not app.gameplay_input_allowed() and get_viewport().gui_get_focus_owner() == final._next_cycle,
+		"the final results: %s, the host's buttons with Next Cycle focused, the cursor free" % (final._result.text if final else "?"))
+	if final != null:
+		final._next_cycle.pressed.emit()
+	await _until(func() -> bool: return ShopPanel.is_open(), 10.0)
+	await get_tree().process_frame
+	_check(MatchPhases.phase() == PhaseMachine.Phase.SHOP and MatchPhases.continues_cycle() and not FinalResultsPanel.is_open(),
+		"the host's Next Cycle opened the continuation shop and closed the final results")
 	_finish()
 
 

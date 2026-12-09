@@ -53,10 +53,12 @@ signal round_settled(round_id: int)
 signal event_recorded(event: Dictionary, team: int)
 
 const SECTION := "score_ledger"
-enum Stat { POINTS, HITS, HEADSHOTS, KILLS, RING_OUTS, REMOVALS, DEATHS, OBJECTIVE, MULTI_KILLS, BEST_STREAK, STREAK, BEST_AURA, MAP_WINS }
+## PBZ-140: LOOT, the money value of the loot a player collected itself (its own pickups, before any
+## shared-income split; Economy.host_claim_loot), for the final awards and the round results.
+enum Stat { POINTS, HITS, HEADSHOTS, KILLS, RING_OUTS, REMOVALS, DEATHS, OBJECTIVE, MULTI_KILLS, BEST_STREAK, STREAK, BEST_AURA, MAP_WINS, LOOT }
 const STAT_NAMES: Array[String] = ["points", "hits", "headshots", "kills", "ring-outs", "removals", "deaths", "objective points",
-	"multi-kills", "best streak", "streak", "best aura", "map wins"]
-const STATS := 13
+	"multi-kills", "best streak", "streak", "best aura", "map wins", "loot"]
+const STATS := 14
 ## `result` of a round (PBZ-059): not settled yet, a draw, a free-for-all winner (the player whose
 ## round MAP_WINS is 1); a team index (>= 0) is the winning team.
 const RESULT_PENDING := -3
@@ -111,7 +113,7 @@ func _section_depends() -> Array:
 
 
 func _section_version() -> int:
-	return 3  # PBZ-058: the best aura tier; PBZ-059: map wins, team wins, the round's settlement
+	return 4  # PBZ-058: the best aura tier; PBZ-059: map wins, team wins, the round's settlement; PBZ-140: loot
 
 
 func _capture_state() -> Variant:
@@ -294,6 +296,21 @@ func host_note_aura(user: String, tier: int) -> void:
 		return
 	row[Stat.BEST_AURA] = maxi(row[Stat.BEST_AURA], tier)
 	row[STATS + Stat.BEST_AURA] = maxi(row[STATS + Stat.BEST_AURA], tier)
+	rows[user] = row
+	_changed()
+
+
+## Host, PBZ-140: `user` collected loot worth `value` (Economy.host_claim_loot, once per item, only in
+## live combat): the round's and the cycle's loot value.
+func host_note_loot(user: String, value: int) -> void:
+	if not Session.is_host or value <= 0 or not Session.roster.has(user):
+		return
+	_host_sync_round()
+	if is_frozen():
+		stats.after_end += 1
+		return
+	var row := _row(user)
+	_add(row, Stat.LOOT, value)
 	rows[user] = row
 	_changed()
 

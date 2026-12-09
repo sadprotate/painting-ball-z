@@ -480,6 +480,7 @@ func host_claim_loot(user: String, arena_serial: int, index: int, value: int) ->
 	claimed[index / 8] = claimed[index / 8] | (1 << (index % 8))
 	stats.claims += 1
 	_publish_now()
+	ScoreLedger.host_note_loot(user, value)  # PBZ-140: the collector's loot statistic (awards, results)
 	return true
 
 

@@ -10091,6 +10091,11 @@ func test_wallet_accounting() -> void:
 	check(not M.host_claim_loot("ua", 6, 4, 10) and not M.host_claim_loot("ua", 7, M.MAX_LOOT, 10) and not M.host_claim_loot("ua", 7, -1, 10)
 		and not M.host_claim_loot("zz", 7, 4, 10) and not M.host_claim_loot("ua", 7, 4, -10) and M.host_claim_loot("ub", 7, M.MAX_LOOT - 1, 15)
 		and M.is_claimed(M.MAX_LOOT - 1), "wallets: claims for another arena, out of range, by an unknown player or of a negative value are refused")
+	# PBZ-140: the collector's loot statistic counts each accepted claim once (round and cycle).
+	var S := ScoreLedger.Stat
+	check(ScoreLedger.stat("ua", S.LOOT) == b.loot_chest_value and ScoreLedger.stat("ua", S.LOOT, true) == b.loot_chest_value
+		and ScoreLedger.stat("ub", S.LOOT) == 15 and ScoreLedger.stat("zz", S.LOOT) == 0,
+		"wallets: the ledger's loot statistic counts each accepted claim once for its collector (%d, %d)" % [ScoreLedger.stat("ua", S.LOOT), ScoreLedger.stat("ub", S.LOOT)])
 	MatchPhases.machine.phase = PhaseMachine.Phase.SHOP
 	var shop_refused := not M.host_claim_loot("ua", 7, 5, 10)
 	MatchPhases.machine.phase = PhaseMachine.Phase.ENDLESS
@@ -16124,6 +16129,158 @@ func test_respawn_cues() -> void:
 	WorldSync.world = saved.world
 	map.queue_free()
 	MatchPhases.test_timings = saved.timings
+	Session.roster = saved.roster
+	Session.state = saved.state
+	Session.is_host = saved.host
+	Online.provider.local_user_id = saved.user
+	await get_tree().process_frame
+
+
+## PBZ-140: round results, final results with the host's choice, and the final awards.
+func test_results_screens() -> void:
+	var L := ScoreLedger
+	var C := CycleResults
+	var saved := {roster = Session.roster.duplicate(true), state = Session.state, host = Session.is_host, user = Online.provider.local_user_id,
+		ids = GameState.ids.capture(), teams = Groups.config.teams_enabled}
+	Online.provider.local_user_id = "ua"
+	Session.roster.clear()
+	for entry: Array in [["ua", "Ann", 0], ["ub", "Bob", 1], ["uc", "Cleo", 2]]:
+		Session.roster[str(entry[0])] = {user_id = str(entry[0]), name = str(entry[1]), order = int(entry[2]), loaded = true}
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	Groups.config.teams_enabled = false
+	GameState.ids.reset()
+	GameState.ids.begin_round()
+	MatchPhases._reset_state()
+	L._reset_state()
+	L._host_sync_round()
+	C._reset_state()
+	Economy._reset_state()
+	var S := ScoreLedger.Stat
+	# The loot statistic: counted in live play, refused once the round is settled.
+	L.host_note_loot("ua", 30)
+	L.host_note_loot("ua", 0)
+	var loot_live := L.stat("ua", S.LOOT) == 30 and L.stat("ua", S.LOOT, true) == 30
+	# Round results: a 50-50-20 round is a draw; the tied players share first place.
+	for entry: Array in [["ua", 50, 2], ["ub", 50, 1], ["uc", 20, 0]]:
+		var row := L._row(str(entry[0]))
+		ScoreLedger._add(row, S.POINTS, int(entry[1]))
+		ScoreLedger._add(row, S.KILLS, int(entry[2]))
+		L.rows[str(entry[0])] = row
+	L.host_settle_round(GameState.round_id())
+	var after_end := int(L.stats.after_end)
+	L.host_note_loot("ua", 20)
+	var loot_frozen := L.stat("ua", S.LOOT) == 30 and int(L.stats.after_end) == after_end + 1
+	check(loot_live and loot_frozen, "results: the loot statistic counts in live play and is refused after the round's settlement (%d)" % L.stat("ua", S.LOOT))
+	MatchPhases.machine.enter(PhaseMachine.Phase.RESULTS, GameState.round_id(), 8000, Session.host_msec() - 2000.0)
+	var holder := Control.new()
+	holder.size = Vector2(1152, 648)
+	add_child(holder)
+	var round_panel := RoundResultsPanel.new()
+	holder.add_child(round_panel)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var cols := round_panel._players.columns
+	var ranks := [round_panel._players.get_child(cols).text, round_panel._players.get_child(2 * cols).text, round_panel._players.get_child(3 * cols).text]
+	var paid := Economy.paid_round == L.round_id and Economy.reward("ua") > 0
+	check(RoundResultsPanel.wanted() and RoundResultsPanel.outcome_text() == "DRAW" and round_panel.row_count() == 3 and ranks == ["1", "1", "3"]
+		and RoundResultsPanel.next_text() == "SHOP OPENS IN 6" and paid and round_panel._mine.text.begins_with("Your reward $")
+		and "participation" in round_panel._mine.text and "loot collected $30" in round_panel._mine.text,
+		"results: the round's draw with shared first places %s, every player's row, this player's reward (%s) and the shop's time (%s)"
+		% [ranks, round_panel._mine.text, RoundResultsPanel.next_text()])
+	# A decided round; after the cycle's last map the final results follow.
+	GameState.ids.begin_round()
+	L._host_sync_round()
+	for entry: Array in [["ua", 60], ["ub", 10]]:
+		var row := L._row(str(entry[0]))
+		ScoreLedger._add(row, S.POINTS, int(entry[1]))
+		L.rows[str(entry[0])] = row
+	L.host_settle_round(GameState.round_id())
+	MatchPhases.machine.maps = GameState.ids.round_in_cycle + 1
+	MatchPhases.machine.enter(PhaseMachine.Phase.RESULTS, GameState.round_id(), 8000, Session.host_msec() - 500.0)
+	round_panel.refresh()
+	var decided: bool = (RoundResultsPanel.outcome_text() == "ANN WINS THE MAP" and RoundResultsPanel.next_text() == "FINAL RESULTS IN 8"
+		and round_panel._players.get_child(cols + 1).get_child(1).get_theme_color(&"font_color") == UIPalette.GOLD)
+	MatchPhases.machine.enter(PhaseMachine.Phase.SHOP, GameState.round_id(), 90000, Session.host_msec())
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(decided and not is_instance_valid(round_panel), "results: a decided round names its winner in gold, the last map leads to the final results, the panel closes with the phase")
+	# Awards from a finalized cycle: ties shared, none for 0, a departed player keeps its award.
+	L._reset_state()
+	L._host_sync_round()
+	var values := {
+		"ua": {S.KILLS: 12, S.HEADSHOTS: 5, S.RING_OUTS: 3, S.BEST_STREAK: 4, S.BEST_AURA: 5, S.MAP_WINS: 4, S.POINTS: 300, S.LOOT: 240},
+		"ub": {S.KILLS: 12, S.HEADSHOTS: 9, S.RING_OUTS: 1, S.BEST_STREAK: 6, S.BEST_AURA: 3, S.MAP_WINS: 4, S.POINTS: 280},
+		"uc": {S.KILLS: 2, S.RING_OUTS: 3, S.BEST_AURA: 5, S.MAP_WINS: 1, S.POINTS: 100, S.LOOT: 90}}
+	for user: String in values:
+		var row := L._row(user)
+		for stat: int in values[user]:
+			row[ScoreLedger.STATS + stat] = int(values[user][stat])
+		L.rows[user] = row
+	C.host_finalize()
+	var awards := FinalAwards.current()
+	var got := {}
+	for award in awards:
+		got[award.id] = [award.winners, award.value]
+	var expected := {"eliminator": [["ua", "ub"], 12], "sharpshooter": [["ub"], 9], "ring_out": [["ua", "uc"], 3], "unstoppable": [["ub"], 6],
+		"power_peak": [["ua", "uc"], 5], "treasure": [["ua"], 240]}
+	var texts := [FinalAwards.value_text(awards[0]), FinalAwards.value_text({id = "sharpshooter", value = 1}), FinalAwards.value_text({id = "treasure", value = 1240}),
+		FinalAwards.value_text({id = "unstoppable", value = 6}), FinalAwards.winners_text(awards[0])]
+	var aura_text := FinalAwards.value_text({id = "power_peak", value = 5})
+	check(str(got) == str(expected) and awards[0].id == "eliminator" and C.value("ua", S.LOOT) == 240
+		and texts == ["12 eliminations", "1 headshot", "$1,240", "6 in a row", "Ann and Bob"] and aura_text == Auras.tier_name(5),
+		"awards: ties shared, none for 0 (removals, objective points), in display order, loot from the record: %s · %s · %s" % [got, texts, aura_text])
+	# Identical on a client and after a host change: computed from the replicated, recovered record.
+	var capture: Variant = C._capture_state()
+	var before := str(FinalAwards.current())
+	C._reset_state()
+	Session.is_host = false
+	C._restore_state(capture, false)
+	var on_client := str(FinalAwards.current())
+	Session.is_host = true
+	C._reset_state()
+	C._restore_state(capture, true)
+	var on_new_host := str(FinalAwards.current())
+	Session.roster.erase("uc")
+	var departed := FinalAwards.winners_text(FinalAwards.current()[2])
+	Session.roster["uc"] = {user_id = "uc", name = "Cleo", order = 2, loaded = true}
+	check(C.validate(capture) == "" and before == on_client and before == on_new_host and departed == "Ann and Departed player",
+		"awards: identical on a client and on a new host from the replicated record; a departed player keeps its award (%s)" % departed)
+	# The final results: standings, awards, session totals, the host's choice.
+	MatchPhases.machine.enter(PhaseMachine.Phase.CYCLE_RESULTS, GameState.round_id(), -1, Session.host_msec())
+	var final_panel := FinalResultsPanel.new()
+	holder.add_child(final_panel)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var fcols := final_panel._players.columns
+	var first_row := [final_panel._players.get_child(fcols).text, (final_panel._players.get_child(fcols + 1).get_child(1) as Label).text]
+	var shown := (FinalResultsPanel.wanted() and final_panel.award_count() == 6 and final_panel.player_rows() == 3 and first_row == ["1", "Ann"]
+		and final_panel._cycle.text == "CYCLE 1 COMPLETE" and final_panel._result.text == C.result_text().to_upper() and final_panel._host_box.visible
+		and not final_panel._waiting.visible and not final_panel._session_title.visible and not final_panel._teams.visible)
+	check(shown, "final results: %s, 3 players (first %s), 6 awards, the host's buttons, no session totals after one cycle" % [final_panel._result.text, first_row])
+	C.host_finalize()  # a second finalized cycle (as after a continuation)
+	Session.is_host = false
+	final_panel.refresh()
+	var client_view: bool = (not final_panel._host_box.visible and final_panel._waiting.visible and final_panel._session_title.visible
+		and final_panel._session_title.text == "SESSION · 2 CYCLES" and final_panel._totals.get_child_count() / final_panel._totals.columns - 1 == 3)
+	final_panel._continue_cycle()
+	var refused_text := final_panel._status.text
+	Session.is_host = true
+	final_panel.refresh()
+	final_panel._continue_cycle()
+	var chose := final_panel._status.text == "Starting the next cycle." and MatchPhases.phase() == PhaseMachine.Phase.SHOP
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(client_view and refused_text != "" and refused_text != "Starting the next cycle." and chose and not is_instance_valid(final_panel),
+		"final results: a client sees the session totals and waits for the host (its choice refused: %s); the host's Next Cycle opens the shop and closes the panel"
+		% refused_text)
+	holder.queue_free()
+	L._reset_state()
+	C._reset_state()
+	Economy._reset_state()
+	MatchPhases._reset_state()
+	GameState.ids.restore(saved.ids)
+	Groups.config.teams_enabled = saved.teams
 	Session.roster = saved.roster
 	Session.state = saved.state
 	Session.is_host = saved.host

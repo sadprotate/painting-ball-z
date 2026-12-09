@@ -1,0 +1,11 @@
+[gd_resource type="AudioStreamRandomizer" format=3]
+
+[ext_resource type="AudioStream" path="res://assets/audio/impact/paint_headshot_1.wav" id="1_tqeop"]
+[ext_resource type="AudioStream" path="res://assets/audio/impact/paint_headshot_2.wav" id="2_gb6lc"]
+
+[resource]
+random_pitch = 1.08
+random_volume_offset_db = 1.5
+streams_count = 2
+stream_0/stream = ExtResource("1_tqeop")
+stream_1/stream = ExtResource("2_gb6lc")

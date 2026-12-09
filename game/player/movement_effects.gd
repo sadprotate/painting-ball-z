@@ -31,6 +31,19 @@ const KINDS := {
 	"paint": {life = 0.9, amount = 36},
 	"sparkle": {life = 0.7, amount = 14},
 	"frost": {life = 0.8, amount = 18},
+	# PBZ-148 (ImpactEffects): lava deaths, void ring-outs, objective removals and loot.
+	"steam": {life = 1.4, amount = 20},
+	"ember": {life = 0.9, amount = 18},
+	"star": {life = 0.8, amount = 24},
+	"ring": {life = 0.6, amount = 28},
+	"coins": {life = 1.0, amount = 22},
+}
+## PBZ-148: the particle quad of each kind: [size (m), mode] (mode 0 a soft puff, 2 a sparkle). The
+## last three are ImpactEffects' pooled kinds (pooled_emitter).
+const MESHES := {
+	"dust": [0.26, 0], "air": [0.2, 0], "paint": [0.16, 0], "sparkle": [0.06, 2], "frost": [0.2, 0],
+	"steam": [0.55, 0], "ember": [0.07, 2], "star": [0.2, 2], "ring": [0.12, 2], "coins": [0.1, 2],
+	"splash": [0.09, 0], "hit_spray": [0.13, 0], "head_star": [0.14, 2],
 }
 ## PBZ-136: vapour (CO2) and air-ring (compressed air) colours, the pad's pulse rate (Hz) and how long
 ## an air ring emits after a shot (s).
@@ -195,7 +208,8 @@ static func burst(parent: Node, at: Vector3, kind: StringName, color: Color, str
 	process.color = color
 	process.scale_min *= lerpf(0.7, 1.15, strength)
 	process.scale_max *= lerpf(0.7, 1.15, strength)
-	var mesh := _quad(0.06, 2) if kind == &"sparkle" else _quad(0.26 if kind == &"dust" else (0.16 if kind == &"paint" else 0.2), 0)
+	var look: Array = MESHES.get(String(kind), [0.2, 0])
+	var mesh := _quad(float(look[0]), int(look[1]))
 	var particles := _emitter("Burst_%s" % String(kind), process, mesh, amount, float(spec.life))
 	particles.one_shot = true
 	particles.explosiveness = 0.92
@@ -223,6 +237,20 @@ static func elimination(parent: Node, xform: Transform3D, color: Variant, loadou
 	parent.add_child(pop)
 	pop.setup(xform, color, loadout, config)
 	return pop
+
+
+## PBZ-148: a reusable one-shot emitter of `kind` (MESHES, its own copy of the kind's process
+## material so its colour can change between uses) with `amount` particles living `life` seconds:
+## ImpactEffects keeps pools of them and fires them again with restart(), so rapid impacts make
+## no new nodes. Top level: placed in world space.
+static func pooled_emitter(kind: String, amount: int, life: float) -> GPUParticles3D:
+	var look: Array = MESHES.get(kind, [0.2, 0])
+	var process := (_process_material(kind) as ParticleProcessMaterial).duplicate() as ParticleProcessMaterial
+	var particles := _emitter("Pool_%s" % kind, process, _quad(float(look[0]), int(look[1])), maxi(1, amount), life)
+	particles.one_shot = true
+	particles.explosiveness = 0.95
+	particles.top_level = true
+	return particles
 
 
 static func _emitter(node_name: String, process: ParticleProcessMaterial, mesh: Mesh, amount: int, life: float) -> GPUParticles3D:
@@ -370,6 +398,91 @@ static func _process_material(kind: String) -> ParticleProcessMaterial:
 			p.gravity = Vector3(0, 0.2, 0)
 			p.color = DUST_COLOR
 			p.scale_curve = grow
+		"steam":  # PBZ-148: white steam billowing up out of lava
+			p.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+			p.emission_sphere_radius = 0.5
+			p.direction = Vector3.UP
+			p.spread = 25.0
+			p.initial_velocity_min = 1.5
+			p.initial_velocity_max = 3.2
+			p.damping_min = 0.6
+			p.damping_max = 1.2
+			p.gravity = Vector3(0, 1.0, 0)
+			p.scale_curve = grow
+		"ember":  # PBZ-148: glowing sparks thrown up out of lava, falling back
+			p.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+			p.emission_sphere_radius = 0.4
+			p.direction = Vector3.UP
+			p.spread = 45.0
+			p.initial_velocity_min = 3.0
+			p.initial_velocity_max = 6.5
+			p.gravity = Vector3(0, -7.0, 0)
+		"star":  # PBZ-148: a void ring-out's star flash: sparks flung out in every direction, slowing
+			p.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+			p.emission_sphere_radius = 0.15
+			p.direction = Vector3.UP
+			p.spread = 180.0
+			p.initial_velocity_min = 4.0
+			p.initial_velocity_max = 8.0
+			p.damping_min = 5.0
+			p.damping_max = 7.0
+			p.gravity = Vector3.ZERO
+			p.scale_min = 1.0
+			p.scale_max = 2.2
+		"ring":  # PBZ-148: an objective removal's flat ring of sparks racing outward around the feet
+			p.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
+			p.emission_ring_axis = Vector3.UP
+			p.emission_ring_radius = 0.45
+			p.emission_ring_inner_radius = 0.4
+			p.emission_ring_height = 0.0
+			p.direction = Vector3(1, 0, 0)
+			p.spread = 180.0
+			p.flatness = 1.0
+			p.initial_velocity_min = 5.0
+			p.initial_velocity_max = 6.5
+			p.damping_min = 6.0
+			p.damping_max = 8.0
+			p.gravity = Vector3.ZERO
+		"coins":  # PBZ-148: gold glints tossed up from collected loot, falling back
+			p.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+			p.emission_sphere_radius = 0.25
+			p.direction = Vector3.UP
+			p.spread = 35.0
+			p.initial_velocity_min = 3.0
+			p.initial_velocity_max = 5.5
+			p.gravity = Vector3(0, -9.0, 0)
+			p.scale_min = 0.8
+			p.scale_max = 1.4
+		"splash":  # PBZ-148 (pooled): paint droplets springing off a surface (+Y along its normal)
+			p.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+			p.emission_sphere_radius = 0.05
+			p.direction = Vector3.UP
+			p.spread = 55.0
+			p.initial_velocity_min = 1.5
+			p.initial_velocity_max = 3.5
+			p.gravity = Vector3(0, -9.0, 0)
+			p.scale_min = 0.6
+			p.scale_max = 1.3
+		"hit_spray":  # PBZ-148 (pooled): paint spraying off a hit character (+Y away from the body)
+			p.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+			p.emission_sphere_radius = 0.08
+			p.direction = Vector3.UP
+			p.spread = 50.0
+			p.initial_velocity_min = 2.0
+			p.initial_velocity_max = 4.5
+			p.gravity = Vector3(0, -9.0, 0)
+			p.scale_min = 0.7
+			p.scale_max = 1.5
+		"head_star":  # PBZ-148 (pooled): little gold stars bursting out of a headshot
+			p.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+			p.emission_sphere_radius = 0.12
+			p.direction = Vector3.UP
+			p.spread = 180.0
+			p.initial_velocity_min = 1.2
+			p.initial_velocity_max = 2.4
+			p.damping_min = 2.0
+			p.damping_max = 3.0
+			p.gravity = Vector3(0, 0.6, 0)
 		"streak":  # lines left behind along the motion (the emitter's +Y points backwards)
 			p.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 			p.emission_box_extents = Vector3(0.45, 0.1, 0.45)

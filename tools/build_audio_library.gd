@@ -24,7 +24,20 @@ const SINGLE := {
 	&"switch_click": "interactions/switch_click.wav",
 	&"flashlight_click": "interactions/flashlight_click.wav",
 	&"emitter_hum": "environment/emitter_hum_loop.wav",
-	# PBZ-057: hit feedback (HitFeedbackView).
+	# PBZ-057: hit feedback (HitFeedbackView); PBZ-148: final sounds (tools/audio/make_sfx.py, group
+	# "feedback"), plus the victim's own stingers (ImpactEffects).
+	&"death_self": "feedback/death_self.wav",
+	&"ringout_self": "feedback/ringout_self.wav",
+	# PBZ-148: impacts, eliminations, removals and loot in the world (group "impact"; ImpactEffects,
+	# ArenaSounds' stash hint).
+	&"elim_pop": "impact/elim_pop.wav",
+	&"ringout_star": "impact/ringout_star.wav",
+	&"lava_sizzle": "impact/lava_sizzle.wav",
+	&"removal_burst": "impact/removal_burst.wav",
+	&"loot_coins": "impact/loot_coins.wav",
+	&"loot_chest": "impact/loot_chest.wav",
+	&"loot_treasure": "impact/loot_treasure.wav",
+	&"loot_stash_hint": "impact/loot_stash_hint.wav",
 	&"hit_body": "feedback/hit_body.wav",
 	&"hit_head": "feedback/hit_head.wav",
 	&"hit_kill": "feedback/hit_kill.wav",
@@ -77,6 +90,10 @@ const MENU_MUSIC := "music/menu_theme.ogg"
 const VARIED := {
 	&"step_concrete": ["player/step_concrete_1.wav", "player/step_concrete_2.wav", "player/step_concrete_3.wav", "player/step_concrete_4.wav"],
 	&"step_metal": ["player/step_metal_1.wav", "player/step_metal_2.wav", "player/step_metal_3.wav", "player/step_metal_4.wav"],
+	# PBZ-148: paintballs bursting on scenery, characters and masks.
+	&"paint_splat": ["impact/paint_splat_1.wav", "impact/paint_splat_2.wav", "impact/paint_splat_3.wav"],
+	&"paint_hit": ["impact/paint_hit_1.wav", "impact/paint_hit_2.wav", "impact/paint_hit_3.wav"],
+	&"paint_headshot": ["impact/paint_headshot_1.wav", "impact/paint_headshot_2.wav"],
 	# PBZ-147: dodges and the steps on ice and crumbling stone.
 	&"move_dodge": ["movement/move_dodge_1.wav", "movement/move_dodge_2.wav", "movement/move_dodge_3.wav"],
 	&"move_step_ice": ["movement/move_step_ice_1.wav", "movement/move_step_ice_2.wav", "movement/move_step_ice_3.wav", "movement/move_step_ice_4.wav"],

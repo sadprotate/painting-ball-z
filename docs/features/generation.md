@@ -1001,7 +1001,7 @@ Validation refuses a treasure chance outside 0–1, stashes or chests outside 0�
 
 **Decisions:** PBZ-109:
 - **The plan is drawn before the terrain is read** and placement uses a salted jitter, not the stream, so the stream's use is fixed by the profile and the loot never shifts other stages' draws.
-- **Hidden means covered or on the outskirts with a faint light** (a subtle visual clue; an audio clue can come with the loot sounds, PBZ-148); **parkour means a hard site**: a skilled or upgrade route or raised ground, the same classes the objective stage uses.
+- **Hidden means covered or on the outskirts with a faint light** (a subtle visual clue; PBZ-148: a faint twinkle heard close by, ArenaSounds); **parkour means a hard site**: a skilled or upgrade route or raised ground, the same classes the objective stage uses.
 - **A treasure is a fifth kind** (`loot_treasure_value`, BALANCE.md §10.1's "large treasure"), drawn with `loot_treasure_chance` (added); chests and lockers share a value and differ in look only.
 - **Less loot rather than loot in invalid places:** an unplaced special item's value moves to loose pickups on valid ground; when sites run out, the rest of the budget is dropped (BALANCE.md §10.1).
 - **Loot keeps clear of spawns and hills** (3 m and 1 m beyond the radius): no money on a spawn pad or inside a scoring zone, so hills and loot stay separate strategies (GAME.md §10).
@@ -1009,7 +1009,7 @@ Validation refuses a treasure chance outside 0–1, stashes or chests outside 0�
 - **New profile keys change every arena.** The loot keys enter the generation profile's digest, which is part of the request bytes keying every stream, so each seed now yields a different arena than before PBZ-109 (as with every generation task's new keys; the generator version stays 1 until the first distributed build). Seed numbers quoted in earlier sections describe the arenas of their time; the tests search their seeds afresh. The new arenas exposed an over-strict check in `test_gen_pads` (a circle around a moving platform's path middle instead of its swept path; corrected).
 
 **Outstanding:**
-- Pickup effects and sounds and a possible audio clue for stashes (PBZ-148), the HUD's loot notices (PBZ-130); the loot models are done (PBZ-180).
+- Done since: pickup effects and sounds and the stashes' audio clue (PBZ-148, ImpactEffects and ArenaSounds), the HUD's loot notices (PBZ-130), the loot models (PBZ-180).
 - Covered sites are rare (none on many arenas), so most stashes lie on the outskirts: revisit after playtests if they are too easy to find.
 - Loot placement in play (finding hidden stashes, parkour treasures worth the climb, the amount per player count): HUMAN TEST REQUIRED; the items' GPU look NOT RUN (headless only).
 

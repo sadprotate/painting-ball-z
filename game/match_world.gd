@@ -25,6 +25,8 @@ extends Node3D
 
 var players_root: Node3D
 var spawn_points: Array[Node3D] = []
+## PBZ-148: the world's impact, elimination, removal and loot effects and sounds ("ImpactEffects").
+var impact_effects: ImpactEffects
 ## PBZ-035 (GAME.md §7.2, EQ-07): gas refill zones by spawn index: [global Transform3D of the box,
 ## half extents]. Map content: Area3D nodes in group "refill_zone" below the map, meta `spawn_slot`
 ## = the spawn index, with a BoxShape3D child. Static for the round; nothing replicated (every peer
@@ -53,6 +55,9 @@ func _ready() -> void:
 	if spawn_points.is_empty():
 		AppLog.warn("world", "%s has no spawn points; using the map origin." % name)
 	_collect_refill_zones()
+	impact_effects = ImpactEffects.new()
+	impact_effects.name = "ImpactEffects"
+	add_child(impact_effects)
 	players_root = Node3D.new()
 	players_root.name = "Players"
 	add_child(players_root)

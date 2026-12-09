@@ -8,6 +8,11 @@ recordings or third-party material (docs/features/audio.md "Generated assets", p
     movement     PBZ-147: jumps, dodges, slides, landings per surface, ice and gravel steps, water.
     environment  PBZ-147: launch pads, portals, wind, fans, moving platforms, collapsing tiles, lava
                  (the loops are seamless: SoundEmitter plays them from start to end).
+    feedback     PBZ-148: the shooter's hit, headshot, elimination, ring-out and removal
+                 confirmations, the victim's own elimination and ring-out stingers.
+    impact       PBZ-148: paintballs bursting on scenery, characters and masks, the elimination
+                 pop, the void ring-out star, the lava sizzle, the removal burst, loot pickups and
+                 a hidden stash's faint twinkle (seamless loop).
 
 Usage:
     python tools/audio/make_sfx.py [--group <name> ...]
@@ -531,6 +536,282 @@ def env_lava_loop():
     return normalize(rumble + pops[:n] * 0.8, 0.65)
 
 
+# --- Feedback (PBZ-148): the shooter's confirmations and the victim's own stingers (2D) --------
+
+def _bell(freq, n, seconds, partials=((1.0, 1.0), (2.76, 0.45), (5.4, 0.2)), rng=None):
+    """A small metal bell or coin: inharmonic partials decaying faster the higher they are."""
+    t = times(n)
+    out = np.zeros(n)
+    for ratio, level in partials:
+        phase = rng.random() * 2.0 * np.pi if rng is not None else 0.0
+        out += np.sin(2.0 * np.pi * freq * ratio * t + phase) * level * np.exp(-t * ratio / seconds)
+    return out
+
+
+def _clink():
+    """A factory of coin clinks: a short metallic tick and a bright inharmonic ring."""
+    def make(rng, level):
+        m = samples(0.16)
+        hit = bandpass(rng.standard_normal(m), 3000, 9000) * decay(m, 0.0015) * 0.6
+        ring = _bell(rng.uniform(2200.0, 3900.0), m, rng.uniform(0.04, 0.09), rng=rng) * 0.5
+        return (hit + ring) * level
+    return make
+
+
+def _tone(freq, n, attack, seconds, bright=0.4):
+    """A plucked synth note: a sine with a little second and third harmonic, a short attack and an
+    exponential decay."""
+    t = times(n)
+    x = np.sin(2.0 * np.pi * freq * t) + bright * np.sin(4.0 * np.pi * freq * t) * 0.5 + bright * np.sin(6.0 * np.pi * freq * t) * 0.25
+    return x * np.clip(t / max(attack, 1e-4), 0.0, 1.0) * np.exp(-t / seconds)
+
+
+def hit_body():
+    """A body hit confirmed (up to 20 a second): a crisp tick with a small wet 'pap' and a short
+    pitched ping, over in 70 ms so rapid hits stay separate."""
+    rng = np.random.default_rng(1481_0)
+    n = samples(0.09)
+    click = bandpass(rng.standard_normal(n), 2000, 7500) * decay(n, 0.003) * 1.2
+    pap = bandpass(rng.standard_normal(n), 600, 2600) * decay(n, 0.012) * 0.7
+    ping = np.sin(2.0 * np.pi * 1900.0 * times(n)) * decay(n, 0.02) * 0.45
+    return normalize(fades(click + pap + ping, 0.0003, 0.015))
+
+
+def hit_head():
+    """A headshot confirmed: a bright metallic 'tink' with a little upward chirp over the tick."""
+    rng = np.random.default_rng(1481_1)
+    n = samples(0.38)
+    tick_part = bandpass(rng.standard_normal(n), 2000, 7500) * decay(n, 0.003) * 0.8
+    ding = _bell(2637.0, n, 0.16, ((1.0, 1.0), (1.5, 0.35), (2.76, 0.3), (4.2, 0.12)))
+    chirp = sweep(1800.0, 3600.0, n, 0.02) * decay(n, 0.03) * 0.3
+    return normalize(fades(tick_part + ding * 0.8 + chirp, 0.0003, 0.05))
+
+
+def hit_kill():
+    """An elimination confirmed: a deep punch, a crunchy splat and a bright major stab with a
+    rising sparkle."""
+    rng = np.random.default_rng(1481_2)
+    n = samples(0.65)
+    punch = sweep(170.0, 52.0, n, 0.03) * decay(n, 0.11)
+    crunch = bandpass(rng.standard_normal(n), 500, 6000) * decay(n, 0.035) * 0.8
+    stab = np.zeros(n)
+    for f in (1046.5, 1318.5, 1568.0, 2093.0):
+        stab += _tone(f * (1.0 + rng.uniform(-0.003, 0.003)), n, 0.004, 0.22, 0.5)
+    sparkle = sweep(2000.0, 5200.0, n, 0.12) * np.clip(times(n) / 0.05, 0.0, 1.0) * decay(n, 0.15) * 0.15
+    return normalize(fades(np.tanh(punch * 1.4) * 0.5 + crunch + stab * 0.5 + sparkle, 0.0005, 0.08))
+
+
+def hit_ringout():
+    """A ring-out confirmed: a falling cartoon whistle, a distant poof and a small star twinkle."""
+    rng = np.random.default_rng(1481_3)
+    n = samples(0.85)
+    t = times(n)
+    f = 1650.0 * np.exp(-t / 0.28) + 230.0
+    whistle = np.sin(2.0 * np.pi * np.cumsum(f * (1.0 + 0.012 * np.sin(2.0 * np.pi * 9.0 * t))) / SR) * np.exp(-t / 0.4) * 0.6
+    poof = np.zeros(n)
+    place(poof, lowpass(rng.standard_normal(samples(0.3)), 900) * decay(samples(0.3), 0.06) * 0.8, 0.42)
+    twinkle = np.zeros(n)
+    place(twinkle, _bell(3136.0, samples(0.3), 0.08) * 0.35, 0.5)
+    return normalize(fades(whistle + poof + twinkle, 0.002, 0.08))
+
+
+def hit_removal():
+    """An objective removal confirmed: a rising zap with a buzzy edge and a cool shimmer after it."""
+    rng = np.random.default_rng(1481_4)
+    n = samples(0.48)
+    t = times(n)
+    f = 480.0 + 2400.0 * (1.0 - np.exp(-t / 0.05))
+    zap = np.tanh(np.sin(2.0 * np.pi * np.cumsum(f) / SR) * 2.5) * np.exp(-t / 0.07) * 0.6
+    chime = (_bell(1318.5, n, 0.12) + np.roll(_bell(1975.5, n, 0.14), samples(0.06))) * 0.35
+    shimmer = highpass(rng.standard_normal(n), 5000) * np.clip((t - 0.05) / 0.05, 0.0, 1.0) * np.exp(-np.maximum(t - 0.05, 0.0) / 0.12) * 0.12
+    return normalize(fades(zap + chime + shimmer, 0.0005, 0.06))
+
+
+def death_self():
+    """The victim's own elimination: a heavy wet splat, then a sagging two-note 'wah-wah'."""
+    rng = np.random.default_rng(1481_5)
+    n = samples(1.0)
+    t = times(n)
+    splat = bandpass(rng.standard_normal(n), 300, 3200) * decay(n, 0.05) + sweep(150.0, 60.0, n, 0.03) * decay(n, 0.08) * 0.8
+    wah = np.zeros(n)
+    for at, f0, f1, length in ((0.16, 392.0, 370.0, 0.3), (0.5, 293.7, 262.0, 0.48)):
+        m = samples(length)
+        tt = times(m)
+        freq = f0 + (f1 - f0) * (tt / length) ** 2
+        saw = np.zeros(m)
+        phase = np.cumsum(freq) / SR
+        for k in range(1, 7):
+            saw += np.sin(2.0 * np.pi * k * phase) / k
+        env = np.clip(tt / 0.03, 0.0, 1.0) * np.clip((length - tt) / 0.08, 0.0, 1.0)
+        mouth = 0.6 + 0.4 * np.sin(2.0 * np.pi * 2.5 * tt / length)  # the 'wa' opening
+        place(wah, lowpass(saw * env * mouth, 1500) * 0.5, at)
+    return normalize(fades(splat * 0.9 + wah, 0.0005, 0.08))
+
+
+def ringout_self():
+    """The victim falling out of the arena: a long falling whistle with a wobble and a far poof."""
+    rng = np.random.default_rng(1481_6)
+    n = samples(1.15)
+    t = times(n)
+    f = 1800.0 * np.exp(-t / 0.5) + 180.0
+    whistle = np.sin(2.0 * np.pi * np.cumsum(f * (1.0 + 0.02 * np.sin(2.0 * np.pi * 6.0 * t))) / SR) * np.clip(t / 0.02, 0.0, 1.0) * np.exp(-t / 0.7) * 0.55
+    air = whoosh(rng, n, 2400.0, 500.0, 0.05, 0.6) * 0.5
+    poof = np.zeros(n)
+    place(poof, lowpass(rng.standard_normal(samples(0.35)), 700) * decay(samples(0.35), 0.08) * 0.6, 0.85)
+    return normalize(fades(whistle + air + poof, 0.002, 0.1))
+
+
+# --- Impacts, eliminations and loot in the world (PBZ-148) ------------------------------------------
+
+def _droplets(rng, n, count, start, end):
+    return scatter(rng, n, count, start, end, tick(1500, 6000, 0.0012, (900.0, 2400.0), 0.005), (1.0, 2.5))
+
+
+def paint_splat(variant):
+    """A paintball bursting on a surface: a sharp crack, a wet 'splut' and a few droplets."""
+    rng = np.random.default_rng(1482_0 + variant)
+    n = samples(0.2)
+    crack = bandpass(rng.standard_normal(n), 1200, 6500) * decay(n, 0.002) * 1.1
+    wet = whoosh(rng, n, 3200.0 * rng.uniform(0.9, 1.1), 700.0, 0.002, 0.025, 1.2) * 1.4
+    return normalize(fades(crack + wet + _droplets(rng, n, 7, 0.01, 0.12) * 0.5, 0.0003, 0.03))
+
+
+def paint_hit(variant):
+    """A paintball bursting on a character: the splat with a muffled body thud and a cloth slap."""
+    rng = np.random.default_rng(1482_10 + variant)
+    n = samples(0.26)
+    crack = bandpass(rng.standard_normal(n), 1200, 6000) * decay(n, 0.002) * 0.9
+    wet = whoosh(rng, n, 2600.0 * rng.uniform(0.9, 1.1), 600.0, 0.002, 0.03, 1.2) * 1.3
+    thud = sweep(150.0, 70.0, n, 0.02) * decay(n, 0.045) * 0.4
+    slap = bandpass(rng.standard_normal(n), 300, 1800) * decay(n, 0.018) * 0.8
+    return normalize(fades(crack + wet + thud + slap + _droplets(rng, n, 5, 0.01, 0.14) * 0.4, 0.0003, 0.04))
+
+
+def paint_headshot(variant):
+    """A paintball bursting on a mask: the splat, a hollow plastic 'bonk' and a tiny star 'ting'."""
+    rng = np.random.default_rng(1482_20 + variant)
+    n = samples(0.38)
+    crack = bandpass(rng.standard_normal(n), 1200, 6500) * decay(n, 0.002) * 0.9
+    wet = whoosh(rng, n, 3000.0, 700.0, 0.002, 0.025, 1.2) * 1.1
+    bonk = (sweep(700.0, 560.0, n, 0.03) * decay(n, 0.06) + sweep(1450.0, 1250.0, n, 0.03) * decay(n, 0.04) * 0.5) * 0.9
+    ting = np.zeros(n)
+    place(ting, _bell(3520.0 * rng.uniform(0.98, 1.02), samples(0.3), 0.1) * 0.3, 0.03)
+    return normalize(fades(crack + wet + bonk + ting, 0.0003, 0.05))
+
+
+def elim_pop():
+    """A stickman popping out of the match: a big pop, a rising cartoon 'fwoo-ip' and sparkles."""
+    rng = np.random.default_rng(1482_30)
+    n = samples(1.0)
+    t = times(n)
+    pop = sweep(950.0, 110.0, n, 0.012) * decay(n, 0.05) + bandpass(rng.standard_normal(n), 300, 5000) * decay(n, 0.012) * 0.8
+    f = 380.0 + 1700.0 * np.clip((t - 0.06) / 0.5, 0.0, 1.0) ** 1.6
+    rise = np.sin(2.0 * np.pi * np.cumsum(f) / SR) * np.clip((t - 0.06) / 0.04, 0.0, 1.0) * np.clip((0.62 - t) / 0.08, 0.0, 1.0) * 0.32
+
+    def sparkle(rng, level):
+        return _bell(rng.uniform(2600.0, 5200.0), samples(0.2), 0.06) * level * 0.35
+    twinkles = scatter(rng, n, 6, 0.55, 0.92, sparkle, (1.0, 1.4))
+    return normalize(fades(np.tanh(pop * 1.3) + rise + twinkles, 0.0003, 0.06))
+
+
+def ringout_star():
+    """A player knocked into the void, seen from the arena: a soft whoosh down and a shimmering
+    star twinkle where it vanishes."""
+    rng = np.random.default_rng(1482_31)
+    n = samples(0.85)
+    t = times(n)
+    air = whoosh(rng, n, 1800.0, 600.0, 0.03, 0.2) * 0.5
+    star = np.zeros(n)
+    for f, at in ((2093.0, 0.12), (2637.0, 0.16), (3136.0, 0.2), (4186.0, 0.24)):
+        place(star, _bell(f, samples(0.5), 0.16) * 0.32, at)
+    tremolo = 1.0 - 0.35 * (0.5 + 0.5 * np.sin(2.0 * np.pi * 14.0 * t))
+    return normalize(fades(air + star * tremolo, 0.002, 0.08))
+
+
+def lava_sizzle():
+    """A player falling into lava: a low splash, a crackling sizzle and steam rushing up."""
+    rng = np.random.default_rng(1482_32)
+    n = samples(1.25)
+    t = times(n)
+    plunge = (sweep(130.0, 50.0, n, 0.04) * decay(n, 0.1) + lowpass(rng.standard_normal(n), 600) * decay(n, 0.05) * 0.6) * 0.6
+    crackle = (rng.random(n) < 0.012) * rng.uniform(-1.0, 1.0, n)
+    sizzle = (highpass(rng.standard_normal(n), 2500) * 0.6 + highpass(crackle, 1500) * 2.5) * np.clip(t / 0.03, 0.0, 1.0) * np.exp(-t / 0.5)
+    steam = whoosh(rng, n, 900.0, 5200.0, 0.15, 0.45, 0.8) * 0.6
+    return normalize(fades(plunge + sizzle * 0.7 + steam + _bubbles(rng, n, 8, 0.05, 0.9, 120.0, 380.0) * 0.6, 0.001, 0.1))
+
+
+def removal_burst():
+    """An enemy knocked out of an objective zone (the remover hears it at the victim): a cool
+    rising 'shwing' and a two-tone chime."""
+    rng = np.random.default_rng(1482_33)
+    n = samples(0.62)
+    rush = whoosh(rng, n, 900.0, 6000.0, 0.06, 0.14, 0.5) * 0.9
+    chime = np.zeros(n)
+    place(chime, _bell(1318.5, samples(0.5), 0.18) * 0.45, 0.06)
+    place(chime, _bell(1975.5, samples(0.45), 0.16) * 0.4, 0.12)
+    ring_sweep = sweep(600.0, 2400.0, n, 0.08) * np.clip(times(n) / 0.02, 0.0, 1.0) * decay(n, 0.1) * 0.25
+    return normalize(fades(rush + chime + ring_sweep, 0.001, 0.08))
+
+
+def loot_coins():
+    """Coins collected: a quick jingle and a cheerful two-note chime."""
+    rng = np.random.default_rng(1482_40)
+    n = samples(0.72)
+    jingle = scatter(rng, n, 9, 0.0, 0.32, _clink(), (1.0, 2.2))
+    chime = np.zeros(n)
+    place(chime, _tone(1046.5, samples(0.4), 0.003, 0.12, 0.6) * 0.4, 0.05)
+    place(chime, _tone(1568.0, samples(0.5), 0.003, 0.18, 0.6) * 0.45, 0.13)
+    return normalize(fades(jingle + chime, 0.0005, 0.08))
+
+
+def loot_chest():
+    """A chest or locker opened: a wooden creak and thunk, a cascade of coins and a short
+    sparkle arpeggio."""
+    rng = np.random.default_rng(1482_41)
+    n = samples(1.05)
+    t = times(n)
+    creak_f = 95.0 + 60.0 * np.sin(2.0 * np.pi * 3.0 * t)
+    creak = bandpass(np.sign(np.sin(2.0 * np.pi * np.cumsum(creak_f) / SR)) * (rng.random(n) < 0.25), 600, 2600) * np.clip((0.2 - t) / 0.05, 0.0, 1.0) * 0.5
+    thunk = np.zeros(n)
+    place(thunk, (resonance(185.0, samples(0.2), 0.05, rng) + bandpass(rng.standard_normal(samples(0.2)), 200, 1200) * decay(samples(0.2), 0.012) * 0.6), 0.18)
+    coins = scatter(rng, n, 13, 0.22, 0.7, _clink(), (1.2, 2.2))
+    arp = np.zeros(n)
+    for i, f in enumerate((1046.5, 1318.5, 1568.0)):
+        place(arp, _tone(f, samples(0.4), 0.003, 0.14, 0.6) * 0.32, 0.3 + i * 0.07)
+    return normalize(fades(creak + thunk + coins + arp, 0.001, 0.1))
+
+
+def loot_treasure():
+    """The parkour treasure: a deep shimmering swell, a shower of coins and a triumphant
+    bell arpeggio."""
+    rng = np.random.default_rng(1482_42)
+    n = samples(1.55)
+    t = times(n)
+    swell = (np.sin(2.0 * np.pi * 130.8 * t) + np.sin(2.0 * np.pi * 196.0 * t) * 0.6) * np.clip(t / 0.25, 0.0, 1.0) * np.exp(-t / 0.6) * 0.35
+    shimmer = highpass(rng.standard_normal(n), 6000) * np.clip(t / 0.3, 0.0, 1.0) * np.exp(-t / 0.5) * 0.1
+    coins = scatter(rng, n, 22, 0.05, 0.95, _clink(), (1.2, 2.0))
+    arp = np.zeros(n)
+    for i, f in enumerate((1046.5, 1318.5, 1568.0, 2093.0)):
+        place(arp, _bell(f, samples(0.8), 0.3, ((1.0, 1.0), (2.0, 0.3), (3.0, 0.12))) * 0.35, 0.18 + i * 0.1)
+    return normalize(fades(swell + shimmer + coins + arp, 0.002, 0.15))
+
+
+def loot_stash_hint():
+    """A hidden stash's faint clue (a 3 s seamless loop): a few soft bell twinkles and a breath of
+    air; it is played quietly and heard only close by."""
+    rng = np.random.default_rng(1482_43)
+    n = samples(3.0)
+    tail = samples(0.8)
+    out = np.zeros(n + tail)
+    notes = (2093.0, 2349.3, 2637.0, 3136.0, 3520.0)
+    for at in (0.2, 0.95, 1.6, 2.4):
+        f = notes[rng.integers(len(notes))]
+        place(out, _bell(f, samples(0.8), 0.22) * rng.uniform(0.5, 1.0), at + rng.uniform(-0.08, 0.08))
+    out[:tail] += out[n:]  # twinkles ringing past the end continue at the start
+    air = seamless(bandpass(rng.standard_normal(samples(3.5)), 3000, 9000), 3.0) * 0.04
+    return normalize(out[:n] + air, 0.5)
+
+
 # --- Registry ------------------------------------------------------------------------------------------
 
 GROUPS = {
@@ -581,6 +862,33 @@ GROUPS = {
         ("env_tile_crack", env_tile_crack),
         ("env_tile_fall", env_tile_fall),
         ("env_lava_loop", env_lava_loop),
+    ],
+    "feedback": [
+        ("hit_body", hit_body),
+        ("hit_head", hit_head),
+        ("hit_kill", hit_kill),
+        ("hit_ringout", hit_ringout),
+        ("hit_removal", hit_removal),
+        ("death_self", death_self),
+        ("ringout_self", ringout_self),
+    ],
+    "impact": [
+        ("paint_splat_1", lambda: paint_splat(1)),
+        ("paint_splat_2", lambda: paint_splat(2)),
+        ("paint_splat_3", lambda: paint_splat(3)),
+        ("paint_hit_1", lambda: paint_hit(1)),
+        ("paint_hit_2", lambda: paint_hit(2)),
+        ("paint_hit_3", lambda: paint_hit(3)),
+        ("paint_headshot_1", lambda: paint_headshot(1)),
+        ("paint_headshot_2", lambda: paint_headshot(2)),
+        ("elim_pop", elim_pop),
+        ("ringout_star", ringout_star),
+        ("lava_sizzle", lava_sizzle),
+        ("removal_burst", removal_burst),
+        ("loot_coins", loot_coins),
+        ("loot_chest", loot_chest),
+        ("loot_treasure", loot_treasure),
+        ("loot_stash_hint", loot_stash_hint),
     ],
 }
 

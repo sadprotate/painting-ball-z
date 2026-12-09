@@ -17103,8 +17103,9 @@ func test_arena_sounds() -> void:
 		if not result.ok():
 			continue
 		var features: Array = result.definition.get("features", [])
+		var stashes := (result.definition.get("loot", LootKit.none())["items"] as Array).filter(func(item: Dictionary) -> bool: return item["kind"] == "stash").size()
 		var count := FeatureKit.of_kind(features, "portal").size() + (result.definition["hazards"] as Array).size() \
-			+ GeneratedArena.arena_airflow(features).size() + FeatureKit.of_kind(features, "platform").size()
+			+ GeneratedArena.arena_airflow(features).size() + FeatureKit.of_kind(features, "platform").size() + stashes
 		if count == 0 and s < 5:
 			continue
 		built = (load(GeneratedArena.SCENE) as PackedScene).instantiate() as GeneratedArena
@@ -17119,3 +17120,186 @@ func test_arena_sounds() -> void:
 		"a generated arena builds its sounds (%s emitters, expected %d)" % [arena_sounds.emitters.size() if arena_sounds else -1, expected])
 	if built != null:
 		built.free()
+
+
+## PBZ-148 (UI-05, UI-09, GAME.md §13.1, §14, §15): impact, elimination, removal and loot effects.
+## The final confirmations and the victim's stingers are in the library (44.1 kHz), the world sounds
+## too (splat, hit and headshot takes); a scenery burst fires a pooled splash and a splat whose sound
+## is spaced at a high rate; a character hit sprays paint, an enemy headshot adds gold stars and the
+## mask's bonk (never spaced away), a teammate's headshot does not; an elimination pops with its sound,
+## a void ring-out flashes a star, lava steams and sizzles, the victim hears its own stinger instead;
+## the remover sees a cyan ring and hears its burst at the removed enemy; a loot pickup glints and
+## sounds by its kind, nothing for another arena; a burst of 100 impacts makes no new nodes.
+func test_impact_effects() -> void:
+	var singles: Array[StringName] = [&"hit_body", &"hit_head", &"hit_kill", &"hit_ringout", &"hit_removal", ImpactEffects.DEATH_SELF,
+		ImpactEffects.RINGOUT_SELF, ImpactEffects.POP, ImpactEffects.RINGOUT, ImpactEffects.LAVA, ImpactEffects.REMOVAL, &"loot_coins",
+		&"loot_chest", &"loot_treasure", &"loot_stash_hint"]
+	var missing := singles.filter(func(id: StringName) -> bool:
+		var wav := Audio.library.get_stream(id) as AudioStreamWAV
+		return wav == null or wav.mix_rate != 44100)
+	var takes := func(id: StringName, count: int) -> bool:
+		var r := Audio.library.get_stream(id) as AudioStreamRandomizer
+		return r != null and r.streams_count == count
+	check(missing.is_empty() and takes.call(ImpactEffects.SPLAT, 3) and takes.call(ImpactEffects.HIT, 3) and takes.call(ImpactEffects.HEADSHOT, 2),
+		"impact and feedback sounds in the library, the confirmations the final 44.1 kHz ones (missing %s)" % [missing])
+	var saved := {players = WorldSync.players.duplicate(), user = Online.provider.local_user_id, serial = MatchArena.serial}
+	Online.provider.local_user_id = "fx-me"
+	var fx := ImpactEffects.new()
+	add_child(fx)
+	var pools_ok := true
+	for kind: String in ImpactEffects.POOLS:
+		var pool: Dictionary = fx._pools.get(kind, {})
+		pools_ok = pools_ok and not pool.is_empty() and (pool.emitters as Array).size() == int(ImpactEffects.POOLS[kind].size)
+	var nodes := fx.get_child_count()
+	check(pools_ok and Combat.eliminated.is_connected(fx._on_eliminated) and LootPickups.collected.is_connected(fx._on_collected)
+		and CombatFeedback.feedback.is_connected(fx._on_feedback) and FileAccess.get_file_as_string("res://game/match_world.gd").contains("ImpactEffects.new()"),
+		"impact effects: pooled emitters per kind, listening to eliminations, loot and feedback, one per match world (%d nodes)" % nodes)
+	fx.splash(Vector3(200, 0, 0), Vector3.UP, Color.RED)
+	var first: StringName = fx.played[-1].id if not fx.played.is_empty() else &""
+	fx.splash(Vector3(201, 0, 0), Vector3.FORWARD, Color.RED)
+	check(first == ImpactEffects.SPLAT and fx.played.size() == 1 and fx.stats.sounds_spaced == 1 and fx.effects.size() == 2
+		and fx.effects[1].kind == &"splash" and int(fx._pools["splash"].next) == 2,
+		"scenery bursts: droplets every time, the splat sound spaced at a high rate (%s, %d spaced)" % [first, fx.stats.sounds_spaced])
+	var basis := ImpactEffects.up_basis(Vector3(0, 0, 2))
+	check(basis.y.is_equal_approx(Vector3.BACK) and is_equal_approx(basis.determinant(), 1.0) and ImpactEffects.up_basis(Vector3.ZERO).y == Vector3.UP,
+		"impact effects: droplets spring along the surface normal (an orthonormal basis, up when degenerate)")
+	var scene := load("res://game/player/player.tscn") as PackedScene
+	var bob := scene.instantiate() as PlayerCharacter
+	bob.setup("fx-bob", false)
+	add_child(bob)
+	bob.global_position = Vector3(220, 0, 0)
+	await get_tree().physics_frame
+	fx._hit_msec = -100000
+	var head := bob.head.global_position
+	fx.character_hit(bob, head + Vector3(0, 0, 0.1), Color.BLUE, true, true)
+	var enemy_head := [fx.played[-1].id, fx.effects[-2].kind, fx.effects[-1].kind]
+	fx.character_hit(bob, head + Vector3(0, 0, 0.1), Color.BLUE, true, false)
+	var friendly := [fx.played.size(), fx.effects[-1].kind]
+	fx._hit_msec = -100000
+	fx.character_hit(bob, bob.global_position + Vector3(0, 1, 0.2), Color.BLUE, false, true)
+	var body_hit: StringName = fx.played[-1].id
+	fx.character_hit(bob, head, Color.BLUE, true, true)
+	var starred_again: StringName = fx.played[-1].id
+	check(enemy_head == [ImpactEffects.HEADSHOT, &"hit_spray", &"head_star"] and friendly == [2, &"hit_spray"] and body_hit == ImpactEffects.HIT
+		and starred_again == ImpactEffects.HEADSHOT and fx.stats.headshots == 2,
+		"character hits: a spray and splat, an enemy headshot's stars and bonk never spaced away, none for a teammate's (%s, %s, %s)" % [enemy_head, friendly, body_hit])
+	WorldSync.players.clear()
+	WorldSync.players["fx-bob"] = bob
+	var at := bob.death_position()
+	fx._on_eliminated("fx-bob", "fx-me", &"hits", 1)
+	var pop: Dictionary = fx.played[-1]
+	fx._on_eliminated("fx-bob", "fx-me", &"void", 2)
+	var star := [fx.effects[-1].kind, fx.played[-1].id]
+	fx._on_eliminated("fx-bob", "", &"lava", 3)
+	var lava := [fx.effects[-2].kind, fx.effects[-1].kind, fx.played[-2].id, fx.played[-1].id]
+	var count := fx.played.size()
+	fx._on_eliminated("fx-me", "fx-bob", &"headshots", 4)
+	var own: Dictionary = fx.played[-1]
+	fx._on_eliminated("fx-me", "", &"void", 5)
+	var own_void: StringName = fx.played[-1].id
+	fx._on_eliminated("fx-gone", "fx-me", &"hits", 6)
+	check(pop.id == ImpactEffects.POP and (pop.position as Vector3).is_equal_approx(at + Vector3.UP) and star == [&"star", ImpactEffects.RINGOUT]
+		and lava == [&"steam", &"ember", ImpactEffects.LAVA, ImpactEffects.POP] and own.id == ImpactEffects.DEATH_SELF and own.position == null
+		and own_void == ImpactEffects.RINGOUT_SELF and fx.played.size() == count + 2,
+		"eliminations: the pop, a void star, lava steam and sizzle; the victim hears its own stinger; nothing for an unknown player (%s, %s, %s, %s)" % [
+		pop.id, star, lava, own.id])
+	fx._on_feedback({type = FeedbackCodec.Type.HIT, other = "fx-bob"})
+	var before := fx.played.size()
+	fx._on_feedback({type = FeedbackCodec.Type.REMOVAL, other = "fx-bob"})
+	check(before == count + 2 and fx.played[-1].id == ImpactEffects.REMOVAL and fx.effects[-1].kind == &"ring"
+		and (fx.effects[-1].position as Vector3).is_equal_approx(bob.global_position + Vector3.UP * 0.15),
+		"removals: the remover sees a cyan ring at the removed enemy's feet and hears its burst; other feedback adds nothing")
+	MatchArena.serial = 7
+	fx.loot_source = func() -> Array:
+		return [{kind = "loose", point = Vector3(1, 0, 1)}, {kind = "treasure", point = Vector3(2, 0, 2)}, {kind = "locker", point = Vector3(3, 0, 3)}]
+	fx._on_collected(7, 1, "fx-me", 100)
+	var treasure: Dictionary = fx.played[-1]
+	var heard := fx.played.size()
+	fx._on_collected(6, 0, "fx-me", 10)
+	fx._on_collected(7, 9, "fx-me", 10)
+	var ignored := fx.played.size() == heard
+	fx._on_collected(7, 2, "fx-me", 40)
+	check(treasure.id == &"loot_treasure" and (treasure.position as Vector3).is_equal_approx(Vector3(2, 0.5, 2)) and ignored
+		and fx.played[-1].id == &"loot_chest" and fx.effects[-1].kind == &"coins" and fx.stats.loot == 2,
+		"loot: glints and its kind's sound where it lay; another arena or a wrong index adds nothing (%s)" % [treasure.id])
+	fx._splat_msec = -100000
+	var played_before := fx.played.size()
+	for i in 100:
+		fx.splash(Vector3(200 + i * 0.1, 0, 0), Vector3.UP, Color.GREEN)
+	check(fx.get_child_count() == nodes and fx.played.size() == played_before + 1,
+		"100 impacts at once: the same pooled nodes and one splat sound (%d nodes, %d sounds)" % [fx.get_child_count(), fx.played.size() - played_before])
+	var projectiles := FileAccess.get_file_as_string("res://game/combat/projectiles.gd")
+	check(projectiles.count("impacts.splash(") == 2 and projectiles.contains("impacts.character_hit("),
+		"projectiles: both scenery paths and every character hit reach the impact effects")
+	MatchArena.serial = saved.serial
+	WorldSync.players.clear()
+	for user: String in saved.players:
+		WorldSync.players[user] = saved.players[user]
+	Online.provider.local_user_id = saved.user
+	fx.queue_free()
+	bob.queue_free()
+
+
+## PBZ-148 (UI-05, GAME.md §14): the kill feed. Each cause has its word and colour style (uncredited
+## falls name the hazard); at most four lines, newest last; the local player is "YOU" in gold; a long
+## name is cut so the line stays left of the clock plate; too little room, or the F3 overlay, hides it;
+## lines fade and go; the HUD feeds every elimination to it; the styles come from the theme.
+func test_kill_feed() -> void:
+	check(KillFeed.tag_of(&"hits", true) == ["KILL", &"FeedKill"] and KillFeed.tag_of(&"headshots", true) == ["HEADSHOTS", &"FeedHead"]
+		and KillFeed.tag_of(&"void", true) == ["RING OUT · VOID", &"FeedRingOut"] and KillFeed.tag_of(&"lava", false) == ["FELL INTO THE LAVA", &"FeedRingOut"],
+		"kill feed: a word per cause, uncredited falls name the hazard")
+	var saved := {roster = Session.roster.duplicate(true), user = Online.provider.local_user_id}
+	Online.provider.local_user_id = "kf-me"
+	Session.roster["kf-me"] = {user_id = "kf-me", name = "Me", order = 0}
+	Session.roster["kf-ann"] = {user_id = "kf-ann", name = "Ann", order = 1}
+	Session.roster["kf-long"] = {user_id = "kf-long", name = "Maximilian Longname The Unstoppable Painter", order = 2}
+	var holder := Control.new()
+	holder.size = Vector2(1152, 648)
+	add_child(holder)
+	var plate := Control.new()
+	plate.position = Vector2(420, 8)
+	plate.size = Vector2(312, 90)
+	holder.add_child(plate)
+	var feed := KillFeed.new()
+	feed.clock_plate = plate
+	holder.add_child(feed)
+	feed.add("kf-ann", "kf-me", &"hits")
+	for i in 4:
+		feed.add("kf-me", "kf-long", &"void")
+	feed.add("kf-ann", "", &"lava")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var last: Dictionary = feed.lines[-1]
+	var long_line: Dictionary = feed.lines[0]
+	var you := long_line.names[1] as Label
+	var rect := Rect2()  # the line's words as laid out
+	for part: Control in (long_line.row as Control).get_children():
+		rect = part.get_global_rect() if rect.size == Vector2.ZERO else rect.merge(part.get_global_rect())
+	var styled := ThemeDB.get_project_theme() != null and ThemeDB.get_project_theme().get_type_variation_base(&"FeedKill") == &"Label" \
+		and ThemeDB.get_project_theme().get_color(&"font_color", &"FeedKill").is_equal_approx(UIPalette.HIT_KILL) \
+		and ThemeDB.get_project_theme().get_color(&"font_color", &"FeedRingOut").is_equal_approx(UIPalette.HIT_RING_OUT)
+	check(feed.lines.size() == KillFeed.MAX_LINES and (last.tag as Label).text == "FELL INTO THE LAVA" and you.text == "YOU"
+		and you.theme_type_variation == &"FeedYou" and (long_line.names[0] as Label).clip_text and feed.visible
+		and rect.end.x <= plate.position.x - KillFeed.GAP + 1.0 and styled,
+		"kill feed: four lines, newest last, YOU in gold, a long name cut left of the clock plate (line ends at %.0f, plate at %.0f; %d lines, %s, %s, clipped %s, shown %s, styled %s)" % [
+		rect.end.x, plate.position.x, feed.lines.size(), (last.tag as Label).text, you.text, (long_line.names[0] as Label).clip_text, feed.visible, styled])
+	feed.covered = true
+	feed._process(0.0)
+	var covered_hidden := not feed.visible
+	feed.covered = false
+	plate.position.x = 120.0
+	feed._process(0.0)
+	var narrow_hidden := not feed.visible
+	plate.position.x = 420.0
+	feed._process(0.0)
+	for line in feed.lines:
+		line.born = Time.get_ticks_msec() - KillFeed.LIFE_MSEC
+	feed._process(0.0)
+	var hud := FileAccess.get_file_as_string("res://ui/hud/match_hud.gd")
+	var source := FileAccess.get_file_as_string("res://ui/hud/kill_feed.gd")
+	check(covered_hidden and narrow_hidden and feed.lines.is_empty() and not feed.visible and hud.contains("kill_feed.add(victim, attacker, cause)")
+		and not source.contains("Color(") and not source.contains("add_theme_color_override"),
+		"kill feed: hidden under F3 and when too narrow, lines fade and go, the HUD feeds it every elimination, no colours of its own")
+	holder.queue_free()
+	Session.roster = saved.roster
+	Online.provider.local_user_id = saved.user

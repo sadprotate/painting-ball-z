@@ -213,10 +213,14 @@ func marks() -> PaintMarks:
 	return _marks if is_instance_valid(_marks) and _marks.is_inside_tree() else null
 
 
-## PBZ-137: a drawn ball ended on world geometry: a splat on static scenery.
+## PBZ-137: a drawn ball ended on world geometry: a splat on static scenery. PBZ-148: droplets and a
+## splat sound on any surface (moving ones too).
 func _on_landed(point: Vector3, normal: Vector3, color: Color, key: String, collider: Object) -> void:
 	if is_instance_valid(_marks) and PaintMarks.paintable(collider):
 		_marks.add_splat(point, normal, color, key)
+	var impacts := ImpactEffects.current()
+	if impacts != null:
+		impacts.splash(point, normal, color)
 
 
 ## Paint colour of a player's balls: the team colour, the FFA player colour, else the default.
@@ -281,6 +285,11 @@ func _on_shot_result(user: String, seq: int, result: Dictionary) -> void:
 	if target != null and target.rig != null and point is Vector3:
 		target.rig.play_action(&"hit", point)
 		CharacterPaint.of(target).add_hit(point, paint_color(user), key)  # PBZ-137
+	if target != null and point is Vector3:  # PBZ-148: the spray and the splat's sound
+		var impacts := ImpactEffects.current()
+		if impacts != null:
+			impacts.character_hit(target, point, paint_color(user), int(result.get("kind", -1)) == ProjectileFlight.Kind.HEAD,
+				Combat.is_enemy(user, target.user_id))
 
 
 ## PBZ-137: a splat where a ball flying along `heading` met the surface at `point` (its normal and
@@ -293,6 +302,9 @@ func _splat_at(point: Vector3, heading: Vector3, color: Color, key: String) -> v
 	var hit := world.get_world_3d().direct_space_state.intersect_ray(query)
 	if not hit.is_empty() and PaintMarks.paintable(hit.collider):
 		_marks.add_splat(hit.position, hit.normal, color, key)
+	var impacts := ImpactEffects.current()
+	if impacts != null and not hit.is_empty():
+		impacts.splash(hit.position, hit.normal, color)  # PBZ-148
 
 
 # --- Host -------------------------------------------------------------------------------------

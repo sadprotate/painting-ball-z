@@ -17,7 +17,8 @@ extends SceneTree
 ## HudPlate (translucent dark plates at the screen edges), HudCaption, HudValue, HudTimer,
 ## HudMoney, HudWarning and the HudBar, HudBarGas and HudBarReload progress bars; PBZ-131 the combat
 ## announcements (Announce, AnnounceHead, AnnounceKill, AnnounceRingOut, AnnounceRemoval,
-## AnnounceAura), PointsLabel, HudStreak and HudBarAura.
+## AnnounceAura), PointsLabel, HudStreak and HudBarAura; PBZ-148: the kill feed (FeedName, FeedYou,
+## FeedKill, FeedHead, FeedRingOut).
 
 const OUT := "res://ui/theme/pbz_theme.tres"
 ## PBZ-130: opacity of the HUD plates (TEXT_DIM captions keep 4.5:1 even over a white sky).
@@ -118,6 +119,12 @@ func _labels(t: Theme, display: Font) -> void:
 		AnnounceRemoval = [display, 46, P.HIT_REMOVAL, 12, Vector2(3, 4)],
 		AnnounceAura = [display, 46, GOLD_LIGHT, 12, Vector2(3, 4)],
 		PointsLabel = [display, 26, GOLD, 7, Vector2(2, 2)],
+		# PBZ-148: the kill feed (names, the local player, and its tag per cause; words differ too).
+		FeedName = [display, 15, TEXT, 4, Vector2(1, 1)],
+		FeedYou = [display, 15, GOLD, 4, Vector2(1, 1)],
+		FeedKill = [display, 15, P.HIT_KILL, 4, Vector2(1, 1)],
+		FeedHead = [display, 15, P.HIT_HEAD, 4, Vector2(1, 1)],
+		FeedRingOut = [display, 15, P.HIT_RING_OUT, 4, Vector2(1, 1)],
 	}
 	for name: String in variations:
 		var v: Array = variations[name]

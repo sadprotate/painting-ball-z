@@ -508,6 +508,9 @@ func show_loot(index: int, on: bool) -> void:
 	var holder := get_node_or_null("Loot")
 	if holder != null and index >= 0 and index < holder.get_child_count():
 		(holder.get_child(index) as Node3D).visible = on
+	var sounds := get_node_or_null("ArenaSounds") as ArenaSounds
+	if sounds != null:
+		sounds.show_loot_hint(index, on)  # PBZ-148: a collected stash stops twinkling
 
 
 func _loot_nodes(record: Dictionary) -> Node3D:

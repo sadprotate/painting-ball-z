@@ -150,7 +150,7 @@ Real EOS delivery: HUMAN TEST REQUIRED.
   - takes one `GameState.host_next_event()` id;
   - calls `WorldSync.eliminate(victim, cause)`: counted in `stats.hit_eliminations`, teleport reason "hits" or "headshots", `player_eliminated(victim, cause)` on the host and on the victim's machine; the victim goes to its fixed assigned spawn and counts down to its respawn there, as after void falls (PBZ-053);
   - is announced to every client with `_rpc_eliminated(event, victim, attacker, cause)` (reliable). Clients check the ids and the cause.
-- Every peer emits `eliminated(victim, attacker, cause, event)`. The HUD shows "Eliminated by …" / "You eliminated …" as placeholder text until the kill feed and announcer (PBZ-148).
+- Every peer emits `eliminated(victim, attacker, cause, event)`. The victim's HUD shows a notice ("Eliminated by …"); every peer's kill feed lists the elimination with its cause (PBZ-148, presentation.md "Kill feed"); the eliminator's banner and confirmation are HitFeedbackView's (PBZ-131, PBZ-148).
 - Any elimination of a player (hits or void) and its departure (`WorldSync.player_removed`) end the chains aimed at it and its own (`AccuracyChains.end_player`). A second attacker's unfinished chain therefore cannot carry into the next life.
 - `WorldSync.eliminate_void` now goes through the same `eliminate(user, cause)` path (`ELIMINATION_REASONS`: "void", "hits", "headshots").
 
@@ -261,7 +261,7 @@ Real EOS and how knockback feels: HUMAN TEST REQUIRED.
   - the attacker is credited if still an opponent and in the session (`Session.roster`, reserved players included);
   - one `GameState` event per death; announced to every peer by `_rpc_eliminated` (the attacker may be "" for an environmental cause); `eliminated(victim, attacker, cause, event)` on every peer.
 - Stats: `attributed`, `attributions_cleared`, `environmental`, `environmental_credited`; F3 "environmental (credited)", "attributions (cleared)".
-- HUD (placeholder until PBZ-148): "X knocked you into the void." / "You fell into the void." / "You knocked X into the void." (PBZ-099: "the lava" for lava) The former owner-side void notice from `WorldSync.player_eliminated` is gone, so each death gives one notice.
+- HUD: the victim's notice "X knocked you into the void." / "You fell into the void." (PBZ-099: "the lava" for lava); PBZ-148: every peer's kill feed "X RING OUT · VOID Y" / "Y FELL INTO THE VOID", a star flash where the player fell out (ImpactEffects). The former owner-side void notice from `WorldSync.player_eliminated` is gone, so each death gives one notice.
 - Attribution is transient like the chains: reset with the match world and at a host change. A fall in progress during a migration then becomes uncredited, never wrongly credited (documented safe reconciliation; the recovery tasks, M07, verify it).
 - A respawning player (PBZ-053) is neither hit nor pushed. Spawn protection (PBZ-055, match.md "Spawn protection") blocks other players' pushes, so a protected player cannot be attributed, and a hazard death during protection is uncredited (`_environmental_death`).
 
@@ -292,7 +292,7 @@ Long real falls through generated arenas, hazards and portals: M05/M06 tasks (la
 - **Elimination.** `WorldSync.eliminate_hazard(user, hazard)` → `eliminate(user, kind)`, with the hazard's kind (&"lava") as the cause and teleport reason. The kinds are `WorldSync.HAZARD_REASONS` (= `HazardKit.KINDS`), part of `ELIMINATION_REASONS`, so the owner treats the teleport as a death (new life, `player_eliminated`).
 - **One death per contact.** The teleport to the spawn makes the dying body's later states stale (old teleport sequence), and a respawning player cannot die again.
 - **Credit.** `Combat._on_player_eliminated` gives every cause in `ENVIRONMENTAL_CAUSES` (&"void", &"lava") to `_environmental_death`. It credits the attribution if the attacker is still an opponent in the session and the victim was not protected, and records one ENVIRONMENTAL_ELIMINATION score event ("RING OUT" in the feedback stream, a ring-out in the ledger). One event is announced to every peer; `Combat.CAUSES` accepts &"lava" in announcements.
-- **Notice.** HUD placeholder until PBZ-148: "You fell into the lava." / "X knocked you into the lava." (`MatchHud.HAZARD_PLACES`).
+- **Notice.** The victim's HUD notice: "You fell into the lava." / "X knocked you into the lava." (`MatchHud.HAZARD_PLACES`); PBZ-148: the kill feed's "RING OUT · LAVA" / "FELL INTO THE LAVA", and steam, embers and a sizzle where the player fell in (ImpactEffects).
 - **Diagnostics.** `WorldSync.stats.hazard_eliminations`, apart from `void_eliminations` and `hit_eliminations`; the log names the pool ("fell into lava (lava0)").
 - Nothing new is replicated or recovered: the pools are part of the arena's definition. Death, attribution and respawn use the existing sections and their documented host-change behaviour.
 
@@ -315,9 +315,9 @@ Long real falls through generated arenas, hazards and portals: M05/M06 tasks (la
 - **Feet in the volume, on the host.** Lava resolution is a position class of the states the host already validates, like the void: no physics area, no client report to trust, and the same plausibility checks apply. At 20 states per second a walking player is caught within 0.4 m of the edge, inside every pool (at least 2.5 m radius). A long fast leap that crosses a pool between two states is treated as a jump over it.
 - **Point tests, not swept segments.** A straight segment between two states would cut under a jump's arc and could kill a player who jumped over the edge.
 - **The hazard kind is the cause.** Later lethal surfaces need only a `HazardKit` kind, an entry in `HAZARD_REASONS`, `ENVIRONMENTAL_CAUSES` and `CAUSES`, and a notice place. The unit test checks that they stay in step.
-- **"RING OUT" for every credited environmental kill** in the feedback stream and ledger. A cause-specific kill feed belongs to PBZ-148.
+- **"RING OUT" for every credited environmental kill** in the feedback stream and ledger. The kill feed names the cause (PBZ-148: RING OUT · VOID, RING OUT · LAVA).
 
-**Outstanding:** lava death sound (M09 audio; the lava look is PBZ-180), the kill feed's cause wording (PBZ-148); the fairness of the 0.3 m lethal height in play: HUMAN TEST REQUIRED; real EOS: HUMAN TEST REQUIRED.
+**Outstanding:** the fairness of the 0.3 m lethal height in play: HUMAN TEST REQUIRED; real EOS: HUMAN TEST REQUIRED.
 
 ## Score events (PBZ-050)
 
@@ -373,7 +373,7 @@ Objective seconds send nothing. Every chain that ends sends CHAIN_END to its own
 
 **Delivery:** the host's own records at once; the others batched per frame to their player (`_rpc_feedback`, reliable, 10-byte `FeedbackCodec` records, at most 100 per packet = 1008 bytes encoded). Clients deliver each score event once (a repeated event id is dropped, `stats.duplicates`); chain ends always. Unknown players and malformed batches are refused (`stats.unknown`, `stats.bad`). `CombatFeedback.feedback(entry)` gives the local presentation {type, flags, other (user id), hits, heads, count, points, event}.
 
-**Presentation (PBZ-131 arcade presentation, presentation.md "Combat feedback"; final sounds with the audio production, PBZ-148/149):**
+**Presentation (PBZ-131 arcade presentation, presentation.md "Combat feedback"; final sounds PBZ-148 (the confirmations and ImpactEffects), announcer PBZ-149):**
 - hitmarkers around the crosshair, distinct in shape and colour (GAME.md §15: white body, gold headshot, red elimination, never colour alone; `UIPalette.HIT_*`): body short white ticks (180 ms); headshot longer gold ticks with cardinal marks (260 ms); kill long red strokes in a ring with a burst of rays (480 ms); ring-out orange strokes in a dashed ring with a burst; removal cyan strokes in a square; each punches in larger for 90 ms;
 - a "+N" pop-up beside the crosshair that rises and fades (points of events within 700 ms add up);
 - the consecutive-hit counter under the crosshair while a chain lives: a `ChainMeter` (a cell per hit, a diamond per headshot; limits from BalanceConfig) over "Chain 3/5 · Heads 1/3 · Bob"; hidden with the crosshair while a menu, dialog or the chat owns the input;

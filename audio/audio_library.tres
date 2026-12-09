@@ -70,6 +70,19 @@
 [ext_resource type="AudioStream" path="res://audio/streams/move_dodge.tres" id="60_s5jj1"]
 [ext_resource type="AudioStream" path="res://audio/streams/move_step_ice.tres" id="61_kipy2"]
 [ext_resource type="AudioStream" path="res://audio/streams/move_step_crumble.tres" id="62_qh01x"]
+[ext_resource type="AudioStream" path="res://assets/audio/feedback/death_self.wav" id="63_j0810"]
+[ext_resource type="AudioStream" path="res://assets/audio/feedback/ringout_self.wav" id="64_hbv4a"]
+[ext_resource type="AudioStream" path="res://assets/audio/impact/elim_pop.wav" id="65_4ne1k"]
+[ext_resource type="AudioStream" path="res://assets/audio/impact/ringout_star.wav" id="66_ww1x5"]
+[ext_resource type="AudioStream" path="res://assets/audio/impact/lava_sizzle.wav" id="67_1h7uv"]
+[ext_resource type="AudioStream" path="res://assets/audio/impact/removal_burst.wav" id="68_hbt7v"]
+[ext_resource type="AudioStream" path="res://assets/audio/impact/loot_coins.wav" id="69_j73om"]
+[ext_resource type="AudioStream" path="res://assets/audio/impact/loot_chest.wav" id="70_s5jj1"]
+[ext_resource type="AudioStream" path="res://assets/audio/impact/loot_treasure.wav" id="71_kipy2"]
+[ext_resource type="AudioStream" path="res://assets/audio/impact/loot_stash_hint.wav" id="72_qh01x"]
+[ext_resource type="AudioStream" path="res://audio/streams/paint_splat.tres" id="73_f3bqd"]
+[ext_resource type="AudioStream" path="res://audio/streams/paint_hit.tres" id="74_1vcir"]
+[ext_resource type="AudioStream" path="res://audio/streams/paint_headshot.tres" id="75_bwxnn"]
 
 [resource]
 script = ExtResource("1")
@@ -91,8 +104,10 @@ extra = Dictionary[StringName, AudioStream]({
 &"cinematic_music": ExtResource("28_ihyf1"),
 &"combat_music_a": ExtResource("26_m1mco"),
 &"combat_music_b": ExtResource("27_f0ujs"),
+&"death_self": ExtResource("63_j0810"),
 &"door_close": ExtResource("12_m1mco"),
 &"door_open": ExtResource("11_eg01u"),
+&"elim_pop": ExtResource("65_4ne1k"),
 &"emitter_hum": ExtResource("15_7cl0v"),
 &"endless_music": ExtResource("32_62dba"),
 &"env_fan_loop": ExtResource("55_4ne1k"),
@@ -115,7 +130,12 @@ extra = Dictionary[StringName, AudioStream]({
 &"jump": ExtResource("3_7s8xb"),
 &"land_concrete": ExtResource("1_fmk5k"),
 &"land_metal": ExtResource("2_jyhnp"),
+&"lava_sizzle": ExtResource("67_1h7uv"),
 &"lobby_music": ExtResource("25_eg01u"),
+&"loot_chest": ExtResource("70_s5jj1"),
+&"loot_coins": ExtResource("69_j73om"),
+&"loot_stash_hint": ExtResource("72_qh01x"),
+&"loot_treasure": ExtResource("71_kipy2"),
 &"marker_dry": ExtResource("33_p0amt"),
 &"marker_fire_air": ExtResource("39_u8njh"),
 &"marker_fire_co2": ExtResource("38_a4e4f"),
@@ -137,6 +157,12 @@ extra = Dictionary[StringName, AudioStream]({
 &"move_step_ice": ExtResource("61_kipy2"),
 &"move_water_enter": ExtResource("49_hmo0d"),
 &"move_water_exit": ExtResource("50_6fjsh"),
+&"paint_headshot": ExtResource("75_bwxnn"),
+&"paint_hit": ExtResource("74_1vcir"),
+&"paint_splat": ExtResource("73_f3bqd"),
+&"removal_burst": ExtResource("68_hbt7v"),
+&"ringout_self": ExtResource("64_hbv4a"),
+&"ringout_star": ExtResource("66_ww1x5"),
 &"round_results_music": ExtResource("29_innq0"),
 &"shop_music": ExtResource("30_diwbw"),
 &"step_concrete": ExtResource("16_ihyf1"),

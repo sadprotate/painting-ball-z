@@ -171,7 +171,7 @@ godot --headless --path . -s tools/art/build_theme.gd -- --profile=dev8 --provid
 - The power streak's counter lives in the score plate (a bar to the next tier), the accuracy chain's under the crosshair: GAME.md §5 keeps them independent, and only the chain matters while aiming.
 - No reduced-motion setting: the punches are 0.18 s scale changes and nothing flashes or shakes the screen.
 
-**Outstanding checks:** PBZ-131: the feedback as drawn by the GPU and its feel under fire (marker punch, bursts, banner timing) NOT RUN headless; readability and feel: HUMAN TEST REQUIRED (UI-05). Final sounds and announcer voices: PBZ-148, PBZ-149.
+**Outstanding checks:** PBZ-131: the feedback as drawn by the GPU and its feel under fire (marker punch, bursts, banner timing) NOT RUN headless; readability and feel: HUMAN TEST REQUIRED (UI-05). Final sounds: PBZ-148 ("Impact, elimination and loot effects", audio.md "Impact and feedback sounds"); announcer voices: PBZ-149.
 
 ## Power auras (PBZ-132)
 
@@ -818,12 +818,43 @@ Presentation only: everything reads replicated state (MatchPhases, MatchArena, S
 
 **Outstanding checks:** PBZ-180: the GPU look of every biome's dressing, the feature shaders and models (shader compilation on the GPU, readability, density, sway, sorting of the transparent water, mist and chevrons) and the frame-time cost of the scatter are NOT RUN here (headless only; PBZ-158 profiles the load). Look and density: HUMAN TEST REQUIRED.
 
+## Impact, elimination and loot effects (PBZ-148)
+
+**Purpose (GAME.md §13.1, §14, §15, ART_DIRECTION.md §9, §10, UI-05):** every impact, elimination, ring-out, objective removal and loot pickup has its own visible and audible effect in the world, distinct in shape and word as well as colour, and bounded under sustained fire.
+
+**Code:** `game/combat/impact_effects.gd` (`ImpactEffects`, one per match world, `MatchWorld.impact_effects`), new burst kinds and `pooled_emitter` in `game/player/movement_effects.gd`, the calls in `game/combat/projectiles.gd`; sounds: audio.md "Impact and feedback sounds".
+
+| Event | Effect (every peer unless noted) |
+| --- | --- |
+| Ball on scenery | droplets springing off the surface along its normal in the shooter's paint colour (pooled `splash`, 8 particles), beside PBZ-137's splat decal |
+| Ball on a character | paint spraying away from the body in the shooter's colour (pooled `hit_spray`, 14), beside PBZ-137's splat on the body and PBZ-134's flinch; an enemy headshot adds a burst of little gold stars (pooled `head_star`) |
+| Elimination | PBZ-134's paint burst and the stickman popping away (other peers), now with its sound |
+| Void ring-out | a bright orange star flash where the player fell out (`star` burst: sparks flung in every direction, slowing) |
+| Lava | white steam billowing up and glowing embers thrown out where the player fell in (`steam`, `ember`), beside the pop |
+| Objective removal | a flat cyan ring of sparks racing outward around the removed enemy's feet (`ring`), on the remover's peer (the removal is the remover's own feedback; nothing is sent for it) |
+| Loot pickup | gold glints tossed up from the item and falling back (`coins`), more for chests and the treasure |
+
+Rapid impacts reuse a fixed pool of one-shot emitters per kind (`SPLASH_POOL` 10, `HIT_POOL` 8, `STAR_POOL` 6, fired again with `restart()`, their particle counts scaled by the Effects setting), so sustained fire creates no nodes; the rarer bursts go through `MovementEffects.burst` and its `MAX_BURSTS` budget.
+
+**Kill feed (`ui/hud/kill_feed.gd`, `KillFeed`, in `MatchHud`):** every elimination of the match in the top left corner on every peer, from `Combat.eliminated`: "Ann KILL Bob", "Ann HEADSHOTS Bob", "Ann RING OUT · LAVA Bob", "Bob FELL INTO THE VOID" when nobody is credited. The cause is a word in its feedback colour (`FeedKill` red, `FeedHead` gold, `FeedRingOut` orange; theme variations from `tools/art/build_theme.gd`), the local player is "YOU" in gold (`FeedYou`), names `FeedName`. At most 4 lines, newest at the bottom, each fading after 6 s. It sits under the FPS and ping lines when those show and hides under the F3 overlay; it stays left of the clock plate (long names are cut with an ellipsis to their share of the room) and hides when the window leaves it less than 140 px. The victim's own notice under the clock plate stays.
+
+**Tests (PBZ-148):** unit `test_impact_effects` and `test_kill_feed` (a word and style per cause, four lines with the newest last, YOU in gold, a long name cut left of the clock plate, hidden under F3 and when too narrow, lines fading out, every elimination fed by the HUD, no colours of its own, the theme's styles) → PASS. `ui_layout_probe` "HUD plates apart" now fills the feed with four long lines: apart from the plates, chat, banner and chain at all 7 window shapes (it may hide only when the room is under its minimum) → PASS; the probe now lays out the chain meter as in play before measuring (its own processing is paused there, which left the meter at the corner where the feed now is).
+
+**Decisions:** PBZ-148:
+- **Pooled emitters for impacts, one-shot bursts for rare events.** Impacts can arrive at well over a hundred a second with eight markers; reusing a few emitters bounds both the nodes and the particles, and a reused emitter cut short by the next impact is invisible in a spray. Eliminations, removals and loot are rare and keep the shared burst budget.
+- **The removal effect only for the remover.** The removal is credited by the host and announced only to its actor (CombatFeedback); the knockback itself is visible to everyone. A message for others' removals would add wire traffic for a cosmetic.
+- **The victim hears a stinger instead of the world sound** of its own death: its view leaves for the respawn view at once, and a 2D cue says plainly what happened.
+- **A kill feed** for everyone's eliminations, named by cause (combat.md deferred its wording to this task). Top left keeps the centre clear for aiming; words, not colour alone.
+
+**Outstanding checks:** PBZ-148: the effects as drawn by the GPU (droplet and spray size, star flash, steam, ring, glints) and the kill feed on screen NOT RUN (headless only); readability under sustained fire and the sounds: HUMAN TEST REQUIRED (UI-05, UI-09).
+
 ## Asset provenance
 
 | Asset | Origin | Licence |
 | --- | --- | --- |
 | `game/look/*.gdshader`, biome palettes (`BiomeLooks`) | Written for Painting Ball Z during PBZ-083 (no external sources, no textures) | Project-owned |
 | `game/look/toon_character.gdshader`, `game/player/model/*` (character and equipment meshes, colours) | Written for Painting Ball Z during PBZ-133 after the owner's character and equipment concept sheets (procedural geometry; no external sources, no textures) | Project-owned |
+| Feedback and impact sounds `assets/audio/feedback/{hit_body,hit_head,hit_kill,hit_ringout,hit_removal,death_self,ringout_self}.wav`, `assets/audio/impact/*.wav` (paint splats, hits and headshots, elimination pop, ring-out star, lava sizzle, removal burst, loot pickups, stash twinkle), `ImpactEffects`, `KillFeed` | Synthesized for Painting Ball Z during PBZ-148 by `tools/audio/make_sfx.py` (numpy, scipy): noise, filtered transients, resonances, sweeps, bells and envelopes computed in code; no samples, recordings or third-party material (audio.md "Generated assets"); code written for the project | Project-owned |
 | Movement and environment sounds `assets/audio/movement/*.wav` (jumps, dodges, slide, landings, ice and crumble steps, water), `assets/audio/environment/env_*.wav` (launch pad, portal whoosh and hum, wind, fan, platform, lava, collapsing tiles), `PlayerSounds`, `ArenaSounds` | Synthesized for Painting Ball Z during PBZ-147 by `tools/audio/make_sfx.py` (numpy, scipy): noise, filtered transients, resonances, sweeps and envelopes computed in code; no samples, recordings or third-party material (audio.md "Generated assets") | Project-owned |
 | Marker sounds `assets/audio/marker/*.wav` (shots CO2 and air, dry fire, gas out, reload pour and snap, gas refill), `MarkerSounds` | Synthesized for Painting Ball Z during PBZ-146 by `tools/audio/make_sfx.py` (numpy, scipy): noise, filtered transients, resonances, sweeps and envelopes computed in code; no samples, recordings or third-party material (audio.md "Generated assets") | Project-owned |
 | Music: `menu_theme.ogg` "Paint the Sky", `lobby_theme.ogg` "Warm-Up Lap", `combat_a.ogg` "Splat Rush", `combat_b.ogg` "Z Burst" (PBZ-144); `cinematic.ogg` "Showdown Horizon", `round_results.ogg` "Score Check", `shop_theme.ogg` "Upgrade Bounce", `victory.ogg` "Champion Splash", `endless.ogg` "Infinite Splatter" (PBZ-145) (`assets/audio/music/`), `MusicDirector` | Composed and synthesized for Painting Ball Z during PBZ-144 and PBZ-145 by `tools/audio/make_music.py` (numpy, scipy, FFmpeg libvorbis): melodies, progressions, arrangements and every sound computed in code; no samples, recordings, vocals, presets or third-party material (audio.md "Music") | Project-owned |

@@ -56,6 +56,8 @@ var respawn: RespawnCues
 var status: HudStatus
 ## PBZ-057: hitmarkers, chain counter, point pop-ups and announcements.
 var feedback: HitFeedbackView
+## PBZ-148: every elimination of the match, top left.
+var kill_feed: KillFeed
 ## PBZ-138: the loading screen between rounds and the start countdown.
 var loading: ArenaLoadingPanel
 var _countdown: Label
@@ -82,6 +84,9 @@ func _ready() -> void:
 
 	status = HudStatus.new()
 	add_child(status)
+	kill_feed = KillFeed.new()
+	kill_feed.clock_plate = status._clock_plate
+	add_child(kill_feed)
 	loading = ArenaLoadingPanel.new()
 	loading.visible = false
 	add_child(loading)
@@ -133,6 +138,9 @@ func _process(delta: float) -> void:
 		_indicator_timer = INDICATOR_REFRESH_SEC
 		_indicators.text = indicator_text()
 	_indicators.visible = _indicators.text != "" and not DiagnosticsOverlay.shown
+	# PBZ-148: the kill feed under the FPS and ping lines, hidden with them under F3.
+	kill_feed.position.y = _indicators.position.y + _indicators.size.y + 4.0 if _indicators.visible else float(KillFeed.TOP)
+	kill_feed.covered = DiagnosticsOverlay.shown
 	var prompt := player.interaction_prompt if player and aiming else ""
 	_crosshair.active = prompt != ""
 	_crosshair.queue_redraw()
@@ -233,10 +241,11 @@ func _on_player_recovered(user_id: String, reason: String) -> void:
 const HAZARD_PLACES := {&"void": "the void", &"lava": "the lava"}
 
 
-## PBZ-041/049: gameplay eliminations of the local player (placeholder text until the kill feed and
-## announcer, PBZ-148); environmental deaths name the credited opponent, if any, and (PBZ-099) the
-## hazard.
+## PBZ-041/049: gameplay eliminations of the local player as a notice; environmental deaths name the
+## credited opponent, if any, and (PBZ-099) the hazard. PBZ-148: every elimination also enters the
+## kill feed.
 func _on_combat_elimination(victim: String, attacker: String, cause: StringName, _event: int) -> void:
+	kill_feed.add(victim, attacker, cause)
 	var me := Session.local_user_id()
 	var environmental := cause in Combat.ENVIRONMENTAL_CAUSES
 	if victim == me:

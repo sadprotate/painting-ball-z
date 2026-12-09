@@ -313,7 +313,8 @@ func _collect_focusable(node: Node, out: Array[Control]) -> void:
 
 
 ## PBZ-130: the HUD's plates, the open chat and the warning line never cover each other; PBZ-131:
-## nor do the longest announcement banner (with a name) and the chain meter. With the chat open the
+## nor do the longest announcement banner (with a name) and the chain meter; PBZ-148: nor does a full
+## kill feed with long names (or it hides when the window is too narrow). With the chat open the
 ## aiming aids under the crosshair (warning, chain) hide; with it closed they show apart from the rest.
 func _check_hud_overlap(size_label: String, hud: MatchHud) -> void:
 	var st := hud.status
@@ -327,16 +328,30 @@ func _check_hud_overlap(size_label: String, hud: MatchHud) -> void:
 	fb.announcer.chain_heads = 2
 	fb._show_banner()
 	fb._show_chain()
+	var me := Session.local_user_id()
+	var roster_saved := Session.roster.duplicate(true)
+	Session.roster["probe-long"] = {user_id = "probe-long", name = "Maximilian Longname", order = 90}
+	hud.kill_feed.clear()
+	for i in KillFeed.MAX_LINES:
+		hud.kill_feed.add(me if i % 2 == 0 else "probe-long", "probe-long" if i % 2 == 0 else me, [&"hits", &"headshots", &"void", &"lava"][i])
 	await get_tree().create_timer(HitFeedbackView.PUNCH_SEC + 0.1).timeout
-	var bad := _apart({clock = st._clock_plate, score = st._score_plate, gear = st._gear_plate, move = st._move_plate, chat = hud.chat,
-		banner = fb._banner})
+	var parts := {clock = st._clock_plate, score = st._score_plate, gear = st._gear_plate, move = st._move_plate, chat = hud.chat,
+		banner = fb._banner}
+	_with_feed(parts, hud.kill_feed)
+	var bad := _apart(parts)
+	bad.append_array(_feed_problems(hud.kill_feed))
 	if st.warning.is_visible_in_tree() or fb._chain_box.is_visible_in_tree():
 		bad.append("warning or chain shown while the chat is open")
 	hud.chat.close()
 	await get_tree().process_frame
 	await get_tree().process_frame
-	bad.append_array(_apart({clock = st._clock_plate, score = st._score_plate, gear = st._gear_plate, move = st._move_plate,
-		warning = st.warning, banner = fb._banner, chain = fb._chain_box}))
+	fb._show_chain()  # laid out as in play (this view's own processing is paused here; PBZ-148: the feed is top left)
+	var closed := {clock = st._clock_plate, score = st._score_plate, gear = st._gear_plate, move = st._move_plate,
+		warning = st.warning, banner = fb._banner, chain = fb._chain_box}
+	_with_feed(closed, hud.kill_feed)
+	bad.append_array(_apart(closed))
+	hud.kill_feed.clear()
+	Session.roster = roster_saved
 	hud.chat.open()
 	fb.announcer.reset()
 	fb._show_banner()
@@ -544,6 +559,22 @@ func _check_seed_screens_once(size_label: String, controller: bool) -> void:
 
 
 ## The names of the parts in `parts` that are hidden or cover another part.
+## PBZ-148: the kill feed joins `parts` while it shows (it hides itself only when the window leaves
+## it too little room, _feed_problems).
+static func _with_feed(parts: Dictionary, feed: KillFeed) -> void:
+	if feed.visible:
+		parts["feed"] = feed
+
+
+static func _feed_problems(feed: KillFeed) -> PackedStringArray:
+	var bad := PackedStringArray()
+	if not feed.visible and feed.room() >= KillFeed.MIN_WIDTH:
+		bad.append("kill feed hidden with %.0f px of room" % feed.room())
+	elif feed.visible and feed.get_global_rect().end.x > feed.get_viewport_rect().size.x:
+		bad.append("kill feed beyond the window")
+	return bad
+
+
 func _apart(parts: Dictionary) -> PackedStringArray:
 	var names := parts.keys()
 	var bad := PackedStringArray()

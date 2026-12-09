@@ -215,7 +215,8 @@ Each peer computes it; nothing extra is sent. A rider's state carries the arena 
 - It cannot die again: `WorldSync.eliminate` refuses (`stats.respawning_deaths`).
 - Presentation (PBZ-134, presentation.md "Animation and movement effects"): other peers see a paint burst and the stickman popping away where it died (`PlayerCharacter.death_position`, not for the void); the owner's first-person marker stays lowered during the countdown and rises at the new life.
 - Its character blinks (`BLINK_HZ`, 6 Hz).
-- The owner's HUD shows "Respawning in 3", "2", "1", then "GO" (placeholder above the centre until PBZ-148). It never shows 0: a client's clock may reach the end a moment before the host's respawn arrives.
+- The owner sees its spawn from the spawn's respawn view with its own character blinking there, a draining ring around "3", "2", "1" and then "GO!" (PBZ-139, presentation.md "Respawn and protection cues"). It never shows 0: a client's clock may reach the end a moment before the host's respawn arrives. `Respawns.hud_text()` gives the same count in words ("Respawning in 3" … "GO"; the e2e duels read it).
+- PBZ-139: when the owner's hold begins, its jumps are full again (`PlayerCharacter.set_respawning`). A physics tick between the death's teleport and the countdown message could otherwise show one jump charge too few until the player landed after the respawn.
 
 **Ends without a respawn:** a new arena (everyone begins a new life there), a match launch or restart, a return to the lobby, a departure from the roster. A reserved (away) player's countdown runs on and it respawns while away.
 
@@ -298,7 +299,7 @@ Each peer computes it; nothing extra is sent. A rider's state carries the arena 
 - Until it ends the player neither scores nor contests an objective zone (objectives ask `Respawns.is_protected`, M06) and may collect loot (owner decision, GAME.md §11).
 - A frozen session ends no protection until the freeze ends.
 
-**Presentation (placeholders until the art and HUD tasks):** other players see a translucent light-blue shell around the character (`PlayerCharacter.set_protected`, `ProtectionShell`); the owner sees "Protected 3", 2, 1 under the respawn line (`Respawns.protection_text()`), never 0, hidden at once when it fires (predicted from `Markers.local_shot`; the host's confirmation follows within the round trip).
+**Presentation (PBZ-139, presentation.md "Respawn and protection cues"):** other players see a shield around the character (`PlayerCharacter.set_protected`, `ProtectionShell`, `protection_shield.gdshader`), flickering in its last second and popping in sparkles when it ends (not at a death). The owner sees a badge above the crosshair, "PROTECTED 3", 2, 1 with a draining bar and "Firing ends it", and the screen's edges glow cyan. It never shows 0 and hides at once when the owner fires (predicted from `Markers.local_shot`; the host's confirmation follows within the round trip). `Respawns.protection_text()` gives the same line in words ("Protected 3").
 
 **Authority and replication:** in the `respawns` message and section, `p {user: ms left}` beside the countdowns; clients keep each end in their own clock and follow every publication (start, early end, expiry). A new host keeps its own estimate and takes a newer capture's protections only for players its replica did not have.
 

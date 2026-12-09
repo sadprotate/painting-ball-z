@@ -33,7 +33,8 @@ extends GameSystem
 ## (Objectives asks `is_protected`, PBZ-106) and may collect loot. Shown on every peer: a translucent
 ## shell on the character (PlayerCharacter.set_protected; not in the owner's own first-person view)
 ## and the owner's HUD line "Protected 3" … 1, hidden at once when the owner fires (predicted from
-## Markers.local_shot).
+## Markers.local_shot). PBZ-139: the shield's look and its flicker in the last second (set here every
+## frame), and the owner's respawn view, countdown ring and protection badge (RespawnCues).
 ##
 ## Replication (GameSystem, reliable): {n serial, u {user: ms left}, p {user: ms of protection left}}
 ## at every change; clients keep the ends in their own clock. Recovery: section "respawns" (after
@@ -194,6 +195,32 @@ func protection_left_ms(user: String) -> int:
 	return maxi(0, int(protected_until.get(user, Time.get_ticks_msec())) - Time.get_ticks_msec())
 
 
+## PBZ-139: the local player's countdown in whole seconds (3, 2, 1; never 0: a client's clock may
+## reach the end a moment before the host's respawn arrives), 0 when it is not counting down.
+func local_seconds() -> int:
+	var me := Session.local_user_id()
+	return maxi(1, ceili(left_ms(me) / 1000.0)) if counting.has(me) else 0
+
+
+## PBZ-139: "GO" shows after the local player's respawn (GO_SECONDS).
+func go_shown() -> bool:
+	return Time.get_ticks_msec() < _go_until
+
+
+## PBZ-139: the blink phase of respawning characters (true = shown), shared by the HUD's countdown.
+func blink_on() -> bool:
+	return _blink_on
+
+
+## PBZ-139: the share (0–1) of the local player's protection left; 0 when it is not protected or
+## has fired (predicted, like the HUD line).
+func local_protection_share() -> float:
+	var me := Session.local_user_id()
+	if not protected_until.has(me) or _fired_local:
+		return 0.0
+	return clampf(float(protection_left_ms(me)) / float(maxi(1, protection_ms())), 0.0, 1.0)
+
+
 ## The configured countdown (ms; developer test timings may change it: "respawn").
 func countdown_ms() -> int:
 	return roundi(MatchPhases.timing("respawn", Balance.active().respawn_seconds) * 1000.0)
@@ -291,6 +318,10 @@ func _process(_delta: float) -> void:
 			var player := WorldSync.players.get(user) as PlayerCharacter
 			if player != null and player.rig != null:
 				player.rig.visible = blink
+	for user: String in protected_until:  # PBZ-139: the shield flickers in its last second
+		var shielded := WorldSync.players.get(user) as PlayerCharacter
+		if shielded != null:
+			shielded.set_protection_left(protection_left_ms(user) / 1000.0)
 
 
 func _respawn(user: String) -> void:

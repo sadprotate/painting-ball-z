@@ -9,7 +9,10 @@ extends Control
 ## PBZ-036: a placeholder CO2 vapour obstruction (soft white cloud on the muzzle side, lower right)
 ## follows the local player's VaporCloud; the final cloud is PBZ-136. It never hides the crosshair
 ## and never affects aiming.
-## PBZ-053: the respawn countdown above the centre ("Respawning in 3", 2, 1, "GO"; Respawns.hud_text).
+## PBZ-053: the respawn countdown above the centre. PBZ-139: RespawnCues: the view at the player's
+## fixed spawn with its own character blinking (RespawnCamera), a draining ring around "3", "2", "1",
+## "GO!", then the spawn protection badge and the screen's cyan edges; crosshair and aiming aids hide
+## while the respawn view shows.
 ## PBZ-057: hit feedback (HitFeedbackView: hitmarkers, chain counter, point pop-ups, announcements,
 ## their sounds, tier announcements and the first-person aura edge glow).
 ## PBZ-107: the notice "The hill moved!" when a moving hill moves.
@@ -44,8 +47,8 @@ var _voice: Label
 var _notice_left := 0.0
 var _indicators: Label
 var _indicator_timer := 0.0
-var _respawn: Label
-var _protection: Label
+## PBZ-139: the respawn countdown and protection cues (and the respawn view).
+var respawn: RespawnCues
 ## PBZ-130: the status plates (round, clock, scores, aura, money, objectives, ammunition, charges).
 var status: HudStatus
 ## PBZ-057: hitmarkers, chain counter, point pop-ups and announcements.
@@ -62,6 +65,8 @@ func _ready() -> void:
 	_vapor.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_vapor.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_vapor)
+	respawn = RespawnCues.new()  # PBZ-139: under the plates (its edge bands never cover them)
+	add_child(respawn)
 	_crosshair = _Crosshair.new()
 	_crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	add_child(_crosshair)
@@ -78,8 +83,6 @@ func _ready() -> void:
 	loading.visible = false
 	add_child(loading)
 	_countdown = _centered_label(&"Announce", Vector2(0, -60))
-	_respawn = _centered_label(&"TitleLabel", Vector2(0, -120))
-	_protection = _centered_label(&"", Vector2(0, -80))
 	_prompt = _centered_label(&"", Vector2(0, 26))
 	_notice = _centered_label(&"", Vector2(0, 0))
 	_notice.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
@@ -118,21 +121,20 @@ func _process(delta: float) -> void:
 	var player := WorldSync.local_player()
 	_vapor.set_intensity(player.vapor_intensity() if player != null else 0.0)
 	var input_active := App.instance != null and App.instance.gameplay_input_allowed()
-	_crosshair.visible = input_active and player != null and bool(Settings.get_setting("gameplay/show_crosshair"))
-	status.set_aim_aids(input_active)  # PBZ-131: the warning and chain under the crosshair hide with it
-	feedback.set_aim_aids(input_active)
+	var aiming := input_active and respawn.camera == null  # PBZ-139: not while the respawn view shows
+	_crosshair.visible = aiming and player != null and bool(Settings.get_setting("gameplay/show_crosshair"))
+	status.set_aim_aids(aiming)  # PBZ-131: the warning and chain under the crosshair hide with it
+	feedback.set_aim_aids(aiming)
 	_indicator_timer -= delta
 	if _indicator_timer <= 0.0:
 		_indicator_timer = INDICATOR_REFRESH_SEC
 		_indicators.text = indicator_text()
 	_indicators.visible = _indicators.text != "" and not DiagnosticsOverlay.shown
-	var prompt := player.interaction_prompt if player and input_active else ""
+	var prompt := player.interaction_prompt if player and aiming else ""
 	_crosshair.active = prompt != ""
 	_crosshair.queue_redraw()
 	_prompt.text = "[%s]  %s" % [PlayerInput.action_label(&"interact"), prompt] if prompt != "" else ""
 	_voice.text = _voice_text()
-	_respawn.text = Respawns.hud_text()
-	_protection.text = Respawns.protection_text()
 	if _notice_left > 0.0:
 		_notice_left -= delta
 		_notice.modulate.a = clampf(_notice_left / 0.6, 0.0, 1.0)

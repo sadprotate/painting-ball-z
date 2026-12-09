@@ -388,6 +388,59 @@ Flame height (share of the character's height), width, sparkle count and glow ra
 
 **Outstanding checks:** PBZ-137: the GPU look of trails and splats (readability, shader compilation on the GPU, sorting against other transparent effects), and frame time with full pools under eight-player maximum fire, are NOT RUN here (headless only; PBZ-158 profiles the load). Look HUMAN TEST REQUIRED (GEN-16, PERF-03).
 
+## Respawn and protection cues (PBZ-139)
+
+**Purpose (GAME.md §11, SES-04, SES-05):** a player who dies sees its fixed spawn with its own character blinking there and a clear three-second countdown, then knows at a glance that it is protected, for how long, and that firing ends it. Other players see who is protected. The rules (countdown, hold, protection) are match.md "Death and respawn" and "Spawn protection"; this is their presentation. It reads `Respawns` only (every peer keeps the countdowns and protections), so nothing new is sent or recovered.
+
+**Respawn view (`RespawnCamera`, `game/look/respawn_camera.gd`, driven by `RespawnCues`):**
+- While the local player counts down, the view moves to its spawn's respawn view (`MatchWorld.respawn_view`: behind and above the spawn; a generated arena's validated line of sight, PBZ-085/PBZ-088), looking at the character's chest. The player's own character stands there and blinks with the countdown (`Respawns.BLINK_HZ`, 6 Hz).
+- Over the countdown the camera eases 18 % of the way toward the character (`DOLLY`). In the last 0.35 s (`GLIDE_MS`) it glides into the player's own eyes (position, rotation and field of view), so control returns in first person without a cut.
+- It shows the world-view character, head and marker included (`PlayerCamera.SELF_LAYER`), never the first-person view model. Not a killcam and no third-person play: the player is held meanwhile, and looking around turns the character and sets where the glide ends.
+- The crosshair, interaction prompt and aiming aids (ammunition warning, chain meter) hide while it shows. The death notice ("Eliminated by Bob.") stays at the top.
+- The view hands back to the player's camera at the respawn and whenever the countdown ends without one (a new arena, the end of the match).
+
+**Countdown (`RespawnCues`, `ui/hud/respawn_cues.gd`, part of the match HUD):**
+- Above the crosshair: a ring in the player's colour (`Groups.skin_color`; gold without one) on a dark disc, draining over the countdown, around a large "3", "2", "1".
+- Each number pops in, and it blinks with the character (half strength while the character is hidden). "RESPAWNING" sits under the ring, and the screen's edges darken.
+- Never "0" (a client's clock may reach the end a moment before the host's respawn arrives). At the respawn, "GO!" pops in gold in the ring's place for 0.7 s.
+- Everything stays above the crosshair, below the notices and vote line, and apart from the status plates at every window shape (layout probe).
+
+**Protection (owner):** after GO, a badge in the same place:
+- a shield, "PROTECTED 3" … 1 (never 0) in cyan, a bar draining with the time left, and "Firing ends it";
+- the screen's edges glow cyan, pulsing slowly.
+
+In the last second the badge and glow flicker (6 Hz). Both vanish the moment the player fires, predicted from its own shot like `Respawns.protection_text()`; the host's confirmation follows within the round trip.
+
+**Protection (other players):**
+- A shield around the character (`ProtectionShell`, `protection_shield.gdshader`, one shared material): an additive bubble with a bright rim, light bands rising through it and a slow pulse. It flickers in its last second (the time left per character: `PlayerCharacter.set_protection_left`, from `Respawns` every frame).
+- When it ends by expiry or fire, a sparkle pop where it was (`MovementEffects.burst`, the Effects level's particle share). The pop is decided at the end of the frame, so a protection ended by a death shows none.
+- Never on the owner's own character.
+
+**Countdown jumps (fix found while verifying):** when the owner's hold begins (`PlayerCharacter.set_respawning`), its jumps are full again, with coyote time for the drop onto the pad. The death's teleport (which resets the life) and the countdown are separate messages. A physics tick between them, above the spawn pad, let coyote time run out and showed one jump charge too few for the whole countdown. It was seen once in the respawn duel (1 of 4 runs) and fixed; four later runs passed (two plain, one impaired, and one protection run). Gameplay was hardly affected: the player landed and got its charges back at the respawn.
+
+**Sounds:** the countdown and protection sounds are PBZ-149 (announcer, countdown and interface sounds).
+
+**Tests:**
+- Unit `test_respawn_cues`:
+  - the camera's path: it starts at the respawn view, eases toward the character and ends exactly on the player's eyes;
+  - in a world with the local player at its spawn: during the countdown the respawn view is current (0.0 m from the spawn's view, facing the character, the view model excluded), with "3" and "RESPAWNING" and no badge;
+  - the number blinks with the character (both phases seen), reading "2" halfway;
+  - the view glides into the player's eyes (1.5 m of 4.7 m left at 0.15 s), and the player's camera is current again at the respawn with "GO!";
+  - then "PROTECTED 3" with a full bar above the crosshair, "PROTECTED 1" flickering in the last second, and gone at the player's own shot;
+  - another player's shield uses the shader with its time left, never shows on the player's own character, and pops once when it ends but not at a death.
+- `ui_layout_probe` (real App, solo ENet match): at the seven window shapes the ring, number and caption, then the badge, stay apart from the status plates and a long death notice; the crosshair hides and the respawn view is current; the player's camera is back after it.
+- ENet duels `respawn`, `respawn_impaired` and `protect` PASS (rules unchanged).
+
+**Decisions:** PBZ-139:
+- The view comes back through a short glide rather than a cut, so the player keeps its bearings at the moment control returns.
+- The countdown and the badge share one place above the crosshair, one after the other (GO! between). The aiming area stays clear and the eye does not travel.
+- The owner's protection shows as a badge and screen edges rather than a bubble in first person, which would tint the whole view while aiming. Others see the bubble.
+- The ring takes the player's own colour, so the death screen says whose spawn it is in team play.
+
+**Outstanding checks:** PBZ-139:
+- NOT RUN headless: the GPU look of the respawn view, shield and edges.
+- HUMAN TEST REQUIRED: readability at a glance during real deaths (SES-04, SES-05).
+
 ## Round intro: loading screen, overview and countdown (PBZ-138)
 
 **Purpose (GAME.md §3 steps 4–5 and §9.5, PROCEDURAL_GENERATION.md pre-round loading policy, GEN-13, GEN-17, UI-01):** what players see from the end of one round to the start of the next:
@@ -563,6 +616,7 @@ Presentation only: everything reads replicated state (MatchPhases, MatchArena, S
 | --- | --- | --- |
 | `game/look/*.gdshader`, biome palettes (`BiomeLooks`) | Written for Painting Ball Z during PBZ-083 (no external sources, no textures) | Project-owned |
 | `game/look/toon_character.gdshader`, `game/player/model/*` (character and equipment meshes, colours) | Written for Painting Ball Z during PBZ-133 after the owner's character and equipment concept sheets (procedural geometry; no external sources, no textures) | Project-owned |
+| `RespawnCamera`, `RespawnCues`, `protection_shield.gdshader` (respawn view, countdown and protection cues, the shield's look) | Written for Painting Ball Z during PBZ-139 (code and shader; no external sources) | Project-owned |
 | `ArenaCinematic`, `CinematicPanel`, `ArenaLoadingPanel`, `LoadingRoster`, `ArenaFacts` (round intro: camera path, panels and the arena-name word lists) | Written for Painting Ball Z during PBZ-138 (code and original word lists; no external sources) | Project-owned |
 | `MenuWorld`, `MenuScene`, `waterfall.gdshader`, `AnimatedLogo`, `logo_shine.gdshader` (main-menu scene and logo animation; the logo bitmap itself is the owner's, see below) | Written for Painting Ball Z during PBZ-125 (procedural geometry, shaders and drawing; no external sources) | Project-owned |
 | `PropKit` prop meshes and kits, `prop_toon.gdshader`, `ArenaDressing`, `FeatureLooks` models, `lava.gdshader`, `water.gdshader`, `chevrons.gdshader`, `target_ring.gdshader`, `cracks.gdshader`, `void_mist.gdshader`, `Spinner` (environment art) | Written for Painting Ball Z during PBZ-180 (procedural geometry and shaders; no external sources, no textures) | Project-owned |

@@ -15976,3 +15976,156 @@ func test_round_intro() -> void:
 	MatchPhases._reset_state()
 	MatchArena._reset_state()
 	await get_tree().process_frame
+
+
+## PBZ-139: the respawn view, countdown cues, protection badge and the protection shield.
+func test_respawn_cues() -> void:
+	var R := Respawns
+	# The camera's path (pure).
+	var view := Transform3D(Basis.looking_at(Vector3(0, -0.4, -1)), Vector3(0, 3, 5))
+	var target := Vector3(0, 1, 0)
+	var eye := Transform3D(Basis.looking_at(Vector3(1, 0, 0)), Vector3(0, 1.6, 0))
+	var start := RespawnCamera.pose(view, target, eye, 3000.0, 3000.0)
+	var before_glide := RespawnCamera.pose(view, target, eye, RespawnCamera.GLIDE_MS + 1.0, 3000.0)
+	var landed := RespawnCamera.pose(view, target, eye, 0.0, 3000.0)
+	var dollied := before_glide.origin.distance_to(target) < start.origin.distance_to(target) - 0.3
+	check(start.is_equal_approx(view) and dollied and landed.origin.is_equal_approx(eye.origin) and landed.basis.is_equal_approx(eye.basis)
+		and RespawnCamera.pose(view, target, null, 0.0, 3000.0).origin.distance_to(eye.origin) > 1.0,
+		"respawn cues: the view starts at the spawn's respawn view, eases toward the character and glides into the player's eyes at the end")
+	# A world with the local player at its spawn and another player.
+	var saved := {roster = Session.roster.duplicate(true), state = Session.state, host = Session.is_host, user = Online.provider.local_user_id,
+		world = WorldSync.world, players = WorldSync.players.duplicate(), timings = MatchPhases.test_timings.duplicate()}
+	Online.provider.local_user_id = "ua"
+	Session.roster.clear()
+	Session.roster["ua"] = {user_id = "ua", name = "Me", order = 0, host = true, loaded = true}
+	Session.roster["ub"] = {user_id = "ub", name = "Bob", order = 1, loaded = true}
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	MatchPhases.test_timings = {respawn = 3.0, protection = 3.0}
+	R._reset_state()
+	Combat._reset()
+	var map := (load("res://tests/fixtures/test_map/test_map.tscn") as PackedScene).instantiate() as MatchWorld
+	add_child(map)
+	WorldSync.world = map
+	var scene := load("res://game/player/player.tscn") as PackedScene
+	var mine := scene.instantiate() as PlayerCharacter
+	mine.setup("ua", true, PlayerConfig.load_default())
+	mine.input.scripted = true
+	map.players_root.add_child(mine)
+	var other := scene.instantiate() as PlayerCharacter
+	other.setup("ub", false, PlayerConfig.load_default())
+	map.players_root.add_child(other)
+	WorldSync.players.clear()
+	WorldSync.players["ua"] = mine
+	WorldSync.players["ub"] = other
+	var index := map.assigned_spawn("ua")
+	mine.teleport(map.spawn_transform(index).origin, 0.0)
+	other.teleport(map.spawn_transform(map.assigned_spawn("ub")).origin, 0.0)
+	var holder := Control.new()
+	holder.size = Vector2(1152, 648)
+	add_child(holder)
+	var cues := RespawnCues.new()
+	holder.add_child(cues)
+	await get_tree().process_frame
+	var idle := cues.camera == null and RespawnCues.number_text() == "" and RespawnCues.badge_text() == "" and not cues._badge.visible
+	# The countdown.
+	Combat.begin_life("ua")
+	R.host_begin("ua")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var cam := cues.camera
+	var player_cam := RespawnCues.player_camera()
+	var aim := RespawnCamera.target_of(map, index)
+	var spawn_view := map.respawn_view(index)
+	var shown := (is_instance_valid(cam) and cam.get_parent() == map and get_viewport().get_camera_3d() == cam
+		and cam.cull_mask & PlayerCamera.VIEW_MODEL_LAYER == 0 and cam.cull_mask & PlayerCamera.SELF_LAYER != 0
+		and cam.global_position.distance_to(spawn_view.origin) < 0.5 and (-cam.global_basis.z).dot((aim - cam.global_position).normalized()) > 0.98
+		and cues._number.visible and cues._number.text == "3" and cues._caption.visible and cues._caption.text == "RESPAWNING" and not cues._badge.visible)
+	check(idle and shown, "respawn cues: during the countdown the view shows the player's own spawn and character (%.1f m from the spawn's view), "
+		% (cam.global_position.distance_to(spawn_view.origin) if is_instance_valid(cam) else -1.0) + "with %s and RESPAWNING" % cues._number.text)
+	R.counting["ua"] = Time.get_ticks_msec() + 1500
+	var blinks: Array[String] = []
+	var states := {}
+	for i in 12:
+		await get_tree().process_frame
+		var on := R.blink_on()
+		states[on] = true
+		if not is_equal_approx(cues._number.modulate.a, 1.0 if on else RespawnCues.BLINK_ALPHA) or mine.rig.visible != on:
+			blinks.append("frame %d blink %s alpha %.2f rig %s" % [i, on, cues._number.modulate.a, mine.rig.visible])
+		await get_tree().create_timer(0.03).timeout
+	var two := cues._number.text == "2" and absf(RespawnCues.countdown_run() - 0.5) < 0.2
+	check(blinks.is_empty() and states.size() == 2 and two, "respawn cues: the number (%s) blinks with the player's character %s"
+		% [cues._number.text, ", ".join(blinks)])
+	R.counting["ua"] = Time.get_ticks_msec() + 150
+	await get_tree().process_frame  # process_frame resumes before the nodes' _process: two frames
+	await get_tree().process_frame
+	var near := cam.global_position.distance_to(player_cam.global_position) if is_instance_valid(cam) else -1.0
+	var far := spawn_view.origin.distance_to(player_cam.global_position)
+	var gliding := near >= 0.0 and near < far * 0.6
+	# The respawn: GO!, then the protection badge.
+	R._respawn("ua")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var back := not is_instance_valid(cam) and cues.camera == null and get_viewport().get_camera_3d() == player_cam
+	var go := cues._number.text == "GO!" and cues._number.visible and not cues._caption.visible and not cues._badge.visible and R.is_protected("ua")
+	check(gliding and back and go, "respawn cues: the view glides into the player's eyes (%.1f m of %.1f m left), the player's camera is back at the respawn and GO! shows (%s)"
+		% [near, far, cues._number.text])
+	R._go_until = 0
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var badge := (cues._badge.visible and cues._badge_text.text == "PROTECTED 3" and cues._bar.value > 0.9 and not cues._number.visible
+		and cues._badge.get_global_rect().end.y < holder.size.y * 0.5 - 20.0)
+	R.protected_until["ua"] = Time.get_ticks_msec() + 950
+	var flicker := {}
+	for i in 8:
+		await get_tree().process_frame
+		flicker[is_equal_approx(cues._badge.modulate.a, 1.0)] = true
+		await get_tree().create_timer(0.03).timeout
+	var last := cues._badge_text.text == "PROTECTED 1" and flicker.size() == 2
+	R._on_local_shot()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(badge and last and not cues._badge.visible and RespawnCues.badge_text() == "" and R.is_protected("ua"),
+		"respawn cues: the badge PROTECTED 3 with a full bar above the crosshair, flickering at 1 in the last second, gone at the player's own shot")
+	# Another player's shield: the shader, its time left, the pop at its end (none at a death).
+	R._protect_local("ub", Time.get_ticks_msec() + 3000)
+	await get_tree().process_frame
+	var shell := other.get_node_or_null("ProtectionShell") as MeshInstance3D
+	var material := (shell.mesh as SphereMesh).material as ShaderMaterial if shell != null else null
+	var left: Variant = shell.get_instance_shader_parameter(&"left") if shell != null else null
+	var shielded := (shell != null and material != null and material.shader == PlayerCharacter.PROTECTION_SHADER and left is float
+		and absf(float(left) - 3.0) < 0.2)
+	var own_none := mine.get_node_or_null("ProtectionShell") == null
+	var count_pops := func() -> int:
+		var n := 0
+		for child in map.players_root.get_children():
+			if child.name.begins_with("Burst_sparkle"):
+				n += 1
+		return n
+	var pops0: int = count_pops.call()
+	R._unprotect_local("ub")
+	await get_tree().process_frame
+	var popped: int = count_pops.call() - pops0
+	R._protect_local("ub", Time.get_ticks_msec() + 3000)
+	await get_tree().process_frame
+	Combat.begin_life("ub")
+	R.host_begin("ub")  # a death ends it: no pop
+	await get_tree().process_frame
+	var at_death: int = count_pops.call() - pops0 - popped
+	check(shielded and own_none and popped == 1 and at_death == 0 and other.get_node_or_null("ProtectionShell") == null,
+		"respawn cues: other players see the shield (left %s s), never on the player's own character; it pops when it ends (%d), not at a death (%d)"
+		% [str(left), popped, at_death])
+	holder.queue_free()
+	R._reset_state()
+	Combat._reset()
+	WorldSync.players.clear()
+	for user: String in saved.players:
+		WorldSync.players[user] = saved.players[user]
+	WorldSync.world = saved.world
+	map.queue_free()
+	MatchPhases.test_timings = saved.timings
+	Session.roster = saved.roster
+	Session.state = saved.state
+	Session.is_host = saved.host
+	Online.provider.local_user_id = saved.user
+	await get_tree().process_frame

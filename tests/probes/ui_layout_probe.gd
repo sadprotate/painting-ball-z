@@ -100,6 +100,7 @@ func _screens(size_label: String) -> void:
 		_check_all(size_label, "match HUD with chat open")
 		await _check_hud_overlap(size_label, hud)
 		hud.chat.close()
+		await _check_respawn_cues(size_label, hud)
 	var overlay := _find(app, "DiagnosticsOverlay") as Control
 	if overlay:
 		overlay.visible = true
@@ -269,6 +270,40 @@ func _check_hud_overlap(size_label: String, hud: MatchHud) -> void:
 		print("PASS %s · HUD plates apart" % size_label)
 	else:
 		_fail("%s · HUD plates apart" % size_label, ", ".join(bad))
+
+
+## PBZ-139: the respawn countdown (ring, number, caption) and then the protection badge stay apart
+## from the status plates and a long death notice; the crosshair hides while the respawn view shows
+## and the player's camera is back after it.
+func _check_respawn_cues(size_label: String, hud: MatchHud) -> void:
+	var me := Session.local_user_id()
+	var st := hud.status
+	var cues := hud.respawn
+	hud.show_notice("Maximilian Longname knocked you into the lava.")
+	Respawns._start_local(me, Time.get_ticks_msec() + 60000)
+	await _wait(0.3)
+	var bad := _apart({clock = st._clock_plate, score = st._score_plate, gear = st._gear_plate, move = st._move_plate, notice = hud._notice,
+		number = cues._number, caption = cues._caption})
+	for part: Control in [st._clock_plate, st._score_plate, hud._notice, cues._caption]:
+		if part.is_visible_in_tree() and part.get_global_rect().intersects(cues.ring_rect()):
+			bad.append("ring overlaps %s" % part.name)
+	if hud._crosshair.visible or cues.camera == null or get_viewport().get_camera_3d() != cues.camera:
+		bad.append("crosshair shown or respawn view missing")
+	_shot(size_label, "respawn")
+	Respawns._end_local(me, false)
+	Respawns._protect_local(me, Time.get_ticks_msec() + 60000)
+	await _wait(0.3)
+	bad.append_array(_apart({clock = st._clock_plate, score = st._score_plate, gear = st._gear_plate, move = st._move_plate, notice = hud._notice,
+		badge = cues._badge}))
+	if cues.camera != null or get_viewport().get_camera_3d() != RespawnCues.player_camera():
+		bad.append("the player's camera is not back")
+	Respawns._unprotect_local(me)
+	await _wait(0.1)
+	_checked += 1
+	if bad.is_empty():
+		print("PASS %s · respawn countdown and protection badge apart from the plates and notice" % size_label)
+	else:
+		_fail("%s · respawn cues" % size_label, ", ".join(bad))
 
 
 ## The names of the parts in `parts` that are hidden or cover another part.

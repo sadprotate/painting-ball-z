@@ -44,9 +44,13 @@ const WORLD_LAYER := 1
 const FLASHLIGHT_OFFSET := Vector3(0.06, -0.08, -0.62)
 const FLASHLIGHT_SURFACE_GAP := 0.08
 ## PBZ-055: the spawn protection shell (radius, extra height over the standing height, colour).
+## PBZ-139: drawn by protection_shield.gdshader (rim, rising bands, flicker in its last second); a
+## sparkle pop where it was when it ends.
 const PROTECTION_SHELL_RADIUS := 0.75
 const PROTECTION_SHELL_MARGIN := 0.4
 const PROTECTION_SHELL_COLOR := Color(0.55, 0.88, 1.0, 0.22)
+const PROTECTION_SHADER := preload("res://game/look/protection_shield.gdshader")
+static var _shield_material: ShaderMaterial
 const PLAYER_LAYER := 2
 ## PBZ-020: speed above the crouch gait (m/s) from which a held crouch keeps momentum instead of
 ## braking to the crouch gait (so ordinary crouch-walking keeps its responsive stop).
@@ -471,8 +475,10 @@ func reset_life() -> void:
 	input.clear()
 
 
-## PBZ-055: spawn protection (Respawns) on every peer: a translucent shell around another
-## player's character (not in the owner's own first-person view, which has the HUD line).
+## PBZ-055: spawn protection (Respawns) on every peer: a shield around another player's character
+## (not in the owner's own first-person view, which has the HUD badge and edge glow, PBZ-139).
+## PBZ-139: the shield's look (protection_shield.gdshader, one shared material, the time left per
+## character: set_protection_left) and a sparkle pop where it was when it ends.
 func set_protected(on: bool) -> void:
 	spawn_protected = on
 	if is_local:
@@ -484,19 +490,38 @@ func set_protected(on: bool) -> void:
 		var mesh := SphereMesh.new()
 		mesh.radius = PROTECTION_SHELL_RADIUS
 		mesh.height = height + PROTECTION_SHELL_MARGIN
-		var material := StandardMaterial3D.new()
-		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		material.cull_mode = BaseMaterial3D.CULL_DISABLED
-		material.albedo_color = PROTECTION_SHELL_COLOR
-		mesh.material = material
+		mesh.material = shield_material()
 		_shell.mesh = mesh
 		_shell.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_shell.position.y = height * 0.5
 		add_child(_shell)
 	elif not on and _shell != null:
+		if _shell.is_inside_tree():
+			_pop_shield.call_deferred(_shell.global_position)
 		_shell.queue_free()
 		_shell = null
+
+
+## PBZ-139: the sparkle pop of an ended shield, decided at the end of the frame: none when the
+## protection ended with a death (the countdown has begun by then on every peer) or out of view.
+func _pop_shield(at: Vector3) -> void:
+	if is_inside_tree() and get_parent() != null and visible and not respawning and not spawn_protected:
+		MovementEffects.burst(get_parent(), at, &"sparkle", Color(PROTECTION_SHELL_COLOR, 1.0), 0.8)
+
+
+## PBZ-139: the shared shield material.
+static func shield_material() -> ShaderMaterial:
+	if _shield_material == null:
+		_shield_material = ShaderMaterial.new()
+		_shield_material.shader = PROTECTION_SHADER
+		_shield_material.set_shader_parameter(&"tint", Color(PROTECTION_SHELL_COLOR, 1.0))
+	return _shield_material
+
+
+## PBZ-139: seconds of protection left, for the shield's flicker in its last second (Respawns).
+func set_protection_left(seconds: float) -> void:
+	if _shell != null:
+		_shell.set_instance_shader_parameter(&"left", seconds)
 
 
 ## PBZ-058: the power aura's tier (Auras, every peer); PBZ-132: the aura effect around other players'
@@ -520,12 +545,21 @@ func set_aura(tier: int) -> void:
 
 ## PBZ-053: respawning (Respawns) on every peer: no collision with other characters, which pass
 ## through; the world still holds it (its own mask is unchanged).
+## PBZ-139: when the owner's hold begins its jumps are full again, with coyote time for the drop onto
+## the pad at the respawn. The death's teleport (which resets the life, reset_life) and the countdown
+## are separate messages; a physics tick between them, above the spawn pad, let coyote time run out
+## and showed one jump charge too few for the whole countdown (an intermittent e2e failure).
 func set_respawning(on: bool) -> void:
+	var began := on and not respawning
 	respawning = on
 	collision_layer = PLAYER_LAYER if is_obstacle() else 0
 	if on:
 		riding = null
 		velocity = Vector3.ZERO
+	if began and is_local and stats != null and config != null:
+		_ground_jump_ready = true
+		air_jumps_left = stats.jump_charges - 1
+		_coyote = config.coyote_time
 
 
 ## PBZ-116: away (reserved) on every peer: hidden and no obstacle until the player is back.

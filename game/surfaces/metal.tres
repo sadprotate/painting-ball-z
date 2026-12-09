@@ -6,7 +6,7 @@
 script = ExtResource("1")
 id = &"metal"
 display_name = "Metal"
-footstep_sound = &"step_metal"
+footstep_sound = &"move_step_metal"
 landing_sound = &"move_land_metal"
 impact_sound = &"impact_metal"
 footstep_volume_db = 1.0

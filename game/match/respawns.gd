@@ -232,7 +232,7 @@ func protection_ms() -> int:
 
 
 ## The local player's countdown line: "Respawning in 3" … "Respawning in 1", then "GO" briefly;
-## "" otherwise (placeholder until the arcade HUD, PBZ-148).
+## "" otherwise (HudStatus and HitFeedbackView read it to know a countdown is showing).
 func hud_text() -> String:
 	var me := Session.local_user_id()
 	if counting.has(me):

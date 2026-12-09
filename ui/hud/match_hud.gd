@@ -6,9 +6,8 @@ extends Control
 ## MFT's rule against ammunition, score and objectives on the HUD is template history: Painting Ball
 ## Z's arcade HUD shows them (GAME.md §14); there is still no health or stamina bar and no automatic
 ## control tutorial. Crosshair and prompt hide while a menu, dialog or text field owns the input.
-## PBZ-036: a placeholder CO2 vapour obstruction (soft white cloud on the muzzle side, lower right)
-## follows the local player's VaporCloud; the final cloud is PBZ-136. It never hides the crosshair
-## and never affects aiming.
+## PBZ-036/PBZ-136: the CO2 vapour obstruction (VaporOverlay, on the muzzle side, lower right)
+## follows the local player's VaporCloud. It never hides the crosshair and never affects aiming.
 ## PBZ-053: the respawn countdown above the centre. PBZ-139: RespawnCues: the view at the player's
 ## fixed spawn with its own character blinking (RespawnCamera), a draining ring around "3", "2", "1",
 ## "GO!", then the spawn protection badge and the screen's cyan edges; crosshair and aiming aids hide
@@ -379,20 +378,33 @@ func _centered_label(variation: StringName, offset: Vector2) -> Label:
 	return label
 
 
-## Dot; ring when an interactable is targeted. Dark outline keeps it visible on bright walls.
+## PBZ-164 (GAME.md §14, ART_DIRECTION.md HUD): the arcade crosshair: a centre dot and four short
+## gold strokes in a "+" (the hitmarkers draw an "×" around it, HitFeedbackView), each with an ink
+## outline so it reads on bright skies, snow and paint; a cyan ring when an interactable is targeted.
+## Small and open in the middle: the paintball leaves exactly from the dot's line of sight.
 class _Crosshair extends Control:
+	const GAP := 5.0
+	const LENGTH := 6.0
+	const STROKE := 2.0
+	const OUTLINE := 1.5
 	var active := false
 
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func _draw() -> void:
+		var ink := Color(UIPalette.INK, 0.75)
 		if active:
-			draw_arc(Vector2.ZERO, 8.0, 0.0, TAU, 24, Color(0, 0, 0, 0.5), 4.0, true)
-			draw_arc(Vector2.ZERO, 8.0, 0.0, TAU, 24, Color(0.95, 0.95, 0.95, 0.9), 2.0, true)
-		else:
-			draw_circle(Vector2.ZERO, 3.0, Color(0, 0, 0, 0.5))
-			draw_circle(Vector2.ZERO, 2.0, Color(0.95, 0.95, 0.95, 0.9))
+			draw_arc(Vector2.ZERO, 9.0, 0.0, TAU, 28, ink, STROKE + OUTLINE * 2.0, true)
+			draw_arc(Vector2.ZERO, 9.0, 0.0, TAU, 28, Color(UIPalette.CYAN, 0.95), STROKE, true)
+		for i in 4:
+			var d := Vector2.from_angle(i * TAU / 4.0)
+			draw_line(d * (GAP - OUTLINE), d * (GAP + LENGTH + OUTLINE), ink, STROKE + OUTLINE * 2.0, true)
+		for i in 4:
+			var d := Vector2.from_angle(i * TAU / 4.0)
+			draw_line(d * GAP, d * (GAP + LENGTH), Color(UIPalette.GOLD, 0.95), STROKE, true)
+		draw_circle(Vector2.ZERO, 2.0 + OUTLINE, ink)
+		draw_circle(Vector2.ZERO, 2.0, Color(UIPalette.TEXT, 0.95))
 
 
 ## Local voice state (top right): shown only while transmitting or when something blocks voice.

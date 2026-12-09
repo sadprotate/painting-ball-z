@@ -92,8 +92,9 @@ var respawning := false
 ## disconnected): it stays where it froze (its return continues from there) but is out of play on
 ## every peer: hidden, no obstacle (as while respawning) and no target (Projectiles keeps no pose).
 var away := false
-## PBZ-055 (Respawns): spawn-protected, on every peer; another player's character shows a
-## translucent shell (placeholder until the art tasks), the owner its HUD line instead.
+## PBZ-055 (Respawns): spawn-protected, on every peer; another player's character shows the
+## protection shield (PBZ-139, protection_shield.gdshader), the owner its badge and screen edges
+## (RespawnCues) instead.
 var spawn_protected := false
 var _shell: MeshInstance3D
 ## PBZ-058: the aura tier shown (Auras); cosmetic only.

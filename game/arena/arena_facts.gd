@@ -48,8 +48,12 @@ static func map_name(definition: Dictionary, seed_value: int, scene_path := "") 
 
 ## The facts shown in the cinematic, in order: [{label ("BIOME"), value ("Snowfield")}]. A hand-made
 ## scene has a single line.
-static func facts(definition: Dictionary) -> Array[Dictionary]:
+## PBZ-164 (GAME.md §17 "Generation fallback ... announced clearly to every player"): `fallback`
+## (the descriptor's flag, replicated to every peer) puts GenResult.FALLBACK_NOTICE first.
+static func facts(definition: Dictionary, fallback := false) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
+	if fallback:
+		out.append({label = "NOTE", value = GenResult.FALLBACK_NOTICE})
 	if definition.is_empty() or not definition.has("biome"):
 		out.append({label = "MAP", value = "Hand-made test arena"})
 		return out

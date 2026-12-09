@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="SurfaceDefinition" format=3]
+
+[ext_resource type="Script" path="res://game/surfaces/surface_definition.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"grass"
+display_name = "Grass"
+footstep_sound = &"move_step_grass"
+landing_sound = &"move_land_grass"
+impact_sound = &"impact_concrete"
+footstep_volume_db = -1.0
+noise_multiplier = 0.9

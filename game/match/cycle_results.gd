@@ -455,7 +455,8 @@ func result_text() -> String:
 	return "Shared victory: %s (%s, %d points)" % [who, map_wins_text(wins), points]
 
 
-## Placeholder cycle scoreboard during the cycle results (until PBZ-140), "" otherwise: the result,
+## The cycle standings text during the cycle results (HudStatus; the final results screen,
+## PBZ-140, shows the full record), "" otherwise: the result,
 ## up to eight placements, this player's line and, after more than one cycle, the session totals.
 func hud_text() -> String:
 	if MatchPhases.phase() != PhaseMachine.Phase.CYCLE_RESULTS or not is_current():

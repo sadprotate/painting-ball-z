@@ -10,8 +10,8 @@ extends GenStage
 ## The fallback builds the plain open family (a round flat floor).
 
 const FAMILY_IDS: Array[String] = ["open", "irregular", "donut", "islands", "soft_mountains", "rough_mountains", "temple", "city"]
-## Ground surface per biome (SurfaceLibrary ids; unknown ids sound like the fallback until the
-## surface sounds exist, M09).
+## Ground surface per biome (SurfaceLibrary ids; PBZ-164: each has its own footsteps and landing,
+## game/surfaces/, test_surface_sounds).
 const GROUND_SURFACE := {"grassland": "grass", "snow": "snow", "rocky": "rock", "alien": "alien", "cloud": "cloud"}
 const STRUCTURE_SURFACE := "stone"
 const FALLBACK_FAMILY := "open"

@@ -2785,6 +2785,79 @@ func test_low_spec_preset() -> void:
 	Settings.reset_category("graphics")
 	Settings.reset_category("video")
 
+## PBZ-164 (BASE-05, final audit): the excluded features stay out of the game a player gets. Only
+## generated arenas are played (the inherited test map is a development override under tests/,
+## which the export leaves out); no sprint, third-person view, throwing, flashlight or push-to-talk
+## action; voice and late joining off with no visible voice or microphone setting; no health, fall
+## damage, weapon spread, weather or world-wide modifier among the balance values.
+func test_exclusions() -> void:
+	check(str(ProjectSettings.get_setting("game/match_scene", "")) == GeneratedArena.SCENE,
+		"exclusions: matches are played on generated arenas only")
+	var preset := ConfigFile.new()
+	var exclude := str(preset.get_value("preset.0", "exclude_filter", "")) if preset.load("res://export_presets.cfg") == OK else ""
+	check(exclude.contains("tests/*") and exclude.contains("world/graybox/*"),
+		"exclusions: the export leaves out tests/ (test map, automated clients and targets) and the graybox development arena")
+	var excluded_actions: Array[StringName] = [&"sprint", &"toggle_view", &"throw", &"drop", &"flashlight", &"push_to_talk"]
+	check(not excluded_actions.any(func(a: StringName) -> bool: return InputMap.has_action(a)),
+		"exclusions: no sprint, third-person, throw, drop, flashlight or push-to-talk action")
+	check(not Product.voice_enabled() and not Product.late_join_allowed() and not Product.default_late_join()
+		and not bool(ProjectSettings.get_setting("audio/driver/enable_input", true)),
+		"exclusions: voice chat and late joining off, the engine's microphone input disabled")
+	var voice_settings: Array[String] = []
+	for category: Dictionary in Settings.visible_categories():
+		for id: String in Settings.ids_in(str(category.id)):
+			if Settings.is_visible(id) and (id.contains("voice") or id.contains("mic") or id.contains("talk")):
+				voice_settings.append(id)
+	check(voice_settings.is_empty(), "exclusions: no visible voice or microphone setting %s" % str(voice_settings))
+	var knobs: Array[String] = []
+	for prop: Dictionary in BalanceConfig.new().get_property_list():
+		var key := str(prop.name)
+		for word: String in ["health", "hit_points", "fall_damage", "spread", "weather", "rain", "modifier", "stamina", "sprint"]:
+			if key.contains(word):
+				knobs.append(key)
+	check(knobs.is_empty(), "exclusions: no health, fall damage, spread, weather, modifier or stamina value %s" % str(knobs))
+
+## PBZ-164 (final audit, ART_DIRECTION.md audio, GAME.md §15): every surface a generated arena gives
+## its colliders (biome ground, stone structures and rims, metal pads, fans, platforms and portals,
+## crumbling tiles, ice) has its own definition with the game's own footsteps (four takes) and
+## landing; none falls back or plays the inherited template's steps. The surfaces of six generated
+## arenas are all registered.
+func test_surface_sounds() -> void:
+	var library := SurfaceLibrary.get_default()
+	var ids: Array[String] = []
+	ids.append_array(GenTopologyStage.GROUND_SURFACE.values())
+	ids.append_array([GenTopologyStage.STRUCTURE_SURFACE, GenFeatureStage.FAN_SURFACE, GenFeatureStage.RIM_SURFACE, GenPadStage.PAD_SURFACE,
+		GenPlatformStage.SURFACE, GenPortalStage.SURFACE, GenCollapseStage.SURFACE, "ice"])
+	var seen := {}
+	var scan := func(value: Variant, again: Callable) -> void:
+		if value is Dictionary:
+			for key: Variant in value:
+				if str(key) == "surface" and value[key] is String:
+					seen[str(value[key])] = true
+				else:
+					again.call(value[key], again)
+		elif value is Array:
+			for item: Variant in value:
+				again.call(item, again)
+	for seed_number: int in [1641, 1642, 1643, 1644, 1645, 1646]:
+		var result := ArenaGenerator.standard().generate(GenDescriptor.create(seed_number, 6))
+		if result.ok():
+			scan.call(result.definition, scan)
+	for id: String in seen:
+		if not ids.has(id):
+			ids.append(id)
+	var problems: PackedStringArray = []
+	for id: String in ids:
+		var surface := library.find(StringName(id))
+		var steps := Audio.library.get_stream(surface.footstep_sound) as AudioStreamRandomizer
+		if surface.id != StringName(id):
+			problems.append("%s falls back to %s" % [id, surface.id])
+		elif not String(surface.footstep_sound).begins_with("move_step_") or steps == null or steps.streams_count != 4:
+			problems.append("%s steps %s" % [id, surface.footstep_sound])
+		elif not String(surface.landing_sound).begins_with("move_land_") or not Audio.library.get_stream(surface.landing_sound) is AudioStreamWAV:
+			problems.append("%s landing %s" % [id, surface.landing_sound])
+	check(problems.is_empty() and seen.size() >= 3, "surfaces: each of %s has its own steps and landing %s" % [", ".join(ids), str(problems)])
+
 ## Tasks 24/25: volume settings drive the buses, Mute When Unfocused, output device fallback.
 func test_audio_settings() -> void:
 	Settings.reset_category("audio")
@@ -16086,6 +16159,8 @@ func test_round_intro() -> void:
 		and ArenaFacts.objective_text({"mode": "multiple", "zones": [1, 2, 3]}).begins_with("3 hills")
 		and ArenaFacts.facts({}).size() == 1 and ArenaFacts.map_name({}, 5, "res://world/graybox_arena.tscn") == "Graybox Arena")
 	var labels: Array[String] = ["BIOME", "LAYOUT", "SIZE", "GRAVITY", "OBJECTIVE", "HAZARDS", "MOVEMENT", "LOOT"]
+	check(str(ArenaFacts.facts({}, true)[0].label) == "NOTE" and str(ArenaFacts.facts({}, true)[0].value) == GenResult.FALLBACK_NOTICE
+		and str(ArenaFacts.facts({})[0].label) != "NOTE", "intro: a fallback layout is announced first on the overview card (PBZ-164)")
 	var problems: PackedStringArray = []
 	var shown: PackedStringArray = []
 	var arenas: Array[GeneratedArena] = []
@@ -17209,7 +17284,7 @@ func test_movement_sounds() -> void:
 	var by_id := {}
 	for surface in SurfaceLibrary.get_default().surfaces:
 		by_id[surface.id] = [surface.footstep_sound, surface.landing_sound]
-	var expected := {&"concrete": [&"step_concrete", &"move_land_concrete"], &"metal": [&"step_metal", &"move_land_metal"],
+	var expected := {&"concrete": [&"move_step_stone", &"move_land_concrete"], &"metal": [&"move_step_metal", &"move_land_metal"],
 		&"ice": [&"move_step_ice", &"move_land_ice"], &"crumble": [&"move_step_crumble", &"move_land_crumble"]}
 	var surfaces_ok := true
 	for id in expected:

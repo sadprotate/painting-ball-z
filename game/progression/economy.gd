@@ -719,8 +719,8 @@ func reward(user: String, part := -1) -> int:
 	return row[0] + row[1] + row[2]
 
 
-## The owner's placeholder HUD line ("Money 320", "Money 320 (+200)" while the paid round's results
-## show), "" outside a match. PBZ-148 replaces it.
+## The owner's money line ("Money 320", "Money 320 (+200)" while the paid round's results show),
+## "" outside a match (diagnostics and tests; the arcade HUD draws the wallet itself, PBZ-130).
 func hud_text() -> String:
 	var me := Session.local_user_id()
 	if me == "" or MatchPhases.phase() == PhaseMachine.Phase.NONE:

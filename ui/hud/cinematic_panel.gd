@@ -205,7 +205,7 @@ func _fill() -> void:
 	var seed_value := generated.descriptor.seed_value if generated != null and generated.descriptor != null else 0
 	_map_name = ArenaFacts.map_name(definition, seed_value, MatchArena.scene)
 	_round.text = HudStatus.round_text()
-	show_facts(_map_name, ArenaFacts.facts(definition))
+	show_facts(_map_name, ArenaFacts.facts(definition, generated != null and generated.descriptor != null and generated.descriptor.fallback))
 	var descriptor := _descriptor()
 	_seed_box.visible = descriptor != null
 	_seed.text = "SEED %s" % GenDescriptor.seed_text(descriptor.seed_value) if descriptor != null else ""

@@ -27,7 +27,7 @@ extends GameSystem
 ## or player colour, red while contested, gold when empty); PBZ-107: a sequential hill's next
 ## location shows a pale preview during the last `relocation_warning_seconds` (BalanceConfig) before
 ## the move, and `relocated` fires when the hill moves during live play (the HUD's notice). The HUD
-## line (`hud_text`, placeholder until PBZ-130) names each active zone's status from this player's
+## line (`hud_text`, HudStatus's objective line) names each active zone's status from this player's
 ## point of view, a moving hill's time to its next move ("· moves in 12 s"), and says when spawn
 ## protection keeps this player from scoring.
 ##
@@ -502,7 +502,7 @@ static func tint_of(status: ZoneScoring.Status, holder: Variant) -> Color:
 	return gold
 
 
-## The placeholder HUD lines (until PBZ-130): each active zone's status for this player, e.g.
+## The objective lines (HudStatus): each active zone's status for this player, e.g.
 ## "Hill: your team" or "Hill 2: contested", and a reminder while protection keeps it from scoring.
 func hud_text() -> String:
 	if not Session.is_in_session() or MatchPhases.phase() == PhaseMachine.Phase.NONE:

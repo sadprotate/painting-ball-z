@@ -135,7 +135,7 @@ static func _graphics(s: Node) -> void:
 	# PBZ-132: particle budgets of auras and effects (GraphicsSettings.effects()).
 	s.define({id = "graphics/effects", category = c, label = "Effects", default = preset_default.call("graphics/effects"),
 		options = ["low", "medium", "high"], option_labels = ["Low", "Medium", "High"],
-		help = "Particles, lifted rocks and lightning of power auras. Low costs less.", apply = sync})
+		help = "Particles of auras, movement and impacts, speed lines, paint splats kept, and arena scatter props (from the next arena). Low costs less.", apply = sync})
 	# Extension points, hidden in MFT (no textured content; materials use no anisotropic filter):
 	# a game with textures shows them with Settings.set_hidden(id, false) (Batch 05 Task 21).
 	s.define({id = "graphics/texture_quality", category = c, label = "Texture Quality", default = "high",
@@ -188,7 +188,7 @@ static func _controls(s: Node) -> void:
 	s.define({id = "controls/mouse_sensitivity_y", category = c, group = "Mouse Sensitivity", label = "Vertical Sensitivity",
 		default = 1.0, min = 0.1, max = 5.0, step = 0.05, format = "%.2f"})
 	s.define({id = "controls/invert_x", category = c, group = "Camera Input", label = "Invert X-axis", default = false,
-		help = "Mouse and controller, first and third person."})
+		help = "Mouse and controller."})
 	s.define({id = "controls/invert_y", category = c, group = "Camera Input", label = "Invert Y-axis", default = false})
 
 

@@ -132,6 +132,17 @@
 [ext_resource type="AudioStream" path="res://assets/audio/match/respawn_tick.wav" id="122_v3fmq"]
 [ext_resource type="AudioStream" path="res://assets/audio/match/respawn_go.wav" id="123_0krx5"]
 [ext_resource type="AudioStream" path="res://assets/audio/match/shield_pop.wav" id="124_iqpte"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_land_grass.wav" id="125_80waa"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_land_snow.wav" id="126_32tj3"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_land_alien.wav" id="127_tfa65"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_land_cloud.wav" id="128_ca0on"]
+[ext_resource type="AudioStream" path="res://audio/streams/move_step_stone.tres" id="129_53l3e"]
+[ext_resource type="AudioStream" path="res://audio/streams/move_step_rock.tres" id="130_ugq4g"]
+[ext_resource type="AudioStream" path="res://audio/streams/move_step_grass.tres" id="131_al550"]
+[ext_resource type="AudioStream" path="res://audio/streams/move_step_snow.tres" id="132_phb4c"]
+[ext_resource type="AudioStream" path="res://audio/streams/move_step_alien.tres" id="133_dgr5n"]
+[ext_resource type="AudioStream" path="res://audio/streams/move_step_cloud.tres" id="134_avdif"]
+[ext_resource type="AudioStream" path="res://audio/streams/move_step_metal.tres" id="135_r6y2r"]
 
 [resource]
 script = ExtResource("1")
@@ -239,15 +250,26 @@ extra = Dictionary[StringName, AudioStream]({
 &"move_air_jump": ExtResource("41_2ua8s"),
 &"move_dodge": ExtResource("60_s5jj1"),
 &"move_jump": ExtResource("40_4367s"),
+&"move_land_alien": ExtResource("127_tfa65"),
+&"move_land_cloud": ExtResource("128_ca0on"),
 &"move_land_concrete": ExtResource("44_xxr0u"),
 &"move_land_crumble": ExtResource("47_e48ik"),
+&"move_land_grass": ExtResource("125_80waa"),
 &"move_land_heavy": ExtResource("48_eqsi5"),
 &"move_land_ice": ExtResource("46_l8gdw"),
 &"move_land_metal": ExtResource("45_7v5re"),
+&"move_land_snow": ExtResource("126_32tj3"),
 &"move_slide_loop": ExtResource("43_v2hfv"),
 &"move_slide_start": ExtResource("42_mi4mk"),
+&"move_step_alien": ExtResource("133_dgr5n"),
+&"move_step_cloud": ExtResource("134_avdif"),
 &"move_step_crumble": ExtResource("62_qh01x"),
+&"move_step_grass": ExtResource("131_al550"),
 &"move_step_ice": ExtResource("61_kipy2"),
+&"move_step_metal": ExtResource("135_r6y2r"),
+&"move_step_rock": ExtResource("130_ugq4g"),
+&"move_step_snow": ExtResource("132_phb4c"),
+&"move_step_stone": ExtResource("129_53l3e"),
 &"move_water_enter": ExtResource("49_hmo0d"),
 &"move_water_exit": ExtResource("50_6fjsh"),
 &"paint_headshot": ExtResource("75_bwxnn"),

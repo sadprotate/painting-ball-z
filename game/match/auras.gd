@@ -25,9 +25,9 @@ extends GameSystem
 ##
 ## Presentation (every peer): `tier_changed` when a tier changes; increases are announced to the
 ## player itself (any tier) and, from `aura_global_announcement_tier` (Super Strong Man!) up, to
-## everyone; only the highest newly reached tier of one change is announced. Placeholder visuals:
-## PlayerCharacter.set_aura (a glow around other players' characters) and the HUD (aura line, a
-## subtle edge glow in first person), until the aura effects of PBZ-132.
+## everyone; only the highest newly reached tier of one change is announced. Visuals:
+## PlayerCharacter.set_aura (AuraLook's stage effects on other players' characters, PBZ-132) and the
+## HUD (the aura status and the first-person edge effect, HitFeedbackView).
 ##
 ## Replication (GameSystem, reliable): {n serial, e last applied event, a {user: units}} at every
 ## tier change at once, otherwise at most every PUBLISH_INTERVAL_MS. A new host keeps its own replica

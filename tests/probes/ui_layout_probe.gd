@@ -180,8 +180,9 @@ func _screens(size_label: String) -> void:
 		apart.append_array(_apart({card = intro._card, clock = intro._clock, hint = intro._hint, chat = hud.chat}))
 		apart.append_array(_apart({card = intro._card, top_bar = intro._top}))
 		apart.append_array(_apart({card = intro._card, bottom_bar = intro._bottom}))
-		# The longest card: a long name, every hazard and movement feature, loot and the feedback line.
-		var longest: Array[Dictionary] = [{label = "BIOME", value = "Grassland"}, {label = "LAYOUT", value = "Rolling hills"},
+		# The longest card: a long name, the fallback note (PBZ-164), every hazard and movement feature,
+		# loot and the feedback line.
+		var longest: Array[Dictionary] = [{label = "NOTE", value = GenResult.FALLBACK_NOTICE}, {label = "BIOME", value = "Grassland"}, {label = "LAYOUT", value = "Rolling hills"},
 			{label = "SIZE", value = "Medium · 120 m"}, {label = "GRAVITY", value = "High · ×1.5"}, {label = "OBJECTIVE", value = "3 hills · hold them to score"},
 			{label = "HAZARDS", value = "Lava ×4 · Collapsing bridges ×3 · Wind ×2 · Fans ×2 · Ice ×2 · Water ×2"},
 			{label = "MOVEMENT", value = "Launch pads ×3 · Moving platforms ×3 · Portals ×2"},

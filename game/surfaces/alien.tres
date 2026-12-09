@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="SurfaceDefinition" format=3]
+
+[ext_resource type="Script" path="res://game/surfaces/surface_definition.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"alien"
+display_name = "Alien ground"
+footstep_sound = &"move_step_alien"
+landing_sound = &"move_land_alien"
+impact_sound = &"impact_concrete"
+footstep_volume_db = 0.0
+noise_multiplier = 1.0

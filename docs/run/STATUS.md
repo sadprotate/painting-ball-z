@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`165/177 completed | 93.2% | 0 in progress | 0 blocked | 12 pending | human validation pending: 138 tasks`
+`166/177 completed | 93.8% | 0 in progress | 0 blocked | 11 pending | human validation pending: 139 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 165 | |
+| Completed | 166 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 12 | Includes deferred tasks |
+| Pending (remaining) | 11 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 138 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 139 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | The F3 layout failure (`ui_layout_probe` 7 FAIL since PBZ-127) is fixed by PBZ-152 (Known issues) |
-| Overall completion | 93.2% | |
+| Overall completion | 93.8% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M11 |
-| Current task | PBZ-164 |
-| Last completed task | PBZ-163 |
-| Next eligible task | PBZ-164 |
+| Current task | PBZ-165 |
+| Last completed task | PBZ-164 |
+| Next eligible task | PBZ-165 |
 | Latest checkpoint commit | M06 checkpoint (recorded with PBZ-113; regression on `fa1403d`, pushed with PBZ-112 at `ef37335`; Milestones "M06") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -58,8 +58,8 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M08 | Presentation, art and interface | 21 | 21 | 100.0% |
 | M09 | Audio and effects | 8 | 8 | 100.0% |
 | M10 | Developer tools and performance | 12 | 12 | 100.0% |
-| M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **165** | **93.2%** |
+| M11 | Final integration and delivery | 12 | 1 | 8.3% |
+| **Total** | | **177** | **166** | **93.8%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -241,8 +241,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-160 | M10 | PBZ-159 | PERF-04 | completed | ENet pair endure (new, regression) PASS: 20 maps + 11 endless arenas on one full-feature arena; nodes, objects, resources, orphans, timers, tweens, connections flat on both peers; memory +0.10 MB / 18 maps; no autoload or static container growing; menu after = before + voice pool | `0c20cd4` | hours-long sessions and real EOS: HUMAN TEST REQUIRED |
 | PBZ-161 | M10 | PBZ-160 | PERF-05, MOV-12 | completed | unit test_extreme_stability (new) PASS; ENet pair extreme (new, regression) PASS at gravity x2.5 and x0.1: floods, launches, wall, extreme Knockback/Resistance/Speed levels, 216 changes applied, pending cap 64, rise envelope 100.31 <= 100.5, no correction; fix: host credit, rise envelope and gait capped at the safety envelope; regression knock, pushfire, falls, plat_gen, portal_gen, movement group, unit 219/219, compile 341 PASS | `ee15fcc` | real EOS and player-made extremes in real matches: HUMAN TEST REQUIRED |
 | PBZ-162 | M10 | PBZ-161 | ECO-01, PERF-07 | completed | tools/balance_report.gd and GenSweep.play_report (new); unit test_balance_evidence PASS, full unit 220/220; ECO-01: 120 buys 13 of 17 first purchases; sweep seeds 1-1000: 1000 generated, 0 fallback, 9 rejections, mean 419 ms, worst 2.81 s; sizes/gravity match weights, meeting 2.0-2.6 s and refill 2.6-3.9 s median; no value changed (evidence matches intent), playtest tuning guide in progression.md | `f94828c` | fun, fairness, pacing and build variety with real 2/4/8-player groups: HUMAN TEST REQUIRED |
-| PBZ-163 | M10 | PBZ-162 | PERF-06 | completed | unit test_low_spec_preset (new) PASS; render_load probe preset comparison (new) PASS: Low draws 37 % of High's scatter, 134 of 149 meshes, splat budget 256 of 1024; F3 Graphics line; hardware recorded (i5-7600K, GTX 1070, headless only); compile 341 PASS | (this commit) | GPU frame times, 1920x1080 60 FPS target, laptop and low-spec hardware: HUMAN TEST REQUIRED |
-| PBZ-164 | M11 | PBZ-163 | BASE-05 | pending | — | — | — |
+| PBZ-163 | M10 | PBZ-162 | PERF-06 | completed | unit test_low_spec_preset (new) PASS; render_load probe preset comparison (new) PASS: Low draws 37 % of High's scatter, 134 of 149 meshes, splat budget 256 of 1024; F3 Graphics line; hardware recorded (i5-7600K, GTX 1070, headless only); compile 341 PASS | `897a395` | GPU frame times, 1920x1080 60 FPS target, laptop and low-spec hardware: HUMAN TEST REQUIRED |
+| PBZ-164 | M11 | PBZ-163 | BASE-05 | completed | audit of GAME.md 2-17 and ART_DIRECTION.md (two read-only reviews, findings verified); fixed: template footsteps on generated surfaces (new steps and landings, six surfaces), template crosshair, fallback notice on the overview card, graybox arena out of the export, mic input off, help texts, cycle-results line, stale notes; unit test_exclusions and test_surface_sounds (new) PASS, full unit 223/223, compile 354, ui_layout_probe 610/0 | (this commit) | new footsteps and crosshair look and sound: HUMAN TEST REQUIRED; owner questions: Seed Library main-menu button, per-cycle history |
 | PBZ-165 | M11 | PBZ-164 | CMB-20, MOV-14, EQ-12 | pending | — | — | — |
 | PBZ-166 | M11 | PBZ-165 | SES-07, SES-08, SES-09, GEN-15, GEN-17, ECO-11 | pending | — | — | — |
 | PBZ-167 | M11 | PBZ-166 | NET-05, NET-06, NET-07, NET-10, NET-11, NET-12 | pending | — | — | — |
@@ -586,10 +586,17 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-161 | The host's impulse credit, rise envelope and distance-check gait are capped at the safety envelope (`max_safe_speed`, plus `SPEED_TOLERANCE` for the rise) | The owner's simulation can never exceed it, so the cap rejects nothing legitimate while closing a window in which a burst of acknowledged pushes let the host accept any rise for minutes |
 | PBZ-162 | Provisional balance and generation weights kept as approved after measuring them; a tuning guide (metric, baseline, key, adjustment direction) left for the playtests | The economy meets ECO-01 and BALANCE.md §10.1 at every group size, and the arena distributions match their weights with typical meeting and refill times of 2–4 s. What remains (fun, fairness, pacing, build variety) needs real players: BALANCE.md §10.1 asks for review after observed games, not perfect-aim simulation |
 | PBZ-163 | Low preset unchanged (shadows kept at the low atlas, render scale left as a separate Video setting); F3 Systems page gains a Graphics line (adapter, renderer, V-Sync, FPS limit, preset and levels) | Low measurably draws less in the same arena; nothing measured shows shadows are the bottleneck and they aid readability; GPU evidence must come from playtests, which need the adapter and exact settings recorded |
+| PBZ-164 | Seed Library kept as a fifth main-menu button beside Host, Join, Settings and Exit | GAME.md §9.6 names the main menu as convenient library access while §14 lists four actions; the four stay first and unchanged, the library is a secondary entry (also in the lobby and in-game menu); owner question below |
+| PBZ-164 | "Preserve previous finalized results" (GAME.md §3.1) read as: a finalized cycle is never altered; the last cycle's full record and the session totals (cycles won, map wins, points per player and team) are kept, earlier cycles' full tables are not | PBZ-068's bounded replicated record; adding a per-cycle history changes replicated and recovered state at delivery; owner question below |
+| PBZ-164 | Results screens stay tables without equipment renders | ART_DIRECTION.md §5 asks the shop and results to use the same models where equipment is shown; the shop does (MarkerPreview), the results show no equipment |
+| PBZ-164 | Inherited interaction objects (door, switch, sign, recorder, voice device) kept as unreachable internals; graybox arena left out of the export; `audio/driver/enable_input` false | No generated arena places them and they are reusable template code (CLAUDE.md §5); the graybox arena only serves tests; voice is retired, so the engine has no reason to open a microphone (CLAUDE.md §4.3) |
 
 ## Outstanding questions
 
 The PBZ-00 owner questions were answered on 2026-12-07 (`docs/run/PREPARATION.md` §6), and the owner decided the remaining design defaults the same day (`docs/run/PREPARATION.md` §8, GAME.md §17). Nonblocking questions raised during the run are added here and the run continues.
+
+- PBZ-164: should the main menu keep its Seed Library button (GAME.md §14 lists Host, Join, Settings, Exit; §9.6 suggests main-menu access)? Removing it is one line; the library stays reachable from the lobby and the in-game menu.
+- PBZ-164: should the final results list every earlier cycle's winner and standings after several continuations? Today the last cycle's full record and the session totals are kept (match.md PBZ-068).
 
 ## Known issues, blockers and external dependencies
 
@@ -597,6 +604,7 @@ The PBZ-00 owner questions were answered on 2026-12-07 (`docs/run/PREPARATION.md
 | --- | --- | --- |
 | `config/eos_credentials.cfg` (shared inherited EOS configuration by owner decision) | PBZ-005, real-EOS checks (NET-15, NET-16), signed-in exports (PBZ-171 to PBZ-173) | Resolved 2026-12-07: copied from MFT's local configuration with owner authorization, gitignored, never printed or committed; real-EOS sign-in and the single-identity lobby probe pass |
 | Real EOS with two or more identities (second Windows account or second PC) | NET-15 (real part), NET-16 | External; owner-approved (2026-12-07): HUMAN TEST REQUIRED at delivery (final human multiplayer testing) unless the owner provides a second account or PC during the run |
+| Transient Godot startup crash (signal 11 within a second of launch, before any script output) | Headless test runs on this PC | Observed 2026-12-09 (PBZ-164): three consecutive runs started right after a resource import (`--import`, audio library rebuild) crashed; the next single-test and full unit runs passed (223/223). Plausibly the freshly imported files in the OneDrive-synced `.godot/` folder; watched during the final regression (PBZ-165 to PBZ-169) |
 | Run branch name | Run start | Resolved 2026-12-07: `PBZ-01-PG` |
 | `PBZ-00-PG` merged into `main` | PBZ-001 (clean synchronized `main`) | Resolved 2026-12-07: owner-authorized pull request |
 | Release access policy | PBZ-174 | Resolved 2026-12-07: repository and releases private; verify the repository's actual access before publishing (nothing assumed from other projects); the owner distributes builds |

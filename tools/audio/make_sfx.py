@@ -5,7 +5,9 @@ Every sound is computed here from noise, sines, sweeps, resonances and envelopes
 recordings or third-party material (docs/features/audio.md "Generated assets", presentation.md
 "Asset provenance"). Groups are added by the tasks that need them:
     marker       PBZ-146: marker fire (CO2, compressed air), dry fire, gas out, reload, refill.
-    movement     PBZ-147: jumps, dodges, slides, landings per surface, ice and gravel steps, water.
+    movement     PBZ-147: jumps, dodges, slides, landings per surface, ice and gravel steps, water;
+                 PBZ-164: steps on stone, rock, grass, snow, alien ground, cloud and metal, and
+                 landings on grass, snow, alien ground and cloud.
     environment  PBZ-147: launch pads, portals, wind, fans, moving platforms, collapsing tiles, lava
                  (the loops are seamless: SoundEmitter plays them from start to end).
     feedback     PBZ-148: the shooter's hit, headshot, elimination, ring-out and removal
@@ -401,6 +403,114 @@ def move_step_crumble(variant):
     heel = sweep(180.0, 90.0, n, 0.006) * decay(n, 0.02) * 0.5
     grit = scatter(rng, n, 12, 0.0, 0.07, tick(800, 4500, 0.0018, (450.0, 1200.0), 0.006), (1.0, 3.0)) * 0.6
     return normalize(fades(heel + grit, 0.0005, 0.03))
+
+
+# PBZ-164: footsteps and landings for every surface a generated arena uses (biome ground, stone
+# structures, metal pads, platforms and fans); before, everything but ice and crumbling stone fell
+# back to the inherited template's concrete and metal steps.
+
+def _heel(n, f0, f1, sec, gain):
+    return sweep(f0, f1, n, 0.006) * decay(n, sec) * gain
+
+
+def move_step_stone(variant):
+    """A footstep on stone and paving (also the fallback surface): a firm heel tap and a dry click."""
+    rng = np.random.default_rng(1640_0 + variant)
+    n = samples(0.14)
+    click = bandpass(rng.standard_normal(n), 1500, 5500) * decay(n, 0.01) * 0.55
+    knock = resonance(880.0, n, 0.012, rng, 0.08) * 0.25
+    return normalize(fades(_heel(n, 240.0, 120.0, 0.016, 0.55) + click + knock, 0.0005, 0.03))
+
+
+def move_step_rock(variant):
+    """A footstep on rocky ground: the stone tap with a little loose grit."""
+    rng = np.random.default_rng(1641_0 + variant)
+    n = samples(0.16)
+    click = bandpass(rng.standard_normal(n), 1200, 5000) * decay(n, 0.012) * 0.45
+    grit = scatter(rng, n, 5, 0.004, 0.05, tick(1200, 6000, 0.0015, (600.0, 1500.0), 0.005), (1.0, 3.0)) * 0.45
+    return normalize(fades(_heel(n, 220.0, 110.0, 0.018, 0.55) + click + grit, 0.0005, 0.03))
+
+
+def move_step_grass(variant):
+    """A footstep on grass: a soft thud and the blades' swish."""
+    rng = np.random.default_rng(1642_0 + variant)
+    n = samples(0.2)
+    t = times(n)
+    swish = bandpass(rng.standard_normal(n), 1100, 5000) * (np.clip(t / 0.012, 0.0, 1.0) * np.exp(-t / 0.05)) * 0.4
+    blades = scatter(rng, n, 9, 0.0, 0.08, tick(2000, 6500, 0.003)) * 0.2
+    return normalize(fades(_heel(n, 150.0, 80.0, 0.022, 0.5) + swish + blades, 0.001, 0.04), PEAK * 0.85)
+
+
+def move_step_snow(variant):
+    """A footstep in snow: a muffled thump and the packing crunch."""
+    rng = np.random.default_rng(1643_0 + variant)
+    n = samples(0.2)
+    thump = lowpass(rng.standard_normal(n), 500) * decay(n, 0.03) * 0.6
+    crunch = scatter(rng, n, 26, 0.0, 0.1, tick(1200, 6000, 0.0015, (700.0, 1800.0), 0.004), (1.5, 2.5)) * 0.55
+    return normalize(fades(thump + crunch + _heel(n, 120.0, 70.0, 0.02, 0.25), 0.001, 0.04))
+
+
+def move_step_alien(variant):
+    """A footstep on alien ground: a springy, slightly wet squelch with a soft bloop."""
+    rng = np.random.default_rng(1644_0 + variant)
+    n = samples(0.2)
+    t = times(n)
+    f0 = rng.uniform(420.0, 560.0)
+    bloop = sweep(f0, f0 * 0.5, n, 0.03) * decay(n, 0.05) * 0.4
+    squelch = bandpass(rng.standard_normal(n), 300, 1600) * decay(n, 0.04) * (0.6 + 0.4 * np.sin(2.0 * np.pi * 38.0 * t)) * 0.45
+    return normalize(fades(_heel(n, 160.0, 90.0, 0.02, 0.4) + bloop + squelch, 0.001, 0.04))
+
+
+def move_step_cloud(variant):
+    """A footstep on cloud: a soft, airy puff."""
+    rng = np.random.default_rng(1645_0 + variant)
+    n = samples(0.22)
+    t = times(n)
+    puff = bandpass(rng.standard_normal(n), 200, 2400) * (np.clip(t / 0.015, 0.0, 1.0) * np.exp(-t / 0.07)) * 0.7
+    return normalize(fades(puff + _heel(n, 110.0, 70.0, 0.025, 0.3), 0.002, 0.05), PEAK * 0.8)
+
+
+def move_step_metal(variant):
+    """A footstep on a metal plate: a heel clank with a short ring."""
+    rng = np.random.default_rng(1646_0 + variant)
+    n = samples(0.26)
+    ring = sum(resonance(f, n, sec, rng, 0.03) * g for f, sec, g in ((760.0, 0.08, 0.25), (1720.0, 0.05, 0.18), (3100.0, 0.03, 0.12)))
+    click = bandpass(rng.standard_normal(n), 2000, 7000) * decay(n, 0.008) * 0.4
+    return normalize(fades(_heel(n, 300.0, 150.0, 0.012, 0.5) + ring + click, 0.0005, 0.05))
+
+
+def move_land_grass():
+    """Landing on grass: the thump with a swish of blades."""
+    rng = np.random.default_rng(1647_0)
+    n = samples(0.34)
+    t = times(n)
+    swish = bandpass(rng.standard_normal(n), 900, 4500) * (np.clip(t / 0.01, 0.0, 1.0) * np.exp(-t / 0.07)) * 0.45
+    return _land(rng, n, 55.0, 0.06, swish)
+
+
+def move_land_snow():
+    """Landing in snow: a muffled thump and a long crunch."""
+    rng = np.random.default_rng(1647_1)
+    n = samples(0.4)
+    crunch = scatter(rng, n, 40, 0.0, 0.18, tick(1000, 5500, 0.0018, (600.0, 1600.0), 0.005), (1.2, 3.0)) * 0.6
+    return _land(rng, n, 50.0, 0.05, crunch)
+
+
+def move_land_alien():
+    """Landing on alien ground: the thump bounces with a springy bloop."""
+    rng = np.random.default_rng(1647_2)
+    n = samples(0.4)
+    bloop = sweep(380.0, 160.0, n, 0.05) * decay(n, 0.09) * 0.5
+    return _land(rng, n, 58.0, 0.06, bloop)
+
+
+def move_land_cloud():
+    """Landing on cloud: a soft thump in a big airy puff."""
+    rng = np.random.default_rng(1647_3)
+    n = samples(0.45)
+    t = times(n)
+    puff = bandpass(rng.standard_normal(n), 150, 1800) * (np.clip(t / 0.02, 0.0, 1.0) * np.exp(-t / 0.13)) * 0.9
+    return _land(rng, n, 48.0, 0.05, puff)
 
 
 def _bubbles(rng, n, count, start, end, low=280.0, high=900.0):
@@ -1106,6 +1216,38 @@ GROUPS = {
         ("move_step_crumble_2", lambda: move_step_crumble(2)),
         ("move_step_crumble_3", lambda: move_step_crumble(3)),
         ("move_step_crumble_4", lambda: move_step_crumble(4)),
+        ("move_step_stone_1", lambda: move_step_stone(1)),
+        ("move_step_stone_2", lambda: move_step_stone(2)),
+        ("move_step_stone_3", lambda: move_step_stone(3)),
+        ("move_step_stone_4", lambda: move_step_stone(4)),
+        ("move_step_rock_1", lambda: move_step_rock(1)),
+        ("move_step_rock_2", lambda: move_step_rock(2)),
+        ("move_step_rock_3", lambda: move_step_rock(3)),
+        ("move_step_rock_4", lambda: move_step_rock(4)),
+        ("move_step_grass_1", lambda: move_step_grass(1)),
+        ("move_step_grass_2", lambda: move_step_grass(2)),
+        ("move_step_grass_3", lambda: move_step_grass(3)),
+        ("move_step_grass_4", lambda: move_step_grass(4)),
+        ("move_step_snow_1", lambda: move_step_snow(1)),
+        ("move_step_snow_2", lambda: move_step_snow(2)),
+        ("move_step_snow_3", lambda: move_step_snow(3)),
+        ("move_step_snow_4", lambda: move_step_snow(4)),
+        ("move_step_alien_1", lambda: move_step_alien(1)),
+        ("move_step_alien_2", lambda: move_step_alien(2)),
+        ("move_step_alien_3", lambda: move_step_alien(3)),
+        ("move_step_alien_4", lambda: move_step_alien(4)),
+        ("move_step_cloud_1", lambda: move_step_cloud(1)),
+        ("move_step_cloud_2", lambda: move_step_cloud(2)),
+        ("move_step_cloud_3", lambda: move_step_cloud(3)),
+        ("move_step_cloud_4", lambda: move_step_cloud(4)),
+        ("move_step_metal_1", lambda: move_step_metal(1)),
+        ("move_step_metal_2", lambda: move_step_metal(2)),
+        ("move_step_metal_3", lambda: move_step_metal(3)),
+        ("move_step_metal_4", lambda: move_step_metal(4)),
+        ("move_land_grass", move_land_grass),
+        ("move_land_snow", move_land_snow),
+        ("move_land_alien", move_land_alien),
+        ("move_land_cloud", move_land_cloud),
         ("move_water_enter", move_water_enter),
         ("move_water_exit", move_water_exit),
     ],

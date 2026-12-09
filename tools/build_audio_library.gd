@@ -77,6 +77,10 @@ const SINGLE := {
 	&"move_land_metal": "movement/move_land_metal.wav",
 	&"move_land_ice": "movement/move_land_ice.wav",
 	&"move_land_crumble": "movement/move_land_crumble.wav",
+	&"move_land_grass": "movement/move_land_grass.wav",  # PBZ-164
+	&"move_land_snow": "movement/move_land_snow.wav",  # PBZ-164
+	&"move_land_alien": "movement/move_land_alien.wav",  # PBZ-164
+	&"move_land_cloud": "movement/move_land_cloud.wav",  # PBZ-164
 	&"move_land_heavy": "movement/move_land_heavy.wav",
 	&"move_water_enter": "movement/move_water_enter.wav",
 	&"move_water_exit": "movement/move_water_exit.wav",
@@ -118,6 +122,14 @@ const VARIED := {
 	&"move_dodge": ["movement/move_dodge_1.wav", "movement/move_dodge_2.wav", "movement/move_dodge_3.wav"],
 	&"move_step_ice": ["movement/move_step_ice_1.wav", "movement/move_step_ice_2.wav", "movement/move_step_ice_3.wav", "movement/move_step_ice_4.wav"],
 	&"move_step_crumble": ["movement/move_step_crumble_1.wav", "movement/move_step_crumble_2.wav", "movement/move_step_crumble_3.wav", "movement/move_step_crumble_4.wav"],
+	# PBZ-164: the steps on every other surface of a generated arena.
+	&"move_step_stone": ["movement/move_step_stone_1.wav", "movement/move_step_stone_2.wav", "movement/move_step_stone_3.wav", "movement/move_step_stone_4.wav"],
+	&"move_step_rock": ["movement/move_step_rock_1.wav", "movement/move_step_rock_2.wav", "movement/move_step_rock_3.wav", "movement/move_step_rock_4.wav"],
+	&"move_step_grass": ["movement/move_step_grass_1.wav", "movement/move_step_grass_2.wav", "movement/move_step_grass_3.wav", "movement/move_step_grass_4.wav"],
+	&"move_step_snow": ["movement/move_step_snow_1.wav", "movement/move_step_snow_2.wav", "movement/move_step_snow_3.wav", "movement/move_step_snow_4.wav"],
+	&"move_step_alien": ["movement/move_step_alien_1.wav", "movement/move_step_alien_2.wav", "movement/move_step_alien_3.wav", "movement/move_step_alien_4.wav"],
+	&"move_step_cloud": ["movement/move_step_cloud_1.wav", "movement/move_step_cloud_2.wav", "movement/move_step_cloud_3.wav", "movement/move_step_cloud_4.wav"],
+	&"move_step_metal": ["movement/move_step_metal_1.wav", "movement/move_step_metal_2.wav", "movement/move_step_metal_3.wav", "movement/move_step_metal_4.wav"],
 	# PBZ-146: marker shots, three variations per propellant.
 	&"marker_fire_co2": ["marker/marker_fire_co2_1.wav", "marker/marker_fire_co2_2.wav", "marker/marker_fire_co2_3.wav"],
 	&"marker_fire_air": ["marker/marker_fire_air_1.wav", "marker/marker_fire_air_2.wav", "marker/marker_fire_air_3.wav"],

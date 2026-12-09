@@ -174,7 +174,8 @@ func maps_per_cycle() -> int:
 	return int(_timings().get("maps", Balance.active().maps_per_cycle))
 
 
-## Placeholder HUD line (until PBZ-148): "Round 3 of 10 · 2:41", "" outside a match.
+## The phase line: "Round 3 of 10 · 2:41", "" outside a match (HudStatus's status line, the Tab
+## scoreboard's subtitle).
 func hud_text() -> String:
 	var left := left_ms()
 	var seconds := int(ceilf(left / 1000.0)) if is_finite(left) else 0
@@ -194,9 +195,8 @@ func hud_text() -> String:
 			return "%s · round over" % round_label
 		PhaseMachine.Phase.SHOP:
 			return "Shop · next %s in %s" % ["cycle" if continues_cycle() else "round", clock]
-		PhaseMachine.Phase.CYCLE_RESULTS:  # PBZ-069: the host's choice (placeholder until the results screen, PBZ-140)
-			return "Cycle complete · %s" % ("choose what follows in the player panel (%s)" % PlayerInput.action_label(&"player_management")
-				if Session.is_host else "waiting for the host")
+		PhaseMachine.Phase.CYCLE_RESULTS:  # PBZ-069: the host's choice; PBZ-140/PBZ-164: on the final results screen
+			return "Cycle complete · %s" % ("choose what follows on the results screen" if Session.is_host else "waiting for the host")
 		PhaseMachine.Phase.ENDLESS:
 			return "Endless arena · no timer · money and upgrades frozen"
 	return ""

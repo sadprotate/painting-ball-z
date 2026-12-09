@@ -1,7 +1,7 @@
 class_name ProceduralHumanoidRig
 extends CharacterRig
-## Default placeholder character: a humanoid made of primitive meshes (head, torso, upper/lower
-## arms, hands, thighs, shins, feet) on a joint hierarchy, animated procedurally. PBZ-027: with
+## The inherited procedural humanoid: primitive meshes (head, torso, upper/lower arms, hands,
+## thighs, shins, feet) on a joint hierarchy, animated procedurally. PBZ-027: with
 ## CharacterRig.proportions set (always in Painting Ball Z) it becomes the graybox stickman: the
 ## oversized head with mask and visor, thin stick torso and limbs, gloves and boots, the torso and
 ## crouch posture of StickmanHitboxes and the arms in the marker-holding pose, so the visible

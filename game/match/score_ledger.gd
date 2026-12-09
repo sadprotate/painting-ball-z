@@ -618,7 +618,8 @@ func standings(whole_cycle := false) -> Array[String]:
 	return users
 
 
-## The owner's placeholder HUD line ("Score 12 · Team 30"), "" outside a match. PBZ-148 replaces it.
+## The owner's score line ("Score 12 · Team 30"), "" outside a match (diagnostics and tests; the
+## arcade HUD draws the scores itself, PBZ-130).
 func hud_text() -> String:
 	if MatchPhases.phase() == PhaseMachine.Phase.NONE or Session.local_user_id() == "":
 		return ""

@@ -37,7 +37,7 @@ palette="res://game/appearance/default_skin_palette.tres"
 
 [audio]
 
-driver/enable_input=true
+driver/enable_input=false
 acoustic_config="res://audio/acoustics/default_acoustic_config.tres"
 
 [autoload]

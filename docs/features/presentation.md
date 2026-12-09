@@ -388,6 +388,105 @@ Flame height (share of the character's height), width, sparkle count and glow ra
 
 **Outstanding checks:** PBZ-137: the GPU look of trails and splats (readability, shader compilation on the GPU, sorting against other transparent effects), and frame time with full pools under eight-player maximum fire, are NOT RUN here (headless only; PBZ-158 profiles the load). Look HUMAN TEST REQUIRED (GEN-16, PERF-03).
 
+## Seed library and endless configuration screens (PBZ-141)
+
+**Purpose (GAME.md §3 "Endless", §9.4, §17; PROCEDURAL_GENERATION.md §12; GEN-03, SES-09, SES-10, UI-11; ART_DIRECTION.md §7):**
+- the player's saved arenas, to keep, share and reuse;
+- the host's map rotation in the lobby;
+- the host's choice of the endless arena's seed;
+- copying and saving the arena being played: after the round, from the in-game menu and from the endless configuration (the overview has had it since PBZ-138).
+
+Interface only, over existing systems:
+- the library (`SeedLibrary`, generation.md "Seed library") is local and never replicated;
+- the rotation is the host's match option (`MatchSetup.host_set_options`, validated like the lobby's other options; generation.md "Rotations");
+- the endless arena goes through `MatchPhases.host_endless` and `host_endless_arena` (match.md "Endless regeneration").
+
+Nothing new is sent or recovered.
+
+**Arena seed strip (`ArenaSeedStrip`, `ui/widgets/arena_seed_strip.gd`):**
+- One line, "RUBBLE RIDGES · SEED A0V9-B49H-JX35A", with Copy Seed and Save Seed.
+- Hidden when no generated arena is loaded; it follows a new arena.
+- Copy Seed puts the arena's token on the clipboard, and nothing else (`SeedLibrary.copy_text`).
+- Save Seed adds the arena to this profile's library under its name, with its facts.
+- Each answer is a `feedback` signal; with `inline`, the line itself shows it for 4 s ("Saved to your seed library as “Rubble Ridges”.", "Already saved as “…”.").
+
+**Seed library screen (`SeedLibraryPanel`, `ui/seed_library_panel.gd`):**
+- Where it opens (`App.open_seed_library`):
+  - Seed Library in the main menu;
+  - the lobby's match options row, for everyone;
+  - the in-game menu.
+
+  One at a time; the in-game menu closes first.
+- In a match, the arena seed strip.
+- The saved arenas: favorites first, then the newest ("★ Sky bridge · 0000-0000-00JHT"). An empty library says how to fill it. A read-only or recovered library shows the library's notice.
+- **Arena page** (the selected entry):
+  - the name, with Rename;
+  - the seed;
+  - the facts: "Saved arena · Cloud · City blocks · 67 m · Normal gravity · 8 spawns", or "Seed (arena not built yet)" for a request;
+  - "Generator version 1 (this version) · made for 4 players · saved 2026-12-09";
+  - how it reproduces, judged for the roster in a session and on version, settings and spawns outside one: "Reproduces exactly for the 3 players here." in green; otherwise the "new generation from the same seed, not a reproduction" text in amber, never claimed as a reproduction;
+  - Favorite, Copy Seed, and Delete (confirmed: it cannot be undone).
+- **Import page:**
+  - pasted tokens, one per line with an optional name;
+  - or one typed seed (code, number or phrase), generated for the chosen player count. The count defaults to the roster in a session, otherwise 8 (`DEFAULT_PLAYERS`), so a seed saved from the main menu fits every lobby;
+  - the result reports what was added, the duplicates (by name), the errors by line and the "not a reproduction" note of a typed seed.
+- **Rotation page** (the host, in the lobby only):
+  - the match's rotation: Add Selected Arena, Add Random Map, Move Up, Move Down, Remove, Clear; at most 10 maps;
+  - every change applies at once through MatchSetup, and the lobby's line follows ("Mixed rotation (1 saved, 1 random)");
+  - random maps stay in the list even before a saved arena makes the rotation custom (a note says the match plays random seeds until then);
+  - a map not in this library (after a host change) reads "Saved arena … (not in your library)";
+  - a warning for each map that would not reproduce exactly for the roster ("Map 3, “Old map”: made by another generator version: …");
+  - a client or a locked lobby is refused by MatchSetup, and the page follows the host role.
+- Copy All exports the library as text (one "token name" line per entry).
+- Controls: LB/RB switch pages; Escape/B or Back closes. A new session state closes it, because the lobby or match it served has ended.
+- The cursor is free while it is open (`App.push_modal_panel`); the match never pauses.
+
+**Endless configuration (`EndlessConfigPanel`, `ui/hud/endless_config_panel.gd`):**
+- Who and when (`wanted`): the host only, at the current cycle's results ("Endless Arena") or while the endless arena is played ("New Endless Arena").
+- How it opens (`App.open_endless_config`): the final results' Endless Arena, or the player panel's Endless Arena and New Endless Arena. These buttons used to confirm a random seed directly.
+- It states the rules: no timer; upgrades and money frozen; the finalized results kept; it lasts until the host returns everyone to the lobby.
+- During endless play, the arena seed strip.
+- The source (LB/RB switch it):
+  - **Random Seed** (the default): "A random seed for the 3 players here.";
+  - **From Seed Library**: the list with each entry's facts and how it reproduces for the roster;
+  - **Enter a Seed**: a token (that exact arena) or a typed seed (this version's settings for the roster). Errors are shown, and Start stays disabled until the entry is valid.
+- One summary line says what will load.
+- **Start Endless Arena** (`host_endless`) or **Load New Arena** (`host_endless_arena`). A refusal shows in the status line.
+- The panel closes when the phase or the host role no longer allows the choice. Cancel and Escape return to the final results or to play.
+- A saved or typed arena follows the saved-arena rules on the host (match.md "Endless regeneration"): a new generation from the same seed is announced to everyone as not a reproduction.
+
+**Round results:** since PBZ-141 they carry the arena seed strip (inline answers) and free the cursor. Movement and fire are locked in this phase anyway, and Tab opens the scoreboard over them. This changes PBZ-140's "no buttons" decision so that seeds can be saved after the round (GAME.md §9.4).
+
+**Tests:**
+- Unit `test_seed_screens`:
+  - the list puts favorites first; details and reproduction texts for a saved arena, another version and a request; no Rotation page outside the lobby;
+  - rename (cleaned), favorite, copy and delete are saved at once, and a re-read file agrees;
+  - import: a new token and a duplicate reported; a typed seed for 8 players outside a session; an invalid token refused;
+  - the host's rotation: a random map kept, then a mixed rotation, reordered, an older version warned, a stranger's arena named, a client refused, removed, cleared;
+  - LB/RB wrap and B closes;
+  - the endless configuration: random by default, a saved arena with its reproduction text, empty, invalid, phrase and token entries, refused for a client;
+  - Start loads the saved arena's exact request; during endless play Load New Arena loads the typed seed; each closes.
+- Probe `intro_live_probe` (real App, solo ENet match), 19/19 PASS:
+  - round 1's results save the arena's seed into a probe library, with the cursor free;
+  - the seed library opens over the final results with the arena being played;
+  - the final results' Endless Arena opens the configuration on top (random by default), and Cancel returns without starting anything.
+- `ui_layout_probe`: inside the window at all seven window shapes:
+  - the library with 40 forty-character names;
+  - the import page with errors;
+  - the rotation page with 10 warned maps;
+  - the endless configuration's three pages.
+- Other runs PASS: menu_live, hud_live and shop_ui probes; unit menu_screens, settings_and_match_menu, results_screens, seed_library, seed_operations, match_rotation, endless, endless_arena, match_options_wire.
+
+**Decisions:** PBZ-141:
+- **One library screen for every context.** The rotation editor is a page of the library screen rather than a separate screen: building a rotation needs the library's list anyway, and the page appears only where it applies (the host, in the lobby).
+- **Endless configuration as its own small panel.** It has a different purpose (one choice and one action), is host-only and phase-bound, and reuses the library's texts (`SeedLibraryPanel.entry_text`, `facts_text`, `origin_text`, `compat_info`).
+- **Rotation edits apply at once.** This matches the lobby's other options: the host never has to remember an Apply button. The editor keeps random maps the options would normalize away, so a mixed rotation can be built in any order.
+- **A typed seed outside a session is generated for 8 players.** The library has no roster to go by, and 8 never needs a new generation for a smaller lobby. In a session it is the roster.
+
+**Outstanding checks:** PBZ-141:
+- NOT RUN headless: the clipboard (headless has none) and the screens as drawn by the GPU.
+- HUMAN TEST REQUIRED: copy, paste and import between two PCs over real EOS; a rotation and an endless arena chosen from the screens with real players (TESTING.md stage 2); controller use of the screens.
+
 ## Results screens and final awards (PBZ-140)
 
 **Purpose (GAME.md §3 steps 7-10, §15 "Post-round screen" and "Final scoreboard", §17 "Final awards", SES-03, SES-07, UI-11):** after every map, who won it, how everyone did, what each player earned and what comes next. After the cycle's last map, the final scoreboard with the awards and the host's choice.
@@ -395,7 +494,7 @@ Flame height (share of the character's height), width, sparkle count and glow ra
 Presentation only, over replicated state (ScoreLedger, Economy, CycleResults, MatchPhases, Groups): nothing new is networked or recovered, so a host change shows the same screens. The rules are match.md "Round settlement and ties", "Cycle results", "Continuation" and "Endless arena".
 
 **Round results (`RoundResultsPanel`, `ui/hud/round_results_panel.gd`):**
-- When it shows: during the results phase, once the host's settlement has arrived (`ScoreLedger.is_frozen`); never in endless play. It closes with the phase and has no buttons, so input stays as the phase holds it.
+- When it shows: during the results phase, once the host's settlement has arrived (`ScoreLedger.is_frozen`); never in endless play. It closes with the phase. PBZ-141: the arena's seed with Copy Seed and Save Seed, the cursor free (see "Seed library and endless configuration screens").
 - Banner: the round ("ROUND 3/10 · RESULTS") and the outcome in large letters: "BLUE TEAM WINS THE MAP" (in the team's colour), "ANN WINS THE MAP" (gold) or "DRAW".
 - Team play: one line with every team's round points, best first, the winner in gold. A single line keeps the screen within 648 px of height with four teams.
 - Every player's row (`ResultsKit` table): placement (equal round points share it), colour chip, name, round points, kills, headshots, ring-outs, objective removals and the round's reward (`Economy.reward`, "…" until the payment arrives). Winners are in gold.
@@ -458,7 +557,7 @@ Presentation only, over replicated state (ScoreLedger, Economy, CycleResults, Ma
 **Decisions:** PBZ-140:
 - Awards are derived on every peer from the replicated finalized record instead of being sent: the same authority (the host's statistics), no new message, and nothing that could disagree after a host change.
 - "Most treasure collected" needed a per-player loot figure, so it became a ledger statistic rather than a separate counter: it then shares the ledger's exactly-once rules, freeze, replication, recovery and cycle reset. It costs 2 to 3 bytes per player in the ledger's message. That message now has 18 bytes to spare at the worst case, so later per-player figures belong in their own section.
-- The round results have no buttons and keep the cursor captured: the shop follows within seconds. The final results free the cursor for the host's choice and for scrolling.
+- The round results had no buttons and kept the cursor captured (the shop follows within seconds); PBZ-141 added Copy Seed and Save Seed and frees the cursor (GAME.md §9.4). The final results free the cursor for the host's choice and for scrolling.
 
 **Outstanding checks:** PBZ-140:
 - NOT RUN headless: the screens as drawn by the GPU.
@@ -692,6 +791,7 @@ Presentation only: everything reads replicated state (MatchPhases, MatchArena, S
 | --- | --- | --- |
 | `game/look/*.gdshader`, biome palettes (`BiomeLooks`) | Written for Painting Ball Z during PBZ-083 (no external sources, no textures) | Project-owned |
 | `game/look/toon_character.gdshader`, `game/player/model/*` (character and equipment meshes, colours) | Written for Painting Ball Z during PBZ-133 after the owner's character and equipment concept sheets (procedural geometry; no external sources, no textures) | Project-owned |
+| `SeedLibraryPanel`, `EndlessConfigPanel`, `ArenaSeedStrip` (seed library, rotation editor, endless configuration, arena seed line) | Written for Painting Ball Z during PBZ-141 (code and texts; no external sources) | Project-owned |
 | `RoundResultsPanel`, `FinalResultsPanel`, `ResultsKit`, `FinalAwards` (results screens, the award names and texts) | Written for Painting Ball Z during PBZ-140 (code and original award names; no external sources) | Project-owned |
 | `RespawnCamera`, `RespawnCues`, `protection_shield.gdshader` (respawn view, countdown and protection cues, the shield's look) | Written for Painting Ball Z during PBZ-139 (code and shader; no external sources) | Project-owned |
 | `ArenaCinematic`, `CinematicPanel`, `ArenaLoadingPanel`, `LoadingRoster`, `ArenaFacts` (round intro: camera path, panels and the arena-name word lists) | Written for Painting Ball Z during PBZ-138 (code and original word lists; no external sources) | Project-owned |

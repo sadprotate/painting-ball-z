@@ -16286,3 +16286,214 @@ func test_results_screens() -> void:
 	Session.is_host = saved.host
 	Online.provider.local_user_id = saved.user
 	await get_tree().process_frame
+
+
+## PBZ-141 (GEN-03, UI-11, SES-09, SES-10): the seed library screen (entries, details and how they
+## reproduce, rename, favorite, copy, delete, import, the host's rotation in the lobby, page keys)
+## and the host's endless arena configuration (random, saved or typed arena; start and new arena).
+func test_seed_screens() -> void:
+	var dir := Profile.data_dir.path_join("unit_seed_screens")
+	_clear_dir(dir)
+	DirAccess.make_dir_recursive_absolute(dir)
+	var lib := SeedLibrary.new(dir.path_join(SeedLibrary.FILE))
+	lib.load_file()
+	var saved := {roster = Session.roster.duplicate(true), state = Session.state, host = Session.is_host, user = Online.provider.local_user_id,
+		ids = GameState.ids.capture(), teams = Groups.config.teams_enabled, options = MatchSetup.options, seed = MatchArena.test_seed,
+		match_id = Session.match_id, phase = MatchPhases.machine.phase}
+	var made := ArenaGenerator.standard().generate(GenDescriptor.create(9501, 4))
+	var spawns := int(SeedLibrary.meta_of(made.definition).spawns)
+	var older := GenDescriptor.create(9503, 5)
+	older.version = GenDescriptor.CURRENT_VERSION + 1
+	lib.save_descriptor(made.descriptor, "Sky bridge", made.definition)
+	lib.save_descriptor(GenDescriptor.create(9502, 3), "Lava party")
+	lib.save_descriptor(older, "Old map")
+	var ids := {}
+	for entry in lib.entries:
+		ids[str(entry.label)] = str(entry.id)
+	lib.set_favorite(ids["Lava party"], true)
+	Session.state = Session.State.MAIN_MENU
+	Session.is_host = false
+	var holder := Control.new()
+	holder.size = Vector2(1152, 648)
+	add_child(holder)
+	var panel := SeedLibraryPanel.new()
+	panel.library = lib
+	holder.add_child(panel)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	# The list and the details, outside a session (judged on version, settings and saved spawns).
+	panel.select(ids["Sky bridge"])
+	var sky := [panel._seed.text, panel._facts.text, panel._origin.text, panel._compat.text]
+	panel.select(ids["Old map"])
+	var old_compat := panel._compat.text
+	panel.select(ids["Lava party"])
+	var lava := [panel._facts.text, panel._compat.text]
+	check(panel._list.item_count == 3 and panel._list.get_item_text(0).begins_with("\u2605 Lava party") and panel._subtitle.text.begins_with("3 saved arenas")
+		and sky[0] == "SEED " + GenDescriptor.seed_text(9501) and str(sky[1]).begins_with("Saved arena") and str(sky[1]).ends_with("%d spawns" % spawns)
+		and "made for 4 players" in str(sky[2]) and sky[3] == "Reproduces exactly with up to %d players." % spawns
+		and old_compat.begins_with("Here: made by another generator version") and str(lava[0]).begins_with("Seed (arena not built yet)")
+		and lava[1] == "Reproduces exactly with this version of Painting Ball Z." and not panel._tabs[SeedLibraryPanel.Page.ROTATION].visible,
+		"seed library screen: favorites first, the details and how each entry reproduces (%s · %s · %s), no rotation outside the lobby" % [sky, old_compat, lava])
+	# Rename, favorite, copy and delete: saved at once, answered in the feedback line.
+	panel.select(ids["Sky bridge"])
+	panel._name_edit.text = "  Sky   bridge 2 "
+	panel.rename_selected()
+	var renamed := str(lib.find(ids["Sky bridge"]).label) == "Sky bridge 2" and panel.feedback_text() == "Renamed to \u201cSky bridge 2\u201d."
+	panel.toggle_favorite()
+	var favored := bool(lib.find(ids["Sky bridge"]).favorite) and panel._list.get_item_text(1).begins_with("\u2605")
+	panel.copy_selected()
+	var copied := panel.feedback_text().begins_with("Seed copied")
+	panel.select(ids["Old map"])
+	await panel.delete_selected()
+	var reread := SeedLibrary.new(lib.path)
+	reread.load_file()
+	check(renamed and favored and copied and lib.find(ids["Old map"]).is_empty() and reread.entries.size() == 2 and panel._list.item_count == 2
+		and str(reread.find(ids["Sky bridge"]).label) == "Sky bridge 2" and bool(reread.find(ids["Sky bridge"]).favorite),
+		"seed library screen: rename (cleaned), favorite, copy and delete are saved at once (%s)" % panel.feedback_text())
+	# Import: a new token and a duplicate; a typed seed for the chosen player count; an invalid one.
+	panel.show_page(SeedLibraryPanel.Page.IMPORT)
+	var fresh := GenDescriptor.create(9504, 6)
+	panel._import_text.text = "%s Fresh one\n%s dup" % [fresh.to_token(), made.descriptor.to_token()]
+	panel.import_pasted()
+	var first_import := panel._import_result.text
+	var fresh_id := panel.selected_id()
+	panel._import_text.text = "lava pit"
+	panel.import_pasted()
+	var typed := SeedLibrary.descriptor_of(lib.find(panel.selected_id()))
+	var typed_result := panel._import_result.text
+	panel._import_text.text = "PBZ-NOTATOKEN"
+	var before_bad := lib.entries.size()
+	panel.import_pasted()
+	check(first_import.begins_with("Added 1 arena.") and "Already saved: Sky bridge 2." in first_import and str(lib.find(fresh_id).label) == "Fresh one"
+		and panel._players.get_selected_id() == 8 and typed != null and typed.players == 8 and typed.seed_value == GenDescriptor.parse_seed("lava pit")
+		and "for 8 players" in typed_result and lib.entries.size() == before_bad and panel._import_result.text != "" and lib.entries.size() == 4,
+		"seed library screen: import adds new tokens, reports duplicates, a typed seed for 8 players outside a session, refuses an invalid token (%s | %s | %s)"
+		% [first_import.replace("\n", " / "), typed_result, panel._import_result.text])
+	# The host's rotation in the lobby: random maps and saved arenas, reordered, applied through MatchSetup.
+	Session.roster.clear()
+	for entry: Array in [["ua", "Ann", 0], ["ub", "Bob", 2], ["uc", "Cleo", 3]]:
+		Session.roster[str(entry[0])] = {user_id = str(entry[0]), peer_id = int(entry[2]), name = str(entry[1]), ready = false, host = entry[0] == "ua",
+			loaded = true, muted = false, order = int(entry[2]), spawn = -1, away = false}
+	Online.provider.local_user_id = "ua"
+	Session.is_host = true
+	Session.state = Session.State.LOBBY
+	MatchSetup.options = MatchOptions.new()
+	panel.show_page(SeedLibraryPanel.Page.ROTATION)
+	var shown := panel._tabs[SeedLibraryPanel.Page.ROTATION].visible and panel.page == SeedLibraryPanel.Page.ROTATION
+	panel.add_random_to_rotation()
+	var random_only := panel.rotation_slots().size() == 1 and MatchSetup.options.rotation == MatchOptions.Rotation.RANDOM and "Only random maps so far" in panel._warnings.text
+	panel.select(ids["Sky bridge"])
+	panel.add_selected_to_rotation()
+	var mixed := MatchSetup.options.rotation_text() == "Mixed rotation (1 saved, 1 random)" and panel._slot_list.get_item_text(1) == "2. Sky bridge 2" and not panel._warnings.visible
+	panel._slot_list.select(1)
+	panel.move_slot(-1)
+	var moved := MatchSetup.options.slots[0] == made.descriptor.to_bytes() and MatchSetup.options.slots[1].is_empty() and panel._slot_list.get_item_text(0) == "1. Sky bridge 2"
+	lib.save_descriptor(older, "Old map")
+	panel.select(str(lib.entries[lib.index_of_token(older.to_token())].id))
+	panel.add_selected_to_rotation()
+	var warned := "Map 3, \u201cOld map\u201d: made by another generator version" in panel._warnings.text and MatchSetup.options.slots.size() == 3
+	var stranger := panel.slot_text(GenDescriptor.create(4242, 2).to_bytes())
+	Session.is_host = false
+	panel.add_random_to_rotation()
+	var refused := panel.feedback_text().begins_with("Only the host") and MatchSetup.options.slots.size() == 3
+	Session.is_host = true
+	panel._slot_list.select(2)
+	panel.remove_slot()
+	var removed := MatchSetup.options.slots.size() == 2
+	panel.clear_rotation()
+	check(shown and random_only and mixed and moved and warned and stranger.ends_with("(not in your library)") and refused and removed
+		and MatchSetup.options.rotation == MatchOptions.Rotation.RANDOM and panel.rotation_slots().is_empty(),
+		"seed library screen: the host builds the rotation in the lobby (random maps kept, mixed, reordered, warned, removed, cleared), a client is refused")
+	panel.show_page(SeedLibraryPanel.Page.ROTATION)
+	panel._input(_action(&"ui_category_next"))
+	var wrapped := panel.page == SeedLibraryPanel.Page.ARENA
+	panel._input(_action(&"ui_category_prev"))
+	var back := panel.page == SeedLibraryPanel.Page.ROTATION
+	panel._input(_action(&"ui_cancel"))
+	check(wrapped and back and panel.is_queued_for_deletion(), "seed library screen: LB/RB switch pages (wrapping), B closes")
+	# The endless configuration at the cycle results, then during endless play.
+	Session.state = Session.State.ACTIVE
+	Session.match_id = 5141
+	Groups.config.teams_enabled = false
+	GameState.ids.reset()
+	GameState.ids.begin_round(true)
+	MatchPhases._reset_state()
+	MatchArena._reset_state()
+	MatchArena.test_seed = 9600
+	ScoreLedger._reset_state()
+	ScoreLedger._host_sync_round()
+	CycleResults._reset_state()
+	CycleResults.host_finalize()
+	MatchPhases.machine.enter(PhaseMachine.Phase.CYCLE_RESULTS, GameState.round_id(), -1, Session.host_msec())
+	var config := EndlessConfigPanel.new()
+	config.library = lib
+	holder.add_child(config)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var random_summary := config._summary.text
+	var start_text := config._go.text
+	config.choose(EndlessConfigPanel.Source.LIBRARY)
+	config._list.select(config._ids.find(ids["Sky bridge"]))
+	config._refresh()
+	var library_summary := config._summary.text
+	config.choose(EndlessConfigPanel.Source.ENTERED)
+	var empty_ok: bool = config.choice().ok
+	config._seed_edit.text = "PBZ-ZZZZ"
+	var bad: Dictionary = config.choice()
+	config._seed_edit.text = "lava party"
+	var phrase: Dictionary = config.choice()
+	config._seed_edit.text = older.to_token()
+	var token: Dictionary = config.choice()
+	Session.is_host = false
+	var client_wanted := EndlessConfigPanel.wanted()
+	Session.is_host = true
+	check(EndlessConfigPanel.wanted() and EndlessConfigPanel.starting() and random_summary == "A random seed for the 3 players here." and start_text == "Start Endless Arena"
+		and "Sky bridge 2" in library_summary and library_summary.ends_with("Reproduces exactly for the 3 players here.") and not empty_ok and not bad.ok
+		and phrase.ok and "for 3 players" in str(phrase.text) and token.ok and "Made by another generator version" in str(token.text) and not client_wanted
+		and not config.strip.visible,
+		"endless configuration: random by default, a saved arena with how it reproduces, a typed seed or token checked, host only (%s | %s | %s)"
+		% [library_summary, phrase.text, token.text])
+	config.choose(EndlessConfigPanel.Source.LIBRARY)
+	config._list.select(config._ids.find(ids["Sky bridge"]))
+	config.go()
+	var started := GenDescriptor.from_bytes(MatchArena.descriptor)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var start_ok: bool = (MatchPhases.machine.endless and MatchPhases.phase() == PhaseMachine.Phase.LOADING and started != null
+		and started.request_bytes() == made.descriptor.request_bytes() and not is_instance_valid(config))
+	MatchPhases.machine.phase = PhaseMachine.Phase.ENDLESS
+	MatchPhases.machine.duration_ms = PhaseMachine.NO_DEADLINE
+	var again := EndlessConfigPanel.new()
+	again.library = lib
+	holder.add_child(again)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var load_text := again._go.text
+	again.choose(EndlessConfigPanel.Source.ENTERED)
+	again._seed_edit.text = "lava party"
+	again.go()
+	var loaded := GenDescriptor.from_bytes(MatchArena.descriptor)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(start_ok and load_text == "Load New Arena" and loaded != null and loaded.request_bytes() == GenDescriptor.create(GenDescriptor.parse_seed("lava party"), 3).request_bytes()
+		and not is_instance_valid(again) and MatchPhases.machine.endless,
+		"endless configuration: Start Endless Arena loads the saved arena's exact request; during endless play Load New Arena loads the typed seed; each closes")
+	holder.queue_free()
+	MatchPhases._on_match_state(Session.State.LOBBY)
+	MatchArena._reset_state()
+	MatchSetup.options = saved.options
+	MatchArena.test_seed = saved.seed
+	Session.match_id = saved.match_id
+	CycleResults._reset_state()
+	ScoreLedger._reset_state()
+	Economy._reset_state()
+	GameState.ids.restore(saved.ids)
+	Groups.config.teams_enabled = saved.teams
+	MatchPhases._reset_state()
+	MatchPhases.machine.phase = saved.phase
+	Session.roster = saved.roster
+	Session.is_host = saved.host
+	Session.state = saved.state
+	Online.provider.local_user_id = saved.user
+	_clear_dir(dir)
+	await get_tree().process_frame

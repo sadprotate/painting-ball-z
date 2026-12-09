@@ -1195,7 +1195,7 @@ Validation refuses a treasure chance outside 0–1, stashes or chests outside 0�
 
 ## Seed library (PBZ-090, PBZ-091)
 
-**Purpose (GAME.md §9.4, PROCEDURAL_GENERATION.md §12, GEN-03):** this player's persistent library of saved arenas. It is local to the profile and never replicated: a host uses it to choose seeds and rotations (PBZ-092), and any player can save the arena they are on. PBZ-090 is the storage layer (schema, validation, compatibility, migration); PBZ-091 the operations (save, rename, favorite, delete, copy, export, import). The screens are PBZ-138 (seed controls on the loading screen and cinematic) and PBZ-141 (library and endless configuration).
+**Purpose (GAME.md §9.4, PROCEDURAL_GENERATION.md §12, GEN-03):** this player's persistent library of saved arenas. It is local to the profile and never replicated: a host uses it to choose seeds and rotations (PBZ-092), and any player can save the arena they are on. PBZ-090 is the storage layer (schema, validation, compatibility, migration); PBZ-091 the operations (save, rename, favorite, delete, copy, export, import). The screens are PBZ-138 (seed controls on the loading screen and cinematic) and PBZ-141 (the seed library screen, the rotation editor, the endless configuration and Copy Seed / Save Seed after the round: presentation.md "Seed library and endless configuration screens").
 
 **Code:** `game/seeds/seed_library.gd` (`SeedLibrary`; `SeedLibrary.shared()` is the profile's library, loaded on first use). It lives outside `game/generation` because it reads the clock (the generation folder must not; `test_gen_streams`).
 
@@ -1260,7 +1260,7 @@ PBZ-091:
 - **Plain-text export.** One "token label" line per entry, so a list of seeds can be shared in any chat or text file and imported in one paste.
 
 **Outstanding:**
-- The screens: Copy seed and Save seed in the round's overview since PBZ-138 (presentation.md "Round intro"); the library screen is PBZ-141; rotations are in "Rotations (PBZ-092)". Clipboard use in a real window: HUMAN TEST REQUIRED (headless runs have no clipboard).
+- The screens: Copy seed and Save seed in the round's overview since PBZ-138 (presentation.md "Round intro"); since PBZ-141 the seed library screen (main menu, lobby, in-game menu), Copy Seed and Save Seed after the round and in the endless configuration (presentation.md "Seed library and endless configuration screens"). Clipboard use in a real window: HUMAN TEST REQUIRED (headless runs have no clipboard).
 - The open-failure path (a locked file) is reviewed but not exercised automatically.
 
 ## Rotations (PBZ-092)
@@ -1289,7 +1289,7 @@ PBZ-091:
 
 **Recovery:** the rotation is part of the `match_setup` section (version 2) and the cycle index of `GameState`, so reconnection, host transfer and migration continue the same rotation. A resolved arena stays in the arena record (match.md).
 
-**Interface:** the lobby shows the rotation's text ("Map rotation: Mixed rotation (2 saved, 1 random)"). Building a rotation from the seed library, with its warnings, is the seed library screen (PBZ-141).
+**Interface:** the lobby shows the rotation's text ("Map rotation: Mixed rotation (2 saved, 1 random)"). PBZ-141: the host builds the rotation on the seed library screen's Rotation page (lobby only), with a warning per map that would not reproduce exactly (presentation.md "Seed library and endless configuration screens").
 
 **Tests:**
 - Unit `test_match_rotation`:
@@ -1310,7 +1310,7 @@ PBZ-091:
 - **Restart each cycle.** Each cycle starts again from the first slot, so a continued cycle is predictable.
 
 **Outstanding:**
-- The rotation editor and its warnings in the seed library screen (PBZ-141).
+- The rotation editor and its warnings: done in PBZ-141 (unit `test_seed_screens`).
 - A rotation over real EOS: HUMAN TEST REQUIRED, with the other generated arenas (playtest stage 2).
 
 ## Gravity (PBZ-093)

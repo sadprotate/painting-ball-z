@@ -12,7 +12,11 @@ extends Control
 ##   - this player's reward in parts (participation, winner, fighter) and the loot it collected;
 ##   - what follows and when: "SHOP OPENS IN 6", or "FINAL RESULTS IN 6" after the cycle's last map.
 ## Reads replicated state only (ScoreLedger, Economy, MatchPhases, Groups): nothing sent or
-## recovered; a host change shows the same results. No buttons: input stays as the phase holds it.
+## recovered; a host change shows the same results.
+## PBZ-141 (GAME.md §9.4: seeds can be copied and saved after the round): the arena's name and seed
+## with Copy Seed and Save Seed (ArenaSeedStrip, answering in its own line). The cursor is free
+## while the results show (App.push_modal_panel; movement and fire are locked in this phase
+## anyway); Tab opens the scoreboard over them.
 
 const WIDTH := 780.0
 const REFRESH_SEC := 0.25
@@ -26,8 +30,10 @@ var _teams: HFlowContainer
 var _players: GridContainer
 var _mine: Label
 var _next: Label
+var strip: ArenaSeedStrip
 var _refresh_left := 0.0
 var _shown := ""
+var _holds_input := false
 
 
 ## True while the results of a settled round show (never in endless play).
@@ -121,14 +127,17 @@ static func mine_text() -> String:
 	return "Your reward %s: %s%s" % [ShopOffers.money_text(Economy.reward(me)), " · ".join(parts), loot_text]
 
 
+func _enter_tree() -> void:
+	if App.instance and not _holds_input:
+		_holds_input = true
+		App.instance.push_modal_panel()
+
+
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var scrim := UIKit.scrim(self)
-	scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	UIKit.scrim(self)
 	var box := UIKit.centered_panel(self, Vector2(WIDTH, 0), 8)
-	(box.get_parent() as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
-	(box.get_parent().get_parent() as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_round = UIKit.label("", &"SectionLabel")
 	_round.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(_round)
@@ -150,6 +159,9 @@ func _ready() -> void:
 	_mine.custom_minimum_size.x = WIDTH - 20.0
 	_mine.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(_mine)
+	strip = ArenaSeedStrip.new()
+	strip.inline = true
+	box.add_child(strip)
 	_next = UIKit.label("", &"HudValue")
 	_next.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(_next)
@@ -241,11 +253,22 @@ func row_count() -> int:
 	return _players.get_child_count() / _players.columns - 1
 
 
+func _input(event: InputEvent) -> void:
+	if App.instance == null or App.instance.dialog_layer().get_child_count() > 0:
+		return
+	if get_parent() != null and get_index() == get_parent().get_child_count() - 1 and UIKit.menu_key(event, &"player_management"):
+		get_viewport().set_input_as_handled()
+		App.instance.open_player_panel()
+
+
 func close() -> void:
 	if not is_queued_for_deletion():
 		queue_free()
 
 
 func _exit_tree() -> void:
+	if _holds_input and App.instance:
+		App.instance.pop_modal_panel()
+	_holds_input = false
 	if _current == self:
 		_current = null

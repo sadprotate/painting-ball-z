@@ -411,7 +411,7 @@ func _update() -> void:
 	_endless.tooltip_text = "An arena without a timer: upgrades and money freeze, results stay. Return to the lobby to end it."
 	_endless_new.visible = running and MatchPhases.machine.endless
 	_endless_new.disabled = not (running and MatchPhases.phase() == PhaseMachine.Phase.ENDLESS)
-	_endless_new.tooltip_text = "Load a new endless arena from a random seed for everyone; upgrades and money stay as they are."
+	_endless_new.tooltip_text = "Choose and load a new endless arena for everyone; upgrades and money stay as they are."
 	_to_lobby.disabled = not (Session.state in [Session.State.STARTING, Session.State.LOADING, Session.State.ACTIVE])
 
 
@@ -531,14 +531,13 @@ func _continue_cycle() -> void:
 	_report(MatchPhases.host_continue(), "Starting the next cycle.")
 
 
+## PBZ-141: both open the endless arena configuration (its arena: random, saved or typed).
 func _start_endless() -> void:
-	if await _confirm("Endless arena", "Start the endless arena for everyone?\nUpgrades and money freeze and no more cycles are scored in this match; return to the lobby to end it.", "Start"):
-		_report(MatchPhases.host_endless(), "Starting the endless arena.")
+	App.instance.open_endless_config()
 
 
 func _new_endless_arena() -> void:
-	if await _confirm("New endless arena", "Load a new endless arena from a random seed for everyone?\nUpgrades and money stay as they are.", "New Arena"):
-		_report(MatchPhases.host_endless_arena(), "Loading a new endless arena.")
+	App.instance.open_endless_config()
 
 
 func _return_to_lobby() -> void:

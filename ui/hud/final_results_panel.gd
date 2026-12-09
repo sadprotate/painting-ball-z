@@ -9,8 +9,9 @@ extends Control
 ##     tie), map wins, points, kills, headshots and ring-outs, the winners in gold;
 ##   - after more than one cycle the session's totals, separately (cycles won, map wins, points);
 ##   - the awards (FinalAwards: computed from the finalized record, ties shared, none for 0);
-##   - the host's choice: Next Cycle (MatchPhases.host_continue, PBZ-069), Endless Arena
-##     (host_endless, PBZ-070, confirmed) or Back to Lobby (Admin.return_to_lobby, confirmed); the
+##   - the host's choice: Next Cycle (MatchPhases.host_continue, PBZ-069), Endless Arena (the
+##     endless configuration, PBZ-141: EndlessConfigPanel) or Back to Lobby (Admin.return_to_lobby,
+##     confirmed); the
 ##     other players see that the host chooses. Only the host has the buttons, and the host
 ##     validates the choice itself. A host change moves the buttons to the new host.
 ## While open the cursor is free (App.push_modal_panel) for the buttons and the scrolling body; a
@@ -300,9 +301,10 @@ func _continue_cycle() -> void:
 	_report(MatchPhases.host_continue(), "Starting the next cycle.")
 
 
+## PBZ-141: the endless configuration chooses the arena and starts it (EndlessConfigPanel).
 func _start_endless() -> void:
-	if await _confirm("Endless arena", "Start the endless arena for everyone?\nUpgrades and money freeze and no more cycles are scored in this match; return to the lobby to end it.", "Start"):
-		_report(MatchPhases.host_endless(), "Starting the endless arena.")
+	if App.instance != null:
+		App.instance.open_endless_config()
 
 
 func _return_to_lobby() -> void:

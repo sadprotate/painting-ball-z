@@ -4,7 +4,7 @@ extends Control
 ## and the multiplayer session keep running: nothing is paused (SES-12), and the title says so.
 ## "Players" opens Player Stats & Management with the host controls (administration.md).
 ## PBZ-127: painted title, Resume accented, the buttons fading in; the match shows through a light
-## dim layer.
+## dim layer. PBZ-141: Seed Library (the arena being played can be copied or saved there).
 
 signal resumed
 
@@ -20,6 +20,7 @@ func _ready() -> void:
 	if Admin.player_management_enabled():
 		box.add_child(UIKit.button("Players%s (%s)" % [" and Host Controls" if Session.is_host else "", PlayerInput.action_label(&"player_management")],
 			func() -> void: App.instance.open_player_panel()))
+	box.add_child(UIKit.button("Seed Library", func() -> void: App.instance.open_seed_library()))
 	box.add_child(UIKit.button("Settings", func() -> void: App.instance.open_settings()))
 	box.add_child(UIKit.label("Lobby code"))
 	var code_field := LobbyCodeField.new()

@@ -1,7 +1,7 @@
 extends Control
 ## Main menu (PBZ-126; ART_DIRECTION.md §7–8 after Main Menu.png): the logo and a column of large
-## slanted buttons on the left (Rejoin after an unexpected close, Host Game, Join Game, Settings,
-## Exit Game), sliding in when the menu opens; the player card at the top right (editable player
+## slanted buttons on the left (Rejoin after an unexpected close, Host Game, Join Game, Seed Library
+## (PBZ-141), Settings, Exit Game), sliding in when the menu opens; the player card at the top right (editable player
 ## name, online status, Retry); version, network protocol, studio and development profile in a
 ## strip at the bottom right. The open right side shows the backdrop and the live menu scene
 ## (MenuScene, PBZ-125); the logo is animated (AnimatedLogo, PBZ-125).
@@ -50,7 +50,8 @@ func _ready() -> void:
 	_host = UIKit.menu_button("Host Game", func() -> void: App.instance.show_host_screen(), &"confirm")
 	_join = UIKit.menu_button("Join Game", func() -> void: Session.open_browser(), &"confirm")
 	_settings_button = UIKit.menu_button("Settings", func() -> void: App.instance.open_settings())
-	buttons.append_array([_host, _join, _settings_button,
+	var seeds := UIKit.menu_button("Seed Library", func() -> void: App.instance.open_seed_library())  # PBZ-141
+	buttons.append_array([_host, _join, seeds, _settings_button,
 		UIKit.menu_button("Exit Game", func() -> void: App.instance.confirm_exit(), &"back")])
 	for b in buttons:
 		_column.add_child(b)

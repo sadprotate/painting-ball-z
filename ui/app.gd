@@ -165,6 +165,27 @@ func open_settings() -> void:
 	_update_mouse()
 
 
+## PBZ-141: the seed library (main menu, lobby, in-game menu); one at a time, over the screen and
+## the match (the in-game menu closes first, as for the player panel).
+func open_seed_library() -> void:
+	if SeedLibraryPanel.is_open():
+		return
+	_close_escape_menu()
+	_overlay.add_child(SeedLibraryPanel.new())
+	_update_mouse()
+
+
+## PBZ-141: the host's endless arena configuration (the final results' and the player panel's
+## Endless Arena and New Endless Arena) while it applies (EndlessConfigPanel.wanted).
+func open_endless_config() -> void:
+	if EndlessConfigPanel.is_open() or not EndlessConfigPanel.wanted():
+		return
+	_close_escape_menu()
+	_close_player_panel()
+	_overlay.add_child(EndlessConfigPanel.new())
+	_update_mouse()
+
+
 func confirm_exit() -> void:
 	var in_session := Session.state != Session.State.MAIN_MENU and Session.state != Session.State.FAILED
 	var choice := await ModalDialog.ask(_dialogs, "Exit game", "Exit %s?%s" % [Product.game_name(),

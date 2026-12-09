@@ -186,6 +186,7 @@ func _screens(size_label: String) -> void:
 	loading_screen.queue_free()
 	await _wait(0.1)
 	await _check_results(size_label)
+	await _check_seed_screens(size_label)
 	Session.leave()
 	await _until(func() -> bool: return Session.state == Session.State.MAIN_MENU, 15.0)
 	await _wait(0.3)
@@ -363,6 +364,73 @@ func _check_results(size_label: String) -> void:
 	for id in added:
 		Session.roster.erase(id)
 	await _wait(0.3)
+
+
+## PBZ-141: the seed library at its fullest (40 entries with 40-character names, the in-match strip,
+## an import result with errors, the host's rotation of 10 maps each with a warning) and the endless
+## configuration's three pages at the cycle results. The rotation page is shown with the lobby
+## state set by hand for the check only.
+func _check_seed_screens(size_label: String) -> void:
+	var file := Profile.data_dir.path_join("layout_seed_library.json")
+	DirAccess.remove_absolute(file)
+	var lib := SeedLibrary.new(file)
+	lib.load_file()
+	var older_slots: Array[PackedByteArray] = []
+	for i in 40:
+		var d := GenDescriptor.create(880000 + i, 2 + i % 7)
+		if i < 10:
+			d.version = GenDescriptor.CURRENT_VERSION + 1
+			older_slots.append(d.to_bytes())
+		lib.add(SeedLibrary.new_entry(d, "Maximilian's Wonderful Floating Arena %02d" % i,
+			{biome = "grassland", family = "islands", size = 99999, gravity = 0.1, spawns = 8}))
+	lib.save_file()
+	var panel := SeedLibraryPanel.new()
+	panel.library = lib
+	App.instance.overlay_layer().add_child(panel)
+	await _wait(0.6)
+	panel.select(lib.ordered_ids()[0])
+	_check_all(size_label, "seed library, 40 long names, arena page")
+	_shot(size_label, "seed_library")
+	panel.show_page(SeedLibraryPanel.Page.IMPORT)
+	panel._import_text.text = "PBZ-BAD1\nPBZ-BAD2\nnot a token\nPBZ-BAD3"
+	panel.import_pasted()
+	await _wait(0.2)
+	_check_all(size_label, "seed library, import page with errors")
+	var state := Session.state
+	Session.state = Session.State.LOBBY
+	panel._slots = older_slots
+	panel.show_page(SeedLibraryPanel.Page.ROTATION)
+	await _wait(0.2)
+	if panel.page != SeedLibraryPanel.Page.ROTATION or panel._slot_list.item_count != 10 or not panel._warnings.visible:
+		_fail("%s · seed library rotation" % size_label, "not shown with 10 maps and their warnings")
+	else:
+		_check_all(size_label, "seed library, rotation page with 10 warned maps")
+	Session.state = state
+	panel.close()
+	await _wait(0.2)
+	# The endless configuration at the cycle results (finalized by _check_results).
+	var phase := MatchPhases.machine.phase
+	MatchPhases.machine.phase = PhaseMachine.Phase.CYCLE_RESULTS
+	App.instance.open_endless_config()
+	await _wait(0.6)
+	var config := EndlessConfigPanel.current()
+	if config == null:
+		_fail("%s · endless configuration" % size_label, "not opened at the cycle results")
+	else:
+		config.library = lib
+		config._fill_library()
+		for source in EndlessConfigPanel.SOURCE_NAMES.size():
+			config.choose(source)
+			if source == EndlessConfigPanel.Source.ENTERED:
+				config._seed_edit.text = lib.entries[0].token
+				config._refresh()
+			await _wait(0.2)
+			_check_all(size_label, "endless configuration, %s" % EndlessConfigPanel.SOURCE_NAMES[source].to_lower())
+		_shot(size_label, "endless_config")
+		config.close()
+	MatchPhases.machine.phase = phase
+	await _wait(0.3)
+	DirAccess.remove_absolute(file)
 
 
 ## The names of the parts in `parts` that are hidden or cover another part.

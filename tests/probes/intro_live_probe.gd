@@ -10,7 +10,10 @@
 ##   - round 2's overview circles the new arena;
 ##   - PBZ-140: round 1's results show the settled round with every player's row; after round 2 the
 ##     final results show with the host's buttons and the cursor free; the host's Next Cycle opens the
-##     continuation shop and closes them.
+##     continuation shop and closes them;
+##   - PBZ-141: round 1's results name the arena with its seed, free the cursor and save the seed
+##     (into a probe library); the in-game Seed Library shows the arena being played; the final
+##     results' Endless Arena opens the endless configuration over them and Cancel returns.
 ## Runs headless (no window needed):
 ##   godot --headless --path . res://tests/probes/intro_live_probe.tscn -- --profile=dev7 --provider=enet
 ## ENet: never beside an e2e run (one port). Exit 0 = PASS.
@@ -78,6 +81,15 @@ func _ready() -> void:
 	_check(results != null and MatchPhases.phase() == PhaseMachine.Phase.RESULTS and results.row_count() == 1 and results._outcome.text != ""
 		and not hud.status.visible and results._next.text.begins_with("SHOP OPENS IN"),
 		"round 1's results: %s, 1 row, %s" % [results._outcome.text if results else "?", results._next.text if results else "?"])
+	if results != null:
+		var probe_lib := SeedLibrary.new(Profile.data_dir.path_join("intro_probe_seeds.json"))
+		results.strip.library = probe_lib
+		results.strip.save_button.pressed.emit()
+		var seed_line := GenDescriptor.seed_text((first_world as GeneratedArena).descriptor.seed_value)
+		_check(results.strip.visible and probe_lib.entries.size() == 1 and results.strip.text().begins_with("Saved to your seed library")
+			and not app.gameplay_input_allowed() and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE and str(probe_lib.entries[0].token) == (first_world as GeneratedArena).descriptor.to_token(),
+			"round 1's results: the arena's seed %s saved from the results, the cursor free" % seed_line)
+		DirAccess.remove_absolute(probe_lib.path)
 	# Between rounds: the loading screen.
 	await _until(func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.LOADING, 20.0)
 	_check(not RoundResultsPanel.is_open(), "the round's results closed with their phase")
@@ -103,6 +115,26 @@ func _ready() -> void:
 		and final._result.text != "" and not app.gameplay_input_allowed() and get_viewport().gui_get_focus_owner() == final._next_cycle,
 		"the final results: %s, the host's buttons with Next Cycle focused, the cursor free" % (final._result.text if final else "?"))
 	if final != null:
+		app.open_seed_library()
+		await _wait(0.3)
+		var library_panel := SeedLibraryPanel.current()
+		var arena_seed := GenDescriptor.seed_text((WorldSync.world as GeneratedArena).descriptor.seed_value)
+		_check(library_panel != null and library_panel.strip.visible and library_panel.strip.text().ends_with("SEED " + arena_seed),
+			"the seed library opens over the final results with the arena being played (%s)" % (library_panel.strip.text() if library_panel else "?"))
+		if library_panel != null:
+			library_panel.close()
+		await _wait(0.2)
+		final._endless.pressed.emit()
+		await _wait(0.3)
+		var config := EndlessConfigPanel.current()
+		_check(config != null and config.get_index() == config.get_parent().get_child_count() - 1 and config._go.text == "Start Endless Arena"
+			and config.source == EndlessConfigPanel.Source.RANDOM and FinalResultsPanel.is_open(),
+			"the final results' Endless Arena opens the endless configuration on top, a random seed by default")
+		if config != null:
+			config.close()
+		await _wait(0.2)
+		_check(FinalResultsPanel.is_open() and MatchPhases.phase() == PhaseMachine.Phase.CYCLE_RESULTS and not MatchPhases.machine.endless,
+			"Cancel returns to the final results without starting anything")
 		final._next_cycle.pressed.emit()
 	await _until(func() -> bool: return ShopPanel.is_open(), 10.0)
 	await get_tree().process_frame

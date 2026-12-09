@@ -469,7 +469,7 @@ Each peer computes it; nothing extra is sent. A rider's state carries the arena 
 
 **Purpose (GAME.md §3 step 10 and "Endless", BALANCE.md §2, SES-09, ECO-12):** at the cycle results the host may open an endless arena: a sandbox to try the finished builds, without a timer, without earning or spending, never altering the finalized competition; it lasts until the host returns everyone to the lobby.
 
-**Code:** `MatchPhases.host_endless()` (host; "" or why not), `PhaseMachine.endless`, `stats.endless`; `Economy.frozen()`; the player panel's host button "Endless Arena" (confirmation; enabled at the cycle results) and, since PBZ-140, the final results screen's Endless Arena (confirmed).
+**Code:** `MatchPhases.host_endless()` (host; "" or why not), `PhaseMachine.endless`, `stats.endless`; `Economy.frozen()`; the player panel's host button "Endless Arena" (enabled at the cycle results) and, since PBZ-140, the final results screen's Endless Arena; since PBZ-141 both open the endless configuration (`EndlessConfigPanel`: random, saved or typed arena, then Start Endless Arena).
 
 **Rules (host):**
 - Only the host, only in CYCLE_RESULTS of a scored cycle, once (no continuation from endless play, no second endless).
@@ -496,7 +496,7 @@ Each peer computes it; nothing extra is sent. A rider's state carries the arena 
 
 **Purpose (GAME.md §3 "Endless" and §17, PROCEDURAL_GENERATION.md §12, SES-10):** the host picks the endless arena's seed (random, saved or entered) and may load new arenas while endless play runs, without discarding builds or touching the finalized results.
 
-**Code:** `MatchPhases.host_endless(arena = null)` and `host_endless_arena(arena = null)` (host; "" or why not; `arena` is a descriptor from the seed library or an entered seed, null is a random seed), `stats.endless_arenas`; `MatchArena.endless_choice` (host memory, consumed by the next arena) and `_planned_saved()`; the player panel's host button "New Endless Arena" (random seed, confirmation; visible in endless play, enabled in ENDLESS). Choosing a saved or entered seed is the endless configuration screen (PBZ-141).
+**Code:** `MatchPhases.host_endless(arena = null)` and `host_endless_arena(arena = null)` (host; "" or why not; `arena` is a descriptor from the seed library or an entered seed, null is a random seed), `stats.endless_arenas`; `MatchArena.endless_choice` (host memory, consumed by the next arena) and `_planned_saved()`; the player panel's host button "New Endless Arena" (visible in endless play, enabled in ENDLESS), which since PBZ-141 opens the endless configuration: a random seed, an arena from the seed library or a typed seed, then Load New Arena (presentation.md "Seed library and endless configuration screens").
 
 **Rules (host):**
 - `host_endless(arena)` at the cycle results opens the endless arena with the chosen descriptor, or a random seed. Endless arenas never use the rotation.
@@ -521,11 +521,11 @@ Each peer computes it; nothing extra is sent. A rider's state carries the arena 
 
 **Decisions:** PBZ-071:
 - **A new round of the endless cycle,** not a special transition: the same loading barrier, cleanup and recovery as every round, and endless play stays in its own cycle index.
-- **One button now, choices later.** A random seed is one button now; seeds from the library or typed come with the configuration screen, which already has the descriptor API.
+- **One button now, choices later.** A random seed was one button at first; PBZ-141's endless configuration added seeds from the library or typed, through the same descriptor API.
 - **No change while loading.** The host cannot change the arena while one is loading, so arena requests never overlap.
 
 **Outstanding:**
-- The endless configuration screen (PBZ-141).
+- The endless configuration screen: done in PBZ-141 (unit `test_seed_screens`, `intro_live_probe`).
 - Long endless sessions with real players: HUMAN TEST REQUIRED (TESTING.md stage 3). The builds in the e2e pair are the default ones; bought builds staying frozen is covered by `test_endless`.
 
 ## Return to the lobby and fresh matches (PBZ-072)

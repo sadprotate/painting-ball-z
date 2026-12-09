@@ -3,7 +3,8 @@ extends Control
 ## colour name, party, ready/ping), team/colour/party controls (LobbyGroupsPanel, v1.1.0), text chat
 ## with its channel (global/team/party), Ready/Unready, host-only Start, Settings, Leave. PBZ-177:
 ## the match options row (Teams/Free-for-all, shared team income, map rotation; host-editable in
-## the lobby, read-only for others; MatchSetup).
+## the lobby, read-only for others; MatchSetup). PBZ-141: Seed Library beside them (everyone; the
+## host builds the map rotation there).
 ## Permissions are enforced by Session and Groups on the host; hiding controls is cosmetic only.
 ## PBZ-126: Painting Ball Z panel with the lobby name as a painted title; the roster shows each
 ## player's character colour and team colour as chips beside their names (never colour alone) and
@@ -31,6 +32,7 @@ var _mode: OptionButton
 var _shared: CheckBox
 var _solo: CheckBox
 var _match_info: Label
+var _seeds: Button
 
 
 func _ready() -> void:
@@ -324,6 +326,8 @@ func _build_match_options() -> Control:
 	_match_info = UIKit.expand(UIKit.label("", &"DimLabel")) as Label
 	_match_info.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	row.add_child(_match_info)
+	_seeds = UIKit.button("Seed Library", func() -> void: App.instance.open_seed_library())
+	row.add_child(_seeds)
 	return row
 
 
@@ -350,6 +354,7 @@ func _refresh_match_options() -> void:
 		if control != null:
 			control.visible = Session.is_host
 	_start_button.visible = Session.is_host
+	_seeds.tooltip_text = "Your saved arenas; as the host, build the map rotation there." if Session.is_host else "Your saved arenas."
 	if Session.is_host:
 		_mode.select(_mode.get_item_index(int(o.mode)))
 		_mode.disabled = MatchSetup.locked()

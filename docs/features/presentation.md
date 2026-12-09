@@ -330,7 +330,7 @@ Flame height (share of the character's height), width, sparkle count and glow ra
 - The left hand pours (the right holds and fires), matching "one-handed" and keeping firing visibly possible.
 - The first-person obstruction is placed above and right of the crosshair, never on it: the view is partly covered as GAME.md §7.1 asks while aiming stays possible during the reload.
 
-**Outstanding checks:** PBZ-135: the pour as drawn by the GPU (readability, the obstruction's size on screen at the default field of view, pod and paintball look) is NOT RUN (headless only); feel HUMAN TEST REQUIRED (UI-08, EQ-04). The reload sound is PBZ-146.
+**Outstanding checks:** PBZ-135: the pour as drawn by the GPU (readability, the obstruction's size on screen at the default field of view, pod and paintball look) is NOT RUN (headless only); feel HUMAN TEST REQUIRED (UI-08, EQ-04). The reload sounds (pour and lid snap) are played by `MarkerSounds` (PBZ-146; audio.md "Marker sounds").
 
 ## Propellant and refill presentation (PBZ-136)
 
@@ -350,7 +350,7 @@ Flame height (share of the character's height), width, sparkle count and glow ra
 - Every character's `MovementEffects` (`_update_refill`) checks, each frame, whether it stands in its own spawn's refill zone (`MatchWorld.in_refill_zone`, the same test as `Markers.touch_refill`) and pulses its pad (`PAD_PULSE_HZ` 1.5) while it does; leaving, a world change or the character's removal returns the pad to its resting look. Visible to everyone, including the owner looking down.
 - Another player entering the zone also gets a frost puff (burst kind `frost`, once per entry).
 - The owner's HUD (`HudStatus`, `Markers.local_gas_refill`) flashes the gas row for `REFILL_FLASH_SEC` 1.0 s after each refill: the caption reads "GAS · CO2 · REFILLED" (`HudStatus.gas_caption`) and the bar's theme colour brightens (`REFILL_BRIGHTNESS` 1.8, no hue of its own).
-- The refill sound is PBZ-146.
+- The refill sound (a pressurized hiss and a two-note chime, the owner only) is played by `MarkerSounds` (PBZ-146; audio.md "Marker sounds").
 
 **Tests:**
 - Unit `test_vapor_and_refill`: another player's CO2 shot emits at the muzzle along the aim (intensity 0.30), compressed air pops a ring that ends and no vapour; the first-person cloud is empty without vapour, grows about 7x from one puff to the bound, stays on the marker's side and 116 px clear of the crosshair (1080 p, every intensity and time sampled); the spawn pad glows while the world's character stands in its zone with one frost puff and returns exactly to `PAD_COLOUR` after; the HUD's gas row flashes for 1.0 s.
@@ -824,6 +824,7 @@ Presentation only: everything reads replicated state (MatchPhases, MatchArena, S
 | --- | --- | --- |
 | `game/look/*.gdshader`, biome palettes (`BiomeLooks`) | Written for Painting Ball Z during PBZ-083 (no external sources, no textures) | Project-owned |
 | `game/look/toon_character.gdshader`, `game/player/model/*` (character and equipment meshes, colours) | Written for Painting Ball Z during PBZ-133 after the owner's character and equipment concept sheets (procedural geometry; no external sources, no textures) | Project-owned |
+| Marker sounds `assets/audio/marker/*.wav` (shots CO2 and air, dry fire, gas out, reload pour and snap, gas refill), `MarkerSounds` | Synthesized for Painting Ball Z during PBZ-146 by `tools/audio/make_sfx.py` (numpy, scipy): noise, filtered transients, resonances, sweeps and envelopes computed in code; no samples, recordings or third-party material (audio.md "Generated assets") | Project-owned |
 | Music: `menu_theme.ogg` "Paint the Sky", `lobby_theme.ogg` "Warm-Up Lap", `combat_a.ogg` "Splat Rush", `combat_b.ogg` "Z Burst" (PBZ-144); `cinematic.ogg` "Showdown Horizon", `round_results.ogg` "Score Check", `shop_theme.ogg` "Upgrade Bounce", `victory.ogg` "Champion Splash", `endless.ogg` "Infinite Splatter" (PBZ-145) (`assets/audio/music/`), `MusicDirector` | Composed and synthesized for Painting Ball Z during PBZ-144 and PBZ-145 by `tools/audio/make_music.py` (numpy, scipy, FFmpeg libvorbis): melodies, progressions, arrangements and every sound computed in code; no samples, recordings, vocals, presets or third-party material (audio.md "Music") | Project-owned |
 | `PlayerOutline`, `player_outline.gdshader` (player outlines) | Written for Painting Ball Z during PBZ-143 (code and shader; no external sources) | Project-owned |
 | `SeedLibraryPanel`, `EndlessConfigPanel`, `ArenaSeedStrip` (seed library, rotation editor, endless configuration, arena seed line) | Written for Painting Ball Z during PBZ-141 (code and texts; no external sources) | Project-owned |

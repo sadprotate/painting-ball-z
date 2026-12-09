@@ -16782,3 +16782,106 @@ func test_music() -> void:
 		Audio.play_music(saved_music)
 	check(in_lobby == MusicDirector.LOBBY and in_menu == MusicDirector.MENU,
 		"music director: the wanted track reaches the audio manager (lobby %s, menu %s)" % [in_lobby, in_menu])
+
+
+## PBZ-146 (UI-08, UI-09, GAME.md §7, §7.1, §7.2, §15): marker sounds. The library has a CO2 and a
+## compressed-air shot (three short takes each), dry fire, gas out, the reload pour and lid snap
+## and the gas refill; a shot plays its propellant's sound at the muzzle, higher with the marker
+## tier, one's own quieter than others'; an empty marker clicks at most every DRY_REPEAT_MSEC, the
+## sputter without gas; a drawn reload pours and snaps shut when it completes, not when a death
+## cuts it short; only the owner hears its gas refill; the player emits the events.
+func test_marker_sounds() -> void:
+	var ids: Array[StringName] = [MarkerSounds.FIRE_CO2, MarkerSounds.FIRE_AIR, MarkerSounds.DRY, MarkerSounds.GAS_OUT,
+		MarkerSounds.RELOAD_POUR, MarkerSounds.RELOAD_DONE, MarkerSounds.GAS_REFILL]
+	var missing := ids.filter(func(id: StringName) -> bool: return not Audio.has_sound(id))
+	var takes := func(stream: AudioStream) -> bool:
+		var r := stream as AudioStreamRandomizer
+		if r == null or r.streams_count != 3 or r.get_stream(0) == r.get_stream(1):
+			return false
+		for i in 3:
+			var wav := r.get_stream(i) as AudioStreamWAV
+			if wav == null or wav.get_length() > 0.3:
+				return false
+		return true
+	var co2 := Audio.library.get_stream(MarkerSounds.FIRE_CO2)
+	var air := Audio.library.get_stream(MarkerSounds.FIRE_AIR)
+	var pour := Audio.library.get_stream(MarkerSounds.RELOAD_POUR)
+	check(missing.is_empty() and takes.call(co2) and takes.call(air) and co2 != air and pour != null and pour.get_length() > 0.6
+		and Audio.library.get_stream(MarkerSounds.DRY).get_length() < 0.3,
+		"marker sounds in the library: CO2 and compressed-air shots (three short takes each), dry fire, gas out, pour, lid snap, refill (missing %s)" % [missing])
+	var base: Array = MarkerSounds.fire_sound(Loadout.starting())
+	var air_shot: Array = MarkerSounds.fire_sound(Loadout.from_levels({BalanceIds.Upgrade.COMPRESSED_AIR: 1}))
+	var top: Array = MarkerSounds.fire_sound(Loadout.from_levels({BalanceIds.Upgrade.MARKER_TIER: 6}))
+	check(base[0] == MarkerSounds.FIRE_CO2 and air_shot[0] == MarkerSounds.FIRE_AIR and is_equal_approx(float(base[1]), 1.0)
+		and float(top[1]) > float(base[1]) and float(top[1]) < 1.2,
+		"shot sound: CO2 or compressed air by the propellant; higher with the marker tier (%s, %s, %s)" % [base, air_shot, top])
+	var source := FileAccess.get_file_as_string("res://game/player/player.gd")
+	check(source.count("reload_shown.emit(") == 2 and source.count("dry_fired.emit(") == 1 and source.contains("MarkerSounds.new()"),
+		"player: every character has marker sounds; the owner's and the replicated reload and the owner's dry trigger are emitted")
+	var scene := load("res://game/player/player.tscn") as PackedScene
+	var remote := scene.instantiate() as PlayerCharacter
+	remote.setup("marker-remote", false)
+	add_child(remote)
+	remote.global_position = Vector3(3.0, 0.0, 2.0)
+	remote.loadout = Loadout.from_levels({BalanceIds.Upgrade.COMPRESSED_AIR: 1, BalanceIds.Upgrade.MARKER_TIER: 2})
+	var sounds := remote.get_node("MarkerSounds") as MarkerSounds
+	sounds.set_process(false)
+	remote.draw_shot()
+	var shot := sounds.last.duplicate()
+	var stream := Audio.library.get_stream(MarkerSounds.FIRE_AIR)
+	var in_pool := Audio._pool.any(func(p: AudioStreamPlayer3D) -> bool: return p.stream == stream)
+	check(shot.get("id") == MarkerSounds.FIRE_AIR and is_equal_approx(float(shot.pitch), 1.0 + 2.0 * MarkerSounds.TIER_PITCH)
+		and is_equal_approx(float(shot.volume_db), MarkerSounds.FIRE_DB) and (shot.position as Vector3).is_equal_approx(sounds.muzzle()) and in_pool,
+		"another player's shot: its propellant's sound at its muzzle at the tier's pitch, played positionally (%s, pooled %s)" % [shot, in_pool])
+	var now := Time.get_ticks_msec()
+	remote._reload_since = now
+	remote._reload_len = 1.0
+	remote.reload_shown.emit(1.0)
+	var poured: Variant = sounds.last.get("id")
+	remote._reload_since = now - 900
+	sounds.poll_reload()
+	var midway: Variant = sounds.last.get("id")
+	remote._reload_since = now - 1100
+	sounds.poll_reload()
+	var snapped: Variant = sounds.last.get("id")
+	remote._reload_since = Time.get_ticks_msec() - 900
+	remote._reload_len = 1.0
+	remote.reload_shown.emit(1.0)
+	sounds.poll_reload()
+	remote.respawning = true
+	remote.end_reload_view()
+	sounds.poll_reload()
+	var cut: Variant = sounds.last.get("id")
+	remote.respawning = false
+	check(poured == MarkerSounds.RELOAD_POUR and midway == MarkerSounds.RELOAD_POUR and snapped == MarkerSounds.RELOAD_DONE
+		and cut == MarkerSounds.RELOAD_POUR,
+		"reload: the pod pours at the start, the lid snaps when it completes, not when a death cuts it short (%s, %s, %s, %s)" % [poured, midway, snapped, cut])
+	sounds._dry_at = -100000
+	remote.dry_fired.emit(MarkerAmmo.Lack.PAINT)
+	var dry: Variant = sounds.last.get("id")
+	remote.dry_fired.emit(MarkerAmmo.Lack.GAS)
+	var held: Variant = sounds.last.get("id")
+	sounds._dry_at -= MarkerSounds.DRY_REPEAT_MSEC
+	remote.dry_fired.emit(MarkerAmmo.Lack.GAS)
+	var gas_out: Variant = sounds.last.get("id")
+	sounds._dry_at = -100000
+	sounds.last = {}
+	remote.dry_fired.emit(MarkerAmmo.Lack.NONE)
+	check(dry == MarkerSounds.DRY and held == MarkerSounds.DRY and gas_out == MarkerSounds.GAS_OUT and sounds.last.is_empty(),
+		"empty marker: a dry click without paint, a sputter without gas, at most every %d ms while held (%s, %s, %s)" % [MarkerSounds.DRY_REPEAT_MSEC, dry, held, gas_out])
+	var local := scene.instantiate() as PlayerCharacter
+	local.setup("marker-local", true, PlayerConfig.load_default())
+	local.input.scripted = true
+	add_child(local)
+	var own := local.get_node("MarkerSounds") as MarkerSounds
+	own.set_process(false)
+	local.draw_shot()
+	var own_shot := own.last.duplicate()
+	sounds.last = {}
+	Markers.local_gas_refill.emit(-1)
+	check(own_shot.get("id") == MarkerSounds.FIRE_CO2 and float(own_shot.volume_db) < MarkerSounds.FIRE_DB
+		and (own_shot.position as Vector3).is_equal_approx(local.head.global_position)
+		and own.last.get("id") == MarkerSounds.GAS_REFILL and sounds.last.is_empty(),
+		"own marker: at the head (centred), quieter than another player's; only the owner hears its gas refill (%s, %s)" % [own_shot, own.last])
+	remote.queue_free()
+	local.queue_free()

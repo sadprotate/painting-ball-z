@@ -37,6 +37,12 @@ const SINGLE := {
 	&"lobby_music": "music/lobby_theme.ogg",
 	&"combat_music_a": "music/combat_a.ogg",
 	&"combat_music_b": "music/combat_b.ogg",
+	# PBZ-146: marker sounds (tools/audio/make_sfx.py, group "marker"; MarkerSounds).
+	&"marker_dry": "marker/marker_dry.wav",
+	&"marker_gas_out": "marker/marker_gas_out.wav",
+	&"marker_reload_pour": "marker/marker_reload_pour.wav",
+	&"marker_reload_done": "marker/marker_reload_done.wav",
+	&"marker_gas_refill": "marker/marker_gas_refill.wav",
 	# PBZ-145: phase music.
 	&"cinematic_music": "music/cinematic.ogg",
 	&"round_results_music": "music/round_results.ogg",
@@ -49,6 +55,9 @@ const MENU_MUSIC := "music/menu_theme.ogg"
 const VARIED := {
 	&"step_concrete": ["player/step_concrete_1.wav", "player/step_concrete_2.wav", "player/step_concrete_3.wav", "player/step_concrete_4.wav"],
 	&"step_metal": ["player/step_metal_1.wav", "player/step_metal_2.wav", "player/step_metal_3.wav", "player/step_metal_4.wav"],
+	# PBZ-146: marker shots, three variations per propellant.
+	&"marker_fire_co2": ["marker/marker_fire_co2_1.wav", "marker/marker_fire_co2_2.wav", "marker/marker_fire_co2_3.wav"],
+	&"marker_fire_air": ["marker/marker_fire_air_1.wav", "marker/marker_fire_air_2.wav", "marker/marker_fire_air_3.wav"],
 }
 
 

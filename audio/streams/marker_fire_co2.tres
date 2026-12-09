@@ -1,0 +1,13 @@
+[gd_resource type="AudioStreamRandomizer" format=3]
+
+[ext_resource type="AudioStream" path="res://assets/audio/marker/marker_fire_co2_1.wav" id="1_3os4u"]
+[ext_resource type="AudioStream" path="res://assets/audio/marker/marker_fire_co2_2.wav" id="2_assfb"]
+[ext_resource type="AudioStream" path="res://assets/audio/marker/marker_fire_co2_3.wav" id="3_cilrd"]
+
+[resource]
+random_pitch = 1.08
+random_volume_offset_db = 1.5
+streams_count = 3
+stream_0/stream = ExtResource("1_3os4u")
+stream_1/stream = ExtResource("2_assfb")
+stream_2/stream = ExtResource("3_cilrd")

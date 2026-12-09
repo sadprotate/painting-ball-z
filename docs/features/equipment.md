@@ -151,6 +151,9 @@ Actual implementation. Intended rules: GAME.md §7 (equipment and resource model
 
 **Decisions:** PBZ-036 — the vapour is a local presentation model fed per shot (no replication, nothing to recover), pooled with a hard bound; the first-person obstruction is a HUD placeholder until the art task PBZ-136 replaces it; converting to compressed air keeps the current ammunition (capacity unchanged, BALANCE.md: conversion preserves capacity).
 
+## Marker sounds (PBZ-146)
+Shots, an empty marker (no paint or no gas), the reload's pour and lid snap and the gas refill have their own sounds: audio.md "Marker sounds". The player emits `dry_fired(lack)` when its trigger fires with nothing to shoot and `reload_shown(duration)` for its own and other players' reloads; `MarkerSounds` plays them. Presentation only: the host's accounting is unchanged.
+
 ## Barrel: launch speed and range (PBZ-037)
 
 **Rules (GAME.md §7, BALANCE.md §5.4, EQ-09):** the barrel tier (Stock, Extended, Long, Advanced, Extreme-range; `BalanceConfig.barrel_speeds` 24/30/38/48/60 m/s) sets the paintball's launch speed and therefore its effective range, as a deliberate game mechanic. It never adds or removes randomness: the launch velocity is the exact aim direction times the speed (no spread, no recoil, no accuracy upgrades). The flight itself is `Ballistics` (combat.md "Ballistic flight").

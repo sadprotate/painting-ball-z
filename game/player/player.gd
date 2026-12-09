@@ -33,6 +33,11 @@ signal vapor_puff
 ## PBZ-136: a shot of this character was drawn on this peer (its own predicted shot, or another
 ## player's announced one): the marker kicks, CO2 puffs vapour, compressed air pops.
 signal shot_drawn
+## PBZ-146: the owner's trigger fired with nothing to shoot (MarkerAmmo.Lack: no paint, no gas).
+signal dry_fired(lack: int)
+## PBZ-146: a hopper reload is drawn: the owner's own (Markers.local_reload) or another player's
+## replicated pod action (duration of the player's build).
+signal reload_shown(duration_sec: float)
 ## PBZ-101: the local character passed through portal `index` (PortalNetwork; presentation hook).
 signal traversed_portal(index: int)
 
@@ -274,6 +279,10 @@ func _ready() -> void:
 	sounds.name = "Sounds"
 	sounds.player = self
 	add_child(sounds)
+	var marker_sounds := MarkerSounds.new()  # PBZ-146
+	marker_sounds.name = "MarkerSounds"
+	marker_sounds.player = self
+	add_child(marker_sounds)
 	var effects := MovementEffects.new()  # PBZ-134: dust, streaks and the elimination effect
 	effects.name = "MovementEffects"
 	effects.player = self
@@ -303,8 +312,9 @@ func _ready() -> void:
 
 
 ## PBZ-135: this peer's player started a reload: replicated as an action so other peers draw it.
-func _on_local_reload(_seq: int, _duration_sec: float) -> void:
+func _on_local_reload(_seq: int, duration_sec: float) -> void:
 	start_action(&"reload")
+	reload_shown.emit(duration_sec)  # PBZ-146
 
 
 ## Skin colour from Groups (the team's or the player's own colour, groups.md), or the neutral
@@ -380,7 +390,9 @@ func _update_trigger() -> void:
 	var interval := loadout.shot_interval() * 1000.0 if loadout != null else 0.0
 	for stamp: float in trigger.update(Session.host_msec() if held else NAN, held, interval):
 		if not Markers.fire_local(self, stamp):
-			break  # PBZ-031: the hopper is empty
+			# PBZ-031: the hopper (or, PBZ-032, the gas tank) is empty; PBZ-146: the dry-fire sound.
+			dry_fired.emit(int(Markers.local_ammo.lack()) if Markers.local_ammo != null else int(MarkerAmmo.Lack.NONE))
+			break
 		emit_vapor()
 	if input.consume("reload"):
 		Markers.reload_local(self)
@@ -1322,6 +1334,7 @@ func _remote_update(delta: float) -> void:
 		if action_name == &"reload":
 			_reload_since = Time.get_ticks_msec()  # PBZ-135: another player's pod reload
 			_reload_len = loadout.reload_seconds() if loadout != null else 0.0
+			reload_shown.emit(_reload_len)  # PBZ-146
 		elif action_name != &"":
 			rig.play_action(action_name, head.global_position + aim_forward() * 0.6)
 	crouch_amount = move_toward(crouch_amount, 1.0 if crouched else 0.0, delta * config.crouch_transition_speed)

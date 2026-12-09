@@ -40,6 +40,13 @@
 [ext_resource type="AudioStream" path="res://assets/audio/music/shop_theme.ogg" id="30_diwbw"]
 [ext_resource type="AudioStream" path="res://assets/audio/music/victory.ogg" id="31_r5d5r"]
 [ext_resource type="AudioStream" path="res://assets/audio/music/endless.ogg" id="32_62dba"]
+[ext_resource type="AudioStream" path="res://assets/audio/marker/marker_dry.wav" id="33_p0amt"]
+[ext_resource type="AudioStream" path="res://assets/audio/marker/marker_gas_out.wav" id="34_xql7e"]
+[ext_resource type="AudioStream" path="res://assets/audio/marker/marker_reload_pour.wav" id="35_odbl0"]
+[ext_resource type="AudioStream" path="res://assets/audio/marker/marker_reload_done.wav" id="36_0ejyh"]
+[ext_resource type="AudioStream" path="res://assets/audio/marker/marker_gas_refill.wav" id="37_l6bcr"]
+[ext_resource type="AudioStream" path="res://audio/streams/marker_fire_co2.tres" id="38_a4e4f"]
+[ext_resource type="AudioStream" path="res://audio/streams/marker_fire_air.tres" id="39_u8njh"]
 
 [resource]
 script = ExtResource("1")
@@ -77,6 +84,13 @@ extra = Dictionary[StringName, AudioStream]({
 &"land_concrete": ExtResource("1_fmk5k"),
 &"land_metal": ExtResource("2_jyhnp"),
 &"lobby_music": ExtResource("25_eg01u"),
+&"marker_dry": ExtResource("33_p0amt"),
+&"marker_fire_air": ExtResource("39_u8njh"),
+&"marker_fire_co2": ExtResource("38_a4e4f"),
+&"marker_gas_out": ExtResource("34_xql7e"),
+&"marker_gas_refill": ExtResource("37_l6bcr"),
+&"marker_reload_done": ExtResource("36_0ejyh"),
+&"marker_reload_pour": ExtResource("35_odbl0"),
 &"round_results_music": ExtResource("29_innq0"),
 &"shop_music": ExtResource("30_diwbw"),
 &"step_concrete": ExtResource("16_ihyf1"),

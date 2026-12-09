@@ -211,7 +211,7 @@ Flame height (share of the character's height), width, sparkle count and glow ra
 - Rocks are particles near the feet, never arena pieces (ART_DIRECTION.md: "Lifted rocks are particles, never terrain destruction").
 - A new Effects graphics setting (Low/Medium/High, part of the presets) rather than tying auras to another option: later effects (decals, PBZ-137) can share it.
 
-**Outstanding checks:** PBZ-132: the auras as drawn by the GPU, their look against the concept sheet and readability of team colours inside them are NOT RUN (headless only while the owner uses this PC); the cost of eight Super God Man! auras is measured with the dense-effects profile (PBZ-159); look and first-person comfort: HUMAN TEST REQUIRED (UI-07).
+**Outstanding checks:** PBZ-132: the auras as drawn by the GPU, their look against the concept sheet and readability of team colours inside them are NOT RUN (headless only while the owner uses this PC); eight Super God Man! auras cost 0.12–0.21 ms of CPU per frame together with full paint (PBZ-159, "Dense effects profile"), their GPU cost NOT RUN; look and first-person comfort: HUMAN TEST REQUIRED (UI-07).
 
 **Decisions:** PBZ-128: one panel stays the scoreboard and the management screen (GAME.md: "Tab becomes the scoreboard plus accessible player/team management"); the statistic columns appear only during a match so the lobby list stays short; the round's values are shown with the cycle's in tooltips because the round decides the map winner, and map wins are always the cycle's.
 
@@ -406,7 +406,7 @@ Flame height (share of the character's height), width, sparkle count and glow ra
 - The splat shape is seeded by the shot, so peers match.
 - Character splats are a small per-character set parented to body meshes and cleared at elimination: "preferably characters where feasible" without an unbounded cost.
 
-**Outstanding checks:** PBZ-137: the GPU look of trails and splats (readability, shader compilation on the GPU, sorting against other transparent effects), and the GPU frame time with full pools under eight-player maximum fire, are NOT RUN here (headless only; PBZ-158 measured the CPU side, combat.md "Maximum fire-rate load"; PBZ-159 profiles dense effects). Look HUMAN TEST REQUIRED (GEN-16, PERF-03).
+**Outstanding checks:** PBZ-137: the GPU look of trails and splats (readability, shader compilation on the GPU, sorting against other transparent effects), and the GPU frame time with full pools under eight-player maximum fire, are NOT RUN here (headless only; the CPU side measured by PBZ-158, combat.md "Maximum fire-rate load", and PBZ-159, "Dense effects profile"). Look HUMAN TEST REQUIRED (GEN-16, PERF-03).
 
 ## Controller navigation and prompts on the screens (PBZ-142)
 
@@ -816,7 +816,7 @@ Presentation only: everything reads replicated state (MatchPhases, MatchArena, S
 - Lava, water, chevrons, target rings, cracks and void mist are small procedural shaders without textures; feature models reuse the prop builder.
 - The zone wall and ring keep `StandardMaterial3D` and `Decal` so the objective runtime's tinting (PBZ-106, PBZ-107) is unchanged.
 
-**Outstanding checks:** PBZ-180: the GPU look of every biome's dressing, the feature shaders and models (shader compilation on the GPU, readability, density, sway, sorting of the transparent water, mist and chevrons) and the frame-time cost of the scatter are NOT RUN here (headless only; PBZ-159 profiles dense visual effects). Look and density: HUMAN TEST REQUIRED.
+**Outstanding checks:** PBZ-180: the GPU look of every biome's dressing, the feature shaders and models (shader compilation on the GPU, readability, density, sway, sorting of the transparent water, mist and chevrons) and the frame-time cost of the scatter are NOT RUN here (headless only; PBZ-159 measured the densest arenas' CPU frame with every scatter prop at 0.14–0.18 ms, "Dense effects profile"). Look and density: HUMAN TEST REQUIRED.
 
 ## Impact, elimination and loot effects (PBZ-148)
 
@@ -847,6 +847,47 @@ Rapid impacts reuse a fixed pool of one-shot emitters per kind (`SPLASH_POOL` 10
 - **A kill feed** for everyone's eliminations, named by cause (combat.md deferred its wording to this task). Top left keeps the centre clear for aiming; words, not colour alone.
 
 **Outstanding checks:** PBZ-148: the effects as drawn by the GPU (droplet and spray size, star flash, steam, ring, glints) and the kill feed on screen NOT RUN (headless only); readability under sustained fire and the sounds: HUMAN TEST REQUIRED (UI-05, UI-09).
+
+## Dense effects profile (PBZ-159)
+
+**Measurement (TESTING.md PERF-03; `render_load_probe`, regression `render_load`; testing_diagnostics.md "Render load"):**
+
+- *Arenas:* seeds 4100 and 868 at 8 players with portals forced, built at the high effects level, so every scatter prop is drawn.
+- *Load, at each effects level with portal views high:*
+  - eight characters at Super God Man! (the highest aura), each hit ten times;
+  - the scenery splat pool filled to twice its budget at 2,500–7,500 splats a second (uncapped frames).
+- *Measurement:* one process, headless, on this PC (Intel i5-7600K, Windows 10). Frames are timed by the wall clock with no frame limit and no headless frame sleep (`OS.low_processor_usage_mode_sleep_usec` 0), so a frame lasts as long as its CPU work. The engine's `TIME_PROCESS` monitor holds the worst frame of each second and is not used.
+
+| Effects level | Aura parts (8 characters) | Frame, all of it | Characters alone | Arena alone | Pools |
+| --- | --- | --- | --- | --- | --- |
+| low | 64 nodes, 136 particles | 1.16–1.19 ms mean, max 2.3 | 1.01–1.03 ms | 0.15–0.16 ms | 256 splats drawn of 720 added |
+| medium | 72 nodes, 296 particles | 1.19–1.20 ms, max 2.3 | 1.02–1.07 ms | 0.14–0.18 ms | 512 of 1200 |
+| high | 72 nodes, 480 particles | 1.23 ms, max 2.4 | 1.02–1.06 ms | 0.15–0.17 ms | 1024 of 2160 |
+
+**Reading:**
+
+- Eight characters cost about 0.11 ms each on the CPU (rigs, animation, outlines).
+- Their top auras, full character paint and the splat churn add 0.12–0.21 ms on top, so the effects levels barely change the CPU frame.
+- Adding a splat takes 4–6 µs.
+- Memory grows 4.5–6 MB with the eight characters and their effects, and returns when they are removed.
+
+**Bounds verified (every level, both arenas):**
+
+- character splats at 6 (`CharacterPaint.MAX_SPLATS`) after ten hits;
+- the scenery pool at its budget, the oldest replaced;
+- past `decal_fade_end_seconds` no splat is left on the scenery or a character;
+- an aura reset (`set_aura(NORMAL)`, as on death and at round end) removes the aura's nodes;
+- no collider added by auras or paint;
+- after removal the node count returns exactly to its baseline, with no new orphan.
+
+The baseline is taken after a warm-up that makes the shared first-use pools. Nodes are counted 2 s after removal, once every `MovementEffects` burst has freed itself; a census by parent and class is printed when nodes remain.
+
+**Not measured here:** the GPU (additive transparent aura quads, up to 480 particles at high, 1024 splat quads, the scatter's shaders) at 1920 × 1080: NOT RUN (headless only), HUMAN TEST REQUIRED (PLAYTEST.md). Eight players' worth of paintballs and trails in flight were measured on the CPU by PBZ-158 (combat.md "Maximum fire-rate load").
+
+**Decisions:** PBZ-159:
+
+- A single-process probe with a SubViewport the size of the target screen, rather than another eight-process group: the views' planning depends on the screen and the camera, not on the network.
+- Frames timed by the wall clock with the headless frame sleep off, rather than the engine's monitors.
 
 ## Asset provenance
 

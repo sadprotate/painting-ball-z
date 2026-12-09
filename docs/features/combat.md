@@ -503,7 +503,7 @@ The shot soak passes again (combat.md "Networked projectile model", measured lin
 **Outstanding checks:**
 
 - HUMAN TEST REQUIRED (playtest stage 4): eight players on eight PCs over EOS at maximum fire rate (frame times on each PC, real relay throughput).
-- NOT RUN (headless only; PBZ-159 profiles portal rendering and dense effects): GPU frame time with full pools, trails and portals at 1920 × 1080.
+- NOT RUN (headless only; PBZ-159 measured the CPU side of portal views and dense effects, generation.md "Portal views", presentation.md "Dense effects profile"): GPU frame time with full pools, trails and portals at 1920 × 1080, HUMAN TEST REQUIRED.
 - Not measured separately: a crowded close-range melee. The host's step grows with balls in flight times the players near them.
 
 ## Developer diagnostics (PBZ-156)

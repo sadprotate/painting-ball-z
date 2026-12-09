@@ -47,6 +47,10 @@ run portals_course 0 timeout 400 "$G" --headless --fixed-fps 60 --path . res://t
 # through ArenaLoader with frames running.
 run seed_sweep 0 timeout 900 "$G" --headless --path . -s res://tools/gen_sweep.gd -- --provider=none --profile=dev7 --seeds=100 --reproduce=on
 run arena_load 0 timeout 300 "$G" --headless --path . res://tests/probes/arena_load_probe.tscn -- --profile=dev7 --provider=none --arenas=868:8,875:8,272:7
+# PBZ-159 (PERF-02, PERF-03): portal views per quality level within their budgets, caps and render
+# targets, never recursive; eight top-tier auras with full paint pools: pools at their budgets, faded,
+# no collider added, nodes back to the baseline (headless: CPU side only).
+run render_load 0 timeout 400 "$G" --headless --path . res://tests/probes/render_load_probe.tscn -- --profile=dev7 --provider=none --arenas=4100:8,868:8
 run settings_set 0 timeout 60 "$G" --headless --path . res://tests/probes/settings_probe.tscn -- --profile=dev6 $PA --set
 run settings_check 0 timeout 60 "$G" --headless --path . res://tests/probes/settings_probe.tscn -- --profile=dev6 $PA --check
 if [ "$P" = "eos" ]; then

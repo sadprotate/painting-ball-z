@@ -109,7 +109,7 @@ godot --headless --path . -s tools/art/build_theme.gd -- --profile=dev8 --provid
 - Main menu (after `Main Menu.png`): the logo (200 px) and a column of large slanted buttons on the left (Rejoin <lobby> when available, Host Game, Join Game, Settings, Exit Game), the column sliding in from the left (0.45 s, slight overshoot) and its buttons fading in one after another; the player card at the top right (Player: name field with Save and its message, then the online status with Retry); version, network protocol, studio and development profile in a strip at the bottom right. The right side stays open for the backdrop and the PBZ-125 scene. Focus starts on Host Game (Settings while not signed in), as before.
 - Host: painted title "Host Game" with the player range, the inherited fields, Create Lobby accented (and focused).
 - Join: painted title, the code row with Join by Code accented, "Public lobbies" as a section heading, Join Selected accented.
-- Progress (creating, joining, loading, leaving): the title with the busy paint stroke under it. The arena loading screen proper is PBZ-138.
+- Progress (creating, joining, loading, leaving): the title with the busy paint stroke under it; for the match load, every player's row with its loading state (PBZ-138, "Round intro"). The loading screen between rounds is the match HUD's (PBZ-138).
 - Lobby: the lobby name as a painted title (cut with "…" when long) with the visibility line as its subtitle, the code field beside it; "Players n/m" as a section heading; roster rows with the player's character colour as a chip before the name, the team's colour as a chip before the team name (team colours on), the colour's chip in the Colour column, and the status word coloured (Ready green, Away amber, beside the word); the team and colour choices (`LobbyGroupsPanel`) carry the same chips; Ready is accented until the player is ready (Unready is an ordinary button), Start Match is accented.
 - Every screen: no colours, styles or fonts of its own (checked by the unit test), everything else from the theme.
 
@@ -388,6 +388,79 @@ Flame height (share of the character's height), width, sparkle count and glow ra
 
 **Outstanding checks:** PBZ-137: the GPU look of trails and splats (readability, shader compilation on the GPU, sorting against other transparent effects), and frame time with full pools under eight-player maximum fire, are NOT RUN here (headless only; PBZ-158 profiles the load). Look HUMAN TEST REQUIRED (GEN-16, PERF-03).
 
+## Round intro: loading screen, overview and countdown (PBZ-138)
+
+**Purpose (GAME.md §3 steps 4–5 and §9.5, PROCEDURAL_GENERATION.md pre-round loading policy, GEN-13, GEN-17, UI-01):** what players see from the end of one round to the start of the next:
+- the loading screen while the arena loads;
+- the 20-second overview circling the new arena with its facts and seed;
+- the synchronized countdown into live play.
+
+Presentation only: everything reads replicated state (MatchPhases, MatchArena, Session, the built arena). Nothing new is networked or recovered. The phases, barrier and timeout are match.md "Match phases" and "Arena lifecycle".
+
+**Loading screen (`ArenaLoadingPanel`, `ui/hud/arena_loading_panel.gd`, part of the match HUD):**
+- Shown while the round's arena loads (phase LOADING), and while this PC still loads an arena the round already plays in (a late loader after the timeout).
+- Layout: the menu sky backdrop (the old world is gone) under a centred panel with:
+  - the round ("ROUND 3/10", "ENDLESS"), "PREPARING THE ARENA" (or "LOADING THE ARENA" for a late loader) and a sweeping paint stroke;
+  - the seed once the host has chosen it, and "PLAYERS READY 2/3";
+  - every player's row (`LoadingRoster`, `ui/widgets/loading_roster.gd`): colour chip, name and state in words, coloured but never by colour alone. The states are READY, GENERATING, CHECKING, RECEIVING THE LAYOUT, LOADING, FAILED, "AWAY · PLACE KEPT" and "LATE · JOINS WHEN LOADED";
+  - the wait: who is awaited and how long until the round starts without them. The countdown is the arena timeout (`MatchArena.timeout_ms`) less the loading phase's time on the host clock; afterwards it says that the round started without them, or, for a late loader, "you join it as soon as your arena is ready, in your own place".
+- No buttons: the chat, menus and scoreboard work above it.
+- The match load (Session LOADING, before the match HUD exists) keeps the progress screen, whose roster now uses the same rows (session loaded flags plus each loader's stage).
+
+**Overview (`CinematicPanel`, `ui/hud/cinematic_panel.gd`; camera `ArenaCinematic`, `game/look/arena_cinematic.gd`):**
+- Opening and closing:
+  - opens by itself when the overview phase begins on a PC whose world holds the round's arena; a zero-length overview (developer test timings) shows nothing;
+  - closes when the phase ends;
+  - the match HUD syncs it on every phase and arena change and every frame, so it switches in the same frame.
+- Camera: one full circle (360°) around the arena in the overview's length. Its position comes from the overview's progress on the host clock, so every player sees the same shot at the same moment; a host change pauses it with the phase.
+  - Framing (`frame_of`): a generated arena's terrain box (a hand-made scene's mesh box). The distance is 1.05 × the radius + 8 m, at least 12 m, inside the playable bounds' circle, which the backdrop scenery never enters. The height is above the highest terrain by 0.35 × the radius (at least 6 m), with a slow rise of 0.1 × the radius. It looks at a point 30 % of the way from the lowest walkable ground to the top. The start angle comes from the seed.
+  - In the last 1.6 s (`BLEND_SEC`) the camera glides into this player's own view (position, rotation and field of view), and the panel fades out with it. The countdown then begins from the player's own eyes.
+  - It shows the world-view characters and never the first-person view model (`PlayerCamera.VIEW_MODEL_LAYER`). Portal views render from it while it is current.
+- Panel:
+  - letterbox bars (52 px), with the round and "STARTS IN 14" in the top bar and "Movement and firing unlock at GO · Tab: scoreboard" in the bottom bar;
+  - a card on the right between the bars, away from the chat at the bottom left (the status plates are hidden meanwhile). It shows the arena's name, the facts (`ArenaFacts`, `game/arena/arena_facts.gd`) and the seed with **Copy seed** and **Save seed**.
+- Facts: biome, layout and size with its class, gravity ("Normal", "Low · ×0.5"); objective ("Eliminations only", "One hill", "Moving hill · 4 spots", "3 hills"); hazards (lava, collapsing bridges, wind, fans, ice, water, with counts); movement features (launch pads, moving platforms, portals); loot.
+  - Loot counts money and chests; hidden stashes and parkour treasures are only mentioned ("Hidden loot to find"), never counted or located (GAME.md §9.5).
+  - The four short facts sit side by side in pairs.
+- Name: a word of the biome and a word of the layout chosen by the seed ("Frostbite Isles", "Neon Shrine"). Original word lists, the same on every peer; a hand-made scene shows its file name.
+- Seed buttons (`SeedLibrary`, generation.md "Seed library"):
+  - Copy puts the arena's token on the clipboard: it reproduces this exact arena;
+  - Save adds the arena to this profile's seed library under its name; the second time it says "Already saved as “…”";
+  - the answer shows under the buttons.
+- Input:
+  - while open the panel frees the cursor for the buttons (`App.push_modal_panel`, released the moment it closes): gameplay input is off, and nothing moves or fires before the round anyway;
+  - a controller focuses the buttons;
+  - Tab opens the scoreboard over it; Escape opens the menu.
+
+**Countdown (`MatchHud.countdown_text`):** in the centre, "3", "2", "1" through the countdown phase, then "GO!" for 0.9 s once live play begins (a round or the endless arena). Each change pops in. Nothing shows after a host change or a return mid-round. The phase line under the clock still shows the round's state.
+
+**Tests:**
+- Unit `test_round_intro`:
+  - facts and names of three generated arenas, with hidden loot only mentioned, plus the text of every objective mode and gravity;
+  - the orbit around the three arenas (broken ground, city blocks, open field): one full turn, inside the bounds' circle, 8 to 13 m above the terrain, never in collision (a sphere query at 101 points), 36 to 48 m clear of the backdrop scenery, always facing the centre; the glide ends exactly on the player's view;
+  - the overview panel: camera current and on its orbit for the host clock's progress, the view-model layer excluded, 8 facts, the seed and "STARTS IN 15"; Copy and Save (under the name, once, into a test library); the fade in the glide; closing at the countdown with its camera freed;
+  - the countdown text (3, GO!, nothing later);
+  - the loading screen: rows ready, generating and away; "1/2"; the timeout wait; a late player; a late loader's own screen; hidden once this PC holds the arena.
+- Probe `intro_live_probe` (headless, a solo ENet match through the App; 4 s overview, 1 s countdown, two maps), 11/11 PASS:
+  - the overview opens over the generated arena with the cinematic camera current and on its orbit, turning 90° in 1 s of 4 s;
+  - card, status plates hidden, input off, controls locked;
+  - at the countdown the panel closes, its camera is freed and the player's camera is current; the centre counts "1", then "GO!" with input back;
+  - the loading screen covers every frame of round 2's load;
+  - round 2's overview circles the new arena.
+- `ui_layout_probe`: at all seven window shapes, the overview (also with the longest possible card) lies between the bars and apart from the chat, clock and hint; the loading screen fits, also with eight long names.
+
+**Decisions:** PBZ-138:
+- The camera follows the host clock rather than a local timer, so players can talk about what they see; only the glide's end is each player's own.
+- It circles inside the bounds' circle and above the terrain instead of testing collisions as it flies: the scenery never enters that circle and nothing rises above the terrain box, so the path is clear by construction (and checked by the test).
+- The overview frees the cursor for the seed buttons, like the shop: no new key bindings for copy and save.
+- Arena names come from seed-chosen word pairs rather than stored names, so every peer and every saved seed shows the same name without new data on the wire.
+- Treasure stays secret: hidden loot is mentioned, never counted or located.
+
+**Outstanding checks:** PBZ-138:
+- NOT RUN headless: the GPU look of the overview (the shot's composition at each arena size, the glide), readability of the card over bright arenas, and the overview's frame cost.
+- Clipboard use in a real window: HUMAN TEST REQUIRED (headless runs have no clipboard).
+- The loading screen over real EOS with a slow PC: HUMAN TEST REQUIRED (GEN-17).
+
 ## Main-menu scene and animated logo (PBZ-125)
 
 **Purpose (ART_DIRECTION.md §8 after `Main Menu.png`, GAME.md §15 "main menu must have a moving background", UI-01, UI-10):** the menu's background actually moves: a live scene of floating islands, waterfalls, clouds and stickmen firing paint arcs, built from the game's own kits, and a logo that shines and splashes. Presentation only: its own world, no collision, nothing networked. Recorded local reordering: PBZ-125 runs after PBZ-133 and PBZ-180 so it can reuse the character and environment kits (`docs/run/STATUS.md`).
@@ -490,6 +563,7 @@ Flame height (share of the character's height), width, sparkle count and glow ra
 | --- | --- | --- |
 | `game/look/*.gdshader`, biome palettes (`BiomeLooks`) | Written for Painting Ball Z during PBZ-083 (no external sources, no textures) | Project-owned |
 | `game/look/toon_character.gdshader`, `game/player/model/*` (character and equipment meshes, colours) | Written for Painting Ball Z during PBZ-133 after the owner's character and equipment concept sheets (procedural geometry; no external sources, no textures) | Project-owned |
+| `ArenaCinematic`, `CinematicPanel`, `ArenaLoadingPanel`, `LoadingRoster`, `ArenaFacts` (round intro: camera path, panels and the arena-name word lists) | Written for Painting Ball Z during PBZ-138 (code and original word lists; no external sources) | Project-owned |
 | `MenuWorld`, `MenuScene`, `waterfall.gdshader`, `AnimatedLogo`, `logo_shine.gdshader` (main-menu scene and logo animation; the logo bitmap itself is the owner's, see below) | Written for Painting Ball Z during PBZ-125 (procedural geometry, shaders and drawing; no external sources) | Project-owned |
 | `PropKit` prop meshes and kits, `prop_toon.gdshader`, `ArenaDressing`, `FeatureLooks` models, `lava.gdshader`, `water.gdshader`, `chevrons.gdshader`, `target_ring.gdshader`, `cracks.gdshader`, `void_mist.gdshader`, `Spinner` (environment art) | Written for Painting Ball Z during PBZ-180 (procedural geometry and shaders; no external sources, no textures) | Project-owned |
 | `paint_trail.gdshader`, `paint_splat.gdshader`, `PaintMarks`, `CharacterPaint` (paint trails and splats) | Written for Painting Ball Z during PBZ-137 (procedural shaders and geometry; no external sources) | Project-owned |

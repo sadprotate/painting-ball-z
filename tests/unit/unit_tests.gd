@@ -15759,3 +15759,220 @@ func test_menu_scene() -> void:
 	logo.queue_free()
 	check(timing and any_splash and most <= AnimatedLogo.MAX_SPLASHES and bob > 1.0 and bob <= AnimatedLogo.BOB + 0.001 and lit,
 		"menu logo: shine sweeps with a pulse then rests, the glint runs round, the logo bobs %.1f px, splashes pop (at most %d at once)" % [bob, most])
+
+
+## PBZ-138 (GEN-13, GEN-17): the round's intro. Facts and names from generated definitions (hidden
+## loot never counted); the overview camera circles each arena once inside the bounds' circle, above
+## its terrain, clear of collision and backdrop scenery, looking at its centre, and glides into the
+## player's view; the overview panel shows the facts and seed, copies and saves the seed, owns the
+## camera while the overview lasts and hands the view back; the loading screen lists every player's
+## state and the wait; the start countdown counts down and shows GO.
+func test_round_intro() -> void:
+	# Facts.
+	var loot := {"items": [{"kind": "loose"}, {"kind": "loose"}, {"kind": "chest"}, {"kind": "locker"}, {"kind": "stash"}, {"kind": "treasure"}, {"kind": "stash"}]}
+	var texts_ok := (ArenaFacts.loot_text(loot) == "Money ×2 · Chests ×2 · Hidden loot to find" and ArenaFacts.loot_text({}) == "None"
+		and ArenaFacts.gravity_text(1.0) == "Normal" and ArenaFacts.gravity_text(0.5) == "Low · ×0.5" and ArenaFacts.gravity_text(1.5) == "High · ×1.5"
+		and ArenaFacts.objective_text({"mode": "none", "zones": []}) == "Eliminations only"
+		and ArenaFacts.objective_text({"mode": "sequential", "zones": [1, 2, 3, 4]}) == "Moving hill · 4 spots"
+		and ArenaFacts.objective_text({"mode": "multiple", "zones": [1, 2, 3]}).begins_with("3 hills")
+		and ArenaFacts.facts({}).size() == 1 and ArenaFacts.map_name({}, 5, "res://world/graybox_arena.tscn") == "Graybox Arena")
+	var labels: Array[String] = ["BIOME", "LAYOUT", "SIZE", "GRAVITY", "OBJECTIVE", "HAZARDS", "MOVEMENT", "LOOT"]
+	var problems: PackedStringArray = []
+	var shown: PackedStringArray = []
+	var arenas: Array[GeneratedArena] = []
+	for seed_number: int in [7101, 7202, 7303]:
+		var result := ArenaGenerator.standard().generate(GenDescriptor.create(seed_number, 4))
+		if not result.ok():
+			problems.append("%d: %s" % [seed_number, result.error])
+			continue
+		var def := result.definition
+		var facts := ArenaFacts.facts(def)
+		var got: Array[String] = []
+		for fact: Dictionary in facts:
+			got.append(str(fact.label))
+		var name_a := ArenaFacts.map_name(def, result.descriptor.seed_value)
+		var words := name_a.split(" ")
+		if got != labels or name_a != ArenaFacts.map_name(def, result.descriptor.seed_value) or words.size() != 2 \
+				or not (ArenaFacts.NAME_FIRST[str(def["biome"])] as Array).has(words[0]):
+			problems.append("%d: facts %s, name %s" % [seed_number, got, name_a])
+		var hidden := 0
+		for item: Dictionary in (def["loot"] as Dictionary)["items"]:
+			if str(item["kind"]) in ["stash", "treasure"]:
+				hidden += 1
+		var loot_value := str(facts[7].value)
+		if hidden > 0 and (not "Hidden loot to find" in loot_value or "×%d" % hidden in loot_value.get_slice("Hidden", 1)):
+			problems.append("%d: loot %s" % [seed_number, loot_value])
+		shown.append("%s (%s, %s, %s)" % [name_a, facts[1].value, facts[2].value, facts[5].value])
+		var arena := (load(GeneratedArena.SCENE) as PackedScene).instantiate() as GeneratedArena
+		var why := arena.setup(result.descriptor, def, result.summary())
+		if why != "":
+			problems.append("%d: %s" % [seed_number, why])
+			arena.free()
+			continue
+		add_child(arena)
+		arenas.append(arena)
+	check(texts_ok and problems.is_empty(), "round intro: facts in order with a seed-derived name, hidden loot only mentioned: %s%s"
+		% ["; ".join(shown), "" if problems.is_empty() else " · " + ", ".join(problems)])
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	# The orbit.
+	var orbit_problems: PackedStringArray = []
+	var framing: PackedStringArray = []
+	var sphere := SphereShape3D.new()
+	sphere.radius = 0.4
+	for arena in arenas:
+		var f := ArenaCinematic.frame_of(arena)
+		var space := arena.get_world_3d().direct_space_state
+		var query := PhysicsShapeQueryParameters3D.new()
+		query.shape = sphere
+		var props: Array = []
+		for node: Node in arena.get_node("Dressing/Backdrop").get_children():
+			var mm := node as MultiMeshInstance3D
+			var box := mm.multimesh.mesh.get_aabb()
+			for xf: Transform3D in mm.get_meta(&"transforms"):
+				var world_xf := mm.global_transform * xf
+				props.append([world_xf * box.get_center(), box.size.length() * 0.5 * world_xf.basis.get_scale().x])
+		var swept := 0.0
+		var previous := Vector2.ZERO
+		var lowest := INF
+		var closest := INF
+		var steps := 100
+		for i in steps + 1:
+			var t := float(i) / steps
+			var shot := ArenaCinematic.orbit(f, t)
+			var eye := shot.origin
+			var flat := Vector2(eye.x - (f.center as Vector3).x, eye.z - (f.center as Vector3).z)
+			if i > 0:
+				swept += absf(previous.angle_to(flat))
+			previous = flat
+			lowest = minf(lowest, eye.y - float(f.top))
+			if flat.length() > float(f.limit) - 0.99:
+				orbit_problems.append("outside the bounds' circle")
+			query.transform = Transform3D(Basis(), eye)
+			if not space.intersect_shape(query, 1).is_empty():
+				orbit_problems.append("in collision at t %.2f" % t)
+			for prop: Array in props:
+				closest = minf(closest, (eye - (prop[0] as Vector3)).length() - float(prop[1]))
+			var facing := (-shot.basis.z).dot(((f.center as Vector3) - eye).normalized())
+			if facing < 0.999:
+				orbit_problems.append("looks away at t %.2f" % t)
+		var view := Transform3D(Basis(Vector3.UP, 0.7), (f.center as Vector3) + Vector3(3, 2, 1))
+		var end := ArenaCinematic.pose(f, 1.0, 0.0, view)
+		var early := ArenaCinematic.pose(f, 0.5, ArenaCinematic.BLEND_SEC + 0.1, view)
+		var mid := ArenaCinematic.pose(f, 0.95, ArenaCinematic.BLEND_SEC * 0.5, view)
+		if not end.origin.is_equal_approx(view.origin) or not end.basis.is_equal_approx(view.basis) or not early.is_equal_approx(ArenaCinematic.orbit(f, 0.5)) \
+				or mid.origin.distance_to(view.origin) < 0.5 or mid.origin.distance_to(ArenaCinematic.orbit(f, 0.95).origin) < 0.5:
+			orbit_problems.append("glide")
+		if absf(swept - TAU) > 0.05 or lowest < ArenaCinematic.MIN_LIFT - 0.01 or closest <= 0.0:
+			orbit_problems.append("swept %.2f rad, %.1f m over the top, %.1f m from scenery" % [swept, lowest, closest])
+		framing.append("%s: %.0f m out, %.0f m over the terrain, %.0f m clear of scenery" % [arena.definition["biome"], f.distance, lowest, closest])
+	check(arenas.size() == 3 and orbit_problems.is_empty(), "round intro: one full circle inside the bounds, above the terrain, out of collision and scenery, facing the centre, gliding into the player's view (%s)%s"
+		% ["; ".join(framing), "" if orbit_problems.is_empty() else " · " + ", ".join(orbit_problems)])
+	# The overview panel.
+	var arena := arenas[0]
+	var saved := {roster = Session.roster.duplicate(true), state = Session.state, host = Session.is_host, user = Online.provider.local_user_id,
+		world = WorldSync.world}
+	Online.provider.local_user_id = "ua"
+	Session.roster.clear()
+	Session.roster["ua"] = {user_id = "ua", name = "Me", order = 0, host = true, loaded = true}
+	Session.roster["ub"] = {user_id = "ub", name = "Bob", order = 1, loaded = false}
+	Session.roster["uc"] = {user_id = "uc", name = "Cleo", order = 2, away = true, loaded = false}
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	MatchPhases._reset_state()
+	MatchArena._reset_state()
+	MatchArena.serial = 4
+	MatchArena.local_serial = 4
+	MatchArena.descriptor = arena.descriptor.to_bytes()
+	MatchArena.scene = GeneratedArena.SCENE
+	WorldSync.world = arena
+	MatchPhases.machine.enter(PhaseMachine.Phase.OVERVIEW, 1, 20000, Session.host_msec() - 5000.0)
+	var holder := Control.new()
+	holder.size = Vector2(1152, 648)
+	add_child(holder)
+	var panel := CinematicPanel.new()
+	var dir := Profile.data_dir.path_join("unit_round_intro")
+	DirAccess.make_dir_recursive_absolute(dir)
+	var file := dir.path_join(SeedLibrary.FILE)
+	if FileAccess.file_exists(file):
+		DirAccess.remove_absolute(file)
+	panel.library = SeedLibrary.new(file)
+	panel.library.load_file()
+	holder.add_child(panel)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var cam := panel.camera
+	var at := CinematicPanel.progress()
+	var name_b := ArenaFacts.map_name(arena.definition, arena.descriptor.seed_value)
+	var placed := (is_instance_valid(cam) and cam.get_parent() == arena and get_viewport().get_camera_3d() == cam
+		and cam.global_transform.origin.distance_to(ArenaCinematic.orbit(cam.frame, at[0]).origin) < 1.0 and absf(at[0] - 0.25) < 0.02
+		and cam.cull_mask & PlayerCamera.VIEW_MODEL_LAYER == 0 and cam.cull_mask & PlayerCamera.SELF_LAYER != 0)
+	var card_ok := (panel.fact_count() == 8 and panel._name.text == name_b.to_upper() and panel._seed_box.visible
+		and panel._seed.text == "SEED " + GenDescriptor.seed_text(arena.descriptor.seed_value) and panel._clock.text == "STARTS IN 15"
+		and panel._round.text != "" and is_equal_approx(panel.modulate.a, 1.0))
+	check(placed and card_ok, "round intro: the overview circles the arena on the host clock (t %.2f) with the round, %s, 8 facts, the seed and the time (%s)"
+		% [at[0], panel._name.text, panel._clock.text])
+	panel.copy_seed()
+	var copied := panel._feedback.text
+	panel.save_seed()
+	var saved_text := panel._feedback.text
+	panel.save_seed()
+	var again_text := panel._feedback.text
+	var entry: Dictionary = panel.library.entries[0] if panel.library.entries.size() == 1 else {}
+	check(copied.begins_with("Seed copied") and saved_text == "Saved to your seed library as “%s”." % name_b and again_text.begins_with("Already saved")
+		and str(entry.get("label", "")) == name_b and str(entry.get("token", "")) == arena.descriptor.to_token() and FileAccess.file_exists(file),
+		"round intro: Copy seed and Save seed (under the arena's name, once): %s | %s | %s" % [copied, saved_text, again_text])
+	# The glide's last moments fade the card; the countdown closes the overview and frees its camera.
+	MatchPhases.machine.enter(PhaseMachine.Phase.OVERVIEW, 1, 20000, Session.host_msec() - 19500.0)
+	await get_tree().process_frame
+	var fade := panel.modulate.a
+	var faded := fade < 0.9
+	MatchPhases.machine.enter(PhaseMachine.Phase.COUNTDOWN, 1, 3000, Session.host_msec() - 600.0)
+	var counting := MatchHud.countdown_text()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var closed := not is_instance_valid(panel) and not is_instance_valid(cam) and not CinematicPanel.wanted()
+	MatchPhases.machine.enter(PhaseMachine.Phase.COMBAT, 1, 180000, Session.host_msec() - 300.0)
+	var go := MatchHud.countdown_text()
+	MatchPhases.machine.enter(PhaseMachine.Phase.COMBAT, 1, 180000, Session.host_msec() - 5000.0)
+	var later := MatchHud.countdown_text()
+	check(faded and closed and counting == "3" and go == "GO!" and later == "",
+		"round intro: the overview fades in the glide (%.2f); the countdown closes the overview and its camera; countdown %s, then %s, then nothing" % [fade, counting, go])
+	# The loading screen.
+	MatchArena.serial = 5
+	MatchArena.local_serial = 4
+	MatchArena.loaded = ["ua"] as Array[String]
+	MatchArena.progress = {"ub": ArenaLoader.Stage.GENERATING}
+	MatchPhases.machine.enter(PhaseMachine.Phase.LOADING, 2, -1, Session.host_msec() - 3000.0)
+	var loading := ArenaLoadingPanel.new()
+	holder.add_child(loading)
+	await get_tree().process_frame
+	var rows := LoadingRoster.rows()
+	var states := rows.map(func(r: Dictionary) -> String: return "%s %s" % [r.name, r.text])
+	var wait := ArenaLoadingPanel.wait_text()
+	var limit := int(ceilf(MatchArena.timeout_ms() / 1000.0))
+	var listed := (states == ["Me READY", "Bob GENERATING", "Cleo AWAY · PLACE KEPT"] and LoadingRoster.count_text(rows) == "1/2"
+		and loading._roster.get_child_count() == 3 and loading._count.text == "PLAYERS READY 1/2" and loading._seed.visible
+		and wait.begins_with("Waiting for Bob (generating).") and ("in %d s" % (limit - 3)) in wait and ArenaLoadingPanel.wanted())
+	MatchArena.released = true
+	MatchArena.late = ["ub"] as Array[String]
+	var late_row: Dictionary = LoadingRoster.rows()[1]
+	MatchPhases.machine.enter(PhaseMachine.Phase.COMBAT, 2, 180000, Session.host_msec() - 1000.0)
+	loading.refresh()
+	var late_here := ArenaLoadingPanel.wanted() and loading._title.text == "LOADING THE ARENA" and ArenaLoadingPanel.wait_text().begins_with("The round has started")
+	MatchArena.local_serial = 5
+	var done := not ArenaLoadingPanel.wanted()
+	check(listed and late_row.text == "LATE · JOINS WHEN LOADED" and late_here and done,
+		"round intro: the loading screen lists %s (%s), marks a late player, shows a late loader's own wait and goes once this PC holds the arena · %s"
+		% [", ".join(states), LoadingRoster.count_text(rows), wait])
+	holder.queue_free()
+	for a in arenas:
+		a.queue_free()
+	WorldSync.world = saved.world
+	Session.roster = saved.roster
+	Session.state = saved.state
+	Session.is_host = saved.host
+	Online.provider.local_user_id = saved.user
+	MatchPhases._reset_state()
+	MatchArena._reset_state()
+	await get_tree().process_frame

@@ -19,6 +19,10 @@ extends Control
 ## scores (top centre), score, aura, money and objectives (top right), hopper, gas, reload and fire
 ## rate (bottom right), jump and dodge charges (bottom left, under the chat) and the ammunition
 ## warning under the crosshair. Notices and the vote banner sit under the clock plate.
+## PBZ-138: the loading screen between rounds (ArenaLoadingPanel: per-player status, the wait), the
+## round's overview (CinematicPanel, opened from here when the overview begins) and the start
+## countdown in the centre ("3", "2", "1", then "GO!" as the round begins; countdown_text). The
+## status plates hide under the loading screen and the overview; the chat stays above both.
 
 const NOTICE_SECONDS := 4.0
 ## PBZ-109: the loot notice's name of each kind (LootKit.KINDS).
@@ -26,6 +30,10 @@ const LOOT_NAMES := {"loose": "Money", "chest": "Chest", "locker": "Locker", "st
 const INDICATOR_REFRESH_SEC := 0.25
 ## PBZ-130: notices below the clock plate (its height with the phase line).
 const NOTICE_TOP := 112
+## PBZ-138: how long "GO!" shows after live play begins.
+const GO_MS := 900.0
+## PBZ-138: the countdown number's pop when it changes.
+const COUNTDOWN_POP := 1.4
 
 var _crosshair: _Crosshair
 var _vapor: VaporOverlay
@@ -42,6 +50,9 @@ var _protection: Label
 var status: HudStatus
 ## PBZ-057: hitmarkers, chain counter, point pop-ups and announcements.
 var feedback: HitFeedbackView
+## PBZ-138: the loading screen between rounds and the start countdown.
+var loading: ArenaLoadingPanel
+var _countdown: Label
 
 
 func _ready() -> void:
@@ -63,6 +74,10 @@ func _ready() -> void:
 
 	status = HudStatus.new()
 	add_child(status)
+	loading = ArenaLoadingPanel.new()
+	loading.visible = false
+	add_child(loading)
+	_countdown = _centered_label(&"Announce", Vector2(0, -60))
 	_respawn = _centered_label(&"TitleLabel", Vector2(0, -120))
 	_protection = _centered_label(&"", Vector2(0, -80))
 	_prompt = _centered_label(&"", Vector2(0, 26))
@@ -90,9 +105,16 @@ func _ready() -> void:
 	Combat.eliminated.connect(_on_combat_elimination)
 	Objectives.relocated.connect(func(_index: int) -> void: show_notice("The hill moved!"))  # PBZ-107
 	LootPickups.collected.connect(_on_loot_collected)  # PBZ-109
+	# PBZ-138: the loading screen and the overview switch the moment the phase or arena changes, not
+	# a frame later.
+	MatchPhases.phase_changed.connect(func(_p: PhaseMachine.Phase, _q: PhaseMachine.Phase) -> void: _sync_intro())
+	MatchArena.arena_changed.connect(_sync_intro)
+	_sync_intro()
 
 
 func _process(delta: float) -> void:
+	_sync_intro()
+	_update_countdown()
 	var player := WorldSync.local_player()
 	_vapor.set_intensity(player.vapor_intensity() if player != null else 0.0)
 	var input_active := App.instance != null and App.instance.gameplay_input_allowed()
@@ -114,6 +136,46 @@ func _process(delta: float) -> void:
 	if _notice_left > 0.0:
 		_notice_left -= delta
 		_notice.modulate.a = clampf(_notice_left / 0.6, 0.0, 1.0)
+
+
+## PBZ-138: the overview opens when wanted (it closes itself), the loading screen shows while an
+## arena loads, the status plates hide under both.
+func _sync_intro() -> void:
+	CinematicPanel.sync()
+	loading.visible = ArenaLoadingPanel.wanted()
+	var covered := loading.visible or CinematicPanel.is_open()
+	if covered != status.covered:
+		status.covered = covered
+		if not covered:
+			status.refresh()
+
+
+## PBZ-138: the start countdown: "3", "2", "1" in the countdown phase, "GO!" for GO_MS once live play
+## begins (a round or the endless arena; not after a host change or a return mid-round), else "".
+static func countdown_text() -> String:
+	if Session.state != Session.State.ACTIVE:
+		return ""
+	match MatchPhases.phase():
+		PhaseMachine.Phase.COUNTDOWN:
+			var left := MatchPhases.left_ms()
+			return str(maxi(1, int(ceilf(left / 1000.0)))) if is_finite(left) else ""
+		PhaseMachine.Phase.COMBAT, PhaseMachine.Phase.ENDLESS:
+			var elapsed := MatchPhases.elapsed_ms()
+			return "GO!" if is_finite(elapsed) and elapsed < GO_MS else ""
+	return ""
+
+
+func _update_countdown() -> void:
+	var text := countdown_text() if not loading.visible else ""
+	if text == _countdown.text:
+		return
+	_countdown.text = text
+	if text == "":
+		return
+	_countdown.pivot_offset = _countdown.get_combined_minimum_size() * 0.5
+	_countdown.scale = Vector2.ONE * COUNTDOWN_POP
+	var tween := _countdown.create_tween().set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tween.tween_property(_countdown, "scale", Vector2.ONE, 0.25)
 
 
 ## "FPS: 144" / "Ping: 33 ms" lines per the Gameplay settings ("" = nothing enabled). An unmeasured

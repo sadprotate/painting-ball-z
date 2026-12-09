@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`139/177 completed | 78.5% | 0 in progress | 0 blocked | 38 pending | human validation pending: 112 tasks`
+`140/177 completed | 79.1% | 0 in progress | 0 blocked | 37 pending | human validation pending: 113 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 139 | |
+| Completed | 140 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 38 | Includes deferred tasks |
+| Pending (remaining) | 37 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 112 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 113 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 1 | `ui_layout_probe`: the F3 diagnostics panel is taller than the screen at every window shape (7 of 133 checks; found by PBZ-127's first headless run; fixed by PBZ-152, see Known issues) |
-| Overall completion | 78.5% | |
+| Overall completion | 79.1% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M08 |
-| Current task | PBZ-138 |
-| Last completed task | PBZ-125 |
-| Next eligible task | PBZ-138 |
+| Current task | PBZ-139 |
+| Last completed task | PBZ-138 |
+| Next eligible task | PBZ-139 |
 | Latest checkpoint commit | M06 checkpoint (recorded with PBZ-113; regression on `fa1403d`, pushed with PBZ-112 at `ef37335`; Milestones "M06") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -55,11 +55,11 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M05 | Procedural generation foundation | 20 | 20 | 100.0% |
 | M06 | Hazards, portals and objectives | 19 | 19 | 100.0% |
 | M07 | Multiplayer recovery and integration | 12 | 12 | 100.0% |
-| M08 | Presentation, art and interface | 21 | 15 | 71.4% |
+| M08 | Presentation, art and interface | 21 | 16 | 76.2% |
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **139** | **78.5%** |
+| **Total** | | **177** | **140** | **79.1%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -215,8 +215,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-136 | M08 | PBZ-135 | UI-08, EQ-08 | completed | CO2 vapour: first-person cel cloud overlay (VaporOverlay) on the marker side growing with the pooled intensity and never within 10% of the screen height of the crosshair; other players' CO2 shots roll vapour from their drawn barrels, compressed air pops faint rings only; refill zone: spawn pad glow on every peer while its player stands in it, frost puff for others entering, owner HUD gas row flash. Unit test_vapor_and_refill PASS plus vapor_cloud, movement_animations, generated_arena, arcade_hud, pod_reload, projectile_hits PASS; compile 295/295; player probe 0 failures; e2e fire ENet pair PASS (client CO2 shots drawn with vapour, air with rings only, own vapour first-person only, client in its zone as drawn on the host) | `2376b80` | GPU look of the cloud, rings, frost, pad glow and overlay readability NOT RUN (headless only); feel HUMAN TEST REQUIRED (UI-08, EQ-08); refill sound in PBZ-146 |
 | PBZ-137 | M08 | PBZ-136 | GEN-16, PERF-03 | completed | Paintball trails (second MultiMesh, camera-facing tapered streak 40 ms behind each ball on its leg, max 1.6 m) and pooled paint splats (one MultiMesh of procedural splat quads; budget by effects level 256/512/1024 from decal_budgets, oldest replaced; full 30 s, faded by 60 s; static scenery only; same splat per shot on every peer; cleared with every new arena) plus up to 6 splats per hit character, removed at elimination. Unit test_paint_trails_and_splats PASS plus 7 related PASS; compile 297/297; player probe 0 failures; e2e fire ENet pair PASS (1232 scenery hits, 1232 splats, 512 drawn = budget; longest frame 12 ms) | `a99a825` | GPU look of trails and splats and shader compilation on a GPU NOT RUN (headless only); full-load frame time profiled in PBZ-158; look HUMAN TEST REQUIRED (GEN-16, PERF-03) |
 | PBZ-180 | M08 | PBZ-137 | GEN-06, GEN-08, PERF-03 | completed | unit test_arena_dressing PASS (kits build with vertex colours, scatter <=1 m; 4 arenas dress identically twice, 1526 scatter props clear of spawns/zones/loot/features/lava, 35% prefix at low effects, backdrop outside bounds, void mist, no collision, dressing build 7-22 ms; every topology family: dressing + one gas rack per spawn, no collision, no default-material geometry; cracked tiles, feature/loot models without collision, bounded airflow streaks); generated_arena, gen_pads, gen_platforms, gen_collapses, collapses_state, gen_portals, portal_views, gen_objectives, objective_occupancy/removal/relocation, gen_loot, loot_pickups, lethal_hazards, arena_look, graphics_settings PASS; compile 301/301; e2e full_gen ENet pair PASS (every feature forced, nodes 91 ms) | `9c010fd` | GPU look of biome dressing, feature shaders and models, scatter density and frame cost: HUMAN TEST REQUIRED (NOT RUN headless; PBZ-158 profiles load) |
-| PBZ-125 | M08 | PBZ-180 | UI-01, UI-10 | completed | unit test_menu_scene PASS (7 islands, 4 waterfalls, 14 clouds, 4 armed stickmen, no collision or default materials; 20 s: 37 shots, 11 hits, 24 splats, 8 hops, <=4 balls; islands bob 0.9 m, clouds drift, camera moves; arcs land on aim; pools bounded after 2 min; deterministic; viewport own transparent world, no input, drawn/playing only while shown; logo shine/pulse/glint/bob/splashes bounded); test_menu_screens PASS; ui_layout_probe only the 7 known F3 failures (PBZ-152); menu_live_probe 10/10 PASS; headless launch smoke with --smoke-exit clean; compile 304/304 | (this commit) | GPU look of the menu scene and logo, readability of the buttons over it and frame cost while the menu is open: HUMAN TEST REQUIRED (NOT RUN headless) |
-| PBZ-138 | M08 | PBZ-125 | GEN-13, GEN-17 | pending | — | — | — |
+| PBZ-125 | M08 | PBZ-180 | UI-01, UI-10 | completed | unit test_menu_scene PASS (7 islands, 4 waterfalls, 14 clouds, 4 armed stickmen, no collision or default materials; 20 s: 37 shots, 11 hits, 24 splats, 8 hops, <=4 balls; islands bob 0.9 m, clouds drift, camera moves; arcs land on aim; pools bounded after 2 min; deterministic; viewport own transparent world, no input, drawn/playing only while shown; logo shine/pulse/glint/bob/splashes bounded); test_menu_screens PASS; ui_layout_probe only the 7 known F3 failures (PBZ-152); menu_live_probe 10/10 PASS; headless launch smoke with --smoke-exit clean; compile 304/304 | `371d0e8` | GPU look of the menu scene and logo, readability of the buttons over it and frame cost while the menu is open: HUMAN TEST REQUIRED (NOT RUN headless) |
+| PBZ-138 | M08 | PBZ-125 | GEN-13, GEN-17 | completed | unit test_round_intro PASS (facts and seed names for 3 arenas, hidden loot never counted; orbit: full 360 deg turn inside the bounds circle, 8-13 m above terrain, no collision at 101 samples, 36-48 m clear of backdrop, facing the centre, glide ends on the player view; panel: camera current on its host-clock orbit without the view model, 8 facts, seed, STARTS IN; Copy/Save seed once under the arena name; fade; closes at the countdown and frees its camera; countdown 3/GO!/nothing; loading screen rows, 1/2, timeout wait, late player, late loader, hidden when loaded); intro_live_probe 11/11 PASS (real App solo match: overview opens, camera current and turning 90 deg/s of 4 s, input off, closes at countdown with the player camera back, 1 then GO!, loading screen covers every frame of round 2's load, round 2 overview on the new arena); ui_layout_probe 182 checks with only the 7 known F3 failures (PBZ-152): overview card between the bars and apart from chat/clock/hint also at its longest, loading screen also with 8 long names, at 7 window shapes; shop_ui, hud_live, menu_live probes PASS; unit menu_screens, hud_indicators, arcade_hud, vapor_and_refill, shop_panel, match_arena PASS; compile 309/309; headless launch smoke clean | (this commit) | GPU look of the overview (composition per arena size, glide), card readability over bright arenas and frame cost: NOT RUN headless, HUMAN TEST REQUIRED; clipboard in a real window: HUMAN TEST REQUIRED; loading screen with a slow PC over real EOS: HUMAN TEST REQUIRED (GEN-17) |
 | PBZ-139 | M08 | PBZ-138 | SES-04, SES-05 | pending | — | — | — |
 | PBZ-140 | M08 | PBZ-139 | UI-11, SES-07 | pending | — | — | — |
 | PBZ-141 | M08 | PBZ-140 | UI-11, GEN-03 | pending | — | — | — |

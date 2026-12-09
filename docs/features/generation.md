@@ -1260,7 +1260,7 @@ PBZ-091:
 - **Plain-text export.** One "token label" line per entry, so a list of seeds can be shared in any chat or text file and imported in one paste.
 
 **Outstanding:**
-- The screens (PBZ-138, PBZ-141); rotations are in "Rotations (PBZ-092)". Clipboard use in a real window: HUMAN TEST REQUIRED with the screens (headless runs have no clipboard).
+- The screens: Copy seed and Save seed in the round's overview since PBZ-138 (presentation.md "Round intro"); the library screen is PBZ-141; rotations are in "Rotations (PBZ-092)". Clipboard use in a real window: HUMAN TEST REQUIRED (headless runs have no clipboard).
 - The open-failure path (a locked file) is reviewed but not exercised automatically.
 
 ## Rotations (PBZ-092)
@@ -1378,7 +1378,7 @@ PBZ-091:
 - **Generator version unchanged.** The generator version stays 1 even though seeds now produce other arenas. This was recorded at PBZ-079: the version first rises with the first distributed build. The gravity table joins the profile digest, so seeds saved before this task already count as another profile and are generated anew with an announcement (PBZ-092).
 
 **Outstanding:**
-- The overview's gravity display (PBZ-138).
+- The overview shows the gravity since PBZ-138 ("Low · ×0.5"; presentation.md "Round intro").
 - Feel of extreme gravity (jump, aim and knockback at 0.1× and 2.5×): HUMAN TEST REQUIRED.
 - Real EOS: HUMAN TEST REQUIRED.
 

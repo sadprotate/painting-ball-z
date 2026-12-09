@@ -34,6 +34,12 @@ const WARNING_OFFSET := 92.0
 const REFILL_FLASH_SEC := 1.0
 const REFILL_BRIGHTNESS := 1.8
 
+## PBZ-138: hidden under the loading screen and the round's overview (MatchHud sets it).
+var covered := false:
+	set(value):
+		covered = value
+		if value:
+			visible = false
 var _clock_plate: PanelContainer
 var _round: Label
 var _clock: Label
@@ -279,8 +285,8 @@ func _build_move() -> void:
 
 func refresh() -> void:
 	var in_match := MatchPhases.phase() != PhaseMachine.Phase.NONE and Session.state == Session.State.ACTIVE
-	visible = in_match
-	if not in_match:
+	visible = in_match and not covered
+	if not visible:
 		return
 	var me := Session.local_user_id()
 	_round.text = round_text()

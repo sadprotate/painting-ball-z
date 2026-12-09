@@ -129,7 +129,61 @@ func _screens(size_label: String) -> void:
 	if ShopPanel.is_open():
 		ShopPanel.current().close()
 	await _wait(0.1)
+	# PBZ-138: the round's overview over the generated arena (the phase set by hand for this check
+	# only, like the shop; the HUD opens the panel), its card, clock and hint apart from the chat;
+	# then the loading screen between rounds, shown on its own over the match.
+	MatchPhases.machine.phase = PhaseMachine.Phase.OVERVIEW
+	await _wait(0.6)
+	_check_all(size_label, "round overview")
+	var intro := CinematicPanel.current()
+	if intro != null and hud != null:
+		var apart := _apart({card = intro._card, clock = intro._clock, hint = intro._hint, chat = hud.chat})
+		hud.chat.open()
+		await _wait(0.2)
+		apart.append_array(_apart({card = intro._card, clock = intro._clock, hint = intro._hint, chat = hud.chat}))
+		apart.append_array(_apart({card = intro._card, top_bar = intro._top}))
+		apart.append_array(_apart({card = intro._card, bottom_bar = intro._bottom}))
+		# The longest card: a long name, every hazard and movement feature, loot and the feedback line.
+		var longest: Array[Dictionary] = [{label = "BIOME", value = "Grassland"}, {label = "LAYOUT", value = "Rolling hills"},
+			{label = "SIZE", value = "Medium · 120 m"}, {label = "GRAVITY", value = "High · ×1.5"}, {label = "OBJECTIVE", value = "3 hills · hold them to score"},
+			{label = "HAZARDS", value = "Lava ×4 · Collapsing bridges ×3 · Wind ×2 · Fans ×2 · Ice ×2 · Water ×2"},
+			{label = "MOVEMENT", value = "Launch pads ×3 · Moving platforms ×3 · Portals ×2"},
+			{label = "LOOT", value = "Money ×12 · Chests ×4 · Hidden loot to find"}]
+		intro.show_facts("Wildflower Archipelago", longest)
+		intro.show_feedback("Seed copied. Paste it in the seed library to play this arena again.")
+		await _wait(0.2)
+		for part: Dictionary in [{card = intro._card, top_bar = intro._top}, {card = intro._card, bottom_bar = intro._bottom},
+				{card = intro._card, clock = intro._clock, hint = intro._hint, chat = hud.chat}]:
+			for problem in _apart(part):
+				apart.append("longest card: " + problem)
+		hud.chat.close()
+		_checked += 1
+		if apart.is_empty():
+			print("PASS %s · overview card between the bars, apart from the chat, clock and hint, also at its longest" % size_label)
+		else:
+			_fail("%s · overview" % size_label, "; ".join(apart))
+		_shot(size_label, "overview")
+	else:
+		_fail("%s · overview" % size_label, "the overview did not open")
 	MatchPhases.machine.phase = phase
+	await _wait(0.2)
+	var loading_screen := ArenaLoadingPanel.new()
+	app.overlay_layer().add_child(loading_screen)
+	await _wait(0.3)
+	_check_all(size_label, "loading between rounds")
+	# Its longest case: eight players with long names and the longest states, the longest wait.
+	loading_screen.set_process(false)
+	var states := ["READY", "RECEIVING THE LAYOUT", "LATE · JOINS WHEN LOADED", "AWAY · PLACE KEPT", "GENERATING", "CHECKING", "FAILED", "LOADING"]
+	var many: Array[Dictionary] = []
+	for i in 8:
+		many.append({user = "x%d" % i, name = "Maximilian Longname %d" % i, color = Color.from_hsv(i / 8.0, 0.7, 0.9), state = "loading", text = states[i]})
+	loading_screen._roster.show_rows(many)
+	loading_screen._seed.text = "SEED WWWW-WWWW-WWWWW"
+	loading_screen._wait.text = "Waiting for Maximilian Longname 1 (receiving the layout), Maximilian Longname 2 (generating). The round starts without anyone still loading in 45 s; they join as soon as their arena is ready."
+	await _wait(0.2)
+	_check_all(size_label, "loading between rounds (eight long names)")
+	loading_screen.queue_free()
+	await _wait(0.1)
 	Session.leave()
 	await _until(func() -> bool: return Session.state == Session.State.MAIN_MENU, 15.0)
 	await _wait(0.3)

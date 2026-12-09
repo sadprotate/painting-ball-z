@@ -3,6 +3,7 @@ extends Control
 ## network operation can be abandoned; every operation behind it has a finite timeout.
 ## While a recovery phase runs (joining a match in progress), its message is the title.
 ## PBZ-126: a paint stroke sweeps under the title while the operation runs.
+## PBZ-138: the match load lists every player with their colour and loading state (LoadingRoster).
 
 var title := ""
 var cancel_text := "Cancel"
@@ -11,6 +12,7 @@ var show_loading_roster := false
 var _title: Label
 var _detail: Label
 var _elapsed: Label
+var _roster: LoadingRoster
 var _started_msec := 0
 
 
@@ -25,6 +27,9 @@ func _ready() -> void:
 	box.add_child(busy)
 	_detail = UIKit.label("", &"", true)
 	box.add_child(_detail)
+	_roster = LoadingRoster.new()
+	_roster.visible = false
+	box.add_child(_roster)
 	_elapsed = UIKit.label("", &"DimLabel")
 	box.add_child(_elapsed)
 	if cancel_text != "":
@@ -42,13 +47,10 @@ func _process(_delta: float) -> void:
 		_title.text = Session.recovery.message()
 		_detail.text = ""
 	elif show_loading_roster:
-		var loaded := 0
-		var names := PackedStringArray()
-		for entry in Session.roster_list():
-			if entry.loaded:
-				loaded += 1
-			names.append("%s: %s" % [entry.name, "loaded" if entry.loaded else "loading..."])
-		_detail.text = "Players loaded %d/%d\n%s" % [loaded, Session.roster.size(), "\n".join(names)]
+		var list := LoadingRoster.rows()
+		_detail.text = "Players loaded %s" % LoadingRoster.count_text(list)
+		_roster.show_rows(list)
+		_roster.visible = true
 
 
 func set_detail(text: String) -> void:

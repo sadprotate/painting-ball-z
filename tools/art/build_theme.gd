@@ -10,7 +10,8 @@ extends SceneTree
 ## SectionLabel, DimLabel, FeedbackLabel, HudLabel); PBZ-126 adds MainMenuButton (large main-menu
 ## buttons with a gold edge bar), AccentButton (a screen's primary action, paint-orange) and
 ## StripPanel (small dark strips over the menu backdrop); PBZ-127 adds SideTab (the settings
-## categories: the selected one gold, like the tabs).
+## categories: the selected one gold, like the tabs); PBZ-128 adds RowPanel and RowPanelSelf (the
+## scoreboard's rows; the local player's edged in gold).
 
 const OUT := "res://ui/theme/pbz_theme.tres"
 const DISPLAY_FONT := "res://ui/theme/fonts/pbz_display.ttf"
@@ -258,6 +259,11 @@ func _containers(t: Theme, display: Font) -> void:
 	# PBZ-126: small dark strips (status lines, footers) over the menu backdrop.
 	t.set_type_variation("StripPanel", "PanelContainer")
 	t.set_stylebox("panel", "StripPanel", box(Color(NAVY_DEEP, 0.88), Color(BLUE_EDGE, 0.7), 2, 12, Vector4(14, 7, 14, 7)))
+	# PBZ-128: scoreboard rows; the local player's row lighter and edged in gold.
+	t.set_type_variation("RowPanel", "PanelContainer")
+	t.set_stylebox("panel", "RowPanel", box(Color(NAVY_DEEP, 0.75), Color.TRANSPARENT, 0, 8, Vector4(8, 3, 8, 3)))
+	t.set_type_variation("RowPanelSelf", "PanelContainer")
+	t.set_stylebox("panel", "RowPanelSelf", box(NAVY_LIGHT, GOLD, 2, 8, Vector4(8, 3, 8, 3)))
 	var line := StyleBoxLine.new()
 	line.color = Color(BLUE_EDGE, 0.9)
 	line.thickness = 2

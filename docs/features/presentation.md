@@ -124,10 +124,14 @@ godot --headless --path . -s tools/art/build_theme.gd -- --profile=dev8 --provid
 - In-match menu (Escape, the "Pause Menu" binding): painted title "Match Menu" with "The match keeps running while this menu is open."; Resume accented and focused; the rest inherited (Players, Settings, lobby code, Leave Match, Exit Game); fades in.
 - Dialogs (`ModalDialog`: confirmations, leave, exit, reset): painted title.
 
+**Scoreboard (PBZ-128):** the Tab panel (administration.md "Scoreboard") on the in-match scrim: painted title ("Scoreboard" in a match, "Players" in the lobby) with the phase line as subtitle; team strips (`StripPanel`) with the team's colour chip; each player row on a `RowPanel` (dark navy, chamfered), the local player's on `RowPanelSelf` (lighter navy, gold edge); character colour chip before each name, team colour chip on the Team menu; statistic values right-aligned under right-aligned headings; "Host controls" as a section heading; fades in like the other overlays.
+
 **Decisions:** PBZ-126:
 - Colour chips replace MFT's grayscale rule (archived template history): team colours are part of Painting Ball Z's presentation (GAME.md), always next to the name.
 - The 2D backdrop is part of the menu identity now and stays under PBZ-125's live scene (and behind the host, join and lobby screens), so menus never show a flat colour.
 - No reduced-motion option exists; the menu motions are short (≤ 0.45 s) one-time entrances and a slow drift, and nothing flashes.
+
+**Decisions:** PBZ-128: one panel stays the scoreboard and the management screen (GAME.md: "Tab becomes the scoreboard plus accessible player/team management"); the statistic columns appear only during a match so the lobby list stays short; the round's values are shown with the cycle's in tooltips because the round decides the map winner, and map wins are always the cycle's.
 
 **Decisions:** PBZ-127: the in-match menu keeps its inherited name in the bindings ("Pause Menu") but its title says "Match Menu" and that the match keeps running, since nothing pauses (SES-12).
 

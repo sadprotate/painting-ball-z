@@ -14155,3 +14155,127 @@ func test_settings_and_match_menu() -> void:
 		"settings: no interaction key listed (still bound for fixtures), no voice or microphone wording in visible settings (%s), Voice category hidden" % ", ".join(voice_words))
 	holder.queue_free()
 	await get_tree().process_frame
+
+
+## PBZ-128 (UI-01, NET-08, GAME.md 14): the Tab panel as the match scoreboard. During a match: title
+## "Scoreboard" with the phase line, one strip per team (round points, map wins, cycle points), the
+## statistic columns from ScoreLedger (round values, the cycle's in the tooltip; map wins for the
+## cycle) aligned under their headings, rows ordered by team then score, the local row gold-edged,
+## skin and team chips; every management control still in the focus chain, focus back on Close
+## when a rebuild frees the focused control; outside a match the plain "Players" list; it fits a
+## 1152 x 648 window and draws no colours of its own.
+func test_scoreboard() -> void:
+	var S := ScoreLedger.Stat
+	var saved := {roster = Session.roster.duplicate(true), state = Session.state, host = Session.is_host, teams = Groups.teams.duplicate(),
+		enabled = Groups.config.teams_enabled, override = Groups.config.color_override, rows = ScoreLedger.rows.duplicate(true),
+		team_rows = ScoreLedger.teams.duplicate(true), phase = MatchPhases.machine.phase}
+	var me := Session.local_user_id()
+	Session.roster.clear()
+	Session.roster[me] = {user_id = me, name = "Me", order = 0, host = true, peer_id = 1}
+	Session.roster["ub"] = {user_id = "ub", name = "Other", order = 1, host = false, peer_id = 2}
+	Session.roster["uc"] = {user_id = "uc", name = "Third", order = 2, host = false, peer_id = 3}
+	Session.roster["ud"] = {user_id = "ud", name = "Fourth", order = 3, host = false, peer_id = 4}
+	Groups.config.teams_enabled = true
+	Groups.config.color_override = true
+	Groups.teams = {me: 0, "ub": 1, "uc": 1, "ud": 0}
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	MatchPhases.machine.phase = PhaseMachine.Phase.COMBAT
+	ScoreLedger.rows.clear()
+	var values := {me: [30, 70, 3, 2, 1], "ub": [10, 10, 1, 0, 0], "uc": [50, 80, 5, 1, 2], "ud": [40, 40, 4, 0, 0]}  # points, cycle points, kills, ring-outs, map wins
+	for user: String in values:
+		var v: Array = values[user]
+		var row := PackedInt32Array()
+		row.resize(ScoreLedger.ROW)
+		row[S.POINTS] = v[0]
+		row[ScoreLedger.STATS + S.POINTS] = v[1]
+		row[S.KILLS] = v[2]
+		row[ScoreLedger.STATS + S.KILLS] = v[2] + 6
+		row[S.RING_OUTS] = v[3]
+		row[ScoreLedger.STATS + S.MAP_WINS] = v[4]
+		ScoreLedger.rows[user] = row
+	ScoreLedger.teams = {0: PackedInt32Array([70, 150, 2]), 1: PackedInt32Array([60, 90, 1])}
+	var holder := Control.new()
+	holder.size = Vector2(1152, 648)
+	add_child(holder)
+	var panel := PlayerManagementPanel.new()
+	holder.add_child(panel)
+	panel._update()
+	await get_tree().create_timer(0.6).timeout
+	var strips := PackedStringArray()
+	for team: int in panel._team_strips:
+		strips.append((panel._team_strips[team] as Label).text)
+	check(panel._title.text == "Scoreboard" and panel._subtitle.text.begins_with("Round ") and panel._teams_box.visible and strips.size() == 2
+		and "70 pts" in strips[0] and "2 map wins" in strips[0] and "cycle 150 pts" in strips[0] and "60 pts" in strips[1] and "1 map win ·" in strips[1],
+		"scoreboard: title, phase subtitle (%s), team strips (%s)" % [panel._subtitle.text, " | ".join(strips)])
+	var order := PackedStringArray()
+	for child in panel._rows_box.get_children():
+		for user: String in panel._rows:
+			if panel._rows[user].panel == child:
+				order.append(user)
+	var own: Dictionary = panel._rows[me]
+	var labels: Array[Label] = own.stats
+	var variations := panel._rows.keys().all(func(u: String) -> bool:
+		return (panel._rows[u].panel as PanelContainer).theme_type_variation == (&"RowPanelSelf" if u == me else &"RowPanel"))
+	check(order == PackedStringArray(["ud", me, "uc", "ub"]) and variations,
+		"scoreboard: rows by team then score (%s), the local row gold-edged" % ", ".join(order))
+	check(labels.size() == 6 and labels[0].text == "30" and labels[0].tooltip_text == "Cycle: 70" and labels[1].text == "3" and labels[1].tooltip_text == "Cycle: 9"
+		and labels[2].text == "2" and labels[5].text == "1" and labels[5].tooltip_text == "",
+		"scoreboard: score, kills, ring-outs and map wins from the ledger, cycle totals in the tooltips (%s)" % ", ".join(labels.map(func(l: Label) -> String: return l.text)))
+	var headings := PackedStringArray()
+	for child in panel._headings.get_children():
+		if child is Label:
+			headings.append((child as Label).text)
+	var heading_score: Label = panel._headings.get_child(2)
+	var aligned := absf(heading_score.global_position.x - labels[0].global_position.x) < 1.0 and absf(heading_score.size.x - labels[0].size.x) < 1.0
+	check(", ".join(headings) == "Player, Score, Kills, Ring-outs, Headshots, Removals, Map wins, Ping, Team" and aligned,
+		"scoreboard: headings (%s), Score heading over its values (%.0f / %.0f)" % [", ".join(headings), heading_score.global_position.x, labels[0].global_position.x])
+	var skin: Variant = Groups.skin_color(me)
+	var team_button := own.team as MenuButton
+	check(skin is Color and (own.chip as TextureRect).texture == UIKit.swatch(skin) and team_button.icon != null
+		and team_button.icon == UIKit.swatch(Groups.palette().color_at(Groups.config.team_colors[0])),
+		"scoreboard: skin chip beside the name, team chip on the team button")
+	var area := Rect2(holder.global_position, holder.size)
+	var outside := PackedStringArray()
+	if not area.encloses(panel._window.get_global_rect()):
+		outside.append("window %s" % panel._window.get_global_rect())
+	for user: String in panel._rows:
+		var rect: Rect2 = (panel._rows[user].panel as Control).get_global_rect()
+		var row_box := (panel._rows[user].panel as Control).get_child(0) as Control
+		if not panel._window.get_global_rect().encloses(rect) or row_box.get_combined_minimum_size().x > rect.size.x + 0.5:
+			outside.append(user)
+	check(outside.is_empty(), "scoreboard: fits 1152 x 648, every row inside the window (%s; window %.0f wide)" % [", ".join(outside), panel._window.size.x])
+	var other: Dictionary = panel._rows["ub"]
+	var seen := {}
+	var current: Control = panel._close_button
+	for i in 160:
+		if current == null or seen.has(current):
+			break
+		seen[current] = true
+		current = current.find_next_valid_focus()
+	var chain := [own.team, other.team, other.get("vote"), other.get("host_menu"), panel._to_lobby].all(func(c: Variant) -> bool: return c != null and seen.has(c))
+	(other.team as Control).grab_focus()
+	panel._rebuild()
+	await get_tree().process_frame
+	check(chain and get_viewport().gui_get_focus_owner() == panel._close_button,
+		"scoreboard: management controls in the focus chain (%d stops), focus back on Close after a rebuild" % seen.size())
+	MatchPhases.machine.phase = PhaseMachine.Phase.NONE
+	panel._update()
+	await get_tree().process_frame
+	check(panel._title.text == "Players" and not panel._teams_box.visible and panel._rows.values().all(func(w: Dictionary) -> bool: return not w.has("stats"))
+		and is_equal_approx(panel._window.custom_minimum_size.x, PlayerManagementPanel.PLAYERS_WIDTH),
+		"scoreboard: outside a match the plain Players list (no statistics, no team strips)")
+	var source := FileAccess.get_file_as_string("res://ui/player_management_panel.gd")
+	check(not "Color(" in source and not "add_theme_color_override" in source and not "add_theme_stylebox_override" in source,
+		"scoreboard: no colours of its own (theme and UIPalette only)")
+	holder.queue_free()
+	await get_tree().process_frame
+	MatchPhases.machine.phase = saved.phase
+	ScoreLedger.rows = saved.rows
+	ScoreLedger.teams = saved.team_rows
+	Session.roster = saved.roster
+	Session.state = saved.state
+	Session.is_host = saved.host
+	Groups.teams = saved.teams
+	Groups.config.teams_enabled = saved.enabled
+	Groups.config.color_override = saved.override

@@ -123,6 +123,7 @@ E2E_TIMEOUT=300 pair loot_gen host_loot_gen:client_loot_gen
 E2E_TIMEOUT=300 pair loot_rounds_gen host_loot_rounds_gen:client_loot_rounds_gen
 E2E_TIMEOUT=360 pair full_gen host_full_gen:client_full_gen
 pair teamswitch host_teamswitch:client_teamswitch
+E2E_TIMEOUT=300 pair abandon_gen host_abandon_gen:client_abandon_gen
 # PBZ-053 (SES-04): death, 3 s countdown at the fixed spawn, no control, no target or obstacle, the next life at the respawn.
 pair respawn host_respawn:client_respawn
 # PBZ-055 (SES-05, SES-06): 3 s spawn protection, ended by fire or a death; blocked hits; uncredited hazard death.

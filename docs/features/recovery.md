@@ -393,6 +393,14 @@ unsent work is lost. Players see "Recovering session..." and then "X is now the 
   receiver), provider lobby left (ENet record deleted when the host closes it), peer closed, world freed,
   voice transport stopped and microphone released, rejoin record cleared when the leave is final.
   Late results of abandoned coroutines are ignored (loop ids, recovery tokens, session generation).
+- PBZ-122 (NET-14, SES-11), Painting Ball Z phases: a client leaving mid-combat with a ball in the
+  air, a host abandoning, a client cancelling while a generated match loads and a client joining a
+  lobby again all end clean on both peers (`MatchCleanup.session_residue()` / `fresh_match_residue()`,
+  ENet `abandon_gen`, match.md "Return to the lobby and fresh matches"). Failures and timeouts keep
+  their own coverage: a generation failure reported with a reconnection (`fail_gen`, PBZ-089), the
+  arena load timeout with a late player out of play (`arena`, PBZ-179), the inherited join failures,
+  cancels and version refusal (`session_ui`, `badproto`), host loss (`host_leave`, `host_crash`).
+  Real EOS: HUMAN TEST REQUIRED.
 
 ### Known limits
 - Successor by join order, not latency (no client↔client measurements in the star topology).

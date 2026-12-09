@@ -12,6 +12,10 @@ extends RefCounted
 ## Wallets, builds, scores and finalized results stay readable in the lobby until the next launch
 ## resets them (Economy, Builds, CycleResults at Session STARTING; ScoreLedger with the new cycle).
 ## An ended session resets every GameSystem (StateSync session scope). Used by the tests and F3.
+##   - PBZ-122 (NET-14, SES-11): out of any session (the main menu after a leave, an abandon, a
+##     cancel while loading, a kick or a failure) nothing of the session is held: the lobby residue,
+##     and no money, upgrade, score, result, id, arena, ammunition, shot record, feedback, objective,
+##     collapse, lobby option or world.
 
 ## Lobby residue: each entry names live match state left in the lobby (empty = clean).
 static func lobby_residue() -> PackedStringArray:
@@ -59,9 +63,50 @@ static func fresh_match_residue() -> PackedStringArray:
 	return out
 
 
-## "clean" or the residue for F3 ("lobby: clean", "lobby: auras 2, endless flag"), "" in a match.
+## Session residue (PBZ-122): out of any session, each entry names state of the ended session still
+## held on this peer (empty = clean). Meaningful in the main menu only.
+static func session_residue() -> PackedStringArray:
+	var out := lobby_residue()
+	if (not Economy.wallets.is_empty() or not Economy.rewards.is_empty() or Economy.paid_round != 0 or Economy.credited != 0
+			or Economy.spent != 0 or not Economy.purchases.is_empty() or not Economy.cursors.is_empty() or Economy.loot_arena != 0
+			or not Economy.claimed.is_empty() or not Economy.fighter_points.is_empty() or Economy.serial != 0):
+		out.append("economy")
+	if not Builds.levels.is_empty():
+		out.append("builds %d" % Builds.levels.size())
+	if not ScoreLedger.rows.is_empty() or not ScoreLedger.teams.is_empty() or ScoreLedger.round_id != 0 or ScoreLedger.applied != 0:
+		out.append("score ledger")
+	if CycleResults.has_result() or not CycleResults.totals.is_empty() or CycleResults.finalized != 0:
+		out.append("cycle results")
+	if GameState.ids.signature() != GameIds.new().signature():
+		out.append("game ids")
+	if MatchArena.serial != 0 or MatchArena.local_serial != 0 or MatchArena.match_id != 0 or not MatchArena.progress.is_empty():
+		out.append("arena %d" % MatchArena.serial)
+	if not Markers.shots.is_empty() or not Markers._ammo.is_empty() or not Markers._pending.is_empty() or Markers.local_fired != 0:
+		out.append("markers")
+	if not Projectiles._ledgers.is_empty() or not Projectiles.histories.is_empty() or not Projectiles.fire_delays.is_empty():
+		out.append("shot records")
+	if not CombatFeedback.sent_log.is_empty() or not CombatFeedback._seen.is_empty():
+		out.append("combat feedback")
+	if not Combat._dead.is_empty() or not Combat._life_since.is_empty():
+		out.append("lives")
+	if Objectives.arena != 0 or Objectives.serial != 0:
+		out.append("objectives")
+	if Collapses.arena != 0 or not Collapses.triggers.is_empty():
+		out.append("collapses")
+	if MatchSetup.options.to_wire() != MatchOptions.new().to_wire():
+		out.append("match options")
+	if WorldSync.world != null or not WorldSync.players.is_empty():
+		out.append("world")
+	return out
+
+
+## "clean" or the residue for F3: "lobby: clean", "lobby: auras 2, endless flag"; PBZ-122: "out of a
+## session: clean" in the main menu; "in a match" otherwise.
 static func describe() -> String:
-	if Session.state != Session.State.LOBBY:
-		return ""
-	var residue := lobby_residue()
-	return "lobby: %s" % ("clean" if residue.is_empty() else ", ".join(residue))
+	if Session.state == Session.State.LOBBY:
+		var residue := lobby_residue()
+		return "lobby: %s" % ("clean" if residue.is_empty() else ", ".join(residue))
+	if Session.state == Session.State.MAIN_MENU:
+		var left := session_residue()
+		return "out of a session: %s" % ("clean" if left.is_empty() else ", ".join(left))
+	return "in a match"

@@ -530,7 +530,7 @@ Each peer computes it; nothing extra is sent. A rider's state carries the arena 
 
 **Purpose (GAME.md §3 "Return to lobby", §16, SES-11, ECO-12):** a match never leaks into the lobby or into the next match. A return to the lobby stops everything that runs in a match; a new match launch, a restart or a new session starts from nothing earned or bought before.
 
-**Code:** `game/match/match_cleanup.gd` (`MatchCleanup`, static): `lobby_residue()` and `fresh_match_residue()` list what is left (empty = clean), `describe()` for F3 ("Match cleanup: lobby: clean"; "in a match" during a match). The resets themselves stay in each system's own Session state handler.
+**Code:** `game/match/match_cleanup.gd` (`MatchCleanup`, static): `lobby_residue()` and `fresh_match_residue()` list what is left (empty = clean); PBZ-122: `session_residue()` lists what an ended session still holds out of any session (the lobby residue plus wallets and accounts, builds, score ledger, cycle results, game ids, arena, ammunition and shot records, combat feedback, lives, objectives, collapses, lobby options, world); `describe()` for F3 ("Match cleanup: lobby: clean"; "out of a session: clean" in the main menu; "in a match" otherwise). The resets themselves stay in each system's own Session state handler.
 
 **At the return to the lobby (Session LOBBY, every peer):**
 - Phases: NONE, the round timer gone; the endless flag cleared even without a phase (PBZ-070), so the economy is no longer frozen.
@@ -542,16 +542,21 @@ Each peer computes it; nothing extra is sent. A rider's state carries the arena 
 
 **At a match launch or restart (Session STARTING, host; the same path for both, `Session._launch_match`):** wallets, reward rows, purchase records and accounts (`Economy.host_reset_all`, PBZ-060), builds (`Builds.host_reset_all`, PBZ-052), cycle results and session totals (`CycleResults.host_reset`), auras and respawns reset; the match load begins the first map of a new cycle (`MatchPhases._on_match_state` LOADING: `GameState.host_begin_round`, a new cycle after any earlier match of the session), whose score rows start at 0. Clients receive every reset through the systems' sections.
 
-**At the end of the session (leave, abandon, host closes):** every `GameSystem` resets on leaving the session (`_reset_state()`, architecture.md "GameSystem"); the next session starts empty.
+**At the end of the session (leave, abandon, host closes, a cancel while loading, a kick, a failure):** every `GameSystem` resets on leaving the session (`_reset_state()`, architecture.md "GameSystem"), and Builds, Projectiles, Combat and CombatFeedback in their own Session state handlers; the world is freed at the end of that frame. The next session starts empty (PBZ-122: verified on both peers with `session_residue()`).
+- A player who leaves mid-match (PBZ-116, PBZ-122): on the host it leaves the roster and the world; its ammunition, shot records and balls in the air are released without a result; the match runs on for the others.
 
 **Tests:**
 - Unit `test_lobby_reset`: a match in full swing (money, a purchase, a score, finalized results and totals, an aura, a respawn countdown and a protection, an accuracy chain, a ball in flight, a ready player in the shop, endless play) shows eight residue entries; after the return to the lobby none (wallets, builds and results still readable); a client clears its auras alone; after the launch resets and the match load nothing earned or bought remains and the round is the first of a new cycle.
 - ENet phases duel (regression `phases`, `phases_impaired`): after the endless arena the host returns everyone to the lobby: no residue on host and client; both ready and the host launches a new match: at its overview no money, upgrade, score, result or aura on either peer, the client's money line "Money 0", a new cycle; then back to the lobby.
+- PBZ-122 unit `test_session_residue`: from an ended session, state left in thirteen systems is named; the session's end, as every system receives it (`Session.state_changed` out of the session), leaves nothing.
+- PBZ-122 ENet `abandon_gen` (regression; a generated arena with a hill, LAVA_TIMINGS): (A) a session in full swing (money, an upgrade, scores, a loot claim, the host counting down to a respawn); the client leaves mid-combat with a ball in the air: on the host it is gone from the roster and the world, its ammunition, shot records and balls released; the host then abandons too; both out of the session with `session_residue()` empty. (B) A new session of the same host: the client joins and cancels during LOADING: clean on the client, the match runs on without it on the host (no endless loading). (C) Back to the lobby, the client joins again: the next match starts fresh on both (`fresh_match_residue()` empty, money 0, no upgrade). Two clean runs.
 - Restart through the Escape menu and abandon with real players: HUMAN TEST REQUIRED (TESTING.md stage 3; the restart shares the launch path checked above).
 
 **Decisions:** PBZ-072:
 - No central cleanup manager: each system already owns its reset on the Session states, so `MatchCleanup` only audits (tests and F3) and cannot drift from the real reset paths. Its only aura reads are whether any aura is left; `test_auras`' cosmetic-only scan admits exactly those reads besides Combat's bounty.
 - Wallets, builds and results stay readable in the lobby until the next launch: the lobby is where players read the last match's outcome; the launch is the single point where progression resets (SES-11 "fresh-session reset").
+
+**Decisions:** PBZ-122: `session_residue()` audits the real reset paths as `lobby_residue()` does (no new cleanup code was needed: every leave, abandon and cancel already ended clean). The world frees at the end of the frame of the state change, so checks wait (bounded) for it.
 
 ## Power aura and bounty (PBZ-058)
 

@@ -9264,6 +9264,52 @@ func test_lobby_reset() -> void:
 	Session.is_host = was_host
 
 
+## PBZ-122 (NET-14, SES-11): out of a session, MatchCleanup.session_residue() names every system
+## still holding the ended session's state; the session's end, as every system receives it on a
+## leave, an abandon, a cancel while loading, a kick or a failure (Session.state_changed out of the
+## session), leaves nothing.
+func test_session_residue() -> void:
+	var was_host := Session.is_host
+	var was_state := Session.state
+	var saved_roster := Session.roster.duplicate(true)
+	var saved_ids := GameState.ids.capture()
+	# From an ended session (earlier tests drive systems outside any session).
+	Session.state = Session.State.MAIN_MENU
+	Session.state_changed.emit(Session.State.MAIN_MENU)
+	var before := MatchCleanup.session_residue()
+	Session.roster.clear()
+	Session.roster["ua"] = {user_id = "ua", name = "n-ua", order = 0}
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	# What a session leaves in every system it touched.
+	Economy.credited = 5
+	Builds.levels["ua"] = {}
+	ScoreLedger.round_id = 3
+	CycleResults.finalized = 1
+	GameState.ids.begin_round(true)
+	MatchArena.serial = 2
+	Markers.local_fired = 3
+	Projectiles.fire_delays["ua"] = 1
+	CombatFeedback.sent_log["ua"] = 1
+	Combat._dead["ua"] = true
+	Objectives.serial = 4
+	Collapses.arena = 2
+	MatchSetup.options.shared_income = not MatchOptions.new().shared_income
+	Session.state = Session.State.MAIN_MENU
+	var dirty := MatchCleanup.session_residue()
+	check(before.is_empty() and dirty.size() == 13 and MatchCleanup.describe().begins_with("out of a session: economy"),
+		"session residue: state of an ended session is named (%s; before: %s)" % [", ".join(dirty), ", ".join(before)])
+	# The session ends: every system's own handler, as after a leave.
+	Session.state_changed.emit(Session.State.MAIN_MENU)
+	var clean := MatchCleanup.session_residue()
+	check(clean.is_empty() and MatchCleanup.describe() == "out of a session: clean",
+		"session residue: the end of a session leaves nothing on this peer (%s)" % ", ".join(clean))
+	GameState.ids.restore(saved_ids)
+	Session.roster = saved_roster
+	Session.state = was_state
+	Session.is_host = was_host
+
+
 ## PBZ-070 (SES-09, ECO-12): the endless arena: only the host's choice at the cycle results, once,
 ## with no continuation from it; while it runs the economy is frozen (no credit, debit, transfer,
 ## loot, purchase or fighter income; wallets, builds and the audit unchanged), no reward is paid and

@@ -127,7 +127,7 @@ func _ready() -> void:
 			Balance.active().lava_chance = 1.0  # PBZ-099: on both peers
 			# PBZ-105 (OBJ-01): a combat-only arena (no objective zones), on both peers.
 			Balance.active().objective_mode_weights = PackedFloat64Array([1.0, 0.0, 0.0, 0.0])
-		if role_name.ends_with("_hill_gen") or role_name.ends_with("_removal_gen"):
+		if role_name.ends_with("_hill_gen") or role_name.ends_with("_removal_gen") or role_name.ends_with("_abandon_gen"):
 			# PBZ-106 (OBJ-02, OBJ-03), PBZ-108 (CMB-18): one hill, on both peers; the lava duel's long round.
 			MatchPhases.test_timings = LAVA_TIMINGS.duplicate()
 			Balance.active().objective_mode_weights = PackedFloat64Array([0.0, 1.0, 0.0, 0.0])
@@ -299,6 +299,8 @@ func _ready() -> void:
 		"client_removal_gen": ok = await _client_removal_gen()
 		"client_relocate_gen": ok = await _client_relocate_gen()
 		"client_hill_gen": ok = await _client_hill_gen()
+		"host_abandon_gen": ok = await _host_abandon_gen()
+		"client_abandon_gen": ok = await _client_abandon_gen()
 		"client_portal_gen": ok = await _client_portal_gen()
 		"host_respawn": ok = await _host_respawn()
 		"client_respawn": ok = await _client_respawn()
@@ -11280,3 +11282,135 @@ func _settlerec_new_host(role: String, tag: String, a: String, b: String, c: Str
 	await get_tree().create_timer(90.0).timeout
 	_log("settlerec (D): the round never ended")
 	return false
+
+
+# --- PBZ-122: leaving, cancelling and retrying across menu transitions (NET-14, SES-11) -------------
+
+## PBZ-122 (host): (A) a session in full swing on a generated arena with a hill (money, an upgrade,
+## scores, a loot claim, this host counting down to a respawn); the client leaves mid-combat with a
+## ball in the air, then this host abandons too: both out of the session with nothing of it left.
+## (B) A new session of this host: the client joins and cancels while the match loads; the match runs
+## on without it (no endless loading). (C) Back in the lobby, the client joins again: the next match
+## starts fresh on both.
+func _host_abandon_gen() -> bool:
+	MatchPhases.test_timings["respawn"] = 30.0  # the host's countdown outlives its leave
+	if not await _host_until_active(false, false): return false
+	if not await _step("abandon: combat on a generated arena", func() -> bool:
+			return MatchPhases.phase() == PhaseMachine.Phase.COMBAT and WorldSync.world is GeneratedArena and WorldSync.players.size() == 2, 40):
+		return false
+	var mine := Session.local_user_id()
+	var client := _other_user()
+	if (await _mark_wait("ab_ready", 30)).strip_edges() != "1": return false
+	var built := [Economy.host_credit(mine, 300), Economy.host_credit(client, 400), _inject_points(mine, 4), _inject_points(client, 6)]
+	Builds.set_levels(client, HITS_LEVELS)
+	var loot := Economy.host_claim_loot(client, MatchArena.serial, 0, 25)
+	WorldSync.eliminate(mine, &"void")
+	_log("abandon (A): credits and points %s, loot claim %s; %s; respawning %s" % [str(built), loot, Economy.describe(), str(Respawns.counting.keys())])
+	if not built.all(func(b: bool) -> bool: return b): return false
+	_mark("ab_state")
+	var gone := await _step("abandon (A): the client left mid-combat: gone from the roster and the world, its ammunition, shot records and balls released here", func() -> bool:
+			return (not Session.roster.has(client) and not WorldSync.players.has(client) and not Projectiles._ledgers.has(client)
+				and not Markers._ammo.has(client) and Projectiles._flights.all(func(f: ProjectileFlight) -> bool: return f.user != client)), 30)
+	var client_a := (await _mark_wait("ab_a_client", 30)).strip_edges()
+	await Session.leave()
+	if not await _step("abandon (A): this host abandoned the session: the main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20):
+		return false
+	await _step_quiet(func() -> bool: return MatchCleanup.session_residue().is_empty(), 5)  # the world frees at the end of a frame
+	var residue := MatchCleanup.session_residue()
+	_log("abandon (A): %s; the client left with: %s" % [MatchCleanup.describe(), client_a if client_a != "" else "nothing"])
+	var ok := gone and residue.is_empty() and client_a == ""
+
+	# (B) A new session; the client cancels while the match loads.
+	DirAccess.remove_absolute(_dir().path_join("code.txt"))
+	Session.host_lobby({name = "E2E abandon 2", public = false, capacity = 4, late_join = false})
+	if not await _step("abandon (B): a new session's lobby, nothing of the last one", func() -> bool:
+			return Session.state == Session.State.LOBBY and MatchCleanup.lobby_residue().is_empty(), 40): return false
+	_write_code()
+	_mark("ab_lobby2")
+	if not await _step("abandon (B): the client in the new lobby", func() -> bool: return Session.roster.size() == 2, 60): return false
+	Session.set_ready(true)
+	if not await _step("all ready", func() -> bool: return Session.all_ready(), 20): return false
+	if Session.start_match() != "": return false
+	ok = await _step("abandon (B): the client cancelled while loading; the match runs on without it", func() -> bool:
+			return not Session.roster.has(client) and _match_live() and WorldSync.players.size() == 1, 60) and ok
+	var client_b := (await _mark_wait("ab_b_client", 30)).strip_edges()
+	_log("abandon (B): %s; the client cancelled with: %s" % [MatchPhases.machine.describe(Session.host_msec()), client_b if client_b != "" else "nothing"])
+	ok = ok and client_b == ""
+
+	# (C) Back to the lobby; the client joins again; a fresh match.
+	if Session.return_to_lobby() != "": return false
+	ok = await _step("abandon (C): back in the lobby, nothing of the match left", func() -> bool:
+			return Session.state == Session.State.LOBBY and MatchCleanup.lobby_residue().is_empty(), 10) and ok
+	_mark("ab_lobby3")
+	if not await _step("abandon (C): the client joined the lobby again", func() -> bool: return Session.roster.size() == 2, 60): return false
+	Session.set_ready(true)
+	if not await _step("all ready", func() -> bool: return Session.all_ready(), 20): return false
+	if Session.start_match() != "": return false
+	ok = await _step("abandon (C): the next match starts fresh: no money, upgrade, cycle score, result, aura or endless flag", func() -> bool:
+			return _match_live() and WorldSync.players.size() == 2 and MatchCleanup.fresh_match_residue().is_empty(), 60) and ok
+	var client_c := (await _mark_wait("ab_c_client", 30)).strip_edges()
+	_log("abandon (C): fresh here; the client's: %s" % (client_c if client_c != "" else "fresh"))
+	ok = ok and client_c == ""
+	Session.return_to_lobby()
+	_mark("ab_done")
+	return ok
+
+
+## PBZ-122 (client): checks the host's session state, fires and leaves mid-combat; joins the host's
+## next session and cancels while it loads; joins its lobby again for a fresh match.
+func _client_abandon_gen() -> bool:
+	if not await _client_until_active(false, false): return false
+	if not await _step("abandon: combat on a generated arena", func() -> bool:
+			return MatchPhases.phase() == PhaseMachine.Phase.COMBAT and WorldSync.world is GeneratedArena and WorldSync.local_player() != null, 40):
+		return false
+	var mine := Session.local_user_id()
+	var host := _other_user()
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	_mark("ab_ready", "1")
+	if (await _mark_wait("ab_state", 60)) == "null": return false
+	if not await _step("abandon (A): the session's state here: money, an upgrade, a score, the host's countdown", func() -> bool:
+			return (Economy.money(mine) >= 400 and not Builds.levels_of(mine).is_empty() and ScoreLedger.points(mine) > 0
+				and Respawns.is_respawning(host)), 10): return false
+	var target: PlayerCharacter = WorldSync.players[host]
+	var seq := await _fire_once(me, func() -> void: _aim_ballistic(me, target.global_position + Vector3.UP * CHAINS_TORSO))
+	await Session.leave()
+	if not await _step("abandon (A): left mid-combat (a ball in the air): the main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20):
+		return false
+	await _step_quiet(func() -> bool: return MatchCleanup.session_residue().is_empty(), 5)  # the world frees at the end of a frame
+	var residue := MatchCleanup.session_residue()
+	_log("abandon (A): fired %d, left; %s" % [seq, MatchCleanup.describe()])
+	_mark("ab_a_client", ", ".join(residue))
+	var ok := seq >= 0 and residue.is_empty()
+
+	# (B) The host's new session: joined, then cancelled while the match loads.
+	if (await _mark_wait("ab_lobby2", 90)) == "null": return false
+	var code := await _read_code()
+	if code == "" or Session.join_by_code(code) != "": return false
+	if not await _step("abandon (B): joined the host's new session", func() -> bool: return Session.state == Session.State.LOBBY, 60): return false
+	Session.set_ready(true)
+	if not await _step("abandon (B): the match is loading", func() -> bool:
+			return Session.state == Session.State.STARTING or Session.state == Session.State.LOADING, 60): return false
+	var during := str(Session.State.keys()[Session.state])
+	await Session.leave()
+	if not await _step("abandon (B): cancelled while loading: the main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20):
+		return false
+	await _step_quiet(func() -> bool: return MatchCleanup.session_residue().is_empty(), 5)
+	residue = MatchCleanup.session_residue()
+	_log("abandon (B): cancelled during %s; %s" % [during, MatchCleanup.describe()])
+	_mark("ab_b_client", ", ".join(residue))
+	ok = ok and residue.is_empty()
+
+	# (C) The same lobby once the host is back in it: a fresh match.
+	if (await _mark_wait("ab_lobby3", 90)) == "null": return false
+	if Session.join_by_code(code) != "": return false
+	if not await _step("abandon (C): joined the lobby again", func() -> bool: return Session.state == Session.State.LOBBY, 60): return false
+	Session.set_ready(true)
+	if not await _step("abandon (C): the next match", func() -> bool: return _match_live() and WorldSync.local_player() != null, 60): return false
+	var fresh := MatchCleanup.fresh_match_residue()
+	_log("abandon (C): fresh match residue: %s; money %d, upgrades %d" % ["none" if fresh.is_empty() else ", ".join(fresh), Economy.money(mine),
+		Builds.levels_of(mine).size()])
+	_mark("ab_c_client", ", ".join(fresh))
+	ok = ok and fresh.is_empty()
+	if (await _mark_wait("ab_done", 60)) == "null": return false
+	return ok

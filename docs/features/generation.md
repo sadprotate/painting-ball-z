@@ -1073,7 +1073,7 @@ Validation refuses a treasure chance outside 0â€“1, stashes or chests outside 0â
 - Generated arenas became the project's match scene; the graybox arena stays a fixture for the measured gameplay tests (`--match-scene=res://world/graybox/graybox_arena.tscn`; the e2e gameplay roles set it).
 - Lava surfaces and station pads get a simple development look here so arenas are playable; their final art is PBZ-139 and PBZ-180.
 
-**Outstanding checks:** the GPU look of generated arenas (lava, pads, biomes in game) NOT RUN (headless only, see presentation.md); host migration on generated arenas (reconnection is covered by the `fail_gen` pair since PBZ-089; the e2e migration groups still play the test map: M07 recovery tasks); real EOS sessions on generated arenas, loading time on slower PCs and with eight players: HUMAN TEST REQUIRED.
+**Outstanding checks:** the GPU look of generated arenas (lava, pads, biomes in game) NOT RUN (headless only, see presentation.md); host migration on generated arenas: covered since PBZ-114 by the ENet group `genrec` (a transfer and a crash mid-map, a crash during the next arena's load; recovery.md "Generated arena state"); real EOS sessions on generated arenas, loading time on slower PCs and with eight players: HUMAN TEST REQUIRED.
 
 ## Descriptor replication and signature verification (PBZ-089)
 
@@ -1160,7 +1160,7 @@ Validation refuses a treasure chance outside 0â€“1, stashes or chests outside 0â
 
 **Outstanding checks:**
 - The layout transfer over real EOS P2P, and a real mismatch between two different PCs: HUMAN TEST REQUIRED (playtest stage 2, desktop and laptop). The chunks are `SnapshotTransfer`'s, which already carry snapshots over EOS.
-- Host migration during a generated arena's load: the new-host paths are unit-tested; the e2e migration groups come with the M07 recovery tasks.
+- Host migration during a generated arena's load: the new-host paths are unit-tested; PBZ-114's group `genrec` (D) crashes the host one frame after the next arena begins, while every peer is still generating it, and the new host resumes the same arena (recovery.md "Generated arena state").
 - The loading screen's presentation of the stages (PBZ-147).
 
 ## Full arena lifecycle (PBZ-111)

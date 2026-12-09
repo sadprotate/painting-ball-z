@@ -474,3 +474,26 @@ transfer and a host migration, and complete what is missing.
 **Decisions:** PBZ-113:
 - **One deferral in `GameSystem` instead of reordering `_take_over`:** the session sections must be restored before hosting starts (the expected players come from the restored roster), and the authority hook already runs in dependency order right after it.
 - **Builds keep the replica rather than a per-player version:** the ordering argument above makes the replica always at least as new, without changing the build messages; the successor is always a synchronized client. Economy's single last-purchase record stays as the safety net for a build message lost with the old host.
+
+### Generated arena state (PBZ-114)
+
+| State | Where it lives | Reconnection | Transfer, migration |
+| --- | --- | --- | --- |
+| Arena record: resolved descriptor, seed, signature, loaded players, load progress | `match_arena` (PBZ-088, PBZ-089, PBZ-179) | replicated; the world is rebuilt from the record or the host's layout | the new host continues the same arena; a migration during the load resumes it (the new host resolves an unresolved request itself, with the same descriptor) |
+| The arena's world | each peer's own nodes | kept or rebuilt from the record | kept: never regenerated into another arena |
+| Moving platforms, scheduled bridges, relocating hills | derived from the record and the arena clock (`match_phases`) | follow the clock | follow the clock, which holds during the recovery freeze and continues under the new host; a hill's first step after a takeover gathers its held times at the location the clock gives |
+| Breaking bridge triggers | `collapses` (PBZ-098): arena-clock times | replicated | the new host keeps the newer of its replica and the snapshot |
+| Lava, pads, portals, spawns | static content of the signed definition | — | the new host validates movement and portal traversal against its own world |
+| Loot claims | `economy` (PBZ-061, PBZ-109) | replicated | kept with the wallets (PBZ-113) |
+| Objective zones: status, holder, award turns, held times | `objectives` (PBZ-105 to PBZ-108) | replicated | the new host keeps the newer of its replica and the snapshot for the current arena |
+
+**Completed (PBZ-114):** verification only; every generated system already registers its section or derives its state from the record and the arena clock, and the group test found nothing to complete.
+
+**Tests:** ENet group `genrec` (`E2E_TIMEOUT=420 bash tests/e2e/run_group.sh <godot> <dir> host_genrec client_succ_genrec,client_follow_genrec --provider=enet --reservation-sec=30 [--net-impair=80,30,0.05]`; regression `genrec`, ENet only also `genrec_impaired`): free for all, every feature forced on every peer, a hill, triggered tiles down 120 s, seed 4128 (the first developer seed whose three-player arena at gravity ×1 holds every feature, three walkable loot items and a step bridge of three tiles or more). PASS clean and with 80 ± 30 ms lag and 5 % loss (2026-12-08), about 4 minutes. Each phase compares one signature of the arena (serial, seed, signature), the bridge triggers with their arena times, the loot arena and its claims, every zone's status, holder, turns and held times, and every player's money, round points and occupancy points.
+- (A) the original host holds the hill alone (2 occupancy points), collects an item and triggers a bridge tile: both clients hold its signature, their platforms where the arena clock puts them.
+- (B) host transfer: the successor keeps its world (no regeneration) and the same signature; the other two peers keep the arena (both kept their worlds) with platforms on the clock. On the new host the follower walks through a portal: one traversal, 0 corrections, 0 recoveries. The successor then holds the hill, collects an item and triggers another tile: everyone agrees.
+- (C) host crash: after the session envelope has carried (B), the successor collects a last item and is killed one frame later. The original host takes over with its world kept and the state after that claim (both runs: its replica held it), the audit intact and platforms on the clock; the follower agrees; it walks through a portal on the new host (one traversal, 0 corrections, 0 recoveries); the hill scores on top of the kept points.
+- (D) host crash during an arena load: when round 1 ends the original host is killed one frame after arena 2 begins, while both peers are still generating it. The follower takes over and resumes arena 2 with the same serial and seed (4129, the next of the sequence), plays it, with the previous world freed, no stale collision, and fresh bridges, hill and loot.
+- Not covered: a host change while a hill relocates (by construction, above; `relocate_gen` covers a reconnection); a host change during a later arena's combat (the same paths as (B) and (C)); real EOS and slower PCs (HUMAN TEST REQUIRED).
+
+**Decisions:** PBZ-114: the crash during the load is placed one frame after the arena record changes, so the new host takes over before any peer has finished generating: the hardest point for resuming the same descriptor.

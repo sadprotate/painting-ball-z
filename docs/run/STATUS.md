@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`114/177 completed | 64.4% | 0 in progress | 0 blocked | 63 pending | human validation pending: 88 tasks`
+`115/177 completed | 65.0% | 0 in progress | 0 blocked | 62 pending | human validation pending: 89 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 114 | |
+| Completed | 115 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 63 | Includes deferred tasks |
+| Pending (remaining) | 62 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 88 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 89 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 64.4% | |
+| Overall completion | 65.0% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M07 |
-| Current task | PBZ-114 |
-| Last completed task | PBZ-113 |
-| Next eligible task | PBZ-114 |
+| Current task | PBZ-115 |
+| Last completed task | PBZ-114 |
+| Next eligible task | PBZ-115 |
 | Latest checkpoint commit | M06 checkpoint (recorded with PBZ-113; regression on `fa1403d`, pushed with PBZ-112 at `ef37335`; Milestones "M06") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -54,12 +54,12 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M04 | Session lifecycle and economy | 23 | 23 | 100.0% |
 | M05 | Procedural generation foundation | 20 | 20 | 100.0% |
 | M06 | Hazards, portals and objectives | 19 | 19 | 100.0% |
-| M07 | Multiplayer recovery and integration | 12 | 2 | 16.7% |
+| M07 | Multiplayer recovery and integration | 12 | 3 | 25.0% |
 | M08 | Presentation, art and interface | 21 | 0 | 0.0% |
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **114** | **64.4%** |
+| **Total** | | **177** | **115** | **65.0%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -189,8 +189,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-110 | M06 | PBZ-109 | ECO-07, GEN-11 | completed | ENet loot_rounds_gen PASS clean and impaired (teammates with shared income over two rounds: each pickup claimed once and divided; away client not eligible, back with the same wallet, claims and hidden items; one notice per own pickup; no repeat pay; nothing after the round's end; the next arena fresh and paying once; round rewards once); ENet endless_gen with endless loot checks PASS; unit test_loot_pickups, test_wallet_accounting, test_shared_income PASS; compile 276/0 | `f7f87b7` | several teams sharing income in a live session, notices' readability: HUMAN TEST REQUIRED; loot across a live host change PBZ-114, PBZ-120 |
 | PBZ-111 | M06 | PBZ-110 | GEN-14, GEN-15 | completed | ENet full_gen PASS clean and with 80 ± 30 ms lag and 5 % loss (seed 4116 holding lava, pads, platforms, step bridges, portals, a hill and loot: hill points, a loot claim, a lava death and respawn and a bridge trigger survive a mid-map client reconnection with the same seed, signature and platforms on the arena clock; at round 2 (seed 4117) the old world freed, no stale collision, orphan nodes 0 → 0, bridges, hill and loot fresh, cycle points kept; lobby: world freed, no orphans) | `fa1403d` | HUMAN TEST REQUIRED: the same lifecycle with real EOS, more players and several reconnections |
 | PBZ-112 | M07 | PBZ-111 | NET-03, NET-06 | completed | ENet group liferec PASS clean and with 80 ± 30 ms lag and 5 % loss (reconnection, transfer during a respawn, migration with a running reload and a ball in the air: equipment, life, respawn, dodges restored or resolved exactly once); fixes: ammunition re-sent on every new connection, restored on the new host's own clock (NAN clock wrap found by the test), no reload completion at an unknown time; unit test_marker_ammo, test_marker_reload; migration, recovery, respawn, firing PASS; unit 174/0 | `ef37335` | HUMAN TEST REQUIRED: reconnection, transfer and migration in combat with real EOS; a restarted game rejoining mid-combat |
-| PBZ-113 | M07 | PBZ-112 | NET-03, ECO-11 | completed | ENet group shoprec PASS clean and with 80 ± 30 ms lag and 5 % loss (wallets, teams, round and cycle rows, levels and ready set identical after a reconnection and a transfer in the shop; host crash one frame after two purchases: state after both, audit holds, later purchase charged once, round 2 on the kept cycle rows; fails with the previous Builds restore); fixes: a takeover's host steps (late settlement, payment, purchase completion, finalization) run once the peer is the host; Builds keeps the new host's replica; unit test_economy_rewards, test_purchases, test_builds; takeover groups and generated pairs PASS; unit 174/0 | (this commit) | HUMAN TEST REQUIRED: shop reconnection, transfer and host crash during purchases with real EOS |
-| PBZ-114 | M07 | PBZ-113 | GEN-14, NET-06 | pending | — | — | — |
+| PBZ-113 | M07 | PBZ-112 | NET-03, ECO-11 | completed | ENet group shoprec PASS clean and with 80 ± 30 ms lag and 5 % loss (wallets, teams, round and cycle rows, levels and ready set identical after a reconnection and a transfer in the shop; host crash one frame after two purchases: state after both, audit holds, later purchase charged once, round 2 on the kept cycle rows; fails with the previous Builds restore); fixes: a takeover's host steps (late settlement, payment, purchase completion, finalization) run once the peer is the host; Builds keeps the new host's replica; unit test_economy_rewards, test_purchases, test_builds; takeover groups and generated pairs PASS; unit 174/0 | `db5b0bb` | HUMAN TEST REQUIRED: shop reconnection, transfer and host crash during purchases with real EOS |
+| PBZ-114 | M07 | PBZ-113 | GEN-14, NET-06 | completed | ENet group genrec PASS clean and with 80 ± 30 ms lag and 5 % loss (three players, every generated feature: arena, seed, signature, bridge triggers, loot claims, zone state and points agree on every peer after a transfer and after the successor's crash one frame after a claim; worlds kept, platforms on the arena clock, portal traversal on each new host without correction; a host crash one frame after arena 2 begins: the follower resumes the same arena and seed, fresh); verification only, nothing to complete | (this commit) | HUMAN TEST REQUIRED: host transfer and crash on generated arenas with real EOS and slower PCs |
 | PBZ-115 | M07 | PBZ-114 | NET-06, NET-07 | pending | — | — | — |
 | PBZ-116 | M07 | PBZ-115 | NET-04 | pending | — | — | — |
 | PBZ-117 | M07 | PBZ-116 | NET-05, NET-06, NET-07 | pending | — | — | — |
@@ -390,6 +390,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-111 | GEN-14, GEN-15 | ENet `full_gen` (seed 4116 with every feature: hill occupancy, a loot pickup, an uncredited lava death and respawn, a bridge trigger; the client's reconnection keeps the same seed and signature, trigger time, claim, scores, death and platforms on the arena clock; at round 2 (seed 4117) the previous world freed, no stale collision, orphan nodes 0 → 0, bridges, hill and loot fresh on both peers, cycle points kept; lobby clean: 43 nodes, 0 orphans) PASS clean and with 80 ± 30 ms lag and 5 % loss; GEN-14/15 also covered by fail_gen, gen, rot_gen, endless_gen and the feature pairs (all PASS during PBZ-109); compile probe 276 files, 0 failed | PASS (host change during live combat with these features PBZ-114, PBZ-120; eight players and real EOS: HUMAN TEST REQUIRED) |
 | PBZ-112 | NET-03, NET-06 | ENet group `liferec` PASS clean and with 80 ± 30 ms lag and 5 % loss (reconnection: hopper, tank and life kept and re-sent on the new connection, dodges and later shots without correction; transfer during a respawn: one respawn, one death, one protection, the old host's hopper kept; migration with a 6 s reload running and a ball in the air: reload completed on the new host with the tank kept, the new host respawned once, the ball never resolved, dodges without correction); unit `test_marker_ammo` (takeover restore on the new host's own clock; failed before the fix) and `test_marker_reload` (no completion at an unknown time); existing `migration`, `recovery`, `respawn`, `firing` PASS; full unit suite 174/0 |
 | PBZ-113 | NET-03, NET-06, ECO-07 | ENet group `shoprec` PASS clean and with 80 ± 30 ms lag and 5 % loss (team play with shared income: signature of wallets, teams, round and cycle rows, deaths, levels, ready flags and team rows identical after a reconnection and a transfer in the shop; host crash one frame after accepting two purchases: state before or after both, audit holds, later purchase charged once, round 2 on the kept cycle rows); unit `test_economy_rewards`, `test_purchases` (takeover before hosting: payment and completion from the authority hook, once; failed before the fix), `test_builds` (replica kept over an older snapshot); with the previous Builds restore phase (C) fails (charged for both, Jump Height lost); existing `migration`, `host_leave`, `host_crash`, `recovery`, `liferec`, `phases`, `loot_rounds_gen`, `endless_gen`, `teamswitch`, `full_gen` PASS; full unit suite 174/0 |
+| PBZ-114 | GEN-14, NET-06 | ENet group `genrec` PASS clean and with 80 ± 30 ms lag and 5 % loss (seed 4128, three players, every feature: one signature of arena, seed, signature, bridge triggers, loot claims, zone state and points agrees on every peer after a transfer and after the successor's crash one frame after a claim (after it, both runs); worlds kept; platforms on the arena clock; portal traversal on each new host with 0 corrections; the hill scores on top of the kept points; a host crash one frame after arena 2 begins, both peers still generating: the follower resumes arena 2, seed 4129, fresh, the previous world freed, no stale collision) |
 
 ## Technical decisions
 
@@ -511,6 +512,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-111 | Full arena lifecycle: no new state; each generated system already registers its section (Collapses, Objectives, economy claims) or derives its state from the record and the arena clock (platforms, portals, pads, lava). One all-features arena (searched seed) proves they coexist, survive a mid-map reconnection with the same arena and state, and tear down together; orphan nodes are asserted not to grow across round changes and the lobby return | generation.md "Full arena lifecycle (PBZ-111)" |
 | PBZ-112 | Recovery of equipment, pending shots, life and movement: verified end to end; completed with the ammunition re-sent to every player synchronized on a new connection (reconnection, restarted game, follower after a migration) and restored on the new host's own clock (the takeover restored with the lost host's reset clock, NAN, wrapping reloads and refill cuts); `MarkerAmmo.advance` ignores an unknown time. Balls in flight at a host change stay void (proven never to resolve) |
 | PBZ-113 | Recovery of wallets, purchases, teams and ledgers: `GameSystem._complete_takeover`/`_after_takeover` run a takeover's host steps (late settlement, payment, purchase completion, finalization) once the peer is the host, in dependency order (the takeover restores before `become_host`, so these were silent no-ops); `Builds` keeps the new host's replica (a snapshot is never newer and could drop a purchase made while in transit) |
+| PBZ-114 | Generated arena recovery: verification only (every generated system already registers its section or derives its state from the record and the arena clock); the load crash is placed one frame after the arena record changes, the hardest point for resuming the same descriptor |
 
 ## Outstanding questions
 

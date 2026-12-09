@@ -94,8 +94,19 @@ func _ready() -> void:
 			or role_name.ends_with("_hits") or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly")
 			or role_name.ends_with("_self") or role_name.ends_with("_falls") or role_name.ends_with("_phases") or role_name.ends_with("_arena")
 			or role_name.ends_with("_respawn") or role_name.ends_with("_protect") or role_name.ends_with("_teamswitch") or role_name.ends_with("_gen")
-			or role_name.ends_with("_liferec") or role_name.ends_with("_shoprec")):
+			or role_name.ends_with("_liferec") or role_name.ends_with("_shoprec") or role_name.ends_with("_genrec")):
 		Session.match_scene_override = TEST_MAP
+	elif role_name.ends_with("_genrec"):
+		# PBZ-114 (GEN-14, NET-06): every feature on every peer (whichever hosts generates the same
+		# arenas), a hill, triggered tiles down 120 s; the first seed whose three-player arena holds
+		# everything the test uses.
+		MatchPhases.test_timings = GENREC_TIMINGS.duplicate()
+		for knob in ["lava_chance", "pad_chance", "platform_chance", "collapse_chance", "portal_chance"]:
+			Balance.active().set(knob, 1.0)
+		Balance.active().collapse_timer_share = 0.0
+		Balance.active().collapse_reset_seconds = 120.0
+		Balance.active().objective_mode_weights = PackedFloat64Array([0.0, 1.0, 0.0, 0.0])
+		MatchArena.test_seed = _genrec_seed()
 	elif role_name.ends_with("_gen"):
 		MatchPhases.test_timings = (PLAT_TIMINGS if role_name.ends_with("_plat_gen") or role_name.ends_with("_bridge_gen")
 			or role_name.ends_with("_portal_gen") else GEN_TIMINGS).duplicate()
@@ -153,7 +164,7 @@ func _ready() -> void:
 			or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly") or role_name.ends_with("_self") \
 			or role_name.ends_with("_falls") or role_name.ends_with("_phases") or role_name.ends_with("_arena") or role_name.ends_with("_respawn") \
 			or role_name.ends_with("_protect") or role_name.ends_with("_teamswitch") or role_name.ends_with("_gen") \
-			or role_name.ends_with("_liferec") or role_name.ends_with("_shoprec"):
+			or role_name.ends_with("_liferec") or role_name.ends_with("_shoprec") or role_name.ends_with("_genrec"):
 		Session.state_changed.connect(_load_world_without_app)
 		MatchArena.arena_requested.connect(_load_arena_without_app)  # PBZ-179: a new round's arena
 		MatchArena.arena_changed.connect(_on_arena_known)  # PBZ-088: a generated match load's arena
@@ -257,6 +268,9 @@ func _ready() -> void:
 		"host_shoprec": ok = await _host_shoprec()
 		"client_succ_shoprec": ok = await _client_succ_shoprec()
 		"client_follow_shoprec": ok = await _client_follow_shoprec()
+		"host_genrec": ok = await _host_genrec()
+		"client_succ_genrec": ok = await _client_succ_genrec()
+		"client_follow_genrec": ok = await _client_follow_genrec()
 		"client_loot_rounds_gen": ok = await _client_loot_round()
 		"client_loot_gen": ok = await _client_loot_gen()
 		"client_removal_gen": ok = await _client_removal_gen()
@@ -8316,6 +8330,367 @@ func _client_follow_liferec() -> bool:
 			and Session.last_error.contains("ended"), 60): return false
 	Session.acknowledge_failure()
 	return true
+
+
+# --- PBZ-114: generated arena state through a host transfer and a host crash (GEN-14, NET-06) -------
+
+## PBZ-114 phase timings: one long round spanning a transfer and a crash, then the next arena.
+const GENREC_TIMINGS := {overview = 0.0, countdown = 0.0, round = 150.0, results = 1.0, shop = 1.0, maps = 2, arena = 45.0,
+	respawn = 1.0, protection = 0.0}
+
+
+## PBZ-114: the first developer seed from GEN_SEED whose three-player arena at gravity ×1 (every
+## feature forced on every peer) holds every kind of feature, three walkable loot items and a step
+## bridge of three tiles or more, and whose next arena generates: the same on every peer.
+static func _genrec_seed() -> int:
+	for s in 60:
+		var result := ArenaGenerator.standard().generate(GenDescriptor.create(GEN_SEED + s, 3))
+		if not result.ok() or not is_equal_approx(float(result.definition["gravity"]), 1.0):
+			continue
+		var census := _full_census(result.definition)
+		var bridges := FeatureKit.of_kind(result.definition["features"], "collapse").filter(
+				func(f: Dictionary) -> bool: return str(f["trigger"]) == "step" and int(f["tiles"]) >= 3)
+		if (_full_census_ok(census) and int(census.loot) >= 3 and not bridges.is_empty()
+				and ArenaGenerator.standard().generate(GenDescriptor.create(GEN_SEED + s + 1, 3)).ok()):
+			return GEN_SEED + s
+	return GEN_SEED
+
+
+## PBZ-114: the generated arena's state as this peer holds it: arena serial, seed and signature;
+## bridge triggers (arena ms); the loot arena and its claims; every zone's status, holder, turns and
+## held times; every player's money, round points and occupancy points.
+func _genrec_state() -> String:
+	var identity := _gen_identity()
+	var keys: Array = Collapses.triggers.keys()
+	keys.sort()
+	var triggers := PackedStringArray()
+	for key: int in keys:
+		triggers.append("%d@%d" % [key, int(Collapses.triggers[key])])
+	var claims := PackedStringArray()
+	for i in _loot_items().size():
+		if Economy.is_claimed(i):
+			claims.append(str(i))
+	var zones := var_to_str(Objectives.encode(Objectives.arena, 0, Objectives.scoring)).replace("\n", "").replace(" ", "")
+	var users: Array = Session.roster.keys()
+	users.sort()
+	var points := PackedStringArray()
+	for user: String in users:
+		points.append("%d/%d/%d" % [Economy.money(user), ScoreLedger.points(user), ScoreLedger.stat(user, ScoreLedger.Stat.OBJECTIVE)])
+	return "a%d s%d %s | t %s | l%d %s | o%d %s | p %s" % [MatchArena.serial, int(identity[1]), str(identity[2]).substr(0, 16),
+		",".join(triggers), Economy.loot_arena, ",".join(claims), Objectives.arena, zones, " ".join(points)]
+
+
+## PBZ-114: the arena's step bridge, its tiles and walkable loot items this test uses: [bridge, tile
+## for the original host, tile for the successor, item for the original host, for the successor,
+## for the successor's crash].
+func _genrec_plan() -> Array:
+	var bridge := _bridge0()
+	var picks := _loot_walk_picks(_loot_items(), 3)
+	if bridge == null or int(bridge.record["tiles"]) < 3 or picks.size() < 3:
+		return []
+	var tiles := int(bridge.record["tiles"])
+	return [bridge, 0, tiles - 1, picks[0], picks[1], picks[2]]
+
+
+## PBZ-114 (host of the moment): `user` walks into the arena's first portal: this host places it in
+## front, marks `go`, waits for the walker's mark `walked`. True when it passed exactly once and this
+## host corrected and recovered nothing.
+func _genrec_portal(user: String, go: String, walked: String, label: String) -> bool:
+	var net := _portals()
+	if net == null:
+		return false
+	var spot := net.frames[0] * Vector3(0.0, 0.05, 3.0)
+	var proxy: PlayerCharacter = WorldSync.players.get(user)
+	WorldSync.teleport_player(user, spot, float(net.records[0]["yaw"]))
+	if not await _step("genrec %s: the follower stands in front of a portal" % label, func() -> bool:
+			return (proxy != null and bool(WorldSync._records.get(user, {}).get("has_seq", false)) and proxy.global_position.distance_to(spot) < 0.3
+				and proxy.velocity.length() < 0.5), 8): return false
+	var corrections := int(WorldSync.stats.corrections)
+	var recoveries := int(WorldSync.stats.recoveries)
+	_mark(go)
+	var result := _portal_result(await _mark_wait(walked, 15))
+	var corrected := int(WorldSync.stats.corrections) - corrections
+	var recovered := int(WorldSync.stats.recoveries) - recoveries
+	_log("genrec %s: the follower passed %d portal(s); %d corrections, %d recoveries" % [label, int(result.hops), corrected, recovered])
+	return await _step("genrec %s: the follower passes the portal once; this host accepts every state" % label, func() -> bool:
+			return int(result.hops) == 1 and corrected == 0 and recovered == 0, 1)
+
+
+## PBZ-114 (host of the moment): this player holds the hill alone until it earns two more occupancy
+## points, then goes back to `home`.
+func _genrec_hold(home: Vector3, label: String) -> bool:
+	var mine := Session.local_user_id()
+	var zone: Dictionary = ((WorldSync.world as GeneratedArena).objective_record()["zones"] as Array)[0]
+	var held := ScoreLedger.stat(mine, ScoreLedger.Stat.OBJECTIVE)
+	WorldSync.teleport_player(mine, (zone["center"] as Vector3) + Vector3(0, 0.05, 0), 0.0)
+	var ok := await _step("genrec %s: this host holds the hill alone and scores" % label, func() -> bool:
+			return ScoreLedger.stat(mine, ScoreLedger.Stat.OBJECTIVE) >= held + 2, 8)
+	WorldSync.teleport_player(mine, home, 0.0)
+	await get_tree().create_timer(0.4).timeout
+	return ok
+
+
+## PBZ-114 (host of the moment): this player collects loot item `item`, then steps on tile `tile` of
+## `bridge` (its trigger recorded) and goes back to `home`.
+func _genrec_collect_and_step(bridge: CollapseBridge, tile: int, item: int, home: Vector3, label: String) -> bool:
+	var mine := Session.local_user_id()
+	var items := _loot_items()
+	WorldSync.teleport_player(mine, (items[item]["point"] as Vector3) + Vector3(0, 0.05, 0), 0.0)
+	if not await _step("genrec %s: this host collects an item" % label, func() -> bool: return Economy.is_claimed(item), 3): return false
+	var key := Collapses.key_of(bridge.index, tile)
+	var frame := FeatureKit.collapse_tile(bridge.record, tile)
+	WorldSync.teleport_player(mine, frame.origin + frame.basis.y * 0.05, 0.0)
+	if not await _step("genrec %s: this host triggers a bridge tile" % label, func() -> bool: return Collapses.triggers.has(key), 5): return false
+	WorldSync.teleport_player(mine, home, 0.0)
+	await get_tree().create_timer(0.6).timeout
+	return true
+
+
+## PBZ-114 (GEN-14, NET-06; recovery.md "Generated arena state"): a three-player arena with every
+## feature (forced on every peer), free for all, through a host transfer and a host crash in one
+## round. (A) This host holds the hill, collects an item and triggers a bridge tile; everyone holds
+## the same state. (B) It hands the host role to the successor: the successor keeps its world (no
+## regeneration) and the same state, every peer keeps the arena and its platforms on the arena
+## clock; the follower passes a portal on the new host without correction; the successor holds the
+## hill, collects an item, triggers another tile: everyone agrees. (C) The successor collects a last
+## item and crashes one frame later: this player takes over with its world and the state before or
+## after that last claim (nothing else lost), platforms on the clock; the follower agrees and passes
+## a portal without correction; the hill scores on top of the kept points. (D) When round 1 ends this
+## player crashes one frame after the next arena begins (the follower still loading it): the
+## follower takes over and resumes that same arena (serial and seed), fresh, the previous world
+## freed, and round 2 starts.
+func _host_genrec() -> bool:
+	_clear_marks()
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	Session.host_lobby({name = "E2E generated recovery", public = false, capacity = 4, late_join = false})
+	if not await _step("lobby created", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+	var options := MatchOptions.new()
+	options.mode = MatchOptions.Mode.FFA
+	if MatchSetup.host_set_options(options) != "": return false
+	_mark("id_host", Session.local_user_id())
+	_write_code()
+	var succ := (await _mark_wait("id_client_succ_genrec", 90)).strip_edges()
+	var follow := (await _mark_wait("id_client_follow_genrec", 90)).strip_edges()
+	if not await _step("three players", func() -> bool: return Session.roster.has(succ) and Session.roster.has(follow), 60): return false
+	Session.set_ready(true)
+	if not await _step("all ready", func() -> bool: return Session.all_ready(), 30): return false
+	if Session.start_match() != "": return false
+	if not await _step("genrec: combat on a generated arena with every feature, three players", func() -> bool:
+			return (_match_live() and MatchPhases.phase() == PhaseMachine.Phase.COMBAT and WorldSync.world is GeneratedArena
+				and WorldSync.players.size() == 3 and WorldSync.local_player() != null
+				and _full_census_ok(_full_census((WorldSync.world as GeneratedArena).definition))), 60): return false
+	var world := WorldSync.world as GeneratedArena
+	var plan := _genrec_plan()
+	if plan.is_empty():
+		_log("genrec: seed %d lacks a three-tile step bridge or three walkable items" % MatchArena.test_seed)
+		return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var home := me.global_position
+	_log("genrec: seed %d, %s; bridge tiles %d, items %s; %s" % [MatchArena.test_seed, str(_full_census(world.definition)),
+		int((plan[0] as CollapseBridge).record["tiles"]), str(plan.slice(3)), world.describe()])
+	if (await _mark_wait("gr_ready_s", 60)).strip_edges() != "1" or (await _mark_wait("gr_ready_f", 60)).strip_edges() != "1": return false
+	# (A) This host's own changes.
+	if not await _genrec_hold(home, "(A)"): return false
+	if not await _genrec_collect_and_step(plan[0], plan[1], plan[3], home, "(A)"): return false
+	var state_a := _genrec_state()
+	_log("genrec (A): %s" % state_a)
+	_mark("gr_a", state_a)
+	if (await _mark_wait("gr_a_s", 20)).strip_edges() != "ok" or (await _mark_wait("gr_a_f", 20)).strip_edges() != "ok": return false
+	# (B) Transfer to the successor.
+	var world_id := WorldSync.world.get_instance_id()
+	var offer := Session.recovery_node.offer_transfer(succ)
+	if offer != "":
+		_log("offer refused: %s" % offer)
+		return false
+	if not await _step("genrec (B): a regular player of the successor", func() -> bool: return not Session.is_host and Session.epoch == 1 \
+			and Session.state == Session.State.ACTIVE and not Session.recovery.is_active() and Session.link_up() \
+			and str(Session.host_entry().get("user_id", "")) == succ, 60): return false
+	if not await _step("genrec (B): the same arena and state as a client; platforms on the arena clock", func() -> bool:
+			return _genrec_state() == state_a and _platforms_follow_clock(), 15): return false
+	_log("genrec (B): world %s as a client" % ("kept" if is_instance_id_valid(world_id) and WorldSync.world.get_instance_id() == world_id else "rebuilt"))
+	var state_b := (await _mark_wait("gr_b", 120)).strip_edges()
+	if not await _step("genrec (B): the successor's changes here", func() -> bool: return _genrec_state() == state_b, 10):
+		_log("genrec (B): here %s" % _genrec_state())
+		_mark("gr_b_h", "fail")
+		return false
+	_mark("gr_b_h", "ok")
+	# (C) The successor crashes; this player takes over.
+	var c_before := (await _mark_wait("gr_c_before", 90)).strip_edges()
+	world_id = WorldSync.world.get_instance_id()
+	if not await _step("genrec (C): took over after the successor was lost", func() -> bool: return Session.is_host and Session.epoch == 2 \
+			and not Session.recovery.is_active(), 120): return false
+	_log("successor rule: %s" % Session.recovery_node.last_choice)
+	var c_after := (await _mark_wait("gr_c_after", 5)).strip_edges()
+	var now_c := _genrec_state()
+	var kept := "after" if now_c == c_after else ("before" if now_c == c_before else "neither")
+	_log("genrec (C): before the last claim %s; after it %s; now %s (%s); %s; %s" % [c_before, c_after, now_c, kept, Collapses.describe(),
+		Economy.describe()])
+	if not await _step("genrec (C): the world kept (no regeneration), the state before or after the successor's last claim, platforms on the arena clock", func() -> bool:
+			return (is_instance_id_valid(world_id) and WorldSync.world.get_instance_id() == world_id and kept != "neither" and Economy.audit()
+				and _platforms_follow_clock() and MatchPhases.phase() == PhaseMachine.Phase.COMBAT), 5): return false
+	if not await _step("genrec (C): the follower back on the new host", func() -> bool: return Session.roster.has(follow) \
+			and not Session.is_away(follow) and Session.roster[follow].loaded, 40): return false
+	_mark("gr_c", now_c)
+	if (await _mark_wait("gr_c_f", 30)).strip_edges() != "ok": return false
+	if not await _genrec_portal(follow, "gr_portal_go_c", "gr_portal_walked_c", "(C)"): return false
+	me = WorldSync.local_player()
+	me.input.scripted = true
+	var points := ScoreLedger.points(Session.local_user_id())
+	if not await _genrec_hold(home, "(C)"): return false
+	if not await _step("genrec (C): the hill scores on top of the kept points", func() -> bool:
+			return ScoreLedger.points(Session.local_user_id()) >= points + 2, 1): return false
+	# (D) This player crashes as the next arena begins.
+	var serial := MatchArena.serial
+	var seed_1 := int(_gen_identity()[1])
+	_mark("gr_d_wait", "%d|%d" % [serial + 1, seed_1 + 1])
+	if not await _step("genrec (D): the round ends", func() -> bool: return MatchPhases.phase() != PhaseMachine.Phase.COMBAT, 150): return false
+	if not await _step("genrec (D): the next arena begins", func() -> bool: return MatchArena.serial == serial + 1, 30): return false
+	_log("genrec (D): arena %d begun (%s); this PC loaded %d; crashing one frame later" % [MatchArena.serial, MatchArena.describe(),
+		MatchArena.local_serial])
+	_mark("gr_d", "%d|%d" % [MatchArena.serial, seed_1 + 1])
+	_log("simulating host crash during the arena load (process kill)")
+	# Every check of this role passed; the kill is the scenario (run_regression.sh reads this line).
+	_log("RESULT host_genrec PASS (ends by a deliberate process kill)")
+	await get_tree().process_frame
+	OS.kill(OS.get_process_id())
+	return true
+
+
+func _client_succ_genrec() -> bool:
+	Session.recovery_node.transfer_offered.connect(func(_n: String, _s: float) -> void: Session.recovery_node.answer_transfer(true))
+	if not await _join_and_ready("id_client_succ_genrec"): return false
+	if not await _step("genrec: combat on a generated arena with every feature", func() -> bool:
+			return (MatchPhases.phase() == PhaseMachine.Phase.COMBAT and WorldSync.world is GeneratedArena and WorldSync.players.size() == 3
+				and WorldSync.local_player() != null and _full_census_ok(_full_census((WorldSync.world as GeneratedArena).definition))), 60): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var follow := (await _mark_wait("id_client_follow_genrec", 30)).strip_edges()
+	_mark("gr_ready_s", "1")
+	var state_a := (await _mark_wait("gr_a", 120)).strip_edges()
+	var same_a := await _step("genrec (A): the host's state here; platforms on the arena clock", func() -> bool:
+			return _genrec_state() == state_a and _platforms_follow_clock(), 10)
+	if not same_a:
+		_log("genrec (A): here %s" % _genrec_state())
+	_mark("gr_a_s", "ok" if same_a else "fail")
+	if not same_a: return false
+	var world_id := WorldSync.world.get_instance_id()
+	if not await _step("genrec (B): became host", func() -> bool: return Session.is_host and Session.epoch == 1 \
+			and not Session.recovery.is_active(), 60): return false
+	if not await _step("genrec (B): everyone back", func() -> bool: return Session.connected_count() == 3 \
+			and Session.roster.values().all(func(e: Dictionary) -> bool: return e.loaded), 40): return false
+	if not await _step("genrec (B): the world kept (no regeneration), the same state, platforms on the arena clock", func() -> bool:
+			return (is_instance_id_valid(world_id) and WorldSync.world.get_instance_id() == world_id and _genrec_state() == state_a
+				and _platforms_follow_clock()), 5):
+		_log("genrec (B): here %s" % _genrec_state())
+		return false
+	if not await _genrec_portal(follow, "gr_portal_go_b", "gr_portal_walked_b", "(B)"): return false
+	var plan := _genrec_plan()
+	if plan.is_empty(): return false
+	me = WorldSync.local_player()
+	me.input.scripted = true
+	var home := me.global_position
+	if not await _genrec_hold(home, "(B)"): return false
+	if not await _genrec_collect_and_step(plan[0], plan[2], plan[4], home, "(B)"): return false
+	var state_b := _genrec_state()
+	_log("genrec (B): %s" % state_b)
+	_mark("gr_b", state_b)
+	if (await _mark_wait("gr_b_h", 20)).strip_edges() != "ok" or (await _mark_wait("gr_b_f", 20)).strip_edges() != "ok": return false
+	await get_tree().create_timer(2.5).timeout  # a session envelope (1 s heartbeat) carries every change so far
+	# (C) A last claim, then a crash one frame later.
+	var item: int = plan[5]
+	var crash := {armed = true}
+	Economy.state_changed.connect(func() -> void:
+		if crash.armed and Economy.is_claimed(item):
+			crash.armed = false
+			_mark("gr_c_after", _genrec_state())
+			_log("genrec (C): claimed item %d; crashing one frame later" % item)
+			_log("simulating new host crash (process kill)")
+			# Every check of this role passed; the kill is the scenario (run_regression.sh reads this line).
+			_log("RESULT client_succ_genrec PASS (ends by a deliberate process kill)")
+			(func() -> void:
+				await get_tree().process_frame
+				OS.kill(OS.get_process_id())).call())
+	_mark("gr_c_before", _genrec_state())
+	WorldSync.teleport_player(Session.local_user_id(), (_loot_items()[item]["point"] as Vector3) + Vector3(0, 0.05, 0), 0.0)
+	await get_tree().create_timer(30.0).timeout
+	_log("genrec (C): the last item was never claimed")
+	return false
+
+
+func _client_follow_genrec() -> bool:
+	if not await _join_and_ready("id_client_follow_genrec"): return false
+	if not await _step("genrec: combat on a generated arena with every feature", func() -> bool:
+			return (MatchPhases.phase() == PhaseMachine.Phase.COMBAT and WorldSync.world is GeneratedArena and WorldSync.players.size() == 3
+				and WorldSync.local_player() != null and _full_census_ok(_full_census((WorldSync.world as GeneratedArena).definition))), 60): return false
+	WorldSync.local_player().input.scripted = true
+	var original := (await _mark_wait("id_host", 5)).strip_edges()
+	var succ := (await _mark_wait("id_client_succ_genrec", 30)).strip_edges()
+	_mark("gr_ready_f", "1")
+	var state_a := (await _mark_wait("gr_a", 120)).strip_edges()
+	var same_a := await _step("genrec (A): the host's state here; platforms on the arena clock", func() -> bool:
+			return _genrec_state() == state_a and _platforms_follow_clock(), 10)
+	if not same_a:
+		_log("genrec (A): here %s" % _genrec_state())
+	_mark("gr_a_f", "ok" if same_a else "fail")
+	if not same_a: return false
+	var world_id := WorldSync.world.get_instance_id()
+	if not await _step("genrec (B): following the successor", func() -> bool: return Session.epoch == 1 \
+			and str(Session.host_entry().get("user_id", "")) == succ and not Session.recovery.is_active() and Session.link_up(), 60): return false
+	if not await _step("genrec (B): the same arena and state after the transfer; platforms on the arena clock", func() -> bool:
+			return _genrec_state() == state_a and _platforms_follow_clock(), 15):
+		_log("genrec (B): here %s" % _genrec_state())
+		return false
+	_log("genrec (B): world %s after the transfer" % ("kept" if is_instance_id_valid(world_id) and WorldSync.world.get_instance_id() == world_id else "rebuilt"))
+	if (await _mark_wait("gr_portal_go_b", 60)) == "null": return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	_mark("gr_portal_walked_b", await _portal_walk(me))
+	var state_b := (await _mark_wait("gr_b", 120)).strip_edges()
+	var same_b := await _step("genrec (B): the successor's changes here", func() -> bool: return _genrec_state() == state_b, 10)
+	if not same_b:
+		_log("genrec (B): here %s" % _genrec_state())
+	_mark("gr_b_f", "ok" if same_b else "fail")
+	if not same_b: return false
+	world_id = WorldSync.world.get_instance_id()
+	if not await _step("genrec (C): with the original host after the crash", func() -> bool: return Session.epoch == 2 \
+			and str(Session.host_entry().get("user_id", "")) == original and not Session.recovery.is_active() and Session.link_up(), 120): return false
+	var state_c := (await _mark_wait("gr_c", 60)).strip_edges()
+	var same_c := await _step("genrec (C): the new host's state here; platforms on the arena clock", func() -> bool:
+			return _genrec_state() == state_c and _platforms_follow_clock(), 15)
+	if not same_c:
+		_log("genrec (C): here %s" % _genrec_state())
+	_log("genrec (C): world %s after the migration" % ("kept" if is_instance_id_valid(world_id) and WorldSync.world.get_instance_id() == world_id else "rebuilt"))
+	_mark("gr_c_f", "ok" if same_c else "fail")
+	if not same_c: return false
+	if (await _mark_wait("gr_portal_go_c", 60)) == "null": return false
+	me = WorldSync.local_player()
+	me.input.scripted = true
+	_mark("gr_portal_walked_c", await _portal_walk(me))
+	# (D) The original host crashes as the next arena begins; this player takes over during the load.
+	world_id = WorldSync.world.get_instance_id()
+	var probe := _gen_probe_points()
+	var d := (await _mark_wait("gr_d", 240)).strip_edges().split("|")
+	if d.size() != 2: return false
+	_log("genrec (D): the original host crashed at the start of arena %s; here arena %d, loaded %d" % [d[0], MatchArena.serial, MatchArena.local_serial])
+	if not await _step("genrec (D): took over during the arena load", func() -> bool: return Session.is_host and Session.epoch == 3 \
+			and not Session.recovery.is_active(), 120): return false
+	if not await _step("genrec (D): the same arena resumed (serial and seed) and played", func() -> bool:
+			return (MatchArena.serial == int(d[0]) and MatchArena.local_serial == int(d[0]) and MatchPhases.phase() == PhaseMachine.Phase.COMBAT
+				and WorldSync.world is GeneratedArena and int(_gen_identity()[1]) == int(d[1]) and WorldSync.local_player() != null), 90):
+		_log("genrec (D): %s; phase %s; %s" % [MatchArena.describe(), MatchPhases.machine.describe(Session.host_msec()), str(_gen_identity())])
+		return false
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var stale := _stale_hits(probe)
+	_log("genrec (D): arena %d, seed %d, stale hits %d; %s; %s" % [MatchArena.serial, int(_gen_identity()[1]), stale, MatchArena.describe(),
+		Collapses.describe()])
+	if not await _step("genrec (D): the previous world freed, no stale collision; bridges, hill and loot fresh", func() -> bool:
+			return (not is_instance_id_valid(world_id) and stale == 0 and Collapses.arena == MatchArena.serial and Collapses.triggers.is_empty()
+				and Objectives.arena == MatchArena.serial and Economy.loot_arena == MatchArena.serial and _no_claims()), 5): return false
+	await get_tree().create_timer(0.5).timeout
+	if Session.end_session() != "": return false
+	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
 
 
 # --- PBZ-113: wallets, purchases, team state and scoring ledgers through a reconnection, a host

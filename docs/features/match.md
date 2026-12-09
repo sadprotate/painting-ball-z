@@ -187,7 +187,7 @@ Each peer computes it; nothing extra is sent. A rider's state carries the arena 
 
   The impairment (`--net-impair`) delays movement messages only, not the reliable load reports. Since PBZ-088 it plays the graybox fixture (`--match-scene` set by the harness); generated arenas per round: the `gen` pair (generation.md "Arena instantiation and teardown").
 - PBZ-089: units `test_arena_resolution` and `test_arena_verification`, ENet pairs `mis_gen` and `fail_gen` (a reconnection in arena 2 after a failed load; generation.md "Descriptor replication and signature verification").
-- Not covered here: a slow load through the real App loader (the App path runs only for the match load in `gameplay_ui`, whose rounds last an hour); host changes in a later arena (the migration groups play in the first arena; the M07 recovery tasks cover the phases); a slow client PC over real EOS: HUMAN TEST REQUIRED.
+- Not covered here: a slow load through the real App loader (the App path runs only for the match load in `gameplay_ui`, whose rounds last an hour); host changes in a later arena (the migration groups play in the first arena; PBZ-114's `genrec` crashes the host as arena 2 begins loading; the M07 recovery tasks cover the phases); a slow client PC over real EOS: HUMAN TEST REQUIRED.
 
 **Decisions:** PBZ-179:
 - One host-owned `GameSystem` beside the phase machine; MatchPhases only asks it whether LOADING may end.

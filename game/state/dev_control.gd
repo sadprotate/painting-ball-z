@@ -14,10 +14,13 @@ extends GameSystem
 ##     within the rate budget, with a registered action id and small plain arguments;
 ##   - the action's own host check accepts the arguments (its `run` returns "" when done).
 ## Every accepted action is announced to every player as a system line ("DEV: Ann used Grant
-## Money.") and counted in this section's state, which is replicated and recovered through
+## Money." with the action's detail, note()) and counted in this section's state, which is replicated and recovered through
 ## reconnection, host transfer and migration, so developer actions never change a match unnoticed.
 ## A request in flight when the host changes gets no answer; the menu says so after
 ## ANSWER_TIMEOUT_MS and the developer sends it again (the new host checks it anew).
+## PBZ-154: the state also holds the seed a developer chose for the next generated arena
+## (`next_seed`, MatchArena's "arena_seed" action; consumed by the next arena), so it survives a
+## host change like the count.
 
 signal answered(action_id: String, result: String)
 
@@ -48,6 +51,9 @@ var pending: Dictionary = {}
 var stats := {sent = 0, accepted = 0, refused = 0, dropped = 0, answers = 0, timeouts = 0}
 ## Tests: -1 = DevTools.enabled() decides this host's permission, 0 = refuse, 1 = allow.
 var allow_override := -1
+## PBZ-154: the seed of the next generated arena a developer chose (-1 = none: the normal rule).
+var next_seed := -1
+var _note := ""  # host: the running action's detail for its announcement (note())
 
 
 func _section_key() -> String:
@@ -58,9 +64,19 @@ func _section_key() -> String:
 
 ## Registers a shared developer action. `run(user_id, args) -> String` runs on the host only, after
 ## the checks above; it validates `args` itself and returns "" when done or why it refused.
-func register(id: String, label: String, run: Callable) -> void:
+## `options` (the menu's presentation, PBZ-154): `section` (default DevTools.SHARED_SECTION),
+## `help`, `confirm` (asked first: a disruptive action) and `input` (a text field's placeholder: the
+## menu then sends `{text = <what was typed>}`).
+func register(id: String, label: String, run: Callable, options: Dictionary = {}) -> void:
 	assert(valid_id(id) and label.length() <= MAX_LABEL_CHARS, "bad developer action %s" % id)
-	actions[id] = {label = label, run = run}
+	actions[id] = {label = label, run = run, section = str(options.get("section", "")), help = str(options.get("help", "")),
+		confirm = str(options.get("confirm", "")), input = str(options.get("input", ""))}
+
+
+## Host, inside an action's `run`: a short detail for its announcement ("DEV: Ann used Next Arena
+## Seed (0000-0000-0001R).").
+func note(text: String) -> void:
+	_note = text.left(MAX_ANSWER_CHARS)
 
 
 func unregister(id: String) -> void:
@@ -125,6 +141,7 @@ func request(id: String, args: Dictionary = {}) -> String:
 ## counted), else the refusal.
 func host_request(user: String, id: String, args: Dictionary) -> String:
 	var result := _host_check(user, id, args)
+	_note = ""
 	if result == "":
 		var action: Dictionary = actions[id]
 		result = str((action.run as Callable).call(user, args))
@@ -138,8 +155,10 @@ func host_request(user: String, id: String, args: Dictionary) -> String:
 	history.append({name = name.left(TextRules.NAME_MAX_LENGTH), label = label_of(id)})
 	while history.size() > LOG_SIZE:
 		history.pop_front()
-	AppLog.info("dev", "DEV: %s (%s) used %s." % [name, user, id])
-	Session.system_message("DEV: %s used %s." % [name, label_of(id)])
+	var detail := (" (%s)" % _note) if _note != "" else ""
+	_note = ""
+	AppLog.info("dev", "DEV: %s (%s) used %s%s." % [name, user, id, detail])
+	Session.system_message("DEV: %s used %s%s." % [name, label_of(id), detail])
 	state_changed.emit()
 	publish()
 	return ""
@@ -197,17 +216,23 @@ func _process(_delta: float) -> void:
 
 # --- State ---------------------------------------------------------------------------------------
 
+## 2: PBZ-154 added the next arena's seed.
+func _section_version() -> int:
+	return 2
+
+
 func _capture_state() -> Variant:
 	if not Session.is_in_session():
 		return null
-	return {allows = host_permits(), used = used, log = history.duplicate(true)}
+	return {allows = host_permits(), used = used, log = history.duplicate(true), seed = next_seed}
 
 
 func _validate_state(data: Variant) -> String:
 	if typeof(data) != TYPE_DICTIONARY:
 		return "developer state is not a dictionary"
 	var d: Dictionary = data
-	if typeof(d.get("allows")) != TYPE_BOOL or not Wire.is_int_in(d.get("used"), 0, MAX_USED) or typeof(d.get("log")) != TYPE_ARRAY:
+	if typeof(d.get("allows")) != TYPE_BOOL or not Wire.is_int_in(d.get("used"), 0, MAX_USED) or typeof(d.get("log")) != TYPE_ARRAY \
+			or not Wire.is_int_in(d.get("seed"), -1, GenDescriptor.SEED_MAX):
 		return "developer state fields"
 	var entries: Array = d.log
 	if entries.size() > LOG_SIZE:
@@ -225,6 +250,7 @@ func _validate_state(data: Variant) -> String:
 func _restore_state(data: Variant, as_host: bool) -> void:
 	var d: Dictionary = data
 	used = int(d.used)
+	next_seed = int(d.seed)
 	history.clear()
 	for entry: Dictionary in d.log:
 		history.append({name = str(entry.name), label = str(entry.label)})
@@ -242,9 +268,23 @@ func _on_authority(as_host: bool) -> void:
 
 func _reset_state() -> void:
 	used = 0
+	next_seed = -1
+	_note = ""
 	history.clear()
 	pending.clear()
 	host_allows = false
+
+
+## Host (MatchArena, PBZ-154): the developer's seed for the arena being made now, once (-1 = none).
+func take_next_seed() -> int:
+	var value := next_seed
+	if value >= 0 and Session.is_host:
+		next_seed = -1
+		AppLog.info("dev", "DEV: the next arena uses the developer's seed %s." % GenDescriptor.seed_text(value))
+		state_changed.emit()
+		publish()
+		return value
+	return -1
 
 
 ## The host's permission as this peer knows it (the host: its own; a client: the replicated one).
@@ -260,6 +300,7 @@ func describe() -> String:
 	var last := ""
 	if not history.is_empty():
 		last = " (last: %s, %s)" % [history[-1].name, history[-1].label]
-	return "host %s · %d used this session%s · sent %d, accepted %d, refused %d, dropped %d, unanswered %d" % [
-		"accepts" if host_accepts() else "refuses (not in developer mode)", used, last, stats.sent, stats.accepted, stats.refused,
+	return "host %s · %d used this session%s%s · sent %d, accepted %d, refused %d, dropped %d, unanswered %d" % [
+		"accepts" if host_accepts() else "refuses (not in developer mode)", used, last,
+		(" · next arena seed %s" % GenDescriptor.seed_text(next_seed)) if next_seed >= 0 else "", stats.sent, stats.accepted, stats.refused,
 		stats.dropped, stats.timeouts]

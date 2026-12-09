@@ -121,10 +121,19 @@ func _screens(size_label: String) -> void:
 			_fail("%s · F3 diagnostics" % size_label, "still shown after %d presses" % steps)
 			overlay.advance()
 	# PBZ-153: the F5 developer menu (with its D-pad focus) and the F4 inspection panel fit the window.
+	# PBZ-154: with the arena report in its output and a typed seed in its field.
 	var tools := DevTools.instance()
 	if tools:
 		tools.toggle_menu()
 		await _wait(0.4)
+		if DevMenu.is_open():
+			DevMenu.current().set_input("seed_test", "a long seed phrase typed by a developer")
+			DevMenu.current().activate("arena_report")
+			await _wait(0.2)
+			if size_label == "16:9":
+				print("  F5 arena report:
+    " + "
+    ".join(tools.output))
 		_check_all(size_label, "F5 developer menu")
 		if DevMenu.is_open():
 			DevMenu.current().close()

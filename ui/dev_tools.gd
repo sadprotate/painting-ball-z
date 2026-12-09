@@ -10,12 +10,19 @@ extends Node
 ## F9 "Simulate a Host Crash" (the host; confirmed first), F7 "Preview Voice Setup Dialogs" (only
 ## where voice chat is enabled, never in Painting Ball Z). Shared actions, the ones that change what
 ## every player sees, go through DevControl: the host validates and announces them.
+## PBZ-154: the arena tools (DevArenaTools), local and read-only: the report of the arena this PC
+## plays, its connectivity probe and the seed test, both run in the background; their lines show in
+## the menu's output and the log. The next arena's seed is a shared action (MatchArena).
 ## A shorter reservation for testing: `-- --reservation-sec=N` (Session.reservation_sec()).
 
 const FLAG := "--dev-tools"
 const INSPECT_KEY := KEY_F4
 const MENU_KEY := KEY_F5
 const SHARED_SECTION := "Shared (host-validated, announced to everyone)"
+const ARENA_SECTION := "Arena (this PC, read-only)"
+
+## The menu's output changed (PBZ-154: a report or a background check finished).
+signal output_changed
 
 ## Tests: -1 = Product.developer_mode() decides, 0 = off, 1 = on.
 static var enabled_override := -1
@@ -38,6 +45,9 @@ class PreviewTransport extends VoiceTransport:
 
 
 var inspector: DevInspector
+## PBZ-154: the arena tools and the last output they produced (kept while the menu is closed).
+var arena := DevArenaTools.new()
+var output := PackedStringArray()
 var _preview := PreviewTransport.new()
 var _inspect_layer: CanvasLayer
 
@@ -75,6 +85,34 @@ func _notification(what: int) -> void:
 		_preview.free()
 
 
+func _exit_tree() -> void:
+	arena.finish()  # a background check must not outlive the tools
+
+
+func _process(_delta: float) -> void:
+	if arena.running():
+		var lines := arena.poll()
+		if not lines.is_empty():
+			show_output(lines)
+
+
+## Shows `lines` in the menu's output and writes them to the log.
+func show_output(lines: PackedStringArray) -> void:
+	output = lines
+	for line in lines:
+		AppLog.info("dev", line)
+	output_changed.emit()
+
+
+## The players a seed test generates for: those present in the session (2–8; 2 outside one).
+static func generation_players() -> int:
+	var players := 0
+	for entry: Dictionary in Session.roster_list():
+		if not bool(entry.get("away", false)):
+			players += 1
+	return clampi(players, GenDescriptor.MIN_PLAYERS, GenDescriptor.MAX_PLAYERS)
+
+
 func _unhandled_key_input(event: InputEvent) -> void:
 	var key := event as InputEventKey
 	if key == null or not key.pressed or key.echo or (App.instance != null and App.instance.text_input_focused()):
@@ -106,7 +144,9 @@ func toggle_menu() -> void:
 
 
 ## The menu's entries, by section: {id, section, label, help, reason (Callable -> String, "" when
-## available), confirm ("" = none; else the question), run (Callable -> String: "" or a message)}.
+## available), confirm ("" = none; else the question), input ("" = none; else the placeholder of
+## its text field), run (Callable -> String: "" or a message; with an input it receives the text)}.
+## Entries without `input` get "" (entry()), so every entry has every key.
 func entries() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	out.append({id = "inspect", section = "Inspection", label = "Inspection (F4)",
@@ -141,19 +181,51 @@ func entries() -> Array[Dictionary]:
 				VoiceRepair.run(App.instance.dialog_layer(), null, _preview)
 				_preview.succeed = not _preview.succeed
 				return ""})
+	out.append({id = "arena_report", section = ARENA_SECTION, label = "Arena Report",
+		help = "Bounds, overview camera, spawns, reach, portals, hazards, objectives and loot (hidden loot included) of the arena this PC plays.",
+		reason = func() -> String: return "" if WorldSync.world != null else "Needs a loaded match world.",
+		confirm = "",
+		run = func() -> String:
+			show_output(DevArenaTools.report(WorldSync.world))
+			return "Arena report below."})
+	out.append({id = "arena_probe", section = ARENA_SECTION, label = "Validate This Arena",
+		help = "Rebuilds the arena from its seed in the background: every validation again (spawn routes, reachability), signature compared.",
+		reason = func() -> String:
+			if arena.running():
+				return "A generation check is running."
+			var generated := WorldSync.world as GeneratedArena
+			return "" if generated != null and generated.descriptor != null and generated.descriptor.is_resolved() else "Needs a generated arena.",
+		confirm = "",
+		run = func() -> String:
+			var refused := arena.start_probe(WorldSync.world)
+			return refused if refused != "" else "Validating the arena in the background…"})
+	out.append({id = "seed_test", section = ARENA_SECTION, label = "Test a Seed", input = "seed (empty: random)",
+		help = "Generates a seed for this session's player count in the background: the accepted arena, or each rejected candidate and why. Changes nothing.",
+		reason = func() -> String: return "A generation check is running." if arena.running() else "",
+		confirm = "",
+		run = func(text: String) -> String:
+			var refused := arena.start_test(text, generation_players())
+			return refused if refused != "" else "Generating in the background…"})
 	var shared_ids: Array = DevControl.actions.keys()
 	shared_ids.sort()
 	for id: String in shared_ids:
-		out.append({id = id, section = SHARED_SECTION, label = DevControl.label_of(id),
-			help = "Runs on the host after its checks; announced to every player.",
+		var action: Dictionary = DevControl.actions[id]
+		var send := func(args: Dictionary) -> String:
+			var sent := DevControl.request(id, args)
+			if sent != "":
+				return sent
+			# The host answers its own request at once (the status already shows it).
+			return "Sent to the host…" if DevControl.pending.has(id) else ""
+		var shared := {id = id, section = str(action.section) if str(action.section) != "" else SHARED_SECTION, label = DevControl.label_of(id),
+			help = str(action.help) if str(action.help) != "" else "Runs on the host after its checks; announced to every player.",
 			reason = func() -> String: return shared_reason(),
-			confirm = "",
-			run = func() -> String:
-				var sent := DevControl.request(id)
-				if sent != "":
-					return sent
-				# The host answers its own request at once (the status already shows it).
-				return "Sent to the host…" if DevControl.pending.has(id) else ""})
+			confirm = str(action.confirm), input = str(action.input)}
+		shared.run = (func(text: String) -> String: return send.call({text = text})) if str(action.input) != "" \
+				else (func() -> String: return send.call({}))
+		out.append(shared)
+	for entry in out:
+		if not entry.has("input"):
+			entry.input = ""
 	return out
 
 

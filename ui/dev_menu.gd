@@ -8,10 +8,18 @@ extends Control
 ## to the host (DevControl), which checks, runs and announces them; their answer shows in the status
 ## line. The cursor is free and gameplay input paused for this PC while it is open (an overlay panel
 ## like the shop); the match itself never pauses.
+## PBZ-154: an entry with an input has a text field beside its button (sent with it); the output area
+## under the status line shows the arena tools' lines (DevTools.output), selectable for copying.
+## Up and down step through the available entries in order, then Close (an explicit chain, so
+## entries scrolled out of view are reached and scrolled to); right and left move between an entry
+## and its text field.
 
 const WINDOW_SIZE := Vector2(820, 620)
 const SCREEN_MARGIN := 24.0
 const REFRESH_SEC := 0.25
+const OUTPUT_HEIGHT := 150.0
+## Characters an entry's text field takes (a seed phrase is at most GenDescriptor.MAX_PHRASE).
+const INPUT_MAX := 64
 
 static var _current: DevMenu
 
@@ -24,6 +32,9 @@ var _status: Label
 var _host_line: Label
 var _buttons: Dictionary = {}  # entry id -> Button
 var _reasons: Dictionary = {}  # entry id -> Label (help or the reason it is unavailable)
+var _inputs: Dictionary = {}  # entry id -> LineEdit (entries with an input)
+var _output: TextEdit
+var _close: Button
 var _entries: Array[Dictionary] = []
 var _timer := 0.0
 var _holds_input := false
@@ -70,17 +81,29 @@ func _ready() -> void:
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
 	box.add_child(scroll)
 	_list = UIKit.vbox(6)
 	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(_list)
 	_status = UIKit.label("", &"", true)
 	box.add_child(_status)
+	_output = TextEdit.new()
+	_output.editable = false
+	_output.focus_mode = Control.FOCUS_CLICK  # selectable with the mouse, outside the D-pad's path
+	_output.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	_output.custom_minimum_size.y = OUTPUT_HEIGHT
+	_output.placeholder_text = "Arena tools write here (and to the log)."
+	box.add_child(_output)
 	var row := UIKit.hbox()
 	row.alignment = BoxContainer.ALIGNMENT_END
-	row.add_child(UIKit.button("Close", close, &"back"))
+	_close = UIKit.button("Close", close, &"back")
+	row.add_child(_close)
 	box.add_child(row)
 	DevControl.answered.connect(_on_answered)
+	if tools != null:
+		tools.output_changed.connect(_show_output)
+		_show_output()
 	_build()
 	_refresh()
 	var first := UIKit.first_focus(_list)
@@ -103,7 +126,20 @@ func _build() -> void:
 		line.add_child(button)
 		var note := UIKit.label(entry.help, &"DimLabel", true)
 		note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		line.add_child(note)
+		if str(entry.input) != "":
+			# The text field and the help under it, beside the button.
+			var column := UIKit.vbox(4)
+			column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			var field := LineEdit.new()
+			field.placeholder_text = str(entry.input)
+			field.max_length = INPUT_MAX
+			field.text_submitted.connect(func(_text: String) -> void: activate(entry.id))
+			column.add_child(field)
+			column.add_child(note)
+			line.add_child(column)
+			_inputs[entry.id] = field
+		else:
+			line.add_child(note)
 		_list.add_child(line)
 		_buttons[entry.id] = button
 		_reasons[entry.id] = note
@@ -126,6 +162,35 @@ func _refresh() -> void:
 		var button: Button = _buttons[entry.id]
 		button.disabled = reason != ""
 		(_reasons[entry.id] as Label).text = entry.help if reason == "" else "Unavailable: %s" % reason
+		if _inputs.has(entry.id):
+			var field: LineEdit = _inputs[entry.id]
+			field.editable = reason == ""
+			field.focus_mode = Control.FOCUS_ALL if reason == "" else Control.FOCUS_NONE
+	_link_focus()
+
+
+## The D-pad's chain: the available entries' buttons in order, then Close; each text field beside
+## its button.
+func _link_focus() -> void:
+	var chain: Array[Control] = []
+	for entry in _entries:
+		var button: Button = _buttons[entry.id]
+		if not button.disabled:
+			chain.append(button)
+	if _close != null:
+		chain.append(_close)
+	for i in chain.size():
+		var control := chain[i]
+		control.focus_neighbor_top = control.get_path_to(chain[i - 1]) if i > 0 else NodePath()
+		control.focus_neighbor_bottom = control.get_path_to(chain[i + 1]) if i + 1 < chain.size() else NodePath()
+	for id: String in _inputs:
+		var field: LineEdit = _inputs[id]
+		var button: Button = _buttons[id]
+		var at := chain.find(button)
+		button.focus_neighbor_right = button.get_path_to(field) if at >= 0 else NodePath()
+		field.focus_neighbor_left = field.get_path_to(button)
+		field.focus_neighbor_top = field.get_path_to(chain[at - 1]) if at > 0 else NodePath()
+		field.focus_neighbor_bottom = field.get_path_to(chain[at + 1]) if at >= 0 and at + 1 < chain.size() else NodePath()
 
 
 ## Runs entry `id` as its button does (asking first when it is disruptive, unless `confirmed`).
@@ -143,8 +208,24 @@ func activate(id: String, confirmed := false) -> String:
 		_ask(entry)
 		return _show("Waiting for confirmation…")
 	AppLog.info("dev", "DEV menu: %s." % id)
-	var result := str((entry.run as Callable).call())
+	var result := str((entry.run as Callable).call(input_text(id)) if str(entry.input) != "" else (entry.run as Callable).call())
 	return _show(result) if result != "" else status
+
+
+## The text in entry `id`'s field ("" without one).
+func input_text(id: String) -> String:
+	return (_inputs[id] as LineEdit).text if _inputs.has(id) else ""
+
+
+## Tests and the layout probe: types `text` into entry `id`'s field.
+func set_input(id: String, text: String) -> void:
+	if _inputs.has(id):
+		(_inputs[id] as LineEdit).text = text
+
+
+func _show_output() -> void:
+	if _output != null and tools != null:
+		_output.text = "\n".join(tools.output)
 
 
 func _ask(entry: Dictionary) -> void:

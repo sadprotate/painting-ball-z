@@ -1728,6 +1728,10 @@ func _client_recover() -> bool:
 	return Session.state == Session.State.MAIN_MENU
 
 
+## PBZ-154: what the devkeys client types into the developer menu as the next arena's seed.
+const E2E_DEV_SEED := "e2e dev seed"
+
+
 ## Batch 04 closure, PBZ-153: the developer tools through the real input path (app, developer
 ## mode). Host: a client's shared request runs once for the client's transport identity and is
 ## announced; F5 opens the developer menu, where a network interruption is refused on the host and a
@@ -1753,8 +1757,12 @@ func _host_devkeys() -> bool:
 		if user != Session.local_user_id():
 			client = user
 	if not await _step("shared developer action from the client: once, for its transport identity, announced", func() -> bool:
-			return (probe_users.size() == 1 and probe_users[0] == client and DevControl.used == 1
+			return (probe_users.size() == 1 and probe_users[0] == client and DevControl.used >= 1
 				and _chat.any(func(t: String) -> bool: return t.begins_with("DEV: ") and t.ends_with(" used E2E Probe."))), 60): return false
+	# PBZ-154: the client's next-arena seed, typed into the menu's field.
+	if not await _step("the client's next arena seed held by the host and announced", func() -> bool:
+			return (DevControl.next_seed == GenDescriptor.parse_seed(E2E_DEV_SEED) and DevControl.used == 2
+				and _chat.any(func(t: String) -> bool: return t.ends_with(" used Next Arena Seed (seed %s for the next arena)." % GenDescriptor.seed_text(DevControl.next_seed)))), 30): return false
 	await _mark_wait("f8_done", 120)
 	await _press_key(DevTools.MENU_KEY)
 	if not await _step("F5 opens the developer menu", func() -> bool: return DevMenu.is_open(), 5): return false
@@ -1772,7 +1780,8 @@ func _host_devkeys() -> bool:
 
 ## Client, PBZ-153: F5 opens the developer menu; a shared action is answered by the host and its
 ## count replicated; the menu's network interruption reconnects; after the host's crash this PC
-## takes over with the count carried over and its own permission.
+## takes over with the count carried over and its own permission. PBZ-154: the next arena's seed
+## typed into the menu's field reaches the host and survives the migration.
 func _client_devkeys() -> bool:
 	DevControl.register("e2e_probe", "E2E Probe", func(_user: String, _args: Dictionary) -> String: return "")
 	if not await _join_and_ready("id_client_devkeys"): return false
@@ -1784,6 +1793,11 @@ func _client_devkeys() -> bool:
 	if not await _step("shared action answered, counted and announced", func() -> bool:
 			return (menu.status == "E2E Probe: done (announced to everyone)." and DevControl.used == 1
 				and _chat.any(func(t: String) -> bool: return t.ends_with(" used E2E Probe."))), 20): return false
+	menu.set_input("arena_seed", E2E_DEV_SEED)
+	menu.activate("arena_seed")
+	if not await _step("next arena seed from the menu field: accepted and replicated", func() -> bool:
+			return (menu.status == "Next Arena Seed: done (announced to everyone)." and DevControl.used == 2
+				and DevControl.next_seed == GenDescriptor.parse_seed(E2E_DEV_SEED)), 20): return false
 	menu.activate("interrupt")
 	if not await _step("menu interruption: reconnecting", func() -> bool: return Session.recovery.is_active(), 5): return false
 	if not await _step("menu interruption: reconnected", func() -> bool: return not Session.recovery.is_active() and Session.state == Session.State.ACTIVE 			and Session.link_up() and WorldSync.local_player() != null, 40): return false
@@ -1792,11 +1806,13 @@ func _client_devkeys() -> bool:
 	# A migration restores the last session state the host published (at most once per heartbeat):
 	# the crash waits until the one carrying the count has arrived.
 	if not await _step("session state with the developer count received", func() -> bool:
-			return int(_session_section("dev_control").get("used", -1)) == 1, 10): return false
+			var section := _session_section("dev_control")
+			return int(section.get("used", -1)) == 2 and int(section.get("seed", -1)) == GenDescriptor.parse_seed(E2E_DEV_SEED), 10): return false
 	_mark("f8_done")
 	if not await _step("host crash: took over as host", func() -> bool: return Session.is_host and Session.state == Session.State.ACTIVE 			and not Session.recovery.is_active() and Session.epoch == 1, 60): return false
-	if not await _step("developer count carried over; the new host's own permission", func() -> bool:
-			return DevControl.used == 1 and DevControl.host_accepts() == DevTools.enabled(), 5): return false
+	if not await _step("developer count and next arena seed carried over; the new host's own permission", func() -> bool:
+			return (DevControl.used == 2 and DevControl.next_seed == GenDescriptor.parse_seed(E2E_DEV_SEED)
+				and DevControl.host_accepts() == DevTools.enabled()), 5): return false
 	await Session.leave()
 	DevControl.unregister("e2e_probe")
 	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)

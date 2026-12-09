@@ -1038,6 +1038,14 @@ Validation refuses a treasure chance outside 0–1, stashes or chests outside 0�
 
 **Outstanding checks:** the summary and report in F5 (PBZ-153); the representative and adversarial sweep with investigation of failed candidates (PBZ-157); whether players notice or mind fallback arenas: HUMAN TEST REQUIRED.
 
+## Developer seed, inspection and connectivity tools (PBZ-154)
+In developer mode the F5 menu (testing_diagnostics.md "Developer menu (F5) and inspection (F4)") holds the generation tools of PROCEDURAL_GENERATION.md §15 (DEV-03, GEN-05):
+- *Arena Report* (`DevArenaTools.report`): bounds, the overview camera's circle against them, spawn slots, the reach and route records, portals' tags, hazards and features, objectives, loot by kind (hidden kinds included, developer view only) and the generation summary of the arena this PC plays.
+- *Validate This Arena* (connectivity probe): `ArenaGenerator.reproduce` of the played descriptor in the background; every validation stage runs again, spawn routes and reachability included, and the signature must match.
+- *Test a Seed*: `ArenaGenerator.generate` of any seed for the session's players in the background, with the generator's full report (rejected candidates with their stage and reason, fallback, stage notes, work).
+- *Next Arena Seed* (shared, host-validated and announced): the host's next arena (`MatchArena._next_descriptor`) uses the chosen seed once, before a planned rotation or endless arena; the pending seed is DevControl state (replicated, recovered). `--arena-seed` (PBZ-088) remains the command-line way to fix a session's sequence.
+These tools read the definition every peer already holds; nothing is regenerated in the played world and no generation input changes except through the shared action.
+
 ## Arena instantiation and teardown (PBZ-088)
 
 **Purpose (PROCEDURAL_GENERATION.md §2.2, §3 step 9 and §15 "Generation runs in the loading phase", GAME.md §3, GEN-15):** every round's arena is generated from its descriptor and built into the match world on every peer, without freezing frames, and freeing it leaves nothing behind: no geometry, collision, hazards, stations or nodes of an old arena in the next.

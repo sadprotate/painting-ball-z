@@ -17312,12 +17312,12 @@ func test_dev_tools() -> void:
 	var fullest: Array = []
 	for i in DevControl.LOG_SIZE:
 		fullest.append({name = "N".repeat(TextRules.NAME_MAX_LENGTH), label = "L".repeat(DevControl.MAX_LABEL_CHARS)})
-	var full_state := {allows = true, used = DevControl.MAX_USED, log = fullest}
+	var full_state := {allows = true, used = DevControl.MAX_USED, log = fullest, seed = GenDescriptor.SEED_MAX}
 	var full_size := var_to_bytes(full_state).size()
 	check(DevControl._validate_state(full_state) == "" and full_size + RPC_HEADROOM <= EOS_PACKET_LIMIT,
 		"dev tools: the fullest replicated state fits one EOS packet (%d bytes)" % full_size)
 	check(valid == "" and as_client and as_host and DevControl._validate_state({allows = true, used = 1, log = long_log}) != ""
-		and DevControl._validate_state({allows = 1, used = 1, log = []}) != "" and DevControl._validate_state([]) != "",
+		and DevControl._validate_state({allows = 1, used = 1, log = [], seed = -1}) != "" and DevControl._validate_state([]) != "",
 		"dev tools: state validated, restored for a client, and a new host keeps its own permission")
 	DevControl.allow_override = 1
 	# The F5 menu.
@@ -17366,6 +17366,141 @@ func test_dev_tools() -> void:
 	Session.is_host = was_host
 	Session.state = was_state
 	await get_tree().process_frame
+
+
+## PBZ-154 (DEV-03, GEN-05): the arena tools. The report shows bounds, the overview camera inside
+## them, spawns, reach and loot; the connectivity probe rebuilds the arena in the background and
+## passes, and fails on a signature that does not match; a hand-made map has no probe. The seed
+## test reports the generator's result and refuses what is not a seed. The next arena's seed is a
+## shared action: checked, announced with the seed, replicated, used once by the next arena. The
+## menu's text fields send their text; the output shows a background check's lines.
+func test_dev_arena_tools() -> void:
+	var made := ArenaGenerator.standard().generate(GenDescriptor.create(7, 4))
+	check(made.ok(), "dev arena tools: seed 7 generates (%s)" % made.summary())
+	if not made.ok():
+		return
+	var arena := (load(GeneratedArena.SCENE) as PackedScene).instantiate() as GeneratedArena
+	var setup_why := arena.setup(made.descriptor, made.definition, made.summary())
+	var report := "\n".join(DevArenaTools.report(arena))
+	check(setup_why == "" and report.contains("Arena: ") and report.contains("Descriptor: ") and report.contains("Playable bounds: ")
+		and report.contains("Overview camera: ") and report.contains("inside the playable bounds")
+		and report.contains("Spawns (%d, each with a gas refill station)" % (made.definition["spawns"] as Array).size())
+		and report.contains("Reach: ") and report.contains("Loot (developer view") and report.contains("Generation: seed "),
+		"dev arena tools: the report covers bounds, camera, spawns, reach and loot\n%s" % report)
+	var hand_made := MatchWorld.new()
+	var hand_report := "\n".join(DevArenaTools.report(hand_made))
+	var jobs := DevArenaTools.new()
+	var no_probe := jobs.start_probe(hand_made)
+	hand_made.free()
+	check(hand_report.contains("Hand-made map") and hand_report.contains("Overview camera: ") and no_probe.contains("No generated arena")
+		and not jobs.running(), "dev arena tools: a hand-made map is reported and has no probe (%s)" % no_probe)
+	# The connectivity probe, then a signature that does not match.
+	var started := jobs.start_probe(arena)
+	var busy := jobs.start_test("1", 2)
+	var lines := await _dev_job(jobs)
+	check(started == "" and busy.contains("already running") and lines.size() >= 3 and lines[0].begins_with("Connectivity probe PASSED")
+		and lines[0].contains(GenDescriptor.seed_text(7)) and lines[1].begins_with("Spawns: "),
+		"dev arena tools: the probe rebuilds the arena in the background and passes (%s)" % [lines])
+	var tampered := made.descriptor.copy()
+	tampered.signature[0] = tampered.signature[0] ^ 0xFF
+	arena.descriptor = tampered
+	jobs.start_probe(arena)
+	lines = await _dev_job(jobs)
+	check(not lines.is_empty() and lines[0].begins_with("Connectivity probe FAILED") and lines[0].contains("signature mismatch"),
+		"dev arena tools: a signature that does not match fails the probe (%s)" % [lines])
+	arena.free()
+	# The seed test.
+	var not_seed := jobs.start_test("x".repeat(GenDescriptor.MAX_PHRASE + 1), 4)
+	jobs.start_test("7", 4)
+	lines = await _dev_job(jobs)
+	var tested := "\n".join(lines)
+	check(not_seed.begins_with("Not a seed") and lines.size() >= 3 and lines[0].begins_with("Seed test (") and lines[0].contains(GenDescriptor.seed_text(7))
+		and tested.contains("Accepted: %s" % ArenaFacts.map_name(made.definition, 7)) and tested.contains("Reach: "),
+		"dev arena tools: the seed test reports the generator's result\n%s" % tested)
+	# The next arena's seed, a shared action (host side, like test_dev_tools).
+	var was_host := Session.is_host
+	var was_state := Session.state
+	var saved_roster := Session.roster.duplicate(true)
+	var saved_local := Online.provider.local_user_id
+	var chat: Array[String] = []
+	var on_chat := func(entry: Dictionary) -> void: chat.append(str(entry.get("text", "")))
+	Session.chat_received.connect(on_chat)
+	DevControl._reset_state()
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	Session.roster["pa"] = {user_id = "pa", name = "Ann", peer_id = 1}
+	DevControl.allow_override = 1
+	var wrong_type := DevControl.host_request("pa", "arena_seed", {text = 5})
+	var too_long := DevControl.host_request("pa", "arena_seed", {text = "x".repeat(GenDescriptor.MAX_PHRASE + 1)})
+	var chosen := DevControl.host_request("pa", "arena_seed", {text = "7"})
+	check(wrong_type.contains("must be text") and too_long.begins_with("Not a seed") and chosen == "" and DevControl.next_seed == 7 and DevControl.used == 1
+		and chat.has("DEV: Ann used Next Arena Seed (seed %s for the next arena)." % GenDescriptor.seed_text(7)) and DevControl.describe().contains("next arena seed"),
+		"dev arena tools: the next arena's seed is checked, announced with the seed and counted (%s)" % [chat])
+	var state: Variant = DevControl._capture_state()
+	DevControl._reset_state()
+	DevControl._restore_state(state, false)
+	var replicated := DevControl.next_seed == 7 and DevControl._validate_state(state) == "" \
+		and DevControl._validate_state({allows = true, used = 1, log = [], seed = -2}) != ""
+	var request := GenDescriptor.from_bytes(MatchArena._next_descriptor())
+	var after := GenDescriptor.from_bytes(MatchArena._next_descriptor())
+	check(replicated and request != null and request.seed_value == 7 and not request.is_resolved() and DevControl.next_seed == -1
+		and after != null and after.seed_value != 7,
+		"dev arena tools: the seed is replicated and used once, by the next arena")
+	DevControl.host_request("pa", "arena_seed", {text = ""})
+	var random_seed := DevControl.next_seed
+	check(random_seed >= 0 and chat[-1].contains(GenDescriptor.seed_text(random_seed)),
+		"dev arena tools: an empty seed picks a random one, shown in the announcement (%s)" % chat[-1])
+	# The menu: text fields, the shared action from it, a seed test through it with its output.
+	Online.provider.local_user_id = "pa"
+	var tools := DevTools.new()
+	add_child(tools)
+	var menu := DevMenu.new(tools)
+	add_child(menu)
+	await get_tree().process_frame
+	var sections := {}
+	for entry in tools.entries():
+		sections[entry.id] = "%s|%s" % [entry.section, entry.input]
+	menu.set_input("arena_seed", "12345")
+	menu.activate("arena_seed")
+	await get_tree().process_frame
+	var seed_status := menu.status
+	var report_refused := menu.activate("arena_report") if WorldSync.world == null else "Unavailable: (a world is loaded)"
+	menu.set_input("seed_test", "7")
+	var test_status := menu.activate("seed_test")
+	var frames := 0
+	while tools.output.is_empty() and frames < 1200:
+		await get_tree().process_frame
+		frames += 1
+	var shown := menu._output.text
+	check(str(sections.get("arena_seed", "")) == "Arena (shared)|seed code, number or phrase" and str(sections.get("seed_test", "")).begins_with(DevTools.ARENA_SECTION + "|")
+		and str(sections.get("arena_report", "")) == DevTools.ARENA_SECTION + "|" and menu._inputs.has("arena_seed") and not menu._inputs.has("arena_report")
+		and seed_status == "Next Arena Seed: done (announced to everyone)." and DevControl.next_seed == 12345
+		and report_refused.begins_with("Unavailable: ") and test_status == "Generating in the background…" and shown.begins_with("Seed test (")
+		and shown.contains(GenDescriptor.seed_text(7)),
+		"dev arena tools: the menu's fields send their text; a seed test's lines show in its output (%s; %s; %s; %s)" % [sections, seed_status, test_status, shown.left(120)])
+	menu.close()
+	tools.queue_free()
+	Session.chat_received.disconnect(on_chat)
+	DevControl.allow_override = -1
+	DevControl._reset_state()
+	Online.provider.local_user_id = saved_local
+	Session.roster = saved_roster
+	Session.is_host = was_host
+	Session.state = was_state
+	await get_tree().process_frame
+
+
+## Waits for a developer generation check to finish (at most about 20 s) and returns its lines.
+func _dev_job(jobs: DevArenaTools) -> PackedStringArray:
+	var frames := 0
+	while frames < 1200:
+		var lines := jobs.poll()
+		if not lines.is_empty():
+			return lines
+		await get_tree().process_frame
+		frames += 1
+	jobs.finish()
+	return PackedStringArray(["timed out"])
 
 
 ## PBZ-152 (DEV-01): F3 pages. Lines pack in order into columns no taller than the room, a line

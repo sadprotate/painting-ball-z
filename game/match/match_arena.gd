@@ -130,6 +130,9 @@ func _ready() -> void:
 			_report_again.call_deferred()
 			_request_layout_again.call_deferred())
 	WorldSync.world_changed.connect(_on_world)
+	DevControl.register("arena_seed", "Next Arena Seed", _dev_arena_seed, {section = "Arena (shared)",
+		help = "The next generated arena uses this seed (empty: a new random seed, shown in the announcement). Applies when the next arena is made.",
+		input = "seed code, number or phrase"})
 
 
 func _section_key() -> String:
@@ -658,6 +661,9 @@ func _next_descriptor(replacement := false) -> PackedByteArray:
 		if MatchPhases.machine.endless:  # PBZ-071: the host's endless choice (consumed once), never the rotation
 			_endless_saved = GenDescriptor.from_bytes(endless_choice) if not endless_choice.is_empty() else null
 			endless_choice = PackedByteArray()
+		var forced := DevControl.take_next_seed()  # PBZ-154: a developer's seed comes first, once
+		if forced >= 0:
+			return GenDescriptor.create(forced, players).to_bytes()
 		var planned := _saved_request(_planned_saved(), players)
 		if not planned.is_empty():
 			return planned
@@ -665,6 +671,21 @@ func _next_descriptor(replacement := false) -> PackedByteArray:
 	if test_seed >= 0 and not replacement:
 		seed_value = (test_seed + maxi(serial - 1, 0)) & GenDescriptor.SEED_MAX
 	return GenDescriptor.create(seed_value, players).to_bytes()
+
+
+## Host, developer action "arena_seed" (PBZ-154; DevControl checked the host's developer mode and
+## the requester): `{text}` is a seed code, a number or a phrase; empty picks a random seed, which
+## the announcement shows so the arena can be reproduced.
+func _dev_arena_seed(_user: String, args: Dictionary) -> String:
+	var text: Variant = args.get("text", "")
+	if typeof(text) != TYPE_STRING:
+		return "The seed must be text."
+	var value := GenDescriptor.random_seed() if str(text).strip_edges() == "" else GenDescriptor.parse_seed(str(text))
+	if value < 0:
+		return "Not a seed: a seed code, a number or a phrase of at most %d characters." % GenDescriptor.MAX_PHRASE
+	DevControl.next_seed = value
+	DevControl.note("seed %s for the next arena" % GenDescriptor.seed_text(value))
+	return ""
 
 
 ## The generation player count of a new arena: the players present (not away), 2–8.

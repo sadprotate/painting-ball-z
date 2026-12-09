@@ -10,7 +10,7 @@ extends RefCounted
 ##   [controller_binds] <action> = "<code>"              one controller input per action
 ## Codes: "key:<physical keycode>", "mouse:<button index>", "joybutton:<button>",
 ## "joyaxis:<axis>:+" / "joyaxis:<axis>:-". A missing or invalid entry means the default.
-## Development-only keys (DevTools F7–F9) are not actions and never appear here.
+## Development-only keys (DevTools F4 inspection, F5 developer menu; PBZ-153) are not actions and never appear here.
 ##
 ## Games add actions with register({...}) after adding their defaults to the Input Map; the
 ## Keybinds and Controller pages list them automatically.

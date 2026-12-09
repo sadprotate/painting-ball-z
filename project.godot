@@ -74,6 +74,7 @@ Audio="*res://audio/audio_manager.gd"
 Acoustics="*res://audio/acoustics/acoustics.gd"
 Voice="*res://audio/voice/voice.gd"
 Admin="*res://net/admin/admin.gd"
+DevControl="*res://game/state/dev_control.gd"
 
 [communication]
 

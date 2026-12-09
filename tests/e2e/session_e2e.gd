@@ -462,7 +462,7 @@ func _client() -> bool:
 	Session.set_ready(true)
 	if not await _step("match active", func() -> bool: return _match_live(), 40): return false
 	if not await _step("client sees the options locked", func() -> bool: return MatchSetup.locked() and not MatchSetup.options.teams(), 1): return false
-	if not await _step("developer keys only with --dev-tools", func() -> bool: return DevTools.requested() or _dev_tools_node() == null, 1): return false
+	if not await _step("developer tools only in developer mode", func() -> bool: return App.instance == null or DevTools.enabled() == (_dev_tools_node() != null), 1): return false
 	# Round 6: host → client probe loss and the F3 top line (client side).
 	if not await _step("packet loss measured", func() -> bool: return Session.packet_loss() >= 0.0, 10): return false
 	if not await _step("ping received from host", func() -> bool: return Session.pings.has(Session.local_user_id()), 5): return false
@@ -1728,11 +1728,17 @@ func _client_recover() -> bool:
 	return Session.state == Session.State.MAIN_MENU
 
 
-## Batch 04 closure: the developer keys through the real input path (app + `--dev-tools`), not only
-## the functions behind them. Host: F8 is refused with a notice, F9 simulates a host crash.
+## Batch 04 closure, PBZ-153: the developer tools through the real input path (app, developer
+## mode). Host: a client's shared request runs once for the client's transport identity and is
+## announced; F5 opens the developer menu, where a network interruption is refused on the host and a
+## host crash, once confirmed, stops hosting.
 func _host_devkeys() -> bool:
 	_clear_marks()
-	if not await _step("dev tools present", func() -> bool: return DevTools.requested() and _dev_tools_node() != null, 10): return false
+	if not await _step("dev tools present", func() -> bool: return DevTools.enabled() and _dev_tools_node() != null, 10): return false
+	var probe_users: Array[String] = []
+	DevControl.register("e2e_probe", "E2E Probe", func(user: String, _args: Dictionary) -> String:
+		probe_users.append(user)
+		return "")
 	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
 	Session.host_lobby({name = "E2E dev keys", public = true, capacity = 4, late_join = true})
 	if not await _step("lobby created", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
@@ -1742,28 +1748,57 @@ func _host_devkeys() -> bool:
 	if not await _step("all ready", func() -> bool: return Session.all_ready(), 30): return false
 	if Session.start_match() != "": return false
 	if not await _step("match active", func() -> bool: return _match_live(), 40): return false
+	var client := ""
+	for user: String in Session.roster:
+		if user != Session.local_user_id():
+			client = user
+	if not await _step("shared developer action from the client: once, for its transport identity, announced", func() -> bool:
+			return (probe_users.size() == 1 and probe_users[0] == client and DevControl.used == 1
+				and _chat.any(func(t: String) -> bool: return t.begins_with("DEV: ") and t.ends_with(" used E2E Probe."))), 60): return false
 	await _mark_wait("f8_done", 120)
-	await _press_key(KEY_F8)
-	if not await _step("F8 on the host: refused with a notice", func() -> bool: return _chat.any(func(t: String) -> bool: return t.contains("interruption needs a client")) \
-			and not Session.recovery.is_active() and Session.state == Session.State.ACTIVE, 5): return false
-	await _press_key(KEY_F9)
-	if not await _step("F9: simulated host crash, back to the main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20): return false
+	await _press_key(DevTools.MENU_KEY)
+	if not await _step("F5 opens the developer menu", func() -> bool: return DevMenu.is_open(), 5): return false
+	var menu := DevMenu.current()
+	if not await _step("menu: interruption refused on the host", func() -> bool: return menu.activate("interrupt").contains("Needs a client") 			and not Session.recovery.is_active() and Session.state == Session.State.ACTIVE, 5): return false
+	menu.activate("host_crash")
+	if not await _step("menu: a host crash asks first", func() -> bool: return _open_dialog() != null and Session.state == Session.State.ACTIVE, 5): return false
+	_open_dialog()._choose("Simulate a Host Crash")
+	if not await _step("host crash confirmed: back to the main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20): return false
 	var rejoin := not RejoinRecord.load_valid().is_empty()
 	RejoinRecord.clear()  # keep the dev1 profile clean for later tests
+	DevControl.unregister("e2e_probe")
 	return await _step("rejoin record kept", func() -> bool: return rejoin, 1)
 
 
-## Client: F8 drops the host link, the client reconnects; after the host's F9 it takes over.
+## Client, PBZ-153: F5 opens the developer menu; a shared action is answered by the host and its
+## count replicated; the menu's network interruption reconnects; after the host's crash this PC
+## takes over with the count carried over and its own permission.
 func _client_devkeys() -> bool:
+	DevControl.register("e2e_probe", "E2E Probe", func(_user: String, _args: Dictionary) -> String: return "")
 	if not await _join_and_ready("id_client_devkeys"): return false
-	await _press_key(KEY_F8)
-	if not await _step("F8: reconnecting", func() -> bool: return Session.recovery.is_active(), 5): return false
-	if not await _step("F8: reconnected", func() -> bool: return not Session.recovery.is_active() and Session.state == Session.State.ACTIVE \
-			and Session.link_up() and WorldSync.local_player() != null, 40): return false
+	await _press_key(DevTools.MENU_KEY)
+	if not await _step("F5 opens the developer menu", func() -> bool: return DevMenu.is_open(), 5): return false
+	var menu := DevMenu.current()
+	if not await _step("shared actions offered (the host is in developer mode)", func() -> bool: return DevControl.host_accepts(), 10): return false
+	menu.activate("e2e_probe")
+	if not await _step("shared action answered, counted and announced", func() -> bool:
+			return (menu.status == "E2E Probe: done (announced to everyone)." and DevControl.used == 1
+				and _chat.any(func(t: String) -> bool: return t.ends_with(" used E2E Probe."))), 20): return false
+	menu.activate("interrupt")
+	if not await _step("menu interruption: reconnecting", func() -> bool: return Session.recovery.is_active(), 5): return false
+	if not await _step("menu interruption: reconnected", func() -> bool: return not Session.recovery.is_active() and Session.state == Session.State.ACTIVE 			and Session.link_up() and WorldSync.local_player() != null, 40): return false
+	await _press_key(DevTools.MENU_KEY)
+	if not await _step("F5 closes the menu", func() -> bool: return not DevMenu.is_open(), 5): return false
+	# A migration restores the last session state the host published (at most once per heartbeat):
+	# the crash waits until the one carrying the count has arrived.
+	if not await _step("session state with the developer count received", func() -> bool:
+			return int(_session_section("dev_control").get("used", -1)) == 1, 10): return false
 	_mark("f8_done")
-	if not await _step("host F9: took over as host", func() -> bool: return Session.is_host and Session.state == Session.State.ACTIVE \
-			and not Session.recovery.is_active() and Session.epoch == 1, 60): return false
+	if not await _step("host crash: took over as host", func() -> bool: return Session.is_host and Session.state == Session.State.ACTIVE 			and not Session.recovery.is_active() and Session.epoch == 1, 60): return false
+	if not await _step("developer count carried over; the new host's own permission", func() -> bool:
+			return DevControl.used == 1 and DevControl.host_accepts() == DevTools.enabled(), 5): return false
 	await Session.leave()
+	DevControl.unregister("e2e_probe")
 	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
 
 
@@ -2885,6 +2920,25 @@ func _growth_ok(label: String, first: Dictionary, last: Dictionary, max_nodes: i
 	_log("%s %s: nodes %d -> %d, objects %d -> %d, orphans %d, memory %.1f -> %.1f MB" % ["step ok:" if ok else "STEP FAIL", label,
 		first.nodes, last.nodes, first.objects, last.objects, last.orphans, first.mem, last.mem])
 	return ok
+
+
+## The data of section `key` in the last session state received from the host ({} when absent).
+func _session_section(key: String) -> Dictionary:
+	var sections: Variant = StateSync.last_session_envelope.get("sections", {})
+	if not sections is Dictionary or not (sections as Dictionary).has(key):
+		return {}
+	var entry: Variant = (sections as Dictionary)[key]
+	return (entry as Dictionary).get("d", {}) as Dictionary if entry is Dictionary else {}
+
+
+## The newest dialog of the app's dialog layer, or null (PBZ-153: the developer menu's confirmation).
+func _open_dialog() -> ModalDialog:
+	var found: ModalDialog = null
+	if App.instance != null:
+		for child in App.instance.dialog_layer().get_children():
+			if child is ModalDialog and not child.is_queued_for_deletion():
+				found = child as ModalDialog
+	return found
 
 
 func _dev_tools_node() -> Node:

@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`154/177 completed | 87.0% | 0 in progress | 0 blocked | 23 pending | human validation pending: 127 tasks`
+`155/177 completed | 87.6% | 0 in progress | 0 blocked | 22 pending | human validation pending: 128 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 154 | |
+| Completed | 155 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 23 | Includes deferred tasks |
+| Pending (remaining) | 22 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 127 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 128 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | The F3 layout failure (`ui_layout_probe` 7 FAIL since PBZ-127) is fixed by PBZ-152 (Known issues) |
-| Overall completion | 87.0% | |
+| Overall completion | 87.6% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M10 |
-| Current task | PBZ-153 |
-| Last completed task | PBZ-152 |
-| Next eligible task | PBZ-153 |
+| Current task | PBZ-154 |
+| Last completed task | PBZ-153 |
+| Next eligible task | PBZ-154 |
 | Latest checkpoint commit | M06 checkpoint (recorded with PBZ-113; regression on `fa1403d`, pushed with PBZ-112 at `ef37335`; Milestones "M06") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -57,9 +57,9 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M07 | Multiplayer recovery and integration | 12 | 12 | 100.0% |
 | M08 | Presentation, art and interface | 21 | 21 | 100.0% |
 | M09 | Audio and effects | 8 | 8 | 100.0% |
-| M10 | Developer tools and performance | 12 | 1 | 8.3% |
+| M10 | Developer tools and performance | 12 | 2 | 16.7% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **154** | **87.0%** |
+| **Total** | | **177** | **155** | **87.6%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -230,8 +230,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-149 | M09 | PBZ-148 | UI-05, UI-07, UI-09 | completed | unit announcer_voice, match_cues, respawn_cues PASS (40 announcer calls + 3 kill takes, one line at a time with queue, stale, urgent countdown and chatter rules; feedback and aura call mapping; countdown, round, final round, endless, round over, shop, victory calls once per phase entry; final UI, purchase, countdown, round-end, respawn, shield and aura sounds); 16 related unit tests PASS; recognizer proxy 43/43; generators deterministic; compile 334/0; smoke clean; e2e phases and respawn pairs PASS | `5aa3631` | Listening test of the announcer (energy, clarity over gunfire and music) and all PBZ-149 cues; owner decision on the Windows voice (redistribution terms unverified, private builds only): HUMAN TEST REQUIRED |
 | PBZ-150 | M09 | PBZ-149 | UI-09, UI-12 | completed | unit audio_voices PASS (Announcer bus and volume; per-category voice limits, replacement by distance, rank stealing, busy by length; 8 markers at 20 shots/s for 5 s within limits with no own shot or event lost); 12 audio unit tests PASS; settings_probe PASS (7 buses); ui_layout_probe Settings > Audio PASS (7 known F3 failures, PBZ-152); compile 334/0; smoke clean; e2e hits pair PASS | `5d47309` | Balance between music, effects, announcer, ambience and interface by ear; dense fire under eight real players: HUMAN TEST REQUIRED |
 | PBZ-151 | M09 | PBZ-150 | UI-10, NET-06 | completed | audit of every sound source across recovery; phase calls only for live entries (growing serial, 2 s window, not while recovering; countdown silent while recovering); unit recovery_cues and match_cues PASS; e2e presentation audit on every role; with the app: phases pair, phaserec group, liferec group PASS (no call repeated in a round, no music bounce); compile 334/0 | `859d81e` | Real EOS host migration and reconnection heard by ear (music continuity, no repeated calls): HUMAN TEST REQUIRED |
-| PBZ-152 | M10 | PBZ-151 | DEV-01 | completed | unit test_diagnostics_pages + test_lobby_code_privacy PASS; ui_layout_probe 589 screens 0 failures (F3 every page, all 7 window shapes); compile 334/0; smoke clean | (this commit) | F3 readability on a real display: HUMAN TEST REQUIRED |
-| PBZ-153 | M10 | PBZ-152 | DEV-02 | pending | — | — | — |
+| PBZ-152 | M10 | PBZ-151 | DEV-01 | completed | unit test_diagnostics_pages + test_lobby_code_privacy PASS; ui_layout_probe 589 screens 0 failures (F3 every page, all 7 window shapes); compile 334/0; smoke clean | `abfda2c` | F3 readability on a real display: HUMAN TEST REQUIRED |
+| PBZ-153 | M10 | PBZ-152 | DEV-02 | completed | unit test_dev_tools PASS; e2e devkeys pair (with app) PASS; ui_layout_probe 610 screens 0 failures (F5 menu + F4 panel at 7 shapes); compile 337/0; smoke clean | (this commit) | Developer menu and inspection on a real display and with real EOS: HUMAN TEST REQUIRED |
 | PBZ-154 | M10 | PBZ-153 | DEV-03, GEN-05 | pending | — | — | — |
 | PBZ-155 | M10 | PBZ-154 | DEV-03 | pending | — | — | — |
 | PBZ-156 | M10 | PBZ-155 | DEV-03, DEV-04 | pending | — | — | — |
@@ -424,6 +424,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-150 | UI-09, UI-12 | Unit `test_audio_voices` PASS (Announcer bus to Master with its own visible volume, applied; every library sound in a voice category with a limit and a rank; at the limit a farther sound dropped, a nearer or equally near one replacing the farthest or oldest; busy for length over pitch; with the 32-voice pool full a more important sound takes the farthest of the least important lower category, never an equal or higher one; eight markers at 20 shots/s for 5 s: peaks at the limits, pool 32, no own shot, elimination or pickup lost); `test_audio_settings`, `test_announcer_voice`, `test_match_cues`, `test_sound_library`, `test_marker_sounds`, `test_movement_sounds`, `test_arena_sounds`, `test_impact_effects`, `test_respawn_cues`, `test_music`, `test_combat_feedback`, `test_gameplay_noise` PASS; `settings_probe` --set/--check PASS (7 buses); `ui_layout_probe` 568 screens, Settings > Audio PASS at every aspect ratio, only the 7 known F3 failures (PBZ-152); compile 334/0; smoke exit 0; e2e `hits` pair (ENet) PASS both peers. Bus balance by ear HUMAN TEST REQUIRED |
 | PBZ-151 | UI-10, NET-06 | Audit of every sound source across recovery (music state-derived and unchanged by recovery phases; one host message per elimination, loot, removal and feedback event, never replayed; event ids jump after a takeover; aura restores silent; protections end only on the host's word; arena tile sounds settle). Fixed: phase calls now only for live entries (serial only grows, within 2 s of the phase's start, not while recovering; countdown silent while recovering; a HUD built just after an entry still calls it). Unit `test_recovery_cues`, `test_match_cues` PASS; e2e presentation audit added to every role (no phase call twice in a round, no music bounce); with `--e2e-with-app`: `phases` pair PASS, `phaserec` group (host crash at settlement, transfer at cycle results) PASS, `liferec` group (reconnection, transfer in respawn, migration in combat) PASS; compile 334/0. Known leftover recorded (PBZ-120 phantom elimination announcement). Real EOS migration HUMAN TEST REQUIRED |
 | PBZ-152 | DEV-01 | F3 reworked into pages stepped by the same key (Overview, Match, Network, Systems, then hidden): the overview shows frame time average and worst over 2 s, process and physics time, rendering counters (none headless), nodes and memory ("not tracked" in release builds; no Jolt body count, unimplemented there), the bounded load (balls drawn, paint splats against the decal budget, sound voices of the pool), the arena's descriptor (seed token, generator version, profile, candidate or fallback, signature bytes), authority (host, this PC's role, epoch, recovery phase, frozen) and phase; the match page adds per-category sound voice counters. Lines are measured and packed into up to three columns and, when still too tall, parts the key steps through; fixed 13 px text. Unit `test_diagnostics_pages` PASS (packing; every page and part inside the window, then hidden; a low panel splits Match into 3 parts, each inside; content; no credential value on any page, 5 checked), `test_lobby_code_privacy` PASS (every page masked); `ui_layout_probe` 589 screens, 0 failures (was 7 F3 failures since PBZ-127; every page at all seven window shapes in a match); compile 334/0; smoke clean. On-screen readability on a real display HUMAN TEST REQUIRED |
+| PBZ-153 | DEV-02 | Developer tools only in developer mode (`Product.developer_mode()`: editor/debug runs or `-- --dev-tools`), two raw keys: F4 inspection (read-only: the solid body under the crosshair with its surface, arena feature, hazard, tile or spawn slot, a player's team, protection, aura, levels, speed and, on the host, this PC's chain; this PC's movement state) and the F5 developer menu (sections, reasons when unavailable, confirmation for a host crash) holding the inherited F8 interruption, F9 host crash and F7 voice preview (voice only). New `DevControl` autoload (GameSystem, section `dev_control`): shared developer actions run on the host only when the host itself is in developer mode, for roster players by transport identity, with registered ids, small arguments and rate limits, then announced to everyone and counted; the count is replicated and recovered (fullest state 536 bytes, one EOS packet), a new host keeps its own permission. Unit `test_dev_tools` PASS (11 checks); e2e `devkeys` pair with the app PASS (a client's shared request runs once for its transport identity and is announced, menu interruption reconnects, the host's menu confirms a host crash, migration carries the count); `ui_layout_probe` 610 screens, 0 failures (F5 menu with D-pad focus and F4 panel at all seven window shapes); compile 337/0; smoke clean. Recorded: a crash within one heartbeat (about 1 s) of an action loses that count, like every session section (recovery.md). Real EOS: HUMAN TEST REQUIRED |
 | PBZ-125, PBZ-138 to PBZ-141, PBZ-180 | (see ledger) | Evidence recorded in the task ledger rows |
 
 ## Technical decisions

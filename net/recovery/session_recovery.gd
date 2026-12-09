@@ -595,7 +595,7 @@ func _rpc_transfer_reply(ep: Variant, accept: Variant) -> void:
 	transfer_finished.emit(ok, ("%s is now the host." if ok else "The host role could not be transferred to %s.") % who)
 
 
-# --- Developer test aids (testing_diagnostics.md; `-- --dev-tools` only, never in menus) ---------
+# --- Developer test aids (testing_diagnostics.md; F5 developer menu in developer mode only, PBZ-153) 
 
 ## Client: drops the host connection without telling anyone (as a network interruption would).
 func dev_interrupt() -> void:

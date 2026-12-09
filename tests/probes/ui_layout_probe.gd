@@ -120,6 +120,21 @@ func _screens(size_label: String) -> void:
 		if overlay.visible:
 			_fail("%s · F3 diagnostics" % size_label, "still shown after %d presses" % steps)
 			overlay.advance()
+	# PBZ-153: the F5 developer menu (with its D-pad focus) and the F4 inspection panel fit the window.
+	var tools := DevTools.instance()
+	if tools:
+		tools.toggle_menu()
+		await _wait(0.4)
+		_check_all(size_label, "F5 developer menu")
+		if DevMenu.is_open():
+			DevMenu.current().close()
+		await _wait(0.2)
+		tools.toggle_inspector()
+		await _wait(0.5)
+		_check_all(size_label, "F4 inspection")
+		if size_label == "16:9" and is_instance_valid(tools.inspector):
+			print("  F4 inspection in a match:\n    " + "\n    ".join(tools.inspector.lines()))
+		tools.toggle_inspector()
 	app._open_escape_menu()
 	await _wait(0.3)
 	_check_all(size_label, "escape menu")

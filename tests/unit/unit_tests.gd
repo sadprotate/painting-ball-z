@@ -17245,6 +17245,129 @@ func test_impact_effects() -> void:
 	bob.queue_free()
 
 
+## PBZ-153 (DEV-02): developer tools. The gate is developer mode only; shared actions run on the host
+## only when the host itself is in developer mode, for roster players, with registered ids and
+## small plain arguments, after the action's own check; accepted ones are announced and counted, and
+## the count survives recovery while a new host's permission stays its own. The F5 menu lists the
+## inherited recovery aids with their reasons, asks before a host crash, and shows the host's answer.
+func test_dev_tools() -> void:
+	var saved_override := DevTools.enabled_override
+	DevTools.enabled_override = 0
+	var off := DevTools.enabled()
+	DevTools.enabled_override = 1
+	var on := DevTools.enabled()
+	DevTools.enabled_override = -1
+	check(not off and on and DevTools.enabled() == Product.developer_mode(), "dev tools: present only in developer mode")
+	DevTools.enabled_override = saved_override
+	check(DevControl.valid_id("grant_money") and not DevControl.valid_id("Grant") and not DevControl.valid_id("") and not DevControl.valid_id(5)
+		and not DevControl.valid_id("a".repeat(33)) and DevControl.valid_args({}) and DevControl.valid_args({amount = 100})
+		and not DevControl.valid_args({blob = _bytes(600)})
+		and DevControl.valid_args({"amount": 100}) and not DevControl.valid_args({1: 2}) and not DevControl.valid_args([]), "dev tools: action ids and arguments checked")
+	# A fixture action on a hosted session.
+	var calls: Array[String] = []
+	DevControl.register("test_fixture", "Test Fixture", func(user: String, args: Dictionary) -> String:
+		if args.get("bad", false):
+			return "Bad fixture arguments."
+		calls.append(user)
+		return "")
+	var was_host := Session.is_host
+	var was_state := Session.state
+	var saved_roster := Session.roster.duplicate(true)
+	var saved_local := Online.provider.local_user_id
+	var lines: Array[String] = []
+	var on_chat := func(entry: Dictionary) -> void: lines.append(str(entry.get("text", "")))
+	Session.chat_received.connect(on_chat)
+	DevControl._reset_state()
+	Session.is_host = false
+	Session.state = Session.State.ACTIVE
+	Session.roster["pa"] = {user_id = "pa", name = "Ann", peer_id = 1}
+	var client_refused := DevControl.host_request("pa", "test_fixture", {})
+	Session.is_host = true
+	DevControl.allow_override = 0
+	var not_dev := DevControl.host_request("pa", "test_fixture", {})
+	DevControl.allow_override = 1
+	var stranger := DevControl.host_request("nobody", "test_fixture", {})
+	var unknown := DevControl.host_request("pa", "no_such_action", {})
+	var bad := DevControl.host_request("pa", "test_fixture", {bad = true})
+	check(client_refused.contains("Only the host") and not_dev.contains("not in developer mode") and stranger == "Unknown player."
+		and unknown == "Unknown developer action." and bad == "Bad fixture arguments." and calls.is_empty() and DevControl.used == 0,
+		"dev tools: refused off the host, by a host not in developer mode, for strangers, unknown actions and the action's own check")
+	var done := DevControl.host_request("pa", "test_fixture", {})
+	check(done == "" and calls.size() == 1 and calls[0] == "pa" and DevControl.used == 1 and DevControl.history[-1] == {name = "Ann", label = "Test Fixture"}
+		and lines.any(func(t: String) -> bool: return t == "DEV: Ann used Test Fixture."),
+		"dev tools: an accepted action runs once, is counted and announced to everyone (%s)" % [lines])
+	# Recovery: the count and log carry over; a new host's permission is its own.
+	var state: Variant = DevControl._capture_state()
+	var valid := DevControl._validate_state(state)
+	DevControl._reset_state()
+	DevControl._restore_state(state, false)
+	var as_client := DevControl.used == 1 and DevControl.host_allows and DevControl.history.size() == 1
+	DevControl.allow_override = 0
+	DevControl._restore_state(state, true)
+	var as_host := DevControl.used == 1 and not DevControl.host_allows and not DevControl.host_accepts()
+	var long_log: Array = []
+	for i in DevControl.LOG_SIZE + 1:
+		long_log.append({name = "Ann", label = "x"})
+	# The fullest state (longest names and labels) fits one EOS packet.
+	var fullest: Array = []
+	for i in DevControl.LOG_SIZE:
+		fullest.append({name = "N".repeat(TextRules.NAME_MAX_LENGTH), label = "L".repeat(DevControl.MAX_LABEL_CHARS)})
+	var full_state := {allows = true, used = DevControl.MAX_USED, log = fullest}
+	var full_size := var_to_bytes(full_state).size()
+	check(DevControl._validate_state(full_state) == "" and full_size + RPC_HEADROOM <= EOS_PACKET_LIMIT,
+		"dev tools: the fullest replicated state fits one EOS packet (%d bytes)" % full_size)
+	check(valid == "" and as_client and as_host and DevControl._validate_state({allows = true, used = 1, log = long_log}) != ""
+		and DevControl._validate_state({allows = 1, used = 1, log = []}) != "" and DevControl._validate_state([]) != "",
+		"dev tools: state validated, restored for a client, and a new host keeps its own permission")
+	DevControl.allow_override = 1
+	# The F5 menu.
+	var tools := DevTools.new()
+	add_child(tools)
+	var ids: Array = tools.entries().map(func(e: Dictionary) -> String: return e.id)
+	check(ids.has("inspect") and ids.has("interrupt") and ids.has("host_crash") and ids.has("test_fixture") and not ids.has("voice_preview"),
+		"dev tools: the menu holds inspection, the recovery aids and the shared actions; no voice preview without voice (%s)" % [ids])
+	var menu := DevMenu.new(tools)
+	add_child(menu)
+	await get_tree().process_frame
+	var interrupt := menu.activate("interrupt")
+	var crash := menu.activate("host_crash")
+	await get_tree().process_frame
+	var dialog: ModalDialog = null
+	for child in menu.find_children("*", "ModalDialog", true, false):
+		dialog = child as ModalDialog
+	var asked := dialog != null and crash == "Waiting for confirmation…"
+	if dialog != null:
+		dialog._choose("Cancel")
+	await get_tree().process_frame
+	check(interrupt.contains("Needs a client") and asked and menu.status == "Cancelled." and Session.state == Session.State.ACTIVE and Session.is_host,
+		"dev tools: the host cannot simulate an interruption; a host crash asks first and Cancel leaves the session (%s, %s)" % [interrupt, menu.status])
+	Online.provider.local_user_id = "pa"
+	menu.activate("test_fixture")
+	await get_tree().process_frame
+	check(menu.status == "Test Fixture: done (announced to everyone)." and DevControl.used == 2 and calls.size() == 2 and calls[1] == "pa",
+		"dev tools: a shared action from the menu answers in its status line (%s)" % menu.status)
+	DevControl.allow_override = 0
+	menu._refresh()
+	check((menu._buttons["test_fixture"] as Button).disabled and (menu._reasons["test_fixture"] as Label).text.contains("not in developer mode")
+		and not (menu._buttons["inspect"] as Button).disabled, "dev tools: shared actions greyed with the reason while the host refuses them")
+	menu.activate("inspect")
+	await get_tree().process_frame
+	var inspecting := is_instance_valid(tools.inspector) and tools.inspector.lines().size() == 3
+	check(inspecting and DevInspector.aim_text({}).begins_with("nothing solid") and DevInspector.aim_text({no_camera = true}).begins_with("no 3D camera") and DevInspector.self_text(null) == "no player in this world",
+		"dev tools: inspection opens from the menu and reports what it knows")
+	menu.close()
+	tools.queue_free()
+	Session.chat_received.disconnect(on_chat)
+	DevControl.unregister("test_fixture")
+	DevControl.allow_override = -1
+	DevControl._reset_state()
+	Online.provider.local_user_id = saved_local
+	Session.roster = saved_roster
+	Session.is_host = was_host
+	Session.state = was_state
+	await get_tree().process_frame
+
+
 ## PBZ-152 (DEV-01): F3 pages. Lines pack in order into columns no taller than the room, a line
 ## taller than the room alone, more parts when a page needs them; the key steps through every page
 ## and part, then hides. The overview shows performance, load, the arena's seed and authority; the

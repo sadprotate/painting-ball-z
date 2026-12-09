@@ -80,6 +80,8 @@ E2E_TIMEOUT=400 group phaserec host_phaserec client_succ_phaserec,client_follow_
 E2E_TIMEOUT=300 group settlerec host_settlerec client_a_settlerec,client_b_settlerec,client_c_settlerec --reservation-sec=180
 group groups host_groups client_party_groups,client_solo_groups
 group automation host_auto client_auto,client_auto,client_auto --e2e-clients=3
+# PBZ-153 (DEV-02): F5 developer menu through the real key, a client's shared developer action validated and announced
+# by the host, the menu's interruption and confirmed host crash, the developer count carried by the migration.
 pair devkeys host_devkeys:client_devkeys --e2e-with-app --dev-tools --reservation-sec=8
 # PBZ-030 (EQ-02): automatic fire cadence of host and client, forged fire requests refused.
 pair firing host_fire:client_fire

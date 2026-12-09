@@ -307,7 +307,7 @@ func network_lines() -> PackedStringArray:
 
 func systems_lines() -> PackedStringArray:
 	var lines := PackedStringArray([VideoSettings.diagnostics_text()])
-	if DevTools.requested():
+	if DevTools.enabled():
 		lines.append(DevTools.diagnostics_text())
 	if Product.voice_enabled():
 		lines.append(Voice.diagnostics_text())

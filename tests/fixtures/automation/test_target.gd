@@ -5,7 +5,10 @@ extends AnimatableBody3D
 ## It never moves on its own initiative beyond a fixed, deterministic pattern of its local clock,
 ## never shoots, scores or appears in the roster, exists only on the instance that spawned it (not
 ## networked) and is not in exported builds (tests/ is excluded). Hit queries read each shape's
-## `hit_part` metadata ("body" / "head"). docs/features/testing_diagnostics.md
+## `hit_part` metadata ("body" / "head"). PBZ-156: it also carries the stickman hit volumes the
+## host tests paintballs against (hit_pose_sample, hit_pose_at; ShootingRange fires at them, the
+## developer overlay draws and aims at them through DevOverlay.HIT_POSE_GROUP). The host's own
+## projectiles never see it: it is not a player. docs/features/testing_diagnostics.md
 ## "Automated clients and targets".
 
 signal hit_recorded(hit: Dictionary)
@@ -54,6 +57,7 @@ func _ready() -> void:
 	# transform (measured in the PBZ-013 e2e run), and a target carries no riders.
 	sync_to_physics = false
 	origin = position if origin == Vector3.ZERO else origin
+	add_to_group(DevOverlay.HIT_POSE_GROUP)
 
 
 func _physics_process(delta: float) -> void:
@@ -86,6 +90,19 @@ func velocity_at(at_time: float) -> Vector3:
 		Pattern.BOB:
 			return Vector3(0.0, sin(phase) * 0.5 * amplitude * w, 0.0)
 	return Vector3.ZERO
+
+
+## PBZ-156: the target as the stickman hit volumes pose a player: its feet, body yaw, upright, level
+## aim (DevOverlay draws and aims at it like a character).
+func hit_pose_sample() -> Dictionary:
+	return {pos = global_position if is_inside_tree() else position, yaw = rotation.y, crouch = 0.0, pitch = 0.0}
+
+
+## PBZ-156: the stickman hit volumes at `at_time` of its pattern (in its parent's space), posed with
+## `config` like PoseHistory poses a player.
+func hit_pose_at(at_time: float, config: PlayerConfig) -> StickmanHitboxes.Pose:
+	return StickmanHitboxes.pose(config.stickman(), Transform3D(Basis(Vector3.UP, rotation.y), position_at(at_time)), config.standing_height,
+		config.crouch_height, 0.0, 0.0)
 
 
 ## The part ("body", "head") of one of this target's collision shapes, "" for anything else.

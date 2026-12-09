@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`157/177 completed | 88.7% | 0 in progress | 0 blocked | 20 pending | human validation pending: 130 tasks`
+`158/177 completed | 89.3% | 0 in progress | 0 blocked | 19 pending | human validation pending: 131 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 157 | |
+| Completed | 158 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 20 | Includes deferred tasks |
+| Pending (remaining) | 19 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 130 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 131 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | The F3 layout failure (`ui_layout_probe` 7 FAIL since PBZ-127) is fixed by PBZ-152 (Known issues) |
-| Overall completion | 88.7% | |
+| Overall completion | 89.3% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M10 |
-| Current task | PBZ-156 |
-| Last completed task | PBZ-155 |
-| Next eligible task | PBZ-156 |
+| Current task | PBZ-157 |
+| Last completed task | PBZ-156 |
+| Next eligible task | PBZ-157 |
 | Latest checkpoint commit | M06 checkpoint (recorded with PBZ-113; regression on `fa1403d`, pushed with PBZ-112 at `ef37335`; Milestones "M06") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -57,9 +57,9 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M07 | Multiplayer recovery and integration | 12 | 12 | 100.0% |
 | M08 | Presentation, art and interface | 21 | 21 | 100.0% |
 | M09 | Audio and effects | 8 | 8 | 100.0% |
-| M10 | Developer tools and performance | 12 | 4 | 33.3% |
+| M10 | Developer tools and performance | 12 | 5 | 41.7% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **157** | **88.7%** |
+| **Total** | | **177** | **158** | **89.3%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -234,7 +234,7 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-153 | M10 | PBZ-152 | DEV-02 | completed | unit test_dev_tools PASS; e2e devkeys pair (with app) PASS; ui_layout_probe 610 screens 0 failures (F5 menu + F4 panel at 7 shapes); compile 337/0; smoke clean | `b2544a8` | Developer menu and inspection on a real display and with real EOS: HUMAN TEST REQUIRED |
 | PBZ-154 | M10 | PBZ-153 | DEV-03, GEN-05 | completed | unit test_dev_arena_tools + test_dev_tools + test_match_arena + test_endless_arena + test_match_rotation PASS; e2e devkeys pair (with app) PASS incl. next arena seed through migration; ui_layout_probe 610 screens 0 failures; compile 338/0 | `3afe751` | Arena tools and next arena seed on a real display and with real EOS: HUMAN TEST REQUIRED |
 | PBZ-155 | M10 | PBZ-154 | DEV-03 | completed | unit test_dev_match_tools, test_dev_tools, test_dev_arena_tools PASS; e2e devmatch and devkeys pairs PASS; ui_layout_probe 610/0; compile 338/0 | `9675826` | Real EOS: HUMAN TEST REQUIRED |
-| PBZ-156 | M10 | PBZ-155 | DEV-03, DEV-04 | pending | — | — | — |
+| PBZ-156 | M10 | PBZ-155 | DEV-03, DEV-04 | completed | Unit test_dev_overlay, test_shooting_range, test_dev_tools, test_dev_match_tools, test_dev_arena_tools, test_automation_fixtures PASS; e2e devmatch pair PASS (overlay shown through the host, both characters drawn, aim traced, real shot joined with its host result); layout probe 610/0; compile 341/0 | (this commit) | Visual overlay on a GPU: HUMAN TEST REQUIRED |
 | PBZ-157 | M10 | PBZ-156 | PERF-07, GEN-01, GEN-04 | pending | — | — | — |
 | PBZ-158 | M10 | PBZ-157 | PERF-01, EQ-12, GEN-16 | pending | — | — | — |
 | PBZ-159 | M10 | PBZ-158 | PERF-02, PERF-03 | pending | — | — | — |
@@ -427,6 +427,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-153 | DEV-02 | Developer tools only in developer mode (`Product.developer_mode()`: editor/debug runs or `-- --dev-tools`), two raw keys: F4 inspection (read-only: the solid body under the crosshair with its surface, arena feature, hazard, tile or spawn slot, a player's team, protection, aura, levels, speed and, on the host, this PC's chain; this PC's movement state) and the F5 developer menu (sections, reasons when unavailable, confirmation for a host crash) holding the inherited F8 interruption, F9 host crash and F7 voice preview (voice only). New `DevControl` autoload (GameSystem, section `dev_control`): shared developer actions run on the host only when the host itself is in developer mode, for roster players by transport identity, with registered ids, small arguments and rate limits, then announced to everyone and counted; the count is replicated and recovered (fullest state 536 bytes, one EOS packet), a new host keeps its own permission. Unit `test_dev_tools` PASS (11 checks); e2e `devkeys` pair with the app PASS (a client's shared request runs once for its transport identity and is announced, menu interruption reconnects, the host's menu confirms a host crash, migration carries the count); `ui_layout_probe` 610 screens, 0 failures (F5 menu with D-pad focus and F4 panel at all seven window shapes); compile 337/0; smoke clean. Recorded: a crash within one heartbeat (about 1 s) of an action loses that count, like every session section (recovery.md). Real EOS: HUMAN TEST REQUIRED |
 | PBZ-154 | DEV-03, GEN-05 | F5 arena tools (`DevArenaTools`, local, read-only): Arena Report (descriptor, bounds, overview camera circle checked inside the bounds, spawn slots, reach/route shares and tags, portals, hazards/features, objectives, loot by kind with hidden kinds as a developer view, generation summary); Validate This Arena (background `ArenaGenerator.reproduce`: every validation stage again, spawn routes and reachability, signature compared); Test a Seed (background generation of any seed with rejected candidates and reasons). Shared action Next Arena Seed (MatchArena, host-validated, announced with the seed, DevControl state version 2, used once by the next arena before a rotation or endless plan). Menu entries gained text fields and an output box. Unit `test_dev_arena_tools` PASS (seed 7 report, probe pass, signature-mismatch failure, seed test, action checks, replication, single use, menu fields and output), `test_dev_tools`, `test_match_arena`, `test_endless_arena`, `test_match_rotation` PASS; e2e `devkeys` pair PASS (the client's seed from the menu field held and announced by the host, carried over by the migration); `ui_layout_probe` 610 screens, 0 failures (F5 menu with a typed seed and the arena report in its output, all 9 controls reachable with the D-pad at every window shape); compile 338/0. Replaying the current round on a new arena is left to PBZ-155's phase controls |
 | PBZ-155 | DEV-03 | Test grants and phase controls as DevControl shared actions, each registered by the system that owns the state and run through its ordinary host path, host-validated (its own developer mode, transport identity), announced with a detail and counted: Grant Money (Economy, ordinary credit, refused while the endless economy is frozen), Set Upgrade Level (Builds, shop name or key and a level within the cap, no money or purchase record), Force Aura Tier (Auras, live round only, bounty applies, awards untouched), End This Phase (MatchPhases, timed phases only, confirmed; an ended round settles once) and Replay Round on a New Arena (overview or countdown only, confirmed; same round serial, new arena honouring the next arena seed). A client paces its own requests one below the host's burst and says at once to wait. Unit `test_dev_match_tools` PASS (parsing, grant and refusals, frozen economy, upgrade set and removed, phase/aura refusals, confirmation), `test_dev_tools`, `test_dev_arena_tools` PASS; e2e `devmatch` pair PASS (replay on a new arena, overview and countdown ended, aura refused before combat then forced, money, upgrade, no replay in combat, a burst refused on the client with every sent request answered and none dropped, combat/results/shop ended with one settlement and the aura reset, nine actions announced and counted); compile 338/0. Real EOS: HUMAN TEST REQUIRED |
+| PBZ-156 | DEV-03, DEV-04 | F5 "Physics and projectiles (this PC)": hitbox overlay (every character's stickman volumes as this PC poses them, depth-tested) and shot-path overlay (the aim arc as a ProjectileFlight run like the host's, the last shots with this PC's prediction and the host's result); showing either is an announced shared action (DevControl.OVERLAY_ACTION), hiding is local; physics report (engine, gravity, resolved movement, charges, knockback given/taken, marker, level-shot table) and projectile report (flights, ordering, lag compensation, chain on the host; aim arc; last shots). Test targets carry the stickman hit volumes; ShootingRange fixture fires at them like the host's flights and solves led, drop-compensated aims. Decision: inspect only, values change through validated upgrades and seeds. Unit `test_dev_overlay` PASS, `test_shooting_range` PASS (288/288 led shots hit the aimed part; unled strafe head missed); e2e `devmatch` pair PASS (overlay shown after the host's announcement, both characters drawn, aim traced in the generated arena, a real shot joined with its host result, reports; eleven actions announced and counted); `test_dev_tools`, `test_dev_match_tools`, `test_dev_arena_tools`, `test_automation_fixtures` PASS; layout probe 610 screens, 0 failures; compile 341/0. Visual overlay on a GPU: HUMAN TEST REQUIRED |
 | PBZ-125, PBZ-138 to PBZ-141, PBZ-180 | (see ledger) | Evidence recorded in the task ledger rows |
 
 ## Technical decisions

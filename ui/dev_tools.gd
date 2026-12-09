@@ -20,6 +20,7 @@ const INSPECT_KEY := KEY_F4
 const MENU_KEY := KEY_F5
 const SHARED_SECTION := "Shared (host-validated, announced to everyone)"
 const ARENA_SECTION := "Arena (this PC, read-only)"
+const PHYSICS_SECTION := "Physics and projectiles (this PC)"
 
 ## The menu's output changed (PBZ-154: a report or a background check finished).
 signal output_changed
@@ -90,6 +91,8 @@ func _exit_tree() -> void:
 
 
 func _process(_delta: float) -> void:
+	if WorldSync.world != null:
+		DevOverlay.current(true)  # PBZ-156: records this PC's shots for the projectile report
 	if arena.running():
 		var lines := arena.poll()
 		if not lines.is_empty():
@@ -206,10 +209,28 @@ func entries() -> Array[Dictionary]:
 		run = func(text: String) -> String:
 			var refused := arena.start_test(text, generation_players())
 			return refused if refused != "" else "Generating in the background…"})
+	for kind: String in [DevControl.OVERLAY_HITBOXES, DevControl.OVERLAY_SHOTS]:
+		out.append(_overlay_entry(kind))
+	out.append({id = "physics_report", section = PHYSICS_SECTION, label = "Physics Report",
+		help = "Your movement values, knockback, marker and paintball flight (ranges, drop, time) in this arena. Read-only.",
+		reason = func() -> String: return "" if WorldSync.local_player() != null else "Needs your player in a match world.",
+		confirm = "",
+		run = func() -> String:
+			show_output(DevPhysicsTools.physics_lines(WorldSync.local_player()))
+			return "Physics report below."})
+	out.append({id = "projectile_report", section = PHYSICS_SECTION, label = "Projectile Report",
+		help = "Paintballs in flight, results, lag compensation, your accuracy chain, the aim's arc now and your last shots. Read-only.",
+		reason = func() -> String: return "" if WorldSync.world != null else "Needs a loaded match world.",
+		confirm = "",
+		run = func() -> String:
+			show_output(DevPhysicsTools.projectile_lines(WorldSync.local_player(), DevOverlay.current(true)))
+			return "Projectile report below."})
 	var shared_ids: Array = DevControl.actions.keys()
 	shared_ids.sort()
 	for id: String in shared_ids:
 		var action: Dictionary = DevControl.actions[id]
+		if not bool(action.get("menu", true)):
+			continue
 		var send := func(args: Dictionary) -> String:
 			var sent := DevControl.request(id, args)
 			if sent != "":
@@ -227,6 +248,35 @@ func entries() -> Array[Dictionary]:
 		if not entry.has("input"):
 			entry.input = ""
 	return out
+
+
+## PBZ-156: Show/Hide Hitboxes or Shot Paths. Showing asks the host (announced to every player);
+## hiding is local and immediate.
+func _overlay_entry(kind: String) -> Dictionary:
+	var title := kind.capitalize() if kind != DevControl.OVERLAY_SHOTS else "Shot Paths"
+	return {id = "overlay_" + kind.replace(" ", "_"), section = PHYSICS_SECTION, label = "Show or Hide " + title,
+		help = ("Every character's hit volumes as this PC poses them (head red, body cyan), depth-tested." if kind == DevControl.OVERLAY_HITBOXES
+			else "The arc your paintball would fly now to its first contact, and your last shots with the host's results.")
+			+ " Showing is announced to every player.",
+		reason = func() -> String:
+			var overlay := DevOverlay.current()
+			if overlay != null and overlay.shown(kind):
+				return ""
+			if WorldSync.world == null:
+				return "Needs a loaded match world."
+			return shared_reason(),
+		confirm = "",
+		run = func() -> String:
+			var overlay := DevOverlay.current(true)
+			if overlay == null:
+				return "Needs a loaded match world."
+			if overlay.shown(kind):
+				overlay.set_shown(kind, false)
+				return "%s hidden." % title
+			var refused := overlay.ask(kind)
+			if refused != "":
+				return refused
+			return "%s shown (announced to everyone)." % title if overlay.shown(kind) else "Asking the host to show %s…" % kind}
 
 
 ## Why shared actions are unavailable right now ("" = they may be sent).

@@ -17607,6 +17607,195 @@ func test_dev_match_tools() -> void:
 	await get_tree().process_frame
 
 
+## PBZ-156 (DEV-03): the developer overlay's wires and flights (the host's own flight, against a test
+## target's volumes), this PC's shots with the host's results, the announced toggle, the menu entries
+## and the physics and projectile reports.
+func test_dev_overlay() -> void:
+	var b := Balance.active()
+	var worst := 0.0
+	var counts_ok := true
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 156
+	for i in 40:
+		var a := Vector3(rng.randf_range(-3, 3), rng.randf_range(-3, 3), rng.randf_range(-3, 3))
+		var e := a if i % 5 == 0 else a + Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1))
+		var r := rng.randf_range(0.02, 0.4)
+		var wires := DevOverlay.capsule_lines(a, e, r)
+		counts_ok = counts_ok and wires.size() == (72 if a == e else 104)
+		for p in wires:
+			worst = maxf(worst, absf(p.distance_to(StickmanHitboxes.closest_on_segment(p, a, e)) - r))
+	check(worst < 1e-4 and counts_ok, "dev overlay: capsule and sphere wires lie on the volume's surface (worst %.6f m)" % worst)
+	# A flight in empty space: the host's closed form to the end of its lifetime.
+	var g := Ballistics.gravity(b, 1.0)
+	var from := Vector3(0, 1.6, 0)
+	var v := Ballistics.launch_velocity(Vector3(0, 0.3, -1).normalized(), 60.0)
+	var free := DevOverlay.trace(null, null, from, v, g, 2.0)
+	var path: PackedVector3Array = free.lines
+	var on_arc := path.size() % 2 == 0 and path.size() >= 2 * 60 and path.size() <= 2 * 62
+	for i in range(0, path.size() - 2, 2):
+		on_arc = on_arc and path[i + 1] == path[i + 2]
+	check(int(free.kind) == ProjectileFlight.Kind.EXPIRED and is_equal_approx(float(free.time), 2.0) and on_arc
+		and (free.point as Vector3).distance_to(Ballistics.position_at(from, v, g, 2.0)) < 1e-3,
+		"dev overlay: an empty flight follows the closed form to its lifetime (%d points, %s)" % [path.size(), free.point])
+	# A test target's volumes: posed and drawn like a character, aimed at like the host's flights.
+	var root := Node3D.new()
+	add_child(root)
+	var target := TestTarget.spawn(root, Vector3(0, 0, -20))
+	var overlay := DevOverlay.new()
+	root.add_child(overlay)
+	await get_tree().physics_frame
+	var config := overlay.config()
+	var key := "fixture:%d" % target.get_instance_id()
+	var poses := overlay.poses_now()
+	var pose := poses.get(key) as StickmanHitboxes.Pose
+	var expected := 0
+	if pose != null:
+		for i in pose.size():
+			expected += DevOverlay.capsule_lines(pose.a[i], pose.b[i], pose.radius[i]).size() / 2
+	overlay.set_shown(DevControl.OVERLAY_HITBOXES, true)
+	overlay.redraw()
+	check(pose != null and pose.size() == StickmanHitboxes.NAMES.size() and overlay.segments_drawn == expected
+		and (overlay.mesh as ImmediateMesh).get_surface_count() == 1, "dev overlay: a test target's hit volumes drawn (%d of %d segments)" % [
+		overlay.segments_drawn, expected])
+	var dir := ShootingRange.aim(target, from, 60.0, g, 0.0, ShootingRange.volume_height(config, 0))
+	var traced := DevOverlay.trace(null, null, from, dir * 60.0, g, b.projectile_lifetime, overlay.histories_now("pa"), config, b.projectile_radius)
+	var fired := ShootingRange.fire(target, config, from, dir * 60.0, g, 0.0, b.projectile_lifetime, b.projectile_radius)
+	check(int(traced.kind) == ProjectileFlight.Kind.HEAD and str(traced.target) == key and str(traced.part) == "head" and not fired.is_empty()
+		and int(fired.part) == StickmanHitboxes.Part.HEAD and (traced.point as Vector3).distance_to(fired.point as Vector3) < 0.01,
+		"dev overlay: the aim arc meets the target's head where the shooting range does (%s, %s)" % [DevPhysicsTools.trace_text(traced), fired.get("point")])
+	# This PC's shots: recorded, joined with the host's result; predicted while shot paths show.
+	var me := Session.local_user_id()
+	Markers.local_shot.emit(7, {stamp = 0, origin = from, direction = dir, loadout = Loadout.from_levels({})})
+	Projectiles.shot_result.emit(me, 7, {kind = ProjectileFlight.Kind.HEAD, point = traced.point, target = key, index = 0})
+	overlay.set_shown(DevControl.OVERLAY_SHOTS, true)
+	Markers.local_shot.emit(8, {stamp = 0, origin = from, direction = dir, loadout = Loadout.from_levels({})})
+	var first := overlay.shots[0] if overlay.shots.size() > 0 else {}
+	var second := overlay.shots[1] if overlay.shots.size() > 1 else {}
+	var hitbox_segments := overlay.segments_drawn
+	overlay.redraw()
+	# The recorded shot flies at the stock barrel's speed (the marker's own launch speed).
+	var stock := DevOverlay.trace(null, null, from, Ballistics.launch_velocity(dir, Loadout.from_levels({}).launch_speed()), g, b.projectile_lifetime,
+		overlay.histories_now(me), config, b.projectile_radius)
+	var predicted := second.get("predicted", {}) as Dictionary
+	check(overlay.shots.size() == 2 and int((first.get("result", {}) as Dictionary).get("kind", -1)) == ProjectileFlight.Kind.HEAD
+		and str((first.result as Dictionary).get("part", "")) == "head" and (first.predicted as Dictionary).is_empty()
+		and int(predicted.get("kind", -1)) == int(stock.kind) and (predicted.get("point", Vector3.INF) as Vector3).distance_to(stock.point as Vector3) < 1e-4
+		and (second.result as Dictionary).is_empty() and overlay.segments_drawn > hitbox_segments,
+		"dev overlay: this PC's shots with the host's result and its own prediction (%s; %d segments)" % [DevPhysicsTools.trace_text(predicted),
+		overlay.segments_drawn])
+	for i in DevOverlay.SHOT_HISTORY + 3:
+		Markers.local_shot.emit(20 + i, {stamp = 0, origin = from, direction = dir, loadout = Loadout.from_levels({})})
+	check(overlay.shots.size() == DevOverlay.SHOT_HISTORY and int(overlay.shots[-1].seq) == 20 + DevOverlay.SHOT_HISTORY + 2,
+		"dev overlay: the shot list stays bounded")
+	overlay.set_shown(DevControl.OVERLAY_SHOTS, false)
+	overlay.set_shown(DevControl.OVERLAY_HITBOXES, false)
+	check(overlay.segments_drawn == 0 and (overlay.mesh as ImmediateMesh).get_surface_count() == 0, "dev overlay: hiding both clears the lines")
+	# The announced toggle: the host accepts a known overlay (announced and counted) and refuses
+	# others; this PC shows it only when the host's answer accepts.
+	var was_host := Session.is_host
+	var was_state := Session.state
+	var saved_roster := Session.roster.duplicate(true)
+	var chat: Array[String] = []
+	var on_chat := func(entry: Dictionary) -> void: chat.append(str(entry.get("text", "")))
+	Session.chat_received.connect(on_chat)
+	DevControl._reset_state()
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	Session.roster["pa"] = {user_id = "pa", name = "Ann", peer_id = 1}
+	DevControl.allow_override = 1
+	var accepted := DevControl.host_request("pa", DevControl.OVERLAY_ACTION, {text = DevControl.OVERLAY_SHOTS})
+	var refused := DevControl.host_request("pa", DevControl.OVERLAY_ACTION, {text = "x-ray"})
+	overlay.asked = DevControl.OVERLAY_SHOTS
+	overlay._on_answered(DevControl.OVERLAY_ACTION, "Refused: the host does not allow developer actions.")
+	var after_refusal := overlay.shown(DevControl.OVERLAY_SHOTS)
+	overlay.asked = DevControl.OVERLAY_SHOTS
+	overlay._on_answered(DevControl.OVERLAY_ACTION, "")
+	var announced := chat.any(func(t: String) -> bool: return t.ends_with(" used Show Overlay (shot paths)."))
+	check(accepted == "" and refused == "Unknown overlay." and DevControl.used == 1 and announced
+		and not after_refusal and overlay.shown(DevControl.OVERLAY_SHOTS) and overlay.asked == "",
+		"dev overlay: showing is a host-checked, announced action (%s / %s / %s)" % [accepted, refused, chat])
+	# Menu: the four entries in their own section; the shared action has no button of its own.
+	var tools := DevTools.new()
+	var by_id := {}
+	for entry in tools.entries():
+		by_id[entry.id] = entry
+	var physics_ids := ["overlay_hitboxes", "overlay_shot_paths", "physics_report", "projectile_report"]
+	check(physics_ids.all(func(id: String) -> bool: return by_id.has(id) and str(by_id[id].section) == DevTools.PHYSICS_SECTION)
+		and not by_id.has(DevControl.OVERLAY_ACTION), "dev overlay: physics and projectile entries in their section, no raw overlay button (%s)" % [by_id.keys()])
+	tools.free()
+	# Reports from a player of this PC.
+	var player := (load("res://game/player/player.tscn") as PackedScene).instantiate() as PlayerCharacter
+	player.setup("pa", false)
+	root.add_child(player)
+	player.global_position = Vector3(5, 0, 5)
+	player.refresh_build()
+	await get_tree().physics_frame
+	var physics := "\n".join(DevPhysicsTools.physics_lines(player))
+	var projectile := "\n".join(DevPhysicsTools.projectile_lines(player, overlay))
+	var level := "\n".join(DevPhysicsTools.level_shot_lines(60.0, Vector3(0, -12, 0), 1.6, 8.0))
+	check(physics.contains("Movement (your upgrades, this arena): " + player.stats.describe()) and physics.contains("Knockback 0:")
+		and physics.contains("Level shot from the eye") and physics.contains("Marker: "), "dev overlay: physics report\n%s" % physics)
+	check(level.contains("lands 31.0 m away after 0.52 s") and level.contains("10 m: 0.17 m in 167 ms") and level.contains("50 m: 4.17 m in 833 ms"),
+		"dev overlay: level-shot table from the closed form\n%s" % level)
+	check(projectile.contains("Paintballs: ") and projectile.contains("Aim now: ") and projectile.contains("Shot #%d" % (20 + DevOverlay.SHOT_HISTORY + 2))
+		and projectile.contains("Your accuracy chain"), "dev overlay: projectile report\n%s" % projectile)
+	Session.chat_received.disconnect(on_chat)
+	DevControl.allow_override = -1
+	DevControl._reset_state()
+	Session.roster = saved_roster
+	Session.is_host = was_host
+	Session.state = was_state
+	root.queue_free()
+	await get_tree().process_frame
+
+
+## PBZ-156 (DEV-03, DEV-04): the shooting range fixture: led, drop-compensated shots hit a moving test
+## target's head or body as the host's flights would, at several ranges, speeds and arena gravities;
+## an unled shot misses a strafing head.
+func test_shooting_range() -> void:
+	var b := Balance.active()
+	var config := PlayerConfig.load_default()
+	var root := Node3D.new()
+	add_child(root)
+	var head_height := ShootingRange.volume_height(config, 0)
+	var torso_height := ShootingRange.volume_height(config, 1)
+	var from := Vector3(0, 1.6, 0)
+	var failures: Array[String] = []
+	var shots := 0
+	var longest := 0.0
+	for pattern: TestTarget.Pattern in [TestTarget.Pattern.STATIC, TestTarget.Pattern.STRAFE, TestTarget.Pattern.ORBIT, TestTarget.Pattern.BOB]:
+		for distance: float in [10.0, 25.0, 40.0]:
+			var target := TestTarget.spawn(root, Vector3(0, 0, -distance), pattern, 2.0, 4.0)
+			for multiplier: float in [0.5, 1.0, 2.5]:
+				var g := Ballistics.gravity(b, multiplier)
+				for speed: float in [40.0, 80.0]:
+					for start: float in [0.0, 1.3]:
+						for aimed: Array in [[head_height, StickmanHitboxes.Part.HEAD], [torso_height, StickmanHitboxes.Part.BODY]]:
+							var dir := ShootingRange.aim(target, from, speed, g, start, float(aimed[0]))
+							var hit := ShootingRange.fire(target, config, from, dir * speed, g, start, b.projectile_lifetime, b.projectile_radius)
+							shots += 1
+							if hit.is_empty() or int(hit.part) != int(aimed[1]):
+								failures.append("%s %d m ×%.1f %d m/s t%.1f %s: %s" % [TestTarget.Pattern.keys()[pattern], int(distance), multiplier,
+									int(speed), start, "head" if int(aimed[1]) == StickmanHitboxes.Part.HEAD else "body", hit.get("name", "miss")])
+							else:
+								longest = maxf(longest, float(hit.time))
+			target.queue_free()
+	check(failures.is_empty() and shots == 288, "shooting range: %d led shots hit the aimed part (longest flight %.2f s; misses %d: %s)" % [shots, longest,
+		failures.size(), failures.slice(0, 4)])
+	var strafe := TestTarget.spawn(root, Vector3(0, 0, -40), TestTarget.Pattern.STRAFE, 2.0, 4.0)
+	var g1 := Ballistics.gravity(b, 1.0)
+	var unled := ShootingRange.aim(strafe, from, 40.0, g1, 0.0, head_height, false)
+	var unled_hit := ShootingRange.fire(strafe, config, from, unled * 40.0, g1, 0.0, b.projectile_lifetime, b.projectile_radius)
+	var still := TestTarget.spawn(root, Vector3(0, 0, -40))
+	var still_hit := ShootingRange.fire(still, config, from, ShootingRange.aim(still, from, 40.0, g1, 0.0, head_height, false) * 40.0, g1, 0.0,
+		b.projectile_lifetime, b.projectile_radius)
+	check((unled_hit.is_empty() or int(unled_hit.part) != StickmanHitboxes.Part.HEAD) and not still_hit.is_empty()
+		and int(still_hit.part) == StickmanHitboxes.Part.HEAD, "shooting range: without lead the strafing head is missed (%s), the still one hit" % [
+		unled_hit.get("name", "miss")])
+	root.queue_free()
+	await get_tree().process_frame
+
+
 ## PBZ-152 (DEV-01): F3 pages. Lines pack in order into columns no taller than the room, a line
 ## taller than the room alone, more parts when a page needs them; the key steps through every page
 ## and part, then hides. The overview shows performance, load, the arena's seed and authority; the

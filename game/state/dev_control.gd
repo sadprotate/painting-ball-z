@@ -45,6 +45,12 @@ const ANSWER_TIMEOUT_MS := 5000
 const ARENA_SECTION := "Arena (shared)"
 const PLAYER_SECTION := "Player (shared, for yourself)"
 const MATCH_SECTION := "Match (shared)"
+## PBZ-156: the hitbox and shot-path overlay (DevOverlay) is read-only but shows what a player would
+## not otherwise see exactly (volumes, the aim's arc), so showing it is an announced shared action:
+## nobody uses it in a match unnoticed. Not a menu button of its own (the overlay entries send it).
+const OVERLAY_ACTION := "overlay"
+const OVERLAY_HITBOXES := "hitboxes"
+const OVERLAY_SHOTS := "shot paths"
 
 ## Registered shared actions: id -> {label, run: Callable(user_id: String, args: Dictionary) -> String}.
 ## The same code registers them on every peer; only the host's registry decides.
@@ -68,17 +74,31 @@ func _section_key() -> String:
 	return SECTION
 
 
+func _ready() -> void:
+	super()
+	register(OVERLAY_ACTION, "Show Overlay", _run_overlay, {menu = false})
+
+
+## Host: accepts a request to show the overlay `kind` (its detail in the announcement).
+func _run_overlay(_user: String, args: Dictionary) -> String:
+	var kind: Variant = text_arg(args)
+	if kind not in [OVERLAY_HITBOXES, OVERLAY_SHOTS]:
+		return "Unknown overlay."
+	note(str(kind))
+	return ""
+
+
 # --- Registry (every peer) -----------------------------------------------------------------------
 
 ## Registers a shared developer action. `run(user_id, args) -> String` runs on the host only, after
 ## the checks above; it validates `args` itself and returns "" when done or why it refused.
 ## `options` (the menu's presentation, PBZ-154): `section` (default DevTools.SHARED_SECTION),
-## `help`, `confirm` (asked first: a disruptive action) and `input` (a text field's placeholder: the
-## menu then sends `{text = <what was typed>}`).
+## `help`, `confirm` (asked first: a disruptive action), `input` (a text field's placeholder: the
+## menu then sends `{text = <what was typed>}`) and `menu` (false: no button of its own, PBZ-156).
 func register(id: String, label: String, run: Callable, options: Dictionary = {}) -> void:
 	assert(valid_id(id) and label.length() <= MAX_LABEL_CHARS, "bad developer action %s" % id)
 	actions[id] = {label = label, run = run, section = str(options.get("section", "")), help = str(options.get("help", "")),
-		confirm = str(options.get("confirm", "")), input = str(options.get("input", ""))}
+		confirm = str(options.get("confirm", "")), input = str(options.get("input", "")), menu = bool(options.get("menu", true))}
 
 
 ## Host, inside an action's `run`: a short detail for its announcement ("DEV: Ann used Next Arena

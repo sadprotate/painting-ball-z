@@ -86,6 +86,8 @@ group automation host_auto client_auto,client_auto,client_auto --e2e-clients=3
 pair devkeys host_devkeys:client_devkeys --e2e-with-app --dev-tools --reservation-sec=8
 # PBZ-155 (DEV-03): a client's test grants and phase controls through DevControl in a real round: a replayed round on a
 # new arena, phases ended early, aura, money and upgrade, the round settled once, every action announced and counted.
+# PBZ-156: the hitbox and shot-path overlay shown through the host (announced) with both characters drawn, the aim traced
+# in the generated arena and a real shot joined with the host's result; the physics and projectile reports.
 pair devmatch host_devmatch:client_devmatch
 # PBZ-030 (EQ-02): automatic fire cadence of host and client, forged fire requests refused.
 pair firing host_fire:client_fire

@@ -1860,7 +1860,9 @@ func _host_devmatch() -> bool:
 				and ScoreLedger.stats.settled == settled + 1 and Auras.tier_of(client) == 0), 60): return false
 	_log("devmatch: chat %s" % [_chat.filter(func(t: String) -> bool: return t.begins_with("DEV: "))])
 	if not await _step("devmatch: every accepted action announced and counted; no request dropped (%s)" % DevControl.stats, func() -> bool:
-			return (DevControl.used == 9 and _chat.filter(func(t: String) -> bool: return t.begins_with("DEV: ")).size() == 9
+			return (DevControl.used == 11 and _chat.filter(func(t: String) -> bool: return t.begins_with("DEV: ")).size() == 11
+				and _chat.any(func(t: String) -> bool: return t.ends_with(" used Show Overlay (hitboxes)."))
+				and _chat.any(func(t: String) -> bool: return t.ends_with(" used Show Overlay (shot paths)."))
 				and DevControl.stats.dropped == 0), 10): return false
 	await _mark_wait("devmatch_done", 60)
 	await Session.leave()
@@ -1929,6 +1931,61 @@ func _client_devmatch() -> bool:
 				and burst_answers.all(func(t: String) -> bool: return t.begins_with("Type a tier"))), 10): return false
 	DevControl.answered.disconnect(on_burst)
 	await get_tree().create_timer(3.0).timeout
+	# PBZ-156: the hitbox and shot-path overlay, shown only through the host (announced): both
+	# characters drawn, the aim traced in this arena, a real shot recorded with this PC's prediction
+	# and the host's result; the reports from this PC.
+	var overlay := DevOverlay.current(true)
+	var shown_hitboxes := overlay.ask(DevControl.OVERLAY_HITBOXES)
+	if not await _step("devmatch: hitbox overlay shown after the host's answer (%s)" % shown_hitboxes, func() -> bool:
+			return shown_hitboxes == "" and overlay.show_hitboxes and overlay.asked == "", 10): return false
+	await get_tree().create_timer(0.6).timeout
+	var shown_shots := overlay.ask(DevControl.OVERLAY_SHOTS)
+	if not await _step("devmatch: shot paths shown; both characters drawn, the aim traced in this arena (%s)" % shown_shots, func() -> bool:
+			return (shown_shots == "" and overlay.show_shots and overlay.poses_now().size() == 2 and overlay.segments_drawn > 0
+				and not overlay.aim.is_empty()), 10): return false
+	var shooter := WorldSync.local_player()
+	var results_seen: Array[String] = []
+	var on_result := func(user: String, seq: int, result: Dictionary) -> void:
+		results_seen.append("%s#%d:%d" % [user.left(16), seq, int(result.get("kind", -1))])
+	Projectiles.shot_result.connect(on_result)
+	var refusals: Array[int] = []
+	var on_refused := func(_seq: int, reason: int) -> void: refusals.append(reason)
+	Markers.local_refused.connect(on_refused)
+	# The shot's own sequence (Markers._seq also counts later marker events such as a gas refill).
+	var shot_seqs: Array[int] = []
+	var on_shot := func(seq: int, _shot: Dictionary) -> void: shot_seqs.append(seq)
+	Markers.local_shot.connect(on_shot)
+	shooter.input.scripted = true  # the test drives the trigger (no device input overwrites it)
+	await _fire_once(shooter, func() -> void: pass)
+	shooter.input.scripted = false
+	Markers.local_shot.disconnect(on_shot)
+	var fired: int = shot_seqs[0] if shot_seqs.size() == 1 else -1
+	var shot_ok := await _step("devmatch: own shot #%d recorded with this PC's prediction and the host's result" % fired, func() -> bool:
+			var shot: Dictionary = overlay.shots[-1] if not overlay.shots.is_empty() else {}
+			return (fired >= 0 and int(shot.get("seq", -1)) == (fired & 0xFFFF) and not (shot.get("predicted", {}) as Dictionary).is_empty()
+				and not (shot.get("result", {}) as Dictionary).is_empty()), 15)
+	Projectiles.shot_result.disconnect(on_result)
+	Markers.local_refused.disconnect(on_refused)
+	if not shot_ok:
+		_log("devmatch: shots %s; results here %s; refused %s; me %s; fired %d" % [overlay.shots.map(func(e: Dictionary) -> String:
+			return "#%d predicted %s result %s" % [int(e.seq), str((e.predicted as Dictionary).get("kind", "-")), str(e.result)]),
+			results_seen, refusals, Session.local_user_id(), Markers.local_fired])
+		return false
+	var projectile_report := DevPhysicsTools.projectile_lines(shooter, overlay)
+	var physics_report := DevPhysicsTools.physics_lines(shooter)
+	_log("devmatch: %s" % "
+".join(projectile_report))
+	_log("devmatch: %s" % "
+".join(physics_report))
+	if not await _step("devmatch: physics and projectile reports of this PC", func() -> bool:
+			return ("
+".join(physics_report).contains(shooter.stats.describe()) and "
+".join(projectile_report).contains("live on the host")
+				and "
+".join(projectile_report).contains("Shot #%d: " % (fired & 0xFFFF))), 1): return false
+	overlay.set_shown(DevControl.OVERLAY_HITBOXES, false)
+	overlay.set_shown(DevControl.OVERLAY_SHOTS, false)
+	await get_tree().create_timer(1.0).timeout
 	var round_before := GameState.round_id()
 	for phase_name: String in ["combat", "results", "shop"]:
 		var ended: String = await ask.call("end_phase", "")

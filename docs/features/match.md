@@ -562,7 +562,7 @@ Each peer computes it; nothing extra is sent. A rider's state carries the arena 
 
 **Purpose (GAME.md §5, BALANCE.md §8, SCORE-02, SCORE-03, SCORE-04):** a cosmetic power streak of the current life that makes successful players conspicuous and worth a shutdown bounty, with no gameplay advantage.
 
-**Files:** `game/match/auras.gd` (`Auras` autoload, a GameSystem after `CombatFeedback`); `game/player/aura_glow.gd` (`AuraGlow`, the placeholder world aura) through `PlayerCharacter.set_aura`; HUD in `MatchHud` (aura line) and `HitFeedbackView` (tier announcements, first-person edge glow); Combat's `_kill_parts` (bounty); `ScoreLedger.host_note_aura` (best tier); sounds `aura_up`, `aura_major`. Values: BalanceConfig `aura_*` (BALANCE.md §8).
+**Files:** `game/match/auras.gd` (`Auras` autoload, a GameSystem after `CombatFeedback`); `game/player/aura_effect.gd` (`AuraEffect`, the world aura, PBZ-132; stages in `AuraLook`) through `PlayerCharacter.set_aura`; HUD in `HudStatus` (the streak bar, PBZ-131) and `HitFeedbackView` (tier announcements, first-person edge glow); Combat's `_kill_parts` (bounty); `ScoreLedger.host_note_aura` (best tier); sounds `aura_up`, `aura_major`. Values: BalanceConfig `aura_*` (BALANCE.md §8).
 
 **Rules (host-authoritative):**
 - Units come only from the actor's own valid combat achievements, read from its score events: enemy hit, headshot bonus, double and triple hit milestones, direct or environmental elimination, objective removal (PBZ-108), double and triple kill bonuses. Never from a shutdown bounty (no recursion), objective occupancy, loot, friendly boosts or the double headshot bonus (BALANCE.md §8 lists no aura for it). Each score event counts once (monotonic event ids). An actor counting down to its respawn gains nothing (a late ring-out credit after its own death).
@@ -573,10 +573,10 @@ Each peer computes it; nothing extra is sent. A rider's state carries the arena 
 
 **Announcements (every peer, `Auras.tier_changed`):** a tier increase is announced to the player itself ("FANTASTIC!", sound `aura_up`), and from `aura_global_announcement_tier` (Super Strong Man!) to everyone ("ANN: SUPER STRONG MAN!", sound `aura_major`), as the most important lines of the announcer (priority above any kill). One change that crosses several thresholds announces only the highest. A client's first publication after joining or reconnecting restores silently.
 
-**Presentation (placeholders until the aura effects of PBZ-132 and the audio of PBZ-149):**
-- world: other players' characters carry an additive, unshaded glow (`AuraGlow`) in their colour drifting to gold with the tier, larger, brighter and pulsing faster at each tier; a second outer shell from Super Strong Man!, brief lightning flickers from Super Strong Man 3!, a white core at Super God Man! (team colours stay readable through it);
-- first person: a subtle glow at the screen's edges (within 7 % of the screen, never near the crosshair), stronger with the tier;
-- HUD: the aura line under the score ("Fantastic!  14/22", the next threshold; "Super God Man!  120").
+**Presentation (final sounds with the audio of PBZ-149):**
+- world (PBZ-132, presentation.md "Power auras"): other players' characters carry their stage's flames, glow, swirls, sparkles, lifted rocks, lightning and halo (`AuraEffect`), burning around the silhouette, never over it (team colours stay readable); a tier increase flares;
+- first person: a subtle glow at the screen's edges (within 7 % of the screen, never near the crosshair) in the stage's colour, stronger with the tier, flaring at an increase, with sparkles inside the side bands from Fantastic!;
+- HUD (PBZ-131): STREAK in the score plate with the tier, a bar toward the next tier and "14/22 TO MAJESTIC!" ("120 · TOP TIER").
 
 **Authority and replication:** GameSystem, reliable: `{n serial, e last applied event, a {user: units}}` at once for a tier change, otherwise at most every 100 ms (`PUBLISH_INTERVAL_MS`). Validation refuses out-of-range headers, malformed ids and units outside 0..2^20. Clients ignore older publications and follow a new host from its first one.
 

@@ -44,7 +44,7 @@ Project setting `game/player_config` selects the resource. PBZ-014: speeds, acce
 
 ## Aura (PBZ-058)
 
-`PlayerCharacter.set_aura(tier)` (called by `Auras` on every peer, also when a character spawns) shows the placeholder world aura on other players' characters: an `AuraGlow` child ("Aura") of additive unshaded shells in the player's colour drifting to gold, stronger per tier (match.md "Power aura and bounty"). The owner's own character shows none (first person: HUD edge glow). Cosmetic only: no collision, shadow or gameplay effect. `aura_tier` holds the tier shown.
+`PlayerCharacter.set_aura(tier)` (called by `Auras` on every peer, also when a character spawns) shows the world aura on other players' characters: an `AuraEffect` child ("Aura") with the tier's flames, glow, swirls, sparkles, rocks, lightning and halo (PBZ-132, presentation.md "Power auras"; match.md "Power aura and bounty"); the character's own materials are never changed. The owner's own character shows none (first person: HUD edge glow). Cosmetic only: no collision, shadow or gameplay effect. `aura_tier` holds the tier shown.
 
 ## Nameplates (v1.1.0 Task 11; `game/player/nameplate/`)
 The registered player name above other players' characters; identification only (never health, ranks or other combat data; MFT template rule, archived `docs/archive/mft-1.1.0/CLAUDE.md` §5). The earlier prohibition of nameplates was removed in v1.1.0.

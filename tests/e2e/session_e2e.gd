@@ -4932,6 +4932,11 @@ func _client_chains() -> bool:
 	while (_ledger_signature() != signature or _aura_signature() != aura_signature) and Time.get_ticks_msec() < deadline:
 		await get_tree().process_frame
 	_log("chains: my ledger %s" % _ledger_signature())
+	# PBZ-132 (UI-07): the host's character on this peer shows the host's replicated aura tier.
+	if not await _step("chains: the host's character shows its aura tier (%d)" % Auras.tier_of(host), func() -> bool:
+			var effect := proxy.get_node_or_null("Aura") as AuraEffect
+			var shown := effect.tier if effect != null and not effect.is_queued_for_deletion() else 0
+			return shown == Auras.tier_of(host) and proxy.aura_tier == Auras.tier_of(host), 5): return false
 	_mark("chains_report", "%s|%s|%d|%s|%s|%d/%d|%s|%d" % [",".join(PackedStringArray(kills)), ",".join(PackedStringArray(deaths)), int(Combat.stats.bad_announcements),
 		_ledger_signature(), ",".join(PackedStringArray(feedback_lines)), int(CombatFeedback.stats.duplicates), int(CombatFeedback.stats.bad), _aura_signature(),
 		my_tier_ups[0]])

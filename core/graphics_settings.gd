@@ -15,17 +15,28 @@ extends RefCounted
 ## Outlines (PBZ-083): the stylized outline pass (OutlinePass) follows `graphics/outlines` itself:
 ## Low uses depth edges only, Medium and above add normal creases.
 ## Portal views (PBZ-103): PortalViews reads `graphics/portal_views` every frame (portal_views()).
+## Effects (PBZ-132, ART_DIRECTION.md §12 "bounded particle, decal and aura budgets per quality
+## level"): `graphics/effects` scales the auras' particles, lifted rocks and lightning (effects());
+## an aura applies the level at its next tier change.
 
 const DEFAULT_PRESET := "medium"
 const PRESETS := {
 	low = {"graphics/shadow_quality": "low", "graphics/anti_aliasing": "off", "graphics/ambient_occlusion": "off", "graphics/bloom": false,
-		"graphics/outlines": "low", "graphics/portal_views": "low"},
+		"graphics/outlines": "low", "graphics/portal_views": "low", "graphics/effects": "low"},
 	medium = {"graphics/shadow_quality": "medium", "graphics/anti_aliasing": "off", "graphics/ambient_occlusion": "off", "graphics/bloom": false,
-		"graphics/outlines": "high", "graphics/portal_views": "medium"},
+		"graphics/outlines": "high", "graphics/portal_views": "medium", "graphics/effects": "medium"},
 	high = {"graphics/shadow_quality": "high", "graphics/anti_aliasing": "msaa2", "graphics/ambient_occlusion": "medium", "graphics/bloom": true,
-		"graphics/outlines": "high", "graphics/portal_views": "high"},
+		"graphics/outlines": "high", "graphics/portal_views": "high", "graphics/effects": "high"},
 	ultra = {"graphics/shadow_quality": "ultra", "graphics/anti_aliasing": "msaa4", "graphics/ambient_occlusion": "high", "graphics/bloom": true,
-		"graphics/outlines": "high", "graphics/portal_views": "high"},
+		"graphics/outlines": "high", "graphics/portal_views": "high", "graphics/effects": "high"},
+}
+## PBZ-132: effect budgets per `graphics/effects` level: the share of each aura stage's particles
+## (AuraLook), of its lifted rocks, the lightning's rate, and the first-person sparkles at the
+## screen's edges.
+const EFFECTS := {
+	low = {particles = 0.35, rocks = 0.0, lightning = 0.5, screen_sparkles = 0},
+	medium = {particles = 0.65, rocks = 0.5, lightning = 1.0, screen_sparkles = 6},
+	high = {particles = 1.0, rocks = 1.0, lightning = 1.0, screen_sparkles = 12},
 }
 ## PBZ-103 (PROCEDURAL_GENERATION.md §7 "Cap recursive render depth, visible portal camera count and
 ## render resolution through graphics settings", PERF-02; generation.md "Portal views"): live views
@@ -99,6 +110,16 @@ static func sync_preset() -> void:
 
 
 ## PBZ-103: the portal view values of the current `graphics/portal_views` level, with `level`.
+## PBZ-132: the budgets of the current `graphics/effects` level (EFFECTS) with its name as `level`.
+static func effects() -> Dictionary:
+	var key := str(Settings.get_setting("graphics/effects"))
+	if not EFFECTS.has(key):
+		key = "medium"
+	var values: Dictionary = (EFFECTS[key] as Dictionary).duplicate()
+	values.level = key
+	return values
+
+
 static func portal_views() -> Dictionary:
 	var key := str(Settings.get_setting("graphics/portal_views"))
 	if not PORTAL_VIEWS.has(key):

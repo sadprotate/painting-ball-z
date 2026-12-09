@@ -6,7 +6,8 @@ extends Control
 ## PBZ-058: aura tiers: the local player's own increases ("FANTASTIC!") and, from Super Strong Man!,
 ## every player's ("ANN: SUPER STRONG MAN!") as the most important lines (only the highest newly
 ## reached tier of one change), with their sounds; a subtle glow at the screen's edges in first person
-## while the local player has an aura (never near the crosshair).
+## while the local player has an aura (never near the crosshair); PBZ-132: in the stage's colour
+## with a flare at a tier increase and sparkles inside the side bands.
 ## PBZ-131 (UI-05): the arcade presentation:
 ##   - hitmarkers that differ in shape as well as colour (UIPalette HIT_*): body short white ticks;
 ##     headshot longer gold ticks with cardinal marks; kill long red strokes in a ring with a burst of
@@ -41,6 +42,10 @@ const MARKER_PUNCH_MS := 90.0
 const MARKER_PUNCH := 0.4
 const BURST_RAYS := 8
 const STRIPE_WIDTH := 260.0
+## PBZ-058/132: the first-person aura bands' depth (share of the shorter side) and the flare of a
+## tier increase.
+const EDGE_SHARE := 0.07
+const EDGE_BURST_SEC := 0.6
 ## Room left free on each side of the banner for HudStatus's plates (their width and margins).
 const SIDE_CLEARANCE := 250.0
 const MIN_TITLE_SIZE := 24
@@ -68,6 +73,7 @@ var _tier_lines: Array[Dictionary] = []  # PBZ-058: {text, sub, priority, sound}
 var _shown := ""  # the announcement on the banner, for the punch
 var _shown_repeats := 1
 var _aim_aids := true
+var _edge_burst_until := 0.0  # PBZ-132: seconds (ticks) when the own tier-up flare ends
 var _punch: Tween
 
 
@@ -113,6 +119,7 @@ func _on_tier_changed(user: String, tier: int, previous: int) -> void:
 	var title := Auras.tier_name(tier).to_upper()
 	var major := Auras.is_global(tier)
 	if user == Session.local_user_id():
+		_edge_burst_until = Time.get_ticks_msec() * 0.001 + EDGE_BURST_SEC  # PBZ-132: the edges flare
 		_tier_lines.append({text = title, sub = "", priority = 10 + tier, sound = &"aura_major" if major else &"aura_up"})
 	elif major:
 		_tier_lines.append({text = "%s: %s" % [FeedbackAnnouncer.name_of(user), title], sub = "", priority = 10 + tier, sound = &"aura_major"})
@@ -297,20 +304,24 @@ func _burst(c: Vector2, left: float, color: Color) -> void:
 		_stroke(c + d * (30.0 + 16.0 * travel), c + d * (36.0 + 22.0 * travel), 2.0, color, left)
 
 
-## PBZ-058: the first-person aura: soft bands at the screen's edges in the aura's colour, stronger
-## with the tier and slowly pulsing; they fade to nothing within 7 % of the screen from each edge.
+## PBZ-058: the first-person aura: soft bands at the screen's edges, stronger with the tier and
+## slowly pulsing; they fade to nothing within EDGE_SHARE of the screen from each edge. PBZ-132: in the
+## stage's colour (AuraLook; the rainbow stage cycles), flaring for EDGE_BURST_SEC when the local
+## player reaches a higher tier, with sparkles rising inside the side bands from Fantastic! (count
+## from the Effects level). Nothing is drawn nearer the centre than the bands: aiming stays clear.
 func _draw_aura_edges() -> void:
 	var me := Session.local_user_id()
 	var tier := Auras.tier_of(me) if me != "" else 0
 	if tier <= 0:
 		return
+	var sec := Time.get_ticks_msec() * 0.001
 	var t := float(tier)
-	var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.001 * TAU * (0.5 + 0.15 * t))
-	var skin: Variant = Groups.skin_color(me)
-	var color := (skin as Color if skin is Color else UIPalette.TEXT).lerp(AuraGlow.GOLD, clampf(t / 7.0, 0.0, 0.85))
-	var outer := Color(color, (0.04 + 0.018 * t) * (0.75 + 0.25 * pulse))
+	var pulse := 0.5 + 0.5 * sin(sec * TAU * (0.5 + 0.15 * t))
+	var color := AuraLook.edge_color(tier, sec)
+	var burst := clampf(_edge_burst_until - sec, 0.0, EDGE_BURST_SEC) / EDGE_BURST_SEC
+	var outer := Color(color, minf(0.5, (0.04 + 0.018 * t) * (0.75 + 0.25 * pulse) + 0.3 * burst))
 	var inner := Color(color, 0.0)
-	var band := minf(size.x, size.y) * 0.07
+	var band := minf(size.x, size.y) * EDGE_SHARE
 	var w := size.x
 	var h := size.y
 	for quad: Array in [[Vector2(0, 0), Vector2(w, 0), Vector2(w - band, band), Vector2(band, band)],
@@ -323,6 +334,25 @@ func _draw_aura_edges() -> void:
 			var at_edge := p.x == 0.0 or p.y == 0.0 or p.x == w or p.y == h
 			colors.append(outer if at_edge else inner)
 		draw_polygon(points, colors)
+	if tier < BalanceIds.AuraTier.FANTASTIC:
+		return
+	var sparkle := Color(AuraLook.stage(tier).inner, 0.0)
+	for p in edge_sparkles(size, sec, int(GraphicsSettings.effects().screen_sparkles)):
+		var fade := 1.0 - absf(p.y / h * 2.0 - 1.0)  # brightest halfway up
+		draw_circle(p, 2.0, Color(sparkle, 0.55 * fade))
+
+
+## PBZ-132: sparkle positions inside the left and right edge bands of a `view` sized screen at
+## time `sec` (rising, looping), `count` of them.
+static func edge_sparkles(view: Vector2, sec: float, count: int) -> PackedVector2Array:
+	var band := minf(view.x, view.y) * EDGE_SHARE
+	var out := PackedVector2Array()
+	for i in count:
+		var across := band * (0.15 + 0.6 * fmod(i * 0.618, 1.0))
+		var x := across if i % 2 == 0 else view.x - across
+		var y := view.y * (1.0 - fmod(sec * (0.18 + 0.04 * (i % 3)) + i * 0.173, 1.0))
+		out.append(Vector2(x, y))
+	return out
 
 
 ## Four diagonal strokes from radius `inner` to `outer`, outlined.

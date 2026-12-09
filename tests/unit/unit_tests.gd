@@ -14604,3 +14604,107 @@ func test_arcade_feedback() -> void:
 	Session.roster = saved_roster
 	F._forget()
 	F.sent_log.clear()
+
+
+## PBZ-132 (UI-07, GAME.md 5, ART_DIRECTION.md 10): aura stages and effects. Eight stages, Normal
+## empty, each more spectacular than the last (taller or equal flames, more sparks, a larger glow;
+## flames from Fantastic!, swirls from Majestic!, rocks from Super Strong Man!, lightning from Super
+## Strong Man 3!, halo and rainbow only at Super God Man!); the aura shaders compile; an effect per
+## tier builds its stage's parts within the effects budget, casts no shadow and has no collision;
+## Low has fewer sparkles and no rocks; lightning builds bolts; a tier increase flares; Normal
+## empties it; a remote character gets the effect through set_aura with its own materials untouched,
+## the local character none; the first-person sparkles stay inside the edge bands.
+func test_aura_effects() -> void:
+	var T := BalanceIds.AuraTier
+	var stages := AuraLook.STAGES
+	var growing := stages.size() == T.size() and stages[0].is_empty()
+	var features := true
+	for tier in range(1, stages.size()):
+		var s: Dictionary = stages[tier]
+		if tier >= 2:
+			var a: Dictionary = stages[tier - 1]
+			growing = growing and float(s.flame) >= float(a.flame) and int(s.sparks) > int(a.sparks) and float(s.glow) > float(a.glow) and float(s.width) >= float(a.width)
+		features = (features and (float(s.flame) > 0.0) == (tier >= T.FANTASTIC) and (int(s.swirls) > 0) == (tier >= T.MAJESTIC)
+			and (int(s.rocks) > 0) == (tier >= T.SUPER_STRONG_MAN) and (float(s.lightning) > 0.0) == (tier >= T.SUPER_STRONG_MAN_3)
+			and bool(s.halo) == (tier == T.SUPER_GOD_MAN) and (float(s.rainbow) > 0.0) == (tier == T.SUPER_GOD_MAN))
+	check(growing and features, "auras look: eight stages, each more spectacular than the last, features from their tiers")
+	var uniforms := func(path: String) -> Array:
+		return (load(path) as Shader).get_shader_uniform_list().map(func(u: Dictionary) -> String: return str(u["name"]))
+	var flame_u: Array = uniforms.call("res://game/player/aura_flame.gdshader")
+	var ring_u: Array = uniforms.call("res://game/player/aura_ring.gdshader")
+	var spark_code := (load("res://game/player/aura_spark.gdshader") as Shader).code
+	check("color_outer" in flame_u and "rainbow" in flame_u and "mode" in ring_u and "spin" in ring_u and "blend_add" in spark_code,
+		"auras look: the flame, ring and sparkle shaders compile (%s; %s)" % [flame_u, ring_u])
+	var high: Dictionary = GraphicsSettings.EFFECTS.high
+	var low: Dictionary = GraphicsSettings.EFFECTS.low
+	var holder := Node3D.new()
+	add_child(holder)
+	var fx := AuraEffect.new()
+	holder.add_child(fx)
+	var wrong := PackedStringArray()
+	for tier in range(1, stages.size()):
+		fx.setup(tier, 1.8, high)
+		var s := AuraLook.stage(tier)
+		var ok := (fx.ground != null and (fx.flame != null) == (float(s.flame) > 0.0) and fx.swirls.size() == int(s.swirls)
+			and fx.sparks != null and fx.sparks.amount == int(s.sparks) and (fx.rocks != null) == (int(s.rocks) > 0)
+			and (fx.bolts != null) == (float(s.lightning) > 0.0) and (fx.halo != null) == bool(s.halo))
+		for child in fx.get_children():
+			ok = ok and child is GeometryInstance3D and (child as GeometryInstance3D).cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ok = ok and fx.find_children("*", "CollisionObject3D", true, false).is_empty()
+		if not ok:
+			wrong.append(str(tier))
+	fx._build_bolts()
+	var bolts_built := fx._bolt_mesh.get_surface_count() == 1
+	fx.setup(T.SUPER_GOD_MAN, 1.8, low)
+	var low_ok := fx.sparks.amount < int(stages[T.SUPER_GOD_MAN].sparks) and fx.sparks.amount > 0 and fx.rocks == null
+	fx.setup(T.UNSTOPPABLE, 1.8, high)
+	var lower_burst := fx._burst
+	fx.setup(T.SUPER_STRONG_MAN, 1.8, high)
+	var higher_burst := fx._burst
+	fx.setup(T.NORMAL, 1.8, high)
+	await get_tree().process_frame
+	check(wrong.is_empty() and bolts_built and low_ok and is_zero_approx(lower_burst) and is_equal_approx(higher_burst, 1.0) and fx.get_child_count() == 0,
+		"auras look: every stage's parts with the budget, no shadow or collision (wrong at %s); bolts %s; Low lighter %s; a rise flares (%.2f, %.2f); Normal empty (%d)"
+		% [", ".join(wrong), bolts_built, low_ok, lower_burst, higher_burst, fx.get_child_count()])
+	holder.queue_free()
+	# On characters: remote gets the effect, the local one none; the character's materials are untouched.
+	var scene := load("res://game/player/player.tscn") as PackedScene
+	var remote := scene.instantiate() as PlayerCharacter
+	remote.setup("aura-remote", false)
+	add_child(remote)
+	var meshes_before := PackedStringArray()
+	for mesh: MeshInstance3D in remote.find_children("*", "MeshInstance3D", true, false):
+		meshes_before.append("%s %s" % [mesh.name, mesh.material_override])
+	remote.set_aura(T.SUPER_STRONG_MAN_3)
+	var effect := remote.get_node_or_null("Aura") as AuraEffect
+	var meshes_after := PackedStringArray()
+	for mesh: MeshInstance3D in remote.find_children("*", "MeshInstance3D", true, false):
+		if not effect.is_ancestor_of(mesh):
+			meshes_after.append("%s %s" % [mesh.name, mesh.material_override])
+	var shown := effect != null and effect.tier == T.SUPER_STRONG_MAN_3 and effect.bolts != null
+	remote.set_aura(T.NORMAL)
+	await get_tree().process_frame
+	var cleared := remote.get_node_or_null("Aura") == null
+	var local := scene.instantiate() as PlayerCharacter
+	local.setup("aura-local", true, PlayerConfig.load_default())
+	local.input.scripted = true
+	add_child(local)
+	local.set_aura(T.SUPER_GOD_MAN)
+	check(shown and meshes_after == meshes_before and cleared
+		and local.get_node_or_null("Aura") == null and local.aura_tier == T.SUPER_GOD_MAN,
+		"auras look: a remote character shows its aura without recolouring, Normal removes it, the local character has none (%s, %s, %s; %s, %s)"
+		% [shown, meshes_after == meshes_before, cleared, local.get_node_or_null("Aura") == null, local.aura_tier])
+	remote.queue_free()
+	local.queue_free()
+	await get_tree().process_frame
+	var view := Vector2(1152, 648)
+	var band := minf(view.x, view.y) * HitFeedbackView.EDGE_SHARE
+	var inside := true
+	var points := PackedVector2Array()
+	for sec in [0.0, 0.7, 3.3, 11.9]:
+		points.append_array(HitFeedbackView.edge_sparkles(view, sec, int(high.screen_sparkles)))
+	for p in points:
+		inside = inside and (p.x <= band or p.x >= view.x - band) and p.y >= 0.0 and p.y <= view.y
+	check(inside and points.size() == 4 * int(high.screen_sparkles) and HitFeedbackView.edge_sparkles(view, 0.0, int(low.screen_sparkles)).is_empty()
+		and AuraLook.edge_color(T.SUPER_GOD_MAN, 0.0) != AuraLook.edge_color(T.SUPER_GOD_MAN, 1.0) and AuraLook.edge_color(T.FANTASTIC, 0.0) == stages[T.FANTASTIC].outer,
+		"auras look: first-person sparkles stay inside the side bands; Low has none; the edge takes the stage's colour (rainbow cycles)")

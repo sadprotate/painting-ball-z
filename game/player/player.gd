@@ -82,7 +82,7 @@ var spawn_protected := false
 var _shell: MeshInstance3D
 ## PBZ-058: the aura tier shown (Auras); cosmetic only.
 var aura_tier := 0
-var _aura: AuraGlow
+var _aura: AuraEffect
 var camera_rig: PlayerCamera
 ## Name above the character (null when nameplates are disabled, player.md "Nameplates").
 var nameplate: Nameplate
@@ -462,8 +462,9 @@ func set_protected(on: bool) -> void:
 		_shell = null
 
 
-## PBZ-058: the power aura's tier (Auras, every peer): a placeholder glow around other players'
-## characters (AuraGlow; the owner sees its own aura on the HUD). Cosmetic only.
+## PBZ-058: the power aura's tier (Auras, every peer); PBZ-132: the aura effect around other players'
+## characters (AuraEffect, AuraLook; the owner sees its own aura as the HUD's edge glow). Cosmetic
+## only: the character's own colours are never changed.
 func set_aura(tier: int) -> void:
 	aura_tier = tier
 	if is_local:
@@ -474,11 +475,10 @@ func set_aura(tier: int) -> void:
 			_aura = null
 		return
 	if _aura == null:
-		_aura = AuraGlow.new()
+		_aura = AuraEffect.new()
 		_aura.name = "Aura"
 		add_child(_aura)
-	var color: Variant = Groups.skin_color(user_id)
-	_aura.setup(tier, color if color is Color else Color(1, 1, 1), config.standing_height if config != null else 1.8)
+	_aura.setup(tier, config.standing_height if config != null else 1.8)
 
 
 ## PBZ-053: respawning (Respawns) on every peer: no collision with other characters, which pass

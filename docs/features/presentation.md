@@ -173,6 +173,46 @@ godot --headless --path . -s tools/art/build_theme.gd -- --profile=dev8 --provid
 
 **Outstanding checks:** PBZ-131: the feedback as drawn by the GPU and its feel under fire (marker punch, bursts, banner timing) NOT RUN headless; readability and feel: HUMAN TEST REQUIRED (UI-05). Final sounds and announcer voices: PBZ-148, PBZ-149.
 
+## Power auras (PBZ-132)
+
+**Purpose (GAME.md §5, ART_DIRECTION.md §10, UI-07; reference `concept_art/Power-up.png`):** the seven aura stages, each more spectacular than the last, on other players' characters, and a subtle first-person version for the local player. Purely cosmetic (match.md "Power aura and bounty": nothing gameplay reads the aura; the unit test scans the sources).
+
+**Stages (`AuraLook.STAGES`, `game/player/aura_look.gd`; colours from the concept sheet):**
+| Tier | Look |
+| --- | --- |
+| Impressive! | light-blue sparkles rising at the feet, a faint glow disc; no flames |
+| Fantastic! | cyan flames |
+| Majestic! | taller violet flames, one energy swirl |
+| Unstoppable! | gold flames pulsing hard, two swirls |
+| Super Strong Man! | large gold flames, two swirls, rocks lifted from the ground |
+| Super Strong Man 3! | a pink-orange storm with lightning and rocks |
+| Super God Man! | the largest flames, cycling through the rainbow, a halo above the head, lightning, rocks, three swirls |
+Flame height (share of the character's height), width, sparkle count and glow radius never shrink from one stage to the next.
+
+**World effect (`AuraEffect`, `game/player/aura_effect.gd`, child "Aura" of another player's `PlayerCharacter` through `set_aura`):**
+- Flames: a quad through the character's centre turning about its vertical axis to face the camera (`aura_flame.gdshader`): flame tongues rise from the feet, tallest in the middle, flicker and sway, bright at the edges and translucent inside, with streaks running up. The character's visible surface is always nearer than the quad, so the flames burn around and behind the silhouette and never over it: team colours and the outline stay readable. One shared material per tier; a per-character `seed` keeps them out of step.
+- A glow disc at the feet and energy swirls round the body (`aura_ring.gdshader`, flat quads, arcs sweeping round).
+- Sparkles (GPU particles, a four-pointed star shader `aura_spark.gdshader`) rising from a ring at the feet; rocks (particles of small prisms) lifted slowly around the feet from Super Strong Man!: no arena geometry moves or breaks.
+- Lightning (Super Strong Man 3!, Super God Man!): two or three jagged bolts flashing round the body for 0.12 s, built facing the camera.
+- Halo (Super God Man!): a bright torus above the head, bobbing and turning.
+- A tier increase flares the flames and sends the glow ring out from the feet (0.6 s).
+- All additive and unshaded, no shadows, no collision; the character's own materials are never changed.
+
+**First person (`HitFeedbackView`):** the edge bands of PBZ-058 (outer 7 % of the screen) take the stage's colour (the rainbow stage cycles), flare for 0.6 s when the local player reaches a higher tier, and from Fantastic! show a few sparkles rising inside the left and right bands. Nothing is drawn nearer the centre: aiming stays clear. The local character carries no world aura.
+
+**Budgets (`graphics/effects`, settings_ui.md "Graphics"; `GraphicsSettings.EFFECTS`):** Low: 35 % of each stage's sparkles, no rocks, half the lightning, no screen sparkles; Medium: 65 %, half the rocks, 6 screen sparkles; High: all (at most 48 sparkles and 12 rocks per aura). Read when a tier is set. Eight Super God Man! auras on High: 8 flame quads, 32 ring quads, 384 sparkles, 96 rocks.
+
+**Tests:**
+- Unit `test_aura_effects`: eight stages, each more spectacular, features from their tiers; the flame, ring and sparkle shaders compile in the headless renderer (it reports shader errors: a deliberately broken shader was rejected while checking this); an effect per tier builds its stage's parts with the budget, casts no shadow and has no collision; Low has fewer sparkles and no rocks; lightning builds bolts; a rise flares, a lower tier does not; Normal empties it; a remote character shows the effect through `set_aura` with its own materials unchanged and loses it at Normal; the local character has none; first-person sparkles stay inside the side bands, Low has none; edge colours per stage. `test_auras` (cosmetic contract) unchanged and passing.
+- E2E `chains` (ENet pair): the host's character on the client shows the host's replicated tier (tier 2 at the end of the run).
+
+**Decisions:** PBZ-132:
+- Flames as a camera-facing quad through the body rather than a shell around it: the anime silhouette of the concept sheet, no flames over the character (team colours readable), and one quad per character.
+- Rocks are particles near the feet, never arena pieces (ART_DIRECTION.md: "Lifted rocks are particles, never terrain destruction").
+- A new Effects graphics setting (Low/Medium/High, part of the presets) rather than tying auras to another option: later effects (decals, PBZ-137) can share it.
+
+**Outstanding checks:** PBZ-132: the auras as drawn by the GPU, their look against the concept sheet and readability of team colours inside them are NOT RUN (headless only while the owner uses this PC); the cost of eight Super God Man! auras is measured with the dense-effects profile (PBZ-159); look and first-person comfort: HUMAN TEST REQUIRED (UI-07).
+
 **Decisions:** PBZ-128: one panel stays the scoreboard and the management screen (GAME.md: "Tab becomes the scoreboard plus accessible player/team management"); the statistic columns appear only during a match so the lobby list stays short; the round's values are shown with the cycle's in tooltips because the round decides the map winner, and map wins are always the cycle's.
 
 **Decisions:** PBZ-127: the in-match menu keeps its inherited name in the bindings ("Pause Menu") but its title says "Match Menu" and that the match keeps running, since nothing pauses (SES-12).
@@ -184,6 +224,7 @@ godot --headless --path . -s tools/art/build_theme.gd -- --profile=dev8 --provid
 | Asset | Origin | Licence |
 | --- | --- | --- |
 | `game/look/*.gdshader`, biome palettes (`BiomeLooks`) | Written for Painting Ball Z during PBZ-083 (no external sources, no textures) | Project-owned |
+| `game/player/aura_*.gdshader`, aura stages (`AuraLook`) | Written for Painting Ball Z during PBZ-132 from the owner's concept sheet's stage colours (no external sources, no textures) | Project-owned |
 | `ui/branding/pbz_logo.png` | Cleaned, resized copy of the owner's `concept_art/Logo.png` (owner-supplied branding, 2026-12-07) made by `tools/art/make_logo.py` (PBZ-124) | Owner's branding |
 | `ui/branding/pbz_icon.png`, `ui/branding/pbz_icon.ico` | Drawn by `tools/art/make_icon.py` after the owner's logo (PBZ-124) | Project-owned |
 | `ui/theme/fonts/pbz_display.ttf` ("PBZ Display") | Original typeface drawn and written by `tools/art/make_font.py` (PBZ-124) | Project-owned |

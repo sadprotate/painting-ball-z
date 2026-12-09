@@ -129,6 +129,10 @@ static func _graphics(s: Node) -> void:
 	s.define({id = "graphics/portal_views", category = c, label = "Portal Views", default = preset_default.call("graphics/portal_views"),
 		options = ["off", "low", "medium", "high"], option_labels = ["Off", "Low", "Medium", "High"],
 		help = "How many portals show the view through them at once, and how sharp. Off shows coloured surfaces only.", apply = sync})
+	# PBZ-132: particle budgets of auras and effects (GraphicsSettings.effects()).
+	s.define({id = "graphics/effects", category = c, label = "Effects", default = preset_default.call("graphics/effects"),
+		options = ["low", "medium", "high"], option_labels = ["Low", "Medium", "High"],
+		help = "Particles, lifted rocks and lightning of power auras. Low costs less.", apply = sync})
 	# Extension points, hidden in MFT (no textured content; materials use no anisotropic filter):
 	# a game with textures shows them with Settings.set_hidden(id, false) (Batch 05 Task 21).
 	s.define({id = "graphics/texture_quality", category = c, label = "Texture Quality", default = "high",

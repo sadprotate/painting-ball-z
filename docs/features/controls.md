@@ -14,7 +14,7 @@ Gameplay code reads only Input Map action names, never physical keys or buttons.
 | `crouch` | Left Ctrl | B | crouch (Hold/Toggle) |
 | `fire` | Left mouse button | Right trigger (RT) | automatic fire while held, group Combat (PBZ-030, equipment.md "Firing"); a fire input still held when gameplay resumes (the click that captures the mouse, a trigger held while a menu closes) waits for a release |
 | `reload` | R | Y | refills the hopper (one reload per press; ignored while reloading or with a full hopper), group Combat (PBZ-033, equipment.md "Reload") |
-| `interact` | E | X | interact (test-fixture props, signs and switches until Painting Ball Z interactions; hold for intercoms) |
+| `interact` | E | X | interact (test-fixture props, signs and switches; hold for intercoms). PBZ-127: not listed on the Keybinds or Controller page (Painting Ball Z has no interaction key; loot, refills and portals work by touch) |
 | `chat_open` | Enter | D-pad Left | opens text chat |
 | `player_management` | Tab | View | Player Stats & Management |
 | `toggle_diagnostics` | F3 | D-pad Down | F3 overlay (context GLOBAL) |

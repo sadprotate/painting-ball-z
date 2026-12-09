@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`126/177 completed | 71.2% | 0 in progress | 0 blocked | 51 pending | human validation pending: 99 tasks`
+`127/177 completed | 71.8% | 0 in progress | 0 blocked | 50 pending | human validation pending: 100 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 126 | |
+| Completed | 127 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 51 | Includes deferred tasks |
+| Pending (remaining) | 50 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 99 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
-| Automated test failures open | 0 | |
-| Overall completion | 71.2% | |
+| Human validation pending | 100 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Automated test failures open | 1 | `ui_layout_probe`: the F3 diagnostics panel is taller than the screen at every window shape (7 of 133 checks; found by PBZ-127's first headless run; fixed by PBZ-152, see Known issues) |
+| Overall completion | 71.8% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M08 |
-| Current task | PBZ-127 |
-| Last completed task | PBZ-126 |
-| Next eligible task | PBZ-127 |
+| Current task | PBZ-128 |
+| Last completed task | PBZ-127 |
+| Next eligible task | PBZ-128 |
 | Latest checkpoint commit | M06 checkpoint (recorded with PBZ-113; regression on `fa1403d`, pushed with PBZ-112 at `ef37335`; Milestones "M06") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -55,11 +55,11 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M05 | Procedural generation foundation | 20 | 20 | 100.0% |
 | M06 | Hazards, portals and objectives | 19 | 19 | 100.0% |
 | M07 | Multiplayer recovery and integration | 12 | 12 | 100.0% |
-| M08 | Presentation, art and interface | 21 | 2 | 9.5% |
+| M08 | Presentation, art and interface | 21 | 3 | 14.3% |
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **126** | **71.2%** |
+| **Total** | | **177** | **127** | **71.8%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -202,7 +202,7 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-123 | M07 | PBZ-122 | NET-13 | completed | ENet session_ui, session_private, admin, vote, groups PASS on the run branch; unit test_management_controller PASS (180/180): no voice transport or controls, every administration control in the focus chain; lobby code audit: no PBZ reader | `75a89de` | input_gate_probe chat-versus-fire/reload/dodge checks NOT RUN (windowed); real EOS chat/kick/vote kick and physical controller on the Tab panel: HUMAN TEST REQUIRED |
 | PBZ-124 | M08 | PBZ-123 | UI-01 | completed | Logo (owner's Logo.png cleaned, 1280 px transparent), vector icon (six sizes, export .ico), original PBZ Display TTF (58 glyphs) and generated pbz_theme.tres; unit test_pbz_branding PASS (glyphs, transparency, paths, variations, focus ring, WCAG contrast), unit 181/181, compile 278/278; Windows export OK (icon embedded, no concept art), exported smoke exit 0 | `1200b1c` | In-game render of theme, menu logo and boot splash NOT RUN (headless only); look and readability (UI-01): HUMAN TEST REQUIRED |
 | PBZ-126 | M08 | PBZ-124 | UI-01, UI-03 | completed | Main menu (logo + large slanted buttons left, player card, version strip; slide/fade entrance), host, join, progress and lobby reskinned with UIKit title strokes, MainMenuButton/AccentButton/StripPanel, colour chips (roster, team/colour choices), drawn MenuBackdrop; unit test_menu_screens PASS (variations, contrast, chips, no own colours, main-menu layout at 16:9/21:9/4:3, focus, entrance, lobby chips and status colours); unit 182/182, compile 281/281. Headless ui_layout_probe: after the M07 regression (shared ENet port) | `407198d` | In-game render of the reskinned screens NOT RUN (headless only); look, feel and controller use (UI-01, UI-03): HUMAN TEST REQUIRED |
-| PBZ-127 | M08 | PBZ-126 | UI-01, UI-12, SES-12 | pending | — | — | — |
+| PBZ-127 | M08 | PBZ-126 | UI-01, UI-12, SES-12 | completed | Settings (painted title, SideTab categories, Save accented, rows fade in), in-match menu ('Match Menu', match keeps running, Resume accented) and dialogs reskinned; UIKit.scrim; interact binding and voice wording hidden; unit test_settings_and_match_menu PASS, unit 183/183, compile 281/281; menu_live_probe 10/10 (SES-12: timer, physics, no pause, input gated); headless ui_layout_probe 126 PASS, 7 FAIL all F3 diagnostics overflow (pre-existing, open for PBZ-152) | (this commit) | In-game render NOT RUN (headless only); look and controller use (UI-01): HUMAN TEST REQUIRED |
 | PBZ-128 | M08 | PBZ-127 | UI-01, NET-08 | pending | — | — | — |
 | PBZ-129 | M08 | PBZ-128 | UI-01, ECO-08 | pending | — | — | — |
 | PBZ-130 | M08 | PBZ-129 | UI-04 | pending | — | — | — |
@@ -401,6 +401,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-122 | NET-14, SES-11 | New `MatchCleanup.session_residue()` (F3 "out of a session"); unit `test_session_residue` PASS (unit 179/179); new ENet pair `abandon_gen` PASS twice: a client leaving mid-combat with a ball in the air (released on the host), the host abandoning, a cancel during LOADING, a rejoin to the lobby and a fresh match, nothing left on either peer. Existing coverage for failures and timeouts: `fail_gen`, `arena`, `session_ui`, `badproto`, `host_leave`, `host_crash`. Real EOS: HUMAN TEST REQUIRED. |
 | PBZ-123 | NET-13 | Inherited ENet `session_ui`, `session_private`, `admin`, `vote`, `groups` PASS on the run branch; unit `test_management_controller` PASS (unit 180/180; no voice transport or controls; every administration control in the focus chain); lobby code audit (no Painting Ball Z reader). `input_gate_probe` extended with chat versus fire, reload and dodge: NOT RUN (windowed; owner's PC in use). Real EOS and physical controller: HUMAN TEST REQUIRED. |
 | PBZ-124 | UI-01 | Logo (owner's `Logo.png` cleaned to 1280 px with transparency), icon (vector-drawn, six sizes, `.ico` in the export preset), original typeface PBZ Display (TrueType written by script, 58 glyphs) and the shared theme (`pbz_theme.tres` built by script). Unit `test_pbz_branding` PASS (characters, transparency, paths outside `concept_art/`, type variations, focus ring, WCAG contrast); unit 181/181, compile 278/278. Windows export OK: six icon images inside `PBZ.exe`, pack without concept art or the MFT theme, exported smoke exit 0. In-game render of the theme, logo and boot splash NOT RUN (headless only). |
+| PBZ-127 | UI-01, UI-12, SES-12 | Unit `test_settings_and_match_menu` PASS (SideTab contrast in every state; settings painted title, one SideTab per category with only the open one pressed, Save accented, rows faded in, switching; match menu title and accented, focused Resume; no own colours in settings, match menu, dialogs; `interact` not listed but still bound; no voice or microphone wording in visible settings; Voice hidden); unit 183/183, compile 281/281. `menu_live_probe` (headless, ENet) 10/10 PASS: with the in-match menu and settings open for 3 s the tree is not paused, time scale 1, the round timer counted 3002 ms in 3002 ms, physics 180/180 steps, match live, input blocked, allowed again after closing. Headless `ui_layout_probe` (first headless run; 7 window shapes): every screen including the reskinned main menu, settings categories, exit dialog, host, join, loading, lobby, player management and match HUD PASS (126 checks); 7 FAIL, all the F3 diagnostics panel taller than the screen (pre-existing; open, PBZ-152). In-game render NOT RUN (headless only). |
 
 ## Technical decisions
 
@@ -534,6 +535,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-124 | The display face is a TrueType outline font written by script instead of the bitmap atlas ART_DIRECTION §15.5 suggested (crisp at every size, Godot outlines and shadows; still original and scripted). The logo is the owner's own branding cleaned, the icon redrawn from it (the logo's "Z" is fused with its neighbours). The theme is generated by `tools/art/build_theme.gd`; its text contrast is checked against WCAG by a unit test. MFT's icon and grey theme removed. |
 | PBZ-125 | Local reordering (CLAUDE.md §2.2; ART_DIRECTION §8 provides for it): the animated main-menu background is built from the character and environment kits, so PBZ-125 runs after PBZ-133 and PBZ-180 (before PBZ-138); PBZ-126 follows PBZ-124 directly (the menu reskin does not need the background). Scope unchanged. |
 | PBZ-126 | Colour chips (16 px, dark border, beside the name) replace MFT's archived grayscale rule in the lobby roster and team/colour choices. A drawn 2D sky backdrop (`MenuBackdrop`) sits under every out-of-match screen and later under PBZ-125's live scene. The big-button variation is `MainMenuButton` because `MenuButton` is a Godot class (its styles would have reached the lobby's Invite… menus). The palette moved to `UIPalette` (`ui/theme/ui_palette.gd`), read by the theme script and the screens. `ui_layout_probe` runs headless (root viewport sizes) so layouts are checked without a window. |
+| PBZ-127 | Hidden as unsupported: the `interact` binding (no interaction key in Painting Ball Z; still bound for the template fixtures) and the voice/microphone wording of two audio help texts; other visible settings were checked to be applied. The in-match menu is titled "Match Menu" and says the match keeps running (nothing pauses: SES-12 measured by the new headless `menu_live_probe`). One `UIKit.scrim` dim layer for overlays. The F3 diagnostics overflow found by the first headless layout run is left to PBZ-152, whose task is to rework the F3 content. |
 
 ## Outstanding questions
 
@@ -559,6 +561,7 @@ The PBZ-00 owner questions were answered on 2026-12-07 (`docs/run/PREPARATION.md
 | A unit-test helper aborted silently: PBZ-096's `_features_problem` hit a GDScript runtime error on a feature kind it did not know, so its later checks never ran and the test still passed | `test_gen_features` coverage between PBZ-096 and PBZ-097 | Resolved by PBZ-097: helper fixed (platform records measured by their path), and the unit runner now fails any test during which a GDScript runtime error occurs (a `Logger` counts them) |
 | `tools/gen_sweep.gd` (a `-s` script) prints compile errors for autoload names (`Builds`, `WorldSync`) before it runs, through the launch pad → surface library → player dependency chain (PBZ-096) | Developer sweep output only | Harmless and documented (generation.md "Sweep tool"): the sweep runs and reports normally |
 | STATUS "Current milestone" stayed M04 from the M03 checkpoint to PBZ-097 (the ledger tool kept the task fields but not this one) | Progress header only; counters, ledger and milestone table were right | Resolved by PBZ-098: `tools/run_ledger.py` now sets it to the current task's milestone on every update |
+| F3 diagnostics panel taller than the screen (`ui_layout_probe` 7 FAIL, every window shape: the panel grew with the M03–M07 system lines and the PBZ-124 theme's larger panel margins; the font already shrinks to its 11 px minimum) | Diagnostics readability (developer overlay only) | Open, automated failure: fixed by PBZ-152 (F3 rework) |
 
 ## Human validation pending
 

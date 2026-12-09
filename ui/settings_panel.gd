@@ -11,6 +11,8 @@ extends Control
 ## moment later; Save Settings writes and validates now and reports the real result.
 ## LB/RB (ui_category_prev/next) switch categories; Escape/B or Back closes. Opening settings never
 ## pauses the game or the multiplayer session.
+## PBZ-127: painted title, SideTab category buttons (the open one gold), Save Settings accented, the
+## page's rows fading in when a category opens; dim layer from UIKit.scrim.
 
 signal closed
 
@@ -45,6 +47,7 @@ var _feedback_left := 0.0
 var _feedback_error := false
 var _rows: Dictionary = {}  # setting id -> {row, control, value_label, help}
 var _test_banner: Label
+var _page_tween: Tween
 # Voice page (only while it is shown)
 var _meter: ProgressBar
 var _meter_label: Label
@@ -61,15 +64,12 @@ var _controller_label: Label
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	var dim := ColorRect.new()
-	dim.color = Color(0, 0, 0, 0.6)
-	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	add_child(dim)
+	UIKit.scrim(self)
 	var box := UIKit.centered_panel(self, Vector2.ZERO, UIKit.SPACING)
 	_window = box.get_parent()
 	_fit_window()
 	get_viewport().size_changed.connect(_fit_window)
-	box.add_child(UIKit.label("Settings", &"HeaderLabel"))
+	box.add_child(UIKit.title_block("Settings"))
 	var body := UIKit.hbox(UIKit.SPACING * 2)
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	box.add_child(body)
@@ -101,7 +101,7 @@ func _ready() -> void:
 	UIKit.expand(_feedback)
 	footer.add_child(_feedback)
 	footer.add_child(UIKit.button("Reset Defaults", _reset_category, &"click"))
-	footer.add_child(UIKit.button("Save Settings", _save, &"none"))
+	footer.add_child(UIKit.accent(UIKit.button("Save Settings", _save, &"none")))
 	footer.add_child(UIKit.button("Back", _close, &"back"))
 	box.add_child(footer)
 	_build_sidebar()
@@ -132,6 +132,7 @@ func _build_sidebar() -> void:
 	var group := ButtonGroup.new()
 	for c in Settings.visible_categories():
 		var tab := UIKit.button(c.label, show_category.bind(c.id), &"select")
+		tab.theme_type_variation = &"SideTab"
 		tab.toggle_mode = true
 		tab.button_group = group
 		tab.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -167,6 +168,9 @@ func show_category(id: String) -> void:
 	_update_dynamic()
 	_refresh_voice()
 	_scroll.scroll_vertical = 0
+	if _page_tween:
+		_page_tween.kill()
+	_page_tween = UIKit.reveal(self, _page.get_children(), 0.015)
 
 
 func _builtin_section(id: String) -> Callable:

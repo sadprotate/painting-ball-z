@@ -42,7 +42,9 @@ static var actions: Array[Dictionary] = [
 	{id = &"look_right", label = "Look Right", group = "Camera", hold = true, keyboard = false, stick = "look"},
 	{id = &"fire", label = "Fire", group = "Combat", hold = true},  # PBZ-030: left mouse / right trigger, held = automatic fire
 	{id = &"reload", label = "Reload", group = "Combat"},  # PBZ-033: R / Y, one reload per press
-	{id = &"interact", label = "Interact / Pick Up", group = "Actions", hold = true},
+	# PBZ-127: Painting Ball Z has no interaction key (loot, refills and portals work by touch,
+	# GAME.md); the action stays bound for the template test fixtures but is not listed.
+	{id = &"interact", label = "Interact / Pick Up", group = "Actions", hold = true, keyboard = false, controller = false},
 	{id = &"chat_open", label = "Text Chat", group = "Communication"},
 	{id = &"player_management", label = "Player Stats & Management", group = "Interface"},
 	{id = &"toggle_diagnostics", label = "Diagnostics", group = "Interface", context = Context.GLOBAL},

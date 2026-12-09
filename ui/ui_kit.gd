@@ -19,6 +19,10 @@ const FOCUS_MARK := "› "  ## shown before a row's name while its control has k
 const SWATCH_SIZE := 16  ## colour chips in lists and option buttons
 const REVEAL_STEP := 0.045  ## seconds between controls fading in when a screen opens
 const REVEAL_SEC := 0.22
+## Dim layer strengths behind overlays (UIKit.scrim): the in-match menu lets the match show
+## through, settings and dialogs dim more.
+const SCRIM_MENU := 0.5
+const SCRIM_WINDOW := 0.62
 
 
 ## A rebindable action that closes a menu (pause_menu, interact, player_management). Menus read it
@@ -144,17 +148,27 @@ static func swatch(color: Color) -> Texture2D:
 
 ## Entrance animation: the controls fade in one after another, `step` seconds apart. The tween
 ## belongs to `host`, so it ends with the screen.
-static func reveal(host: Node, controls: Array, step: float = REVEAL_STEP) -> void:
+static func reveal(host: Node, controls: Array, step: float = REVEAL_STEP) -> Tween:
 	var items: Array[CanvasItem] = []
 	for c: Variant in controls:
 		if c is CanvasItem and is_instance_valid(c):
 			items.append(c)
 	if items.is_empty():
-		return
+		return null
 	var tween := host.create_tween().set_parallel(true)
 	for i in items.size():
 		items[i].modulate.a = 0.0
 		tween.tween_property(items[i], "modulate:a", 1.0, REVEAL_SEC).set_delay(i * step)
+	return tween
+
+
+## Full-screen dim layer behind an overlay (PBZ-127), in the palette's ink at `strength`.
+static func scrim(parent: Control, strength: float = SCRIM_WINDOW) -> ColorRect:
+	var dim := ColorRect.new()
+	dim.color = Color(UIPalette.SCRIM, strength)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	parent.add_child(dim)
+	return dim
 
 
 static func expand(control: Control, vertical: bool = false) -> Control:

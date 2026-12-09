@@ -20,6 +20,8 @@ const DISABLED_BG := Color("262c52")
 const DISABLED_TEXT := Color("7c84aa")
 const READY := Color("6df29a")        ## "Ready" and success text (always with a word, never colour alone)
 const AWAY := Color("ffb347")         ## "Away" and attention text
+## Dim layer behind overlays (menus, settings, dialogs) at UIKit's strengths.
+const SCRIM := Color("0d0f26")
 
 ## Menu backdrop sky, top to bottom (Main Menu.png: a bright sky above a cloud sea, darkened toward
 ## the bottom so panels and text stay readable).

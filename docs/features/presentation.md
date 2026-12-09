@@ -115,12 +115,21 @@ godot --headless --path . -s tools/art/build_theme.gd -- --profile=dev8 --provid
 
 **Tests:**
 - Unit `test_menu_screens`: the new variations (built-in `MenuButton` unstyled), contrast ≥ 4.5:1 of accent text (normal and pressed), main-menu button text and dim text on a strip over the brightest sky; chips cached with a dark border; fixed splashes; the seven screen scripts contain no colour, style or font code; main menu: column at its margin after the slide, every button large and left-aligned and fully faded in with both cards, focus on a usable button, buttons/player card/footer inside the screen and apart at 16:9, 21:9 and 4:3; host: the title stroke painted in, Create Lobby the one accented button and focused; progress: the busy stroke running; lobby (three sample players, team colours on, the local player ready, one away): team colour chips on the player and team cells and in the team choices, "Ready" green and "Away" amber, the accent moved from Unready to Start Match. PASS. Full unit 182/182, compile 281/281.
-- `ui_layout_probe` now also runs headless (no window opens; the root viewport takes each size): see the PBZ-126 row of `docs/run/STATUS.md` for the result.
+- `ui_layout_probe` now also runs headless (no window opens; the root viewport takes each size): see the PBZ-127 row of `docs/run/STATUS.md` for the result.
+- PBZ-127: unit `test_settings_and_match_menu` (SideTab contrast ≥ 4.5 in every state; settings: painted title, one SideTab per visible category, only the open one pressed, Save Settings accented, rows faded in, switching moves the gold; match menu: painted title saying the match keeps running, Resume accented and focused; no own colours in the three overlay scripts; unsupported options hidden, see settings_ui.md "Settings window") PASS. SES-12: `menu_live_probe` (testing_diagnostics.md).
+
+**Settings window, in-match menu and dialogs (PBZ-127):**
+- `UIKit.scrim(parent, strength)`: the dim layer behind every overlay in the palette's ink (`SCRIM_MENU` 0.5 for the in-match menu so the match shows through, `SCRIM_WINDOW` 0.62 for settings and dialogs); the overlays draw no colours themselves.
+- Settings: painted "Settings" title; categories as `SideTab` buttons (slanted, navy with a blue edge, blue when hovered, the open category gold with dark text); Save Settings accented; when a category opens its rows fade in one after another (0.015 s apart; a newer category stops the previous fade). Everything else (window size, rows, focus marks, LB/RB, bindings, feedback) is the inherited settings window.
+- In-match menu (Escape, the "Pause Menu" binding): painted title "Match Menu" with "The match keeps running while this menu is open."; Resume accented and focused; the rest inherited (Players, Settings, lobby code, Leave Match, Exit Game); fades in.
+- Dialogs (`ModalDialog`: confirmations, leave, exit, reset): painted title.
 
 **Decisions:** PBZ-126:
 - Colour chips replace MFT's grayscale rule (archived template history): team colours are part of Painting Ball Z's presentation (GAME.md), always next to the name.
 - The 2D backdrop is part of the menu identity now and stays under PBZ-125's live scene (and behind the host, join and lobby screens), so menus never show a flat colour.
 - No reduced-motion option exists; the menu motions are short (≤ 0.45 s) one-time entrances and a slow drift, and nothing flashes.
+
+**Decisions:** PBZ-127: the in-match menu keeps its inherited name in the bindings ("Pause Menu") but its title says "Match Menu" and that the match keeps running, since nothing pauses (SES-12).
 
 **Outstanding checks:** in-game render of the reskinned screens (the backdrop, strokes, chips and animations as drawn by the GPU) is NOT RUN (headless runs only while the owner uses this PC); look, feel and controller use: HUMAN TEST REQUIRED (UI-01, UI-03).
 

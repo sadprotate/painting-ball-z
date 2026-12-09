@@ -14080,3 +14080,78 @@ func test_menu_screens() -> void:
 	Groups.teams = saved.teams
 	Groups.config.teams_enabled = saved.enabled
 	Groups.config.color_override = saved.override
+
+
+## PBZ-127 (UI-01, UI-12, SES-12): the reskinned settings window, in-match menu and dialogs, and the
+## hidden unsupported options. SideTab variation (the open category gold with dark text, readable
+## in every state); settings: painted title, every category a SideTab with only the open one
+## pressed, Save Settings accented, the page's rows fading in; in-match menu: painted title saying
+## the match keeps running, Resume accented and focused; dialogs: painted title; the three overlay
+## scripts draw no colours of their own (UIKit.scrim). Unsupported: no interaction key on the
+## Keybinds or Controller page (the action stays bound for the test fixtures), no voice or
+## microphone wording in any visible setting's label or help, the Voice category hidden.
+func test_settings_and_match_menu() -> void:
+	var theme := ThemeDB.get_project_theme()
+	var ratios := [
+		_contrast(theme.get_color("font_color", "SideTab"), (theme.get_stylebox("normal", "SideTab") as StyleBoxFlat).bg_color),
+		_contrast(theme.get_color("font_hover_color", "SideTab"), (theme.get_stylebox("hover", "SideTab") as StyleBoxFlat).bg_color),
+		_contrast(theme.get_color("font_pressed_color", "SideTab"), (theme.get_stylebox("pressed", "SideTab") as StyleBoxFlat).bg_color),
+		_contrast(theme.get_color("font_hover_pressed_color", "SideTab"), (theme.get_stylebox("hover_pressed", "SideTab") as StyleBoxFlat).bg_color)]
+	check(theme.get_type_variation_base(&"SideTab") == &"Button" and (theme.get_stylebox("pressed", "SideTab") as StyleBoxFlat).bg_color == UIPalette.GOLD
+		and ratios.all(func(r: float) -> bool: return r >= 4.5), "settings: SideTab variation, the open category gold, text contrast ≥ 4.5 in every state (%s)" % str(ratios))
+	var holder := Control.new()
+	holder.size = Vector2(1152, 648)
+	add_child(holder)
+	var panel := SettingsPanel.new()
+	holder.add_child(panel)
+	await get_tree().create_timer(0.6).timeout
+	var tabs: Array = panel._tabs.values()
+	var pressed := tabs.filter(func(t: Button) -> bool: return t.button_pressed)
+	var all_side := tabs.all(func(t: Button) -> bool: return t.theme_type_variation == &"SideTab" and t.toggle_mode)
+	var save := panel.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.text == "Save Settings")
+	var stripes := panel.find_children("*", "PaintStripe", true, false)
+	var rows_shown := panel._page.get_children().all(func(c: Node) -> bool: return not (c is CanvasItem) or is_equal_approx((c as CanvasItem).modulate.a, 1.0))
+	check(tabs.size() == Settings.visible_categories().size() and all_side and pressed.size() == 1 and pressed[0] == panel._tabs[panel.current_category]
+		and save.size() == 1 and (save[0] as Button).theme_type_variation == &"AccentButton" and stripes.size() == 1 and rows_shown,
+		"settings: painted title, %d SideTab categories with only the open one pressed, Save Settings accented, rows faded in" % tabs.size())
+	panel.show_category("audio")
+	await get_tree().create_timer(0.5).timeout
+	check(panel._tabs["audio"].button_pressed and not panel._tabs[Settings.visible_categories()[0].id].button_pressed
+		and panel._page.get_children().all(func(c: Node) -> bool: return not (c is CanvasItem) or is_equal_approx((c as CanvasItem).modulate.a, 1.0)),
+		"settings: switching category moves the gold to it and its rows fade in")
+	panel.queue_free()
+	var menu := EscapeMenu.new()
+	holder.add_child(menu)
+	await get_tree().create_timer(0.6).timeout
+	var resume := menu.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.text == "Resume")
+	var subtitle := menu.find_children("*", "Label", true, false).filter(func(l: Label) -> bool: return l.text.contains("keeps running"))
+	check(resume.size() == 1 and (resume[0] as Button).theme_type_variation == &"AccentButton" and get_viewport().gui_get_focus_owner() == resume[0]
+		and subtitle.size() == 1 and menu.find_children("*", "PaintStripe", true, false).size() == 1,
+		"match menu: painted title saying the match keeps running, Resume accented and focused")
+	menu.queue_free()
+	var dialog_source := FileAccess.get_file_as_string("res://ui/modal_dialog.gd")
+	var own_colours := PackedStringArray()
+	for path in ["res://ui/settings_panel.gd", "res://ui/escape_menu.gd", "res://ui/modal_dialog.gd"]:
+		if FileAccess.get_file_as_string(path).contains("Color("):
+			own_colours.append(path.get_file())
+	check(own_colours.is_empty() and dialog_source.contains("UIKit.title_block(title)"),
+		"overlays: settings, match menu and dialogs use UIKit.scrim and the palette, dialogs a painted title (%s)" % ", ".join(own_colours))
+	# Unsupported options hidden.
+	var listed := PackedStringArray()
+	for controller in [false, true]:
+		for def in InputActions.listed(controller):
+			listed.append(str(def.id))
+	var voice_words := PackedStringArray()
+	for category: Dictionary in Settings.visible_categories():
+		for id in Settings.ids_in(category.id):
+			if not Settings.is_visible(id):
+				continue
+			var def := Settings.definition(id)
+			var text := (str(def.get("label", "")) + " " + str(def.get("help", ""))).to_lower()
+			if text.contains("voice") or text.contains("microphone"):
+				voice_words.append(id)
+	check(not listed.has("interact") and InputMap.has_action(&"interact") and not InputMap.action_get_events(&"interact").is_empty()
+		and voice_words.is_empty() and not Settings.visible_categories().any(func(c: Dictionary) -> bool: return c.id == "voice"),
+		"settings: no interaction key listed (still bound for fixtures), no voice or microphone wording in visible settings (%s), Voice category hidden" % ", ".join(voice_words))
+	holder.queue_free()
+	await get_tree().process_frame

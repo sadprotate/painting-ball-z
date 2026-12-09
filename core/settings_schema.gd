@@ -142,12 +142,13 @@ static func _audio(s: Node) -> void:
 	s.define({id = "audio/output_device", category = c, label = "Output Device", default = AudioManager.OUTPUT_DEFAULT,
 		choices = func() -> Array: return Array(AudioServer.get_output_device_list()),
 		visible = func() -> bool: return AudioServer.get_output_device_list().size() > 1,
-		help = "Voices play on this device too.",
+		help = "Voices play on this device too." if Product.voice_enabled() else "",  # PBZ-127: no voice in Painting Ball Z
 		apply = func(v: String) -> void: Audio.apply_output_device(v)})
 	for entry: Dictionary in AudioManager.VOLUME_SETTINGS:
 		AudioManager.define_volume(s, entry.bus, entry.label, entry.category)
 	s.define({id = "audio/mute_unfocused", category = c, label = "Mute When Unfocused", default = false,
-		help = "Silences all game sound, voices included, while another window is active. Your microphone is not affected.",
+		help = "Silences all game sound, voices included, while another window is active. Your microphone is not affected." \
+			if Product.voice_enabled() else "Silences all game sound while another window is active.",  # PBZ-127
 		apply = func(_v: bool) -> void: Audio.refresh_focus_mute()})
 
 

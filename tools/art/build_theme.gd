@@ -9,7 +9,8 @@ extends SceneTree
 ## Type variations used by UIKit and the screens keep their names (TitleLabel, HeaderLabel,
 ## SectionLabel, DimLabel, FeedbackLabel, HudLabel); PBZ-126 adds MainMenuButton (large main-menu
 ## buttons with a gold edge bar), AccentButton (a screen's primary action, paint-orange) and
-## StripPanel (small dark strips over the menu backdrop).
+## StripPanel (small dark strips over the menu backdrop); PBZ-127 adds SideTab (the settings
+## categories: the selected one gold, like the tabs).
 
 const OUT := "res://ui/theme/pbz_theme.tres"
 const DISPLAY_FONT := "res://ui/theme/fonts/pbz_display.ttf"
@@ -182,6 +183,20 @@ func _buttons(t: Theme, display: Font) -> void:
 	for color: String in ["font_color", "font_hover_color", "font_focus_color", "font_pressed_color", "font_hover_pressed_color",
 			"icon_normal_color", "icon_hover_color", "icon_focus_color"]:
 		t.set_color(color, "AccentButton", INK)
+	# PBZ-127: settings category buttons (toggle buttons in a group): the selected one gold.
+	t.set_type_variation("SideTab", "Button")
+	_button_styles(t, "SideTab", BUTTON_SKEW)
+	var side_normal := t.get_stylebox("normal", "SideTab") as StyleBoxFlat
+	side_normal.border_color = BLUE_EDGE
+	var side_hover := t.get_stylebox("hover", "SideTab") as StyleBoxFlat
+	side_hover.bg_color = BLUE_EDGE
+	side_hover.border_color = GOLD
+	var side_selected := (t.get_stylebox("hover", "Button") as StyleBoxFlat).duplicate() as StyleBoxFlat
+	t.set_stylebox("pressed", "SideTab", side_selected)
+	t.set_stylebox("hover_pressed", "SideTab", side_selected)
+	t.set_color("font_hover_color", "SideTab", TEXT)
+	for color: String in ["font_pressed_color", "font_hover_pressed_color"]:
+		t.set_color(color, "SideTab", INK)
 	# Values (resolutions, devices, names) keep the body font: it has every symbol.
 	_button_styles(t, "OptionButton", 0.0)
 	t.set_color("font_hover_color", "OptionButton", INK)

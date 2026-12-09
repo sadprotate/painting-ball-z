@@ -16718,37 +16718,56 @@ func test_player_outlines() -> void:
 	await get_tree().process_frame
 
 
-## PBZ-144 (UI-09, GAME.md §15, ART_DIRECTION.md §11): the original music. The menu, lobby and two
-## combat tracks are in the library as looping OGG Vorbis of about a minute; the template's sine-pad
-## loop is gone; the director picks menu music around the menus, lobby music in the lobby and the
-## match load, combat music in combat (alternating by round) and endless play, and nothing in the
-## other match phases (PBZ-145); a change reaches the audio manager once.
+## PBZ-144, PBZ-145 (UI-09, GAME.md §15, ART_DIRECTION.md §11): the original music. Nine tracks
+## are in the library as looping OGG Vorbis (menu, lobby, two combat tracks, cinematic, round
+## results, shop, victory, endless); the template's sine-pad loop is gone; the director picks menu
+## music around the menus, lobby music in the lobby and the match start, the cinematic for each
+## round's load, overview and countdown, combat music alternating by round, the round results,
+## shop, victory and endless tracks in their phases, never silence; a change reaches the audio
+## manager once.
 func test_music() -> void:
-	var ids: Array[StringName] = [MusicDirector.MENU, MusicDirector.LOBBY]
+	var ids: Array[StringName] = [MusicDirector.MENU, MusicDirector.LOBBY, MusicDirector.CINEMATIC,
+		MusicDirector.ROUND_RESULTS, MusicDirector.SHOP, MusicDirector.VICTORY, MusicDirector.ENDLESS]
 	ids.append_array(MusicDirector.COMBAT)
 	var wrong := PackedStringArray()
 	for id in ids:
 		var stream := Audio.library.get_stream(id)
 		var ogg := stream as AudioStreamOggVorbis
-		if ogg == null or not ogg.loop or ogg.get_length() < 40.0 or ogg.get_length() > 70.0:
+		if ogg == null or not ogg.loop or ogg.get_length() < 10.0 or ogg.get_length() > 70.0:
 			wrong.append("%s (%s, %s)" % [id, stream, ogg.get_length() if ogg else -1.0])
-	check(wrong.is_empty() and Audio.library.menu_music == Audio.library.get_stream(MusicDirector.MENU)
+	var distinct := {}
+	for id in ids:
+		distinct[Audio.library.get_stream(id)] = true
+	check(wrong.is_empty() and distinct.size() == ids.size() and Audio.library.menu_music == Audio.library.get_stream(MusicDirector.MENU)
 		and Audio.library.menu_music.resource_path.ends_with("music/menu_theme.ogg")
 		and not FileAccess.file_exists("res://assets/audio/music/menu_loop.wav"),
-		"music: menu, lobby and two combat tracks in the library, looping OGG of about a minute; the template loop is gone (wrong: %s)" % ", ".join(wrong))
+		"music: nine distinct tracks in the library, looping OGG of 10-70 s; the template loop is gone (wrong: %s)" % ", ".join(wrong))
 	var S := Session.State
 	var P := PhaseMachine.Phase
 	var menus := [S.MAIN_MENU, S.DISCOVERY, S.CREATING, S.JOINING, S.LEAVING, S.FAILED].all(
 		func(state: int) -> bool: return MusicDirector.track_for(state, P.NONE, 0) == MusicDirector.MENU)
 	var lobby := [S.LOBBY, S.STARTING, S.LOADING].all(
 		func(state: int) -> bool: return MusicDirector.track_for(state, P.NONE, 0) == MusicDirector.LOBBY)
-	var quiet := [P.NONE, P.LOADING, P.OVERVIEW, P.COUNTDOWN, P.RESULTS, P.SHOP, P.CYCLE_RESULTS].all(
-		func(phase: int) -> bool: return MusicDirector.track_for(S.ACTIVE, phase, 3) == &"")
+	var cinematic := [P.NONE, P.LOADING, P.OVERVIEW, P.COUNTDOWN].all(
+		func(phase: int) -> bool: return MusicDirector.track_for(S.ACTIVE, phase, 3) == MusicDirector.CINEMATIC)
+	var phases := (MusicDirector.track_for(S.ACTIVE, P.RESULTS, 3) == MusicDirector.ROUND_RESULTS
+		and MusicDirector.track_for(S.ACTIVE, P.SHOP, 3) == MusicDirector.SHOP
+		and MusicDirector.track_for(S.ACTIVE, P.CYCLE_RESULTS, 10) == MusicDirector.VICTORY
+		and MusicDirector.track_for(S.ACTIVE, P.ENDLESS, 4) == MusicDirector.ENDLESS
+		and MusicDirector.track_for(S.ACTIVE, P.ENDLESS, 5) == MusicDirector.ENDLESS)
 	var rounds := [MusicDirector.track_for(S.ACTIVE, P.COMBAT, 1), MusicDirector.track_for(S.ACTIVE, P.COMBAT, 2),
-		MusicDirector.track_for(S.ACTIVE, P.COMBAT, 3), MusicDirector.track_for(S.ACTIVE, P.ENDLESS, 4)]
-	check(menus and lobby and quiet and rounds[0] != rounds[1] and rounds[0] == rounds[2] and rounds[3] in MusicDirector.COMBAT
-		and MusicDirector.COMBAT.has(rounds[0]) and MusicDirector.COMBAT.has(rounds[1]),
-		"music director: menu music around the menus, lobby music in the lobby and the match load, combat music alternating by round and in endless play, silence in the other phases until PBZ-145 (%s)" % [rounds])
+		MusicDirector.track_for(S.ACTIVE, P.COMBAT, 3)]
+	var silent := PackedStringArray()
+	for state in S.values():
+		for phase in P.values():
+			if MusicDirector.track_for(state, phase, 1) == &"":
+				silent.append("%s/%s" % [S.keys()[state], P.keys()[phase]])
+	check(menus and lobby and cinematic and phases and rounds[0] != rounds[1] and rounds[0] == rounds[2]
+		and MusicDirector.COMBAT.has(rounds[0]) and MusicDirector.COMBAT.has(rounds[1]) and silent.is_empty(),
+		"music director: menu, lobby, cinematic (load, overview, countdown), combat alternating by round (%s), round results, shop, victory and endless in their phases; nothing silent (%s)" % [rounds, ", ".join(silent)])
+	check(MusicDirector.FADE_SEC.get(MusicDirector.VICTORY, 9.0) < 0.5 and MusicDirector.FADE_SEC.get(MusicDirector.ROUND_RESULTS, 9.0) < 0.5
+		and float(MusicDirector.VOLUME_DB.get(MusicDirector.ENDLESS, 0.0)) < 0.0 and float(MusicDirector.VOLUME_DB.get(MusicDirector.SHOP, 0.0)) < 0.0,
+		"music director: results start on their first beat (short fades); endless and shop music sit under the effects")
 	var saved_state := Session.state
 	var saved_music := Audio.current_music()
 	Session.state = S.LOBBY

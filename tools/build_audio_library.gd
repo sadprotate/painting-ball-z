@@ -37,6 +37,12 @@ const SINGLE := {
 	&"lobby_music": "music/lobby_theme.ogg",
 	&"combat_music_a": "music/combat_a.ogg",
 	&"combat_music_b": "music/combat_b.ogg",
+	# PBZ-145: phase music.
+	&"cinematic_music": "music/cinematic.ogg",
+	&"round_results_music": "music/round_results.ogg",
+	&"shop_music": "music/shop_theme.ogg",
+	&"victory_music": "music/victory.ogg",
+	&"endless_music": "music/endless.ogg",
 }
 const MENU_MUSIC := "music/menu_theme.ogg"
 

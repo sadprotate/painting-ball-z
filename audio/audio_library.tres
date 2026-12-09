@@ -35,6 +35,11 @@
 [ext_resource type="AudioStream" path="res://assets/audio/music/lobby_theme.ogg" id="25_eg01u"]
 [ext_resource type="AudioStream" path="res://assets/audio/music/combat_a.ogg" id="26_m1mco"]
 [ext_resource type="AudioStream" path="res://assets/audio/music/combat_b.ogg" id="27_f0ujs"]
+[ext_resource type="AudioStream" path="res://assets/audio/music/cinematic.ogg" id="28_ihyf1"]
+[ext_resource type="AudioStream" path="res://assets/audio/music/round_results.ogg" id="29_innq0"]
+[ext_resource type="AudioStream" path="res://assets/audio/music/shop_theme.ogg" id="30_diwbw"]
+[ext_resource type="AudioStream" path="res://assets/audio/music/victory.ogg" id="31_r5d5r"]
+[ext_resource type="AudioStream" path="res://assets/audio/music/endless.ogg" id="32_62dba"]
 
 [resource]
 script = ExtResource("1")
@@ -53,11 +58,13 @@ extra = Dictionary[StringName, AudioStream]({
 &"ball_impact_metal": ExtResource("8_86pxo"),
 &"ball_pickup": ExtResource("4_ssafa"),
 &"ball_throw": ExtResource("5_oqhk4"),
+&"cinematic_music": ExtResource("28_ihyf1"),
 &"combat_music_a": ExtResource("26_m1mco"),
 &"combat_music_b": ExtResource("27_f0ujs"),
 &"door_close": ExtResource("12_m1mco"),
 &"door_open": ExtResource("11_eg01u"),
 &"emitter_hum": ExtResource("15_7cl0v"),
+&"endless_music": ExtResource("32_62dba"),
 &"flashlight_click": ExtResource("14_5xlbu"),
 &"hit_body": ExtResource("18_0qo07"),
 &"hit_head": ExtResource("19_ni27t"),
@@ -70,7 +77,10 @@ extra = Dictionary[StringName, AudioStream]({
 &"land_concrete": ExtResource("1_fmk5k"),
 &"land_metal": ExtResource("2_jyhnp"),
 &"lobby_music": ExtResource("25_eg01u"),
+&"round_results_music": ExtResource("29_innq0"),
+&"shop_music": ExtResource("30_diwbw"),
 &"step_concrete": ExtResource("16_ihyf1"),
 &"step_metal": ExtResource("17_innq0"),
-&"switch_click": ExtResource("13_f0ujs")
+&"switch_click": ExtResource("13_f0ujs"),
+&"victory_music": ExtResource("31_r5d5r")
 })

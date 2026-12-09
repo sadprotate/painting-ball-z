@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PBZ-144: Painting Ball Z's original music, synthesized from code and encoded with FFmpeg.
+"""PBZ-144, PBZ-145: Painting Ball Z's original music, synthesized from code, encoded with FFmpeg.
 
 Every sound is computed here (numpy, scipy): drums from noise and pitch sweeps, distorted
 power-chord "guitars" from detuned saw stacks through a waveshaper and a cabinet filter, bass,
@@ -236,6 +236,77 @@ def riser(seconds, rng):
     x = highpass(rng.standard_normal(n), 500) * ramp ** 2
     sweep = np.sin(2.0 * np.pi * np.cumsum(200.0 + 1800.0 * ramp ** 2) / SR) * ramp ** 3 * 0.25
     return (x * 0.25 + sweep) * gate(n, 0.01, 0.02)
+
+
+def ensemble(notes, beats, beat, rng, attack=0.02, release=0.08, cutoff=2400.0, staccato=False):
+    """String-section-like ensemble (PBZ-145): four detuned saws per note, low-passed; staccato
+    notes die away quickly."""
+    n = samples(beats * beat + release)
+    x = np.zeros(n)
+    for v in notes:
+        for cents in (-11.0, -4.0, 3.0, 9.0):
+            x += saw(hz(v) * 2.0 ** (cents / 1200.0), n, rng.random())
+    x = lowpass(x / (len(notes) * 4.0), cutoff)
+    env = gate(n, attack, release)
+    if staccato:
+        env = env * decay(n, 0.09)
+    return x * env * 0.5
+
+
+def brass(note, beats, beat, rng, bright=2600.0):
+    """Brass-like section note (PBZ-145): detuned saws and a sub-octave square whose filter opens
+    as the note speaks."""
+    n = samples(beats * beat + 0.1)
+    f = hz(note)
+    x = saw(f, n, rng.random()) + saw(f * 1.004, n, rng.random()) + 0.4 * square(f * 0.5, n)
+    opening = 1.0 - np.exp(-times(n) / 0.07)
+    x = lowpass(x, 700.0) * (1.0 - opening) + lowpass(x, bright) * opening
+    return drive(x * 0.5, 1.8) * gate(n, 0.03, 0.09) * 0.4
+
+
+def epiano(notes, beats, beat, rng, length=0.9):
+    """Electric-piano-like chord (PBZ-145): frequency-modulated sines whose bell partial decays."""
+    held = min(beats * beat, 1.6)
+    n = samples(held + 0.15)
+    t = times(n)
+    index = 0.3 + 2.2 * np.exp(-t / 0.08)
+    x = np.zeros(n)
+    for v in notes:
+        f = hz(v) * (1.0 + rng.uniform(-0.0008, 0.0008))
+        x += np.sin(2.0 * np.pi * f * t + index * np.sin(2.0 * np.pi * f * t))
+    env = decay(n, length) * gate(n, 0.003, 0.08)
+    cut = samples(held)
+    env[cut:] *= np.exp(-times(n - cut) / 0.05)
+    return x / len(notes) * env * 0.45
+
+
+def reese(note, beats, beat, rng, cutoff=520.0):
+    """Drum-and-bass "reese" bass (PBZ-145): two saws beating against each other over a sine sub."""
+    n = samples(beats * beat + 0.05)
+    f = hz(note)
+    x = saw(f * 2.0 ** (-14.0 / 1200.0), n, rng.random()) + saw(f * 2.0 ** (14.0 / 1200.0), n, rng.random())
+    x = lowpass(drive(lowpass(x * 0.5, cutoff * 2.5), 2.0), cutoff * 2.0) * 0.6 + 0.4 * sine(f, n)
+    return highpass(x, 32) * gate(n, 0.006, 0.05) * 0.45
+
+
+def taiko(rng, freq=72.0, length=0.6):
+    """Big low drum (PBZ-145): a falling sine body with a short skin slap."""
+    n = samples(length)
+    f = freq * (1.0 + 0.6 * np.exp(-times(n) / 0.015))
+    body = np.sin(2.0 * np.pi * np.cumsum(f) / SR) * decay(n, 0.28)
+    skin = bandpass(rng.standard_normal(n), 200, 2500) * decay(n, 0.03) * 0.5
+    return np.tanh((body + skin) * 1.6) * 0.85
+
+
+MAJOR = (0, 2, 4, 5, 7, 9, 11)
+
+
+def diatonic(note, steps, tonic):
+    """`note` moved `steps` degrees along the major scale of `tonic` (a third below: -2)."""
+    octave, pc = divmod(note - tonic, 12)
+    degree = max(i for i, step in enumerate(MAJOR) if step <= pc) + steps
+    o, d = divmod(degree, len(MAJOR))
+    return tonic + 12 * (octave + o) + MAJOR[d]
 
 
 # --- Song: buses, timing, mixing, mastering ---------------------------------------------------------
@@ -652,11 +723,336 @@ def combat_b():
         ducked=("bass",), duck_depth=0.35)
 
 
+def cinematic():
+    """"Showdown Horizon" (PBZ-145): the round's load, map overview and countdown. 140 BPM, D minor
+    (i-VI-iv-V). Taiko and a low string ostinato, a heroic brass call, then the full band climbing
+    to a held high A over a snare roll and a riser that hands over to the next loop or to combat."""
+    s = Song("cinematic", 140, 16, seed=545)
+    b = s.beat
+    rng = s.rng
+    chords = {  # bass, guitar, ostinato, pad
+        "Dm": (38, 50, 50, [50, 53, 57, 62]),
+        "Bb": (34, 46, 46, [46, 50, 53, 58]),
+        "Gm": (43, 43, 55, [50, 55, 58, 62]),
+        "A": (45, 45, 57, [49, 52, 57, 61]),
+        "C": (36, 48, 48, [48, 52, 55, 60]),
+    }
+    prog = ["Dm", "Dm", "Bb", "Bb", "Gm", "Gm", "A", "A", "Dm", "Bb", "Gm", "A", "Bb", "C", "A", "A"]
+    big = taiko(np.random.default_rng(546)) * 0.55
+    low = highpass(taiko(np.random.default_rng(547), 62.0, 0.8), 45) * 0.55
+    for bar in range(16):
+        bass_note, gtr_root, ost, pad_notes = chords[prog[bar]]
+        if bar < 8:
+            for i, rel in enumerate((0, 0, 12, 0, 0, 12, 7, 12)):
+                s.play("strings", ensemble([ost + rel], 0.5, b, rng, 0.005, 0.05, 3600.0, True), bar, i * 0.5, -0.3 if i % 2 else 0.3)
+            s.play("bass", bass(bass_note, 4, b, drive_amount=1.8, cutoff=380.0, pluck_sec=0.3), bar, 0)
+        else:
+            for i in range(16):
+                rel = (0, 0, 12, 0, 7, 0, 12, 0)[i % 8]
+                s.play("strings", ensemble([ost + rel], 0.25, b, rng, 0.004, 0.04, 3800.0, True), bar, i * 0.25, -0.3 if i % 2 else 0.3)
+            for i in range(8):
+                s.play("bass", bass(bass_note, 0.5, b), bar, i * 0.5)
+            if bar < 14:
+                for pan in (-0.8, 0.8):
+                    s.play("guitar", guitar(gtr_root, 4, b, rng), bar, 0, pan, 0.8)
+            else:
+                for i in range(8 if bar == 14 else 4):
+                    for pan in (-0.8, 0.8):
+                        s.play("guitar", guitar(gtr_root, 0.5, b, rng, palm=True), bar, i * 0.5, pan, 0.8)
+                if bar == 15:
+                    for pan in (-0.8, 0.8):
+                        s.play("guitar", guitar(gtr_root, 2, b, rng), bar, 2, pan, 0.9)
+        s.play("pad", ensemble(pad_notes, 4, b, rng, 0.25, 0.4, 1900.0), bar, 0)
+
+    def br(note, beats):
+        return brass(note, beats, b, rng)
+
+    call = [(0, 62, 1.5), (1.5, 65, .5), (2, 67, 2), (4, 70, 1.5), (5.5, 69, .5), (6, 67, 2),
+            (8, 69, 3), (11, 64, 1), (12, 61, 4)]
+    anthem = [(0, 74, 2), (2, 72, 1), (3, 69, 1), (4, 70, 2), (6, 74, 1), (7, 77, 1), (8, 79, 3), (11, 77, 1),
+              (12, 76, 2), (14, 73, 2), (16, 74, 2), (18, 77, 2), (20, 79, 2), (22, 76, 2), (24, 81, 8)]
+    s.melody("brass", call, 4, br, 0.15)
+    s.melody("brass", [(o, n - 12, l) for o, n, l in call], 4, br, -0.15, 0.6)
+    s.melody("brass", anthem, 8, br, 0.15)
+    s.melody("brass", [(o, n - 12, l) for o, n, l in anthem], 8, br, -0.15, 0.6)
+
+    s.hit(s.kit.crash, 0, 0, 0.8)
+    for bar in range(0, 4):
+        s.hit(low, bar, 0, 1.0)
+        s.hit(big, bar, 1.5, 0.7, -0.2)
+        s.hit(big, bar, 3, 0.8, 0.2)
+    s.fill(3, 3.0)
+    for bar in range(4, 8):
+        for beat, sound, gain in ((0, low, 1.0), (0.75, big, 0.6), (1.5, big, 0.7), (2.5, low, 0.9), (3, big, 0.75), (3.5, big, 0.8)):
+            s.hit(sound, bar, beat, gain, 0.2 if beat % 1.0 else -0.2)
+        s.hit(s.kit.clap, bar, 2, 0.4)
+        s.drums([bar], hat=(0.5, 1.5, 2.5, 3.5), gains={"hat": 0.35})
+    s.fill(7, 2.0)
+    s.hit(s.kit.crash, 8, 0, 0.9)
+    s.hit(s.kit.crash, 12, 0, 0.8, 0.3)
+    s.drums(range(8, 14), kick=(0, 1.5), snare=(2,), hat=[i * 0.5 for i in range(8)])
+    for bar in range(8, 14):
+        s.hit(low, bar, 0, 0.8)
+    s.drums([14], kick=(0, 1, 2, 3), snare=[i * 0.25 for i in range(16)], gains={"snare": 0.45})
+    s.drums([15], kick=(0, 2))
+    for i in range(16):
+        s.hit(s.kit.snare, 15, i * 0.25, 0.4 + 0.035 * i)
+    s.hit(low, 15, 0, 1.0)
+    s.hit(low, 15, 2, 1.0)
+    s.play("fx", riser(8 * b, rng), 14, 0, 0.0, 0.6)
+    return s.render(
+        levels={"drums": 0.85, "bass": 0.45, "strings": 1.3, "pad": 0.9, "brass": 0.8, "guitar": 0.6, "fx": 0.5},
+        sends={"drums": 0.1, "strings": 0.25, "pad": 0.45, "brass": 0.3, "guitar": 0.04, "fx": 0.3})
+
+
+def shop_theme():
+    """"Upgrade Bounce" (PBZ-145): between-round shopping, 112 BPM with swung sixteenths, F major
+    (Imaj7-vi7-ii7-V7, a IVmaj7-iii7 bridge). Electric-piano stabs, a busy funk bass, a bouncy
+    square lead and coin-like sparkles in the bridge: relaxed but awake for up to 90 s of browsing."""
+    s = Song("shop_theme", 112, 24, seed=645)
+    b = s.beat
+    rng = s.rng
+
+    def sw(beat):
+        return beat + (0.06 if round(beat * 4) % 2 == 1 else 0.0)
+
+    chords = {
+        "F": (41, [57, 60, 64, 67]),
+        "Dm": (38, [57, 60, 62, 65]),
+        "Gm": (43, [58, 62, 65, 69]),
+        "C": (36, [58, 60, 64, 67]),
+        "Csus": (36, [58, 60, 65, 67]),
+        "Bb": (34, [57, 62, 65, 70]),
+        "Am": (45, [55, 60, 64, 69]),
+    }
+    bridge = ["Bb", "Am", "Gm", "Csus", "Bb", "Am", "Gm", "C"]
+    for bar in range(24):
+        name = bridge[bar - 12] if 12 <= bar < 20 else ["F", "Dm", "Gm", "C"][bar % 4]
+        root, keys = chords[name]
+        for beat, length, gain in ((0, 0.5, 1.0), (1.5, 0.5, 0.8), (2.75, 0.25, 0.7), (3.5, 0.5, 0.75)):
+            s.play("keys", epiano(keys, length, b, rng), bar, sw(beat), -0.15, gain)
+        for beat, rel, length in ((0, 0, .5), (0.75, 0, .25), (1.5, 12, .25), (2, 7, .5), (2.75, 7, .25), (3, 12, .25), (3.5, 9, .25)):
+            s.play("bass", bass(root + rel, length, b, drive_amount=1.8, cutoff=1000.0, pluck_sec=0.06), bar, sw(beat))
+        if 12 <= bar < 20:
+            for i in range(8):
+                s.play("pluck", pluck(keys[(0, 1, 2, 3, 2, 3, 1, 2)[i]] + 12, 0.5, b, rng, 0.12), bar, sw(i * 0.5), 0.45 if i % 2 else -0.45, 0.6)
+
+    s.drums(range(0, 4), kick=(0, 2.5), clap=(1, 3), hat=[i * 0.5 for i in range(8)], gains={"clap": 0.35, "hat": 0.4})
+    sixteenths = [sw(i * 0.25) for i in range(16)]
+    s.drums(list(range(4, 12)) + list(range(20, 24)), kick=(0, 0.75, 2.5), snare=(1, 3), hat=sixteenths, open_hat=(3.5,), gains={"hat": 0.35})
+    s.drums(range(12, 20), kick=(0, 1.75, 2.5), snare=(1, 3), clap=(1, 3), hat=sixteenths, open_hat=(1.5, 3.5), gains={"hat": 0.35, "clap": 0.4})
+    for bar in (11, 19, 23):
+        for i in range(4):
+            s.hit(s.kit.snare, bar, 3 + i * 0.25, 0.3 + 0.1 * i)
+    s.hit(s.kit.crash, 4, 0, 0.5)
+    s.hit(s.kit.crash, 12, 0, 0.5, 0.3)
+
+    def ld(note, beats):
+        return lead(note, beats, b, rng, cutoff=3000.0, square_mix=0.7, drive_amount=1.3)
+
+    first = [(0, 72, .5), (0.5, 74, .5), (1, 77, .75), (1.75, 76, .25), (2, 77, 1), (3.5, 72, .5),
+             (4, 74, .5), (4.5, 72, .5), (5, 69, 1), (6, 72, 1.5),
+             (8, 70, .5), (8.5, 72, .5), (9, 74, .75), (9.75, 77, .25), (10, 74, 1), (11, 70, 1)]
+    phrase1 = first + [(12, 72, .5), (12.5, 76, .5), (13, 79, 1), (14, 76, 1), (15, 72, 1)]
+    phrase2 = first + [(12, 76, .5), (12.5, 79, .5), (13, 81, 1.5), (14.5, 79, .5), (15, 77, 1)]
+    answer = [(0, 81, 2), (2, 77, 2), (4, 79, 2), (6, 76, 2), (8, 77, 1), (9, 74, 1), (10, 70, 2)]
+    answer1 = answer + [(12, 72, 1), (13, 76, 1), (14, 79, 2)]
+    answer2 = answer + [(12, 76, 1), (13, 79, .5), (13.5, 81, .5), (14, 82, 2)]
+    for bar, phrase in ((4, phrase1), (8, phrase2), (12, answer1), (16, answer2), (20, phrase2)):
+        s.melody("lead", [(sw(o), n, l) for o, n, l in phrase], bar, ld, 0.15)
+    return s.render(
+        levels={"drums": 0.85, "bass": 0.65, "keys": 2.0, "lead": 0.5, "pluck": 1.2},
+        sends={"drums": 0.05, "keys": 0.25, "lead": 0.25, "pluck": 0.4})
+
+
+VICTORY_CHORDS = {  # guitar root, bass, pad (C major)
+    "C": (48, 36, [55, 60, 64, 67]),
+    "F": (41, 29, [53, 57, 60, 64]),
+    "G": (43, 31, [55, 59, 62, 67]),
+    "Em": (40, 28, [52, 55, 59, 64]),
+    "Am": (45, 33, [57, 60, 64, 69]),
+}
+VICTORY_FANFARE = [(0, 72, .75), (0.75, 74, .25), (1, 76, 1), (2, 79, 2), (4, 77, .75), (4.75, 76, .25), (5, 74, 1),
+                   (6, 81, 2), (8, 79, 1), (9, 83, 1), (10, 86, 2), (12, 84, 2), (14, 83, 2)]
+VICTORY_HOOK = [(0, 76, 1), (1, 77, .5), (1.5, 79, 1.5), (3, 81, 1), (4, 79, 1.5), (5.5, 77, .5), (6, 76, 1), (7, 74, 1),
+                (8, 76, 1), (9, 79, 1), (10, 83, 1), (11, 81, .5), (11.5, 79, .5), (12, 81, 3), (15, 76, 1),
+                (16, 77, 1), (17, 81, 1), (18, 84, 1.5), (19.5, 83, .5), (20, 83, 1), (21, 81, 1), (22, 79, 2),
+                (24, 84, 3), (27, 79, 1), (28, 76, 1), (29, 79, 1), (30, 84, 2)]
+
+
+def victory():
+    """"Champion Splash" (PBZ-145): the final results of a cycle. Triumphant anime rock, 138 BPM,
+    C major: a fanfare (I-IV-V), then the hook over IV-V-iii-vi twice (the second time with a
+    harmony a third below), and a tag that lands on a held high C before the fanfare returns."""
+    s = Song("victory", 138, 24, seed=745)
+    b = s.beat
+    rng = s.rng
+    prog = ["C", "F", "G", "G"] + ["F", "G", "Em", "Am", "F", "G", "C", "C"] * 2 + ["F", "G", "C", "C"]
+    for bar in range(24):
+        gtr_root, bass_note, pad_notes = VICTORY_CHORDS[prog[bar]]
+        if bar < 4:
+            for pan in (-0.8, 0.8):
+                s.play("guitar", guitar(gtr_root, 2, b, rng), bar, 0, pan)
+                for beat in (2.5, 3, 3.5):
+                    s.play("guitar", guitar(gtr_root, 0.5, b, rng, palm=True), bar, beat, pan, 0.8)
+            s.play("bass", bass(bass_note, 2, b), bar, 0)
+            for beat in (2.5, 3, 3.5):
+                s.play("bass", bass(bass_note, 0.5, b), bar, beat)
+        else:
+            for i in range(8):
+                palm = bar < 12 and i % 4 != 0
+                for pan in (-0.8, 0.8):
+                    s.play("guitar", guitar(gtr_root, 0.5 if palm else 1.0, b, rng, palm), bar, i * 0.5, pan, 0.85)
+                s.play("bass", bass(bass_note + (12 if i == 7 else 0), 0.5, b), bar, i * 0.5)
+            if bar < 12:
+                for i in range(8):
+                    s.play("pluck", pluck(pad_notes[(0, 1, 2, 3, 2, 1, 2, 3)[i]] + 12, 0.5, b, rng), bar, i * 0.5, 0.35 if i % 2 else -0.35, 0.7)
+        s.play("pad", pad(pad_notes, 4, b, rng, 2000.0), bar, 0)
+
+    for bar in range(3):
+        s.hit(s.kit.crash, bar, 0, 0.85, (-0.3, 0.3, 0.0)[bar])
+    s.drums(range(0, 3), kick=(0, 2.5, 3), snare=(1, 3.5), hat=(1.5, 2))
+    s.drums([3], kick=(0,))
+    for i in range(12):
+        s.hit(s.kit.snare, 3, 1 + i * 0.25, 0.35 + 0.05 * i)
+    for bar in range(4, 20):
+        if bar % 4 == 0:
+            s.hit(s.kit.crash, bar, 0, 0.85, -0.3 if bar % 8 == 0 else 0.3)
+        s.drums([bar], kick=(0, 1.5, 2.5), snare=(1, 3), hat=[i * 0.5 for i in range(8)] if bar < 12 else (),
+                open_hat=(0.5, 1.5, 2.5, 3.5) if bar >= 12 else ())
+    s.fill(11, 3.0)
+    s.fill(19, 2.0)
+    s.hit(s.kit.crash, 20, 0, 0.9)
+    s.drums(range(20, 23), kick=(0, 2), snare=(1, 3), open_hat=(0.5, 1.5, 2.5, 3.5))
+    s.hit(s.kit.crash, 22, 0, 0.7, 0.3)
+    s.drums([23], kick=(0,))
+    s.fill(23, 1.0)
+
+    def ld(note, beats):
+        return lead(note, beats, b, rng, cutoff=5600.0, square_mix=0.3, drive_amount=1.7)
+
+    def br(note, beats):
+        return brass(note, beats, b, rng, 3200.0)
+
+    s.melody("brass", VICTORY_FANFARE, 0, br, 0.15)
+    s.melody("brass", [(o, n - 12, l) for o, n, l in VICTORY_FANFARE], 0, br, -0.15, 0.6)
+    s.melody("lead", VICTORY_HOOK, 4, ld, 0.1)
+    s.melody("lead", VICTORY_HOOK, 12, ld, 0.1)
+    s.melody("lead", [(o, diatonic(n, -2, 60), l) for o, n, l in VICTORY_HOOK], 12, ld, -0.3, 0.6)
+    s.melody("lead", [(0, 81, 2), (2, 79, 2), (4, 83, 2), (6, 86, 2), (8, 84, 8)], 20, ld, 0.1)
+    s.melody("brass", [(8, 72, 8), (8, 76, 8)], 20, br, -0.2, 0.5)
+    return s.render(
+        levels={"drums": 0.9, "bass": 0.65, "guitar": 0.7, "lead": 0.75, "brass": 0.7, "pluck": 0.8, "pad": 0.5},
+        sends={"drums": 0.06, "guitar": 0.05, "lead": 0.25, "brass": 0.3, "pluck": 0.3, "pad": 0.4})
+
+
+def round_results():
+    """"Score Check" (PBZ-145): the round results, a short variation of "Champion Splash" in the
+    same key. 138 BPM, C major: the fanfare on a lighter band, then the hook's cadence (IV-V-I)."""
+    s = Song("round_results", 138, 8, seed=845)
+    b = s.beat
+    rng = s.rng
+    prog = ["C", "F", "G", "G", "F", "G", "C", "C"]
+    for bar in range(8):
+        gtr_root, bass_note, pad_notes = VICTORY_CHORDS[prog[bar]]
+        for i in range(8):
+            for pan in (-0.8, 0.8):
+                s.play("guitar", guitar(gtr_root, 0.5, b, rng, palm=True), bar, i * 0.5, pan, 0.6 if bar < 4 else 0.8)
+            s.play("bass", bass(bass_note, 0.5, b), bar, i * 0.5)
+            s.play("pluck", pluck(pad_notes[(0, 1, 2, 3, 2, 1, 2, 3)[i]] + 12, 0.5, b, rng), bar, i * 0.5, 0.35 if i % 2 else -0.35, 0.7)
+        s.play("pad", pad(pad_notes, 4, b, rng, 2000.0), bar, 0)
+    s.hit(s.kit.crash, 0, 0, 0.7)
+    s.drums(range(0, 4), kick=(0, 2), clap=(1, 3), hat=[i * 0.5 for i in range(8)], gains={"clap": 0.5})
+    s.hit(s.kit.crash, 4, 0, 0.8)
+    s.drums(range(4, 8), kick=(0, 1.5, 2.5), snare=(1, 3), open_hat=(0.5, 1.5, 2.5, 3.5))
+    s.fill(7, 2.0)
+
+    def ld(note, beats):
+        return lead(note, beats, b, rng, cutoff=4200.0, square_mix=0.45, drive_amount=1.4)
+
+    s.melody("lead", VICTORY_FANFARE, 0, ld, 0.1, 0.9)
+    s.melody("lead", [(o - 16, n, l) for o, n, l in VICTORY_HOOK if o >= 16], 4, ld, 0.1)
+    return s.render(
+        levels={"drums": 0.85, "bass": 0.6, "guitar": 0.6, "lead": 0.75, "pluck": 0.9, "pad": 0.6},
+        sends={"drums": 0.06, "guitar": 0.05, "lead": 0.25, "pluck": 0.3, "pad": 0.4})
+
+
+def endless():
+    """"Infinite Splatter" (PBZ-145): endless play. Drum-and-bass electro-rock, 180 BPM, A minor
+    (i-VI-VII and iv-V of the harmonic minor). A breakbeat and reese-bass intro, a verse with
+    syncopated guitar chugs and an arpeggio, a chorus with the hook twice."""
+    s = Song("endless", 180, 40, seed=945)
+    b = s.beat
+    rng = s.rng
+    chords = {  # guitar, bass, pad, arpeggio
+        "Am": (45, 33, [57, 60, 64, 69], [69, 72, 76, 81]),
+        "F": (41, 29, [53, 57, 60, 65], [65, 69, 72, 77]),
+        "G": (43, 31, [55, 59, 62, 67], [67, 71, 74, 79]),
+        "Dm": (50, 38, [57, 62, 65, 69], [62, 65, 69, 74]),
+        "E": (40, 28, [56, 59, 64, 68], [64, 68, 71, 76]),
+    }
+    prog = ["Am", "Am", "F", "G", "Am", "Am", "Dm", "E"]
+    for bar in range(40):
+        gtr_root, bass_note, pad_notes, arp = chords[prog[bar % 8]]
+        s.play("bass", reese(bass_note, 2.5, b, rng), bar, 0)
+        s.play("bass", reese(bass_note + (12 if bar >= 24 else 0), 1.5, b, rng), bar, 2.5)
+        if bar < 8:
+            s.play("pad", pad(pad_notes, 4, b, rng, 900.0), bar, 0)
+        elif bar < 24:
+            for beat, length in ((0, 0.5), (0.75, 0.5), (1.5, 0.5), (3, 0.5)):
+                for pan in (-0.8, 0.8):
+                    s.play("guitar", guitar(gtr_root, length, b, rng, palm=True), bar, beat, pan, 0.9)
+            for i in range(8):
+                s.play("pluck", pluck(arp[(0, 1, 2, 3, 2, 1, 2, 3)[i]], 0.5, b, rng, 0.16), bar, i * 0.5, 0.35 if i % 2 else -0.35, 0.6)
+        else:
+            for beat, length, palm in ((0, 2, False), (2, 0.5, True), (2.5, 0.5, True), (3, 1, False)):
+                for pan in (-0.8, 0.8):
+                    s.play("guitar", guitar(gtr_root, length, b, rng, palm), bar, beat, pan)
+            s.play("pad", pad(pad_notes, 4, b, rng, 2200.0), bar, 0)
+    s.play("fx", riser(8 * b, rng), 6, 0, 0.0, 0.5)
+
+    s.drums(range(0, 4), kick=(0,), hat=[i * 0.5 for i in range(8)], gains={"hat": 0.4})
+    s.drums(range(4, 24), kick=(0, 2.5), snare=(1, 3), hat=[i * 0.5 for i in range(8)], open_hat=(3.5,))
+    for bar in range(4, 24):
+        s.hit(s.kit.snare, bar, 3.75, 0.3)
+    s.hit(s.kit.crash, 8, 0, 0.8)
+    for bar in range(24, 40):
+        if bar % 4 == 0:
+            s.hit(s.kit.crash, bar, 0, 0.85, -0.3 if bar % 8 == 0 else 0.3)
+        s.drums([bar], kick=(0, 0.5, 2.5), snare=(1, 3), hat=[i * 0.5 for i in range(8)], open_hat=(0.5, 1.5, 2.5, 3.5),
+                gains={"open_hat": 0.3})
+    for bar, start in ((7, 3.0), (15, 3.0), (23, 2.0), (31, 3.0), (39, 2.0)):
+        s.fill(bar, start)
+
+    def ld(note, beats):
+        return lead(note, beats, b, rng, cutoff=5600.0, square_mix=0.4, drive_amount=1.8)
+
+    verse = [(0, 69, 2), (2, 72, 2), (4, 76, 4), (8, 77, 2), (10, 76, 2), (12, 74, 4),
+             (16, 72, 2), (18, 76, 2), (20, 81, 4), (24, 77, 2), (26, 74, 2), (28, 71, 2), (30, 68, 2)]
+    hook = [(0, 76, 1), (1, 72, .5), (1.5, 74, .5), (2, 76, 1), (3, 81, 1), (4, 79, 1), (5, 76, 1), (6, 74, 1), (7, 72, 1),
+            (8, 72, 1.5), (9.5, 74, .5), (10, 77, 1), (11, 81, 1), (12, 79, 2), (14, 83, 1), (15, 79, 1),
+            (16, 81, 1), (17, 84, 1), (18, 83, .5), (18.5, 81, .5), (19, 79, 1), (20, 76, 2), (22, 72, 2),
+            (24, 74, 1), (25, 77, 1), (26, 81, 1), (27, 77, 1), (28, 80, 2), (30, 76, 2)]
+    hook_end = hook[:-2] + [(28, 80, 1), (29, 83, 1), (30, 88, 2)]
+    s.melody("lead", verse, 16, ld, -0.1, 0.8)
+    s.melody("lead", hook, 24, ld, -0.1)
+    s.melody("lead", hook_end, 32, ld, -0.1)
+    return s.render(
+        levels={"drums": 0.95, "bass": 0.6, "guitar": 0.65, "lead": 0.8, "pluck": 0.5, "pad": 0.4, "fx": 0.5},
+        sends={"drums": 0.05, "guitar": 0.04, "lead": 0.22, "pluck": 0.3, "pad": 0.4, "fx": 0.3},
+        ducked=("bass", "pad"), duck_depth=0.35)
+
+
 TRACKS = {
     "menu_theme": menu_theme,
     "lobby_theme": lobby_theme,
     "combat_a": combat_a,
     "combat_b": combat_b,
+    "cinematic": cinematic,
+    "shop_theme": shop_theme,
+    "round_results": round_results,
+    "victory": victory,
+    "endless": endless,
 }
 
 

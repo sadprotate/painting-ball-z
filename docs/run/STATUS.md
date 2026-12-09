@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`164/177 completed | 92.7% | 0 in progress | 0 blocked | 13 pending | human validation pending: 137 tasks`
+`165/177 completed | 93.2% | 0 in progress | 0 blocked | 12 pending | human validation pending: 138 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 164 | |
+| Completed | 165 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 13 | Includes deferred tasks |
+| Pending (remaining) | 12 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 137 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 138 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | The F3 layout failure (`ui_layout_probe` 7 FAIL since PBZ-127) is fixed by PBZ-152 (Known issues) |
-| Overall completion | 92.7% | |
+| Overall completion | 93.2% | |
 
 | Item | Value |
 | --- | --- |
-| Current milestone | M10 |
-| Current task | PBZ-163 |
-| Last completed task | PBZ-162 |
-| Next eligible task | PBZ-163 |
+| Current milestone | M11 |
+| Current task | PBZ-164 |
+| Last completed task | PBZ-163 |
+| Next eligible task | PBZ-164 |
 | Latest checkpoint commit | M06 checkpoint (recorded with PBZ-113; regression on `fa1403d`, pushed with PBZ-112 at `ef37335`; Milestones "M06") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -57,9 +57,9 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M07 | Multiplayer recovery and integration | 12 | 12 | 100.0% |
 | M08 | Presentation, art and interface | 21 | 21 | 100.0% |
 | M09 | Audio and effects | 8 | 8 | 100.0% |
-| M10 | Developer tools and performance | 12 | 11 | 91.7% |
+| M10 | Developer tools and performance | 12 | 12 | 100.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **164** | **92.7%** |
+| **Total** | | **177** | **165** | **93.2%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -240,8 +240,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-159 | M10 | PBZ-158 | PERF-02, PERF-03 | completed | render_load_probe (new, regression render_load) PASS: seeds 4100 and 868 (8 portals each, 1920x1080 view); portal views within budget/cap, one pass-through at most, no recursion, freed at off; extra render targets 13/51/100 % of the screen at low/medium/high; dense effects (8 top auras, full paint) 1.16-1.23 ms CPU frame, pools bounded and faded, no collider, nodes back to baseline | `9446b06` | GPU time per portal-view and effects level at 1920x1080: HUMAN TEST REQUIRED (headless only) |
 | PBZ-160 | M10 | PBZ-159 | PERF-04 | completed | ENet pair endure (new, regression) PASS: 20 maps + 11 endless arenas on one full-feature arena; nodes, objects, resources, orphans, timers, tweens, connections flat on both peers; memory +0.10 MB / 18 maps; no autoload or static container growing; menu after = before + voice pool | `0c20cd4` | hours-long sessions and real EOS: HUMAN TEST REQUIRED |
 | PBZ-161 | M10 | PBZ-160 | PERF-05, MOV-12 | completed | unit test_extreme_stability (new) PASS; ENet pair extreme (new, regression) PASS at gravity x2.5 and x0.1: floods, launches, wall, extreme Knockback/Resistance/Speed levels, 216 changes applied, pending cap 64, rise envelope 100.31 <= 100.5, no correction; fix: host credit, rise envelope and gait capped at the safety envelope; regression knock, pushfire, falls, plat_gen, portal_gen, movement group, unit 219/219, compile 341 PASS | `ee15fcc` | real EOS and player-made extremes in real matches: HUMAN TEST REQUIRED |
-| PBZ-162 | M10 | PBZ-161 | ECO-01, PERF-07 | completed | tools/balance_report.gd and GenSweep.play_report (new); unit test_balance_evidence PASS, full unit 220/220; ECO-01: 120 buys 13 of 17 first purchases; sweep seeds 1-1000: 1000 generated, 0 fallback, 9 rejections, mean 419 ms, worst 2.81 s; sizes/gravity match weights, meeting 2.0-2.6 s and refill 2.6-3.9 s median; no value changed (evidence matches intent), playtest tuning guide in progression.md | (this commit) | fun, fairness, pacing and build variety with real 2/4/8-player groups: HUMAN TEST REQUIRED |
-| PBZ-163 | M10 | PBZ-162 | PERF-06 | pending | — | — | — |
+| PBZ-162 | M10 | PBZ-161 | ECO-01, PERF-07 | completed | tools/balance_report.gd and GenSweep.play_report (new); unit test_balance_evidence PASS, full unit 220/220; ECO-01: 120 buys 13 of 17 first purchases; sweep seeds 1-1000: 1000 generated, 0 fallback, 9 rejections, mean 419 ms, worst 2.81 s; sizes/gravity match weights, meeting 2.0-2.6 s and refill 2.6-3.9 s median; no value changed (evidence matches intent), playtest tuning guide in progression.md | `f94828c` | fun, fairness, pacing and build variety with real 2/4/8-player groups: HUMAN TEST REQUIRED |
+| PBZ-163 | M10 | PBZ-162 | PERF-06 | completed | unit test_low_spec_preset (new) PASS; render_load probe preset comparison (new) PASS: Low draws 37 % of High's scatter, 134 of 149 meshes, splat budget 256 of 1024; F3 Graphics line; hardware recorded (i5-7600K, GTX 1070, headless only); compile 341 PASS | (this commit) | GPU frame times, 1920x1080 60 FPS target, laptop and low-spec hardware: HUMAN TEST REQUIRED |
 | PBZ-164 | M11 | PBZ-163 | BASE-05 | pending | — | — | — |
 | PBZ-165 | M11 | PBZ-164 | CMB-20, MOV-14, EQ-12 | pending | — | — | — |
 | PBZ-166 | M11 | PBZ-165 | SES-07, SES-08, SES-09, GEN-15, GEN-17, ECO-11 | pending | — | — | — |
@@ -434,6 +434,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-160 | PERF-04 | ENet pair `endure` (new; regression) PASS: ten maps, a continuation of ten more and eleven endless arenas (the same full-feature arena, both players firing), 3 min 41 s. On both peers after warm-up: nodes (host 845, client 849; 77 outside the arena), objects (4,256–4,260), resources (585), orphans (0), Timer nodes (5), tweens (0) and connections (177) flat; memory +0.10 MB over 18 maps and +0.05 MB over 9 endless arenas; none of 179 autoload and 22 class static containers growing (AppLog and chat histories within their caps of 100; CycleResults steps once at the first cycle's end); main menu after = before plus the 32-voice pool, the same 139 connections. Test-side findings fixed: the first sample waits for the autoloads' deferred connections; samples packed (a dictionary per sample had looked like a 0.04 MB-per-map leak). Hours-long sessions and real EOS: HUMAN TEST REQUIRED |
 | PBZ-161 | PERF-05, MOV-12 | Unit `test_extreme_stability` (new) PASS: movement values finite at every arena gravity and levels up to 2147483647; out-of-table multipliers limited; paintball flight finite at x0.1/x2.5 with the fastest barrel; envelope state round trip, nonfinite refused; 64 acknowledged 60 m/s impulses credit at most 100 m/s. ENet pair `extreme` (new; regression) PASS at x2.5 and x0.1: 100-impulse floods, 120 m/s launches and 180 m/s slams, 120 m/s into the perimeter wall, real shots at the largest Knockback and Resistance levels, a walk at the largest Movement speed level; 216 changes sent and applied (5 limited by the client's envelope), pending peak 64 = cap, rise envelope 100.31 m/s (limit 100.5), 20 impulse and 2 knockback clamps, client top speed 100.00001 m/s, nothing nonfinite, host view within 1 mm after every phase, no correction, no elimination. Fixed: the host's credit and rise envelope uncapped (about 1,500 m/s after the flood) and the distance check unbounded at an extreme speed level, both now capped at the safety envelope; limited-impulse warnings rate-limited. Regression after the fix: unit 219/219, compile 341/341, player_probe 0 failures, pairs knock, pushfire, falls, plat_gen, portal_gen PASS, impaired four-player movement group PASS (0 corrections). Real EOS: HUMAN TEST REQUIRED |
 | PBZ-162 | ECO-01, PERF-07 | New `tools/balance_report.gd` and the sweep's play report (`GenSweep.play_report`), unit `test_balance_evidence` PASS, `test_gen_diagnostics` PASS. ECO-01: participation 120 buys 13 of 17 first purchases, a winner 16; ten-map income 1,590–3,080 at 2/4/8 players against 4,680 for every equipment path. Pacing at perfect aim: five hits 4.0 s at the starting 1/s marker, 0.8 s on the gravity feed, 0.2 s electric. Sweep seeds 1–1000 (2–8 players): 1000 generated, 0 fallback, 0 failed, 9 rejected candidates, time per arena mean 419 ms, 95 % 1.10 s, worst 2.81 s; sizes and gravity within sampling noise of their weights; median spawn spacing 31–41 m (meeting 2.0–2.6 s at the gait), spawn to main area 21–31 m (2.6–3.9 s), worst 11–13 s only in huge arenas; loot 97 % of budget, 39–68 per player per map. No value changed (evidence matches the documented intent); tuning guide for the playtests in progression.md. Fun, fairness, pacing and build variety: HUMAN TEST REQUIRED |
+| PBZ-163 | PERF-06 | Unit `test_low_spec_preset` (new) PASS: Low sets shadows low, AA/AO/bloom off, outlines low, one portal view at most 384 px, low effects, smallest splat budget; render scale 0.5; F3 Graphics line names adapter and levels. `render_load` probe (preset part, new) PASS on seed 4100 (8 players): Low/Medium/High scatter instances 349/673/950 (Low 37 % of High), meshes 134/141/149, splat budget 256/512/1024, the same 34 shadow casters; `test_graphics_presets`, `test_diagnostics_pages` PASS, compile 341/341. Hardware recorded: development PC i5-7600K 4c/4t, 64 GB, GTX 1070, 1920x1080 60 Hz, headless only (owner's games); no laptop. GPU frame times, the 1920x1080 60 FPS target and any laptop: HUMAN TEST REQUIRED (procedure in testing_diagnostics.md) |
 | PBZ-125, PBZ-138 to PBZ-141, PBZ-180 | (see ledger) | Evidence recorded in the task ledger rows |
 
 ## Technical decisions
@@ -584,6 +585,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-160 | Endurance measured on one repeated full-feature arena (one-slot rotation and endless choice) instead of random arenas, so counts must be equal rather than similar; growth judged by the last three samples against the first three after two warm-up samples; bounded logs accepted only within their documented caps | Random arenas change node and object counts by hundreds per map and would hide a small leak; the full-feature arena exercises every feature's cleanup |
 | PBZ-161 | The host's impulse credit, rise envelope and distance-check gait are capped at the safety envelope (`max_safe_speed`, plus `SPEED_TOLERANCE` for the rise) | The owner's simulation can never exceed it, so the cap rejects nothing legitimate while closing a window in which a burst of acknowledged pushes let the host accept any rise for minutes |
 | PBZ-162 | Provisional balance and generation weights kept as approved after measuring them; a tuning guide (metric, baseline, key, adjustment direction) left for the playtests | The economy meets ECO-01 and BALANCE.md §10.1 at every group size, and the arena distributions match their weights with typical meeting and refill times of 2–4 s. What remains (fun, fairness, pacing, build variety) needs real players: BALANCE.md §10.1 asks for review after observed games, not perfect-aim simulation |
+| PBZ-163 | Low preset unchanged (shadows kept at the low atlas, render scale left as a separate Video setting); F3 Systems page gains a Graphics line (adapter, renderer, V-Sync, FPS limit, preset and levels) | Low measurably draws less in the same arena; nothing measured shows shadows are the bottleneck and they aid readability; GPU evidence must come from playtests, which need the adapter and exact settings recorded |
 
 ## Outstanding questions
 

@@ -77,6 +77,8 @@ func _ready() -> void:
 	_camera.far = 400.0
 	_screen.add_child(_camera)
 	_camera.current = true
+	if not arenas.is_empty():
+		await _presets(100, arenas[0].x, arenas[0].y)  # PBZ-163: what each preset leaves to draw
 	for k in arenas.size():
 		await _profile(k + 1, arenas[k].x, arenas[k].y)
 	config.portal_chance = saved_chance
@@ -125,6 +127,88 @@ func _profile(serial: int, seed_value: int, players: int) -> void:
 	world.queue_free()
 	await get_tree().process_frame
 	await get_tree().process_frame
+
+
+## PBZ-163 (PERF-06): what each quality preset leaves to draw in the same generated arena, built
+## once per preset (scatter props follow the effects level read when the arena is built): visible
+## geometry instances, multimesh instances, shadow-casting instances, particle amounts and lights.
+## Low must draw no more than Medium, Medium no more than High.
+func _presets(serial: int, seed_value: int, players: int) -> void:
+	var label := "seed %d (%d players)" % [seed_value, players]
+	var saved: Variant = Settings.get_setting("graphics/preset")
+	var counts := {}
+	for preset: String in ["low", "medium", "high"]:
+		Settings.set_setting("graphics/preset", preset)
+		var world := await _load(serial, seed_value, players)
+		if world == null:
+			_fail("%s: the %s preset arena did not load" % [label, preset])
+			break
+		_screen.add_child(world)
+		await get_tree().process_frame
+		counts[preset] = _draw_load(world)
+		counts[preset].splat_budget = int(Balance.active().decal_budgets[["low", "medium", "high"].find(preset)])
+		print("RENDER_LOAD %s preset %s: %s" % [label, preset, str(counts[preset])])
+		world.queue_free()
+		await get_tree().process_frame
+		await get_tree().process_frame
+	Settings.set_setting("graphics/preset", saved)
+	if counts.size() == 3:
+		var ordered := true
+		for key: String in counts.low:
+			ordered = ordered and int(counts.low[key]) <= int(counts.medium[key]) and int(counts.medium[key]) <= int(counts.high[key])
+		var share := float(counts.low.multimesh_instances) / maxf(1.0, float(counts.high.multimesh_instances))
+		print("RENDER_LOAD %s: Low draws %.0f %% of High's multimesh instances, %d of %d geometry instances, splat budget %d of %d" % [label,
+			100.0 * share, int(counts.low.geometry), int(counts.high.geometry), int(counts.low.splat_budget), int(counts.high.splat_budget)])
+		if not ordered:
+			_fail("%s: a lower preset draws more: %s" % [label, str(counts)])
+
+
+## PBZ-163: the arena of `seed_value` built through the real loader, or null.
+func _load(serial: int, seed_value: int, players: int) -> GeneratedArena:
+	var loader := ArenaLoader.new()
+	var outcome := {done = false, world = null, error = ""}
+	loader.finished.connect(func(w: MatchWorld, e: String) -> void:
+		outcome.world = w
+		outcome.error = e
+		outcome.done = true)
+	add_child(loader)
+	loader.start({serial = serial, scene = GeneratedArena.SCENE, descriptor = GenDescriptor.create(seed_value, players).to_bytes()})
+	var started := Time.get_ticks_msec()
+	while not outcome.done and Time.get_ticks_msec() - started < 60000:
+		await get_tree().process_frame
+	if is_instance_valid(loader):
+		loader.queue_free()  # it frees itself once finished
+	if outcome.world == null:
+		print("RENDER_LOAD seed %d: %s" % [seed_value, str(outcome.error) if outcome.done else "timed out"])
+	return outcome.world as GeneratedArena
+
+
+## PBZ-163: visible geometry instances (multimesh instances counted separately), those casting
+## shadows, particle amounts of emitting systems and lights (with shadows) under `root`.
+static func _draw_load(root: Node) -> Dictionary:
+	var out := {geometry = 0, multimesh_instances = 0, shadow_casters = 0, particles = 0, lights = 0, shadow_lights = 0}
+	var stack: Array[Node] = [root]
+	while not stack.is_empty():
+		var node: Node = stack.pop_back()
+		stack.append_array(node.get_children())
+		if node is Node3D and not (node as Node3D).is_visible_in_tree():
+			continue
+		if node is MultiMeshInstance3D:
+			var mm := (node as MultiMeshInstance3D).multimesh
+			if mm != null:
+				out.multimesh_instances += mm.visible_instance_count if mm.visible_instance_count >= 0 else mm.instance_count
+		elif node is GPUParticles3D or node is CPUParticles3D:
+			if node.get("emitting"):
+				out.particles += int(node.get("amount"))
+			continue
+		if node is GeometryInstance3D:
+			out.geometry += 1
+			if (node as GeometryInstance3D).cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+				out.shadow_casters += 1
+		elif node is Light3D:
+			out.lights += 1
+			out.shadow_lights += 1 if (node as Light3D).shadow_enabled else 0
+	return out
 
 
 ## Camera positions: four distances before every opening looking into it, one inside every pocket

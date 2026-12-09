@@ -2752,6 +2752,39 @@ func test_graphics_presets() -> void:
 	check(GraphicsSettings.shadow_quality() == "medium" and get_viewport().positional_shadow_atlas_size == 2048, "graphics: Medium default restored")
 
 
+## PBZ-163 (PERF-06): the Low preset applies every reduction the low-spec path relies on (shadows,
+## anti-aliasing, AO, bloom, outlines, one small portal view, the low effect budgets: particles,
+## scatter props, paint splats), render scale reaches 0.5 for weaker GPUs, and F3 names the
+## adapter and every level so a playtest report records how frames were measured.
+func test_low_spec_preset() -> void:
+	Settings.reset_category("graphics")
+	Settings.reset_category("video")
+	Settings.set_setting("graphics/preset", "low")
+	var low: Dictionary = GraphicsSettings.PRESETS.low
+	var applied := true
+	for id: String in low:
+		applied = applied and Settings.get_setting(id) == low[id]
+	var env := Environment.new()
+	GraphicsSettings.apply_environment(env)
+	var effects := GraphicsSettings.effects()
+	var views := GraphicsSettings.portal_views()
+	var budgets := Balance.active().decal_budgets
+	check(applied and GraphicsSettings.shadow_quality() == "low" and get_viewport().msaa_3d == Viewport.MSAA_DISABLED
+		and get_viewport().positional_shadow_atlas_size == int(GraphicsSettings.SHADOWS.low.positional)
+		and not env.ssao_enabled and not env.glow_enabled,
+		"low spec: Low sets shadows low, AA, AO and bloom off")
+	check(int(views.views) == 1 and int(views.height) <= 384 and float(effects.particles) < 0.5 and float(effects.decor) < 0.5
+		and float(effects.rocks) == 0.0 and budgets[0] < budgets[1] and budgets[1] < budgets[2],
+		"low spec: one portal view at most 384 px, a third of the particles and scatter props, the smallest splat budget (%d)" % budgets[0])
+	Settings.set_setting("video/render_scale", 0.5)
+	check(is_equal_approx(get_tree().root.scaling_3d_scale, 0.5), "low spec: render scale down to 0.5")
+	var text := GraphicsSettings.diagnostics_text()
+	check(text.begins_with("Graphics: ") and text.contains("preset low") and text.contains("shadows low") and text.contains("AA off")
+		and text.contains("AO off") and text.contains("bloom off") and text.contains("portal views low") and text.contains("effects low"),
+		"low spec: F3 names the adapter and every level (%s)" % text)
+	Settings.reset_category("graphics")
+	Settings.reset_category("video")
+
 ## Tasks 24/25: volume settings drive the buses, Mute When Unfocused, output device fallback.
 func test_audio_settings() -> void:
 	Settings.reset_category("audio")

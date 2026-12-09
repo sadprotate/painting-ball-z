@@ -306,7 +306,7 @@ func network_lines() -> PackedStringArray:
 
 
 func systems_lines() -> PackedStringArray:
-	var lines := PackedStringArray([VideoSettings.diagnostics_text()])
+	var lines := PackedStringArray([VideoSettings.diagnostics_text(), GraphicsSettings.diagnostics_text()])  # PBZ-163: adapter and settings
 	if DevTools.enabled():
 		lines.append(DevTools.diagnostics_text())
 	if Product.voice_enabled():

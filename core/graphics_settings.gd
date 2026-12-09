@@ -155,6 +155,23 @@ static func apply(viewport: Viewport = null) -> void:
 	apply_environment()
 
 
+## PBZ-163 (PERF-06, F3 Systems page): the graphics adapter, renderer and settings frames are
+## measured with, so a playtest report says on what and how: "Graphics: NVIDIA GeForce GTX 1070 ·
+## forward_plus (d3d12) · V-Sync on · FPS limit 60 · preset low: shadows low, AA off, AO off, bloom
+## off, outlines low, portal views low, effects low, textures high, anisotropy 4×".
+static func diagnostics_text() -> String:
+	var headless := DisplayServer.get_name() == "headless"
+	var adapter := "" if headless else RenderingServer.get_video_adapter_name()
+	var renderer := "%s (%s)" % [RenderingServer.get_current_rendering_method(), RenderingServer.get_current_rendering_driver_name()]
+	var vsync := "headless" if headless else ("on" if DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED else "off")
+	return "Graphics: %s · %s · V-Sync %s · FPS limit %s · preset %s: shadows %s, AA %s, AO %s, bloom %s, outlines %s, portal views %s, effects %s, textures %s, anisotropy %s×" % [
+		adapter if adapter != "" else "no adapter (headless)", renderer, vsync, str(Engine.max_fps) if Engine.max_fps > 0 else "unlimited",
+		Settings.get_setting("graphics/preset"), shadow_quality(), Settings.get_setting("graphics/anti_aliasing"),
+		Settings.get_setting("graphics/ambient_occlusion"), "on" if Settings.get_setting("graphics/bloom") else "off",
+		Settings.get_setting("graphics/outlines"), portal_views().level, effects().get("level", Settings.get_setting("graphics/effects")),
+		Settings.get_setting("graphics/texture_quality"), Settings.get_setting("graphics/anisotropic_filtering")]
+
+
 static func apply_all() -> void:
 	apply()
 	AppLog.info("graphics", "Graphics: preset %s, shadows %s, AA %s, AO %s, bloom %s, portal views %s." % [Settings.get_setting("graphics/preset"),

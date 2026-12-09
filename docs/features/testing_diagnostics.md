@@ -95,6 +95,7 @@ Engineering fixtures in `tests/fixtures/automation/`, never player-facing: no bo
 | Breaking and collapsing bridges (PBZ-098) | `godot --headless --fixed-fps 60 --path . res://tests/probes/collapse_probe.tscn -- --profile=dev7 --provider=none` (regression `collapses_course`) | generated arenas with bridges forced on (breaking at ×1 and ×0.5, collapsing at ×1) and a scripted character, the probe acting as host: placed on the middle tile it stands on it and that tile alone is triggered; it stands through the warning, which is not stable ground; the tile gives way and it falls while the neighbours stay; a paintball ends on an intact tile (WORLD hit, tile unchanged) and passes a fallen one; after the reset the tile is solid and its trigger forgotten, the dock is stable ground; walking across, it reaches the far dock while every crossed tile gives way behind it; a collapsing bridge drops whole at its scheduled time and stands again after the reset. `COLLAPSE_PROBE 18 checks, 0 failures` (generation.md "Breaking and collapsing bridges") |
 | Seed sweep (PBZ-157; regression `seed_sweep`) | `godot --headless --path . -s res://tools/gen_sweep.gd -- --provider=none --profile=dev7 --seeds=100 --reproduce=on` (all options and the representative runs: generation.md "Representative and adversarial seed sweep") | generated, fallback and failed counts, rejections by kind with their first seed, times, reproductions; exit 1 on a failure, a failed reproduction or a `--compare` difference |
 | Arena loading (PBZ-157; regression `arena_load`) | `godot --headless --path . res://tests/probes/arena_load_probe.tscn -- --profile=dev7 --provider=none --arenas=868:8,875:8,272:7` | the sweep's slowest arenas through ArenaLoader: generation on the worker while frames run, node building and longest frame under 500 ms |
+| Low-spec preset (PBZ-163) | unit `test_low_spec_preset`; `render_load` probe (preset part) | Unit: the Low preset sets shadows low, AA, AO and bloom off, outlines low, one portal view of at most 384 px, low effects (particles, scatter, no rocks), the smallest splat budget; render scale reaches 0.5; F3 `Graphics:` names the adapter and every level. Probe: the first arena built at Low, Medium and High; Low draws no more than Medium, and Medium no more than High (scatter instances, meshes, shadow casters, particles, lights). Results: "Hardware and performance validation limits" |
 | Render load (PBZ-159; regression `render_load`) | `godot --headless --path . res://tests/probes/render_load_probe.tscn -- --profile=dev7 --provider=none --arenas=4100:8,868:8` | Setup: generated arenas with portals forced, built at the high effects level, seen through a 1920 × 1080 SubViewport. (1) Portal views: at off, low, medium and high over 48 camera positions (before every opening, inside every pocket, every spawn's countdown view). Pass: views within the budget, heights within the cap, at most one pass-through view, no view camera with `LIVE_LAYER`, render target pixels within the level's bound, all freed at off. (2) Dense effects: at low, medium and high (portal views high), eight characters at Super God Man! with ten hits each and the splat pool filled to twice its budget. Pass: pools at their budgets, the fade empties them, colliders unchanged, nodes back to the baseline after removal (census printed otherwise). Frames are timed uncapped by the wall clock with the headless frame sleep off (`OS.low_processor_usage_mode_sleep_usec` 0); the engine's TIME_PROCESS monitor is the worst frame of each second, not a frame's time. CPU side only. Results: generation.md "Portal views", presentation.md "Dense effects profile" |
 | Graybox arena (PBZ-176) | `--fixed-fps 60 --path . res://tests/probes/arena_probe.tscn -- --profile=dev7 --provider=none [--scene=<res path>]` | structure, 8 spawn slots (ground, clearance, facing, refill zone), measured slopes/heights/gaps, base-movement access from every spawn to the centre, refill zone queries (PBZ-035), host projectile flights against the arena (PBZ-038: wall hit on the gravity arc, 12/30 m ranges, no tunnelling, out of bounds, lifetime, origin inside a wall, late catch-up; PBZ-039: head/torso/shin classification, wall shields a target behind it, nearer target first, never the shooter, muzzle guard) (50 checks; generation.md, combat.md) |
 | Shop panel in a real match (PBZ-129, ECO-08) | `--headless res://tests/probes/shop_ui_probe.tscn -- --profile=dev7 --provider=enet` (ENet: never beside an e2e run) | Solo development match with short test timings: the panel opens with the shop phase, Buy through it, Tab scoreboard over it, Ready ends the shop, the panel closes; exit 0 = PASS |
@@ -224,6 +225,50 @@ Local ENet: full session (with and without UI), private flag, protocol mismatch,
 - "ObjectDB instances leaked at exit" / "resources still in use": audio playbacks still alive at shutdown or an orphan node. Exit paths `await Audio.shutdown()` (stop, then a short real-time wait; B06-L02) and the session harness leaves the session first, like `App.quit_app()`. To trace a stray node, run with `--verbose` and call `Node.print_orphan_nodes()` before quitting (found B06-L01, the dev-tools preview transport). Batch 06: unit, probes and ENet pairs exit clean.
 - Known exit-time messages that are not MFT leaks (Batch 06 Task 64): `WARNING: 7 RIDs of type "Texture" were leaked.` in windowed runs that entered a match comes from Godot 4.7.2's ReflectionProbe atlas (reproduced in an empty project with one probe; the test map's `InteriorZone`s are probes; BUG_REGISTER O-15). The `badproto` host log ends with "Unreferenced static string", "Thread object is being destroyed" and NavMesh RID messages because the harness terminates that host (`kill`), not because the game leaked.
 - The harness killed a host and immediately reused its profile; the lock correctly refused it. `run_pair.sh` now waits 7 s after a killed instance.
+
+## Hardware and performance validation limits (PBZ-163)
+
+**Purpose (TESTING.md PERF-06 "Low-spec preset and physical laptop: usable observed performance and settings; actual hardware evidence; defer if unavailable"; CLAUDE.md §6: the owner's practical target is 1920 × 1080 at 60 FPS with lower-spec support, never claimed without measurement):** say exactly what this run measured, on what, and what only the playtests can measure.
+
+**Hardware available to this run (2026-12-09):**
+- *The development PC:* Intel Core i5-7600K (4 cores, 4 threads, 3.8 GHz), 64 GB RAM, NVIDIA GeForce GTX 1070, Windows 10 Home 22H2, monitor at 1920 × 1080, 60 Hz.
+- *No laptop and no second PC.*
+- *Headless only:* the owner plays games on the PC, so every automated measurement ran headless. That means CPU, physics, generation, memory and network costs, plus the counts of what would be drawn. No GPU frame was rendered.
+
+**Measured (headless, CPU side; details in the sections named):**
+- *Generation:* mean 419 ms, 95th percentile 1.10 s, worst 2.81 s per arena over 1000 seeds, on a worker thread behind the loading screen. Node building at most 273 ms on the main thread (generation.md, PBZ-157 and PBZ-162).
+- *Eight-player maximum fire rate:* host physics, process and network costs (combat.md "Eight-player maximum fire-rate load", PBZ-158).
+- *Portal views and dense effects:* CPU frame 1.16–1.23 ms in the densest scene; extra render targets at most 2.07 Mpx at High, within each level's bound (generation.md "Portal views", presentation.md "Dense effects profile", PBZ-159).
+- *Long sessions:* two cycles and eleven endless arenas with every count flat (match.md, PBZ-160).
+- *What each preset leaves to draw, measured by the `render_load` probe:*
+
+  | Preset | Scatter instances | Visible meshes | Paint splat budget |
+  | --- | ---: | ---: | ---: |
+  | Low | 349 (37 % of High) | 134 | 256 |
+  | Medium | 673 | 141 | 512 |
+  | High | 950 | 149 | 1024 |
+
+  The arena is seed 4100 with 8 players; all three presets have the same 34 shadow casters and 1 shadow light (the low shadow atlas is a quarter of High's in each dimension). Low also runs one 384 px portal view at half scale instead of four full-height ones, with a third of the particles and no lifted rocks (unit `test_low_spec_preset`). Render scale goes down to 0.5 for weaker GPUs.
+
+**Not measured; HUMAN TEST REQUIRED (playtest stages 1, 2 and 4):**
+- GPU frame time at any preset;
+- the 1920 × 1080, 60 FPS target on the development PC;
+- any laptop or low-spec machine;
+- node building with a GPU on the slowest arenas;
+- generation times on slower CPUs.
+
+The preset measures above show that Low reduces the drawing work. They do not show that any machine reaches a frame rate.
+
+**How to measure in a playtest:**
+1. Press F3 and step to the Systems page. It shows `Display:` (mode, monitor, desktop, window and 3D resolution with render scale) and, since PBZ-163, `Graphics:` (adapter, renderer and driver, V-Sync, FPS limit, the preset and every level). Copy both lines.
+2. On the Overview page, read `Performance:` (frame time average and worst over 2 s, FPS, process and physics time) and `Rendering:` (draw calls, objects, primitives, video memory) in a busy moment: eight players, a portal arena, auras.
+3. For a laptop, start at Low with render scale 0.75 and the FPS limit at 60, then raise one setting at a time.
+4. Record the build, the machine, the two lines, the Performance line and the arena seed (TESTING.md §15).
+
+**Decisions:** PBZ-163:
+- *No preset changes:* the Low preset is kept as it is. Measured against High it draws 37 % of the scatter, 90 % of the meshes, a quarter of the splat budget and one small portal view. Shadows stay on at the low atlas: removing them would hurt readability, which the art direction ranks above, and no measurement shows they are the bottleneck.
+- *Render scale stays out of the presets:* it is a separate Video setting (settings_ui.md), and the playtest procedure lowers it explicitly.
+- *F3 Graphics line:* added, so hardware evidence from playtests is complete and comparable.
 
 ## Getting logs from a player's PC
 1. Close Painting Ball Z. Press Win+R, type `%APPDATA%\Sad Dev\PBZ\logs` and press Enter.

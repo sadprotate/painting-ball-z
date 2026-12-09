@@ -288,12 +288,37 @@ Flame height (share of the character's height), width, sparkle count and glow ra
 
 **Outstanding checks:** PBZ-134: the animations and effects as drawn by the GPU (readability of the dodge lean and slide at range, dust and streak density, the elimination pop, the view model's motion, speed lines at 60 FPS) are NOT RUN (headless only); feel and comfort: HUMAN TEST REQUIRED (UI-06, UI-08).
 
+## Pod reload (PBZ-135)
+
+**Purpose (GAME.md §7.1, ART_DIRECTION.md §10, UI-08, EQ-04):** the hopper reload is shown as a one-handed pour from a pod: the left hand takes a pod from the left hip, tips it over the hopper and returns to the marker, while the right hand keeps aiming and firing. In first person the pod and hand intentionally cover part of the view next to the crosshair. Presentation only: the reload's timing and accounting stay `Markers` and `MarkerAmmo` (equipment.md "Reload").
+
+**Progress (`PlayerCharacter.reload_progress()`, 0..1 or -1, written to `CharacterRig.reload_progress` every frame):**
+- the owner: from its predicted ammunition (`Markers.local_ammo`: the reload's exact end and `Markers.reload_msec` of its build), so a refill that cancels the reload (respawn, new arena, build change) ends it at once;
+- other peers: the owner replicates the start as the player-state action `&"reload"` (`PlayerStateCodec.ACTIONS`, byte 36; older builds decode the new id as no action, so the wire stays compatible) from `Markers.local_reload`; each peer times it with the reload duration of the player's replicated build (`Loadout.reload_seconds()`), and a death ends it (`end_reload_view`, from `MovementEffects`).
+
+**Animation (`ProceduralHumanoidRig`):** phases as shares of the reload: the left hand reaches the pod at the left hip by `RELOAD_GRAB` 0.18, lifts it over the hopper by `RELOAD_POUR` 0.36, pours (the pod tipped `POUR_ANGLE` 2.2 rad about the marker's forward axis, its mouth `POUR_GAP` 0.05 m over the lid, `MarkerModel.hopper_top()`) until `RELOAD_BACK` 0.84 and returns to the fore grip; the pod (`MarkerModel.build_pod`: smoky plastic tube, team-coloured cap, paintballs showing) appears at `RELOAD_POD_IN` and is put away at `RELOAD_POD_OUT`; while it pours, `POD_BALLS` 5 paintballs in the team colour fall from its mouth into the hopper. The right hand and the marker do not move, and shots still kick it (PBZ-134). A reload that ends early returns the hand smoothly.
+
+**First person:** the view model rises a little and cants toward the centre (`FP_POUR_SHIFT`, `FP_POUR_CANT`); the left glove leaves the fore grip, goes down out of view (`FP_POUCH`) and comes back with the pod, which pours from up and in from the hopper (`FP_POUR_ABOVE`) with the elbow swung out to the left (`FP_POUR_ELBOW`), so the pod lies across the view just above and right of the crosshair: about 4.5° from it at the nearest, the hand about 3.7°, the marker kept 11° away, the crosshair itself never covered.
+
+**Tests:**
+- Unit `test_pod_reload`: the pod hidden at rest; the left hand at the left hip holding it; the pod tipped 0.05 m over the hopper with all 5 paintballs between its mouth and the lid; the right hand keeps the marker and shots still kick it; the pod put away and the hand back on the grip within 1 cm; first person: the pod within 8° of the crosshair while pouring, every part at least 3° from it, the marker at least 8°, the rest pose clear (16°) before and after; progress 0.5 from the owner's ammunition, -1 without one, 0.25 for another player from the action, -1 after its death; `&"reload"` crosses the state codec.
+- Unchanged and passing: `test_movement_animations`, `test_character_models`, `test_marker_reload`, `test_player_state_codec`; compile 294/294; player course probe 0 failures.
+- E2E `fire` ENet pair PASS: the host draws both of the client's reloads on its character (the pod in its hand) and shows its own pod in first person, alongside the existing reload checks (firing continues during the reload while moving, dodging and jumping; the hopper refilled once per reload).
+
+**Decisions:** PBZ-135:
+- The reload is replicated as a player-state action and timed on each peer from the replicated build instead of sending its end: no new message, and the drawn pour is cosmetic (the host's accounting decides when the hopper refills).
+- The left hand pours (the right holds and fires), matching "one-handed" and keeping firing visibly possible.
+- The first-person obstruction is placed above and right of the crosshair, never on it: the view is partly covered as GAME.md §7.1 asks while aiming stays possible during the reload.
+
+**Outstanding checks:** PBZ-135: the pour as drawn by the GPU (readability, the obstruction's size on screen at the default field of view, pod and paintball look) is NOT RUN (headless only); feel HUMAN TEST REQUIRED (UI-08, EQ-04). The reload sound is PBZ-146.
+
 ## Asset provenance
 
 | Asset | Origin | Licence |
 | --- | --- | --- |
 | `game/look/*.gdshader`, biome palettes (`BiomeLooks`) | Written for Painting Ball Z during PBZ-083 (no external sources, no textures) | Project-owned |
 | `game/look/toon_character.gdshader`, `game/player/model/*` (character and equipment meshes, colours) | Written for Painting Ball Z during PBZ-133 after the owner's character and equipment concept sheets (procedural geometry; no external sources, no textures) | Project-owned |
+| `MarkerModel.build_pod`, the pod reload animation (`ProceduralHumanoidRig`) | Written for Painting Ball Z during PBZ-135 (procedural geometry; no external sources) | Project-owned |
 | `game/player/motion_fx.gdshader`, `MovementEffects`, `EliminationPop` (movement and elimination effects, speed lines) | Written for Painting Ball Z during PBZ-134 (procedural particles and drawing; no external sources, no textures) | Project-owned |
 | `game/player/aura_*.gdshader`, aura stages (`AuraLook`) | Written for Painting Ball Z during PBZ-132 from the owner's concept sheet's stage colours (no external sources, no textures) | Project-owned |
 | `ui/branding/pbz_logo.png` | Cleaned, resized copy of the owner's `concept_art/Logo.png` (owner-supplied branding, 2026-12-07) made by `tools/art/make_logo.py` (PBZ-124) | Owner's branding |

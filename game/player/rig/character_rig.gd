@@ -39,6 +39,8 @@ var first_person := false
 ## first-person marker stays down until the new life).
 var sliding := false
 var lowered := false
+## PBZ-135: progress 0..1 of a running hopper reload (the one-handed pod pour), -1 when none.
+var reload_progress := -1.0
 ## PBZ-027: the stickman's shape and the body heights it is posed for, set by PlayerCharacter before
 ## the rig enters the tree. The hit volumes use the same values (StickmanHitboxes), so a rig built
 ## from them shows where the player can be hit. Null: the rig keeps its own proportions.

@@ -197,6 +197,10 @@ var _clamp_logged_msec := -100000
 # effect shows where a player died, not the spawn the death sent it to.
 var _departure := Vector3.ZERO
 var _departure_msec := -100000
+# PBZ-135: another player's reload as this peer saw it start (ticks ms) and its duration (s, from the
+# replicated build); 0 = none.
+var _reload_since := 0
+var _reload_len := 0.0
 
 @onready var head: Node3D = $Head
 @onready var _collision: CollisionShape3D = $Collision
@@ -285,8 +289,14 @@ func _ready() -> void:
 			var glare := FlashlightGlare.from_config(config)
 			glare.exclude = [get_rid()]
 			add_child(glare)
+		Markers.local_reload.connect(_on_local_reload)
 	else:
 		rig.set_view_mode(false)
+
+
+## PBZ-135: this peer's player started a reload: replicated as an action so other peers draw it.
+func _on_local_reload(_seq: int, _duration_sec: float) -> void:
+	start_action(&"reload")
 
 
 ## Skin colour from Groups (the team's or the player's own colour, groups.md), or the neutral
@@ -1151,6 +1161,32 @@ func death_position() -> Vector3:
 	return _departure if Time.get_ticks_msec() - _departure_msec <= DEPARTURE_MEMORY_MS else global_position
 
 
+## PBZ-135: progress 0..1 of this character's running hopper reload as drawn, -1 when none. The
+## owner reads its predicted ammunition (Markers.local_ammo: exact start and end, ends early at a
+## refill); other peers time the replicated reload action with the reload duration of the player's
+## replicated build (end_reload_view stops it at a death).
+func reload_progress() -> float:
+	if is_local:
+		var ammo := Markers.local_ammo
+		if ammo == null or loadout == null or not ammo.reloading():
+			return -1.0
+		var total := float(Markers.reload_msec(loadout))
+		var left := float(ammo.reload_end) - Session.host_msec()
+		return clampf(1.0 - left / total, 0.0, 1.0) if total > 0.0 and left > 0.0 else -1.0
+	if _reload_len <= 0.0:
+		return -1.0
+	var p := float(Time.get_ticks_msec() - _reload_since) / 1000.0 / _reload_len
+	if p >= 1.0:
+		_reload_len = 0.0
+		return -1.0
+	return maxf(p, 0.0)
+
+
+## PBZ-135: another player's drawn reload ends (its death refilled the hopper).
+func end_reload_view() -> void:
+	_reload_len = 0.0
+
+
 func _note_departure() -> void:
 	if is_inside_tree() and global_position.is_finite():
 		_departure = global_position
@@ -1220,7 +1256,10 @@ func _remote_update(delta: float) -> void:
 		_net_action = int(s.action_seq)
 		action_seq = _net_action
 		action_name = s.action
-		if action_name != &"":
+		if action_name == &"reload":
+			_reload_since = Time.get_ticks_msec()  # PBZ-135: another player's pod reload
+			_reload_len = loadout.reload_seconds() if loadout != null else 0.0
+		elif action_name != &"":
 			rig.play_action(action_name, head.global_position + aim_forward() * 0.6)
 	crouch_amount = move_toward(crouch_amount, 1.0 if crouched else 0.0, delta * config.crouch_transition_speed)
 	update_gait(delta, Vector2(velocity.x, velocity.z).length())
@@ -1303,6 +1342,7 @@ func _update_rig(delta: float) -> void:
 	rig.hold_point = hold_point
 	rig.sliding = sliding  # PBZ-134
 	rig.lowered = respawning
+	rig.reload_progress = reload_progress()  # PBZ-135
 	if camera_rig and is_first_person():
 		rig.view_transform = camera_rig.view_transform()
 		rig.fp_hand_offset = camera_rig.hand_offset

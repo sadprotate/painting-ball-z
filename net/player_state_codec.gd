@@ -25,7 +25,8 @@ const FLAG_GROUNDED := 1
 const FLAG_SLIDE := 2
 const FLAG_CROUCH := 4
 const FLAG_FLASHLIGHT := 8
-const ACTIONS: Array[StringName] = [&"", &"reach", &"throw", &"drop"]
+## PBZ-135: &"reload" (the pod reload's start; older builds decode an unknown id as no action).
+const ACTIONS: Array[StringName] = [&"", &"reach", &"throw", &"drop", &"reload"]
 
 
 static func encode(s: Dictionary) -> PackedByteArray:

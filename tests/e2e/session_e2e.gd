@@ -3592,11 +3592,28 @@ func _host_reload(me: PlayerCharacter, mine: String, client: String, stamps: Dic
 			ends[user] = []
 		(ends[user] as Array).append(end_msec)
 	Markers.reload_started.connect(on_reload)
+	# PBZ-135: the client's reloads drawn on its character on this peer (the pod in its hand), and the
+	# host's own pod in its first-person view.
+	var proxy := WorldSync.players[client] as PlayerCharacter
+	var drawn := {starts = 0, was = false, pod = false, own_pod = false}
+	var watch := func() -> void:
+		var on := proxy.reload_progress() >= 0.0
+		if on and not bool(drawn.was):
+			drawn.starts += 1
+		drawn.was = on
+		drawn.pod = bool(drawn.pod) or (proxy.rig as ProceduralHumanoidRig)._pod.visible
+		var own_rig := me.rig as ProceduralHumanoidRig
+		drawn.own_pod = bool(drawn.own_pod) or (own_rig._fp_pod != null and own_rig._fp_pod.visible)
+	get_tree().process_frame.connect(watch)
 	_mark("fire_reload")
 	var own := await _reload_script(me)
 	var report := (await _mark_wait("fired_reload", 60)).strip_edges()
 	await get_tree().create_timer(0.5).timeout
 	Markers.reload_started.disconnect(on_reload)
+	get_tree().process_frame.disconnect(watch)
+	if not await _step("reload: the client's two reloads drawn on its character here (%d, pod shown %s); my own pod in first person (%s)"
+			% [drawn.starts, drawn.pod, drawn.own_pod], func() -> bool:
+			return int(drawn.starts) == 2 and bool(drawn.pod) and bool(drawn.own_pod), 1): return false
 	if not await _step("reload: no refusal", func() -> bool: return refused.is_empty(), 1): return false
 	if not _reload_ok("reload client", client, stamps.get(client, []), ends.get(client, []), report): return false
 	if not _reload_ok("reload host", mine, stamps.get(mine, []), ends.get(mine, []), own): return false

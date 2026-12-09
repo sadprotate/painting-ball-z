@@ -94,6 +94,8 @@ func _on_dodged(_direction: Vector3) -> void:
 ## stood (PlayerCharacter.death_position), not for a fall into the void (out of sight below the
 ## arena) and not for the local player (its first-person view lowers the marker until the respawn).
 func _on_eliminated(victim: String, _attacker: String, cause: StringName, _event: int) -> void:
+	if victim == player.user_id:
+		player.end_reload_view()  # PBZ-135: the death refilled the hopper
 	if victim != player.user_id or player.is_local or cause == &"void" or not player.is_inside_tree():
 		return
 	elimination(player.get_parent(), Transform3D(player.global_basis, player.death_position()), Groups.skin_color(victim), player.loadout, player.config)

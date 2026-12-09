@@ -14,7 +14,11 @@ extends CharacterRig
 ## hit flinch with flailing arms in a knocked flight, the equipment flourish and the first-person
 ## raise; the slide pose (CharacterRig.sliding) and the lowered first-person marker while respawning
 ## (CharacterRig.lowered); each also moves the first-person view model. Short and small so the drawn
-## body stays near its hit volumes (docs/features/presentation.md "Animation"). Arms and legs
+## body stays near its hit volumes (docs/features/presentation.md "Animation"). PBZ-135: the
+## one-handed reload (CharacterRig.reload_progress): the left hand takes a pod from the left hip,
+## pours its paintballs into the hopper and returns to the fore grip while the right hand keeps the
+## marker (and keeps firing); in first person the raised pod and hand cover part of the view near
+## the crosshair, never the crosshair itself. Arms and legs
 ## use two-bone IK, so idle, breathing, walking, running, crouching, crouch walking, airborne,
 ## landing, turning in place, reaching, holding, throwing and dropping all come from the same
 ## few inputs (see CharacterRig). Proportions, motion amounts and materials are exported.
@@ -73,6 +77,33 @@ const FIRE_KICK := 0.03
 const FP_KICK := 0.025
 const FLAIL_SEC := 1.2
 const RAISE_SEC := 0.35
+## PBZ-135: the pod reload as shares of its duration: the hand reaches the pod at the left hip by
+## RELOAD_GRAB, holds it over the hopper pouring from RELOAD_POUR to RELOAD_BACK, then returns to
+## the fore grip; the pod shows from RELOAD_POD_IN to RELOAD_POD_OUT. POUR_ANGLE: the pod's tilt
+## (rad, mouth toward the hopper); POUR_GAP: its mouth above the hopper's lid (m); POD_BALLS:
+## paintballs drawn falling at once.
+const RELOAD_GRAB := 0.18
+const RELOAD_POUR := 0.36
+const RELOAD_BACK := 0.84
+const RELOAD_POD_IN := 0.12
+const RELOAD_POD_OUT := 0.94
+const POUR_ANGLE := 2.2
+const POUR_GAP := 0.05
+const POD_BALLS := 5
+## PBZ-135: first person: the left glove's rest (on the fore grip) and its elbow (off screen), the
+## pouch (below the view) and how the view model rises, moves in and cants while pouring.
+const FP_LEFT_GLOVE := MarkerModel.FORE + Vector3(-0.045, -0.035, 0.0)
+const FP_LEFT_ELBOW := Vector3(-0.3, -0.5, 0.45)
+## PBZ-135: while pouring the left elbow swings out to the left (same forearm length), so the forearm
+## reaches in from the side above the crosshair instead of across it.
+const FP_POUR_ELBOW := Vector3(-0.52, 0.06, 0.52)
+const FP_POUCH := Vector3(-0.2, -0.42, 0.12)
+const FP_POUR_SHIFT := Vector3(-0.01, 0.03, 0.0)
+const FP_POUR_CANT := 0.12
+## PBZ-135: in first person the pod's mouth pours from up and in from the hopper's lid (view-model
+## space), so the tipped pod lies across the view just above and right of the crosshair while the
+## marker stays clear.
+const FP_POUR_ABOVE := Vector3(-0.03, 0.06, 0.0)
 
 var _pelvis: Node3D
 var _spine: Node3D
@@ -118,6 +149,16 @@ var _slide_blend := 0.0
 var _lower_blend := 0.0
 var _flail_blend := 0.0
 var _anim_clock := 0.0
+# PBZ-135: the reload's progress (kept after it ends for a smooth return) and weight, the pods
+# (world and view model) and their falling paintballs.
+var _reload_p := 0.0
+var _reload_blend := 0.0
+var _pod: Node3D
+var _balls: Array[MeshInstance3D] = []
+var _fp_pod: Node3D
+var _fp_balls: Array[MeshInstance3D] = []
+var _fp_left_glove: Node3D
+var _fp_left_forearm: Node3D
 
 
 func _ready() -> void:
@@ -167,6 +208,10 @@ func set_view_mode(local_first_person: bool) -> void:
 		_fp_gear.queue_free()
 		_fp_gear = null
 		_fp_marker = null
+		_fp_pod = null
+		_fp_balls.clear()
+		_fp_left_glove = null
+		_fp_left_forearm = null
 
 
 ## PBZ-133: shows the marker, hopper, tank and barrel of `loadout` (null: the starting set) on the
@@ -281,6 +326,9 @@ func update_pose(delta: float) -> void:
 	_slide_blend = move_toward(_slide_blend, 1.0 if sliding and grounded else 0.0, delta * 8.0)
 	_lower_blend = move_toward(_lower_blend, 1.0 if lowered else 0.0, delta * 4.0)
 	_flail_blend = move_toward(_flail_blend, 1.0 if not grounded and _hit_t < FLAIL_SEC else 0.0, delta * 6.0)
+	if reload_progress >= 0.0:
+		_reload_p = clampf(reload_progress, 0.0, 1.0)
+	_reload_blend = move_toward(_reload_blend, 1.0 if reload_progress >= 0.0 else 0.0, delta * 6.0)
 	var jump_w := _envelope(_jump_t, 0.08, 0.12, 0.3) * _air_blend
 	var dodge_w := _envelope(_dodge_t, 0.05, 0.1, 0.25)
 	var hit_w := _envelope(_hit_t, 0.04, 0.05, 0.3)
@@ -368,6 +416,13 @@ func update_pose(delta: float) -> void:
 			var wind := _anim_clock * 14.0 + (0.0 if side > 0 else PI)
 			target += Vector3(side * 0.18, 0.2 + 0.12 * sin(wind), 0.12 * cos(wind)) * _flail_blend
 			pole = aim * Vector3(side * 1.0, -0.6, 0.2)
+			if side < 0 and _reload_blend > 0.0 and _marker != null:
+				# PBZ-135: the left hand leaves the fore grip for the pod (the marker's frame of the
+				# last frame: the right hand that holds it is posed after this one).
+				var pour_at := _marker.transform * pour_hand(_marker.hopper_top())
+				var pouch := _pelvis.position + Vector3(-hip_half_width - 0.08, -0.02, 0.07)
+				target = target.lerp(reload_hand(_reload_p, target, pouch, pour_at), _reload_blend)
+				pole = pole.lerp(Vector3(-1.0, -0.4, 0.5), _reload_blend)
 		elif first_person:
 			var local := Vector3(side * fp_hand_position.x, fp_hand_position.y, fp_hand_position.z)
 			local += Vector3(side * fp_hand_offset.x, fp_hand_offset.y, fp_hand_offset.z)
@@ -408,6 +463,9 @@ func _pose_equipment(view_local: Transform3D, move_dir: Vector3, jump_w: float, 
 		var show := Basis(Vector3.UP, 0.6 * equip_w) * Basis(Vector3.BACK, 0.35 * equip_w)
 		_marker.transform = Transform3D(aim * show, grip + aim * MARKER_OFFSET)
 		_marker.visible = _hold_blend < 0.5
+		if _pod != null:
+			var hand := (_limbs["arm_-1"][2] as Node3D).position
+			_pose_pod(_pod, _balls, _marker.transform.basis, hand, _marker.transform * _marker.hopper_top())
 	if _fp_gear != null:
 		var bob := Vector3(0.0, 0.008 * sin(2.0 * gait_phase), 0.015 * cos(gait_phase)) * _move_blend
 		var away := maxf(maxf(_hold_blend, _lower_blend), 1.0 - smoothstep(0.0, RAISE_SEC, _raise_t))
@@ -418,9 +476,72 @@ func _pose_equipment(view_local: Transform3D, move_dir: Vector3, jump_w: float, 
 		offset.y -= 0.03 * jump_w + 0.04 * land + 0.03 * _slide_blend
 		offset += Vector3(-move_dir.x * 0.06, 0.0, -move_dir.z * 0.04) * dodge_w
 		offset += Vector3(_hit_dir.x * 0.03, 0.02, _hit_dir.z * 0.03) * hit_w + Vector3(-0.06, 0.04, 0.02) * equip_w
-		var turn := Basis.from_euler(Vector3(0.05 * kick + 0.15 * equip_w, 0.5 * equip_w,
-			0.12 * dodge_w * move_dir.x + 0.12 * _slide_blend + 0.08 * hit_w * _hit_dir.x + 0.3 * equip_w))
+		var pour_w := _reload_blend * pour_weight(_reload_p)  # PBZ-135: raised, moved in and canted to pour
+		offset += FP_POUR_SHIFT * pour_w
+		var turn := Basis.from_euler(Vector3(0.05 * kick + 0.15 * equip_w + 0.04 * pour_w, 0.5 * equip_w,
+			0.12 * dodge_w * move_dir.x + 0.12 * _slide_blend + 0.08 * hit_w * _hit_dir.x + 0.3 * equip_w + FP_POUR_CANT * pour_w))
 		_fp_gear.transform = view_local * Transform3D(turn, FP_GRIP + fp_hand_offset + bob + lower + offset)
+		if _fp_left_glove != null:
+			var top := _fp_marker.hopper_top()
+			var hand := FP_LEFT_GLOVE.lerp(reload_hand(_reload_p, FP_LEFT_GLOVE, FP_POUCH, pour_hand(top, FP_POUR_ABOVE)), _reload_blend)
+			var elbow := hand + FP_LEFT_ELBOW.slerp(FP_POUR_ELBOW.normalized() * FP_LEFT_ELBOW.length(), pour_w)
+			_place(_fp_left_glove, hand, hand + (hand - elbow).normalized() * 0.08, Vector3.UP)
+			_place(_fp_left_forearm, elbow, hand, Vector3.UP)
+			_pose_pod(_fp_pod, _fp_balls, Basis.IDENTITY, hand, top)
+
+
+## PBZ-135: the left hand's place in the reload at progress `p`: from `grip` to the pod at `pouch`,
+## up to `pour` (held there while pouring), back to `grip`.
+static func reload_hand(p: float, grip: Vector3, pouch: Vector3, pour: Vector3) -> Vector3:
+	if p <= 0.0 or p >= 1.0:
+		return grip
+	if p < RELOAD_GRAB:
+		return grip.lerp(pouch, smoothstep(0.0, RELOAD_GRAB, p))
+	if p < RELOAD_POUR:
+		return pouch.lerp(pour, smoothstep(RELOAD_GRAB, RELOAD_POUR, p))
+	if p < RELOAD_BACK:
+		return pour
+	return pour.lerp(grip, smoothstep(RELOAD_BACK, 1.0, p))
+
+
+## PBZ-135: 0..1, how far the pod is tipped toward the hopper at progress `p`.
+static func pour_tilt(p: float) -> float:
+	return smoothstep(RELOAD_POUR - 0.05, RELOAD_POUR + 0.06, p) * (1.0 - smoothstep(RELOAD_BACK - 0.06, RELOAD_BACK, p))
+
+
+## PBZ-135: 0..1, the first-person view model's raise toward the pour (from the lift to the return).
+static func pour_weight(p: float) -> float:
+	return smoothstep(RELOAD_GRAB, RELOAD_POUR, p) * (1.0 - smoothstep(RELOAD_BACK, 1.0, p))
+
+
+## PBZ-135: 0..1, the pod's size (it appears at the hip and is put away at the end).
+static func pod_scale(p: float) -> float:
+	return smoothstep(RELOAD_POD_IN, RELOAD_POD_IN + 0.04, p) * (1.0 - smoothstep(RELOAD_POD_OUT - 0.04, RELOAD_POD_OUT, p))
+
+
+## PBZ-135: where the hand holds the fully tipped pod so its mouth is at `above` from `top` (the
+## hopper's lid; default POUR_GAP straight above), in the marker's frame.
+static func pour_hand(top: Vector3, above: Vector3 = Vector3(0.0, POUR_GAP, 0.0)) -> Vector3:
+	return top + above - Basis(Vector3.BACK, -POUR_ANGLE) * (MarkerModel.POD_MOUTH - MarkerModel.POD_HOLD)
+
+
+## PBZ-135: the pod in the hand at `hand` (in its parent's space), tipped by the pour about the
+## marker's forward axis (`frame`: the marker's basis in that space), and its paintballs falling
+## from the mouth into the hopper at `top` while pouring.
+func _pose_pod(pod: Node3D, balls: Array[MeshInstance3D], frame: Basis, hand: Vector3, top: Vector3) -> void:
+	var size := pod_scale(_reload_p) * smoothstep(0.5, 1.0, _reload_blend)
+	pod.visible = size > 0.01
+	var tilt := pour_tilt(_reload_p)
+	var basis := frame.orthonormalized() * Basis(Vector3.BACK, -POUR_ANGLE * tilt)
+	pod.transform = Transform3D(basis.scaled(Vector3.ONE * maxf(size, 0.01)), hand - basis * MarkerModel.POD_HOLD * size)
+	var pouring := pod.visible and tilt > 0.85 and size > 0.9
+	var mouth := pod.transform * MarkerModel.POD_MOUTH
+	for i in balls.size():
+		var ball := balls[i]
+		ball.visible = pouring
+		if pouring:
+			var f := fmod(_anim_clock * 3.0 + float(i) / balls.size(), 1.0)
+			ball.position = mouth.lerp(top, f * f)
 
 
 func _apply_action(side: int, target: Vector3, shoulder: Vector3, view_local: Transform3D) -> Vector3:
@@ -570,6 +691,14 @@ func _build_stickman_body() -> void:
 	_marker.name = "Marker"
 	add_child(_marker)
 	_marker.build(_equipment, _top)
+	# PBZ-135: the reload pod and its pouring paintballs (shown only while reloading).
+	_pod = MarkerModel.build_pod(_top)
+	add_child(_pod)
+	_balls = _pour_balls(self)
+	for mesh in _pod.find_children("*", "GeometryInstance3D", true, false):
+		_arm_meshes.append(mesh as GeometryInstance3D)
+	_arm_meshes.append_array(_balls)
+	_pod.visible = false
 
 
 ## PBZ-133: the first-person view model in camera space (its origin at FP_GRIP): the marker and
@@ -601,9 +730,30 @@ func _build_view_model() -> void:
 		var stick := _add_mesh(forearm, _stick(length, p.arm_radius), Vector3(0.0, 0.0, -length * 0.5), dark)
 		stick.rotation.x = -PI * 0.5
 		_place(forearm, elbow, glove, Vector3.UP)
+	_fp_left_glove = _fp_gear.get_node("Glove_-1") as Node3D
+	_fp_left_forearm = _fp_gear.get_node("Forearm_-1") as Node3D
+	_fp_pod = MarkerModel.build_pod(_top)
+	_fp_gear.add_child(_fp_pod)
+	_fp_pod.visible = false
+	_fp_balls = _pour_balls(_fp_gear)
 	for mesh in _fp_gear.find_children("*", "GeometryInstance3D", true, false):
 		(mesh as GeometryInstance3D).layers = PlayerCamera.VIEW_MODEL_LAYER
 		(mesh as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+## PBZ-135: POD_BALLS paintballs in the team colour under `parent`, hidden until a pour.
+func _pour_balls(parent: Node3D) -> Array[MeshInstance3D]:
+	var out: Array[MeshInstance3D] = []
+	for i in POD_BALLS:
+		var ball := MeshInstance3D.new()
+		ball.name = "PourBall"
+		ball.mesh = MeshKit.rounded_box(Vector3.ONE * 0.014, 1.0, 6, 8)
+		ball.material_override = _top
+		ball.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ball.visible = false
+		parent.add_child(ball)
+		out.append(ball)
+	return out
 
 
 func _stick(length: float, radius: float) -> CapsuleMesh:

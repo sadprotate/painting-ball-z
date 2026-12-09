@@ -48,6 +48,8 @@ func _ready() -> void:
 
 
 func check(condition: bool, label: String) -> void:
+	if OS.get_environment("PBZ_TEST_VERBOSE") != "":
+		print("CHECK ", "ok: " if condition else "FAILED: ", label)
 	if not condition:
 		_failures.append(label)
 		push_error("CHECK FAILED: " + label)
@@ -15116,6 +15118,118 @@ func test_movement_animations() -> void:
 		and int(GraphicsSettings.EFFECTS.low.speed_lines) < int(GraphicsSettings.EFFECTS.high.speed_lines),
 		"effects: a hit makes its target flinch on every peer (%s), a miss none (%s); %d speed lines, all outside the clear ellipse (%s)"
 		% [flinched, missed, lines.size(), clear])
+	remote.queue_free()
+	await get_tree().process_frame
+	Session._reset_session()
+	Groups._reset()
+
+
+## PBZ-135 (UI-08, EQ-04): the one-handed pod reload in the world and first-person views.
+func test_pod_reload() -> void:
+	_groups_lobby(["host", "p2"])
+	Groups.colors["p2"] = 1
+	var scene := load("res://game/player/player.tscn") as PackedScene
+	var remote := scene.instantiate() as PlayerCharacter
+	remote.setup("p2", false)
+	add_child(remote)
+	await get_tree().process_frame
+	var rig := remote.rig as ProceduralHumanoidRig
+	rig.breathing_rate = 0.0
+	var left := rig._limbs["arm_-1"][2] as Node3D
+	var right := rig._limbs["arm_1"][2] as Node3D
+	var pose := func(progress: float, steps: int = 6) -> void:
+		rig.velocity_local = Vector3.ZERO
+		rig.gait = PlayerCharacter.Gait.IDLE
+		rig.grounded = true
+		rig.look_pitch = 0.0
+		rig.reload_progress = progress
+		for i in steps:
+			rig.update_pose(0.05)
+	pose.call(-1.0, 30)
+	var left_rest := left.position
+	var right_rest := right.position
+	var pod_hidden := not rig._pod.visible and rig._balls.all(func(b: MeshInstance3D) -> bool: return not b.visible)
+	# Grab: the left hand goes down to the pod at the left hip; the pod appears in it.
+	pose.call(ProceduralHumanoidRig.RELOAD_GRAB)
+	var at_hip := left.position
+	var grabbed := at_hip.y < left_rest.y - 0.2 and at_hip.x < -0.1 and rig._pod.visible
+	# Pour: the pod tipped over the hopper, paintballs falling from its mouth into it.
+	pose.call(0.6)
+	var top := rig._marker.transform * rig._marker.hopper_top()
+	var mouth := rig._pod.transform * MarkerModel.POD_MOUTH
+	var falling := rig._balls.filter(func(b: MeshInstance3D) -> bool: return b.visible)
+	var between := falling.all(func(b: MeshInstance3D) -> bool:
+		return b.position.y <= mouth.y + 0.001 and b.position.y >= top.y - 0.001)
+	var pour_ok := rig._pod.visible and mouth.y > top.y and mouth.y - top.y < 0.12 and Vector2(mouth.x - top.x, mouth.z - top.z).length() < 0.06 \
+		and falling.size() == ProceduralHumanoidRig.POD_BALLS and between
+	# One-handed: the right hand keeps the marker where it was; firing still kicks it.
+	var right_kept := right.position.distance_to(right_rest) < 0.01
+	var muzzle_before: Vector3 = rig.to_local(rig.muzzle_position())
+	rig.play_action(&"fire")
+	rig.update_pose(0.02)
+	var kicked := (rig.to_local(rig.muzzle_position()) as Vector3).z > muzzle_before.z + 0.015 and rig._pod.visible
+	# The end: the pod put away, the left hand back on the fore grip.
+	pose.call(0.97)
+	var stowed := not rig._pod.visible
+	pose.call(-1.0, 10)
+	var back := left.position.distance_to(left_rest) < 0.01 and not rig._pod.visible
+	check(pod_hidden and grabbed and pour_ok and right_kept and kicked and stowed and back,
+		"reload: pod hidden at rest (%s), the left hand at the left hip with the pod (%s), the pod tipped %.2f m over the hopper with %d paintballs falling into it (%s), the right hand keeps the marker (%s) and its shots still kick it (%s), the pod put away (%s) and the hand back on the grip (%s)"
+		% [pod_hidden, grabbed, mouth.y - top.y, falling.size(), pour_ok, right_kept, kicked, stowed, back])
+	# First person: the raised pod and hand cover part of the view next to the crosshair, never the
+	# crosshair itself; at rest the view model stays clear as before.
+	rig.view_transform = rig.global_transform * Transform3D(Basis.IDENTITY, Vector3(0.0, 1.7, -0.12))
+	rig.set_view_mode(true)
+	var nearest := func() -> Dictionary:  # nearest angle to the crosshair (deg) of the marker, the pod and the hands
+		var to_view := rig.view_transform.affine_inverse()
+		var best := {marker = 180.0, pod = 180.0, hands = 180.0}
+		for mesh: MeshInstance3D in rig.get_node("ViewModel").find_children("*", "MeshInstance3D", true, false):
+			if not mesh.is_visible_in_tree():
+				continue
+			var group := "marker" if rig._fp_marker.is_ancestor_of(mesh) else ("pod" if rig._fp_pod.is_ancestor_of(mesh) else "hands")
+			for i in 8:
+				var at := to_view * (mesh.global_transform * mesh.mesh.get_aabb().get_endpoint(i))
+				if at.z < -0.05:
+					best[group] = minf(float(best[group]), rad_to_deg(Vector3.FORWARD.angle_to(at)))
+		return best
+	pose.call(-1.0, 30)
+	var rest_view: Dictionary = nearest.call()
+	pose.call(0.6)
+	var pour_view: Dictionary = nearest.call()
+	var fp_pod_shown := rig._fp_pod != null and rig._fp_pod.visible and rig._fp_balls.all(func(b: MeshInstance3D) -> bool: return b.visible)
+	pose.call(-1.0, 30)
+	var after_view: Dictionary = nearest.call()
+	var rest_min := minf(float(rest_view.marker), float(rest_view.hands))
+	var pour_min := minf(minf(float(pour_view.marker), float(pour_view.pod)), float(pour_view.hands))
+	check(rest_min >= 10.0 and float(pour_view.marker) >= 8.0 and float(pour_view.pod) < 8.0 and pour_min >= 3.0 and fp_pod_shown
+		and absf(minf(float(after_view.marker), float(after_view.hands)) - rest_min) < 0.5,
+		"reload: in first person the pod comes within %.1f° of the crosshair while pouring (hand %.1f°, marker kept %.1f° away), never onto it; %.1f° at rest before, %s after"
+		% [float(pour_view.pod), float(pour_view.hands), float(pour_view.marker), rest_min, str(after_view)])
+	rig.set_view_mode(false)
+	# Progress: the owner's from its predicted ammunition, others' from the replicated action and the
+	# build's reload duration, stopped by a death; the action survives the state codec.
+	var saved_ammo := Markers.local_ammo
+	var ammo := MarkerAmmo.full(remote.loadout)
+	ammo.paint = 0
+	var total := Markers.reload_msec(remote.loadout)
+	ammo.start_reload(roundi(Session.host_msec()) - roundi(total * 0.5), total)
+	Markers.local_ammo = ammo
+	remote.is_local = true
+	var own := remote.reload_progress()
+	Markers.local_ammo = null
+	var own_none := remote.reload_progress()
+	remote.is_local = false
+	Markers.local_ammo = saved_ammo
+	remote._reload_since = Time.get_ticks_msec() - roundi(remote.loadout.reload_seconds() * 250.0)
+	remote._reload_len = remote.loadout.reload_seconds()
+	var other := remote.reload_progress()
+	remote.end_reload_view()
+	var ended := remote.reload_progress()
+	var coded := PlayerStateCodec.decode(PlayerStateCodec.encode({order = 1, seq = 1, tp = 0, t = 1, pos = Vector3.ZERO, vel = Vector3.ZERO,
+		yaw = 0.0, pitch = 0.0, flags = 0, jump = 0, dodge = 0, land = 0, land_strength = 0.0, action_seq = 3, action = &"reload", impulse = 0}))
+	check(absf(own - 0.5) < 0.05 and own_none == -1.0 and absf(other - 0.25) < 0.05 and ended == -1.0 and coded.action == &"reload" and coded.action_seq == 3,
+		"reload: progress %.2f from the owner's ammunition (none without: %s), %.2f for another player from the action, -1 after its death (%s); the action crosses the codec"
+		% [own, own_none, other, ended])
 	remote.queue_free()
 	await get_tree().process_frame
 	Session._reset_session()

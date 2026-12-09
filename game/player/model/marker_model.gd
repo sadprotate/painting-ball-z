@@ -46,11 +46,18 @@ const FEED_Z := -0.1
 const HOPPER_BASE := 0.195
 const TANK_Y := 0.03
 const TANK_Z := 0.075
+## PBZ-135: the reload pod (build_pod): origin at its closed bottom, mouth along +Y; the hand holds it
+## at POD_HOLD.
+const POD_RADIUS := 0.03
+const POD_LENGTH := 0.15
+const POD_MOUTH := Vector3(0.0, 0.178, 0.0)
+const POD_HOLD := Vector3(0.0, 0.06, 0.0)
 
 ## The parts built (parts_of) and a description of every piece (tests: distinct per tier).
 var parts := {}
 var signature := ""
 var _muzzle := Vector3(0.0, BORE_Y, -0.44)
+var _hopper_top := Vector3(0.0, HOPPER_BASE + 0.124, FEED_Z)
 var _team: Material
 var _layers := 1
 var _shadow := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
@@ -91,6 +98,41 @@ func build(loadout: Loadout, team: Material) -> void:
 ## The muzzle (the barrel's tip) in this node's frame.
 func muzzle() -> Vector3:
 	return _muzzle
+
+
+## PBZ-135: the centre of the hopper's lid (where a reload pours), in the marker's frame.
+func hopper_top() -> Vector3:
+	return _hopper_top
+
+
+## PBZ-135: a reload pod: a smoky plastic tube with a team-coloured cap at its mouth (+Y), origin at
+## its closed bottom. `team`: the character's team material.
+static func build_pod(team: Material) -> Node3D:
+	var pod := Node3D.new()
+	pod.name = "Pod"
+	var r := POD_RADIUS
+	var body := MeshInstance3D.new()
+	body.name = "pod_body"
+	body.mesh = MeshKit.lathe(PackedVector2Array([Vector2(0.0, 0.0), Vector2(r * 0.8, 0.0), Vector2(r, r * 0.35),
+		Vector2(r, POD_LENGTH), Vector2(r * 0.86, POD_LENGTH + 0.004), Vector2(0.0, POD_LENGTH + 0.004)]), 16)
+	body.material_override = CharacterLook.material("pod")
+	pod.add_child(body)
+	var cap := MeshInstance3D.new()
+	cap.name = "pod_cap"
+	cap.mesh = MeshKit.lathe(PackedVector2Array([Vector2(r * 0.7, 0.0), Vector2(r * 1.12, 0.0), Vector2(r * 1.12, 0.022),
+		Vector2(r * 0.7, 0.026)]), 16, true)
+	cap.material_override = team
+	cap.position = Vector3(0.0, POD_LENGTH - 0.006, 0.0)
+	pod.add_child(cap)
+	for i in 3:  # paintballs seen through the plastic: a ring of team-coloured bumps near the cap
+		var ball := MeshInstance3D.new()
+		ball.name = "pod_ball"
+		ball.mesh = MeshKit.rounded_box(Vector3.ONE * r * 0.36, 1.0, 6, 8)
+		ball.material_override = team
+		var a := TAU * i / 3.0
+		ball.position = Vector3(cos(a) * r * 0.72, POD_LENGTH * 0.62 + 0.01 * i, sin(a) * r * 0.72)
+		pod.add_child(ball)
+	return pod
 
 
 ## Render layers and shadow casting of every piece (first person: the view-model layer, no shadow).
@@ -150,7 +192,9 @@ func _build_hopper(s: float, electric: bool) -> void:
 			var bolt := _piece("bolt", MeshKit.prism(_scaled(MeshKit.bolt_outline(), 0.06 * s), 0.006), CharacterLook.material("gold"),
 				Vector3(side * (0.07 * s + 0.002), HOPPER_BASE + 0.055 * s, z))
 			bolt.rotation.y = side * PI * 0.5
+		_hopper_top = Vector3(0.0, HOPPER_BASE + 0.132 * s, z)
 	else:
+		_hopper_top = Vector3(0.0, HOPPER_BASE + 0.124 * s, FEED_Z)
 		_piece("hopper_bowl", MeshKit.rounded_box(Vector3(0.068, 0.055, 0.095) * s, 0.8), CharacterLook.material("mask"), Vector3(0.0, HOPPER_BASE + 0.05 * s, FEED_Z))
 		_piece("lid", MeshKit.rounded_box(Vector3(0.071, 0.026, 0.099) * s, 0.5), _team, Vector3(0.0, HOPPER_BASE + 0.098 * s, FEED_Z))
 

@@ -22,6 +22,7 @@ const KEYS := {
 	"gold": {color = Color("ffc21a"), gloss = 0.6, gloss_strength = 0.8, glow = Color("ffb000"), glow_strength = 0.3},
 	"glow": {color = Color("9ff6ff"), glow = Color("3fe0ff"), glow_strength = 1.6},  # light strips
 	"gauge": {color = Color("fbfbf4")},
+	"pod": {color = Color("cfd8e2"), gloss = 0.75, gloss_strength = 0.9, rim = 0.5},  # PBZ-135: reload pod (smoky plastic)
 }
 
 static var _shared := {}

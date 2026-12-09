@@ -99,7 +99,7 @@ static func logo() -> Texture2D:
 	return _texture("product/logo")
 
 
-## Optional picture behind every menu screen ("" = plain menu_background_color; none: PBZ-125 animates the menu).
+## Optional picture behind every menu screen ("" = the drawn backdrop and the live menu scene, PBZ-125).
 static func menu_background() -> Texture2D:
 	return _texture("product/menu_background")
 

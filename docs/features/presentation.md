@@ -103,7 +103,7 @@ godot --headless --path . -s tools/art/build_theme.gd -- --profile=dev8 --provid
 - `UIKit.menu_button()` → `MainMenuButton` variation (display face 28, left-aligned, thick gold bar on the leading edge, orange when hovered); `UIKit.accent()` → `AccentButton` (paint-orange with dark text: a screen's primary action); `UIKit.strip_panel()` → `StripPanel` (small dark strip for text laid over the backdrop). (`MenuButton` is a Godot class, so the variation is `MainMenuButton`; the lobby's real `MenuButton`s keep the ordinary button look.)
 - `UIKit.swatch(color)`: a 16 px colour chip with a dark border, cached per colour; always beside the colour's or team's name (colour is never the only information).
 - `UIKit.reveal(host, controls, step)`: entrance animation, the controls fading in one after another (0.045 s apart, 0.22 s each), on a tween owned by the screen.
-- `MenuBackdrop` (`ui/widgets/menu_backdrop.gd`, under every screen outside a match, in `App`'s background when `product/menu_background` is empty): a bright sky gradient darkening toward the bottom (`SKY_TOP` → `SKY_MID` → `SKY_BOTTOM`), seven broad light rays leaning from the top-right drifting left at 14 px/s, four faint paint splashes in the corners (fixed seed). A 4 × 256 gradient texture and about 40 polygons; redrawn only while visible (hidden in a match with the background). The live menu scene of PBZ-125 goes over it.
+- `MenuBackdrop` (`ui/widgets/menu_backdrop.gd`, under every screen outside a match, in `App`'s background when `product/menu_background` is empty): a bright sky gradient darkening toward the bottom (`SKY_TOP` → `SKY_MID` → `SKY_BOTTOM`), seven broad light rays leaning from the top-right drifting left at 14 px/s, four faint paint splashes in the corners (fixed seed). A 4 × 256 gradient texture and about 40 polygons; redrawn only while visible (hidden in a match with the background). The live menu scene (`MenuScene`, PBZ-125) lies over it.
 
 **Screens:**
 - Main menu (after `Main Menu.png`): the logo (200 px) and a column of large slanted buttons on the left (Rejoin <lobby> when available, Host Game, Join Game, Settings, Exit Game), the column sliding in from the left (0.45 s, slight overshoot) and its buttons fading in one after another; the player card at the top right (Player: name field with Save and its message, then the online status with Retry); version, network protocol, studio and development profile in a strip at the bottom right. The right side stays open for the backdrop and the PBZ-125 scene. Focus starts on Host Game (Settings while not signed in), as before.
@@ -388,6 +388,44 @@ Flame height (share of the character's height), width, sparkle count and glow ra
 
 **Outstanding checks:** PBZ-137: the GPU look of trails and splats (readability, shader compilation on the GPU, sorting against other transparent effects), and frame time with full pools under eight-player maximum fire, are NOT RUN here (headless only; PBZ-158 profiles the load). Look HUMAN TEST REQUIRED (GEN-16, PERF-03).
 
+## Main-menu scene and animated logo (PBZ-125)
+
+**Purpose (ART_DIRECTION.md §8 after `Main Menu.png`, GAME.md §15 "main menu must have a moving background", UI-01, UI-10):** the menu's background actually moves: a live scene of floating islands, waterfalls, clouds and stickmen firing paint arcs, built from the game's own kits, and a logo that shines and splashes. Presentation only: its own world, no collision, nothing networked. Recorded local reordering: PBZ-125 runs after PBZ-133 and PBZ-180 so it can reuse the character and environment kits (`docs/run/STATUS.md`).
+
+**Scene (`MenuWorld`, `game/look/menu_world.gd`):**
+- Seven floating islands (`ISLANDS`): a grass, snow or alien slab on a soil band over a cluster of downward rock spikes with boulders on the rim (`island_mesh`, PropKit shapes), each with props of its biome's kit on top and two with a tree. Each bobs up and down (0.35 to 0.9 m, every 5.4 to 12 s) and tilts slightly. Two lie far back for depth.
+- Four waterfalls pour off island rims toward the camera (`waterfall.gdshader`: streaks running down, a foamy lip, soft sides, thinning into spray), each fed by a pool (the toon water of PBZ-180).
+- Fourteen clouds (the cloud biome's cloud banks and puffs): nine in a cloud sea below the islands, five far away and high, drifting along +x and wrapping around.
+- Four stickmen (the PBZ-133 rig holding the stock marker, 1.5 times their match size so they read at this distance) in two team colours (the interface's paint orange and cyan), two on the main island and one on each of two others. Each faces its current enemy (the target changes every 6 s) and fires every 1.2 to 2.8 s: the rig's fire action, then a paint ball from its muzzle on a real gravity arc (9.8 m/s², 0.9 to 1.5 s of flight) to a point on the enemy's island, or at the enemy itself 35 % of the time.
+  - A landing ball bursts into paint (`MovementEffects.burst`); a ball aimed at a stickman makes it flinch (the rig's hit action), the others leave a splat on the island (the PBZ-137 splat shader) that fades after 8 s.
+  - At most 12 balls fly at once (the nodes are reused) and 16 splats exist (the oldest reused). Every 5 to 10 s a stickman hops.
+- The camera drifts slowly around its eye point while looking at the islands; everything sits on the right of the view, where the menu's button column leaves room.
+- A fixed seed (`SEED`): the scene plays the same way every launch. `step(delta)` advances it; `running` pauses it.
+- Light: a warm sun, a sky-blue ambient light and light depth fog for distance; the background is transparent.
+
+**Viewport (`MenuScene`, `ui/widgets/menu_scene.gd`):** a `SubViewportContainer` over the sky backdrop (`MenuBackdrop`) in `App`'s menu background, so the backdrop's sky and rays show around the islands. Its `SubViewport` has its own world and a transparent background and takes no input. The container draws the viewport only while it is visible (it switches the viewport's updates off when hidden) and the scene plays only while visible: `App` hides the menu background during a match, so nothing of it renders or runs then. Half resolution when the `graphics/effects` level is low (`SHRINK`), the main view's 3D anti-aliasing.
+
+**Logo (`AnimatedLogo`, `ui/widgets/animated_logo.gd`, in the main menu's column):** the owner's logo (PBZ-124)
+- bobs gently (4 px, every 3.2 s);
+- a diagonal shine sweeps across it every 4.5 s (0.9 s) with a 3 % pulse;
+- a glint runs around its gold ring swoosh every 3.4 s (`logo_shine.gdshader`: an ellipse fitted to the ring, lighting only gold pixels);
+- paint splashes in the interface's paint colours (`UIPalette.PAINT`) pop out from behind its edges with droplets flung outward and fade (0.8 s, at most 6, a fixed seed).
+
+**Tests:**
+- Unit `test_menu_scene`:
+  - the scene: 7 islands, 4 waterfalls, 14 clouds and 4 stickmen holding markers, no collision object and no geometry with the default material; in 20 s of play 37 shots, 11 hits, 24 splats and 8 hops with at most 4 balls in flight; the main island bobs 0.9 m, clouds drift, the camera moves; an arc lands exactly on its aim; after two more minutes 5 ball nodes and 16 splat nodes (pools bounded); two scenes play identically;
+  - the viewport: its own transparent world without input, the shrink of the effects level, drawn and playing while shown, neither while hidden;
+  - the logo: shine timing and pulse, the glint moving, a 4 px bob, splashes popping and bounded.
+- Unit `test_menu_screens` still passes (the main menu with the animated logo; no colour code in the screen scripts).
+- `ui_layout_probe` (headless): only the 7 known F3 diagnostics failures (PBZ-152); every screen otherwise fits. `menu_live_probe`: 10/10 PASS.
+
+**Decisions:** PBZ-125:
+- Staged combat on floating islands, following `Main Menu.png`, from the game's own models and effects rather than a separate asset set; a scripted scene, not bots (nothing plays the game).
+- A transparent 3D layer over the existing 2D sky backdrop instead of a 3D sky, so the menu identity of PBZ-126 stays and the 3D cost is only islands, clouds and four stickmen.
+- The logo animates the owner's bitmap (shine, ring glint, bob, splashes behind it) instead of redrawing it.
+
+**Outstanding checks:** PBZ-125: the GPU look of the scene and logo (shader compilation on the GPU, composition behind the menu at each window shape, readability of the buttons over it) and its frame cost while the menu is open are NOT RUN here (headless only). Look and feel: HUMAN TEST REQUIRED (UI-01).
+
 ## Environment art (PBZ-180)
 
 **Purpose (ART_DIRECTION.md §6 "reusable stylized modular kits per approved biome", GEN-06, GEN-08, PERF-03, PROCEDURAL_GENERATION.md §3 "a post-validation decorative pass may add noncolliding visual detail"):** generated arenas look finished: every biome has its own props and set dressing, and every hazard, traversal element, station, loot item and objective zone has a finished look instead of a development shape. Presentation only: nothing here has collision, enters the arena signature or is networked; the generator's validation (paths, spawns, reachability) never sees it.
@@ -452,6 +490,7 @@ Flame height (share of the character's height), width, sparkle count and glow ra
 | --- | --- | --- |
 | `game/look/*.gdshader`, biome palettes (`BiomeLooks`) | Written for Painting Ball Z during PBZ-083 (no external sources, no textures) | Project-owned |
 | `game/look/toon_character.gdshader`, `game/player/model/*` (character and equipment meshes, colours) | Written for Painting Ball Z during PBZ-133 after the owner's character and equipment concept sheets (procedural geometry; no external sources, no textures) | Project-owned |
+| `MenuWorld`, `MenuScene`, `waterfall.gdshader`, `AnimatedLogo`, `logo_shine.gdshader` (main-menu scene and logo animation; the logo bitmap itself is the owner's, see below) | Written for Painting Ball Z during PBZ-125 (procedural geometry, shaders and drawing; no external sources) | Project-owned |
 | `PropKit` prop meshes and kits, `prop_toon.gdshader`, `ArenaDressing`, `FeatureLooks` models, `lava.gdshader`, `water.gdshader`, `chevrons.gdshader`, `target_ring.gdshader`, `cracks.gdshader`, `void_mist.gdshader`, `Spinner` (environment art) | Written for Painting Ball Z during PBZ-180 (procedural geometry and shaders; no external sources, no textures) | Project-owned |
 | `paint_trail.gdshader`, `paint_splat.gdshader`, `PaintMarks`, `CharacterPaint` (paint trails and splats) | Written for Painting Ball Z during PBZ-137 (procedural shaders and geometry; no external sources) | Project-owned |
 | `VaporOverlay`, the vapour cloud, air rings, frost puff and pad glow (`MovementEffects`, `GeneratedArena.set_refill_glow`) | Written for Painting Ball Z during PBZ-136 (procedural drawing and particles; no external sources) | Project-owned |

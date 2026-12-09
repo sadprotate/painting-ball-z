@@ -3,8 +3,8 @@ extends Control
 ## slanted buttons on the left (Rejoin after an unexpected close, Host Game, Join Game, Settings,
 ## Exit Game), sliding in when the menu opens; the player card at the top right (editable player
 ## name, online status, Retry); version, network protocol, studio and development profile in a
-## strip at the bottom right. The open right side shows the backdrop and, from PBZ-125, the live
-## menu scene.
+## strip at the bottom right. The open right side shows the backdrop and the live menu scene
+## (MenuScene, PBZ-125); the logo is animated (AnimatedLogo, PBZ-125).
 
 const MARGIN := 48.0
 const COLUMN_WIDTH := 470.0
@@ -34,12 +34,9 @@ func _ready() -> void:
 	add_child(_column)
 	var logo := Product.logo()
 	if logo:
-		var rect := TextureRect.new()
-		rect.texture = logo
-		rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		rect.custom_minimum_size.y = LOGO_HEIGHT  # PBZ-124: the logo carries the game's name
-		_column.add_child(rect)
+		var animated := AnimatedLogo.new(logo)  # PBZ-125: bob, shine, ring glint, splashes
+		animated.custom_minimum_size.y = LOGO_HEIGHT  # PBZ-124: the logo carries the game's name
+		_column.add_child(animated)
 	else:
 		_column.add_child(UIKit.label(Product.game_name(), &"TitleLabel"))
 	_column.add_child(UIKit.spacer(6))

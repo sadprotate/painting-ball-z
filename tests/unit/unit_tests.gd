@@ -15660,3 +15660,102 @@ static func _vertex_count(root: Node) -> int:
 	for child in root.get_children():
 		count += _vertex_count(child)
 	return count
+
+
+## PBZ-125: the live main-menu scene (islands bobbing, waterfalls, drifting clouds, stickmen trading
+## paint arcs), its viewport, and the animated logo.
+func test_menu_scene() -> void:
+	var world := MenuWorld.new()
+	world.running = false
+	add_child(world)
+	await get_tree().process_frame
+	var built := (world.islands.size() == MenuWorld.ISLANDS.size() and world.waterfalls.size() == 4 and world.clouds.size() == MenuWorld.CLOUD_COUNT
+		and world.fighters.size() == MenuWorld.FIGHTERS.size() and _collision_objects(world) == 0)
+	var bases: Array[Vector3] = []
+	for island in world.islands:
+		bases.append(island.position)
+	var cloud_x := world.clouds[0].position.x
+	var eye := world.camera.global_position
+	var lowest := INF
+	var highest := -INF
+	var most_balls := 0
+	for frame in 600:  # 20 s
+		world.step(1.0 / 30.0)
+		most_balls = maxi(most_balls, world.balls.size())
+		var y := world.islands[0].position.y - bases[0].y
+		lowest = minf(lowest, y)
+		highest = maxf(highest, y)
+	var armed := (world.fighters as Array).all(func(f: Dictionary) -> bool: return (f["rig"] as CharacterRig).muzzle_position() is Vector3)
+	var playing := world.shots >= 8 and world.hits > 0 and world.splats_made > 0 and world.hops > 0 and most_balls <= MenuWorld.MAX_BALLS \
+		and world.splat_count() > 0 and world.splat_count() <= MenuWorld.MAX_SPLATS
+	var moving := highest - lowest > float(MenuWorld.ISLANDS[0]["bob"]) and not is_equal_approx(world.clouds[0].position.x, cloud_x) \
+		and world.camera.global_position.distance_to(eye) > 0.1
+	var bare := _bare_geometry(world)
+	var counts := [world.waterfalls.size(), world.clouds.size(), world.shots, world.hits, world.splats_made, world.hops]
+	# The arcs land where they were aimed.
+	var ball := {"from": Vector3(1, 2, 3), "velocity": (Vector3(9, -1, -12) - Vector3(1, 2, 3)) / 1.2 + Vector3.UP * 0.5 * MenuWorld.GRAVITY * 1.2, "t": 1.2}
+	var aimed := MenuWorld.ball_position(ball).distance_to(Vector3(9, -1, -12)) < 0.001
+	# Long play stays bounded: ball nodes and splats reused.
+	for frame in 3600:  # two more minutes
+		world.step(1.0 / 30.0)
+	var balls := world.find_children("Ball*", "MeshInstance3D", true, false).size()
+	var splats := world.find_children("Splat*", "MeshInstance3D", true, false).size()
+	var bounded := balls <= MenuWorld.MAX_BALLS and splats <= MenuWorld.MAX_SPLATS
+	# Fixed seed: the same play every launch.
+	var other := MenuWorld.new()
+	other.running = false
+	add_child(other)
+	await get_tree().process_frame
+	var twin := MenuWorld.new()
+	twin.running = false
+	add_child(twin)
+	await get_tree().process_frame
+	for frame in 300:
+		other.step(1.0 / 30.0)
+		twin.step(1.0 / 30.0)
+	var same := other.shots == twin.shots and other.hits == twin.hits and other.splats_made == twin.splats_made
+	world.queue_free()
+	other.queue_free()
+	twin.queue_free()
+	await get_tree().process_frame
+	check(built and armed and playing and moving and bare.is_empty() and aimed and bounded and same,
+		"menu scene: %d islands, %d waterfalls, %d clouds and 4 armed stickmen without collision or default materials; in 20 s %d shots, %d hits, %d splats, %d hops (%d balls at most); islands bob %.2f m, clouds drift, the camera moves; arcs land on their aim; after 2 more minutes %d ball and %d splat nodes; the same play twice%s" % [
+		MenuWorld.ISLANDS.size(), counts[0], counts[1], counts[2], counts[3], counts[4], counts[5], most_balls,
+		highest - lowest, balls, splats, "" if bare.is_empty() else " · default material: " + ", ".join(bare)])
+	# The viewport: its own transparent world, drawn and played only while visible.
+	var holder := Control.new()
+	holder.size = Vector2(640, 360)
+	add_child(holder)
+	var scene := MenuScene.new()
+	holder.add_child(scene)
+	await get_tree().process_frame
+	# Shown: the container keeps the viewport drawing; hidden: it disables it (SubViewportContainer).
+	var shown := scene.world.running and scene.viewport.render_target_update_mode != SubViewport.UPDATE_DISABLED
+	holder.visible = false
+	await get_tree().process_frame
+	var hidden_stops := not scene.world.running and scene.viewport.render_target_update_mode == SubViewport.UPDATE_DISABLED
+	var level := str(GraphicsSettings.effects().get("level", "medium"))
+	var viewport_ok := (scene.viewport.own_world_3d and scene.viewport.transparent_bg
+		and scene.stretch and scene.stretch_shrink == int(MenuScene.SHRINK[level]) and scene.mouse_filter == Control.MOUSE_FILTER_IGNORE
+		and scene.viewport.gui_disable_input)
+	holder.queue_free()
+	check(shown and hidden_stops and viewport_ok, "menu scene: in its own transparent viewport (shrink %d at the %s effects level, no input), drawn and playing while shown, neither while hidden" % [scene.stretch_shrink, level])
+	# The logo: shine, pulse, glint, bob and bounded splashes.
+	var timing := (AnimatedLogo.shine_at(0.0) < 0.0 and AnimatedLogo.shine_at(AnimatedLogo.SHINE_SEC * 0.5) > 0.3 and AnimatedLogo.shine_at(AnimatedLogo.SHINE_SEC + 0.5) == -1.0
+		and is_equal_approx(AnimatedLogo.pulse_at(AnimatedLogo.SHINE_SEC * 0.5), 1.0 + AnimatedLogo.PULSE) and AnimatedLogo.pulse_at(AnimatedLogo.SHINE_SEC + 0.5) == 1.0
+		and AnimatedLogo.glint_at(AnimatedLogo.GLINT_PERIOD * 0.25) > AnimatedLogo.glint_at(0.0))
+	var logo := AnimatedLogo.new(Product.logo())
+	logo.size = Vector2(470, 200)
+	add_child(logo)
+	var most := 0
+	var any_splash := false
+	var bob := 0.0
+	for frame in 600:
+		logo._process(1.0 / 60.0)
+		most = maxi(most, logo.splashes.size())
+		any_splash = any_splash or not logo.splashes.is_empty()
+		bob = maxf(bob, absf(logo.texture_rect.position.y))
+	var lit := logo.texture_rect.material is ShaderMaterial and logo.texture_rect.texture != null
+	logo.queue_free()
+	check(timing and any_splash and most <= AnimatedLogo.MAX_SPLASHES and bob > 1.0 and bob <= AnimatedLogo.BOB + 0.001 and lit,
+		"menu logo: shine sweeps with a pulse then rests, the glint runs round, the logo bobs %.1f px, splashes pop (at most %d at once)" % [bob, most])

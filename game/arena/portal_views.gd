@@ -279,7 +279,7 @@ func update_views(camera: Camera3D, values: Dictionary) -> void:
 			slot.portal = -1
 			(slot.viewport as SubViewport).render_target_update_mode = SubViewport.UPDATE_DISABLED
 	var env := _portal_environment()
-	var mask := ((camera.cull_mask & ~LIVE_LAYER) | PlayerCamera.SELF_LAYER) if camera != null else 0
+	var mask := ((camera.cull_mask & ~(LIVE_LAYER | PlayerCamera.VIEW_MODEL_LAYER)) | PlayerCamera.SELF_LAYER) if camera != null else 0
 	var eye := camera.get_camera_transform() if camera != null else Transform3D.IDENTITY
 	var height := 0
 	for i in chosen:

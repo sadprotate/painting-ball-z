@@ -14367,7 +14367,14 @@ func test_shop_panel() -> void:
 	check(panel._buy.disabled and panel._detail_reason.text.begins_with("Not enough money") and Economy.money("ua") == price + 30
 		and ((panel._rows[int(U.ELECTRIC_FEED)].price as Label).theme_type_variation == &"DimLabel") and electric_price > price + 30,
 		"shop panel: selecting previews without spending; an unaffordable upgrade cannot be bought (%s)" % panel._detail_reason.text)
+	# PBZ-133: the detail card renders the marker after the selected equipment purchase.
+	var electric_shown := bool(panel._preview.model.parts.electric) and panel._preview_caption.text == "YOUR MARKER AFTER THIS PURCHASE"
 	panel.select(U.MARKER_TIER)
+	await get_tree().process_frame
+	var tier_shown := int(panel._preview.model.parts.marker) == 1 and not bool(panel._preview.model.parts.electric)
+	check(electric_shown and tier_shown and panel._preview.viewport.own_world_3d and panel._preview.model.get_child_count() > 10
+		and MarkerPreview.preview_levels(U.JUMP_CHARGES, {}, true).is_empty() and MarkerPreview.preview_levels(U.BARREL_TIER, {}, false).is_empty(),
+		"shop panel: the card shows the marker after the selected equipment purchase in its own world (%s, %s)" % [electric_shown, tier_shown])
 	panel._buy.pressed.emit()
 	await get_tree().process_frame
 	check(Economy.money("ua") == 30 and Builds.level_of("ua", U.MARKER_TIER) == 1 and panel._status.text.begins_with("Bought Marker:")
@@ -14708,3 +14715,206 @@ func test_aura_effects() -> void:
 	check(inside and points.size() == 4 * int(high.screen_sparkles) and HitFeedbackView.edge_sparkles(view, 0.0, int(low.screen_sparkles)).is_empty()
 		and AuraLook.edge_color(T.SUPER_GOD_MAN, 0.0) != AuraLook.edge_color(T.SUPER_GOD_MAN, 1.0) and AuraLook.edge_color(T.FANTASTIC, 0.0) == stages[T.FANTASTIC].outer,
 		"auras look: first-person sparkles stay inside the side bands; Low has none; the edge takes the stage's colour (rainbow cycles)")
+
+
+## PBZ-133 (UI-06, ART_DIRECTION.md §4-§5): the stickman of the character sheet and the tiered
+## marker, hopper, tank and barrel models: procedural meshes face outward (Godot's winding, like
+## its own SphereMesh); the cel shader compiles; the mask stays on the head volume, gloves on theirs,
+## boots on the ground; team colour on head, torso, gloves, boots and marker of one character only;
+## every tier of every part looks different; the held marker follows the right glove and the aim;
+## the first-person view model is on its own layer, clear of the crosshair, and the world-view arms
+## leave the player's camera; a build change updates the marker.
+func test_character_models() -> void:
+	var facing := func(mesh: Mesh) -> int:  # triangles facing against their normals (0 = all right)
+		var wrong := 0
+		for surface in mesh.get_surface_count():
+			var arrays := mesh.surface_get_arrays(surface)
+			var v: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var n: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+			var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+			for t in range(0, idx.size(), 3):
+				var c := (v[idx[t + 1]] - v[idx[t]]).cross(v[idx[t + 2]] - v[idx[t]])
+				if c.length_squared() > 1e-16 and c.dot(n[idx[t]] + n[idx[t + 1]] + n[idx[t + 2]]) >= 0.0:
+					wrong += 1
+		return wrong
+	var shapes: Array[Mesh] = [MeshKit.rounded_box(Vector3(0.1, 0.05, 0.2), 0.3), MeshKit.rounded_box(Vector3(0.05, 0.05, 0.05), 1.0),
+		MeshKit.lathe(PackedVector2Array([Vector2(0.0, 0.0), Vector2(0.03, 0.0), Vector2(0.03, 0.2), Vector2(0.01, 0.25), Vector2(0.0, 0.25)])),
+		MeshKit.lathe(PackedVector2Array([Vector2(0.0, 0.0), Vector2(0.02, 0.0), Vector2(0.02, 0.3), Vector2(0.01, 0.3), Vector2(0.01, 0.27), Vector2(0.0, 0.27)]), 12, true),
+		MeshKit.shell(0.3, 0.33, -0.2, 0.6, -1.0, 1.0), MeshKit.prism(MeshKit.splat_outline(7, 3), 0.01), MeshKit.prism(MeshKit.bolt_outline(), 0.01)]
+	var wrong_faces := 0
+	var empty := 0
+	for mesh in shapes:
+		empty += 1 if mesh.get_surface_count() == 0 else 0
+		wrong_faces += facing.call(mesh)
+	var box := MeshKit.rounded_box(Vector3(0.1, 0.05, 0.2), 0.3).get_aabb()
+	var cached := MeshKit.rounded_box(Vector3(0.1, 0.05, 0.2), 0.3) == shapes[0]
+	check(empty == 0 and wrong_faces == 0 and facing.call(SphereMesh.new()) == 0 and cached
+		and box.size.is_equal_approx(Vector3(0.2, 0.1, 0.4)) and box.get_center().is_zero_approx(),
+		"models: kit meshes face outward like Godot's own (%d wrong, %d empty), sized as asked (%s), cached" % [wrong_faces, empty, box.size])
+	var names := (load(CharacterLook.SHADER_PATH) as Shader).get_shader_uniform_list().map(func(u: Dictionary) -> String: return str(u["name"]))
+	var dark_a := CharacterLook.material("dark")
+	var team_a := CharacterLook.team(Color.RED)
+	var team_b := CharacterLook.team(Color.RED)
+	check("skin_color" in names and "gloss" in names and "emission_strength" in names and dark_a == CharacterLook.material("dark") and team_a != team_b
+		and CharacterRig.material_color(team_a) == Color.RED,
+		"models: the cel character shader compiles (%s); fixed parts share materials, team materials are per character" % [names])
+	# The character.
+	_groups_lobby(["host", "p2"])
+	Groups.colors["p2"] = 1
+	var scene := load("res://game/player/player.tscn") as PackedScene
+	var remote := scene.instantiate() as PlayerCharacter
+	remote.setup("p2", false)
+	add_child(remote)
+	var other := scene.instantiate() as PlayerCharacter
+	other.setup("p3", false)
+	add_child(other)
+	await get_tree().process_frame
+	var rig := remote.rig as ProceduralHumanoidRig
+	var p := rig.proportions
+	var r := p.head_radius
+	var reach := func(origin: Node3D) -> float:  # farthest vertex of the meshes under `origin` from its origin
+		var far := 0.0
+		for mesh: MeshInstance3D in origin.find_children("*", "MeshInstance3D", true, false):
+			var to_origin := origin.global_transform.affine_inverse() * mesh.global_transform
+			for surface in mesh.mesh.get_surface_count():
+				for v: Vector3 in mesh.mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX]:
+					far = maxf(far, (to_origin * v).length())
+		return far
+	var farthest: float = reach.call(rig._head)
+	var mask_parts := rig._head.find_children("*", "MeshInstance3D", true, false).size()
+	var glove_far: float = reach.call(rig._limbs["arm_1"][2] as Node3D)
+	var sole_low := INF
+	var boot := rig._limbs["leg_1"][2] as Node3D
+	for mesh: MeshInstance3D in boot.find_children("*", "MeshInstance3D", true, false):
+		var aabb := mesh.global_transform * mesh.mesh.get_aabb()
+		sole_low = minf(sole_low, aabb.position.y - remote.global_position.y)
+	check(mask_parts >= 16 and farthest <= r * 1.075 and glove_far <= p.glove_radius * 1.08 and absf(sole_low) < 0.02,
+		"models: masked head of %d parts within %.3f m of its centre (head %.3f), glove within %.3f m (volume %.3f), soles on the ground (%.3f)"
+		% [mask_parts, farthest, r, glove_far, p.glove_radius, sole_low])
+	var team := CharacterRig.material_color(rig._top)
+	var marker := rig._marker
+	var team_parts := 0
+	for mesh: MeshInstance3D in rig.find_children("*", "MeshInstance3D", true, false):
+		team_parts += 1 if mesh.material_override == rig._top else 0
+	var marker_team := marker.find_children("*", "MeshInstance3D", true, false).filter(func(m: MeshInstance3D) -> bool: return m.material_override == rig._top).size()
+	check(team == SkinPalette.configured().color_at(1) and rig._top is ShaderMaterial and team_parts >= 10 and marker_team >= 2
+		and (other.rig as ProceduralHumanoidRig)._top != rig._top and CharacterRig.material_color((other.rig as ProceduralHumanoidRig)._top) != team,
+		"models: the player's colour on head, torso, gloves, boots and marker (%d parts, %d on the marker), not on another character" % [team_parts, marker_team])
+	# Every tier of every part looks different.
+	var b := Balance.active()
+	var tables := MarkerModel.MARKER_TIERS.size() == b.marker_rates.size() and MarkerModel.BARRELS.size() == b.barrel_speeds.size() \
+		and MarkerModel.HOPPER_SIZES.size() == b.hopper_capacities.size() and MarkerModel.TANKS.size() == b.gas_capacities.size()
+	var holder := Node3D.new()
+	add_child(holder)
+	var model := MarkerModel.new()
+	holder.add_child(model)
+	var seen := {}
+	var muzzles := PackedFloat32Array()
+	var lids := PackedFloat32Array()
+	var bottles := PackedFloat32Array()
+	var kinds := {}
+	for part: String in ["marker", "barrel", "hopper", "gas", "electric", "air"]:
+		var count := {marker = MarkerModel.MARKER_TIERS.size(), barrel = MarkerModel.BARRELS.size(), hopper = MarkerModel.HOPPER_SIZES.size(),
+			gas = MarkerModel.TANKS.size(), electric = 2, air = 2}[part] as int
+		for tier in count:
+			var lo := Loadout.new()
+			match part:
+				"marker": lo.marker_tier = tier
+				"barrel": lo.barrel_tier = tier
+				"hopper": lo.hopper_tier = tier
+				"gas": lo.gas_tier = tier
+				"electric": lo.electric_feed = tier == 1
+				"air": lo.compressed_air = tier == 1
+			model.build(lo, team_a)
+			seen[model.signature] = true
+			if part == "barrel":
+				muzzles.append(model.muzzle().z)
+			for child in model.get_children():
+				var n := str(child.name)
+				if part == "hopper" and n.begins_with("lid"):
+					lids.append((child as MeshInstance3D).mesh.get_aabb().size.z)
+				if part == "gas" and n.begins_with("bottle"):
+					bottles.append((child as MeshInstance3D).mesh.get_aabb().size.y)
+				if part in ["electric", "air"]:
+					kinds["%s%d:%s" % [part, tier, n.get_slice("_", 0)]] = true
+	var longer := func(values: PackedFloat32Array, sign_: float) -> bool:
+		for i in range(1, values.size()):
+			if (values[i] - values[i - 1]) * sign_ <= 0.0:
+				return false
+		return values.size() > 1
+	var distinct := 7 + 5 + 3 + 3 + 2 + 2 - 5  # the starting set recurs once per part after the first
+	check(tables and seen.size() == distinct and longer.call(muzzles, -1.0) and longer.call(lids, 1.0) and longer.call(bottles, 1.0)
+		and kinds.has("electric1:motor") and kinds.has("electric1:bolt") and not kinds.has("electric0:motor")
+		and kinds.has("air1:gauge") and kinds.has("air1:bottle") and not kinds.has("air0:gauge") and model.find_children("*", "CollisionObject3D", true, false).is_empty(),
+		"models: every marker, barrel, hopper and tank tier looks different (%d of %d), barrels longer %s, hoppers and tanks larger %s %s, electric feed and compressed air recognizable"
+		% [seen.size(), distinct, muzzles, lids, bottles])
+	holder.queue_free()
+	# Held in the world view: the grip in the right glove, the barrel ahead along the aim.
+	remote.pitch = 0.0
+	await get_tree().process_frame
+	rig.update_pose(0.0)
+	var glove_r := (rig._limbs["arm_1"][2] as Node3D).position
+	var muzzle_level: Vector3 = rig.to_local(rig.muzzle_position())
+	var grip_ok := marker.position.is_equal_approx(glove_r + ProceduralHumanoidRig.MARKER_OFFSET)
+	rig.look_pitch = 0.8
+	rig.update_pose(0.0)
+	var muzzle_up: Vector3 = rig.to_local(rig.muzzle_position())
+	rig.look_pitch = 0.0
+	rig.update_pose(0.0)
+	check(grip_ok and muzzle_level.z < -0.6 and absf(muzzle_level.y - p.shoulder_height) < 0.2 and muzzle_up.y > muzzle_level.y + 0.3,
+		"models: the world-view marker sits in the right glove (%s), its muzzle ahead at shoulder height (%s) and raised with the aim (%s)" % [grip_ok, muzzle_level, muzzle_up])
+	# First person: the view model in front of the camera, clear of the crosshair; world arms hidden.
+	var biggest := Loadout.new()  # the largest hopper and the longest barrel, still clear of the crosshair
+	biggest.marker_tier = 6
+	biggest.barrel_tier = 4
+	biggest.hopper_tier = 2
+	biggest.electric_feed = true
+	biggest.gas_tier = 2
+	biggest.compressed_air = true
+	rig.set_equipment(biggest)
+	rig.view_transform = rig.global_transform * Transform3D(Basis.IDENTITY, Vector3(0.0, 1.7, -0.12))
+	rig.set_view_mode(true)
+	rig.update_pose(0.0)
+	var gear := rig.get_node_or_null("ViewModel") as Node3D
+	var nearest := 180.0
+	var nearest_part := ""
+	var within := 0
+	var layered := gear != null
+	if gear != null:
+		var to_view := rig.view_transform.affine_inverse()
+		for mesh: MeshInstance3D in gear.find_children("*", "MeshInstance3D", true, false):
+			layered = layered and mesh.layers == PlayerCamera.VIEW_MODEL_LAYER and mesh.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			for i in 8:
+				var at := to_view * (mesh.global_transform * mesh.mesh.get_aabb().get_endpoint(i))
+				if at.z < -0.05:
+					if rad_to_deg(Vector3.FORWARD.angle_to(at)) < nearest:
+						nearest = rad_to_deg(Vector3.FORWARD.angle_to(at))
+						nearest_part = str(mesh.name)
+					within += 1 if rad_to_deg(Vector3.FORWARD.angle_to(at)) < 40.0 else 0
+	var arms_hidden := rig._arm_meshes.size() >= 10 and rig._arm_meshes.all(func(m: GeometryInstance3D) -> bool: return m.layers == PlayerCamera.SELF_LAYER) \
+		and rig._marker.get_children().all(func(m: Node) -> bool: return (m as GeometryInstance3D).layers == PlayerCamera.SELF_LAYER)
+	var fp_muzzle: Vector3 = rig.view_transform.affine_inverse() * rig.muzzle_position()
+	check(layered and arms_hidden and nearest >= 10.0 and within > 0 and fp_muzzle.z < -0.6 and fp_muzzle.x > 0.0 and fp_muzzle.y < 0.0
+		and (PlayerCamera.VIEW_MODEL_LAYER & (PlayerCamera.SELF_LAYER | PortalViews.LIVE_LAYER | TerrainBuilder.RENDER_LAYER | Door.PANEL_RENDER_LAYER)) == 0,
+		"models: the first-person view model on its own layer without shadow, %.1f° from the crosshair at the nearest (%s), the muzzle lower right ahead (%s); world arms and marker leave the player's camera"
+		% [nearest, nearest_part, fp_muzzle])
+	rig.set_view_mode(false)
+	var restored := rig.get_node_or_null("ViewModel") == null or rig.get_node("ViewModel").is_queued_for_deletion()
+	restored = restored and rig._arm_meshes.all(func(m: GeometryInstance3D) -> bool: return m.layers == 1)
+	# A build change updates the held marker.
+	var lo := Loadout.new()
+	lo.marker_tier = 3
+	lo.barrel_tier = 4
+	lo.electric_feed = true
+	lo.compressed_air = true
+	Builds.levels["p2"] = lo.to_levels()
+	Builds.changed.emit("p2")
+	var updated: bool = int(marker.parts.marker) == 3 and int(marker.parts.barrel) == 4 and bool(marker.parts.electric) and bool(marker.parts.air)
+	Builds.levels.erase("p2")
+	Builds.changed.emit("p2")
+	check(restored and updated and int(marker.parts.marker) == 0, "models: leaving first person restores the arms; a build change rebuilds the held marker (%s)" % [updated])
+	remote.queue_free()
+	other.queue_free()
+	await get_tree().process_frame
+	Session._reset_session()
+	Groups._reset()

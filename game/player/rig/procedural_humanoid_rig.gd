@@ -5,7 +5,11 @@ extends CharacterRig
 ## CharacterRig.proportions set (always in Painting Ball Z) it becomes the graybox stickman: the
 ## oversized head with mask and visor, thin stick torso and limbs, gloves and boots, the torso and
 ## crouch posture of StickmanHitboxes and the arms in the marker-holding pose, so the visible
-## shapes match the hit volumes until the final character model (PBZ-133) replaces it. Arms and legs
+## shapes match the hit volumes. PBZ-133: the final stickman of the character sheet (StickmanModel:
+## masked head, gloves, boots; cel materials of CharacterLook) holding its marker (MarkerModel, built
+## from the player's Loadout through set_equipment) in the world view; the local first-person view
+## shows a view model (the marker and gloves in front of the camera, PlayerCamera.VIEW_MODEL_LAYER)
+## while its world-view arms, gloves and marker move to SELF_LAYER like the head. Arms and legs
 ## use two-bone IK, so idle, breathing, walking, running, crouching, crouch walking, airborne,
 ## landing, turning in place, reaching, holding, throwing and dropping all come from the same
 ## few inputs (see CharacterRig). Proportions, motion amounts and materials are exported.
@@ -47,6 +51,11 @@ extends CharacterRig
 @export_flags("Top", "Bottom", "Skin") var skin_color_parts := 3
 
 const TINTS: PackedFloat32Array = [0.55, 0.42, 0.68, 0.34, 0.6, 0.47, 0.76, 0.28]
+## PBZ-133: the marker's grip (its origin) from the right glove's centre, in the aim frame: inward,
+## so both gloves close on it.
+const MARKER_OFFSET := Vector3(-0.07, 0.0, 0.0)
+## PBZ-133: the first-person view model's grip in camera space (lower right, clear of the crosshair).
+const FP_GRIP := Vector3(0.21, -0.4, -0.36)
 
 var _pelvis: Node3D
 var _spine: Node3D
@@ -73,6 +82,12 @@ var _action_t := 0.0
 var _action_point := Vector3.ZERO
 var _land_t := 10.0
 var _land_strength := 0.0
+# PBZ-133: the held marker (world view), the first-person view model and the world-view arm meshes.
+var _marker: MarkerModel
+var _fp_gear: Node3D
+var _fp_marker: MarkerModel
+var _arm_meshes: Array[GeometryInstance3D] = []
+var _equipment: Loadout
 
 
 func _ready() -> void:
@@ -107,6 +122,40 @@ func set_view_mode(local_first_person: bool) -> void:
 	for mesh in _head_meshes:
 		mesh.layers = PlayerCamera.SELF_LAYER if local_first_person else 1
 		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	if proportions == null:
+		return
+	# PBZ-133: in first person the world-view arms and marker leave the player's camera (others,
+	# portal views and shadows keep them); the view model takes their place.
+	var layer := PlayerCamera.SELF_LAYER if local_first_person else 1
+	for mesh in _arm_meshes:
+		mesh.layers = layer
+	if _marker != null:
+		_marker.set_view(layer, GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
+	if local_first_person and _fp_gear == null:
+		_build_view_model()
+	elif not local_first_person and _fp_gear != null:
+		_fp_gear.queue_free()
+		_fp_gear = null
+		_fp_marker = null
+
+
+## PBZ-133: shows the marker, hopper, tank and barrel of `loadout` (null: the starting set) on the
+## world-view marker and the first-person view model.
+func set_equipment(loadout: Loadout) -> void:
+	_equipment = loadout
+	if _marker != null:
+		_marker.build(loadout, _top)
+	if _fp_marker != null:
+		_fp_marker.build(loadout, _top)
+
+
+## PBZ-133: the muzzle as drawn: the view model's in first person, else the held marker's.
+func muzzle_position() -> Variant:
+	if _fp_marker != null and _fp_marker.is_inside_tree():
+		return _fp_marker.to_global(_fp_marker.muzzle())
+	if _marker != null and _marker.is_inside_tree():
+		return _marker.to_global(_marker.muzzle())
+	return null
 
 
 func set_tint(index: int) -> void:
@@ -226,19 +275,21 @@ func update_pose(delta: float) -> void:
 		var arm_phase := gait_phase + (PI if side < 0 else 0.0)
 		var target: Vector3
 		var pole: Vector3
-		if first_person:
-			var local := Vector3(side * fp_hand_position.x, fp_hand_position.y, fp_hand_position.z)
-			local += Vector3(side * fp_hand_offset.x, fp_hand_offset.y, fp_hand_offset.z)
-			local += Vector3(0.0, 0.012 * sin(2.0 * arm_phase), 0.05 * cos(arm_phase)) * _move_blend
-			target = view_local * local
-			pole = view_local.basis * Vector3(side * 0.8, -1.0, 0.3)
-		elif proportions:
+		if proportions:
+			# The marker-holding pose of the hit volumes, also in first person (PBZ-133: the player's
+			# camera shows the view model instead of these arms).
 			var pivot := chest * Vector3(0.0, torso_length, 0.0)
 			var aim := Basis(Vector3.RIGHT, clampf(look_pitch, -proportions.arm_pitch_limit, proportions.arm_pitch_limit))
 			target = pivot + aim * (proportions.right_hand if side > 0 else proportions.left_hand)
 			target += move_dir * (0.25 * swing * cos(arm_phase))
 			target.y += 0.01 * breath
 			pole = aim * Vector3(side * 1.0, -0.6, 0.2)
+		elif first_person:
+			var local := Vector3(side * fp_hand_position.x, fp_hand_position.y, fp_hand_position.z)
+			local += Vector3(side * fp_hand_offset.x, fp_hand_offset.y, fp_hand_offset.z)
+			local += Vector3(0.0, 0.012 * sin(2.0 * arm_phase), 0.05 * cos(arm_phase)) * _move_blend
+			target = view_local * local
+			pole = view_local.basis * Vector3(side * 0.8, -1.0, 0.3)
 		else:
 			target = shoulder + Vector3(side * (0.06 + 0.18 * _air_blend), -0.55 + 0.14 * _sprint_blend + 0.2 * _air_blend, -0.15 * crouch - 0.08 * _sprint_blend)
 			target += move_dir * (swing * cos(arm_phase))
@@ -256,6 +307,21 @@ func update_pose(delta: float) -> void:
 		_place(bones[0], shoulder, elbow, pole)
 		_place(bones[1], elbow, wrist, pole)
 		_place(bones[2], wrist, wrist + (wrist - elbow).normalized() * 0.08, pole)
+	_pose_equipment(view_local)
+
+
+## PBZ-133: the held marker follows the right glove with the aim; the first-person view model
+## follows the camera (sway, walking bob) and drops out of view while an object is held.
+func _pose_equipment(view_local: Transform3D) -> void:
+	if _marker != null:
+		var aim := Basis(Vector3.RIGHT, clampf(look_pitch, -proportions.arm_pitch_limit, proportions.arm_pitch_limit))
+		var grip := (_limbs["arm_1"][2] as Node3D).position
+		_marker.transform = Transform3D(aim, grip + aim * MARKER_OFFSET)
+		_marker.visible = _hold_blend < 0.5
+	if _fp_gear != null:
+		var bob := Vector3(0.0, 0.008 * sin(2.0 * gait_phase), 0.015 * cos(gait_phase)) * _move_blend
+		var lower := Vector3(0.0, -0.45, 0.1) * _hold_blend
+		_fp_gear.transform = view_local * Transform3D(Basis.IDENTITY, FP_GRIP + fp_hand_offset + bob + lower)
 
 
 func _apply_action(side: int, target: Vector3, shoulder: Vector3, view_local: Transform3D) -> Vector3:
@@ -330,8 +396,13 @@ func _build() -> void:
 	skin_material = _material(skin_material, 0.72)
 	if skin_color_parts & 4:
 		skin_material = skin_material.duplicate()
-	_top = _material(top_material, TINTS[0]).duplicate()
-	_bottom = _material(bottom_material, 0.3).duplicate()
+	if proportions:
+		# PBZ-133: cel materials (CharacterLook), the team colour on this rig's own copy.
+		_top = CharacterLook.team(Color(TINTS[0], TINTS[0], TINTS[0]))
+		_bottom = CharacterLook.team(Color(0.3, 0.3, 0.3))
+	else:
+		_top = _material(top_material, TINTS[0]).duplicate()
+		_bottom = _material(bottom_material, 0.3).duplicate()
 	for material: Material in [_top, _bottom, skin_material]:
 		_base_colors[material] = material_color(material)
 	shoe_material = _material(shoe_material, 0.16)
@@ -373,44 +444,67 @@ func _build() -> void:
 	update_pose(0.0)
 
 
-## PBZ-027: the graybox stickman (StickmanProportions): pelvis knot, stick torso and neck, the
-## head sphere (joint at its centre) with a dark mask and a light visor facing -Z, stick limbs,
-## round gloves and capsule boots. Same sizes as the hit volumes (StickmanHitboxes).
+## PBZ-027: the stickman (StickmanProportions), same sizes as the hit volumes (StickmanHitboxes).
+## PBZ-133: the final model of the character sheet: dark pelvis knot, team-coloured stick torso,
+## dark neck and stick limbs, the masked team-coloured head (StickmanModel.build_head, joint at the
+## sphere's centre, facing -Z), team gloves and boots with white soles, and the held marker.
 func _build_stickman_body() -> void:
 	var p := proportions
-	# Colours after the character sheet: head, torso, gloves and boots take the player's colour
-	# (the tinted top material), stick limbs, neck and mask stay dark.
-	_add_mesh(_pelvis, _sphere(p.torso_radius * 1.15), Vector3.ZERO, face_material)
+	var dark := CharacterLook.material("dark")
+	_add_mesh(_pelvis, _sphere(p.torso_radius * 1.15), Vector3.ZERO, dark)
 	_add_mesh(_spine, _stick(torso_length, p.torso_radius), Vector3(0.0, torso_length * 0.5, 0.0), _top)
 	_neck = _joint(_spine, "Neck", Vector3(0.0, torso_length, 0.0))
-	_head_meshes.append(_add_mesh(_neck, _stick(neck_length, p.torso_radius * 0.6), Vector3(0.0, neck_length * 0.5, 0.0), face_material))
+	_head_meshes.append(_add_mesh(_neck, _stick(neck_length, p.torso_radius * 0.6), Vector3(0.0, neck_length * 0.5, 0.0), dark))
 	_head = _joint(_neck, "Head", Vector3(0.0, neck_length + p.head_radius, 0.0))
-	var r := p.head_radius
-	_head_meshes.append(_add_mesh(_head, _sphere(r), Vector3.ZERO, _top))
-	# Mask: a dark shell over the lower face, a light visor band above it and a strap around.
-	var mask := _add_mesh(_head, _sphere(r * 0.62), Vector3(0.0, -r * 0.3, -r * 0.55), face_material)
-	mask.scale = Vector3(1.15, 0.75, 0.8)
-	_head_meshes.append(mask)
-	var visor_material := StandardMaterial3D.new()
-	visor_material.albedo_color = Color(0.45, 0.78, 0.95)
-	visor_material.roughness = 0.2
-	var visor := _add_mesh(_head, _sphere(r * 0.55), Vector3(0.0, r * 0.18, -r * 0.62), visor_material)
-	visor.scale = Vector3(1.5, 0.62, 0.75)
-	_head_meshes.append(visor)
-	var strap := TorusMesh.new()
-	strap.inner_radius = r * 0.97
-	strap.outer_radius = r * 1.04
-	var band := _add_mesh(_head, strap, Vector3(0.0, r * 0.18, 0.0), face_material)
-	band.rotation.x = deg_to_rad(-8.0)
-	_head_meshes.append(band)
+	_head_meshes.append_array(StickmanModel.build_head(_head, p.head_radius, _top))
 	for side: int in [-1, 1]:
 		var hand := _joint(self, "Hand", Vector3.ZERO)
-		_add_mesh(hand, _sphere(p.glove_radius), Vector3.ZERO, _top)
-		_limbs["arm_%d" % side] = [_bone("UpperArm", upper_arm_length, p.arm_radius, face_material), _bone("Forearm", forearm_length, p.arm_radius, face_material), hand]
+		_arm_meshes.append_array(StickmanModel.build_glove(hand, p.glove_radius, side, _top))
+		_limbs["arm_%d" % side] = [_bone("UpperArm", upper_arm_length, p.arm_radius, dark), _bone("Forearm", forearm_length, p.arm_radius, dark), hand]
+		for bone: Node3D in [_limbs["arm_%d" % side][0], _limbs["arm_%d" % side][1]]:
+			for mesh in bone.get_children():
+				_arm_meshes.append(mesh as GeometryInstance3D)
 		var boot := _joint(self, "Foot", Vector3.ZERO)
-		var shoe := _add_mesh(boot, _stick(p.boot_heel + p.boot_toe, p.boot_radius), Vector3(0.0, p.boot_radius - ankle_height, (p.boot_heel - p.boot_toe) * 0.5), _top)
-		shoe.rotation.x = -PI * 0.5
-		_limbs["leg_%d" % side] = [_bone("Thigh", thigh_length, p.leg_radius, face_material), _bone("Shin", shin_length, p.leg_radius, face_material), boot]
+		StickmanModel.build_boot(boot, p, ankle_height, _top)
+		_limbs["leg_%d" % side] = [_bone("Thigh", thigh_length, p.leg_radius, dark), _bone("Shin", shin_length, p.leg_radius, dark), boot]
+	_marker = MarkerModel.new()
+	_marker.name = "Marker"
+	add_child(_marker)
+	_marker.build(_equipment, _top)
+
+
+## PBZ-133: the first-person view model in camera space (its origin at FP_GRIP): the marker and
+## both gloves on it, with forearms reaching off screen; only the player's camera shows it
+## (VIEW_MODEL_LAYER) and it casts no shadow (the world-view arms keep theirs).
+func _build_view_model() -> void:
+	var p := proportions
+	_fp_gear = Node3D.new()
+	_fp_gear.name = "ViewModel"
+	add_child(_fp_gear)
+	_fp_marker = MarkerModel.new()
+	_fp_marker.name = "Marker"
+	_fp_gear.add_child(_fp_marker)
+	_fp_marker.build(_equipment, _top)
+	_fp_marker.set_view(PlayerCamera.VIEW_MODEL_LAYER, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	var dark := CharacterLook.material("dark")
+	for side: int in [1, -1]:
+		var glove := Vector3(0.065, -0.005, 0.01) if side > 0 else MarkerModel.FORE + Vector3(-0.045, -0.035, 0.0)
+		var elbow := glove + (Vector3(0.22, -0.5, 0.55) if side > 0 else Vector3(-0.3, -0.5, 0.45))
+		var hand := Node3D.new()
+		hand.name = "Glove_%d" % side
+		_fp_gear.add_child(hand)
+		_place(hand, glove, glove + (glove - elbow).normalized() * 0.08, Vector3.UP)
+		StickmanModel.build_glove(hand, p.glove_radius, side, _top)
+		var forearm := Node3D.new()
+		forearm.name = "Forearm_%d" % side
+		_fp_gear.add_child(forearm)
+		var length := elbow.distance_to(glove)
+		var stick := _add_mesh(forearm, _stick(length, p.arm_radius), Vector3(0.0, 0.0, -length * 0.5), dark)
+		stick.rotation.x = -PI * 0.5
+		_place(forearm, elbow, glove, Vector3.UP)
+	for mesh in _fp_gear.find_children("*", "GeometryInstance3D", true, false):
+		(mesh as GeometryInstance3D).layers = PlayerCamera.VIEW_MODEL_LAYER
+		(mesh as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 func _stick(length: float, radius: float) -> CapsuleMesh:

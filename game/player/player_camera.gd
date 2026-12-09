@@ -14,6 +14,10 @@ extends Node3D
 ## skips it (the view starts inside the head), every other camera (portal views, PortalViews) shows
 ## it, and it keeps casting its shadow.
 const SELF_LAYER := 1 << 17
+## PBZ-133: render layer of the first-person view model (the marker and gloves in front of the
+## camera, ProceduralHumanoidRig): only this camera shows it; every other camera (portal views,
+## later cinematic cameras) must leave it out and sees the world-view arms and marker instead.
+const VIEW_MODEL_LAYER := 1 << 15
 
 var player: PlayerCharacter
 var config: CameraConfig

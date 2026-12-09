@@ -42,6 +42,9 @@ var _detail_next: Label
 var _detail_price: Label
 var _detail_note: Label
 var _detail_reason: Label
+## PBZ-133: the marker after the selected equipment purchase (or the current one).
+var _preview: MarkerPreview
+var _preview_caption: Label
 var _buy: Button
 var _status: Label
 var _hint: Label
@@ -224,6 +227,11 @@ func _detail_card() -> PanelContainer:
 	box.add_child(_detail_name)
 	_detail_level = UIKit.label("", &"DimLabel")
 	box.add_child(_detail_level)
+	_preview_caption = UIKit.label("", &"DimLabel")
+	box.add_child(_preview_caption)
+	_preview = MarkerPreview.new()
+	_preview.name = "MarkerPreview"
+	box.add_child(_preview)
 	_detail_now = _value_line(box, "Now")
 	_detail_next = _value_line(box, "Next")
 	_detail_price = _value_line(box, "Price")
@@ -397,6 +405,10 @@ func _refresh_detail(levels: Dictionary, wallet: int, balance: BalanceConfig) ->
 	_detail_next.text = o.next if o.next != "" else "—"
 	_detail_price.text = o.price_text if o.price >= 0 else "—"
 	_detail_note.text = o.note
+	var after: bool = o.next != "" and MarkerPreview.EQUIPMENT.has(_selected)
+	_preview_caption.text = "YOUR MARKER AFTER THIS PURCHASE" if after else "YOUR MARKER"
+	_preview.show_loadout(Loadout.from_levels(MarkerPreview.preview_levels(_selected, levels, str(o.next) != ""), balance),
+		Groups.skin_color(Session.local_user_id()))
 	var closed := not Shop.is_open()
 	_detail_reason.text = "The shop is closed right now." if closed and o.reason == "" else o.reason
 	_buy.disabled = o.state != ShopOffers.State.BUY or _pending >= 0 or closed

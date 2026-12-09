@@ -790,7 +790,7 @@ So the image maps onto the opening one to one, exactly for any eye in front of i
 
 **Portal camera environment:** the world's environment duplicated, with glow and colour adjustment off (the local view applies them once to the whole screen), screen-space AO and IL off (cost), and linear tone mapping at exposure 1 (the local view maps tones once). Positional shadow atlas 0 in views.
 
-**Self in a view:** the local character's head is on `PlayerCamera.SELF_LAYER` (render layer 18) in first person. The player's camera skips that layer; the view cameras show it and its shadow is unchanged, so players see their whole selves through portals. Their arms keep the first-person pose.
+**Self in a view:** the local character's head is on `PlayerCamera.SELF_LAYER` (render layer 18) in first person (PBZ-133: with its world-view arms, gloves and marker; the view cameras leave the first-person view model's `VIEW_MODEL_LAYER`, render layer 16, out). The player's camera skips that layer; the view cameras show it and its shadow is unchanged, so players see their whole selves through portals. Their arms keep the first-person pose.
 
 **Authority and replication:** presentation only. Every peer plans its own views from its own camera; nothing is networked, recovered or part of the signature. Lower levels change only what is drawn, never traversal, shots or collision.
 

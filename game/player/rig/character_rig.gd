@@ -59,6 +59,18 @@ func update_pose(_delta: float) -> void:
 	pass
 
 
+## PBZ-133: the equipment this character holds (Loadout; null = the starting set). Rigs without
+## held equipment ignore it.
+func set_equipment(_loadout: Loadout) -> void:
+	pass
+
+
+## PBZ-133: global position of the held marker's muzzle as drawn (the first-person view model for the
+## local first-person character), or null when this rig shows no marker.
+func muzzle_position() -> Variant:
+	return null
+
+
 ## Cosmetic per-player variation for the neutral appearance (e.g. clothing shade by roster order;
 ## used when no skin colour applies, groups.md "Colours").
 func set_tint(_index: int) -> void:

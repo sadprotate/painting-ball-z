@@ -4,6 +4,8 @@ Actual implementation. Intended rules: GAME.md §7 (equipment and resource model
 
 ## Loadout (PBZ-029)
 
+**Look (PBZ-133):** every character holds the marker of its loadout, and each marker, hopper, tank and barrel tier, the electric feed and compressed air are visible on it (`MarkerModel`, presentation.md "Character and equipment models"); the shop previews the marker after an equipment purchase.
+
 **Purpose (EQ-01):** every player starts with the same basic marker and upgrades its components; there are no weapon classes. `Loadout` (`game/equipment/loadout.gd`, `RefCounted`) is one player's marker, hopper, gas tank and barrel, derived from that player's upgrade levels and the active `BalanceConfig`. It is purely derived data: the levels are the replicated state, so every peer derives the same loadout and nothing in it is sent separately.
 
 **Starting loadout** (`Loadout.starting()`, the loadout of an empty build): tier 0 marker (`marker_rates[0]`, 1 shot/s), gravity-fed hopper (`gravity_feed_rate`, 5/s) holding `hopper_capacities[0]` (50), CO2 tank `gas_capacities[0]` (50 shots), stock barrel `barrel_speeds[0]` (24 m/s), reload `hopper_reload_seconds[0]` (1 s). Values come only from BalanceConfig; the numbers here are today's defaults.

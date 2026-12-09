@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`132/177 completed | 74.6% | 0 in progress | 0 blocked | 45 pending | human validation pending: 105 tasks`
+`133/177 completed | 75.1% | 0 in progress | 0 blocked | 44 pending | human validation pending: 106 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 132 | |
+| Completed | 133 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 45 | Includes deferred tasks |
+| Pending (remaining) | 44 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 105 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 106 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 1 | `ui_layout_probe`: the F3 diagnostics panel is taller than the screen at every window shape (7 of 133 checks; found by PBZ-127's first headless run; fixed by PBZ-152, see Known issues) |
-| Overall completion | 74.6% | |
+| Overall completion | 75.1% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M08 |
-| Current task | PBZ-133 |
-| Last completed task | PBZ-132 |
-| Next eligible task | PBZ-133 |
+| Current task | PBZ-134 |
+| Last completed task | PBZ-133 |
+| Next eligible task | PBZ-134 |
 | Latest checkpoint commit | M06 checkpoint (recorded with PBZ-113; regression on `fa1403d`, pushed with PBZ-112 at `ef37335`; Milestones "M06") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -55,11 +55,11 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M05 | Procedural generation foundation | 20 | 20 | 100.0% |
 | M06 | Hazards, portals and objectives | 19 | 19 | 100.0% |
 | M07 | Multiplayer recovery and integration | 12 | 12 | 100.0% |
-| M08 | Presentation, art and interface | 21 | 8 | 38.1% |
+| M08 | Presentation, art and interface | 21 | 9 | 42.9% |
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **132** | **74.6%** |
+| **Total** | | **177** | **133** | **75.1%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -208,8 +208,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-129 | M08 | PBZ-128 | UI-01, ECO-08 | completed | Categorized shop panel (Marker/Movement/Dodge/Knockback) opening with the shop phase: wallet, time left, Ready, rows with level and price, preview card (now/next/price/notes/reason), marker-hopper bottleneck notes, explicit Buy with host answer feedback; unit test_shop_panel PASS, unit 185/185, compile 283/283; shop_ui_probe 12/12 (real solo ENet match: buy, Tab, Ready ends shop); ui_layout_probe shop PASS in 7 shapes | `e1fef37` | In-game render NOT RUN (headless only); shop usability with keyboard, mouse and controller in a real multiplayer match (UI-01, ECO-08): HUMAN TEST REQUIRED |
 | PBZ-130 | M08 | PBZ-129 | UI-04 | completed | Arcade HUD (HudStatus): round, clock and team or free-for-all scores top centre; score, aura, money and objectives top right; hopper and gas bars with propellant, reload progress and fire rate bottom right; jump and dodge charge pips with recovery bottom left; one ammunition warning under the crosshair; display face gains $ and ·. Unit test_arcade_hud PASS, unit 186/186, compile 285/285; hud_live_probe 10/10 PASS (solo ENet match); ui_layout_probe HUD fits and plates apart at 7 window shapes (F3 7 FAIL unchanged, PBZ-152) | `a5e8b06` | In-game render NOT RUN (headless only); HUD readability in rapid combat HUMAN TEST REQUIRED (UI-04) |
 | PBZ-131 | M08 | PBZ-130 | UI-05 | completed | Arcade combat feedback: hitmarkers in UIPalette HIT_* colours and distinct shapes with punch and kill/ring-out bursts; announcement banners coloured by kind with paint stroke, punch-in and repeat pulse, long lines fitted between the plates; rising points pop-up; ChainMeter under the crosshair; power-streak bar in the score plate; chain and warning hide with the crosshair while typing. Unit test_arcade_feedback PASS plus 7 targeted tests, compile 286/286; ui_layout_probe HUD plates apart PASS at 7 shapes (F3 7 FAIL unchanged, PBZ-152); hud_live_probe 10/10 PASS twice | `2594b28` | In-game render and feel NOT RUN (headless only); feedback readability under fire HUMAN TEST REQUIRED (UI-05) |
-| PBZ-132 | M08 | PBZ-131 | UI-07 | completed | Seven aura stages from the concept sheet (AuraLook) as AuraEffect on other players' characters: camera-facing flame quad around the silhouette, glow disc, swirls, sparkles, lifted rocks, lightning, halo, tier-up flare; first-person edge bands in the stage colour with a flare and edge sparkles; new Effects graphics setting bounds them. Unit test_aura_effects PASS plus 7 targeted tests; shaders compile headless; compile 287/287; e2e chains ENet pair PASS with the remote aura check | (this commit) | In-game render, look against the concept sheet and cost NOT RUN (headless only; cost in PBZ-159); HUMAN TEST REQUIRED (UI-07) |
-| PBZ-133 | M08 | PBZ-132 | UI-06 | pending | — | — | — |
+| PBZ-132 | M08 | PBZ-131 | UI-07 | completed | Seven aura stages from the concept sheet (AuraLook) as AuraEffect on other players' characters: camera-facing flame quad around the silhouette, glow disc, swirls, sparkles, lifted rocks, lightning, halo, tier-up flare; first-person edge bands in the stage colour with a flare and edge sparkles; new Effects graphics setting bounds them. Unit test_aura_effects PASS plus 7 targeted tests; shaders compile headless; compile 287/287; e2e chains ENet pair PASS with the remote aura check | `fdbe9a2` | In-game render, look against the concept sheet and cost NOT RUN (headless only; cost in PBZ-159); HUMAN TEST REQUIRED (UI-07) |
+| PBZ-133 | M08 | PBZ-132 | UI-06 | completed | Final stickman of the character sheet (masked head, gloves, boots; cel character shader) and MarkerModel with every marker, barrel, hopper, tank, feed and propellant tier visible, team-coloured; held in the world view, first-person view model on its own layer, shots from the drawn muzzle, shop preview render. Unit test_character_models and test_shop_panel PASS plus 9 unchanged related tests; compile 292/292; player probe 108 checks 0 failures; shop_ui_probe 0 failures; ui_layout_probe only the 7 known F3 failures; e2e chains ENet pair PASS | (this commit) | GPU render, proportions against the character sheet, view-model comfort and shop render NOT RUN (headless only); HUMAN TEST REQUIRED (UI-06) |
 | PBZ-134 | M08 | PBZ-133 | UI-06, UI-08 | pending | — | — | — |
 | PBZ-135 | M08 | PBZ-134 | UI-08, EQ-04 | pending | — | — | — |
 | PBZ-136 | M08 | PBZ-135 | UI-08, EQ-08 | pending | — | — | — |
@@ -408,6 +408,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-130 | UI-04 | Unit `test_arcade_hud` PASS (ammunition warnings by urgency with the bound reload key; charge pips; round label; free-for-all and team score entries with chips; plates inside 1152 × 648; hidden outside a match; plate text contrast over a white sky; no colours of their own); `test_pbz_branding` PASS with "$" and "·" in the display face; unit 186/186, compile 285/285. New `hud_live_probe` (headless, ENet, solo development match) 10/10 PASS: plates shown with round 1/10, clock, score and money; hopper 47/50 after three shots; reload row with its progress, full hopper after it; jump pips; a dodge spends a pip with its recovery time and the pip returns; a fast test build fired empty shows "HOPPER EMPTY · R TO RELOAD" and a reload clears it. `ui_layout_probe` 154 checks: match HUD with chat open and "HUD plates apart" PASS at all 7 window shapes (F3 7 FAIL unchanged, PBZ-152). In-game render NOT RUN (headless only); readability in combat HUMAN TEST REQUIRED. |
 | PBZ-131 | UI-05 | Unit `test_arcade_feedback` PASS (a kind and style per announcement; distinct colours; chain meter clamp, size and pop; streak view at middle, top and no tier; double kill in the kill style with punch and settle; a 20/s headshot burst keeps one banner "HEADSHOT x20", fills the meter, one "+60"; banner and chain apart); targeted unit PASS: `combat_feedback`, `arcade_hud`, `pbz_branding`, `menu_screens`, `settings_and_match_menu`, `hud_indicators`, `auras` (suite now 187 tests; the full suite last ran on PBZ-130: 186/186); compile 286/286. `ui_layout_probe`: "HUD plates apart" with the longest banner, chain and warning PASS at all 7 window shapes (first run: the open chat covered the chain and warning at 16:9, 16:10 and the minimum; fixed by hiding them with the crosshair while typing); F3 7 FAIL unchanged (PBZ-152). `hud_live_probe` 10/10 PASS twice (its last check now accepts a dry tank's "OUT OF GAS": one run refilled at the spawn, the other did not). In-game render and feel NOT RUN; HUMAN TEST REQUIRED (UI-05). |
 | PBZ-132 | UI-07 | Unit `test_aura_effects` PASS (eight stages, each more spectacular; the three aura shaders compile headless, which reports shader errors; per-tier parts within the effects budget, no shadow or collision; Low lighter; lightning bolts; flare on a rise only; Normal empty; remote character shows the effect without recolouring, local none; first-person sparkles inside the edge bands); targeted unit PASS: `auras` (cosmetic contract), `graphics_presets`, `graphics_settings`, `settings_registry`, `settings_window`, `settings_and_match_menu`, `arcade_feedback`; compile 287/287. E2E `chains` ENet pair PASS (host and client) with the new step: the client's copy of the host shows its replicated tier (2). In-game render, look and cost NOT RUN (headless only; cost with the dense-effects profile, PBZ-159); HUMAN TEST REQUIRED (UI-07). |
+| PBZ-133 | UI-06 | Unit `test_character_models` PASS (kit meshes face outward and are cached; cel character shader compiles; masked head within 7 % of the head radius, gloves within their volume, soles on the ground; team colour per character on body and marker; tier tables match BALANCE.md, all 17 equipment variants distinct, barrels longer, hoppers and tanks larger; held marker in the right glove following the aim; first-person view model of the largest equipment on its own layer, ≥ 10° from the crosshair; world arms leave the player's camera; a build change rebuilds the marker); `test_shop_panel` PASS with the marker preview; unchanged PASS: `skin_colors`, `nameplates`, `portal_views`, `stickman_hitboxes`, `paintball_view`, `paintball_results`, `projectile_hits`, `aura_effects`, `auras`; compile 292/292; player course probe 108 checks 0 failures; `shop_ui_probe` 0 failures; `ui_layout_probe` 154 screens, only the 7 known F3 failures (PBZ-152); e2e `chains` ENet pair PASS. GPU render, look and view-model comfort NOT RUN (headless only); HUMAN TEST REQUIRED (UI-06). |
 
 ## Technical decisions
 
@@ -547,6 +548,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-130 | HUD as plates on the screen's edges (round, clock and scores top centre; score, aura, money and objectives top right; hopper, gas, reload and fire rate bottom right; jump and dodge pips bottom left under the chat) with one ammunition warning under the crosshair, so the centre stays clear for aiming and PBZ-131's feedback. Ammunition figures follow the owner's prediction. Free-for-all shows only you and the leader at the top; the scoreboard lists everyone. The display face gained "$" and "·" rather than mixing in a fallback font. |
 | PBZ-131 | Announcements keep PBZ-057's aggregation (one banner, repeats counted, bounded queue) and gain a kind for their colour; the accuracy chain is a meter under the crosshair and the power streak a bar in the score plate (GAME.md §5 keeps them independent). The chain meter and ammunition warning hide with the crosshair while the chat or a menu owns the input, since the open chat covers the centre on 16:9 windows. Long lines shrink to stay between the side plates; the banner waits during the respawn countdown. |
 | PBZ-132 | Aura flames as a camera-facing quad through the body (the concept sheet's silhouette; never over the character, so team colours stay readable; one quad per character) with shared per-tier materials; rocks are particles at the feet, never arena pieces. A new Effects graphics setting (Low/Medium/High, in the presets) bounds sparkles, rocks, lightning and screen sparkles; decals (PBZ-137) can share it. The local character keeps no world aura (first person uses the screen's edge bands only). |
+| PBZ-133 | Character and equipment models built procedurally in the engine (`MeshKit`: superellipsoids, lathes, head shells, extrusions) instead of Blender glTF: exact `StickmanProportions` and tier tables, 17 equipment variants from one assembly, no import pipeline. First person uses a view model with its own gloves (the shoulders are 0.6 m below the camera, out of reach of a comfortable marker position); the world arms keep the hit-volume pose for others, portal views and shadows. Visible paintballs start at the drawn barrel. The shop card renders the marker after an equipment purchase (ART_DIRECTION.md §5). |
 
 ## Outstanding questions
 

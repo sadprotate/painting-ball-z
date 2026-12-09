@@ -242,6 +242,7 @@ func _ready() -> void:
 	rig.standing_height = config.standing_height
 	rig.crouch_height = config.crouch_height
 	add_child(rig)
+	rig.set_equipment(loadout)  # PBZ-133: the marker of this player's build
 	apply_appearance()
 	Groups.changed.connect(apply_appearance)
 	var plates := NameplateConfig.current()
@@ -396,6 +397,8 @@ func get_hold_point(object_radius: float = 0.0) -> Vector3:
 func refresh_build() -> void:
 	refresh_movement_stats(Builds.levels_of(user_id))
 	loadout = Builds.loadout(user_id)
+	if rig != null and rig.is_inside_tree():
+		rig.set_equipment(loadout)  # PBZ-133: the held marker shows the new equipment
 
 
 func _on_build_changed(changed_user: String) -> void:

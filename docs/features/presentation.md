@@ -219,11 +219,44 @@ Flame height (share of the character's height), width, sparkle count and glow ra
 
 **Outstanding checks:** in-game render of the reskinned screens (the backdrop, strokes, chips and animations as drawn by the GPU) is NOT RUN (headless runs only while the owner uses this PC); look, feel and controller use: HUMAN TEST REQUIRED (UI-01, UI-03).
 
+## Character and equipment models (PBZ-133)
+
+**Purpose (GAME.md §13, ART_DIRECTION.md §4-§5, UI-06; references `concept_art/Character Sheet.png`, `concept_art/Paintball Equipement.png`):** the final stickman of the character sheet and a marker whose marker, hopper, tank and barrel tiers are recognizable at a glance, in the team or player colour, on every character and in the first-person view. Presentation only: the hit volumes stay `StickmanHitboxes` (the marker is not a volume), nothing gameplay reads the models.
+
+**Code (`game/player/model/`):**
+- `MeshKit` (`mesh_kit.gd`): procedural meshes, built once per shape and cached (every character shares them): `rounded_box` (superellipsoid: rounded boxes to ellipsoids), `lathe` (surfaces of revolution: bottles, barrels, cuffs, soles; smooth or crisp), `shell` (a piece of a spherical shell fitted to the head: goggle frame, lens, strap, lower mask), `prism` (an extruded outline: marker body, grip, trigger guard, rail, fin, emblems), `splat_outline`, `bolt_outline`. Each triangle faces along its vertex normals (Godot's clockwise front faces, checked per triangle), so no builder depends on vertex order.
+- `CharacterLook` (`character_look.gd`): the colours (`KEYS`: dark, mask, vent, lens, white, metal, brass, silver, carbon, gold, glow, gauge) and cel materials of `game/look/toon_character.gdshader`: a flat `skin_color` (the uniform `CharacterRig.tint_material` sets), the three light bands and ambient-tinted shadows of the arena toon material, a soft rim, an optional hard highlight (`gloss`: helmet, lens, metal) and glow (light strips). Fixed parts share one material per key; `team()` gives each character its own team material.
+- `StickmanModel` (`stickman_model.gd`): the head (team-coloured sphere; dark goggle frame round a recessed glossy blue lens; strap and buckle at the back; dark lower mask with five vents; a white paint splat on each side), gloves (mitten, thumb, cuff) and boots (white sole, rounded foot, cuff), all sized from `StickmanProportions`: mask, frame, vents and buckle stand at most 7 % of the head radius proud of the head volume, gloves stay within their volume, soles on the ground.
+- `MarkerModel` (`marker_model.gd`): the marker built from a `Loadout` (`parts_of`), origin at the grip (right hand), barrel along -Z:
+
+| Part | Tiers and look |
+| --- | --- |
+| Marker (`MARKER_TIERS`, 7) | team-coloured body a little longer per tier; Rapid adds a white side stripe, Sport a top rail, Pro vents, a second stripe and a gold trigger, Elite a metal front shroud, Turbo glowing side strips, Hyper a third stripe and a gold rear fin |
+| Barrel (`BARRELS`, 5) | 0.20, 0.27, 0.35, 0.44 and 0.55 m; a team band from Extended, metal porting rings from Long, a muzzle brake from Advanced, a glowing ring on Extreme-range |
+| Hopper (`HOPPER_SIZES`, 3 capacities) | 1.0, 1.16 and 1.32 times the size; gravity feed: dark bowl under a team-coloured lid; electric: boxier dark shell, feed motor at the back, glowing front light strip, gold lightning bolts |
+| Tank (`TANKS`, 3 capacities) | longer and wider bottle behind the grip with a team band; CO2: silver with a brass valve; compressed air: dark with a metal regulator and a pressure gauge |
+
+**On the character (`ProceduralHumanoidRig`, player.md "Character rig and animation"):** the world-view marker follows the right glove (`MARKER_OFFSET`, inward so both gloves close on it) and the aim pitch, and hides while an object is held. `set_equipment(loadout)` rebuilds it when the build changes (`PlayerCharacter.refresh_build`: spawn and every `Builds.changed`). In first person the player's camera shows a view model instead (`FP_GRIP`, lower right): the same marker with both gloves and forearms reaching off screen on `PlayerCamera.VIEW_MODEL_LAYER`, no shadow, swaying and bobbing with the camera, dropping out of view while an object is held; the world-view arms, gloves and marker move to `SELF_LAYER` like the head (portal views and shadows keep them). Portal cameras leave the view-model layer out. Paintballs start at the drawn muzzle (`muzzle_position()`; combat.md "Visible paintballs").
+
+**Shop (progression.md "Shop panel"):** `MarkerPreview` (`ui/widgets/marker_preview.gd`) renders the marker in its own world (cel lighting, transparent background, slowly turning, updated only while visible) in the player's colour: the marker after the selected equipment purchase, else the current one.
+
+**Tests:**
+- Unit `test_character_models`: kit meshes face outward like Godot's own sphere, sized as asked, cached; the character shader compiles headless with its uniforms; fixed materials shared, team materials per character; a remote character's masked head of 16 parts within 7 % of the head radius, gloves within 8 % of their volume, soles on the ground; the player's colour on head, torso, gloves, boots and marker, not on another character; the tier tables match BALANCE.md's tables and all 17 marker, barrel, hopper, tank, feed and propellant variants look different, barrels longer, hoppers and tanks larger, electric feed and compressed air recognizable, no collision; the world-view marker in the right glove, its muzzle ahead at shoulder height and raised with the aim; the first-person view model of the largest equipment on its own layer without shadow, at least 10° from the crosshair, the muzzle lower right ahead; world arms and marker leave the player's camera and come back; a build change rebuilds the held marker. `test_shop_panel`: the card shows the marker after the selected electric hopper or marker purchase in its own world.
+- Unchanged and passing: `test_skin_colors`, `test_nameplates`, `test_portal_views`, `test_stickman_hitboxes`, `test_paintball_view`, `test_paintball_results`, `test_projectile_hits`, `test_aura_effects`, `test_auras`; player course probe 108 checks (the visible stickman on its hit volumes standing, aiming and crouched); `shop_ui_probe` 0 failures; `ui_layout_probe` 154 screens with only the 7 known F3 failures (PBZ-152); e2e `chains` ENet pair PASS (remote shots from the drawn muzzle).
+
+**Decisions:** PBZ-133:
+- Models built procedurally in the engine (`MeshKit`) rather than modelled in Blender and imported as glTF: the shapes follow `StickmanProportions` (the hit volumes) and the balance tier tables exactly, 17 equipment variants come from one assembly, no import pipeline or binary assets, and the stickman's simple forms suit it (ART_DIRECTION.md §15.1).
+- A first-person view model with its own gloves rather than the world arms reaching to camera-space targets: the shoulders sit 0.6 m below the camera and the arms cannot reach a marker at a comfortable view position; the world arms keep the pose others see (hit volumes), visible to portal views and in the shadow.
+- The visible paintball starts at the drawn barrel (view model or held marker) instead of fixed offsets, so shots leave the barrel every player sees.
+
+**Outstanding checks:** PBZ-133: the models as drawn by the GPU (proportions against the character sheet, readability of team colours, cel highlights, the view model's size and place on screen, clipping of the barrel into walls at close range, the shop render) are NOT RUN (headless only while the owner uses this PC; `tests/probes/character_shot.tscn` and `screenshot_probe` need a window); look and comfort: HUMAN TEST REQUIRED (UI-06).
+
 ## Asset provenance
 
 | Asset | Origin | Licence |
 | --- | --- | --- |
 | `game/look/*.gdshader`, biome palettes (`BiomeLooks`) | Written for Painting Ball Z during PBZ-083 (no external sources, no textures) | Project-owned |
+| `game/look/toon_character.gdshader`, `game/player/model/*` (character and equipment meshes, colours) | Written for Painting Ball Z during PBZ-133 after the owner's character and equipment concept sheets (procedural geometry; no external sources, no textures) | Project-owned |
 | `game/player/aura_*.gdshader`, aura stages (`AuraLook`) | Written for Painting Ball Z during PBZ-132 from the owner's concept sheet's stage colours (no external sources, no textures) | Project-owned |
 | `ui/branding/pbz_logo.png` | Cleaned, resized copy of the owner's `concept_art/Logo.png` (owner-supplied branding, 2026-12-07) made by `tools/art/make_logo.py` (PBZ-124) | Owner's branding |
 | `ui/branding/pbz_icon.png`, `ui/branding/pbz_icon.ico` | Drawn by `tools/art/make_icon.py` after the owner's logo (PBZ-124) | Project-owned |

@@ -221,8 +221,11 @@ func _on_local_shot(seq: int, shot: Dictionary) -> void:
 	var loadout := shot.loadout as Loadout
 	var speed := loadout.launch_speed() if loadout != null else Balance.active().barrel_speed_at(0)
 	var aim := player.crosshair_transform()
+	# PBZ-133: the ball leaves the view model's barrel (LOCAL_MUZZLE without a marker model).
+	var muzzle: Variant = player.rig.muzzle_position() if player.rig != null else null
+	var offset: Vector3 = (muzzle as Vector3) - (shot.origin as Vector3) if muzzle is Vector3 else aim.basis * LOCAL_MUZZLE
 	v.add_ball(float(shot.stamp), shot.origin, Ballistics.launch_velocity(shot.direction, speed), _gravity(),
-		aim.basis * LOCAL_MUZZLE, paint_color(player.user_id), "%s/%d" % [player.user_id, seq & 0xFFFF])
+		offset, paint_color(player.user_id), "%s/%d" % [player.user_id, seq & 0xFFFF])
 
 
 func _on_remote_shot(user: String, shot: Dictionary) -> void:
@@ -232,9 +235,14 @@ func _on_remote_shot(user: String, shot: Dictionary) -> void:
 	var offset := Vector3.ZERO
 	var shooter := WorldSync.players.get(user) as PlayerCharacter
 	if shooter != null:
-		# The leading hand holds the barrel (StickmanHitboxes glove_l); the muzzle is just ahead of it.
-		var pose := shooter.hit_pose()
-		offset = pose.a[7] + (shot.direction as Vector3) * 0.15 - (shot.origin as Vector3)
+		# PBZ-133: from the held marker's barrel; without a marker model, just ahead of the leading
+		# hand (StickmanHitboxes glove_l).
+		var muzzle: Variant = shooter.rig.muzzle_position() if shooter.rig != null else null
+		if muzzle is Vector3:
+			offset = (muzzle as Vector3) - (shot.origin as Vector3)
+		else:
+			var pose := shooter.hit_pose()
+			offset = pose.a[7] + (shot.direction as Vector3) * 0.15 - (shot.origin as Vector3)
 	v.add_ball(float(shot.stamp), shot.origin, shot.velocity, _gravity(), offset, paint_color(user), "%s/%d" % [user, int(shot.seq) & 0xFFFF])
 
 

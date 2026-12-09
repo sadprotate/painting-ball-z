@@ -253,7 +253,7 @@ Each peer computes it; nothing extra is sent. A rider's state carries the arena 
 **Decisions:** PBZ-053:
 - A separate host-owned `GameSystem` instead of Combat state: Combat stays transient, and countdowns must survive host changes.
 - The life begins at the respawn, not at the death, so nothing fired during the countdown can count against the next life.
-- Deaths go to the fixed assigned spawn even if another player stands there. The respawning character is no obstacle, and at the respawn the inherited contact push separates them.
+- Deaths go to the fixed assigned spawn even if another player stands there. A team switch never changes it (GAME.md §14: the spawn is kept until the next arena; spawns are assigned by roster order, not by team): PBZ-121's `teamswitch` run respawns the client at its unchanged spawn after four switches. The respawning character is no obstacle, and at the respawn the inherited contact push separates them.
 - Countdowns are not paused by the match phases (a death just before the round's end counts down during the results; everyone is held then anyway).
 
 ## New life: refill and reset (PBZ-054)

@@ -5985,6 +5985,7 @@ func _host_teamswitch() -> bool:
 	var ok := await _step("switch: host and client are opponents", func() -> bool: return not Groups.are_teammates(mine, client), 2)
 	var host_team := Groups.team_of(mine)
 	var client_team := Groups.team_of(client)
+	var spawn_index := WorldSync.world.assigned_spawn(client)  # PBZ-121: kept through every switch
 	for u: String in [mine, client]:
 		Builds.set_levels(u, HITS_LEVELS)
 	Markers.host_refill(mine)
@@ -6030,9 +6031,47 @@ func _host_teamswitch() -> bool:
 	var seq_e := await _fire_once(me, func() -> void: _aim_ballistic(me, proxy.global_position + Vector3.UP * CHAINS_TORSO))
 	ok = await _step("switch: the next hit on the opponent starts a new chain at one", func() -> bool:
 			return seq_e >= 0 and int(Combat.chains.chain_of(mine).get("hits", 0)) == 1, 4) and ok
+	ok = await _switch_in_flight(me, proxy, mine, client, host_team, client_team) and ok
+	# PBZ-121: the fixed spawn policy: switching never moves a player's assigned spawn; after four
+	# switches the client's death still returns it to that spawn.
+	var spawn_at := WorldSync.world.spawn_transform(spawn_index).origin
+	WorldSync.eliminate(client, &"void")
+	ok = await _step("switch: after four switches the client's death and respawn use its assigned spawn, unchanged", func() -> bool:
+			return (WorldSync.world.assigned_spawn(client) == spawn_index and Respawns.alive(client)
+				and proxy.global_position.distance_to(spawn_at) < 0.6), 8) and ok
+	_log("switch: spawn %d at %s; the client respawned at %s" % [spawn_index, str(spawn_at), str(proxy.global_position)])
 	_log("switch: host %s; groups switches %d, refused %d" % [Combat.describe(), int(Groups.stats.match_switches), int(Groups.stats.switch_refused)])
 	ok = ((await _mark_wait("switch_seen", 20)).strip_edges() == "ok") and ok
 	_mark("switch_done")  # the client stays until the host's last shot is resolved
+	return ok
+
+
+## PBZ-121 (NET-09, host): a ball in flight across a team switch is judged by the relationship at
+## its impact (knockback) and its release (chain). Fired at the opponent, who becomes a teammate
+## before it lands: a friendly hit (no chain, no hit points). Fired at the teammate, who becomes an
+## opponent before it lands: a hit that starts a chain at one and scores for the shooter.
+func _switch_in_flight(me: PlayerCharacter, proxy: PlayerCharacter, mine: String, client: String, host_team: int, client_team: int) -> bool:
+	var aim := func() -> void: _aim_ballistic(me, proxy.global_position + Vector3.UP * CHAINS_TORSO)
+	await get_tree().create_timer(float(Groups.MATCH_SWITCH_INTERVAL_MS) / 1000.0).timeout
+	var hits := ScoreLedger.stat(mine, ScoreLedger.Stat.HITS)
+	var friendly := int(Combat.stats.friendly_hits)
+	var seq_m := await _fire_once(me, aim)
+	var flying_m := Projectiles._flights.size()
+	var to_mate := Groups.assign_team(client, host_team)
+	var ok := await _step("switch (in flight): fired at an opponent who became a teammate before it landed: a friendly hit, no chain, no hit points", func() -> bool:
+			return (seq_m >= 0 and flying_m > 0 and to_mate == "" and int(Combat.stats.friendly_hits) == friendly + 1
+				and Combat.chains.chain_of(mine).is_empty() and ScoreLedger.stat(mine, ScoreLedger.Stat.HITS) == hits), 4)
+	await get_tree().create_timer(float(Groups.MATCH_SWITCH_INTERVAL_MS) / 1000.0).timeout
+	var enemy := int(Combat.stats.enemy_hits)
+	var team_points := ScoreLedger.team_points(host_team)
+	var seq_o := await _fire_once(me, aim)
+	var flying_o := Projectiles._flights.size()
+	var to_foe := Groups.assign_team(client, client_team)
+	ok = await _step("switch (in flight): fired at a teammate who became an opponent before it landed: a hit, a chain at one, hit points for the shooter's team", func() -> bool:
+			return (seq_o >= 0 and flying_o > 0 and to_foe == "" and int(Combat.stats.enemy_hits) == enemy + 1
+				and int(Combat.chains.chain_of(mine).get("hits", 0)) == 1 and ScoreLedger.stat(mine, ScoreLedger.Stat.HITS) == hits + 1
+				and ScoreLedger.team_points(host_team) > team_points), 4) and ok
+	_log("switch (in flight): balls in the air at the switches %d and %d; refused %s %s; %s" % [flying_m, flying_o, to_mate, to_foe, Combat.describe()])
 	return ok
 
 
@@ -7885,11 +7924,32 @@ func _host_hill_gen() -> bool:
 			return (Objectives.status_of(0) == ZoneScoring.Status.HELD and Objectives.holder_of(0) == Objectives.side_of(client)
 				and d_events.size() >= 1 and d_events.size() <= 3 and d_events.all(func(e: Dictionary) -> bool: return str(e.actor) == client)
 				and client_gain == d_events.size() * rate), 1) and ok
+	# (E) PBZ-121 (NET-09): the host steps back in (contested); the client is moved to the host's team
+	# while both stand in the hill: held by that team from the switch on, its awards for that team; the
+	# client's old team keeps what it earned and gains nothing more.
+	if not await _hill_place(mine, me, c + Vector3(-0.8, 0.05, 0.0), 0.0): return false
+	ok = await _step("hill (switch): the host back in: contested", func() -> bool: return Objectives.status_of(0) == ZoneScoring.Status.CONTESTED, 3) and ok
+	var old_team := Groups.team_of(client)
+	var old_points := ScoreLedger.team_points(old_team)
+	var team_points := ScoreLedger.team_points(team)
+	count = events.size()
+	var switched := Groups.assign_team(client, team)
+	_mark("hill_e")
+	await get_tree().create_timer(2.5).timeout
+	var e_events := events.slice(count)
+	_log("hill (switch): %s; %d events %s; old team %d points (was %d), host team %d (was %d); %s" % [switched if switched != "" else "switched",
+		e_events.size(), str(e_events.map(func(e: Dictionary) -> String: return str(e.actor))), ScoreLedger.team_points(old_team), old_points,
+		ScoreLedger.team_points(team), team_points, Objectives.describe()])
+	ok = await _step("hill (switch): the client joined the host's team in the contested hill: held by that team, its awards to that team, none to the old team", func() -> bool:
+			return (switched == "" and Groups.are_teammates(mine, client) and Objectives.side_of(client) == Objectives.side_of(mine)
+				and Objectives.status_of(0) == ZoneScoring.Status.HELD and Objectives.holder_of(0) == Objectives.side_of(mine)
+				and e_events.size() >= 1 and e_events.size() <= 3 and ScoreLedger.team_points(old_team) == old_points
+				and ScoreLedger.team_points(team) == team_points + e_events.size() * rate), 1) and ok
 	_mark("hill_done")
 	var seen := (await _mark_wait("hill_seen", 20)).strip_edges()
 	_log("hill: the client saw %s" % seen)
-	ok = await _step("hill: the client saw the host's hold, the contest and its own hold, named from its side", func() -> bool:
-			return seen == "held:other;contested;held:mine", 1) and ok
+	ok = await _step("hill: the client saw the host's hold, the contest, its own hold and, after the switch, its new team's hold", func() -> bool:
+			return seen == "held:other;contested;held:mine;held:team", 1) and ok
 	Session.return_to_lobby()
 	ok = await _step("hill: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 10) and ok
 	ok = ((await _mark_wait("hill_lobby", 20)).strip_edges() == "back") and ok
@@ -7927,12 +7987,20 @@ func _client_hill_gen() -> bool:
 				and (hud == "Hill: you" or hud == "Hill: your team")), 3):
 		seen.append("held:mine")
 	huds.append(Objectives.hud_text())
+	if (await _mark_wait("hill_e", 60)) == "null": return false
+	if await _step("hill: after this peer's switch into the hill, its new team's hold (the host's side)", func() -> bool:
+			var hud := Objectives.hud_text()
+			return (Groups.are_teammates(mine, host) and Objectives.status_of(0) == ZoneScoring.Status.HELD
+				and Objectives.holder_of(0) == Objectives.side_of(mine) and Objectives.holder_of(0) == Objectives.side_of(host)
+				and (hud == "Hill: you" or hud == "Hill: your team")), 4):
+		seen.append("held:team")
+	huds.append(Objectives.hud_text())
 	if (await _mark_wait("hill_done", 60)) == "null": return false
 	_mark("hill_seen", ";".join(seen))
 	_log("hill: saw %s; HUD %s" % [";".join(seen), " | ".join(huds)])
 	if not await _step("hill: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 60): return false
 	_mark("hill_lobby", "back")
-	return seen.size() == 3
+	return seen.size() == 4
 
 
 # --- PBZ-112: equipment, pending shots, life and movement through a reconnection, a host transfer

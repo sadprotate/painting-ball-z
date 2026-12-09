@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`123/177 completed | 69.5% | 0 in progress | 0 blocked | 54 pending | human validation pending: 96 tasks`
+`124/177 completed | 70.1% | 0 in progress | 0 blocked | 53 pending | human validation pending: 97 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 123 | |
+| Completed | 124 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 54 | Includes deferred tasks |
+| Pending (remaining) | 53 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 96 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 97 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 69.5% | |
+| Overall completion | 70.1% | |
 
 | Item | Value |
 | --- | --- |
-| Current milestone | M07 |
-| Current task | PBZ-123 |
-| Last completed task | PBZ-122 |
-| Next eligible task | PBZ-123 |
+| Current milestone | M08 |
+| Current task | PBZ-124 |
+| Last completed task | PBZ-123 |
+| Next eligible task | PBZ-124 |
 | Latest checkpoint commit | M06 checkpoint (recorded with PBZ-113; regression on `fa1403d`, pushed with PBZ-112 at `ef37335`; Milestones "M06") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -54,12 +54,12 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M04 | Session lifecycle and economy | 23 | 23 | 100.0% |
 | M05 | Procedural generation foundation | 20 | 20 | 100.0% |
 | M06 | Hazards, portals and objectives | 19 | 19 | 100.0% |
-| M07 | Multiplayer recovery and integration | 12 | 11 | 91.7% |
+| M07 | Multiplayer recovery and integration | 12 | 12 | 100.0% |
 | M08 | Presentation, art and interface | 21 | 0 | 0.0% |
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **123** | **69.5%** |
+| **Total** | | **177** | **124** | **70.1%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -198,8 +198,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-119 | M07 | PBZ-118 | NET-12, CMB-20 | completed | MeteredPeer (--net-meter) measured every packet: 13 runs (2-4 players, clean, 80/30/5 %, 150/60/10 %) PASS with none above 1162 B (largest 1083 B); unit test_metered_peer PASS, suite 178/0; heavy impairment: exactly-once results in order, client lead-shot accuracy 10/13 recorded as observed limit; queues audited, all capped | `0f8c718` | Feel and accuracy at real internet latency; 8 players live |
 | PBZ-120 | M07 | PBZ-119 | ECO-11, CMB-19 | completed | ENet group settlerec PASS clean x2 and impaired 80/30/5 % (final version): crash in the frame of an elimination and a loot claim, then crash in the last map's settlement frame; no duplicate money, deaths or loot; settlement-order bug found (fails without the fix) and fixed; phases, phaserec, shoprec, loot_rounds_gen PASS; unit 178/0; compile 278/0 | `34d9e0d` | Real EOS host crash during settlement (immediate sends may differ from ENet) |
 | PBZ-121 | M07 | PBZ-120 | NET-09 | completed | ENet teamswitch (balls in the air across switches both ways; respawn at the unchanged spawn after four switches) and hill_gen phase (E) (switch inside a contested hill) PASS clean and at 80/30/5 %; no product change | `169c897` | Switching under fire with real players via the Tab menu (TESTING.md stage 3) |
-| PBZ-122 | M07 | PBZ-121 | NET-14, SES-11 | completed | Unit test_session_residue PASS (179/179); ENet abandon_gen PASS twice (leave mid-combat with a ball in the air, host abandon, cancel during LOADING, rejoin and fresh match: no residue on either peer); failures/timeouts: fail_gen, arena, session_ui, badproto, host_leave, host_crash | (this commit) | Leave, abandon and cancel over real EOS: HUMAN TEST REQUIRED |
-| PBZ-123 | M07 | PBZ-122 | NET-13 | pending | — | — | — |
+| PBZ-122 | M07 | PBZ-121 | NET-14, SES-11 | completed | Unit test_session_residue PASS (179/179); ENet abandon_gen PASS twice (leave mid-combat with a ball in the air, host abandon, cancel during LOADING, rejoin and fresh match: no residue on either peer); failures/timeouts: fail_gen, arena, session_ui, badproto, host_leave, host_crash | `8cb7e24` | Leave, abandon and cancel over real EOS: HUMAN TEST REQUIRED |
+| PBZ-123 | M07 | PBZ-122 | NET-13 | completed | ENet session_ui, session_private, admin, vote, groups PASS on the run branch; unit test_management_controller PASS (180/180): no voice transport or controls, every administration control in the focus chain; lobby code audit: no PBZ reader | (this commit) | input_gate_probe chat-versus-fire/reload/dodge checks NOT RUN (windowed); real EOS chat/kick/vote kick and physical controller on the Tab panel: HUMAN TEST REQUIRED |
 | PBZ-124 | M08 | PBZ-123 | UI-01 | pending | — | — | — |
 | PBZ-125 | M08 | PBZ-124 | UI-01, UI-10 | pending | — | — | — |
 | PBZ-126 | M08 | PBZ-125 | UI-01, UI-03 | pending | — | — | — |
@@ -399,6 +399,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-120 | ECO-11, CMB-19 | New ENet group `settlerec` (four players, shared income, one map): host killed in the frame of an elimination and a loot claim, then the successor killed in the frame it settles, pays and finalizes the last map. PASS clean (two runs) and with 80 ± 30 ms lag and 5 % loss (earlier scenario versions passed twice each): two attackers in one frame give one death and one credit; nothing of the crash frame survives (same life, item unclaimed, wallets and cursors unchanged), the new host repeats each once (claim from the recovered cursor, one death, repeat claim refused) and accepts the victim's movement; the last map settled, paid (late) and finalized once, equal to the killed host's results. Without the settlement fix the last phase FAILS (map settled for the other team than the cycle's finalization). Regressions after the fix: phases, phaserec, shoprec, loot_rounds_gen PASS; unit 178/0; compile 278/0 |
 | PBZ-121 | NET-09 | ENet `teamswitch` extended: a ball in the air when the target becomes a teammate lands friendly (no chain, no hit points), one in the air when the target becomes an opponent lands as a hit starting a chain at one and scoring for the shooter; after four switches the client's death returns it to its unchanged assigned spawn. ENet `hill_gen` phase (E): the client moved to the host's team inside the contested hill: held by that team at once, awards to it only, the old team keeps its points; the client's HUD follows. Both PASS clean and with 80 ± 30 ms lag and 5 % loss. No product change |
 | PBZ-122 | NET-14, SES-11 | New `MatchCleanup.session_residue()` (F3 "out of a session"); unit `test_session_residue` PASS (unit 179/179); new ENet pair `abandon_gen` PASS twice: a client leaving mid-combat with a ball in the air (released on the host), the host abandoning, a cancel during LOADING, a rejoin to the lobby and a fresh match, nothing left on either peer. Existing coverage for failures and timeouts: `fail_gen`, `arena`, `session_ui`, `badproto`, `host_leave`, `host_crash`. Real EOS: HUMAN TEST REQUIRED. |
+| PBZ-123 | NET-13 | Inherited ENet `session_ui`, `session_private`, `admin`, `vote`, `groups` PASS on the run branch; unit `test_management_controller` PASS (unit 180/180; no voice transport or controls; every administration control in the focus chain); lobby code audit (no Painting Ball Z reader). `input_gate_probe` extended with chat versus fire, reload and dodge: NOT RUN (windowed; owner's PC in use). Real EOS and physical controller: HUMAN TEST REQUIRED. |
 
 ## Technical decisions
 
@@ -528,6 +529,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-119 | Packet sizes verified by a development meter on real local traffic rather than only per-codec estimates; budget 1162 B (8 bytes assumed for EOSG's header, unverified); the heavy-impairment accuracy shortfall for leading shots is recorded as a limit of the PBZ-178 rewind model, not changed in a verification task |
 | PBZ-120 | ScoreLedger sends the settlement at once before `round_settled` (bug found by the new test: a host crash in the settlement's frame let a new host settle a map differently from the cycle results already sent); phantom elimination announcements after a crash in the elimination's frame recorded as a cosmetic leftover (nothing counted twice) |
 | PBZ-122 | No new cleanup code: every leave, abandon and cancel already ended clean; `MatchCleanup.session_residue()` audits the real reset paths (as PBZ-072's lobby audit does) instead of adding a central reset. The world frees at the end of the state change's frame, so checks wait for it (bounded). |
+| PBZ-123 | Controller reachability checked through the focus chain in a unit test (headless) rather than a windowed probe; the windowed `input_gate_probe` carries the chat-versus-firing checks for the final regression. No text-chat mute added (PBZ-009 decision stands). |
 
 ## Outstanding questions
 

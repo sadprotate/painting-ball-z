@@ -97,6 +97,43 @@ func _ready() -> void:
 	Input.action_release(&"move_forward")
 	await _wait(0.3)
 
+	# PBZ-123 (NET-13): the Painting Ball Z actions under chat. While the field has focus nothing
+	# fires, dodges or reloads; a fire key held through chat waits for its release; then all three
+	# work again.
+	var reloads := [0]
+	Markers.local_reload.connect(func(_seq: int, _duration: float) -> void: reloads[0] += 1)
+	Input.action_press(&"fire")
+	await _wait(0.3)
+	Input.action_release(&"fire")
+	await _wait(0.2)
+	var fired := Markers.local_fired
+	_check(fired > 0, "fire works with gameplay input free (%d shots)" % fired)
+	var dodges := me.dodge_count
+	_press(&"chat_open")
+	await _wait(0.2)
+	Input.action_press(&"fire")
+	_press(&"dodge")
+	_press(&"reload")
+	await _wait(0.4)
+	_check(chat.is_open and Markers.local_fired == fired and me.dodge_count == dodges and reloads[0] == 0,
+			"typing in chat: no shot, dodge or reload (shots %d, dodges %d, reloads %d)" % [Markers.local_fired - fired, me.dodge_count - dodges, reloads[0]])
+	_press(&"pause_menu")
+	await _wait(0.4)
+	_check(not chat.is_open and App.instance.gameplay_input_allowed() and Markers.local_fired == fired,
+			"a fire key held through chat waits for its release (shots %d)" % (Markers.local_fired - fired))
+	Input.action_release(&"fire")
+	await _wait(0.1)
+	Input.action_press(&"fire")
+	await _wait(0.3)
+	Input.action_release(&"fire")
+	_press(&"reload")
+	await _wait(0.2)
+	_press(&"dodge")
+	await _wait(0.3)
+	_check(Markers.local_fired > fired and reloads[0] >= 1 and me.dodge_count != dodges,
+			"after chat: fire, reload and dodge work again (shots %d, reloads %d, dodges %d)" % [Markers.local_fired - fired, reloads[0], me.dodge_count - dodges])
+	await _wait(0.3)
+
 	# Push-to-talk (Batch 03): transmits only while held with gameplay input free; typing in chat
 	# or opening a menu never transmits and releases a held key (no stuck transmission).
 	if Product.voice_enabled():  # PBZ-009: no voice in Painting Ball Z; kept for builds that enable it

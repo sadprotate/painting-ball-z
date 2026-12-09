@@ -9052,6 +9052,64 @@ func test_team_menu() -> void:
 	Session.is_host = was_host
 
 
+## PBZ-123 (NET-13): controller administration in Painting Ball Z. With voice retired the Tab panel
+## shows no voice column, volume, mute or Mute for All; what it offers the host in a match (both Team
+## menus, Vote Kick, the Host menu with Make Host and Kick, Restart Match, Return Everyone to Lobby,
+## Close) is reachable through the focus chain that keyboard and controller navigation follow.
+func test_management_controller() -> void:
+	var was_host := Session.is_host
+	var was_state := Session.state
+	var saved_roster := Session.roster.duplicate(true)
+	var saved_teams := Groups.teams.duplicate()
+	var saved_enabled := Groups.config.teams_enabled
+	var me := Session.local_user_id()
+	Session.roster.clear()
+	Session.roster[me] = {user_id = me, name = "Me", order = 0, host = true, peer_id = 1}
+	Session.roster["ub"] = {user_id = "ub", name = "Other", order = 1, host = false, peer_id = 2}
+	Session.roster["uc"] = {user_id = "uc", name = "Third", order = 2, host = false, peer_id = 3}
+	Groups.config.teams_enabled = true
+	Groups.teams = {me: 0, "ub": 1, "uc": 1}
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	var panel := PlayerManagementPanel.new()
+	add_child(panel)
+	panel._update()
+	var row: Dictionary = panel._rows.get("ub", {})
+	var own: Dictionary = panel._rows.get(me, {})
+	var host_menu := row.get("host_menu") as MenuButton
+	var items := PackedStringArray()
+	if host_menu != null:
+		for i in host_menu.get_popup().item_count:
+			items.append(host_menu.get_popup().get_item_text(i))
+	# No microphone prompt can appear: App._ask_voice_consent needs Voice.available() (a transport).
+	var no_voice := not Product.voice_enabled() and not Voice.available() and panel._rows.values().all(func(w: Dictionary) -> bool: return not w.has("voice") and not w.has("mute"))
+	check(no_voice and not items.has("Mute for All") and items.has("Make Host") and items.has("Kick"),
+		"controller administration: no voice transport (no microphone prompt), voice column, volume, mute or Mute for All; the host menu offers Make Host and Kick (%s)" % ", ".join(items))
+	# The focus chain from Close (where the panel puts the focus), as Tab and the controller follow it.
+	var wanted := {close = panel._close_button, own_team = own.get("team"), other_team = row.get("team"), vote = row.get("vote"), host_menu = host_menu,
+		restart = panel._restart, to_lobby = panel._to_lobby}
+	var seen := {}
+	var current: Control = panel._close_button
+	for i in 128:
+		if current == null or seen.has(current):
+			break
+		seen[current] = true
+		current = current.find_next_valid_focus()
+	var missing := PackedStringArray()
+	for key: String in wanted:
+		var control := wanted[key] as Control
+		if control == null or not seen.has(control) or control.focus_mode != Control.FOCUS_ALL:
+			missing.append(key)
+	check(missing.is_empty() and not (row.get("team") as MenuButton).disabled,
+		"controller administration: every control of the panel is in the focus chain (%d stops; missing: %s)" % [seen.size(), ", ".join(missing)])
+	panel.free()
+	Groups.teams = saved_teams
+	Groups.config.teams_enabled = saved_enabled
+	Session.roster = saved_roster
+	Session.state = was_state
+	Session.is_host = was_host
+
+
 ## PBZ-073 (NET-08, NET-09, ECO-06): a team switch in a running match through the host: refused
 ## while the match starts or loads, for parties and colours, for a full or unknown team and twice
 ## within the interval; accepted, it changes only the relationship: chains on a new teammate end

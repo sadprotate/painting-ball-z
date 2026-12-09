@@ -67,6 +67,11 @@ var stats := {records_sent = 0, packets_sent = 0, bytes_sent = 0, records_receiv
 	ended_world = 0, ended_out = 0, ended_expired = 0, ended_body = 0, ended_head = 0, muzzle_blocked = 0,
 	resolved = 0, ledger_overflow = 0, results_sent = 0, result_packets = 0, results_received = 0, bad_results = 0,
 	no_clock = 0, departed_flights = 0}
+## PBZ-158: time spent (microseconds) and steps taken: the host's projectile step (poses recorded,
+## flights advanced, results and records sent) and this peer's drawn-ball step; read by the load
+## profile and the diagnostics (deltas between two readings).
+var timing := {host_steps = 0, poses_usec = 0, advance_usec = 0, send_usec = 0, host_max_usec = 0,
+	view_steps = 0, view_usec = 0, view_max_usec = 0}
 ## Host: user id -> PoseHistory.
 ## PBZ-039: recent one-way delays of each client's fire requests, user id -> [[host ms received,
 ## host ms received - stamp], ...] (at most FIRE_DELAY_SAMPLES, FIRE_DELAY_WINDOW_MS old).
@@ -173,7 +178,18 @@ func describe() -> String:
 		stats.records_sent, stats.packets_sent, stats.largest_packet, stats.records_received, stats.packets_received, stats.bad_packets,
 		_flights.size(), stats.ended_world, stats.ended_body, stats.ended_head, stats.ended_out, stats.ended_expired, stats.muzzle_blocked,
 		visual_count()] + " · results sent %d in %d, received %d, resolved in order %d, ledger overflow %d" % [stats.results_sent,
-		stats.result_packets, stats.results_received, stats.resolved, stats.ledger_overflow]
+		stats.result_packets, stats.results_received, stats.resolved, stats.ledger_overflow] + timing_text()
+
+
+## PBZ-158: the projectile steps' mean and worst time since the start ("" before the first step).
+func timing_text() -> String:
+	var out := ""
+	if int(timing.host_steps) > 0:
+		out += " · host step %.2f ms (flights %.2f, worst %.1f)" % [(int(timing.poses_usec) + int(timing.advance_usec) + int(timing.send_usec)) / 1000.0
+			/ int(timing.host_steps), int(timing.advance_usec) / 1000.0 / int(timing.host_steps), int(timing.host_max_usec) / 1000.0]
+	if int(timing.view_steps) > 0:
+		out += " · drawn balls step %.2f ms (worst %.1f)" % [int(timing.view_usec) / 1000.0 / int(timing.view_steps), int(timing.view_max_usec) / 1000.0]
+	return out
 
 
 ## Host, PBZ-040: shots of `user` held in its ledger (in flight, or ended and waiting for an earlier one).
@@ -367,14 +383,23 @@ func _order(user: String) -> int:
 func _physics_process(delta: float) -> void:
 	if not Session.is_host or Session.state != Session.State.ACTIVE or WorldSync.world == null:
 		return
+	var t0 := Time.get_ticks_usec()
 	_record_poses()
+	var t1 := Time.get_ticks_usec()
 	_advance_flights()
+	var t2 := Time.get_ticks_usec()
 	_flush_results()
 	_send_accum += delta
 	var interval := 1.0 / maxf(1.0, float(ProjectSettings.get_setting("game/shot_send_rate", 30.0)))
 	if _send_accum >= interval:
 		_send_accum = fmod(_send_accum, interval)
 		_flush()
+	var t3 := Time.get_ticks_usec()
+	timing.host_steps += 1
+	timing.poses_usec += t1 - t0
+	timing.advance_usec += t2 - t1
+	timing.send_usec += t3 - t2
+	timing.host_max_usec = maxi(int(timing.host_max_usec), t3 - t0)
 
 
 func _space() -> PhysicsDirectSpaceState3D:
@@ -383,12 +408,17 @@ func _space() -> PhysicsDirectSpaceState3D:
 
 
 ## The shooter's eye now (the host's copy) and as recorded around the shot's stamp, back to the
-## longest rewind: where the owner may have been when it fired.
+## longest rewind: where the owner may have been when it fired. PBZ-158: also where its latest
+## accepted state puts it (WorldSync.reported_motion), from which Markers also accepts the origin.
 func _recent_eyes(user: String, stamp: float) -> Array[Vector3]:
 	var eyes: Array[Vector3] = []
 	var player := WorldSync.players.get(user) as PlayerCharacter
 	if player != null:
-		eyes.append(player.aim_transform().origin)
+		var eye := player.aim_transform().origin
+		eyes.append(eye)
+		var reported := WorldSync.reported_motion(user)
+		if not reported.is_empty():
+			eyes.append((reported.pos as Vector3) + (eye - player.global_position))
 	var history := histories.get(user) as PoseHistory
 	if history != null and history.size() > 0:
 		var back := float(Product.online("lag_comp_max_ms", 250.0))

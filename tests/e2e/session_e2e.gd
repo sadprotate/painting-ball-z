@@ -102,12 +102,14 @@ func _ready() -> void:
 			reloads.append(LIFEREC_RELOAD_SECONDS)
 		Balance.active().hopper_reload_seconds = reloads
 	if not (role_name.ends_with("_play") or role_name.ends_with("_auto") or role_name.ends_with("_move") or role_name.ends_with("_fire") or role_name.ends_with("_shots")
-			or role_name.ends_with("_hits") or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly")
+			or role_name.ends_with("_hits") or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_pushfire")
+			or role_name.ends_with("_friendly")
 			or role_name.ends_with("_self") or role_name.ends_with("_falls") or role_name.ends_with("_phases") or role_name.ends_with("_arena")
 			or role_name.ends_with("_respawn") or role_name.ends_with("_protect") or role_name.ends_with("_teamswitch") or role_name.ends_with("_gen")
 			or role_name.ends_with("_liferec") or role_name.ends_with("_shoprec") or role_name.ends_with("_genrec")
 			or role_name.ends_with("_phaserec") or role_name.ends_with("_reserve") or role_name.ends_with("_stalehost")
-			or role_name.ends_with("_gameauthz") or role_name.ends_with("_settlerec") or role_name.ends_with("_devmatch")):
+			or role_name.ends_with("_gameauthz") or role_name.ends_with("_settlerec") or role_name.ends_with("_devmatch")
+			or role_name.ends_with("_load")):
 		Session.match_scene_override = TEST_MAP
 	elif role_name.ends_with("_genrec"):
 		# PBZ-114 (GEN-14, NET-06): every feature on every peer (whichever hosts generates the same
@@ -168,6 +170,13 @@ func _ready() -> void:
 		# developer actions end; the developer seed sequence keeps the arenas reproducible.
 		MatchPhases.test_timings = DEVMATCH_TIMINGS.duplicate()
 		MatchArena.test_seed = GEN_SEED
+	elif role_name.ends_with("_load"):
+		# PBZ-158: a generated portal-heavy arena (portals forced on every peer, so their generation
+		# profiles agree) and a long round.
+		MatchPhases.test_timings = LOAD_TIMINGS.duplicate()
+		Balance.active().portal_chance = 1.0
+		Balance.active().portal_heavy_chance = 1.0
+		MatchArena.test_seed = GEN_SEED
 	else:
 		Session.match_scene_override = GRAYBOX_MAP
 	if _args.has("--e2e-with-app"):
@@ -179,12 +188,14 @@ func _ready() -> void:
 			or str(_args.get("--e2e-role", "")).ends_with("_cycles") or str(_args.get("--e2e-role", "")).ends_with("_authz") or str(_args.get("--e2e-role", "")).ends_with("_group") or str(_args.get("--e2e-role", "")).ends_with("_adverse") \
 			or str(_args.get("--e2e-role", "")).ends_with("_groups") or str(_args.get("--e2e-role", "")).ends_with("_auto") \
 			or role_name.ends_with("_move") or role_name.ends_with("_fire") or role_name.ends_with("_shots") or role_name.ends_with("_hits") \
-			or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly") or role_name.ends_with("_self") \
+			or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_pushfire") or role_name.ends_with("_friendly") \
+			or role_name.ends_with("_self") \
 			or role_name.ends_with("_falls") or role_name.ends_with("_phases") or role_name.ends_with("_arena") or role_name.ends_with("_respawn") \
 			or role_name.ends_with("_protect") or role_name.ends_with("_teamswitch") or role_name.ends_with("_gen") \
 			or role_name.ends_with("_liferec") or role_name.ends_with("_shoprec") or role_name.ends_with("_genrec") \
 			or role_name.ends_with("_phaserec") or role_name.ends_with("_reserve") or role_name.ends_with("_stalehost") \
-			or role_name.ends_with("_gameauthz") or role_name.ends_with("_settlerec") or role_name.ends_with("_devmatch"):
+			or role_name.ends_with("_gameauthz") or role_name.ends_with("_settlerec") or role_name.ends_with("_devmatch") \
+			or role_name.ends_with("_load"):
 		Session.state_changed.connect(_load_world_without_app)
 		MatchArena.arena_requested.connect(_load_arena_without_app)  # PBZ-179: a new round's arena
 		MatchArena.arena_changed.connect(_on_arena_known)  # PBZ-088: a generated match load's arena
@@ -248,6 +259,8 @@ func _ready() -> void:
 		"client_chains": ok = await _client_chains()
 		"host_knock": ok = await _host_knock()
 		"client_knock": ok = await _client_knock()
+		"host_pushfire": ok = await _host_pushfire()
+		"client_pushfire": ok = await _client_pushfire()
 		"host_friendly": ok = await _host_friendly()
 		"client_friendly": ok = await _client_friendly()
 		"host_self": ok = await _host_self()
@@ -316,6 +329,8 @@ func _ready() -> void:
 		"client_protect": ok = await _client_protect()
 		"host_shots": ok = await _host_shots()
 		"client_shots": ok = await _client_shots()
+		"host_load": ok = await _host_load()
+		"client_load": ok = await _client_load()
 		"host_settlerec": ok = await _host_settlerec()
 		"client_a_settlerec": ok = await _client_settlerec("a")
 		"client_b_settlerec": ok = await _client_settlerec("b")
@@ -4587,6 +4602,430 @@ func _client_shots() -> bool:
 	return true
 
 
+# --- PBZ-158: maximum fire-rate load (PERF-01, EQ-12, GEN-16) --------------------------------------
+
+## PBZ-158: a long round on a generated portal-heavy arena (portals forced on every peer, so their
+## generation profiles agree), with the real respawn and protection times.
+const LOAD_TIMINGS := {overview = 2.0, countdown = 1.0, round = 600.0, results = 60.0, shop = 60.0, maps = 3, arena = 90.0}
+## PBZ-158: two bursts of one 200 hopper each at 20 shots/s (SHOT_SOAK_LEVELS), everyone refilled by
+## the host between them.
+const LOAD_BURSTS := 2
+const LOAD_BURST_SEC := 9.5
+## PBZ-158: splats fade out by decal_fade_end_seconds (60 s): checked this long after the last flight.
+const LOAD_FADE_WAIT_SEC := 62.0
+## PBZ-158: nodes a load may leave behind for good, besides the positional voice pool (Audio.POOL_SIZE)
+## and one paint container per character (CharacterPaint), all made on first use: a streak's aura,
+## portal views and non-positional voices (the census in the log names them). A leak of one node per
+## shot, hit or elimination exceeds the total.
+const LOAD_NODE_ALLOWANCE := 16
+## PBZ-158: each shooter's aim changes every LOAD_AIM_SEC: a portal opening, another player's chest,
+## then a sweep (in turn, each shooter starting on its own portal and player).
+const LOAD_AIM_SEC := 1.2
+
+## PBZ-158: this process's frame durations (ms), physics ticks and recorded wall time while
+## recording, and the peaks seen meanwhile (host flights in flight, balls drawn here).
+var _load_frames := PackedFloat64Array()
+var _load_ticks := 0
+var _load_wall_usec := 0
+var _load_last_usec := 0
+var _load_recording := false
+var _load_peak := {flights = 0, balls = 0}
+var _load_portal_flights := {}  # host: flights (instance ids) seen after a portal pass
+## PBZ-158: the engine's own time per frame while recording (seconds summed, worst frame).
+var _load_cost := {physics = 0.0, process = 0.0, physics_max = 0.0, process_max = 0.0}
+
+
+## PBZ-158 (PERF-01, EQ-12, GEN-16): maximum fire-rate load. N clients (`--e2e-clients=N`, seven for
+## eight players) and the host hold fire at 20 shots/s with the extreme-range barrel on a generated
+## portal-heavy arena, in two bursts of one 200 hopper (the host refills everyone between them),
+## aiming in turn at portal openings, at other players (ballistic aim) and sweeping, so balls land
+## on the scenery, pass portals, leave the arena, expire and hit players; eliminations, respawns and
+## protection run as in play. Every process measures its frame durations, physics ticks, engine
+## physics and process time, the projectile steps (Projectiles.timing), memory and nodes while
+## firing. The host checks: no shot refused except a shooter's shots after its own elimination
+## (RESPAWNING: it learns one round trip later), every accepted shot resolved exactly once, no
+## flight or ledger overflow, flights in flight within MAX_FLIGHTS, the splat pool within its
+## budget (full and recycling when more balls landed), character splats within MAX_SPLATS; every
+## client's shots all judged with one result per accepted shot, its drawn balls within
+## PaintballView.MAX_BALLS and splats within budget; then, LOAD_FADE_WAIT_SEC after the last
+## flight, no splat left on any peer, no new orphan, and nodes back within the voice pool, one paint
+## container per character and LOAD_NODE_ALLOWANCE of the idle count (census logged). Run with
+## E2E_MAX_FPS=60. Times are this PC's, eight headless processes on one machine: a synthetic load,
+## not eight players' computers.
+func _host_load() -> bool:
+	_clear_marks()
+	var n := int(_args.get("--e2e-clients", "7"))
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	Session.host_lobby({name = "E2E load", public = false, capacity = mini(n + 1, 8)})
+	if not await _step("lobby created", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+	_write_code()
+	if not await _step("%d clients joined" % n, func() -> bool: return Session.roster.size() == n + 1, 180): return false
+	Session.set_ready(true)
+	if not await _group_start(n + 1): return false
+	if not await _step("combat on a generated arena with portals", func() -> bool:
+			return (MatchPhases.phase() == PhaseMachine.Phase.COMBAT and WorldSync.world is GeneratedArena
+				and (WorldSync.world as GeneratedArena).portal_network().size() >= 2), 90): return false
+	var arena := WorldSync.world as GeneratedArena
+	_log("arena: %s · %d portals" % [arena.generation_summary, arena.portal_network().size()])
+	var users: Array[String] = []
+	users.assign(WorldSync.players.keys())
+	for u in users:
+		Builds.set_levels(u, SHOT_SOAK_LEVELS)
+		Markers.host_refill(u)
+	if not await _step("builds applied on the host", func() -> bool:
+			return WorldSync.players.values().all(func(p: PlayerCharacter) -> bool: return is_equal_approx(p.loadout.fire_rate(), 20.0)), 5): return false
+	_mark("load_ready")
+	for k in range(1, n + 1):
+		if (await _mark_wait("load_ready_%d" % k, 60)) == "null": return false
+	var accepted := {}
+	var refused := {}  # user -> refused shots
+	var resolved := {}  # "user/seq" -> results
+	var reasons := {}  # refusal text -> count
+	var unexpected := [0]  # refusals other than RESPAWNING
+	var eliminations := [0]
+	var kinds := {}
+	Markers.shot_fired.connect(func(user: String, _shot: Dictionary) -> void: accepted[user] = int(accepted.get(user, 0)) + 1)
+	# A shooter eliminated while holding fire learns it one round trip later: the shots it fired
+	# meanwhile are refused as RESPAWNING (expected); any other refusal fails the load.
+	Markers.shot_refused.connect(func(user: String, _seq: int, reason: int) -> void:
+		refused[user] = int(refused.get(user, 0)) + 1
+		var text := ShotClock.refusal_text(reason)
+		reasons[text] = int(reasons.get(text, 0)) + 1
+		if reason != ShotClock.Refusal.RESPAWNING:
+			unexpected[0] += 1)
+	Combat.eliminated.connect(func(_victim: String, _attacker: String, _cause: StringName, _event: int) -> void: eliminations[0] += 1)
+	var from_report := Markers.origin_from_report
+	Projectiles.shot_resolved.connect(func(user: String, seq: int, result: Dictionary) -> void:
+		var key := "%s/%d" % [user, seq]
+		resolved[key] = int(resolved.get(key, 0)) + 1
+		var kind := ProjectileFlight.KIND_NAMES[int(result.kind)] if int(result.kind) < ProjectileFlight.KIND_NAMES.size() else "?"
+		if bool(result.get("forced", false)):
+			kind = "forced"
+		elif bool(result.get("muzzle", false)):
+			kind = "muzzle"
+		kinds[kind] = int(kinds.get(kind, 0)) + 1)
+	Projectiles.view()  # the paintball view and splat pool are made on first use: before the idle baseline
+	var marks := Projectiles.marks()
+	if not await _step("splat pool ready", func() -> bool: return marks != null, 1): return false
+	var added_before := marks.added
+	var before: Dictionary = Projectiles.stats.duplicate()
+	# Idle baseline: everyone standing, nobody firing.
+	await get_tree().create_timer(1.0).timeout
+	var idle_metric := _metric("load idle")
+	var idle_census := _node_census()
+	_net_bytes()
+	var t_idle := Time.get_ticks_msec()
+	_load_record(true)
+	await get_tree().create_timer(3.0).timeout
+	_load_record(false)
+	var idle_net := _net_bytes() / ((Time.get_ticks_msec() - t_idle) / 1000.0)
+	var idle_frames := _load_stats(_load_frames)
+	var idle_ticks := _load_ticks / maxf(0.001, _load_wall_usec / 1.0e6)
+	var idle_cost := _load_cost_text(_load_cost, idle_frames)
+	_load_frames.clear()
+	_load_ticks = 0
+	_load_wall_usec = 0
+	_load_cost = {physics = 0.0, process = 0.0, physics_max = 0.0, process_max = 0.0}
+	var timing_before: Dictionary = Projectiles.timing.duplicate()
+	var fire_before := Vector2i(Markers.fire_usec, Markers.fire_requests)
+	# Firing: two bursts, everyone refilled between them, until every ball has ended.
+	var yaw := WorldSync.local_player().rotation.y
+	var peak_mem := float(idle_metric.mem)
+	var t_fire := Time.get_ticks_msec()
+	_load_record(true)
+	for burst in LOAD_BURSTS:
+		if burst > 0:
+			for u in users:
+				Markers.host_refill(u)
+			await get_tree().create_timer(1.0).timeout
+		_mark("load_go_%d" % burst)
+		await _load_burst(yaw, 0, LOAD_BURST_SEC)
+		peak_mem = maxf(peak_mem, float(_metric("load burst %d" % burst).mem))
+		for k in range(1, n + 1):
+			if (await _mark_wait("load_stopped_%d_%d" % [burst, k], 30)) == "null": return false
+	if not await _step("every flight ended", func() -> bool: return Projectiles._flights.is_empty(), 15): return false
+	_load_record(false)
+	var fire_net := _net_bytes() / ((Time.get_ticks_msec() - t_fire) / 1000.0)
+	var frames := _load_stats(_load_frames)
+	var ticks := _load_ticks / maxf(0.001, _load_wall_usec / 1.0e6)
+	var ended_metric := _metric("load flights ended")
+	_log("load host cost: idle %s · firing %s; %s" % [idle_cost, _load_cost_text(_load_cost, frames),
+		_load_timing_text(timing_before, fire_before)])
+	var sent := {}
+	for key: String in Projectiles.stats:
+		sent[key] = int(Projectiles.stats[key]) - int(before.get(key, 0))
+	var total := 0
+	for u: String in accepted:
+		total += int(accepted[u])
+	var duplicated := resolved.values().filter(func(c: int) -> bool: return c > 1).size()
+	var splat_counts := _character_splats()
+	var landed := marks.added - added_before
+	_log("load: %d players, %d bursts of %.1f s at 20/s: %d shots accepted %s, refused %s with %d eliminations, %d accepted from the owner's latest state; results %d (%d duplicated) %s; flights started %d, in flight at most %d (limit %d), %d through portals, overflow %d, ledger overflow %d" % [
+		n + 1, LOAD_BURSTS, LOAD_BURST_SEC, total, str(accepted.values()), str(reasons), eliminations[0], Markers.origin_from_report - from_report, resolved.size(),
+		duplicated, str(kinds), int(sent.flights_started), int(_load_peak.flights), Projectiles.MAX_FLIGHTS, _load_portal_flights.size(), int(sent.flights_overflow),
+		int(sent.ledger_overflow)])
+	_log("load host: frames idle %s · firing %s; physics %.1f ticks/s idle, %.1f firing; memory %.1f MB idle, %.1f MB peak, %.1f MB after; nodes %d idle, %d after; sent %.1f kB/s idle, %.1f kB/s firing; received %.1f -> %.1f kB/s; shot records %d in %d packets (largest %d B), results %d in %d packets" % [
+		_load_text(idle_frames), _load_text(frames), idle_ticks, ticks, float(idle_metric.mem), peak_mem, float(ended_metric.mem), int(idle_metric.nodes),
+		int(ended_metric.nodes), idle_net.x / 1024.0, fire_net.x / 1024.0, idle_net.y / 1024.0, fire_net.y / 1024.0, int(sent.records_sent), int(sent.packets_sent),
+		int(Projectiles.stats.largest_packet), int(sent.results_sent), int(sent.result_packets)])
+	_log("load splats (host): %d balls landed on scenery, %d drawn (budget %d); character splats %d, at most %d on one (limit %d); balls drawn at most %d (limit %d)" % [
+		landed, marks.active(), marks.budget, splat_counts.x, splat_counts.y, CharacterPaint.MAX_SPLATS, int(_load_peak.balls), PaintballView.MAX_BALLS])
+	var ok: bool = int(unexpected[0]) == 0 and accepted.size() == n + 1 and resolved.size() == total and duplicated == 0 \
+		and int(sent.flights_overflow) == 0 and int(sent.ledger_overflow) == 0 and int(_load_peak.flights) <= Projectiles.MAX_FLIGHTS \
+		and marks.active() <= marks.budget and (landed <= marks.budget or marks.active() == marks.budget) and splat_counts.y <= CharacterPaint.MAX_SPLATS
+	if not await _step("host: no shot refused but after an elimination; every accepted shot resolved once; flights, ledger and pools bounded", func() -> bool: return ok, 1): return false
+	_mark("load_report")
+	for k in range(1, n + 1):
+		var got: Variant = str_to_var(await _mark_wait("load_%d" % k, 60))
+		if not got is Dictionary: return false
+		var report: Dictionary = got
+		var user := str(report.user)
+		_log("load client %d: fired %d, accepted %d, own results %d (%d duplicated), refused %d; frames %s; physics %.1f ticks/s; balls drawn at most %d; splats %d drawn (%d landed, budget %d); memory %.1f -> %.1f MB; unknown shooters %d, bad packets %d" % [
+			k, int(report.fired), int(accepted.get(user, 0)), int(report.own), int(report.dup), int(report.refused), _load_text(report.frames), float(report.ticks),
+			int(report.balls), int(report.splats), int(report.added), int(report.budget), float(report.mem_idle), float(report.mem), int(report.unknown), int(report.bad)])
+		_log("load client %d cost: %s; %s" % [k, str(report.cost), str(report.timing)])
+		var client_ok := int(report.fired) == int(accepted.get(user, 0)) + int(refused.get(user, 0)) and int(report.own) == int(accepted.get(user, 0)) \
+			and int(report.dup) == 0 and int(report.refused) == int(refused.get(user, 0)) and int(report.balls) <= PaintballView.MAX_BALLS and int(report.splats) <= int(report.budget) and int(report.unknown) == 0 \
+			and int(report.bad) == 0
+		if not await _step("client %d: every own shot judged, one result per accepted shot; balls and splats bounded" % k, func() -> bool: return client_ok, 1): return false
+	# GEN-16: every splat faded out; nothing left behind.
+	_mark("load_fade")
+	await get_tree().create_timer(LOAD_FADE_WAIT_SEC).timeout
+	var faded := _metric("load faded")
+	var faded_splats := _character_splats()
+	_log("load faded (host): %d splats drawn, %d character splats; nodes %d (idle %d), orphans %d (idle %d); nodes added %s" % [marks.active(), faded_splats.x,
+		int(faded.nodes), int(idle_metric.nodes), int(faded.orphans), int(idle_metric.orphans), str(_census_change(idle_census, _node_census()))])
+	var allowance := Audio.POOL_SIZE + n + 1 + LOAD_NODE_ALLOWANCE
+	var fade_ok := marks.active() == 0 and faded_splats.x == 0 and int(faded.nodes) - int(idle_metric.nodes) <= allowance \
+		and int(faded.orphans) <= int(idle_metric.orphans)
+	for k in range(1, n + 1):
+		var got: Variant = str_to_var(await _mark_wait("load_faded_%d" % k, 60))
+		if not got is Dictionary: return false
+		var report: Dictionary = got
+		_log("load faded (client %d): %d splats drawn, %d character splats; nodes %+d, orphans %+d; nodes added %s" % [k, int(report.splats), int(report.characters),
+			int(report.nodes), int(report.orphans), str(report.get("added", {}))])
+		fade_ok = fade_ok and int(report.splats) == 0 and int(report.characters) == 0 and int(report.nodes) <= allowance and int(report.orphans) <= 0
+	if not await _step("every splat faded on every peer; no new orphan; nodes left within %d (pools made on first use)" % allowance,
+			func() -> bool: return fade_ok, 1): return false
+	_mark("load_done")
+	if not await _step("clients left", func() -> bool: return Session.roster.size() == 1, 60): return false
+	await Session.leave()
+	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
+
+
+func _client_load() -> bool:
+	var idx := _profile_index() - 1
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	var code := await _read_code()
+	if code == "" or Session.join_by_code(code) != "": return false
+	if not await _step("joined lobby", func() -> bool: return Session.state == Session.State.LOBBY, 90): return false
+	Session.set_ready(true)
+	if not await _step("match running", func() -> bool: return _stable_client(), 180): return false
+	var mine := Session.local_user_id()
+	var own := {}  # seq (16 bits) -> results of this peer's own shots
+	Projectiles.shot_result.connect(func(user: String, seq: int, _result: Dictionary) -> void:
+		if user == mine:
+			own[seq] = int(own.get(seq, 0)) + 1)
+	var refused := [0]
+	Markers.local_refused.connect(func(_seq: int, _reason: int) -> void: refused[0] += 1)
+	if (await _mark_wait("load_ready", 180)) == "null": return false
+	if not await _step("load build replicated", func() -> bool:
+			return WorldSync.local_player() != null and is_equal_approx(WorldSync.local_player().loadout.fire_rate(), 20.0), 15): return false
+	var yaw := WorldSync.local_player().rotation.y
+	Projectiles.view()  # made on first use: before the idle baseline
+	var marks := Projectiles.marks()
+	if not await _step("splat pool ready", func() -> bool: return marks != null, 1): return false
+	_mark("load_ready_%d" % idx)
+	var idle_metric := _metric("load idle")
+	var idle_census := _node_census()
+	var fired_before := Markers.local_fired
+	var timing_before: Dictionary = Projectiles.timing.duplicate()
+	for burst in LOAD_BURSTS:
+		if (await _mark_wait("load_go_%d" % burst, 60)) == "null": return false
+		if burst == 0:
+			_load_record(true)
+		await _load_burst(yaw, idx, LOAD_BURST_SEC)
+		_mark("load_stopped_%d_%d" % [burst, idx])
+	var fired := Markers.local_fired - fired_before
+	if (await _mark_wait("load_report", 90)) == "null": return false
+	_load_record(false)
+	var after := _metric("load flights ended")
+	_mark("load_%d" % idx, var_to_str({user = mine, fired = fired, own = own.size(), dup = own.values().filter(func(c: int) -> bool: return c > 1).size(),
+		refused = refused[0], frames = _load_stats(_load_frames), ticks = _load_ticks / maxf(0.001, _load_wall_usec / 1.0e6), balls = int(_load_peak.balls),
+		splats = marks.active(), added = marks.added, budget = marks.budget, mem_idle = float(idle_metric.mem), mem = float(after.mem),
+		unknown = int(Projectiles.stats.unknown_shooter), bad = int(Projectiles.stats.bad_packets) + int(Projectiles.stats.bad_results),
+		cost = _load_cost_text(_load_cost, _load_stats(_load_frames)), timing = _load_timing_text(timing_before, Vector2i.ZERO)}))
+	if (await _mark_wait("load_fade", 120)) == "null": return false
+	await get_tree().create_timer(LOAD_FADE_WAIT_SEC).timeout
+	var faded := _metric("load faded")
+	_mark("load_faded_%d" % idx, var_to_str({splats = marks.active(), characters = _character_splats().x, nodes = int(faded.nodes) - int(idle_metric.nodes),
+		orphans = int(faded.orphans) - int(idle_metric.orphans), added = _census_change(idle_census, _node_census())}))
+	if (await _mark_wait("load_done", 120)) == "null": return false
+	await Session.leave()
+	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
+
+
+## PBZ-158: holds fire for `seconds`, aiming in turn (LOAD_AIM_SEC each) at a portal opening, at
+## another player's chest (ballistic aim) and sweeping around `yaw`; shooter `idx` starts on its own
+## portal and player. The local player is fetched every tick (it stays the same node through
+## deaths, but this does not rely on it).
+func _load_burst(yaw: float, idx: int, seconds: float) -> void:
+	var phase := 0.9 * idx
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < int(seconds * 1000.0):
+		var me := WorldSync.local_player()
+		if me != null:
+			var t := (Time.get_ticks_msec() - t0) / 1000.0
+			me.input.scripted = true
+			me.input.fire = true
+			var target: Variant = _load_target(me, idx, int(t / LOAD_AIM_SEC))
+			if target is Vector3:
+				_aim_ballistic(me, target)
+			else:
+				me.rotation.y = yaw + deg_to_rad(60.0) * sin(t * 0.9 + phase)
+				me.pitch = deg_to_rad(8.0 + 12.0 * sin(t * 1.7 + phase * 2.0))
+		await get_tree().physics_frame
+	var me := WorldSync.local_player()
+	if me != null:
+		me.input.fire = false
+
+
+## PBZ-158: what shooter `idx` aims at in aiming period `cycle`: the middle of a portal opening, another
+## player's chest, or null (sweep).
+func _load_target(me: PlayerCharacter, idx: int, cycle: int) -> Variant:
+	match cycle % 3:
+		0:
+			var net := (WorldSync.world as GeneratedArena).portal_network() if WorldSync.world is GeneratedArena else null
+			if net != null and net.size() > 0:
+				var i := (idx + cycle) % net.size()
+				var size: Vector3 = net.records[i]["size"]
+				return net.frames[i] * Vector3(0.0, size.y * 0.5, 0.0)
+		1:
+			var others: Array = WorldSync.players.values().filter(func(p: PlayerCharacter) -> bool: return p != me)
+			if not others.is_empty():
+				var other: PlayerCharacter = others[(idx + cycle) % others.size()]
+				return other.global_position + Vector3(0.0, 1.2, 0.0)
+	return null
+
+
+## PBZ-158: the engine's time per frame while recording: physics and process (mean and worst, ms).
+## The engine's TIME_PHYSICS_PROCESS and TIME_PROCESS monitors hold the worst frame of the last second
+## (refreshed once a second), not each frame's time: sampled every frame, averaged and maximised.
+static func _load_cost_text(cost: Dictionary, frames: Dictionary) -> String:
+	var n := maxi(1, int(frames.n))
+	return "engine monitors (worst frame of each second): physics %.2f ms on average (max %.1f), process %.2f ms (max %.1f)" % [float(cost.physics) * 1000.0 / n,
+		float(cost.physics_max) * 1000.0, float(cost.process) * 1000.0 / n, float(cost.process_max) * 1000.0]
+
+
+## PBZ-158: the projectile steps' time since `before` (Projectiles.timing) and the host's fire requests
+## since `fire_before` (Markers.fire_usec, fire_requests).
+static func _load_timing_text(before: Dictionary, fire_before: Vector2i) -> String:
+	var t := Projectiles.timing
+	var host_steps := int(t.host_steps) - int(before.host_steps)
+	var view_steps := int(t.view_steps) - int(before.view_steps)
+	var out := "ball view %.3f ms per step over %d steps (worst %.1f)" % [(int(t.view_usec) - int(before.view_usec)) / 1000.0 / maxi(1, view_steps),
+		view_steps, int(t.view_max_usec) / 1000.0]
+	if host_steps > 0:
+		out += "; host projectile step %.3f ms over %d steps (poses %.3f, flights %.3f, sending %.3f; worst %.1f)" % [
+			(int(t.poses_usec) + int(t.advance_usec) + int(t.send_usec) - int(before.poses_usec) - int(before.advance_usec) - int(before.send_usec)) / 1000.0 / host_steps,
+			host_steps, (int(t.poses_usec) - int(before.poses_usec)) / 1000.0 / host_steps, (int(t.advance_usec) - int(before.advance_usec)) / 1000.0 / host_steps,
+			(int(t.send_usec) - int(before.send_usec)) / 1000.0 / host_steps, int(t.host_max_usec) / 1000.0]
+	var requests := Markers.fire_requests - fire_before.y
+	if requests > 0:
+		out += "; %d fire requests judged, %.3f ms each" % [requests, (Markers.fire_usec - fire_before.x) / 1000.0 / requests]
+	return out
+
+
+## PBZ-158: starts or stops recording frame durations, physics ticks and peaks in this process.
+func _load_record(on: bool) -> void:
+	if on and not get_tree().process_frame.is_connected(_load_on_frame):
+		get_tree().process_frame.connect(_load_on_frame)
+		get_tree().physics_frame.connect(_load_on_tick)
+	var now := Time.get_ticks_usec()
+	if _load_recording and not on:
+		_load_wall_usec += now - _load_last_usec
+	_load_recording = on
+	_load_last_usec = now
+
+
+func _load_on_frame() -> void:
+	if not _load_recording:
+		return
+	var now := Time.get_ticks_usec()
+	_load_frames.append((now - _load_last_usec) / 1000.0)
+	_load_wall_usec += now - _load_last_usec
+	_load_last_usec = now
+	var physics := Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)
+	var process := Performance.get_monitor(Performance.TIME_PROCESS)
+	_load_cost.physics += physics
+	_load_cost.process += process
+	_load_cost.physics_max = maxf(float(_load_cost.physics_max), physics)
+	_load_cost.process_max = maxf(float(_load_cost.process_max), process)
+	var view := Projectiles.view()
+	if view != null:
+		_load_peak.balls = maxi(int(_load_peak.balls), view.count())
+	if Session.is_host:
+		_load_peak.flights = maxi(int(_load_peak.flights), Projectiles._flights.size())
+		for flight in Projectiles._flights:
+			if flight.hops > 0:
+				_load_portal_flights[flight.get_instance_id()] = true
+
+
+func _load_on_tick() -> void:
+	if _load_recording:
+		_load_ticks += 1
+
+
+## PBZ-158: {n, mean, p50, p95, p99, max} of frame durations (ms).
+static func _load_stats(values: PackedFloat64Array) -> Dictionary:
+	if values.is_empty():
+		return {n = 0, mean = 0.0, p50 = 0.0, p95 = 0.0, p99 = 0.0, max = 0.0}
+	var sorted := values.duplicate()
+	sorted.sort()
+	var total := 0.0
+	for v in sorted:
+		total += v
+	var at := func(q: float) -> float: return sorted[mini(int(sorted.size() * q), sorted.size() - 1)]
+	return {n = sorted.size(), mean = total / sorted.size(), p50 = at.call(0.5), p95 = at.call(0.95), p99 = at.call(0.99), max = sorted[-1]}
+
+
+static func _load_text(s: Dictionary) -> String:
+	return "%d frames, mean %.2f ms, p50 %.2f, p95 %.2f, p99 %.2f, max %.1f" % [int(s.n), float(s.mean), float(s.p50), float(s.p95), float(s.p99), float(s.max)]
+
+
+## PBZ-158: the nodes in the tree counted by parent name and class ("Parent/Class").
+func _node_census() -> Dictionary:
+	var out := {}
+	for node: Node in get_tree().root.find_children("*", "", true, false):
+		var key := "%s/%s" % [node.get_parent().name if node.get_parent() != null else "", node.get_class()]
+		out[key] = int(out.get(key, 0)) + 1
+	return out
+
+
+## PBZ-158: the census entries that changed from `before` to `after` (count differences).
+static func _census_change(before: Dictionary, after: Dictionary) -> Dictionary:
+	var out := {}
+	for key: String in after:
+		var d := int(after[key]) - int(before.get(key, 0))
+		if d != 0:
+			out[key] = d
+	for key: String in before:
+		if not after.has(key):
+			out[key] = -int(before[key])
+	return out
+
+
+## PBZ-158: character splats here: (all, most on one character).
+func _character_splats() -> Vector2i:
+	var out := Vector2i.ZERO
+	for p: PlayerCharacter in WorldSync.players.values():
+		var paint := p.get_node_or_null("CharacterPaint") as CharacterPaint
+		if paint != null:
+			out.x += paint.count()
+			out.y = maxi(out.y, paint.count())
+	return out
+
+
 # --- PBZ-039: player hits (CMB-09) -----------------------------------------------------------------
 
 ## PBZ-039: 5 shots/s (gravity hopper), 200 hopper and tank, extreme-range barrel (60 m/s).
@@ -5505,6 +5944,96 @@ func _client_knock() -> bool:
 	await _mark_wait("knock_done", 60)
 	await get_tree().create_timer(0.5).timeout
 	_mark("knock_applied", ";".join(applied))
+	return true
+
+
+# --- PBZ-158: firing while pushed (shot origin, CMB-08, NET-12) -------------------------------------
+
+## PBZ-158: pushes straight up (m/s, under max_impact_delta_v; the host returns the client to the lane
+## before the next one) and how long the client holds fire after receiving each one. At 20 m/s the
+## copy's lag stays just inside the 2 m tolerance (measured: no shot needed the latest state).
+const PUSHFIRE_DV := Vector3(0.0, 40.0, 0.0)
+const PUSHFIRE_PUSHES := 4
+const PUSHFIRE_HOLD_MSEC := 500
+
+
+## PBZ-158: a pushed shooter's owner is ahead of the host's copy for the interpolation delay, and
+## until the copy shows the push its speed widens nothing: at 40 m/s some origins lie more than the
+## 2 m tolerance from the copy. The host pushes the resting client straight up four times; the
+## client holds fire at 20 shots/s for half a second after receiving each push. Pass: every shot
+## accepted (none refused), at least one of them only through the owner's latest accepted state
+## (Markers.origin_from_report: without it, refused as implausible), every accepted shot resolved
+## once; and a forged request 60 m from the client still refused as BAD_ORIGIN.
+func _host_pushfire() -> bool:
+	if not await _host_until_active(): return false
+	var mine := Session.local_user_id()
+	var client := ""
+	for user: String in Session.roster:
+		if user != mine:
+			client = user
+	var proxy := WorldSync.players[client] as PlayerCharacter
+	Builds.set_levels(client, SHOT_SOAK_LEVELS)
+	Markers.host_refill(client)
+	var accepted := [0]
+	var refused: Array[String] = []
+	var resolved := {}
+	Markers.shot_fired.connect(func(user: String, _shot: Dictionary) -> void:
+		if user == client:
+			accepted[0] += 1)
+	Markers.shot_refused.connect(func(user: String, _seq: int, reason: int) -> void:
+		if user == client:
+			refused.append(ShotClock.refusal_text(reason)))
+	Projectiles.shot_resolved.connect(func(user: String, seq: int, _result: Dictionary) -> void:
+		if user == client:
+			resolved[seq] = int(resolved.get(seq, 0)) + 1)
+	var from_report := Markers.origin_from_report
+	_mark("pushfire_ready")
+	if (await _mark_wait("pushfire_armed", 60)) == "null": return false
+	for k in PUSHFIRE_PUSHES:
+		WorldSync.teleport_player(client, HITS_CLIENT_POS, PI / 2.0)
+		if not await _step("push %d: client at rest on the lane" % (k + 1), func() -> bool:
+				return proxy.global_position.distance_to(HITS_CLIENT_POS) < 0.1 and proxy.velocity.length() < 0.05, 5): return false
+		await get_tree().create_timer(0.3).timeout
+		if not await _step("push %d sent" % (k + 1), func() -> bool: return WorldSync.apply_impulse(client, PUSHFIRE_DV) != Vector3.ZERO, 1): return false
+		await get_tree().create_timer(1.2).timeout
+	_mark("pushfire_stop")
+	var fired := int(await _mark_wait("pushfire_fired", 30))
+	if not await _step("every flight ended", func() -> bool: return Projectiles._flights.is_empty(), 15): return false
+	var via_report := Markers.origin_from_report - from_report
+	_log("pushfire: %d pushes of %s m/s; client fired %d, accepted %d (%d only near its latest state), refused %s; results %d (%d duplicated)" % [
+		PUSHFIRE_PUSHES, str(PUSHFIRE_DV), fired, accepted[0], via_report, str(refused), resolved.size(), resolved.values().filter(func(c: int) -> bool: return c > 1).size()])
+	if not await _step("pushed shooter: every shot accepted, some only near its latest state, each resolved once", func() -> bool:
+			return (refused.is_empty() and fired > 0 and accepted[0] == fired and via_report > 0 and resolved.size() == fired
+				and resolved.values().all(func(c: int) -> bool: return c == 1)), 1): return false
+	# The forged origin is still refused.
+	_mark("pushfire_forge")
+	if not await _step("forged origin 60 m away refused", func() -> bool: return refused.has(ShotClock.refusal_text(ShotClock.Refusal.BAD_ORIGIN)), 10): return false
+	_mark("pushfire_done")
+	return await _step("client left", func() -> bool: return Session.roster.size() == 1, 30)
+
+
+func _client_pushfire() -> bool:
+	if not await _client_until_active(): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var hold_until := [0]
+	me.impulsed.connect(func(_dv: Vector3, _clamped: bool) -> void: hold_until[0] = Time.get_ticks_msec() + PUSHFIRE_HOLD_MSEC)
+	if (await _mark_wait("pushfire_ready", 60)) == "null": return false
+	if not await _step("build replicated", func() -> bool: return is_equal_approx(me.loadout.fire_rate(), 20.0), 10): return false
+	var before := Markers.local_fired
+	var stop := _dir().path_join("mark_pushfire_stop.txt")
+	_mark("pushfire_armed")
+	while not FileAccess.file_exists(stop):
+		me.input.fire = Time.get_ticks_msec() < int(hold_until[0])
+		me.pitch = 0.0
+		await get_tree().physics_frame
+	me.input.fire = false
+	_mark("pushfire_fired", str(Markers.local_fired - before))
+	if (await _mark_wait("pushfire_forge", 30)) == "null": return false
+	var eye := me.aim_transform().origin
+	Markers._rpc_fire.rpc_id(1, Markers._seq + 10, roundi(Session.host_msec()), eye + Vector3(0, 0, 60), -me.global_transform.basis.z)
+	if (await _mark_wait("pushfire_done", 30)) == "null": return false
+	await Session.leave()
 	return true
 
 

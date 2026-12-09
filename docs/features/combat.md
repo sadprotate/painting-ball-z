@@ -71,9 +71,9 @@ The flight ends after `projectile_lifetime` (8 s) as a miss ("Projectile simulat
 
 ## Player hits (PBZ-039)
 
-**Swept player collision (GAME.md §4.1, BALANCE.md §5.4, CMB-09):** every `ProjectileFlight` step also sweeps the ball, a sphere of `projectile_radius` (BalanceConfig, 0.0086 m: the 0.68 in calibre), through every other player's stickman volumes (`PoseHistory.sweep` → `StickmanHitboxes.intersect`, analytic, so no speed tunnels through a 3.5 cm shin), each target posed `rewind_ms` before the middle of the step from `Projectiles.histories` (lag compensation, PBZ-178 §3). Along the step the earlier contact wins; on a tie the world wins, so a ball never reaches a player through a wall (world geometry is tested with the ball's centre, players with its radius). Classification: the head sphere (mask) is `HEAD`, any other volume (torso, arms, gloves, legs, boots) `BODY`; the marker is no volume (PBZ-027). The result adds `target` (user id), `part` (volume name) and `index`. Teammates are targets (friendly impacts: rules in PBZ-040 onwards). Other players are tested with lag compensation; the shooter only on its own ball's time once the ball is armed (PBZ-048, "Self-hits"). The flight's `rewind_ms` and `radius` are fixed at launch (`ProjectileFlight.launch(…, rewind, ball_radius)`), so a late request is caught up with the same view delay. Stats `ended_body`, `ended_head`, `muzzle_blocked`; F3 `Shots:` line.
+**Swept player collision (GAME.md §4.1, BALANCE.md §5.4, CMB-09):** every `ProjectileFlight` step also sweeps the ball, a sphere of `projectile_radius` (BalanceConfig, 0.0086 m: the 0.68 in calibre), through every other player's stickman volumes (`PoseHistory.sweep` → `StickmanHitboxes.intersect`, analytic, so no speed tunnels through a 3.5 cm shin), each target posed `rewind_ms` before the middle of the step from `Projectiles.histories` (lag compensation, PBZ-178 §3). Along the step the earlier contact wins; on a tie the world wins, so a ball never reaches a player through a wall (world geometry is tested with the ball's centre, players with its radius). Classification: the head sphere (mask) is `HEAD`, any other volume (torso, arms, gloves, legs, boots) `BODY`; the marker is no volume (PBZ-027). PBZ-158: a player the step cannot reach in any recorded pose is not posed at all (`PoseHistory.may_touch`: the box of its recorded feet positions grown by `StickmanHitboxes.extent` and the ball's radius); the results are those of posing everyone ("Maximum fire-rate load"). The result adds `target` (user id), `part` (volume name) and `index`. Teammates are targets (friendly impacts: rules in PBZ-040 onwards). Other players are tested with lag compensation; the shooter only on its own ball's time once the ball is armed (PBZ-048, "Self-hits"). The flight's `rewind_ms` and `radius` are fixed at launch (`ProjectileFlight.launch(…, rewind, ball_radius)`), so a late request is caught up with the same view delay. Stats `ended_body`, `ended_head`, `muzzle_blocked`; F3 `Shots:` line.
 
-**Muzzle guard (BALANCE.md §5.4 "prevent wall bypass"):** a request's origin may lie up to `shot_origin_tolerance_m` from where the host sees the eye (PBZ-030), which could put it behind a thin wall. `ProjectileFlight.muzzle_blocked(space, eyes, origin)` requires the origin to be visible (world ray) from at least one of the shooter's recent eye positions: the host's copy now and the pose history (`PoseHistory.eye`: feet + eye height for the crouch amount) from the stamp back by `lag_comp_max_ms` in 50 ms steps, since the host's copy lags the owner. Otherwise the flight ends at once at the wall contact as `WORLD` with `muzzle = true` (the broadcast ball may still be drawn beyond it on clients; cosmetic, only for forged or extremely late requests).
+**Muzzle guard (BALANCE.md §5.4 "prevent wall bypass"):** a request's origin may lie up to `shot_origin_tolerance_m` from where the host sees the eye (PBZ-030), which could put it behind a thin wall. `ProjectileFlight.muzzle_blocked(space, eyes, origin)` requires the origin to be visible (world ray) from at least one of the shooter's recent eye positions: the host's copy now, the eye at its owner's latest accepted state (PBZ-158, `WorldSync.reported_motion`) and the pose history (`PoseHistory.eye`: feet + eye height for the crouch amount) from the stamp back by `lag_comp_max_ms` in 50 ms steps, since the host's copy lags the owner. Otherwise the flight ends at once at the wall contact as `WORLD` with `muzzle = true` (the broadcast ball may still be drawn beyond it on clients; cosmetic, only for forged or extremely late requests).
 
 **View delay (deviation from PBZ-178 §3, recorded):** `rewind_ms(shooter)` = `interpolation_delay_ms` + `one_way_ms(shooter)` for clients (capped by `lag_comp_max_ms`), the host's own shots only the interpolation delay. `one_way_ms` is the smallest (host receipt − stamp) of the client's fire requests received in the last `FIRE_DELAY_WINDOW_MS` (3 s, at most 32 samples, `Projectiles.fire_delays`), falling back to half its round trip (`Session.pings`) without recent requests. Reason: a client's interpolation buffers show other players the smallest recent transit delay late (`SnapshotBuffer` minimum offset), and the fire requests measure exactly that path in host time (including the client's clock estimate, which its stamps carry too); the session ping is a different, unimpaired message path in development tests and an instantaneous sample on real networks. Found by the impaired duel: with the round trip from the ping (6 ms under `--net-impair`), every steady client shot missed and would have hit with a 130–200 ms rewind; with the fire-request delay (74 ms one-way, 174 ms rewind) every steady shot hit. PBZ-119 (observed limitation): at 150 ± 60 ms lag and 10 % loss the client's leading shots at a moving target hit 10 of 13 steady shots (the jitter moves what the client saw around the smallest transit; one miss needed more than the 250 ms cap); shots at a standing target and the host's own all hit (networking.md "Packet budgets, ordering, latency and bounded queues").
 
@@ -421,9 +421,90 @@ Worst case about 90–110 kB/s host upload (~0.9 Mbit/s) and 2–3 kB/s client u
 
 **Measured (local ENet, one PC, 8 headless instances; not EOS evidence):** Eight players holding fire at 20 shots/s for 8 s (extreme-range barrel): 1280 shots accepted, none refused; 1280 records broadcast in 243 packets (largest 192 B = 8 records); every client received 1120 of 1120 other players' shots, delivery delay (stamp to client receipt, through the fire request and the broadcast) mean 34-36 ms, max 67 ms; host traffic 41.2 kB/s sent idle (eight player states) -> 72.0 kB/s firing, received 6.6 -> 15.2 kB/s; each client sent 2.1 kB/s and received 10.0 kB/s. An earlier run lost one whole packet at one client (1117 of 1122, 99.6 %) without impairment: unreliable datagrams on a loaded PC; hence the 99 % threshold. Four players under 80 ± 30 ms lag and 5 % loss on every peer: 640 shots accepted, none refused; clients received 94.6-95.2 % of the others' shots (26 of 518 host messages dropped by the impairment), delivery delay mean 183-186 ms, max 291 ms (two impaired hops plus batching); host 6.6 -> 14.7 kB/s sent.
 
+**Rerun (2026-12-09, PBZ-158; local ENet, the same PC, `E2E_MAX_FPS=60`):**
+
+- *Before the hit-test fix* ("Maximum fire-rate load"), the eight-player soak failed: the host could not keep up. Delivery delay was about 965 ms, and 435–438 of about 1300 shots were refused as too old.
+- *After it:* 1283 shots accepted, none refused. Delivery delay mean 49–56 ms, max 166–237 ms; the host sent 45.4 → 78.6 kB/s.
+- *Receipt still failed once:* one client drew 636 of the others' 1123 balls (56.6 %), another 98.9 %, the others 100 %. The first received 8.0 kB/s against 11.8 kB/s for the others, with no malformed or unknown records: unreliable datagrams to one peer were lost on the overloaded PC. Cause not established. A suspect is ENet's default packet throttle, which drops unreliable packets to a peer whose round trip jumps (STATUS issue).
+- *Scope:* this is the cosmetic channel only; every shot and result travels reliably and is decided by the host. ENet is development-only; real EOS throughput is HUMAN TEST REQUIRED.
+- *Regression:* the four-player impaired `shots` entry passes (95.4–96.3 %, delivery 181–185 ms).
+
 **Tests:** unit `test_shot_codec` (1000 records round trip, stamps unwrap including the 32-bit boundary, direction error < 0.01°, zero direction straight ahead, unusable records refused, 45 records within the EOS limit, oversized/partial packets refused, a bad record skipped), `test_lag_compensation` (pose history bounded, interpolated, clamped, unusable and stale samples ignored, restart on a new clock; target crossing at 8 m/s 20 m away, shooter with 100 ms round trip leading the target as drawn on its screen: torso and head hits with the 150 ms rewind, misses without; the shooter never its own target; rewind 150 ms at 100 ms ping, capped at 250 ms). E2E `host_shots` + N `client_shots` (testing_diagnostics.md).
 
 **Decisions:** PBZ-178 — host-authoritative projectiles (the host already owns shots, ammunition and results; one result per shot is simple to make exactly-once) rather than shooter-decided hits (would need trusting clients); lag compensation by rewinding targets to the shooter's view delay, capped at 250 ms, rather than none (clients at 100 ms would have to lead by an extra 150–250 ms) or uncapped (a high-ping shooter could hit players long behind cover); visual records unreliable at 30 Hz (a lost cosmetic ball is better than head-of-line delay; 30 Hz halves the packet overhead of per-frame sending for at most 33 ms extra delay, which the fast-forward hides); speed derived from the barrel tier (not sent); in-flight projectiles voided at migration rather than replayed (no duplicate or ghost hits; at most one lifetime of shots lost, once).
+
+## Maximum fire-rate load (PBZ-158)
+
+**Measurement (TESTING.md PERF-01, EQ-12, GEN-16; e2e `host_load`/`client_load`, testing_diagnostics.md "Maximum fire-rate load"):** eight players, the host and seven automated clients, each a separate headless process with its own profile over local ENet, capped at 60 frames per second (`E2E_MAX_FPS=60`). They play a generated portal-heavy arena (portals forced on every peer; seed 0000-0000-00808 from developer seed 4100, 8 players, 8 portals). Everyone holds fire at the highest rate: marker tier 6 with the electric feed (20 shots/s), 200 hopper and gas, extreme-range barrel (60 m/s). There are two bursts of 9.5 s with a host refill between. Each shooter aims in turn at a portal opening, at another player's chest and in a sweep. Eliminations, respawns and protection run as in play.
+
+**PC and conditions:** Intel Core i5-7600K (4 cores, 4 threads), Windows 10, all eight processes and the owner's other programs on one PC. Headless, so no GPU work: frame times are the CPU side only, an upper envelope for a PC that runs one process. Not EOS, not eight PCs.
+
+**Results (2026-12-09, final run; PASS):**
+
+| | Host | Clients (7) |
+| --- | --- | --- |
+| Shots | 1971 accepted. 19 refused, all `RESPAWNING`: shots fired after the shooter's own elimination, before it learned of it (21 eliminations). 1971 results, none lost or duplicated: world 1165, head 169, body 58, out 579; 280 flights passed portals | every shot judged (fired = accepted + refused); one result per accepted shot |
+| In flight | at most 186 flights (`Projectiles.MAX_FLIGHTS` 2048); no flight or ledger overflow | at most 181 balls drawn (`PaintballView.MAX_BALLS` 768) |
+| Frames while firing | mean 17.7 ms, p50 16.7, p95 24.1, p99 46.6, max 190.8; physics 59.9 ticks/s | p99 20.5–23.6 ms, max 31–49 ms; physics 60 ticks/s |
+| Projectile steps (`Projectiles.timing`) | host step 6.28 ms mean (flights 6.10, poses 0.07, sending 0.12; worst 34.6); drawn balls 0.81 ms; fire requests 0.25 ms each | drawn balls 0.64–0.77 ms per step (worst 2.3–11.1) |
+| Network | sent 51.4 → 132.4 kB/s, received 8.2 → 15.2 kB/s; 1971 shot records in 543 packets (largest 312 B); 3151 results in 2604 packets | — |
+| Memory | 158.9 MB idle, 160.4 MB peak, 160.3 MB after | +0.7 to +1.9 MB |
+| Paint | 1164 balls on scenery, 512 drawn (the medium budget, oldest replaced); at most 6 splats on a character | 512 drawn of 1108–1157 landed |
+| 62 s after the last ball | 0 splats on scenery and characters; no new orphan; +44 nodes | the same; +41 to +43 nodes |
+
+The nodes left are pools made on first use, logged by a census (parent/class) and bounded:
+
+- the positional voice pool (32, `Audio.POOL_SIZE`) and one or two other voices;
+- one paint container per character;
+- a portal view;
+- in another run, the aura of a player on a streak.
+
+**Finding (CMB-09) and fix:** the first runs could not sustain the load.
+
+- *Symptom:* the host's projectile step took 27.2 ms on average (flights 27.05 ms) with at most 116 balls, the worst step 831 ms. Physics fell to 16.5–29.5 ticks/s and frame p99 to 1.1–1.7 s. Fire requests arrived late and were refused as `TOO_OLD`.
+- *Not only this arena:* the PBZ-178 eight-player shot soak on the test map, which passed on the prototype, failed the same way (delivery about 965 ms, a third of the shots refused).
+- *Not contention:* capped at 60 FPS, the busiest process (the host) used 0.90–0.98 of a core while firing, with the PC 60–70 % busy: bound by its own main thread.
+- *Cause:* `PoseHistory.sweep` built every other player's full rewound pose (14 volumes) for every ball on every 1/60 s step, and the shooter's own for the self-hit check. Only then did `StickmanHitboxes.intersect` reject the distant ones.
+- *Fix:* `PoseHistory.may_touch` first tests the step against a box and poses only the players it may touch. The box holds the target's recorded feet positions (every pose `sample` gives stands on or between them). It is grown by `StickmanHitboxes.extent` (the farthest any pose's volumes reach from the feet, sampled over crouch and pitch, plus 0.25 m) and by the ball's radius.
+- *Same results:* unit `test_pose_culling` checks 20 000 random poses within the extent. 20 000 steps around wandering players with cuts (6758 of them hits) give results identical to posing everyone, with 65 % of the player tests skipped.
+- *Effect:* one step of 120 balls against seven spread players takes 1.44 ms instead of 26.07 ms (unit, this PC). The host step fell from 27.2 to 6.3 ms and physics is back at 60 ticks/s.
+
+The shot soak passes again (combat.md "Networked projectile model", measured line).
+
+**Headless frame rate:** eight uncapped headless processes kept the four cores 90–100 % busy before anyone fired. Headless instances have no vsync and run frames as fast as they can, so the group runner's `E2E_MAX_FPS` caps them as a display would. The eight-player measurements use 60, the owner's target.
+
+**Shot origin (CMB-08, equipment.md "Host validation"):**
+
+- *Finding:* one run refused two shots as `BAD_ORIGIN` amid knockback and portals. The host's copy of a remote player trails the owner's latest state by the interpolation delay, and until the copy shows a push, its speed widens nothing.
+- *Change:* `Markers._check_aim` also accepts an origin within the same tolerance, with the reported speed, of the eye at the owner's latest accepted state (`WorldSync.reported_motion`). That state passed the movement checks, so no new position is admitted. The muzzle guard also looks from that eye.
+- *Test:* the pair `pushfire` reproduces it. Pushed straight up at 40 m/s while holding fire, 2 of 35 shots were accepted only near the latest state (refused before), and all 35 resolved once. At 20 m/s no shot needed it: the copy's lag stays just inside the 2 m tolerance.
+- *Still refused:* a forged origin 60 m away; the refusal log now gives both distances.
+- *Later runs:* no shot was refused for its origin, and none needed the latest state.
+
+**Bounds verified:**
+
+- host flights within `MAX_FLIGHTS` (2048; 8 × 20 × 8 s = 1280 possible), at most 186 seen;
+- the ledger without overflow;
+- drawn balls within 768 (181 seen);
+- scenery splats at the effects level's budget (256/512/1024, oldest replaced): eviction is cosmetic, with no collision or gameplay state;
+- character splats within `CharacterPaint.MAX_SPLATS` (6);
+- splats faded to zero by `decal_fade_end_seconds` (60 s);
+- no node growing with shots, hits or eliminations.
+
+**Diagnostics:** the step times (`Projectiles.timing`: host step with poses, flights and sending; drawn balls step; each a mean and worst) appear in `Projectiles.describe()`, on the F3 `Shots:` line and in the F5 Projectile Report. `Markers.fire_usec`, `fire_requests` and `origin_from_report` count the host's judging of fire requests.
+
+**Decisions:** PBZ-158:
+
+- Cull players with a conservative box before posing (same results, cheaper), rather than lowering the hit-test rate or coarsening volumes, which would change hits.
+- Accept origins near the owner's latest accepted state, rather than widening the base tolerance, which would admit forged origins anywhere near.
+- Measure eight processes capped at 60 FPS: uncapped headless processes spend the CPU on frames no display shows.
+- Keep the timing counters for diagnostics.
+
+**Outstanding checks:**
+
+- HUMAN TEST REQUIRED (playtest stage 4): eight players on eight PCs over EOS at maximum fire rate (frame times on each PC, real relay throughput).
+- NOT RUN (headless only; PBZ-159 profiles portal rendering and dense effects): GPU frame time with full pools, trails and portals at 1920 × 1080.
+- Not measured separately: a crowded close-range melee. The host's step grows with balls in flight times the players near them.
 
 ## Developer diagnostics (PBZ-156)
 The F5 menu's hitbox and shot-path overlay draws the volumes above as each PC poses them and traces the aim with `ProjectileFlight` itself (`DevOverlay.trace`), so it shows what the host computes; showing it is announced to every player. The physics and projectile reports read the same functions (Ballistics, `BalanceConfig.impact_delta_v`, `Projectiles`). Test targets carry these volumes for `ShootingRange`. testing_diagnostics.md "Physics, hitbox and projectile diagnostics" and "Automated clients and targets".

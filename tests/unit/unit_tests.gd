@@ -4297,6 +4297,132 @@ func test_lag_compensation() -> void:
 ## PBZ-038: the visible paintball follows the host's closed-form flight, starts at the muzzle and
 ## converges onto the true path within CONVERGE_SEC; balls are bounded (oldest dropped), refuse
 ## unusable input, end at the lifetime, and the paint colour falls back to the default.
+## PBZ-158 (PERF-01, EQ-12): PoseHistory.sweep skips players a step cannot reach (may_touch with
+## StickmanHitboxes.extent) instead of posing everyone for every ball on every step; the results must
+## be exactly those of posing everyone.
+func test_pose_culling() -> void:
+	var config := PlayerConfig.load_default()
+	var p := config.stickman()
+	var e := StickmanHitboxes.extent(p, config.standing_height, config.crouch_height)
+	check(StickmanHitboxes.extent(p, config.standing_height, config.crouch_height) == e
+		and StickmanHitboxes.extent(p, config.standing_height + 0.5, config.crouch_height) != e,
+		"pose culling: the extent is cached per proportions and heights %s" % str(e))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 158
+	# Random poses (crouch and pitch beyond their ranges, which pose clamps) stay within the extent.
+	var slack := INF
+	var outside := 0
+	for n in 20000:
+		var feet := Vector3(rng.randf_range(-50.0, 50.0), rng.randf_range(-10.0, 10.0), rng.randf_range(-50.0, 50.0))
+		var posed := StickmanHitboxes.pose(p, Transform3D(Basis(Vector3.UP, rng.randf_range(-PI, PI)), feet), config.standing_height,
+			config.crouch_height, rng.randf_range(-0.2, 1.2), rng.randf_range(-2.0, 2.0))
+		for i in posed.size():
+			var r := posed.radius[i]
+			for q: Vector3 in [posed.a[i], posed.b[i]]:
+				var d := q - feet
+				var gap := minf(e.x - (Vector2(d.x, d.z).length() + r), minf((d.y - r) - e.y, e.z - (d.y + r)))
+				slack = minf(slack, gap)
+				if gap < 0.0:
+					outside += 1
+	check(outside == 0, "pose culling: 20000 random poses within the extent (least slack %.3f m, margin %.2f m)" % [slack, StickmanHitboxes.EXTENT_MARGIN])
+	# Four players wandering with cuts (portal passes, teleports); steps around them, some starting
+	# inside, from every direction, with and without a shooter among them and a ball radius.
+	var histories := {}
+	for k in 4:
+		var h := PoseHistory.new()
+		var pos := Vector3(rng.randf_range(-6.0, 6.0), 0.0, rng.randf_range(-6.0, 6.0))
+		for i in PoseHistory.CAPACITY:
+			if rng.randf() < 0.03:
+				pos += Vector3(rng.randf_range(-8.0, 8.0), rng.randf_range(-1.0, 3.0), rng.randf_range(-8.0, 8.0))
+			else:
+				pos += Vector3(rng.randf_range(-0.15, 0.15), rng.randf_range(-0.05, 0.05), rng.randf_range(-0.15, 0.15))
+			h.record(i * 1000.0 / 60.0, pos, rng.randf_range(-PI, PI), rng.randf(), rng.randf_range(-1.5, 1.5))
+		histories["p%d" % k] = h
+	var keys: Array = histories.keys()
+	var g := Vector3(0.0, -9.81, 0.0)
+	var same := 0
+	var hits := 0
+	var skipped := 0
+	var pairs := 0
+	var different: Array[String] = []
+	for n in 20000:
+		var near := histories[keys[rng.randi() % keys.size()]] as PoseHistory
+		var velocity := Vector3(rng.randf_range(-1.0, 1.0), rng.randf_range(-0.4, 0.4), rng.randf_range(-1.0, 1.0)).normalized() * rng.randf_range(20.0, 60.0)
+		var t0 := rng.randf_range(0.0, 1600.0)
+		var t1 := t0 + rng.randf_range(1.0, ProjectileFlight.MAX_STEP_MS)
+		var rewind := rng.randf_range(0.0, 250.0)
+		var origin: Vector3
+		if n % 4 < 3:
+			# Through a point on or near one of the volumes as posed for this step (hits and near misses).
+			var posed := near.pose((t0 + t1) * 0.5 - rewind, config)
+			var i := rng.randi() % posed.size()
+			var point := posed.a[i].lerp(posed.b[i], rng.randf()) + Vector3(rng.randf_range(-1.0, 1.0), rng.randf_range(-1.0, 1.0),
+				rng.randf_range(-1.0, 1.0)).normalized() * rng.randf_range(0.0, posed.radius[i] + 0.3)
+			origin = point - velocity * ((t1 - t0) * 0.001 * rng.randf())
+		else:
+			var feet := near.sample(rng.randf_range(0.0, 1500.0)).pos as Vector3
+			origin = feet + Vector3(rng.randf_range(-4.0, 4.0), rng.randf_range(-1.0, 3.0), rng.randf_range(-4.0, 4.0))
+		var shooter: String = keys[n % keys.size()] if n % 2 == 0 else ""
+		var radius := 0.0086 * (n % 3)
+		var got := PoseHistory.sweep(histories, config, shooter, origin, velocity, g, t0, t0, t1, rewind, radius)
+		var want := _sweep_posing_everyone(histories, config, shooter, origin, velocity, g, t0, t0, t1, rewind, radius)
+		for user: String in histories:
+			if user != shooter:
+				pairs += 1
+				if not (histories[user] as PoseHistory).may_touch(origin, Ballistics.position_at(origin, velocity, g, (t1 - t0) * 0.001), radius, e):
+					skipped += 1
+		if str(got) == str(want):
+			same += 1
+			if not want.is_empty():
+				hits += 1
+		elif different.size() < 3:
+			different.append("%s != %s" % [str(got), str(want)])
+	check(same == 20000 and hits > 5000 and skipped > pairs / 4,
+		"pose culling: 20000 steps give the results of posing everyone (%d hits; %d of %d players skipped) %s" % [hits, skipped, pairs, str(different)])
+	# Eight players spread over an arena and 120 balls far from most of them: the cost of one step.
+	var spread := {}
+	for k in 8:
+		var h := PoseHistory.new()
+		var at := Vector3(rng.randf_range(-40.0, 40.0), 0.0, rng.randf_range(-40.0, 40.0))
+		for i in PoseHistory.CAPACITY:
+			h.record(i * 1000.0 / 60.0, at + Vector3(0.01 * i, 0.0, 0.0), 0.0, 0.0, 0.0)
+		spread["s%d" % k] = h
+	var balls: Array[Array] = []
+	for i in 120:
+		balls.append([Vector3(rng.randf_range(-40.0, 40.0), rng.randf_range(1.0, 6.0), rng.randf_range(-40.0, 40.0)),
+			Vector3(rng.randf_range(-1.0, 1.0), 0.1, rng.randf_range(-1.0, 1.0)).normalized() * 60.0])
+	var timings: Array[float] = []
+	for posing_everyone: bool in [false, true]:
+		var start := Time.get_ticks_usec()
+		for ball: Array in balls:
+			if posing_everyone:
+				_sweep_posing_everyone(spread, config, "s0", ball[0], ball[1], g, 1000.0, 1000.0, 1016.7, 100.0, 0.0086)
+			else:
+				PoseHistory.sweep(spread, config, "s0", ball[0], ball[1], g, 1000.0, 1000.0, 1016.7, 100.0, 0.0086)
+		timings.append((Time.get_ticks_usec() - start) / 1000.0)
+	check(timings[0] < timings[1], "pose culling: one step of 120 balls against 7 players: %.2f ms (posing everyone: %.2f ms)" % [timings[0], timings[1]])
+
+
+## PBZ-158: PoseHistory.sweep as it was before the culling (every player posed), for comparison.
+func _sweep_posing_everyone(histories: Dictionary, config: PlayerConfig, shooter: String, origin: Vector3, velocity: Vector3,
+		gravity_v: Vector3, launch_ms: float, t0: float, t1: float, rewind_ms: float, radius: float) -> Dictionary:
+	var a := Ballistics.position_at(origin, velocity, gravity_v, (t0 - launch_ms) * 0.001)
+	var b := Ballistics.position_at(origin, velocity, gravity_v, (t1 - launch_ms) * 0.001)
+	var when := (t0 + t1) * 0.5 - maxf(0.0, rewind_ms)
+	var best := {}
+	for user: String in histories:
+		if user == shooter:
+			continue
+		var target := (histories[user] as PoseHistory).pose(when, config)
+		if target == null:
+			continue
+		var hit := StickmanHitboxes.intersect(target, a, b, radius)
+		if not hit.is_empty() and (best.is_empty() or float(hit.t) < float(best.t)):
+			best = hit
+			best.user = user
+	return best
+
+
 func test_paintball_view() -> void:
 	var view := PaintballView.new()
 	var g := Ballistics.gravity(Balance.active(), 1.0)

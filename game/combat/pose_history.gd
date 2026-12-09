@@ -18,6 +18,9 @@ var _pos := PackedVector3Array()
 var _yaw := PackedFloat32Array()
 var _crouch := PackedFloat32Array()
 var _pitch := PackedFloat32Array()
+## PBZ-158: the bounding box of the recorded feet positions (rebuilt after a change, on demand).
+var _box := AABB()
+var _box_ready := false
 
 
 func size() -> int:
@@ -25,6 +28,7 @@ func size() -> int:
 
 
 func clear() -> void:
+	_box_ready = false
 	_t.clear()
 	_pos.clear()
 	_yaw.clear()
@@ -50,6 +54,7 @@ func record(t: float, pos: Vector3, yaw: float, crouch: float, pitch: float) -> 
 			clear()
 		else:
 			return
+	_box_ready = false
 	_t.append(t)
 	_pos.append(pos)
 	_yaw.append(yaw)
@@ -82,6 +87,24 @@ func sample(t: float) -> Dictionary:
 		crouch = lerpf(_crouch[lo], _crouch[hi], f), pitch = lerpf(_pitch[lo], _pitch[hi], f)}
 
 
+## PBZ-158: whether a sphere of `radius` moving from `a` to `b` may touch this player's volumes in any
+## pose `sample` can give: every such pose stands on a recorded feet position or between two
+## consecutive ones, so inside their bounding box, and its volumes stay within `extent`
+## (StickmanHitboxes.extent) of its feet. False only when no pose of the history can be touched.
+func may_touch(a: Vector3, b: Vector3, radius: float, extent: Vector3) -> bool:
+	if _t.is_empty():
+		return false
+	if not _box_ready:
+		_box = AABB(_pos[0], Vector3.ZERO)
+		for i in range(1, _pos.size()):
+			_box = _box.expand(_pos[i])
+		_box_ready = true
+	var side := extent.x + radius
+	var box := AABB(_box.position + Vector3(-side, extent.y - radius, -side),
+		_box.size + Vector3(2.0 * side, extent.z - extent.y + 2.0 * radius, 2.0 * side))
+	return box.has_point(a) or box.has_point(b) or box.intersects_segment(a, b) != null
+
+
 ## The stickman hit volumes (StickmanHitboxes) at host time `t`; null when empty.
 func pose(t: float, config: PlayerConfig) -> StickmanHitboxes.Pose:
 	var s := sample(t)
@@ -108,17 +131,22 @@ func _at(i: int) -> Dictionary:
 ## launched at host time `launch_ms` from `origin` with `velocity` between host times t0 and t1,
 ## every target posed `rewind_ms` earlier than the middle of the step. `histories` maps user id →
 ## PoseHistory; the shooter is skipped. Returns the StickmanHitboxes hit plus `user` (and `fraction`
-## along the step), or {}.
+## along the step), or {}. PBZ-158: a player the step cannot reach in any recorded pose (may_touch)
+## is not posed: the same results without posing everyone for every ball on every step.
 static func sweep(histories: Dictionary, config: PlayerConfig, shooter: String, origin: Vector3, velocity: Vector3,
 		gravity_v: Vector3, launch_ms: float, t0: float, t1: float, rewind_ms: float, radius: float = 0.0) -> Dictionary:
 	var a := Ballistics.position_at(origin, velocity, gravity_v, (t0 - launch_ms) * 0.001)
 	var b := Ballistics.position_at(origin, velocity, gravity_v, (t1 - launch_ms) * 0.001)
 	var when := (t0 + t1) * 0.5 - maxf(0.0, rewind_ms)
+	var extent := StickmanHitboxes.extent(config.stickman(), config.standing_height, config.crouch_height)
 	var best := {}
 	for user: String in histories:
 		if user == shooter:
 			continue
-		var target := (histories[user] as PoseHistory).pose(when, config)
+		var history := histories[user] as PoseHistory
+		if not history.may_touch(a, b, radius, extent):
+			continue
+		var target := history.pose(when, config)
 		if target == null:
 			continue
 		var hit := StickmanHitboxes.intersect(target, a, b, radius)

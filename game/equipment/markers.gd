@@ -98,6 +98,14 @@ const MAX_DIRECTION_LENGTH := 1.1
 
 ## Accepted shots per player this session (host authoritative; statistics).
 var shots: Dictionary = {}
+## PBZ-158: host time spent judging clients' fire requests (microseconds, accepted shots' listeners
+## included) and the requests judged; read by the load profile (deltas between two readings).
+var fire_usec := 0
+var fire_requests := 0
+## PBZ-158: shots accepted from the owner's latest reported position although away from the host's
+## copy of the player (_check_aim), and the distances of the latest origin refused (for its log).
+var origin_from_report := 0
+var _origin_detail := ""
 ## Owner: shots fired by this peer and refusals received.
 var local_fired := 0
 var local_refusals := 0
@@ -434,7 +442,10 @@ func _rpc_fire(seq: Variant, stamp: Variant, origin: Variant, direction: Variant
 		_log_refusal(user, "malformed fire request")
 		return
 	var peer := multiplayer.get_remote_sender_id()
+	var t0 := Time.get_ticks_usec()
 	var reason := host_fire(user, peer, int(seq), int(stamp), origin, direction)
+	fire_usec += Time.get_ticks_usec() - t0  # PBZ-158
+	fire_requests += 1
 	if reason != ShotClock.Refusal.OK and Session.link_up():
 		var refused_seq := int(seq)
 		WorldSync.send_gameplay(func() -> void: _rpc_refused.rpc_id(peer, refused_seq, reason), true)
@@ -467,7 +478,7 @@ func host_fire(user: String, peer: int, seq: int, stamp: int, origin: Vector3, d
 	if reason != ShotClock.Refusal.OK:
 		clock.refuse(seq)
 		shot_refused.emit(user, seq, reason)
-		_log_refusal(user, ShotClock.refusal_text(reason))
+		_log_refusal(user, ShotClock.refusal_text(reason) + (" (%s)" % _origin_detail if reason == ShotClock.Refusal.BAD_ORIGIN else ""))
 		_send_ammo(user)  # the owner predicted this shot: correct it now
 		return reason
 	if not _ack_due.has(user):
@@ -582,14 +593,34 @@ func _start_differs(ammo: MarkerAmmo, stamp: int, user: String) -> bool:
 
 ## A unit direction, and an origin near where the host sees the player's eye (it may lag the
 ## owner by the network delay and interpolation: tolerance grows with speed and shot age).
+## PBZ-158: or near the eye where the owner's latest accepted state puts it (WorldSync.reported_motion):
+## the host's copy of a remote player trails that state by the interpolation delay, so right after a
+## knockback, a dodge or a portal the owner fires from beyond the copy's tolerance. That state passed
+## the host's movement checks, so accepting it admits no position the host did not already accept.
 func _check_aim(player: PlayerCharacter, origin: Vector3, direction: Vector3, age_sec: float) -> ShotClock.Refusal:
 	var length := direction.length()
 	if not direction.is_finite() or length < MIN_DIRECTION_LENGTH or length > MAX_DIRECTION_LENGTH:
 		return ShotClock.Refusal.BAD_AIM
-	var tolerance := float(Product.online("shot_origin_tolerance_m", 2.0)) + player.velocity.length() * (age_sec + 0.25)
-	if not origin.is_finite() or origin.distance_to(player.aim_transform().origin) > tolerance:
+	if not origin.is_finite():
+		_origin_detail = "not a position"
 		return ShotClock.Refusal.BAD_ORIGIN
-	return ShotClock.Refusal.OK
+	var base := float(Product.online("shot_origin_tolerance_m", 2.0))
+	var eye := player.aim_transform().origin
+	var tolerance := base + player.velocity.length() * (age_sec + 0.25)
+	if origin.distance_to(eye) <= tolerance:
+		return ShotClock.Refusal.OK
+	var reported := WorldSync.reported_motion(player.user_id)
+	var reported_text := "no reported state"
+	if not reported.is_empty():
+		var reported_eye: Vector3 = (reported.pos as Vector3) + (eye - player.global_position)
+		var reported_tolerance := base + (reported.vel as Vector3).length() * (age_sec + 0.25)
+		if origin.distance_to(reported_eye) <= reported_tolerance:
+			origin_from_report += 1
+			return ShotClock.Refusal.OK
+		reported_text = "%.1f m from its latest state, tolerance %.1f m" % [origin.distance_to(reported_eye), reported_tolerance]
+	_origin_detail = "%.1f m from the host's copy, tolerance %.1f m; %s; shot %.0f ms old" % [origin.distance_to(eye), tolerance, reported_text,
+		age_sec * 1000.0]
+	return ShotClock.Refusal.BAD_ORIGIN
 
 
 ## Host, PBZ-116 (NET-04): a player who left the roster (left, reservation expired, kicked): its

@@ -258,7 +258,13 @@ func clear() -> void:
 
 func _physics_process(_delta: float) -> void:
 	if is_inside_tree():
+		var t0 := Time.get_ticks_usec()
 		step(get_world_3d().direct_space_state, Session.host_msec())
+		var spent := Time.get_ticks_usec() - t0
+		var timing: Dictionary = Projectiles.timing  # PBZ-158
+		timing.view_steps += 1
+		timing.view_usec += spent
+		timing.view_max_usec = maxi(int(timing.view_max_usec), spent)
 
 
 func _process(_delta: float) -> void:

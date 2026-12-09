@@ -104,6 +104,9 @@ pair chains host_chains:client_chains
 # PBZ-045, PBZ-046 (CMB-10 to CMB-12): knockback along the ball's incoming direction (sideways, downward, upward),
 # constant base, scaled by purchased Knockback and Resistance levels.
 pair knock host_knock:client_knock
+# PBZ-158 (CMB-08, NET-12): a shooter pushed at 40 m/s fires from beyond the host copy's tolerance:
+# accepted near its latest accepted state; a forged origin 60 m away still refused.
+pair pushfire host_pushfire:client_pushfire
 # PBZ-047 (CMB-13): teammates push each other with the same formula but never build a chain or eliminate.
 pair friendly host_friendly:client_friendly
 # PBZ-048 (CMB-14): a ball falling back on its shooter pushes it, interrupts its chain and never eliminates.
@@ -184,6 +187,11 @@ if [ "$P" = "enet" ]; then
 	# PBZ-178 (NET-12, CMB-20): shot broadcast with four players at 20 shots/s under the same impairment;
 	# the eight-player variant is in docs/features/testing_diagnostics.md.
 	E2E_TIMEOUT=300 group shots host_shots client_shots,client_shots,client_shots --e2e-clients=3 --e2e-soak-sec=8 --net-impair=80,30,0.05
+	# PBZ-158 (PERF-01, EQ-12, GEN-16): eight players holding fire at 20 shots/s on a generated
+	# portal-heavy arena: every shot resolved once, flights and pools bounded, every splat faded, no
+	# node left behind (eight processes on one PC capped at 60 FPS: a synthetic load, not eight
+	# players' computers).
+	E2E_MAX_FPS=60 E2E_TIMEOUT=600 group load host_load client_load,client_load,client_load,client_load,client_load,client_load,client_load --e2e-clients=7
 fi
 # ENet only: an ENet join waits for its connect timeout, so it can be cancelled; EOS rejects the
 # unknown code in under a second (Batch 06 Task 08).

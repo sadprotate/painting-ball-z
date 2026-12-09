@@ -794,7 +794,7 @@ So the image maps onto the opening one to one, exactly for any eye in front of i
 
 **Authority and replication:** presentation only. Every peer plans its own views from its own camera; nothing is networked, recovered or part of the signature. Lower levels change only what is drawn, never traversal, shots or collision.
 
-**Cost (CPU, measured headless in the debug build on a PC under load, unit `test_portal_views`, `tools`-free):** 24 portals all on screen with four views: planning about 0.05 ms and the whole update 0.15–0.25 ms per frame. In the e2e arena (5 portals, one view): 0.10 ms. The cost of rendering the views themselves (each a full scene pass at its resolution, with directional shadows) is NOT RUN (headless runs only during this run; PERF-02 measurement with the performance tasks, PBZ-158).
+**Cost (CPU, measured headless in the debug build on a PC under load, unit `test_portal_views`, `tools`-free):** 24 portals all on screen with four views: planning about 0.05 ms and the whole update 0.15–0.25 ms per frame. In the e2e arena (5 portals, one view): 0.10 ms. The cost of rendering the views themselves (each a full scene pass at its resolution, with directional shadows) is NOT RUN (headless runs only during this run; PERF-02 measurement with the performance tasks, PBZ-159).
 
 **Tests:**
 - Unit `test_portal_views`:
@@ -816,7 +816,7 @@ So the image maps onto the opening one to one, exactly for any eye in front of i
 - **The head on its own layer** instead of shadow-only casting, so portal views show the whole local character.
 
 **Outstanding:**
-- GPU look and cost: views through rotated and elevated exits, the rim, the swirl surfaces, the pass-through moment, the self view, cost per level with several visible portals. NOT RUN (headless only; screenshot review and PERF-02 measurement with PBZ-158).
+- GPU look and cost: views through rotated and elevated exits, the rim, the swirl surfaces, the pass-through moment, the self view, cost per level with several visible portals. NOT RUN (headless only; screenshot review and PERF-02 measurement with PBZ-159).
 - The frames' glowing trim in the group's colour is done (PBZ-180, "Portals/Trim_<id>"); its GPU look: HUMAN TEST REQUIRED.
 - A player's body crossing the plane shows inside the opening until it traverses (the part past the plane is not drawn at the exit). Accepted: one frame or so.
 - Readability and feel of portal views in play: HUMAN TEST REQUIRED.
@@ -887,7 +887,7 @@ Then per portal: usable ground in front of it ("portal<k> has no usable ground i
 
 **Outstanding:**
 - Portal-heavy arenas in play (readability, orientation, spawn pressure through portals): HUMAN TEST REQUIRED.
-- Rendering cost with many portals in view: with PBZ-158 (PERF-02).
+- Rendering cost with many portals in view: with PBZ-159 (PERF-02).
 
 ## Objective zones (PBZ-105)
 

@@ -401,6 +401,7 @@ func _rpc_state(bytes: PackedByteArray) -> void:
 	rec.has_seq = true
 	rec.t = s.t
 	rec.pos = s.pos
+	rec.vel = s.vel  # PBZ-158: reported_motion
 	s.ride = ride_claim(s)  # PBZ-097: only a plausible ride is shown to anyone
 	player.push_net_state(s)
 	var height := player_config().crouch_height if int(s.flags) & PlayerStateCodec.FLAG_CROUCH != 0 else player_config().standing_height
@@ -742,6 +743,16 @@ func _pad_launch_near(space: PhysicsDirectSpaceState3D, a: Vector3, b: Vector3) 
 		if launch.length() > best.length():
 			best = launch
 	return best
+
+
+## PBZ-158, host: where the latest state of `user_id` the host accepted puts the player: {pos (feet),
+## vel}, or {} (no record). The host's copy of a remote player trails this by the interpolation
+## delay; the shot origin check (Markers) also accepts origins near it.
+func reported_motion(user_id: String) -> Dictionary:
+	var rec: Dictionary = _records.get(user_id, {})
+	if not Session.is_host or not rec.has("pos"):
+		return {}
+	return {pos = rec.pos as Vector3, vel = rec.get("vel", Vector3.ZERO) as Vector3}
 
 
 ## PBZ-024: credit {x: horizontal, y: upward} (m/s) of the pending impulses a state acknowledges

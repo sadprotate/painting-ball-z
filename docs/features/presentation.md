@@ -398,7 +398,7 @@ Flame height (share of the character's height), width, sparkle count and glow ra
 
 **Implementation notes:**
 - The dummy renderer used by headless runs cannot read MultiMesh instance data back, so `PaintMarks` and `PaintballView` keep the drawn transforms and colours on the CPU (`splat`, `drawn_transform`, `trail_transform`). Tests read those.
-- The PBZ-158 profile measures the cost of maximum fire rate with full pools.
+- PBZ-158 measured the pools under eight-player maximum fire (combat.md "Maximum fire-rate load"). On every peer, 1108–1164 balls on the scenery in two bursts of 9.5 s left 512 drawn (the medium budget, oldest replaced). At most 6 splats stayed on a character, and all faded to zero 62 s after the last ball. The drawn-balls step took 0.6–0.8 ms per physics step with up to 186 balls (headless CPU time).
 
 **Decisions:** PBZ-137:
 - Splats are MultiMesh quads with a procedural shader instead of `Decal` nodes. A full high budget (1024) would exceed the clustered renderer's element limit and cost per-pixel cluster work. One pooled draw per frame bounds the cost at the price of splats not wrapping around edges.
@@ -406,7 +406,7 @@ Flame height (share of the character's height), width, sparkle count and glow ra
 - The splat shape is seeded by the shot, so peers match.
 - Character splats are a small per-character set parented to body meshes and cleared at elimination: "preferably characters where feasible" without an unbounded cost.
 
-**Outstanding checks:** PBZ-137: the GPU look of trails and splats (readability, shader compilation on the GPU, sorting against other transparent effects), and frame time with full pools under eight-player maximum fire, are NOT RUN here (headless only; PBZ-158 profiles the load). Look HUMAN TEST REQUIRED (GEN-16, PERF-03).
+**Outstanding checks:** PBZ-137: the GPU look of trails and splats (readability, shader compilation on the GPU, sorting against other transparent effects), and the GPU frame time with full pools under eight-player maximum fire, are NOT RUN here (headless only; PBZ-158 measured the CPU side, combat.md "Maximum fire-rate load"; PBZ-159 profiles dense effects). Look HUMAN TEST REQUIRED (GEN-16, PERF-03).
 
 ## Controller navigation and prompts on the screens (PBZ-142)
 
@@ -816,7 +816,7 @@ Presentation only: everything reads replicated state (MatchPhases, MatchArena, S
 - Lava, water, chevrons, target rings, cracks and void mist are small procedural shaders without textures; feature models reuse the prop builder.
 - The zone wall and ring keep `StandardMaterial3D` and `Decal` so the objective runtime's tinting (PBZ-106, PBZ-107) is unchanged.
 
-**Outstanding checks:** PBZ-180: the GPU look of every biome's dressing, the feature shaders and models (shader compilation on the GPU, readability, density, sway, sorting of the transparent water, mist and chevrons) and the frame-time cost of the scatter are NOT RUN here (headless only; PBZ-158 profiles the load). Look and density: HUMAN TEST REQUIRED.
+**Outstanding checks:** PBZ-180: the GPU look of every biome's dressing, the feature shaders and models (shader compilation on the GPU, readability, density, sway, sorting of the transparent water, mist and chevrons) and the frame-time cost of the scatter are NOT RUN here (headless only; PBZ-159 profiles dense visual effects). Look and density: HUMAN TEST REQUIRED.
 
 ## Impact, elimination and loot effects (PBZ-148)
 

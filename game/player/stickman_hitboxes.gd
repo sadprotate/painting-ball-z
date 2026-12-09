@@ -15,6 +15,14 @@ enum Part { HEAD, BODY }
 
 const NAMES: Array[StringName] = [&"head", &"torso", &"upper_arm_r", &"forearm_r", &"glove_r",
 	&"upper_arm_l", &"forearm_l", &"glove_l", &"thigh_r", &"shin_r", &"boot_r", &"thigh_l", &"shin_l", &"boot_l"]
+## PBZ-158 (extent): poses sampled over the crouch amount and the aim pitch, and the margin added to
+## what they reach (it covers the poses between the samples: unit test_pose_culling poses random
+## ones against the bound).
+const EXTENT_CROUCH_STEPS := 10
+const EXTENT_PITCH_STEPS := 24
+const EXTENT_MARGIN := 0.25
+
+static var _extents := {}
 
 
 ## One posed set of volumes in global space. Index 0 is the head (it wins exact ties).
@@ -96,6 +104,32 @@ static func pose(p: StickmanProportions, xform: Transform3D, standing_height: fl
 		high = high.max(out.a[i] + r).max(out.b[i] + r)
 	out.center = (low + high) * 0.5
 	out.bound = (high - low).length() * 0.5
+	return out
+
+
+## PBZ-158: how far the volumes of any pose reach from the feet (any yaw, crouch and pitch; radii
+## included): Vector3(horizontal distance from the vertical through the feet, lowest height, highest
+## height) relative to the feet, with EXTENT_MARGIN. Cached per proportions and heights.
+static func extent(p: StickmanProportions, standing_height: float, crouch_height: float) -> Vector3:
+	var key := "%d %s %s" % [p.get_instance_id(), standing_height, crouch_height]
+	var known: Variant = _extents.get(key)
+	if known is Vector3:
+		return known
+	var reach := 0.0
+	var low := INF
+	var high := -INF
+	for ci in EXTENT_CROUCH_STEPS + 1:
+		for pi in EXTENT_PITCH_STEPS + 1:
+			var pitch := lerpf(-p.arm_pitch_limit, p.arm_pitch_limit, float(pi) / EXTENT_PITCH_STEPS)
+			var posed := pose(p, Transform3D.IDENTITY, standing_height, crouch_height, float(ci) / EXTENT_CROUCH_STEPS, pitch)
+			for i in posed.size():
+				var r := posed.radius[i]
+				for e: Vector3 in [posed.a[i], posed.b[i]]:
+					reach = maxf(reach, Vector2(e.x, e.z).length() + r)
+					low = minf(low, e.y - r)
+					high = maxf(high, e.y + r)
+	var out := Vector3(reach + EXTENT_MARGIN, low - EXTENT_MARGIN, high + EXTENT_MARGIN)
+	_extents[key] = out
 	return out
 
 

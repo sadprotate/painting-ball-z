@@ -48,6 +48,7 @@ func _ready() -> void:
 		if arg.begins_with("--e2e-"):
 			_args[arg.get_slice("=", 0)] = arg.get_slice("=", 1) if arg.contains("=") else "true"
 	Session.chat_received.connect(func(e: Dictionary) -> void: _chat.append(str(e.text)))
+	get_tree().process_frame.connect(_sample_music)  # PBZ-151: the presentation audit
 	# PBZ-176: the graybox arena is the match scene. The map-agnostic gameplay, automation and
 	# movement soak roles use it; every other role keeps the inherited test map, whose doors, props and voice devices
 	# it exercises (development-only override, the same on every instance of a run). PBZ-178: the
@@ -320,6 +321,7 @@ func _ready() -> void:
 		_log("net meter: %d packets over %d connections, largest %d B; above %d B: %d; above %d B: %d" % [int(meter.sent), MeteredPeer.all.size(),
 			int(meter.largest), MeteredPeer.BUDGET, int(meter.over_budget), MeteredPeer.EOS_PACKET_LIMIT, int(meter.over_limit)])
 		ok = ok and int(meter.over_budget) == 0
+	ok = _presentation_audit() and ok  # PBZ-151 (UI-10, NET-06): every role
 	_log("RESULT %s %s" % [role, "PASS" if ok else "FAIL"])
 	# Exit like the application does (App.quit_app): leave any session first (bounded), so the
 	# peer, lobby and voice resources are released before the tree goes away (Batch 06 Task 24).
@@ -333,6 +335,56 @@ func _ready() -> void:
 			await get_tree().process_frame
 	await Audio.shutdown()  # stop and release playing streams before quit
 	get_tree().quit(0 if ok else 1)
+
+
+## PBZ-151: a track left and taken up again within this time, during a recovery or with the phase
+## serial stepping back, is a flicker (a state or phase that bounced). Deliberate quick changes (a
+## match started and ended at once by a test) move the serial forward and are not.
+const MUSIC_FLICKER_MS := 3000
+## PBZ-151: this process's music choices, a change each: {track, at (ms), frozen (recovering),
+## serial (the phase machine's)}.
+var _music_changes: Array[Dictionary] = []
+
+
+func _sample_music() -> void:
+	if not _args.has("--e2e-with-app"):
+		MusicDirector.update()  # what App does every frame (headless: the choice is recorded, nothing plays)
+	var track := Audio.current_music()
+	if _music_changes.is_empty() or _music_changes[-1].track != track:
+		_music_changes.append({track = track, at = Time.get_ticks_msec(), frozen = Session.is_frozen(), serial = MatchPhases.machine.serial})
+
+
+## PBZ-151 (UI-10, NET-06): what this peer heard, for every role and its recoveries: no phase call
+## twice in one round (MatchHud.phase_call_log by the machine's round id; the HUD exists only with
+## --e2e-with-app) and no music flicker (MUSIC_FLICKER_MS; without the app this process runs
+## MusicDirector.update itself).
+func _presentation_audit() -> bool:
+	var seen := {}
+	var repeated: Array[String] = []
+	var calls: Array[String] = []
+	for call: Dictionary in MatchHud.phase_call_log:
+		var key := "%s@%d" % [call.id, int(call.round)]
+		calls.append(key)
+		if seen.has(key):
+			repeated.append(key)
+		seen[key] = true
+	var flickers: Array[String] = []
+	for i in range(2, _music_changes.size()):
+		var before: Dictionary = _music_changes[i - 2]
+		var between: Dictionary = _music_changes[i - 1]
+		var after: Dictionary = _music_changes[i]
+		var bounced: bool = between.frozen or after.frozen or int(between.serial) < int(before.serial) or int(after.serial) < int(between.serial)
+		if before.track == after.track and int(after.at) - int(between.at) < MUSIC_FLICKER_MS and bounced:
+			flickers.append("%s -> %s for %d ms%s" % [before.track, between.track, int(after.at) - int(between.at), " (recovering)" if between.frozen else ""])
+	var tracks: Array[String] = []
+	for change: Dictionary in _music_changes:
+		tracks.append("%s%s" % [change.track, "*" if change.frozen else ""])
+	var brief := 0
+	for i in range(1, _music_changes.size()):
+		brief += int(int(_music_changes[i].at) - int(_music_changes[i - 1].at) < MUSIC_FLICKER_MS)
+	_log("presentation audit: phase calls %s; music %s (* recovering; %d changes within %d ms of the last); repeated calls %s; music flickers %s"
+		% [calls, tracks, brief, MUSIC_FLICKER_MS, repeated, flickers])
+	return repeated.is_empty() and flickers.is_empty()
 
 
 func _host() -> bool:

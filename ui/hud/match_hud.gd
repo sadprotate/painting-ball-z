@@ -49,9 +49,18 @@ const COUNTDOWN_POP := 1.4
 const PHASE_CALL_PRIORITY := 30
 ## PBZ-149: how long the final results may take to arrive and still get their call.
 const CYCLE_CALL_WAIT_MS := 5000
+## PBZ-151: a phase's call only while its entry is live: within this time of the phase's start by
+## its replicated timer (a peer learning the phase later, rejoining or catching up, stays silent).
+const PHASE_CALL_WINDOW_MS := 2000.0
+const PHASE_CALL_LOG := 64
 
 var _crosshair: _Crosshair
-var _cued_serial := -1  # PBZ-149: the phase entry whose cue played
+var _cued_serial := -1  # PBZ-149: the newest phase entry seen for a cue (PBZ-151: only grows)
+## PBZ-151: phase entries that came too late or during a recovery for their call (tests, F3).
+var cues_skipped := 0
+## PBZ-151: the phase calls said in this process, newest last, at most PHASE_CALL_LOG:
+## {id, round (the machine's round id), serial} (diagnostics; the e2e presentation audit).
+static var phase_call_log: Array[Dictionary] = []
 var _cycle_call_since := -1  # PBZ-149: ms since the final results' call waits for them (-1: none)
 var _vapor: VaporOverlay
 var _prompt: Label
@@ -133,6 +142,9 @@ func _ready() -> void:
 	MatchPhases.phase_changed.connect(phase_cue)  # PBZ-149
 	MatchArena.arena_changed.connect(_sync_intro)
 	_sync_intro()
+	# PBZ-151: an entry that began just before this HUD (the phase may arrive before the session is
+	# active) still gets its call; an older one does not.
+	phase_cue(MatchPhases.phase(), PhaseMachine.Phase.NONE)
 
 
 func _process(delta: float) -> void:
@@ -208,7 +220,10 @@ func _update_countdown() -> void:
 
 
 ## PBZ-149: the countdown's sound and call for a new countdown text ("3", "2", "1", "GO!").
+## PBZ-151: none while this peer recovers (a restored countdown is shown, not counted aloud).
 func countdown_cue(text: String) -> void:
+	if Session.is_frozen():
+		return
 	if text == "GO!":
 		Audio.play(&"countdown_go", "Effects")
 		feedback.voice.say(&"call_go", AnnouncerVoice.URGENT)
@@ -218,24 +233,45 @@ func countdown_cue(text: String) -> void:
 			feedback.voice.say(StringName("call_count_" + text), AnnouncerVoice.URGENT)
 
 
-## PBZ-149: a phase's cue, once per phase entry (the machine's serial: a host change or a restore
-## that reports the same entry again says nothing).
+## PBZ-149: a phase's cue, once per phase entry. PBZ-151: entries go by the machine's serial, which
+## only grows during a match, so a host change or a restore reporting the same entry again, or an
+## older one (a new host whose replica lagged) and then that entry anew, says nothing; and only a
+## live entry is called (live_entry: not reported during this peer's recovery, and within
+## PHASE_CALL_WINDOW_MS of the phase's start).
 func phase_cue(phase: PhaseMachine.Phase, previous: PhaseMachine.Phase) -> void:
-	if MatchPhases.machine.serial == _cued_serial:
+	var serial := MatchPhases.machine.serial
+	if serial <= _cued_serial:
 		return
-	_cued_serial = MatchPhases.machine.serial
+	_cued_serial = serial
 	_cycle_call_since = -1
+	if not live_entry(MatchPhases.elapsed_ms(), Session.is_frozen()):
+		if phase in [PhaseMachine.Phase.OVERVIEW, PhaseMachine.Phase.RESULTS, PhaseMachine.Phase.SHOP, PhaseMachine.Phase.CYCLE_RESULTS]:
+			cues_skipped += 1
+		return
 	match phase:
 		PhaseMachine.Phase.OVERVIEW:
-			feedback.voice.say(round_call(), PHASE_CALL_PRIORITY)
+			_phase_call(round_call())
 		PhaseMachine.Phase.RESULTS:
 			if previous == PhaseMachine.Phase.COMBAT:  # the time ran out now, not a return into the results
 				Audio.play(&"round_end", "Effects")
-				feedback.voice.say(&"call_round_over", PHASE_CALL_PRIORITY)
+				_phase_call(&"call_round_over")
 		PhaseMachine.Phase.SHOP:
-			feedback.voice.say(&"call_upgrade_time", PHASE_CALL_PRIORITY)
+			_phase_call(&"call_upgrade_time")
 		PhaseMachine.Phase.CYCLE_RESULTS:
 			_cycle_call_since = Time.get_ticks_msec()
+
+
+func _phase_call(id: StringName) -> void:
+	feedback.voice.say(id, PHASE_CALL_PRIORITY)
+	phase_call_log.append({id = id, round = MatchPhases.machine.round_id, serial = MatchPhases.machine.serial})
+	if phase_call_log.size() > PHASE_CALL_LOG:
+		phase_call_log.pop_front()
+
+
+## PBZ-151: whether a phase entry `elapsed` ms old (NAN: not known yet, a live transition whose
+## timer is still on its way) is live for its call on a peer that is `frozen` or not.
+static func live_entry(elapsed: float, frozen: bool) -> bool:
+	return not frozen and (is_nan(elapsed) or elapsed < PHASE_CALL_WINDOW_MS)
 
 
 ## PBZ-149: the overview's call: "Endless mode!", "Final round!" for the cycle's last map, "Round
@@ -260,7 +296,7 @@ func _cycle_call() -> void:
 	if not (CycleResults.has_result() and CycleResults.is_current()):
 		return
 	_cycle_call_since = -1
-	feedback.voice.say(&"call_victory" if CycleResults.is_winner(Session.local_user_id()) else &"call_good_game", PHASE_CALL_PRIORITY)
+	_phase_call(&"call_victory" if CycleResults.is_winner(Session.local_user_id()) else &"call_good_game")
 
 
 ## "FPS: 144" / "Ping: 33 ms" lines per the Gameplay settings ("" = nothing enabled). An unmeasured

@@ -203,6 +203,7 @@ Copy `build/windows` to a scratch folder, delete `EOSSDK-Win64-Shipping.dll`, ru
 
 ## Batch 06
 - Running a probe inside an **exported** build (Task 56): release templates refuse a scene path on the command line ("compiled without support for path overrides"). Put a temporary `override.cfg` next to the exe with `[application]` `run/main_scene="res://<probe>.tscn"` (the probe must be packed, i.e. outside the export's exclude filter) and delete it after the run. Session overrides still need `-- --dev-tools`.
+- e2e harness, PBZ-151: every role ends with the presentation audit (audio.md "Phase audio and recovery"): no phase call twice in a round (with `--e2e-with-app`, which builds the HUD) and no music flicker (`presentation audit:` log line); its failure fails the role.
 - e2e harness: without `--e2e-with-app`, `session_e2e.gd` loads the match scene only for roles whose names end in a known suffix (`_play`, `_objects`, `_voice`, `_admin`, `_recover`, `_migrate`, `_cycles`, `_authz`, `_group`, `_adverse`); a new gameplay role uses one of them or runs with `--e2e-with-app`.
 - Unit: 43 tests (new `test_batch06_fixes`: chat separators, order bytes, reservation ages, client countdown, door swing redraw, menu close keys, damaged bindings, recorder under global mute, pre-roll). `test_snapshot_buffer` also checks that a stale proxy stands still.
 - Performance: `tests/probes/perf_probe.tscn` and `tests/perf_run.ps1` (STATUS.md Task 04 for usage and the baseline).

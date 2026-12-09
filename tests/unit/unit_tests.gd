@@ -17245,6 +17245,98 @@ func test_impact_effects() -> void:
 	bob.queue_free()
 
 
+## PBZ-151 (UI-10, NET-06): phase audio across recovery. Phase calls only for live entries: newer
+## than every entry seen (a lagging new host stepping a peer back and re-entering the same phase
+## says nothing again), within PHASE_CALL_WINDOW_MS of the phase's start (a peer learning the phase
+## late stays silent; a HUD built just after the entry still calls) and not while this peer
+## recovers (nor the countdown). The music is a pure choice of the session state and the match
+## phase, which a recovery leaves as they are: the same track throughout.
+func test_recovery_cues() -> void:
+	check(MatchHud.live_entry(NAN, false) and MatchHud.live_entry(300.0, false) and not MatchHud.live_entry(MatchHud.PHASE_CALL_WINDOW_MS, false)
+		and not MatchHud.live_entry(100.0, true), "recovery cues: live entries are fresh, or not yet timed, and never during this peer's recovery")
+	var m := MatchPhases.machine
+	var saved := {serial = m.serial, phase = m.phase, duration = m.duration_ms, paused = m.paused_left, ends = m.ends_at, started = m.started_at,
+		round = GameState.ids.round_in_cycle, maps = m.maps, endless = m.endless, recovery = Session.recovery.phase}
+	m.maps = 10
+	m.endless = false
+	GameState.ids.round_in_cycle = 3
+	# A paused timer gives the phase's age without a host clock (the unit tests run outside a session).
+	var at := func(serial: int, phase: PhaseMachine.Phase, age_ms: float) -> void:
+		m.serial = serial
+		m.phase = phase
+		m.duration_ms = 20000
+		m.paused_left = 20000.0 - age_ms
+	var hud := MatchHud.new()
+	add_child(hud)
+	var voice := hud.feedback.voice
+	var heard := func(serial: int, phase: PhaseMachine.Phase, previous: PhaseMachine.Phase, age_ms: float) -> StringName:
+		voice.reset()
+		at.call(serial, phase, age_ms)
+		var before := voice.played.size()
+		hud.phase_cue(phase, previous)
+		return voice.played[-1] if voice.played.size() > before else &""
+	var shop: StringName = heard.call(910010, PhaseMachine.Phase.SHOP, PhaseMachine.Phase.RESULTS, 120.0)
+	var back: StringName = heard.call(910009, PhaseMachine.Phase.RESULTS, PhaseMachine.Phase.SHOP, 300.0)
+	var anew: StringName = heard.call(910010, PhaseMachine.Phase.SHOP, PhaseMachine.Phase.RESULTS, 80.0)
+	var skipped := hud.cues_skipped
+	var late: StringName = heard.call(910011, PhaseMachine.Phase.OVERVIEW, PhaseMachine.Phase.SHOP, 5000.0)
+	var fresh: StringName = heard.call(910012, PhaseMachine.Phase.OVERVIEW, PhaseMachine.Phase.SHOP, 400.0)
+	Session.recovery.phase = RecoveryState.Phase.RESTORING
+	var restoring: StringName = heard.call(910013, PhaseMachine.Phase.SHOP, PhaseMachine.Phase.RESULTS, 50.0)
+	voice.reset()
+	var ticks: Variant = Audio._last_played.get(&"countdown_tick", -1)
+	hud.countdown_cue("2")
+	var counted: bool = voice.speaking != &"" or Audio._last_played.get(&"countdown_tick", -1) != ticks
+	Session.recovery.phase = saved.recovery
+	check(shop == &"call_upgrade_time" and back == &"" and anew == &"" and late == &"" and hud.cues_skipped == skipped + 2
+		and fresh == &"call_round_4" and restoring == &"" and not counted,
+		"recovery cues: an entry called once even when a new host steps back and enters it anew; a late or recovering entry silent, the countdown too (%s)" % [[shop, back, anew, late, fresh, restoring, counted]])
+	hud.queue_free()
+	# A HUD built just after an entry (the phase arriving before the session is active) still calls it.
+	at.call(910020, PhaseMachine.Phase.OVERVIEW, 500.0)
+	var just := MatchHud.new()
+	add_child(just)
+	var caught: StringName = just.feedback.voice.speaking
+	just.queue_free()
+	at.call(910021, PhaseMachine.Phase.OVERVIEW, 8000.0)
+	var later := MatchHud.new()
+	add_child(later)
+	var missed: StringName = later.feedback.voice.speaking
+	later.queue_free()
+	check(caught == &"call_round_4" and missed == &"",
+		"recovery cues: a HUD built just after the overview began calls it, one built long after does not (%s, %s)" % [caught, missed])
+	# The music follows the session state and the phase, which every recovery phase leaves alone.
+	var tracks: Array[StringName] = []
+	for phase: RecoveryState.Phase in [RecoveryState.Phase.NONE, RecoveryState.Phase.INTERRUPTED, RecoveryState.Phase.HOST_MIGRATION,
+			RecoveryState.Phase.RESTORING, RecoveryState.Phase.RECONNECTING, RecoveryState.Phase.SYNCING, RecoveryState.Phase.NONE]:
+		Session.recovery.phase = phase
+		tracks.append(MusicDirector.track_for(Session.State.ACTIVE, PhaseMachine.Phase.COMBAT, 7))
+	Session.recovery.phase = saved.recovery
+	var sequence: Array[StringName] = []
+	for step: Array in [[Session.State.LOBBY, PhaseMachine.Phase.NONE], [Session.State.LOADING, PhaseMachine.Phase.LOADING],
+			[Session.State.ACTIVE, PhaseMachine.Phase.OVERVIEW], [Session.State.ACTIVE, PhaseMachine.Phase.COUNTDOWN],
+			[Session.State.ACTIVE, PhaseMachine.Phase.COMBAT], [Session.State.ACTIVE, PhaseMachine.Phase.RESULTS],
+			[Session.State.ACTIVE, PhaseMachine.Phase.SHOP], [Session.State.ACTIVE, PhaseMachine.Phase.OVERVIEW],
+			[Session.State.ACTIVE, PhaseMachine.Phase.CYCLE_RESULTS], [Session.State.ACTIVE, PhaseMachine.Phase.ENDLESS],
+			[Session.State.LOBBY, PhaseMachine.Phase.NONE], [Session.State.MAIN_MENU, PhaseMachine.Phase.NONE]]:
+		var track := MusicDirector.track_for(step[0], step[1], 1)
+		if sequence.is_empty() or sequence[-1] != track:
+			sequence.append(track)
+	var expected: Array[StringName] = [&"lobby_music", &"cinematic_music", &"combat_music_b", &"round_results_music", &"shop_music",
+		&"cinematic_music", &"victory_music", &"endless_music", &"lobby_music", &"menu_music"]
+	check(tracks.all(func(t: StringName) -> bool: return t == tracks[0]) and tracks[0] == &"combat_music_b" and sequence == expected,
+		"recovery cues: one track through every recovery phase; a session's tracks follow its phases, one change each (%s)" % [sequence])
+	m.serial = saved.serial
+	m.phase = saved.phase
+	m.duration_ms = saved.duration
+	m.paused_left = saved.paused
+	m.ends_at = saved.ends
+	m.started_at = saved.started
+	m.maps = saved.maps
+	m.endless = saved.endless
+	GameState.ids.round_in_cycle = saved.round
+
+
 ## PBZ-150 (UI-09, UI-12): audio routing, volumes and positional voice limits. The announcer speaks
 ## on its own bus with its own visible volume in Settings > Audio; every library sound has a voice
 ## category with a limit and a rank. At a category's limit a nearer sound replaces the farthest (the

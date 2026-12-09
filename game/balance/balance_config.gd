@@ -719,6 +719,8 @@ func validate() -> PackedStringArray:
 		errors.append("money_limit out of range")
 	if decal_fade_end_seconds < decal_hold_seconds:
 		errors.append("decal fade ends before the hold")
+	if decal_budgets.size() != 3 or Array(decal_budgets).any(func(n: int) -> bool: return n < 1 or n > 4096):
+		errors.append("decal_budgets needs three budgets (low, medium, high) between 1 and 4096")
 	if co2_puff_seconds <= 0.0 or co2_puff_intensity > 1.0 or co2_cloud_max > 1.0:
 		errors.append("CO2 puff duration must be positive, puff and cloud intensities at most 1")
 	if not is_finite(projectile_radius) or projectile_radius < 0.0 or projectile_radius > 0.1:

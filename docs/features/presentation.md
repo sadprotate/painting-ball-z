@@ -344,12 +344,57 @@ Flame height (share of the character's height), width, sparkle count and glow ra
 
 **Outstanding checks:** PBZ-136: the GPU look of the cloud, rings, frost and pad glow, and the overlay's readability in play, are NOT RUN (headless only); feel HUMAN TEST REQUIRED (UI-08, EQ-08).
 
+## Paint trails and splats (PBZ-137)
+
+**Purpose (GAME.md §4.1 "visible projectiles", §13.1, GEN-16, PERF-03):** paintballs leave a readable streak in flight, colourful splats on the scenery where they land and small splats on the characters they hit; everything fades within about 60 s from bounded pools. Presentation only: projectile results, scoring and collision never read it, and evicting a splat changes nothing in play.
+
+**Trails (`PaintballView`, child `Trails`):** a second MultiMesh beside the balls (one instance per ball, `MAX_BALLS`), each a quad from where the ball was `TRAIL_MS` 40 ms earlier on its current leg to the ball (`trail`, `trail_transform`), at most `MAX_TRAIL_M` 1.6 m. The tail never reaches behind the leg's start, so a trail never crosses a portal or starts behind the muzzle. `paint_trail.gdshader` (unshaded) turns each quad about its axis to face the camera, tapers it toward the tail and fades it there and at its sides, in the ball's colour at `TRAIL_ALPHA` 0.8. Cost: one extra draw for every ball in flight.
+
+**Scenery splats (`PaintMarks`, `game/combat/paint_marks.gd`):**
+- A fixed pool of splat quads in one MultiMesh under the match world, made with the paintball view (`Projectiles.view()`, `Projectiles.marks()`).
+- The pool size is the decal budget of the current `graphics/effects` level (`BalanceConfig.decal_budgets` low/medium/high, 256/512/1024 today; validated: three budgets of 1 to 4096). When it is full the oldest splat is replaced (ring order).
+- A splat stays fully visible for `decal_hold_seconds` (30), fades out (updated every 0.1 s) until `decal_fade_end_seconds` (60) and then its slot is hidden.
+- Each splat lies on the surface (`LIFT` 8 mm above it, a fraction more for each newer one so overlapping splats don't fight for depth), facing out along the surface normal, 0.34 to 0.52 m across. Its turn, size and shape come from a hash of the shot's key, so every peer draws the same splat.
+- `paint_splat.gdshader`: an irregular blob with rounded spikes and up to four droplets, a darker rim and a wet highlight; toon lighting; no depth writes.
+- Where splats come from: `PaintballView.landed` (a drawn ball ending on world geometry, with the hit's normal and body), or a host result of kind world that ends a ball still drawn here (`Projectiles._splat_at`: a short ray through the host's contact point finds the surface).
+- Only static scenery takes paint (`PaintMarks.paintable`): not moving platforms and other animated bodies (`AnimatableBody3D`), not collapsing tiles (meta `collapse_tile`), not bodies with meta `no_paint`. A splat there would float when the body moves.
+- `Projectiles._reset` clears the pool with every new arena (`MatchArena.arena_replaced`), a host change and the end of the match. The pool is freed with the world.
+
+**Character splats (`CharacterPaint`, `game/combat/character_paint.gd`, a child of the hit character made on first use):**
+- A host hit result (`Projectiles._on_shot_result`) leaves a 0.12 to 0.18 m splat in the shooter's colour on the hit character's rig mesh nearest the contact point (`nearest_part`: visible meshes, never the first-person view model). It faces out from that part and follows it as the rig animates.
+- It copies the part's render layers, so the owner's own hidden body keeps its splats out of the first-person view.
+- At most `MAX_SPLATS` 6 per character, the oldest going first. They fade on the same hold and end times and are all removed when the character is eliminated or respawns.
+- Same shader, with the colour and shape seed as instance uniforms (`tint`, `seed`).
+
+**Tests:**
+- Unit `test_paint_trails_and_splats`:
+  - trails: 0.3 m 10 ms after the muzzle, 1.2 m at 30 m/s along the flight, capped at 1.6 m at 60 m/s;
+  - pool: budgets 256/512/1024 by effects level; 300 splats keep the 256 newest, the oldest slot replaced; a splat lies 8 mm above its surface facing out; full at 15 s, half faded midway through the fade, gone after 60 s; the same transform for the same shot in two pools; out-of-range budgets refused;
+  - surfaces: static bodies only (moving bodies, collapse tiles and characters refused);
+  - in a generated arena, a ball dropped onto the ground through `Projectiles` leaves one splat on it with the ground's normal, and a reset clears it;
+  - characters: a head hit lands on the head part with its layers; 6 splats at most; another player's elimination keeps them, the character's own removes them all.
+- Compile 297/297.
+- E2E `fire` ENet pair PASS: after all fire phases, the 1232 host results on the scenery left 1232 splats on the host, 512 drawn at the end (the medium budget, the oldest replaced); the longest frame while firing was 12 ms.
+
+**Implementation notes:**
+- The dummy renderer used by headless runs cannot read MultiMesh instance data back, so `PaintMarks` and `PaintballView` keep the drawn transforms and colours on the CPU (`splat`, `drawn_transform`, `trail_transform`). Tests read those.
+- The PBZ-158 profile measures the cost of maximum fire rate with full pools.
+
+**Decisions:** PBZ-137:
+- Splats are MultiMesh quads with a procedural shader instead of `Decal` nodes. A full high budget (1024) would exceed the clustered renderer's element limit and cost per-pixel cluster work. One pooled draw per frame bounds the cost at the price of splats not wrapping around edges.
+- Splats skip moving and collapsing bodies rather than following them.
+- The splat shape is seeded by the shot, so peers match.
+- Character splats are a small per-character set parented to body meshes and cleared at elimination: "preferably characters where feasible" without an unbounded cost.
+
+**Outstanding checks:** PBZ-137: the GPU look of trails and splats (readability, shader compilation on the GPU, sorting against other transparent effects), and frame time with full pools under eight-player maximum fire, are NOT RUN here (headless only; PBZ-158 profiles the load). Look HUMAN TEST REQUIRED (GEN-16, PERF-03).
+
 ## Asset provenance
 
 | Asset | Origin | Licence |
 | --- | --- | --- |
 | `game/look/*.gdshader`, biome palettes (`BiomeLooks`) | Written for Painting Ball Z during PBZ-083 (no external sources, no textures) | Project-owned |
 | `game/look/toon_character.gdshader`, `game/player/model/*` (character and equipment meshes, colours) | Written for Painting Ball Z during PBZ-133 after the owner's character and equipment concept sheets (procedural geometry; no external sources, no textures) | Project-owned |
+| `paint_trail.gdshader`, `paint_splat.gdshader`, `PaintMarks`, `CharacterPaint` (paint trails and splats) | Written for Painting Ball Z during PBZ-137 (procedural shaders and geometry; no external sources) | Project-owned |
 | `VaporOverlay`, the vapour cloud, air rings, frost puff and pad glow (`MovementEffects`, `GeneratedArena.set_refill_glow`) | Written for Painting Ball Z during PBZ-136 (procedural drawing and particles; no external sources) | Project-owned |
 | `MarkerModel.build_pod`, the pod reload animation (`ProceduralHumanoidRig`) | Written for Painting Ball Z during PBZ-135 (procedural geometry; no external sources) | Project-owned |
 | `game/player/motion_fx.gdshader`, `MovementEffects`, `EliminationPop` (movement and elimination effects, speed lines) | Written for Painting Ball Z during PBZ-134 (procedural particles and drawing; no external sources, no textures) | Project-owned |

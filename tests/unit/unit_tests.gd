@@ -15345,3 +15345,125 @@ func test_vapor_and_refill() -> void:
 	await get_tree().physics_frame
 	Session._reset_session()
 	Groups._reset()
+
+
+## PBZ-137 (GEN-16, PERF-03; presentation.md "Paint trails and splats"): each drawn ball has a streak
+## from where it was 40 ms earlier on its leg (capped, never behind the muzzle); a ball ending on the
+## scenery leaves a splat on the surface through Projectiles (static bodies only); the splat pool is
+## bounded by the effects level's decal budget, replaces the oldest when full, holds, fades and empties
+## on the configured times, is the same on every peer for the same shot and is cleared with a new
+## arena; hits leave a few splats on the character's body parts that go at its elimination.
+func test_paint_trails_and_splats() -> void:
+	var cfg := Balance.active()
+	# Trails.
+	var view := PaintballView.new()
+	view.add_ball(1000.0, Vector3.ZERO, Vector3(30, 0, 0), Vector3.ZERO, Vector3.ZERO, Color.RED, "a/1")
+	view.add_ball(1000.0, Vector3(0, 0, 5), Vector3(60, 0, 0), Vector3.ZERO, Vector3.ZERO, Color.BLUE, "a/2")
+	var young := view.trail_transform(0, 1010.0)
+	var slow := view.trail_transform(0, 1200.0)
+	var fast := view.trail_transform(1, 1200.0)
+	view.update_instances(1200.0)
+	var slow_ok := absf(slow.basis.y.length() - 1.2) < 0.01 and slow.basis.y.normalized().dot(Vector3.RIGHT) > 0.999 \
+		and slow.origin.distance_to(Vector3(6.0 - 0.6, 0, 0)) < 0.01
+	check(absf(young.basis.y.length() - 0.3) < 0.01 and slow_ok and absf(fast.basis.y.length() - PaintballView.MAX_TRAIL_M) < 0.01
+		and view.trails.multimesh.visible_instance_count == 2,
+		"paint: each ball streaks behind it: 1.2 m at 30 m/s, %.2f m 10 ms after the muzzle, capped at %.1f m at 60 m/s, in its colour"
+		% [young.basis.y.length(), PaintballView.MAX_TRAIL_M])
+	view.free()
+	# The pool: budgets per effects level, the oldest replaced, hold and fade, the same splat for a shot.
+	var budgets := []
+	for level: String in ["low", "medium", "high"]:
+		var probe := PaintMarks.new()
+		probe.configure(cfg, level)
+		budgets.append(probe.budget)
+		probe.free()
+	var pool := PaintMarks.new()
+	pool.configure(cfg, "low")
+	for i in pool.budget + 44:
+		pool.add_splat(Vector3(i * 0.01, 0, 0), Vector3.UP, Color.RED, "p1/%d" % i, float(i) * 0.01)
+	var replaced := pool.splat(0)
+	var lifted: Transform3D = replaced.transform
+	var on_surface := lifted.basis.z.is_equal_approx(Vector3.UP) and lifted.origin.y > 0.0 and lifted.origin.y < 0.012 \
+		and lifted.basis.x.length() >= PaintMarks.SIZE_MIN - 0.001 and lifted.basis.x.length() <= PaintMarks.SIZE_MAX + 0.001
+	var bounded := pool.active() == pool.budget and pool.added == pool.budget + 44 and is_equal_approx(float(replaced.born), float(pool.budget) * 0.01)
+	pool.update_fade(cfg.decal_hold_seconds * 0.5)
+	var held: bool = pool.splat(100).color.a == 1.0
+	pool.update_fade(lerpf(cfg.decal_hold_seconds, cfg.decal_fade_end_seconds, 0.5) + 1.0)
+	var half := absf(float(pool.splat(100).color.a) - 0.5) < 0.05
+	pool.update_fade(cfg.decal_fade_end_seconds + 4.0)
+	var gone := pool.active() == 0 and pool.splat(100).is_empty() and pool.drawn_transform(100).basis.determinant() == 0.0
+	var twin := PaintMarks.new()
+	twin.configure(cfg, "low")
+	var other := PaintMarks.new()
+	other.configure(cfg, "low")
+	twin.add_splat(Vector3(1, 2, 3), Vector3(0, 0, 1), Color.RED, "p2/7", 0.0)
+	other.add_splat(Vector3(1, 2, 3), Vector3(0, 0, 1), Color.RED, "p2/7", 0.0)
+	var same: bool = twin.splat(0).transform == other.splat(0).transform
+	check(budgets == [cfg.decal_budgets[0], cfg.decal_budgets[1], cfg.decal_budgets[2]] and bounded and on_surface and held and half and gone and same,
+		"paint: splat pool %s by effects level; the oldest replaced when full (%s); a splat lies on its surface (%s); full for %.0f s, half faded midway (%s), gone after %.0f s (%s); the same splat for the same shot on every peer (%s)"
+		% [str(budgets), bounded, on_surface, cfg.decal_hold_seconds, half, cfg.decal_fade_end_seconds, gone, same])
+	pool.free()
+	twin.free()
+	other.free()
+	var wrong := cfg.duplicate() as BalanceConfig
+	wrong.decal_budgets = PackedInt32Array([256, 0, 9000])
+	check(Array(wrong.validate()).any(func(e: String) -> bool: return e.begins_with("decal_budgets")), "paint: decal budgets out of range are refused")
+	# Paintable surfaces.
+	var bodies := [StaticBody3D.new(), AnimatableBody3D.new(), StaticBody3D.new(), CharacterBody3D.new()]
+	(bodies[2] as Node).set_meta(&"collapse_tile", 0)
+	var paintable := bodies.map(func(b: Object) -> bool: return PaintMarks.paintable(b))
+	for b: Node in bodies:
+		b.free()
+	check(paintable == [true, false, false, false], "paint: splats on static scenery only, not moving bodies, collapsing tiles or characters (%s)" % str(paintable))
+	# Through Projectiles in a generated arena: a ball fired at the ground leaves one splat on it.
+	_groups_lobby(["host", "p2"])
+	Groups.colors["p2"] = 1
+	var result := ArenaGenerator.standard().generate(GenDescriptor.create(5200, 2))
+	var arena := (load(GeneratedArena.SCENE) as PackedScene).instantiate() as GeneratedArena
+	var why := "generation: %s" % result.error if not result.ok() else arena.setup(result.descriptor, result.definition, result.summary())
+	if why != "":
+		check(false, "paint: arena %s" % why)
+		arena.free()
+		return
+	add_child(arena)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var v := Projectiles.view()
+	var marks := Projectiles.marks()
+	var spawn := arena.spawn_transform(0).origin
+	var space := arena.get_world_3d().direct_space_state
+	var down := space.intersect_ray(PhysicsRayQueryParameters3D.create(spawn + Vector3.UP * 2.0, spawn + Vector3.DOWN * 5.0, PlayerCharacter.WORLD_LAYER))
+	var start := Session.host_msec() if is_finite(Session.host_msec()) else 0.0
+	v.add_ball(start, spawn + Vector3.UP * 1.5, Vector3(0, -20, 0), Vector3.ZERO, Vector3.ZERO, Color.GREEN, "p2/9")
+	v.step(space, start + 500.0)
+	var landed: bool = marks != null and marks.active() == 1 and not down.is_empty() and PaintMarks.paintable(down.collider) \
+		and marks.splat(0).transform.origin.distance_to(down.position) < 0.05 and marks.splat(0).transform.basis.z.dot(down.normal) > 0.99
+	Projectiles._reset()
+	check(landed and marks.active() == 0 and v.count() == 0,
+		"paint: a ball reaching the ground leaves one splat on it through Projectiles (%s); a reset (new arena) clears the paint" % landed)
+	# Characters: splats on the hit body part, bounded, gone at the elimination.
+	var remote := (load("res://game/player/player.tscn") as PackedScene).instantiate() as PlayerCharacter
+	remote.setup("p2", false)
+	add_child(remote)
+	await get_tree().process_frame
+	var paint := CharacterPaint.of(remote)
+	var rig := remote.rig as ProceduralHumanoidRig
+	var head := rig._head.global_position
+	var first := paint.add_hit(head + Vector3(0, 0, -0.2), Color.RED, "host/1")
+	var on_head := first != null and first.get_parent() is MeshInstance3D and (first.get_parent() as Node3D).global_position.distance_to(head) < 0.3 \
+		and first.layers == (first.get_parent() as MeshInstance3D).layers and first.global_position.distance_to(head) < 0.4
+	for i in 8:
+		paint.add_hit(remote.global_position + Vector3(0, 1.0, -0.1), Color.RED, "host/%d" % (i + 2))
+	var capped := paint.count() == CharacterPaint.MAX_SPLATS
+	paint._on_eliminated("host", "p2", &"hits", 1)
+	var kept := paint.count() == CharacterPaint.MAX_SPLATS
+	paint._on_eliminated("p2", "host", &"hits", 2)
+	check(on_head and capped and kept and paint.count() == 0,
+		"paint: a hit leaves a splat on the character's nearest body part (%s), at most %d (%s), all gone at its elimination"
+		% [on_head, CharacterPaint.MAX_SPLATS, capped])
+	remote.queue_free()
+	arena.queue_free()
+	await get_tree().process_frame
+	await get_tree().physics_frame
+	Session._reset_session()
+	Groups._reset()

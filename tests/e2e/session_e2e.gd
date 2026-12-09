@@ -3958,6 +3958,12 @@ func _host_fire() -> bool:
 		var left := _ammo_left(phase)
 		if exact > 0 and not await _step("%s: %s left on the host" % [name, str(left)], func() -> bool:
 				return Markers.ammo_of(client).to_wire().slice(0, 5) == left and Markers.ammo_of(mine).to_wire().slice(0, 5) == left and Markers.local_ammo.to_wire().slice(0, 5) == left, 2): return false
+	# PBZ-137 (GEN-16): the balls that ended on the scenery here left splats, never more than the budget.
+	var marks := Projectiles.marks()
+	var world_hits := int(ended.get("world", 0))
+	if not await _step("paint: %d host results on the scenery; %d splats left here, %d drawn now (budget %d)"
+			% [world_hits, marks.added if marks != null else -1, marks.active() if marks != null else -1, marks.budget if marks != null else -1], func() -> bool:
+			return marks != null and (world_hits == 0 or marks.added > 0) and marks.active() <= marks.budget, 1): return false
 	# PBZ-033: reloading (both players at once).
 	if not await _host_reload(me, mine, client, stamps, refused): return false
 	# PBZ-034: a respawn refill while the client fires and reloads.

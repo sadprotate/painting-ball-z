@@ -82,6 +82,8 @@ var _misses_out: Dictionary = {}  # host: user id -> miss results for that shoot
 var _send_accum := 0.0
 var _flights: Array[ProjectileFlight] = []  # host, oldest first
 var _view: PaintballView
+## PBZ-137: this peer's splats on the scenery (PaintMarks), made with the view.
+var _marks: PaintMarks
 var _config := PlayerConfig.load_default()  # every stickman shares the default proportions
 
 
@@ -107,6 +109,8 @@ func _reset() -> void:
 	_misses_out.clear()
 	if is_instance_valid(_view):
 		_view.clear()
+	if is_instance_valid(_marks):
+		_marks.clear()  # PBZ-137: paint of the old arena
 
 
 func _on_state(state: Session.State) -> void:
@@ -198,7 +202,21 @@ func view() -> PaintballView:
 	_view.world = world
 	_view.lifetime_ms = Balance.active().projectile_lifetime * 1000.0
 	world.add_child(_view)
+	_marks = PaintMarks.new()  # PBZ-137
+	world.add_child(_marks)
+	_view.landed.connect(_on_landed)
 	return _view
+
+
+## PBZ-137: this peer's splats on the scenery (null before the first ball of the match world).
+func marks() -> PaintMarks:
+	return _marks if is_instance_valid(_marks) and _marks.is_inside_tree() else null
+
+
+## PBZ-137: a drawn ball ended on world geometry: a splat on static scenery.
+func _on_landed(point: Vector3, normal: Vector3, color: Color, key: String, collider: Object) -> void:
+	if is_instance_valid(_marks) and PaintMarks.paintable(collider):
+		_marks.add_splat(point, normal, color, key)
 
 
 ## Paint colour of a player's balls: the team colour, the FFA player colour, else the default.
@@ -250,13 +268,31 @@ func _on_remote_shot(user: String, shot: Dictionary) -> void:
 
 
 func _on_shot_result(user: String, seq: int, result: Dictionary) -> void:
+	var key := "%s/%d" % [user, seq & 0xFFFF]
+	var point: Variant = result.get("point")
 	if is_instance_valid(_view):
-		_view.end_ball("%s/%d" % [user, seq & 0xFFFF])
+		# PBZ-137: a world result that ends a ball still drawn here (it arrived before the ball reached
+		# the surface on this peer) leaves the splat at the host's contact point.
+		var heading := _view.heading(key, Session.host_msec())
+		if _view.end_ball(key) and int(result.get("kind", -1)) == ProjectileFlight.Kind.WORLD and point is Vector3 and heading != Vector3.ZERO:
+			_splat_at(point, heading, paint_color(user), key)
 	# PBZ-134: the character a ball hit flinches away from the impact (every peer gets every hit).
 	var target := WorldSync.players.get(str(result.get("target", ""))) as PlayerCharacter
-	var point: Variant = result.get("point")
 	if target != null and target.rig != null and point is Vector3:
 		target.rig.play_action(&"hit", point)
+		CharacterPaint.of(target).add_hit(point, paint_color(user), key)  # PBZ-137
+
+
+## PBZ-137: a splat where a ball flying along `heading` met the surface at `point` (its normal and
+## body found by a short ray through the point).
+func _splat_at(point: Vector3, heading: Vector3, color: Color, key: String) -> void:
+	var world := WorldSync.world
+	if not is_instance_valid(_marks) or world == null or not world.is_inside_tree():
+		return
+	var query := PhysicsRayQueryParameters3D.create(point - heading * 0.3, point + heading * 0.3, PlayerCharacter.WORLD_LAYER)
+	var hit := world.get_world_3d().direct_space_state.intersect_ray(query)
+	if not hit.is_empty() and PaintMarks.paintable(hit.collider):
+		_marks.add_splat(hit.position, hit.normal, color, key)
 
 
 # --- Host -------------------------------------------------------------------------------------

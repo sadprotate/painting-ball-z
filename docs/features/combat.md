@@ -317,7 +317,7 @@ Long real falls through generated arenas, hazards and portals: M05/M06 tasks (la
 - **The hazard kind is the cause.** Later lethal surfaces need only a `HazardKit` kind, an entry in `HAZARD_REASONS`, `ENVIRONMENTAL_CAUSES` and `CAUSES`, and a notice place. The unit test checks that they stay in step.
 - **"RING OUT" for every credited environmental kill** in the feedback stream and ledger. A cause-specific kill feed belongs to PBZ-148.
 
-**Outstanding:** lava death effect and sound (PBZ-180, M09 audio), the kill feed's cause wording (PBZ-148); the fairness of the 0.3 m lethal height in play: HUMAN TEST REQUIRED; real EOS: HUMAN TEST REQUIRED.
+**Outstanding:** lava death sound (M09 audio; the lava look is PBZ-180), the kill feed's cause wording (PBZ-148); the fairness of the 0.3 m lethal height in play: HUMAN TEST REQUIRED; real EOS: HUMAN TEST REQUIRED.
 
 ## Score events (PBZ-050)
 

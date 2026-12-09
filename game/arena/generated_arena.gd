@@ -7,30 +7,35 @@ extends MatchWorld
 ##   - "Look": the biome's environment, sun and outline (ArenaLook, PBZ-083);
 ##   - "Terrain": render meshes and collision of the terrain pieces (TerrainBuilder, PBZ-078);
 ##   - "Hazards": one lava surface per lethal record (HazardKit, PBZ-084; no collision: the ground
-##     below carries players; contact eliminates through lethal_hazard, PBZ-099; the final lava look
-##     PBZ-180);
+##     below carries players; contact eliminates through lethal_hazard, PBZ-099; PBZ-180: molten
+##     paint-lava, FeatureLooks);
 ##   - "Features" (PBZ-094): one WaterVolume per water basin (FeatureKit; its box on the environment
 ##     layer, sampled by MovementEnvironment like every water area) with its water surface; ice
-##     sheets and basin rims are terrain pieces (slippery surface "ice", stone rims);
+##     sheets and basin rims are terrain pieces (slippery surface "ice", stone rims); wind zones,
+##     fans and launch pads (PBZ-095/096) with their finished looks (PBZ-180, FeatureLooks);
 ##   - "Platforms" (PBZ-097): one MovingPlatform per platform record, in record order (its index is
 ##     the rider reference of player states), following the arena clock;
 ##   - "Portals" (PBZ-100, PBZ-103): the portal network (PortalNetwork: frames and link transforms)
 ##     and its PortalViews: each pocket lined with a surface showing the view through the portal or
-##     its group's colour (portal_surface.gdshader; final look PBZ-180); the frames are terrain pieces;
+##     its group's colour (portal_surface.gdshader); the frames are terrain pieces, each trimmed with a
+##     glowing border in the group's colour (PBZ-180, "Trim_<id>");
 ##   - "Objectives" (PBZ-105): one node "Zone_<id>" per scoring zone (ObjectiveKit), in record
-##     order: a ring projected on the ground over the zone's disc and a faint upright wall around
-##     its cylinder (development look until PBZ-180), shown while the zone is active
+##     order: a dashed ring projected on the ground over the zone's disc, an upright wall around its
+##     cylinder fading upward and lamps on its rim (PBZ-180), shown while the zone is active
 ##     (set_zone_active; at build time its activation at the combat phase's start);
 ##   - "Loot" (PBZ-109): one node "Loot_<id>" per loot item (LootKit), in record order, standing on its
-##     point: a gold coin (loose pickup), a chest, a locker, a small glowing pouch (hidden stash: a
-##     faint light, its subtle clue) or a large glowing chest (parkour treasure), without collision
-##     (walking over the item collects it, LootPickups; development look until PBZ-180); shown until
-##     collected (show_loot);
+##     point: turning gold coins (loose pickup), a chest, a locker, a small pouch with a faint glow
+##     (hidden stash: its subtle clue) or a large golden chest with gems and a glow (parkour
+##     treasure), without collision (walking over the item collects it, LootPickups; models PBZ-180,
+##     FeatureLooks); shown until collected (show_loot);
 ##   - "SpawnPoints": one Marker3D per spawn slot in slot order, facing the main area (PBZ-085);
 ##   - "RefillZones": the gas refill station of every slot (Area3D, group "refill_zone", meta
 ##     `spawn_slot`, its box; geometric checks only, so monitoring is off);
-##   - "SpawnPads": a projected ring marking each station on the ground (development look until
-##     PBZ-139/PBZ-180);
+##   - "SpawnPads": a projected ring marking each station on the ground, glowing while a player
+##     refills (PBZ-136);
+##   - "Stations" (PBZ-180): the gas rack beside each spawn ("Station<k>", in slot order);
+##   - "Dressing" (PBZ-180): the set dressing (ArenaDressing: scatter props, backdrop, void mist),
+##     cosmetic only and outside the arena's signature;
 ## and the elimination boundary (`playable_bounds` = the definition's bounds) and gravity
 ## multiplier. Everything is seed-derived and identical on every peer; nothing here is networked.
 ## Teardown is freeing the node: meshes, shapes and bodies belong to it (only the biome materials
@@ -39,8 +44,6 @@ extends MatchWorld
 const SCENE := "res://world/generated/generated_arena.tscn"
 ## Lava surfaces sit this far above their ground (no z-fighting with the floor below).
 const LAVA_LIFT := 0.02
-const LAVA_COLOUR := Color(1.0, 0.36, 0.06)
-const LAVA_GLOW := Color(1.0, 0.28, 0.02)
 const PAD_COLOUR := Color(0.2, 0.85, 0.9, 0.75)
 ## PBZ-136: the pad's colour at full glow (over 1: a bright HDR glow under the bloom setting).
 const PAD_GLOW := Color(0.7, 1.6, 1.7, 1.0)
@@ -48,18 +51,14 @@ const PAD_GLOW := Color(0.7, 1.6, 1.7, 1.0)
 const PAD_HEIGHT := 0.6
 const PAD_DEPTH := 1.2
 
-## PBZ-105 objective zones (development look until PBZ-180): the ground ring and the faint wall.
+## PBZ-105 objective zones: the ground ring and the wall (its fade: FeatureLooks.zone_wall_fade).
 const ZONE_RING_COLOUR := Color(1.0, 0.82, 0.12, 0.9)
-const ZONE_WALL_COLOUR := Color(1.0, 0.86, 0.2, 0.14)
+const ZONE_WALL_COLOUR := Color(1.0, 0.86, 0.2, 0.3)
 ## PBZ-107: a moving hill's next location (preview) at this share of the markers' transparency.
 const ZONE_PREVIEW_ALPHA := 0.4
 
-## PBZ-109 loot (development look until PBZ-180): gold, chest wood, locker metal, stash cloth; the
-## lights of stashes (a faint clue) and treasures.
+## PBZ-109 loot: the lights of stashes (a faint clue) and treasures (models: FeatureLooks).
 const LOOT_GOLD := Color(1.0, 0.78, 0.18)
-const LOOT_WOOD := Color(0.52, 0.31, 0.14)
-const LOOT_METAL := Color(0.36, 0.45, 0.58)
-const LOOT_CLOTH := Color(0.42, 0.3, 0.5)
 const STASH_LIGHT := 0.25
 const TREASURE_LIGHT := 1.2
 
@@ -67,27 +66,21 @@ const TREASURE_LIGHT := 1.2
 const PORTAL_HUE := 0.78
 const PORTAL_HUE_STEP := 0.29
 
-## Water surface (development look until PBZ-180).
-const WATER_COLOUR := Color(0.22, 0.6, 0.95, 0.6)
-const WATER_GLOW := Color(0.05, 0.2, 0.35)
-## Airflow of wind zones and fans (development look until PBZ-180): a faint unshaded box and, for
-## wind, flat arrows on the ground pointing downwind.
-const AIRFLOW_COLOUR := Color(0.9, 0.96, 1.0, 0.1)
-const ARROW_COLOUR := Color(0.95, 0.98, 1.0, 0.55)
-const ARROW_SIZE := Vector3(1.2, 1.6, 0.03)
+## PBZ-180 wind zones: chevrons on the ground pointing downwind (their colour, lift and count).
+const WIND_CHEVRONS := Color(0.95, 0.98, 1.0, 0.5)
 const ARROW_LIFT := 0.08
-## PBZ-096 pads: an arrow on the pad pointing at the target and a ring around the landing point.
-const PAD_ARROW_LIFT := 0.02
-const LANDING_RING := Vector2(1.1, 1.4)
+## PBZ-096 pads: chevrons on the pad toward the target and a target ring at the landing point
+## (PBZ-180 looks).
+const PAD_ARROW_LIFT := 0.055
+const PAD_CHEVRONS := Color(0.55, 1.0, 0.85, 0.85)
+const LANDING_RADIUS := 1.5
 const LANDING_LIFT := 0.04
+## PBZ-180: the refill station's gas rack beside each spawn, in the spawn's frame (m: right, down,
+## back) and turned to face it.
+const STATION_OFFSET := Vector3(1.3, -0.05, 0.35)
 
-static var _lava_material: StandardMaterial3D
-static var _water_material: StandardMaterial3D
-static var _airflow_material: StandardMaterial3D
-static var _arrow_material: StandardMaterial3D
 static var _pad_texture: GradientTexture2D
 static var _zone_material: StandardMaterial3D
-static var _loot_materials: Dictionary = {}
 
 ## The resolved descriptor and definition this arena was built from.
 var descriptor: GenDescriptor
@@ -149,6 +142,8 @@ func setup(arena_descriptor: GenDescriptor, arena_definition: Dictionary, summar
 	loot = definition.get("loot", LootKit.none())
 	add_child(_loot_nodes(loot))
 	_spawn_nodes(definition["spawns"])
+	var request := descriptor.request_bytes() if descriptor != null else var_to_bytes(definition.get("bounds"))
+	add_child(ArenaDressing.build(definition, request, float(GraphicsSettings.effects().get("decor", 1.0))))
 	set_meta(&"arena_stats", {pieces = pieces.size(), hazards = hazards.size(), features = features.size(), spawns = spawn_points_count(),
 		zones = (objectives["zones"] as Array).size(), loot = (loot["items"] as Array).size()})
 	build_usec = Time.get_ticks_usec() - started
@@ -252,7 +247,7 @@ func _hazard_nodes(records: Array) -> Node3D:
 		var surface := MeshInstance3D.new()
 		surface.name = "Lava_%s" % str(record["id"])
 		surface.mesh = mesh
-		surface.material_override = lava_material()
+		surface.material_override = FeatureLooks.lava_material()
 		surface.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		surface.set_meta(&"hazard_id", str(record["id"]))
 		root.add_child(surface)
@@ -279,7 +274,7 @@ func _feature_nodes(records: Array) -> Node3D:
 		plane.size = Vector2(size.x, size.z)
 		surface.mesh = plane
 		surface.position = Vector3.UP * size.y * 0.5
-		surface.material_override = water_material()
+		surface.material_override = FeatureLooks.water_material(Vector2(size.x, size.z))
 		surface.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		volume.add_child(surface)
 		root.add_child(volume)
@@ -297,6 +292,7 @@ func _platform_nodes(records: Array, materials: Dictionary) -> Node3D:
 	platforms.clear()
 	for record: Dictionary in FeatureKit.of_kind(records, "platform"):
 		var body := MovingPlatform.build(record, platforms.size(), materials.get(GenPlatformStage.MATERIAL))
+		body.add_child(FeatureLooks.platform_trim(record["size"]))  # PBZ-180
 		platforms.append(body)
 		root.add_child(body)
 	return root
@@ -320,6 +316,7 @@ func _bridge_nodes(records: Array, materials: Dictionary) -> Node3D:
 	bridges.clear()
 	for record: Dictionary in FeatureKit.of_kind(records, "collapse"):
 		var bridge := CollapseBridge.build(record, bridges.size(), materials.get(GenCollapseStage.MATERIAL))
+		bridge.dress()  # PBZ-180: cracks and the falling debris
 		bridges.append(bridge)
 		root.add_child(bridge)
 	return root
@@ -339,7 +336,14 @@ func _portal_nodes(net: PortalNetwork) -> PortalViews:
 	for g in groups.size():
 		for i: int in groups[g]:
 			colours[i] = Color.from_hsv(fposmod(PORTAL_HUE + g * PORTAL_HUE_STEP, 1.0), 0.7, 1.0)
-	return PortalViews.build(net, colours)
+	var views := PortalViews.build(net, colours)
+	for i in net.size():  # PBZ-180: a glowing border around each opening
+		var trim := FeatureLooks.portal_trim(net.records[i]["size"], colours[i])
+		trim.name = "Trim_%s" % str(net.records[i]["id"])
+		trim.transform = net.frames[i]
+		trim.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		views.add_child(trim)
+	return views
 
 
 ## PBZ-100: the arena's portal network.
@@ -348,8 +352,8 @@ func portal_network() -> PortalNetwork:
 
 
 ## PBZ-096: the LaunchPad trigger of a pad record ("Pad_<id>": its box, the record's launch as
-## local direction and speed) with an arrow on the pad and a ring at the landing point
-## (development look until PBZ-180).
+## local direction and speed) with its model, chevrons toward the target ("Arrow") and a target ring
+## at the landing point ("Landing"; PBZ-180 looks).
 func _pad_node(record: Dictionary) -> LaunchPad:
 	var size: Vector3 = record["size"]
 	var launch: Vector3 = record["launch"]
@@ -364,24 +368,15 @@ func _pad_node(record: Dictionary) -> LaunchPad:
 	box.size = size
 	shape.shape = box
 	pad.add_child(shape)
-	var arrow_mesh := PrismMesh.new()
-	arrow_mesh.size = ARROW_SIZE
-	var arrow := MeshInstance3D.new()
-	arrow.name = "Arrow"
-	arrow.mesh = arrow_mesh
-	arrow.material_override = arrow_material()
-	arrow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	arrow.transform = Transform3D(Basis(Vector3.RIGHT, -PI * 0.5), Vector3(0.0, -size.y * 0.5 + PAD_ARROW_LIFT, 0.0))
+	pad.add_child(FeatureLooks.pad_model(size))
+	# Chevrons on the pad running toward the target (the horizontal launch heading).
+	var heading := pad.transform.basis.inverse() * Vector3(launch.x, 0.0, launch.z)
+	var yaw := atan2(-heading.x, -heading.z) if Vector2(heading.x, heading.z).length() > 0.01 else 0.0
+	var width := minf(size.x, size.z) * 0.8
+	var arrow := FeatureLooks.chevrons("Arrow", Vector2(width * 0.7, width), PAD_CHEVRONS, 2.0, 1.4)
+	arrow.transform = Transform3D(Basis(Vector3.UP, yaw), Vector3(0.0, -size.y * 0.5 + PAD_ARROW_LIFT, 0.0)) * arrow.transform
 	pad.add_child(arrow)
-	var ring_mesh := TorusMesh.new()
-	ring_mesh.inner_radius = LANDING_RING.x
-	ring_mesh.outer_radius = LANDING_RING.y
-	var ring := MeshInstance3D.new()
-	ring.name = "Landing"
-	ring.mesh = ring_mesh
-	ring.material_override = arrow_material()
-	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	ring.scale = Vector3(1.0, 0.05, 1.0)
+	var ring := FeatureLooks.landing_target(LANDING_RADIUS)
 	ring.top_level = true
 	ring.position = (record["target"] as Vector3) + Vector3.UP * LANDING_LIFT
 	pad.add_child(ring)
@@ -394,7 +389,8 @@ static func arena_airflow(records: Array) -> Array:
 
 
 ## PBZ-095: the ForceVolume of a wind zone or fan record ("Wind_<id>", "Fan_<id>") with its box,
-## direction and strength, and its development look.
+## direction and strength, and its look (PBZ-180): streaks flowing with the air ("Airflow"), chevrons
+## on the ground downwind ("Arrow<k>", wind) or the turning rotor at its base ("Rotor", fan).
 func _airflow_node(record: Dictionary) -> ForceVolume:
 	var size: Vector3 = record["size"]
 	var fan := str(record["kind"]) == "fan"
@@ -410,25 +406,14 @@ func _airflow_node(record: Dictionary) -> ForceVolume:
 	box.size = size
 	shape.shape = box
 	volume.add_child(shape)
-	var look := MeshInstance3D.new()
-	look.name = "Airflow"
-	var box_mesh := BoxMesh.new()
-	box_mesh.size = size
-	look.mesh = box_mesh
-	look.material_override = airflow_material()
-	look.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	volume.add_child(look)
-	if not fan:
-		# Arrows lying on the ground along the zone's axis, pointing downwind (local -z).
-		var arrow_mesh := PrismMesh.new()
-		arrow_mesh.size = ARROW_SIZE
+	volume.add_child(FeatureLooks.airflow_streaks(size, volume.direction, float(GraphicsSettings.effects().get("decor", 1.0))))
+	if fan:
+		volume.add_child(FeatureLooks.fan_rotor(size))
+	else:
+		# Chevrons lying on the ground along the zone's axis, running downwind (local -z).
 		for k in 3:
-			var arrow := MeshInstance3D.new()
-			arrow.name = "Arrow%d" % k
-			arrow.mesh = arrow_mesh
-			arrow.material_override = arrow_material()
-			arrow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			arrow.transform = Transform3D(Basis(Vector3.RIGHT, -PI * 0.5), Vector3(0.0, -size.y * 0.5 + ARROW_LIFT, size.z * (k - 1) * 0.3))
+			var arrow := FeatureLooks.chevrons("Arrow%d" % k, Vector2(minf(size.x * 0.6, 2.4), size.z * 0.28), WIND_CHEVRONS, 2.0, 1.0)
+			arrow.transform = Transform3D(Basis.IDENTITY, Vector3(0.0, -size.y * 0.5 + ARROW_LIFT, size.z * (k - 1) * 0.3)) * arrow.transform
 			volume.add_child(arrow)
 	return volume
 
@@ -448,7 +433,7 @@ func _objective_nodes(record: Dictionary) -> Node3D:
 		var ring := Decal.new()
 		ring.name = "Ring"
 		ring.size = Vector3(radius * 2.0, top - bottom, radius * 2.0)
-		ring.texture_albedo = pad_texture()
+		ring.texture_albedo = FeatureLooks.zone_ring_texture()
 		ring.modulate = ZONE_RING_COLOUR
 		ring.cull_mask = TerrainBuilder.RENDER_LAYER  # the ground only, never characters standing in it
 		node.add_child(ring)
@@ -466,6 +451,9 @@ func _objective_nodes(record: Dictionary) -> Node3D:
 		wall.material_override = zone_material().duplicate()  # PBZ-106: tinted per zone (Objectives)
 		wall.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.add_child(wall)
+		var lamps := FeatureLooks.zone_lamps(radius, c.y - node.position.y)  # PBZ-180
+		(lamps.get_node("Lights") as MeshInstance3D).material_override = (lamps.get_node("Lights") as MeshInstance3D).material_override.duplicate()
+		node.add_child(lamps)
 		node.visible = ObjectiveKit.active(record, zone, 0.0)
 		holder.add_child(node)
 	return holder
@@ -499,6 +487,12 @@ func show_zone(index: int, on: bool, tint: Color, preview := false) -> void:
 	var wall := node.get_node_or_null("Wall") as MeshInstance3D
 	if wall != null and wall.material_override is StandardMaterial3D:
 		(wall.material_override as StandardMaterial3D).albedo_color = Color(tint, ZONE_WALL_COLOUR.a * faint)
+	var lamps := node.get_node_or_null("Lamps") as Node3D
+	if lamps != null:  # PBZ-180: lit in the zone's tint; a preview shows no lamps
+		lamps.visible = not preview
+		var lights := lamps.get_node_or_null("Lights") as MeshInstance3D
+		if lights != null and lights.material_override is StandardMaterial3D:
+			(lights.material_override as StandardMaterial3D).albedo_color = Color(tint, 1.0)
 
 
 ## PBZ-109: the arena's loot record (LootKit).
@@ -521,53 +515,13 @@ func _loot_nodes(record: Dictionary) -> Node3D:
 		node.name = "Loot_%s" % entry["id"]
 		node.position = entry["point"]
 		var kind := str(entry["kind"])
-		match kind:
-			"loose":
-				var coin := CylinderMesh.new()
-				coin.top_radius = 0.2
-				coin.bottom_radius = 0.2
-				coin.height = 0.06
-				coin.radial_segments = 20
-				coin.rings = 1
-				for k in 2:
-					var piece := _loot_mesh(coin, "gold", Vector3(0.0, 0.42 + 0.1 * k, 0.0))
-					piece.rotation = Vector3(PI / 2.0, 0.6 * k, 0.0)
-					node.add_child(piece)
-			"chest", "treasure":
-				var scale := 1.3 if kind == "treasure" else 1.0
-				var box := BoxMesh.new()
-				box.size = Vector3(0.9, 0.55, 0.6) * scale
-				node.add_child(_loot_mesh(box, "gold" if kind == "treasure" else "wood", Vector3(0.0, 0.275 * scale, 0.0)))
-				var band := BoxMesh.new()
-				band.size = Vector3(0.94, 0.08, 0.64) * scale
-				node.add_child(_loot_mesh(band, "wood" if kind == "treasure" else "gold", Vector3(0.0, 0.5 * scale, 0.0)))
-				if kind == "treasure":
-					node.add_child(_loot_light(TREASURE_LIGHT, 4.0, 0.9))
-			"locker":
-				var body := BoxMesh.new()
-				body.size = Vector3(0.6, 1.5, 0.5)
-				node.add_child(_loot_mesh(body, "metal", Vector3(0.0, 0.75, 0.0)))
-				var handle := BoxMesh.new()
-				handle.size = Vector3(0.06, 0.3, 0.06)
-				node.add_child(_loot_mesh(handle, "gold", Vector3(0.18, 0.85, 0.28)))
-			"stash":
-				var pouch := SphereMesh.new()
-				pouch.radius = 0.25
-				pouch.height = 0.38
-				pouch.radial_segments = 12
-				pouch.rings = 6
-				node.add_child(_loot_mesh(pouch, "cloth", Vector3(0.0, 0.19, 0.0)))
-				node.add_child(_loot_light(STASH_LIGHT, 2.0, 0.4))
+		node.add_child(FeatureLooks.loot_model(kind))
+		if kind == "treasure":
+			node.add_child(_loot_light(TREASURE_LIGHT, 4.0, 0.9))
+		elif kind == "stash":
+			node.add_child(_loot_light(STASH_LIGHT, 2.0, 0.4))
 		holder.add_child(node)
 	return holder
-
-
-static func _loot_mesh(mesh: Mesh, look: String, at: Vector3) -> MeshInstance3D:
-	var part := MeshInstance3D.new()
-	part.mesh = mesh
-	part.position = at
-	part.material_override = loot_material(look)
-	return part
 
 
 static func _loot_light(energy: float, reach: float, height: float) -> OmniLight3D:
@@ -578,21 +532,6 @@ static func _loot_light(energy: float, reach: float, height: float) -> OmniLight
 	light.position = Vector3(0.0, height, 0.0)
 	light.shadow_enabled = false
 	return light
-
-
-## PBZ-109: the shared loot materials ("gold", "wood", "metal", "cloth").
-static func loot_material(look: String) -> StandardMaterial3D:
-	if not _loot_materials.has(look):
-		var m := StandardMaterial3D.new()
-		m.albedo_color = {"gold": LOOT_GOLD, "wood": LOOT_WOOD, "metal": LOOT_METAL, "cloth": LOOT_CLOTH}.get(look, LOOT_GOLD)
-		if look == "gold":
-			m.metallic = 0.8
-			m.roughness = 0.3
-			m.emission_enabled = true
-			m.emission = LOOT_GOLD
-			m.emission_energy_multiplier = 0.35
-		_loot_materials[look] = m
-	return _loot_materials[look]
 
 
 ## PBZ-136 (MatchWorld.set_refill_glow): the spawn pad between its resting colour and PAD_GLOW.
@@ -609,6 +548,8 @@ func _spawn_nodes(records: Array) -> void:
 	zones.name = "RefillZones"
 	var pads := Node3D.new()
 	pads.name = "SpawnPads"
+	var stations := Node3D.new()
+	stations.name = "Stations"
 	spawn_views.clear()
 	for record: Dictionary in records:
 		var k := int(record["slot"])
@@ -642,10 +583,15 @@ func _spawn_nodes(records: Array) -> void:
 		pad.modulate = PAD_COLOUR
 		pad.cull_mask = TerrainBuilder.RENDER_LAYER  # the ground only, never characters standing on it
 		pads.add_child(pad)
+		var station := FeatureLooks.refill_station()  # PBZ-180: the gas rack beside the spawn
+		station.name = "Station%d" % (k + 1)
+		station.transform = marker.transform * Transform3D(Basis(Vector3.UP, PI * 0.5), STATION_OFFSET)
+		stations.add_child(station)
 		spawn_views.append(record["view"])
 	add_child(points)
 	add_child(zones)
 	add_child(pads)
+	add_child(stations)
 
 
 ## PBZ-099: the lethal record whose volume holds the feet at `pos` (HazardKit.lethal_at: from the
@@ -654,59 +600,14 @@ func lethal_hazard(pos: Vector3) -> Dictionary:
 	return HazardKit.lethal_at(hazards, pos)
 
 
-## The shared lava look (development look until PBZ-180): bright paint-lava that glows.
-static func lava_material() -> StandardMaterial3D:
-	if _lava_material == null:
-		_lava_material = StandardMaterial3D.new()
-		_lava_material.albedo_color = LAVA_COLOUR
-		_lava_material.emission_enabled = true
-		_lava_material.emission = LAVA_GLOW
-		_lava_material.emission_energy_multiplier = 1.6
-		_lava_material.roughness = 0.35
-		_lava_material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	return _lava_material
-
-
-static func water_material() -> StandardMaterial3D:
-	if _water_material == null:
-		_water_material = StandardMaterial3D.new()
-		_water_material.albedo_color = WATER_COLOUR
-		_water_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		_water_material.emission_enabled = true
-		_water_material.emission = WATER_GLOW
-		_water_material.roughness = 0.08
-		_water_material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	return _water_material
-
-
-## Shared airflow box material (wind zones and fans).
-static func airflow_material() -> StandardMaterial3D:
-	if _airflow_material == null:
-		_airflow_material = StandardMaterial3D.new()
-		_airflow_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_airflow_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		_airflow_material.albedo_color = AIRFLOW_COLOUR
-		_airflow_material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	return _airflow_material
-
-
-## Shared wind arrow material.
-static func arrow_material() -> StandardMaterial3D:
-	if _arrow_material == null:
-		_arrow_material = StandardMaterial3D.new()
-		_arrow_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_arrow_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		_arrow_material.albedo_color = ARROW_COLOUR
-	return _arrow_material
-
-
-## PBZ-105: the shared faint wall of the objective zones.
+## PBZ-105: the shared wall of the objective zones (PBZ-180: fading upward, FeatureLooks).
 static func zone_material() -> StandardMaterial3D:
 	if _zone_material == null:
 		_zone_material = StandardMaterial3D.new()
 		_zone_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		_zone_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		_zone_material.albedo_color = ZONE_WALL_COLOUR
+		_zone_material.albedo_texture = FeatureLooks.zone_wall_fade()
 		_zone_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	return _zone_material
 

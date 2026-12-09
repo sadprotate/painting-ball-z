@@ -227,7 +227,7 @@ PBZ-080:
 - Lava density (`lava_chance`, `lava_max_pools`) is a balance value in the generation profile; pool geometry constants are generator constants (generator version), as for topologies.
 - Lethal volumes are data with exact semantics (prism, 0.3 m above the surface) shared by generator and runtime through `HazardKit`, so spawn and objective placement can avoid exactly what kills.
 
-**Outstanding checks:** the final lava look and the void presentation (PBZ-180; a development lava look since PBZ-088), hazard density and pool size: HUMAN TEST REQUIRED.
+**Outstanding checks:** the GPU look of the lava and void mist (PBZ-180, presentation.md "Environment art"), hazard density and pool size: HUMAN TEST REQUIRED.
 
 ## Ice and water (PBZ-094)
 
@@ -266,7 +266,7 @@ Shapes and clearances are generator constants (generator version), as for lava.
 **Spawns:** every spawn site keeps `FEATURE_CLEARANCE` 2 m beyond each feature's reach (basins counted with their rim and steps), so nobody respawns on ice, in water or on a rim, or (PBZ-095) in wind or on a fan (`GenSpawnStage`).
 
 **Runtime:**
-- `GeneratedArena` (node "Features") builds one `WaterVolume` per basin, with the box of `FeatureKit.water_transform` on the environment layer and a translucent water surface (development look until PBZ-180).
+- `GeneratedArena` (node "Features") builds one `WaterVolume` per basin, with the box of `FeatureKit.water_transform` on the environment layer and its toon water surface with ripples and edge foam (PBZ-180, presentation.md "Environment art").
 - `MovementEnvironment.sample` treats it like every water area (PBZ-022), for the owner's simulation and for the host's check alike. In water the gait and accelerations are × `water_movement_factor`; drag, the sink limit and swim jumps apply. There is no drowning and no damage.
 - Ice works through the terrain's surface meta, read by `MovementEnvironment.surface_below`.
 - Everything is static map content: it is in the signed definition, generated identically or received with the host's layout, and has no mutable state, replication or recovery of its own.
@@ -295,7 +295,7 @@ Shapes and clearances are generator constants (generator version), as for lava.
 - **Densities.** The densities are provisional generation-profile values, with more ice in snow arenas (ART_DIRECTION.md: ice kits for snowy worlds).
 
 **Outstanding:**
-- The finished ice and water look, splashes and sounds (PBZ-180, M09 audio).
+- The water look is done (PBZ-180); splashes and sounds (M09 audio).
 - Routes over the features' tags for objectives and loot (later M06 tasks).
 - Feel of ice and water in play: HUMAN TEST REQUIRED.
 - Real EOS: HUMAN TEST REQUIRED.
@@ -328,7 +328,7 @@ Shapes and clearances are generator constants (generator version), as for lava.
 **Spawns:** spawn stations keep `FEATURE_CLEARANCE` 2 m beyond each zone's and fan's reach, like every feature: nobody respawns in wind or on a fan.
 
 **Runtime:**
-- `GeneratedArena` builds one `ForceVolume` per record ("Wind_<id>", "Fan_<id>"). It has the record's box (`airflow_transform`), local direction (FORWARD or UP), strength and kind (presentation). The look is a faint unshaded box; wind zones also get three flat arrows on the ground pointing downwind (development look until PBZ-180).
+- `GeneratedArena` builds one `ForceVolume` per record ("Wind_<id>", "Fan_<id>"). It has the record's box (`airflow_transform`), local direction (FORWARD or UP), strength and kind (presentation). The look (PBZ-180, presentation.md "Environment art"): streaks flowing with the air through the box ("Airflow"); wind zones also get three chevron strips on the ground running downwind ("Arrow<k>"), fans a turning rotor at their base ("Rotor").
 - `MovementEnvironment.sample` sums the acceleration for the owner's simulation and the host's check alike (PBZ-022):
   - horizontal airflow always (ground braking cancels most of it when standing);
   - vertical airflow in the air or when it exceeds gravity (never, for generated fans).
@@ -356,7 +356,7 @@ Shapes and clearances are generator constants (generator version), as for lava.
 - **Densities and shares.** The densities and the wind and fan shares are provisional generation values (BALANCE.md §9).
 
 **Outstanding:**
-- Finished wind and fan look (streaks, rotor, particles) and their sounds (PBZ-180, M09 audio).
+- The wind and fan look is done (PBZ-180); their sounds (M09 audio).
 - Feel of wind and fans in play: HUMAN TEST REQUIRED.
 - Host acceptance of generated airflow is covered by the shared sampling and the PBZ-022 ENet test on the graybox. A real client crossing a generated zone over ENet and real EOS: HUMAN TEST REQUIRED.
 
@@ -450,7 +450,7 @@ Shapes and clearances are generator constants (generator version), as for lava.
 
 **Runtime:**
 - `GeneratedArena` builds one `LaunchPad` per record ("Pad_<id>"): the trigger box, direction = the record's launch in the pad's frame, speed = its length.
-- The look: an arrow on the pad pointing at the target, and a flat ring around the landing point (development look until PBZ-180).
+- The look (PBZ-180): a metal pad with a glowing core, chevrons ("Arrow") running toward the target and a pulsing target ring ("Landing") at the landing point.
 - Entering the trigger replaces the velocity once per entry and emits `launched` (PBZ-022). The flight is predictable: a character entering anywhere in the trigger lands within the trigger's half side of the target.
 - The host's existing pad search (`WorldSync._pad_launch_near`, `MovementEnvironment.pads_near` within `PAD_REACH`) allows the launch velocity. Pads are static map content with no state of their own to replicate or recover.
 
@@ -482,7 +482,7 @@ Shapes and clearances are generator constants (generator version), as for lava.
 - **Densities.** The densities are provisional (BALANCE.md §9).
 
 **Outstanding:**
-- Finished pad look and launch sound (PBZ-180, M09 audio).
+- The pad look is done (PBZ-180); the launch sound (M09 audio).
 - Feel of pads in play: HUMAN TEST REQUIRED.
 - Real EOS: HUMAN TEST REQUIRED.
 
@@ -524,7 +524,7 @@ Shapes and clearances are generator constants (generator version), as for lava.
 **Motion (`FeatureKit`):** with period = 2 × (move + dwell) and u = (t + offset) mod period, the platform rests at `from` for the dwell, moves to `to` (progress 0.5 − 0.5 cos(π u / move)), rests, and moves back. `platform_velocity` is the exact derivative; the peak speed is in the middle of each move. Negative times work (the overview counts up to 0).
 
 **Runtime:**
-- `GeneratedArena` builds one `MovingPlatform` per record ("Platform_<id>" under "Platforms"): a box collider on the world layer and its slab mesh, with its origin at the top centre (development look until PBZ-180).
+- `GeneratedArena` builds one `MovingPlatform` per record ("Platform_<id>" under "Platforms"): a box collider on the world layer and its slab mesh, with its origin at the top centre, and its glowing trim and hover thrusters ("Trim", PBZ-180).
 - Every physics frame it moves to `platform_top(record, t)` at the arena clock t (`arena_seconds()`, or a test clock) and keeps that t (`last_t`). As a synchronised AnimatableBody3D it carries the characters standing on it and pushes those in its way.
 - Paintballs hit it like any world surface; it is never damaged.
 - Nothing about a platform is replicated or recovered: its place follows from the record and the arena clock, which holds during a recovery freeze and continues after a host change.
@@ -562,7 +562,7 @@ Shapes and clearances are generator constants (generator version), as for lava.
 - **Densities.** Provisional (BALANCE.md §9).
 
 **Outstanding:**
-- Finished platform look and motion sound (PBZ-180, M09 audio).
+- The platform look is done (PBZ-180); the motion sound (M09 audio).
 - Feel of platforms in play: HUMAN TEST REQUIRED.
 - Real EOS: HUMAN TEST REQUIRED.
 
@@ -653,12 +653,12 @@ Shapes and clearances are generator constants (generator version), as for lava.
 - **Bridges between docks, not loose platforms.** A collapse bridge spans the same kind of gap as a moving platform, so the same dock, end-gap and swept-volume checks prove it. An optional route that gives way never strands anyone: both docks keep a way back.
 - **Triggers are the only state.** A scheduled bridge is a function of the arena clock, like a platform. A breaking tile needs one number, its trigger time on the arena clock, decided by the host from players' feet. Times rather than states make recovery exact: a new host restores and breaks tiles at the same moments, never twice.
 - **Feet, not contacts.** The host triggers from each player's position and grounded flag, the same data it validates, rather than physics contacts that remote proxies do not produce.
-- **Shake, not crack.** The warning is a visible shake of the tile (development look until PBZ-180), long enough to step off at walking speed: the probe crosses a whole bridge without falling.
+- **Shake, not crack.** The warning is a visible shake of the cracked tile (cracks since PBZ-180), long enough to step off at walking speed: the probe crosses a whole bridge without falling.
 - **Unstable ground.** Crumbling tiles never count as stable ground for fall attribution (BALANCE.md §7.1), because they can give way under a victim who was pushed onto them.
 - **Densities and timings.** Provisional (BALANCE.md §9).
 
 **Outstanding:**
-- Finished bridge look (tile cracks, debris) and crumbling sounds (PBZ-180, M09 audio).
+- The bridge look (tile cracks, dust where a tile drops) is done (PBZ-180); crumbling sounds (M09 audio).
 - Feel of the warning and the reset in play: HUMAN TEST REQUIRED.
 - Real EOS: HUMAN TEST REQUIRED.
 
@@ -750,7 +750,7 @@ PBZ-104 adds `portal_heavy_chance` and `portal_heavy_groups` ("Routes through po
 
 **Outstanding:**
 - Traversal of players (PBZ-101, movement.md "Portal traversal") and paintballs (PBZ-102, combat.md "Portals"): implemented.
-- Views through portals: implemented (PBZ-103, "Portal views"); the final look of frames and surfaces: PBZ-180.
+- Views through portals: implemented (PBZ-103, "Portal views"); the frames' glowing trim: PBZ-180.
 - Portal-heavy layouts and spawn paths with portals: implemented (PBZ-104, "Routes through portals"); no plinths on slopes.
 - Readability of the frames in play: HUMAN TEST REQUIRED.
 
@@ -817,7 +817,7 @@ So the image maps onto the opening one to one, exactly for any eye in front of i
 
 **Outstanding:**
 - GPU look and cost: views through rotated and elevated exits, the rim, the swirl surfaces, the pass-through moment, the self view, cost per level with several visible portals. NOT RUN (headless only; screenshot review and PERF-02 measurement with PBZ-158).
-- Final look of frames and surfaces: PBZ-180.
+- The frames' glowing trim in the group's colour is done (PBZ-180, "Portals/Trim_<id>"); its GPU look: HUMAN TEST REQUIRED.
 - A player's body crossing the plane shows inside the opening until it traverses (the part past the plane is not drawn at the exit). Accepted: one frame or so.
 - Readability and feel of portal views in play: HUMAN TEST REQUIRED.
 
@@ -924,7 +924,7 @@ Then per portal: usable ground in front of it ("portal<k> has no usable ground i
 - **Fewer zones than drawn.** The zones placed are kept: a sequential or multiple draw with one zone becomes a single hill, with none a combat-only arena; the note says "(drawn …)". Objectives never reject a candidate (except an exhausted work budget, like every stage).
 - Note: "objectives: sequential, 3 zones of 3.7 m (1 elevated; walk,baseline,walk), 1309 sites".
 
-**Arena markers (development look until PBZ-180):** `Objectives/Zone_<id>` per zone, in record order: a soft gold ring projected on the ground over the disc (the station pads' texture, ground only) and a faint unshaded wall around the cylinder without caps. A zone's marker is shown while it is active; at build time its activation at the combat phase's start (a sequential hill shows its first location). `set_zone_active(id, on)` switches it; at run time `show_zone(index, on, tint, preview)` shows, tints and previews it (objectives.md, PBZ-106 and PBZ-107). The HUD's objective status is PBZ-130.
+**Arena markers:** `Objectives/Zone_<id>` per zone, in record order: a dashed gold ring projected on the ground over the disc (ground only), an unshaded wall around the cylinder without caps fading upward, and six lamps on the rim lit in the zone's tint (PBZ-180; hidden on a preview). A zone's marker is shown while it is active; at build time its activation at the combat phase's start (a sequential hill shows its first location). `set_zone_active(id, on)` switches it; at run time `show_zone(index, on, tint, preview)` shows, tints and previews it (objectives.md, PBZ-106 and PBZ-107). The HUD's objective status is PBZ-130.
 
 **Measured (development PC, shared with a running game):**
 - `tools/gen_sweep.gd --seeds=300` (default profile): 300 generated, no fallback or failure, 3 rejected candidates (all topology: islands extent); objectives none 95, single 92, sequential 65, multiple 48 (weights 35/30/20/15), 4 arenas with fewer zones than drawn; 402 zones, 62 elevated, 5 on skilled or upgrade routes; the stage costs 2 498 work units per accepted arena on average (spawns 54 357; budget 1 000 000); time per arena mean 400 ms, 95th percentile 1.14 s, worst 2.84 s (seed 237), on the shared PC under varying load. Timed apart on the five slowest seeds, the stage adds 0–120 ms (seed 294: 560 ms with it, 440 ms without; seeds 237 and 230 equal within noise).
@@ -949,7 +949,7 @@ Then per portal: usable ground in front of it ("portal<k> has no usable ground i
 - **The profile holds `multiple_zone_count` as [least, most]:** a `Vector2i` made the profile digest unencodable and every request invalid (found by the first sweep).
 
 **Outstanding:**
-- The HUD (PBZ-130), the final zone look (PBZ-180), recovery of objective state (PBZ-114).
+- The HUD (PBZ-130), recovery of objective state (PBZ-114); the zone look is done (PBZ-180).
 - Zones in play (readability of rings and walls, elevated and difficult zones, radius per player count): HUMAN TEST REQUIRED; the markers' GPU look NOT RUN (headless only).
 
 ## Loot (PBZ-109)
@@ -984,7 +984,7 @@ Validation refuses a treasure chance outside 0–1, stashes or chests outside 0�
 - **Never rejects** a candidate (except an exhausted work budget, like every stage); an arena with no site has no loot.
 - Note: "loot: 3 items worth 120 of 130 (0 treasure, 1 stash, 0 chest, 1 locker, 1 loose; 1498 sites, 3 hard, 0 covered)" (seed 5000, two players: the 10 left is less than a loose pickup).
 
-**Arena (development look until PBZ-180):** `Loot/Loot_<id>` per item, in record order, without collision: two gold coins (loose), a wooden chest with a gold band, a blue-grey locker, a small cloth pouch with a faint gold light (the stash's subtle clue: 0.25 energy, 2 m) or a large gold chest with a bright light (the treasure: 1.2 energy, 4 m). Lights cast no shadows. `show_loot(index, on)` hides a collected item (LootPickups).
+**Arena:** `Loot/Loot_<id>` per item, in record order, without collision (models PBZ-180, `FeatureLooks.loot_model`): two turning gold coins (loose), a wooden chest with a round lid, gold bands and a lock, a metal locker with vents and a gold handle, a cloth pouch tied with a gold band and a faint gold light (the stash's subtle clue: 0.25 energy, 2 m) or a large golden chest with gems and a bright light (the treasure: 1.2 energy, 4 m). Lights cast no shadows. `show_loot(index, on)` hides a collected item (LootPickups).
 
 **Measured (development PC, shared with a running game):**
 - `tools/gen_sweep.gd --seeds=200` (default profile): 200 generated, no fallback or failure; every arena has loot; 1 643 items: loose 1 208, chest 113, locker 78, stash 154, treasure 90; 44 770 of a 46 160 budget placed (97.0 %); 43 arenas with a special item without a fitting site, its value paid out as loose pickups (in an 80-seed probe all 17 such items were treasures: arenas without raised or difficult ground). The stage costs 23 832 work units per accepted arena on average (spawns 50 349; budget 1 000 000); time per arena mean 394 ms, 95th percentile 1.08 s (the objective sweep of PBZ-105: 400 ms and 1.14 s on the same shared PC, so no measurable change).
@@ -1009,7 +1009,7 @@ Validation refuses a treasure chance outside 0–1, stashes or chests outside 0�
 - **New profile keys change every arena.** The loot keys enter the generation profile's digest, which is part of the request bytes keying every stream, so each seed now yields a different arena than before PBZ-109 (as with every generation task's new keys; the generator version stays 1 until the first distributed build). Seed numbers quoted in earlier sections describe the arenas of their time; the tests search their seeds afresh. The new arenas exposed an over-strict check in `test_gen_pads` (a circle around a moving platform's path middle instead of its swept path; corrected).
 
 **Outstanding:**
-- Final loot models and materials (PBZ-180), pickup effects and sounds and a possible audio clue for stashes (PBZ-148), the HUD's loot notices (PBZ-130).
+- Pickup effects and sounds and a possible audio clue for stashes (PBZ-148), the HUD's loot notices (PBZ-130); the loot models are done (PBZ-180).
 - Covered sites are rare (none on many arenas), so most stashes lie on the outskirts: revisit after playtests if they are too easy to find.
 - Loot placement in play (finding hidden stashes, parkour treasures worth the climb, the amount per player count): HUMAN TEST REQUIRED; the items' GPU look NOT RUN (headless only).
 
@@ -1049,11 +1049,13 @@ Validation refuses a treasure chance outside 0–1, stashes or chests outside 0�
 | --- | --- |
 | `Look` | `ArenaLook.build(biome, extent)`: environment, sun, outline (extent: the terrain's larger horizontal size) |
 | `Terrain` | `TerrainBuilder.build(terrain, ArenaLook.materials(biome))`: meshes per material and chunk, one body per surface, one shape per piece |
-| `Hazards` | one flat mesh per lava record (`Lava_<id>`, 2 cm above its surface, the footprint triangulated, a shared glowing paint-lava material, no shadow, meta `hazard_id`); no collision (the ground below carries players; contact resolution PBZ-099, final look PBZ-180) |
+| `Hazards` | one flat mesh per lava record (`Lava_<id>`, 2 cm above its surface, the footprint triangulated, a shared molten paint-lava shader, `FeatureLooks.lava_material`, no shadow, meta `hazard_id`); no collision (the ground below carries players; contact resolution PBZ-099) |
 | `SpawnPoints` | `Spawn<k+1>` Marker3D per slot: position and yaw of the record (facing the main area) |
 | `RefillZones` | `RefillZone<k+1>` Area3D per slot: group `refill_zone`, meta `spawn_slot` = k, the record's box (4 × 3 × 4 m); monitoring and monitorable off (refills are geometric checks, `MatchWorld.in_refill_zone`) |
 | `Objectives` | PBZ-105: `Zone_<id>` per objective zone: a gold ring decal over its disc (ground only) and a faint wall around its cylinder, shown while the zone is active ("Objective zones") |
-| `SpawnPads` | `Pad<k+1>` Decal per station: a soft cyan ring projected onto the ground only (`cull_mask` = `TerrainBuilder.RENDER_LAYER`, a render layer every terrain mesh also has), never onto characters; development look until PBZ-139/PBZ-180 |
+| `SpawnPads` | `Pad<k+1>` Decal per station: a soft cyan ring projected onto the ground only (`cull_mask` = `TerrainBuilder.RENDER_LAYER`, a render layer every terrain mesh also has), never onto characters; glowing while a player refills (PBZ-136) |
+| `Stations` | `Station<k+1>` per slot: the gas rack beside the spawn (PBZ-180, `FeatureLooks.refill_station`), no collision |
+| `Dressing` | the set dressing (PBZ-180, `ArenaDressing`: scatter, backdrop, void mist), no collision, outside the signature |
 `playable_bounds` = the definition's bounds (the elimination boundary, PBZ-084), `gravity_multiplier` = its `gravity` (PBZ-093), `hazards` = the lethal records for the runtime, `spawn_views` = the respawn view positions; `respawn_view(k)` looks from the slot's view at the chest (`GenSpawnStage.VIEW_TARGET` 1.2 m above the ground; hand-made maps: 4.5 m behind and 2.5 m above the spawn, `MatchWorld.respawn_view`), for the countdown presentation (PBZ-139). `describe()` ("rocky temple · 76.5 m · seed 0000-0000-0080C"), `generation_summary` (`GenResult.summary()`), `build_usec`, meta `arena_stats`.
 
 **Loading (`ArenaLoader`, a Node the world loader adds):** `start(record)` with an arena record (`MatchArena.current_arena()`: serial, round, scene, descriptor, match). With a descriptor: `ArenaGenerator.standard()` (created on the main thread) runs on a `WorkerThreadPool` task, reproducing a resolved descriptor or generating a request; the generator touches only its own data. When the task ends, the arena scene is instantiated and `setup` builds its nodes on the main thread. Without one: the scene is loaded with `ResourceLoader.load_threaded_request` (hand-made maps such as the graybox arena). `finished(world, error)` delivers the world (not yet in the tree) and the loader frees itself; errors: an invalid descriptor, a generated scene without one, a failed generation (`GenResult.FAILURE_NOTICE` with the reason), a definition that cannot be built, a missing scene. `cancel()` (a newer arena, the lobby, leaving): generation cannot be interrupted, so the loader stays until its task ends (bounded by the generation budget), waits for it, frees anything built and delivers nothing; leaving the tree (exit) waits for a running task. `generate_ms`, `build_ms`, `result` (the `GenResult`).
@@ -1071,7 +1073,7 @@ Validation refuses a treasure chance outside 0–1, stashes or chests outside 0�
 - Every peer generates the arena from the replicated request (deterministic: the e2e pair compares the signatures); PBZ-089 added the host's resolution, the client's verification and the layout transfer.
 - The arena record carries the match id so a match load never builds the previous match's arena when its record arrives before or after the session's load message.
 - Generated arenas became the project's match scene; the graybox arena stays a fixture for the measured gameplay tests (`--match-scene=res://world/graybox/graybox_arena.tscn`; the e2e gameplay roles set it).
-- Lava surfaces and station pads get a simple development look here so arenas are playable; their final art is PBZ-139 and PBZ-180.
+- Lava surfaces and station pads got a simple development look here so arenas were playable; their finished art is PBZ-180 (presentation.md "Environment art").
 
 **Outstanding checks:** the GPU look of generated arenas (lava, pads, biomes in game) NOT RUN (headless only, see presentation.md); host migration on generated arenas: covered since PBZ-114 by the ENet group `genrec` (a transfer and a crash mid-map, a crash during the next arena's load; recovery.md "Generated arena state"); real EOS sessions on generated arenas, loading time on slower PCs and with eight players: HUMAN TEST REQUIRED.
 

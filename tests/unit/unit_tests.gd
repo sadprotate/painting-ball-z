@@ -15467,3 +15467,196 @@ func test_paint_trails_and_splats() -> void:
 	await get_tree().physics_frame
 	Session._reset_session()
 	Groups._reset()
+
+
+## PBZ-180: the environment art: the biome prop kits, the seeded set dressing of generated arenas
+## (deterministic, never where play needs room, bounded by the effects level, the backdrop outside
+## the playable bounds, nothing with collision) and the finished feature looks.
+func test_arena_dressing() -> void:
+	# Kits: every prop builds, scatter props stay low.
+	var kit_problems: PackedStringArray = []
+	for biome: String in PropKit.KITS:
+		for group: String in ["scatter", "backdrop"]:
+			for entry: Dictionary in PropKit.kit(biome)[group]:
+				var mesh := PropKit.mesh(str(entry["kind"]), biome)
+				if mesh == null or mesh.get_surface_count() != 1:
+					kit_problems.append("%s/%s: no mesh" % [biome, entry["kind"]])
+					continue
+				var arrays := mesh.surface_get_arrays(0)
+				var colours: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+				if colours.size() != (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size():
+					kit_problems.append("%s/%s: colours" % [biome, entry["kind"]])
+				var top := mesh.get_aabb().end.y * float((entry["scale"] as Array)[1])
+				if group == "scatter" and top > PropKit.SCATTER_MAX_HEIGHT:
+					kit_problems.append("%s/%s: %.2f m tall" % [biome, entry["kind"]])
+	check(kit_problems.is_empty() and PropKit.mesh("no such prop", "snow") == null and PropKit.kit("unknown") == PropKit.KITS["grassland"],
+		"dressing: every biome kit's props build with vertex colours, scatter props at most %.1f m tall%s" % [PropKit.SCATTER_MAX_HEIGHT,
+		"" if kit_problems.is_empty() else ": " + ", ".join(kit_problems)])
+	# Generated arenas: deterministic, clear of play, bounded, outside the bounds, no collision.
+	var problems: PackedStringArray = []
+	var timings: PackedStringArray = []
+	var scattered := 0
+	for seed_number: int in [7101, 7202, 7303, 7404]:
+		var result := ArenaGenerator.standard().generate(GenDescriptor.create(seed_number, 4))
+		if not result.ok():
+			problems.append("%d: %s" % [seed_number, result.error])
+			continue
+		var def := result.definition
+		var request := result.descriptor.request_bytes()
+		var started := Time.get_ticks_usec()
+		var full := ArenaDressing.build(def, request, 1.0)
+		timings.append("%.0f ms" % ((Time.get_ticks_usec() - started) / 1000.0))
+		var again := ArenaDressing.build(def, request, 1.0)
+		var low := ArenaDressing.build(def, request, 0.35)
+		var stats: Dictionary = full.get_meta(&"dressing_stats")
+		var low_stats: Dictionary = low.get_meta(&"dressing_stats")
+		var same := _dressing_transforms(full) == _dressing_transforms(again)
+		var bounded := int(stats.scatter) == int(stats.candidates) and int(stats.scatter) <= ArenaDressing.MAX_SCATTER \
+			and int(low_stats.scatter) == roundi(int(stats.candidates) * 0.35) and int(stats.candidates) > 0
+		scattered += int(stats.scatter)
+		# Clear of spawns, zones, loot, features and lava; low enough.
+		var clear := true
+		var tall := 0.0
+		for node: Node in full.get_node("Scatter").get_children():
+			var mmi := node as MultiMeshInstance3D
+			var height := mmi.multimesh.mesh.get_aabb().end.y
+			for xf: Transform3D in mmi.get_meta(&"transforms"):
+				tall = maxf(tall, height * xf.basis.get_scale().y)
+				var p := xf.origin
+				for s: Dictionary in def["spawns"]:
+					clear = clear and not _near(p, s["position"], ArenaDressing.SPAWN_CLEAR - 0.01)
+				for zone: Dictionary in (def.get("objectives", ObjectiveKit.none()) as Dictionary)["zones"]:
+					clear = clear and not _near(p, zone["center"], float(zone["radius"]))
+				for item: Dictionary in (def.get("loot", LootKit.none()) as Dictionary)["items"]:
+					clear = clear and not _near(p, item["point"], ArenaDressing.LOOT_CLEAR - 0.01)
+				for f: Dictionary in def.get("features", []):
+					clear = clear and not _near(p, f["center"], FeatureKit.reach(f))
+				for h: Dictionary in def["hazards"]:
+					clear = clear and (HazardKit.lethal_at([h], p + Vector3.UP * 0.05) as Dictionary).is_empty()
+		# Backdrop outside the bounds' circle.
+		var bounds := GenGeometry.bounds_aabb(def["bounds"])
+		var half := Vector2(bounds.size.x, bounds.size.z).length() * 0.5
+		var outside := full.get_node("Backdrop").get_child_count() > 0
+		for node: Node in full.get_node("Backdrop").get_children():
+			var mmi := node as MultiMeshInstance3D
+			var reach := 0.0
+			for v: Vector3 in mmi.multimesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
+				reach = maxf(reach, Vector2(v.x, v.z).length())
+			for xf: Transform3D in mmi.get_meta(&"transforms"):
+				var d := Vector2(xf.origin.x - bounds.get_center().x, xf.origin.z - bounds.get_center().z).length()
+				outside = outside and d - reach * xf.basis.get_scale().x > half
+		var void_node := full.get_node_or_null("Void") as MeshInstance3D
+		var void_ok := void_node != null and is_equal_approx(void_node.position.y, bounds.position.y + ArenaDressing.VOID_LIFT)
+		var solid := _collision_objects(full) + _collision_objects(low)
+		if not (same and bounded and clear and tall <= PropKit.SCATTER_MAX_HEIGHT + 0.001 and outside and void_ok and solid == 0):
+			problems.append("%d: same %s bounded %s (%s/%s) clear %s tallest %.2f outside %s void %s solid %d" % [seed_number, same, bounded,
+				low_stats.scatter, stats.scatter, clear, tall, outside, void_ok, solid])
+		full.free()
+		again.free()
+		low.free()
+	check(problems.is_empty() and scattered > 0,
+		"dressing: four arenas dress identically twice, %d scatter props clear of spawns, zones, loot, features and lava, at most %.1f m tall, a 35%% prefix at low effects, the backdrop outside the bounds, the void mist, no collision (build %s)%s" % [
+		scattered, PropKit.SCATTER_MAX_HEIGHT, ", ".join(timings), "" if problems.is_empty() else ": " + "; ".join(problems)])
+	# The arena nodes (one arena of each family): dressing, stations, no extra collision and no
+	# geometry left with the default material (TESTING.md GEN-06).
+	var cfg := Balance.active()
+	var saved := cfg.topology_weights
+	var arena_problems: PackedStringArray = []
+	for index in GenTopologyStage.FAMILY_IDS.size():
+		var weights := PackedFloat64Array()
+		weights.resize(GenTopologyStage.FAMILY_IDS.size())
+		weights.fill(0.0)
+		weights[index] = 1.0
+		cfg.topology_weights = weights
+		var sample := ArenaGenerator.standard().generate(GenDescriptor.create(7101 + index * 613, 4))
+		if not sample.ok():
+			arena_problems.append("%s: %s" % [GenTopologyStage.FAMILY_IDS[index], sample.error])
+			continue
+		var arena := (load(GeneratedArena.SCENE) as PackedScene).instantiate() as GeneratedArena
+		var why := arena.setup(sample.descriptor, sample.definition, sample.summary())
+		var stations := arena.get_node_or_null("Stations")
+		var spawns: Array = sample.definition["spawns"]
+		var station_ok := stations != null and stations.get_child_count() == spawns.size() and _collision_objects(stations) == 0
+		if station_ok:
+			for k in spawns.size():
+				var at := (stations.get_child(k) as Node3D).position
+				station_ok = station_ok and _near(at, spawns[k]["position"], GenSpawnStage.SPAWN_PAD) and not _near(at, spawns[k]["position"], 1.0)
+		var dressed := arena.get_node_or_null("Dressing") != null and _collision_objects(arena.get_node("Dressing")) == 0
+		var bare := _bare_geometry(arena)
+		if not (why == "" and station_ok and dressed and bare.is_empty()):
+			arena_problems.append("%s: setup '%s' stations %s dressing %s bare %s" % [GenTopologyStage.FAMILY_IDS[index], why, station_ok, dressed, ", ".join(bare)])
+		arena.free()
+	cfg.topology_weights = saved
+	check(arena_problems.is_empty(), "dressing: an arena of every family holds its dressing and one gas rack per spawn within its level pad, none with collision, and no geometry with the default material%s" % [
+		"" if arena_problems.is_empty() else ": " + "; ".join(arena_problems)])
+	# Feature looks.
+	var bridge := CollapseBridge.build(FeatureKit.collapse("b0", "timer", Vector3(0, 2, 0), Vector3(10, 2, 0), 3.0, 0.4, 5, 0.8, 8.0, 0.0, 0.0, "r0"), 0, null)
+	bridge.dress()
+	var cracked := bridge.tiles.all(func(t: StaticBody3D) -> bool: return t.get_node_or_null("Slab/Cracks") is MeshInstance3D)
+	bridge.free()
+	var looks := [FeatureLooks.pad_model(Vector3(3, 1, 3)), FeatureLooks.fan_rotor(Vector3(4, 8, 4)), FeatureLooks.platform_trim(Vector3(4, 0.5, 4)),
+		FeatureLooks.portal_trim(Vector3(2.2, 3.0, 0.9), Color.MAGENTA), FeatureLooks.refill_station(), FeatureLooks.zone_lamps(5.0, 0.0)]
+	for kind: String in ["loose", "chest", "locker", "stash", "treasure"]:
+		looks.append(FeatureLooks.loot_model(kind))
+	var modelled := looks.all(func(n: Node3D) -> bool: return _collision_objects(n) == 0 and _vertex_count(n) > 0)
+	var spinning := looks[1].get_node_or_null("Blades") is Spinner and (looks[6] as Node).get_node_or_null("Coins") is Spinner
+	var small := FeatureLooks.airflow_streaks(Vector3(2, 2, 2), Vector3.UP, 1.0)
+	var large := FeatureLooks.airflow_streaks(Vector3(30, 30, 30), Vector3.FORWARD, 1.0)
+	var streaks_ok := small.amount == FeatureLooks.AIRFLOW_COUNT.x and large.amount == FeatureLooks.AIRFLOW_COUNT.y and small.lifetime > 0.0
+	for n: Node in looks + [small, large]:
+		n.free()
+	check(cracked and modelled and spinning and streaks_ok, "dressing: cracked collapse tiles, pad, fan, platform, portal, station, zone and loot models without collision, turning blades and coins, bounded airflow streaks")
+
+
+static func _near(p: Vector3, c: Vector3, radius: float) -> bool:
+	return absf(p.y - c.y) < ArenaDressing.EXCLUSION_HEIGHT and Vector2(p.x - c.x, p.z - c.z).length() < radius
+
+
+static func _dressing_transforms(root: Node) -> Array:
+	var out := []
+	for group: String in ["Scatter", "Backdrop"]:
+		for node: Node in root.get_node(group).get_children():
+			out.append([str(node.name), node.get_meta(&"transforms")])
+	return out
+
+
+static func _collision_objects(root: Node) -> int:
+	var count := 1 if root is CollisionObject3D else 0
+	for child in root.get_children():
+		count += _collision_objects(child)
+	return count
+
+
+## Paths of geometry under `root` drawn with the default material (no override, no surface or
+## draw-pass material).
+static func _bare_geometry(root: Node, out: PackedStringArray = PackedStringArray()) -> PackedStringArray:
+	var bare := false
+	if root is GPUParticles3D:
+		var pass_mesh := (root as GPUParticles3D).draw_pass_1
+		bare = (root as GPUParticles3D).material_override == null and (pass_mesh == null or pass_mesh.surface_get_material(0) == null)
+	elif root is GeometryInstance3D and not root is Label3D:
+		var mesh: Mesh = null
+		if root is MeshInstance3D:
+			mesh = (root as MeshInstance3D).mesh
+		elif root is MultiMeshInstance3D and (root as MultiMeshInstance3D).multimesh != null:
+			mesh = (root as MultiMeshInstance3D).multimesh.mesh
+		if mesh != null and (root as GeometryInstance3D).material_override == null:
+			for s in mesh.get_surface_count():
+				var own := (root as MeshInstance3D).get_surface_override_material(s) if root is MeshInstance3D else null
+				bare = bare or (mesh.surface_get_material(s) == null and own == null)
+	if bare and out.size() < 8:
+		out.append(str(root.name))
+	for child in root.get_children():
+		_bare_geometry(child, out)
+	return out
+
+
+static func _vertex_count(root: Node) -> int:
+	var count := 0
+	if root is MeshInstance3D and (root as MeshInstance3D).mesh != null:
+		var mesh := (root as MeshInstance3D).mesh
+		for s in mesh.get_surface_count():
+			count += (mesh.surface_get_arrays(s)[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+	for child in root.get_children():
+		count += _vertex_count(child)
+	return count

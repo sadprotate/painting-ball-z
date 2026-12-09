@@ -33,11 +33,13 @@ const PRESETS := {
 ## PBZ-132: effect budgets per `graphics/effects` level: the share of each aura stage's particles
 ## (AuraLook), of its lifted rocks, the lightning's rate, and the first-person sparkles at the
 ## screen's edges. PBZ-134: `particles` also scales the movement effects (MovementEffects);
-## `speed_lines`: the first-person speed lines at the screen's edges (HitFeedbackView).
+## `speed_lines`: the first-person speed lines at the screen's edges (HitFeedbackView). PBZ-180:
+## `decor`: the share of a generated arena's scatter props drawn (ArenaDressing; also the airflow
+## streaks, FeatureLooks).
 const EFFECTS := {
-	low = {particles = 0.35, rocks = 0.0, lightning = 0.5, screen_sparkles = 0, speed_lines = 8},
-	medium = {particles = 0.65, rocks = 0.5, lightning = 1.0, screen_sparkles = 6, speed_lines = 14},
-	high = {particles = 1.0, rocks = 1.0, lightning = 1.0, screen_sparkles = 12, speed_lines = 22},
+	low = {particles = 0.35, rocks = 0.0, lightning = 0.5, screen_sparkles = 0, speed_lines = 8, decor = 0.35},
+	medium = {particles = 0.65, rocks = 0.5, lightning = 1.0, screen_sparkles = 6, speed_lines = 14, decor = 0.7},
+	high = {particles = 1.0, rocks = 1.0, lightning = 1.0, screen_sparkles = 12, speed_lines = 22, decor = 1.0},
 }
 ## PBZ-103 (PROCEDURAL_GENERATION.md §7 "Cap recursive render depth, visible portal camera count and
 ## render resolution through graphics settings", PERF-02; generation.md "Portal views"): live views

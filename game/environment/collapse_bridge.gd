@@ -10,8 +10,9 @@ extends Node3D
 ## and nothing is applied twice after a reconnection or a host change.
 ## Tiles carry the surface "crumble" (not stable ground: standing on it never clears fall
 ## attribution, BALANCE.md §7.1); paintballs hit intact tiles like any world surface and never
-## break them; a down tile lets them through. Development look until PBZ-180 (a plain toon slab
-## whose mesh shakes during the warning; no debris yet).
+## break them; a down tile lets them through. Look (PBZ-180, dress()): toon slabs with cracks
+## (FeatureLooks.tile_cracks) whose meshes shake during the warning, and a burst of stone dust where
+## a tile drops after its warning (MovementEffects.burst, bounded by its MAX_BURSTS).
 
 const GROUP := &"collapse_bridges"
 ## Gap between neighbouring tile meshes (m, presentation only: the colliders are seamless).
@@ -22,6 +23,9 @@ const SHAKE_HZ := 17.0
 
 ## Every peer: tile `tile` took `state` (FeatureKit.Collapse) at arena time `t` (s).
 signal tile_changed(tile: int, state: int, t: float)
+
+## PBZ-180: the dust of a dropping tile.
+const DEBRIS_COLOR := Color(0.72, 0.64, 0.54)
 
 ## The collapse record this bridge follows.
 var record: Dictionary = {}
@@ -81,6 +85,20 @@ static func build(rec: Dictionary, bridge_index: int, material: Material) -> Col
 	bridge.add_to_group(GROUP)
 	bridge.update(bridge.arena_seconds())
 	return bridge
+
+
+## PBZ-180: the finished look: cracks over every tile and a dust burst where a tile drops after
+## its warning (not when a tile is already down when the bridge is built, e.g. after reconnecting).
+func dress() -> void:
+	for i in _meshes.size():
+		_meshes[i].add_child(FeatureLooks.tile_cracks((_meshes[i].mesh as BoxMesh).size, float(index * 31 + i)))
+	if not tile_changed.is_connected(_on_tile_changed):
+		tile_changed.connect(_on_tile_changed)
+
+
+func _on_tile_changed(tile: int, state: int, _t: float) -> void:
+	if state == FeatureKit.Collapse.DOWN and is_inside_tree():
+		MovementEffects.burst(self, tiles[tile].global_position, &"dust", DEBRIS_COLOR, 1.0)
 
 
 ## The arena clock in seconds (or the test clock).

@@ -388,12 +388,71 @@ Flame height (share of the character's height), width, sparkle count and glow ra
 
 **Outstanding checks:** PBZ-137: the GPU look of trails and splats (readability, shader compilation on the GPU, sorting against other transparent effects), and frame time with full pools under eight-player maximum fire, are NOT RUN here (headless only; PBZ-158 profiles the load). Look HUMAN TEST REQUIRED (GEN-16, PERF-03).
 
+## Environment art (PBZ-180)
+
+**Purpose (ART_DIRECTION.md §6 "reusable stylized modular kits per approved biome", GEN-06, GEN-08, PERF-03, PROCEDURAL_GENERATION.md §3 "a post-validation decorative pass may add noncolliding visual detail"):** generated arenas look finished: every biome has its own props and set dressing, and every hazard, traversal element, station, loot item and objective zone has a finished look instead of a development shape. Presentation only: nothing here has collision, enters the arena signature or is networked; the generator's validation (paths, spawns, reachability) never sees it.
+
+**Prop kits (`PropKit`, `game/look/prop_kit.gd`):**
+- Original low-poly prop meshes built once from primitive shapes (spheres, cylinders, cones, blades, sticks, crystal shards) merged into one `ArrayMesh` each, with vertex colours, shared by every arena (cache by kind and biome).
+- Per biome (`KITS`): scatter props for walkable ground and large backdrop scenery.
+  - grassland: grass tufts, flowers, bushes with berries, pebbles; backdrop hills, round trees, floating islands;
+  - snow: snow mounds, small snowy pines, ice shards, pebbles; backdrop snow-capped peaks, tall pines;
+  - rocky: pebbles, rocks, dry shrubs, sparse tufts; backdrop mesas, spires;
+  - alien: glowing mushrooms, crystal clusters, coral, pebbles; backdrop spires, floating islands, crystal towers;
+  - cloud: cloud puffs, flowers, crystals, tufts; backdrop cloud banks, floating islands.
+- Flower, mushroom, crystal and coral colours come from the biome's accents (`ACCENTS`).
+- `prop_toon.gdshader`: the same three toon bands as the terrain's `toon.gdshader`, vertex colours, a soft rim, an optional glow (mushrooms, crystals), and foliage sway: the vertex alpha holds each vertex's sway weight (tips of blades, petals and leaves move, bases and stones stay), driven by time and world position.
+- No scatter prop is taller than `SCATTER_MAX_HEIGHT` (1 m) at its largest scale, so a standing player is never hidden behind one.
+
+**Set dressing (`ArenaDressing`, `game/arena/arena_dressing.gd`; node "Dressing" of `GeneratedArena`):**
+- Seeded from the arena's request (`GenDescriptor.request_bytes()` with its own label), with stable ordering, so every peer dresses the same arena the same way.
+- "Scatter": points sampled by area on up-facing faces (normal y above 0.8) of the ground, snow, sand, rock and path pieces (`SURFACE_WEIGHTS`: paths and rock less, ice never), `SCATTER_PER_M2` 0.1 per m², at most `MAX_SCATTER` 2000.
+  - Skipped: where another piece's box covers the point just above it (something stands on the surface; hills' boxes don't count), and within the exclusions: spawns 6 m (their stations included), objective zones and every feature's footprint plus 1 m (`FeatureKit.reach`: pads, water, ice, wind, fans, platform and bridge paths, portals and the area in front of them), pad landing points 2.5 m, loot 1.5 m, lava plus 1 m; each within 8 m vertically.
+  - Each prop stands upright, leaning a little with the slope, turned and sized at random within its kit's scale range, with a slight shade variation (instance colour).
+  - Drawn as one `MultiMeshInstance3D` per prop kind and 24 m chunk, fading out beyond `SCATTER_RANGE` 90 m (visibility range), no shadows.
+  - The amount is a prefix of the seeded list by the `graphics/effects` level (`GraphicsSettings.EFFECTS.decor`: low 0.35, medium 0.7, high 1.0), so lower settings draw fewer of the same props.
+- "Backdrop": `BACKDROP_COUNT` 26 large props of the kit in a ring around the arena, 14 to 70 m beyond the bounds' circle plus the prop's own size, so none is inside the playable bounds. Ground scenery stands at the lowest walkable level; floating islands and cloud banks float around the arena's height.
+- "Void": a mist layer 1.5 m above the elimination floor, four times the bounds' size (`void_mist.gdshader`: slowly turning bands of the sky's horizon colour over its abyss colour, fading at the rim), so a drop off an island reads as a bottomless fall.
+
+**Feature looks (`FeatureLooks`, `game/look/feature_looks.gd`, used by `GeneratedArena`):**
+- Lava: `lava.gdshader`, molten bands drifting under breaking dark crust plates, glowing (emission, bloom) and pulsing; world space, so neighbouring pools flow together.
+- Water: `water.gdshader`, translucent toon water lighter where drifting noise lifts it, moving ripple lines and a foam band along the basin's edges (its size in metres keeps the band's width), glossy toon specular.
+- Wind zones: streak particles flowing downwind through the whole box (count by volume, 8 to 40, scaled by the `decor` share) and three chevron strips on the ground (`chevrons.gdshader`) running downwind.
+- Fans: a metal housing with turning blades (`Spinner`) at the base and streaks rising through the column.
+- Launch pads: a metal plate with lights and a glowing core, chevrons running toward the target (the horizontal launch heading) and a target ring at the landing point (`target_ring.gdshader`: an outer ring, turning ticks and pulses closing in). The nodes keep their names ("Arrow", "Landing").
+- Moving platforms: glowing edge trim and four hover thrusters underneath ("Trim").
+- Collapsing bridges: cracks over every tile (`cracks.gdshader`, varied per tile), shaking during the warning as before, and a burst of stone dust where a tile drops after its warning (`CollapseBridge.dress`, `MovementEffects.burst`, bounded by its `MAX_BURSTS`). A tile already down when the bridge is built (after a reconnection) drops no dust.
+- Portals: a glowing border and five runes around each opening in its group's colour ("Portals/Trim_<id>"); the surfaces stay `portal_surface.gdshader` (PBZ-103).
+- Refill stations: beside each spawn, a gas rack with two bottles banded in gas cyan, a rail and a post with a lit nozzle ("Stations/Station<k>", 1.3 m to the spawn's right, inside its level pad). The ground pad decal and its glow are unchanged (PBZ-136).
+- Loot: two gold coins turning (loose), a wooden chest with a round lid, gold bands and a lock, a metal locker with vents and a gold handle, a cloth pouch tied with a gold band (stash, with its faint light) and a large golden chest with gems (treasure, with its light).
+- Objective zones: the ground ring is a dashed ring texture (solid outer band, dashed inner band, faint fill), the wall fades upward (`zone_wall_fade`), and six lamps stand on the rim, lit in the zone's tint (`show_zone`; hidden on a moving hill's preview). The ring and wall keep their tint and transparency rules (PBZ-106, PBZ-107).
+
+**Tests:**
+- Unit `test_arena_dressing`:
+  - every biome kit's props build with vertex colours; scatter props at most 1 m tall at their largest scale; unknown kinds and biomes are handled;
+  - four generated arenas: two builds give identical transforms; 1526 scatter props, all clear of spawns, zones, loot, features and lava and at most 1 m tall; the low effects level draws a 35 % prefix; the backdrop lies outside the bounds' circle; the void mist sits 1.5 m above the floor; no collision object anywhere in the dressing. Dressing build 7 to 22 ms per arena (headless);
+  - an arena of every topology family: its dressing, one gas rack per spawn within its level pad, no collision on either, and no geometry drawn with the default material (TESTING.md GEN-06);
+  - cracked collapse tiles; pad, fan, platform, portal, station, zone and loot models without collision; turning fan blades and coins; airflow streak counts bounded.
+- Existing arena tests still pass: `generated_arena`, `gen_pads` (pad trigger, "Landing" position), `gen_platforms`, `gen_collapses`, `collapses_state`, `gen_portals`, `portal_views`, `gen_objectives`, `objective_occupancy`, `objective_removal`, `objective_relocation` (zone ring and wall tint), `gen_loot`, `loot_pickups`, `lethal_hazards`, `arena_look`, `graphics_settings`.
+- Compile 301/301.
+- E2E `full_gen` ENet pair (every feature forced on both peers): PASS on host and client, no script errors; the 174 m cloud-islands arena with lava, a pad, a platform, a bridge, four portals, a hill and loot built its nodes in 91 ms.
+
+**Decisions:** PBZ-180:
+- Props are procedural low-poly meshes with vertex colours instead of imported models or textures: no asset pipeline or third-party files, one material per glow and sway pair, and they match the terrain's toon bands.
+- The dressing is a cosmetic pass outside the definition and signature (PROCEDURAL_GENERATION.md §3), seeded from the request rather than the definition so a host's transferred layout dresses the same.
+- Scatter props have no collision and stay at most 1 m tall, and keep clear of every place play needs; the effects level takes a prefix so lower settings show fewer of the same props.
+- Lava, water, chevrons, target rings, cracks and void mist are small procedural shaders without textures; feature models reuse the prop builder.
+- The zone wall and ring keep `StandardMaterial3D` and `Decal` so the objective runtime's tinting (PBZ-106, PBZ-107) is unchanged.
+
+**Outstanding checks:** PBZ-180: the GPU look of every biome's dressing, the feature shaders and models (shader compilation on the GPU, readability, density, sway, sorting of the transparent water, mist and chevrons) and the frame-time cost of the scatter are NOT RUN here (headless only; PBZ-158 profiles the load). Look and density: HUMAN TEST REQUIRED.
+
 ## Asset provenance
 
 | Asset | Origin | Licence |
 | --- | --- | --- |
 | `game/look/*.gdshader`, biome palettes (`BiomeLooks`) | Written for Painting Ball Z during PBZ-083 (no external sources, no textures) | Project-owned |
 | `game/look/toon_character.gdshader`, `game/player/model/*` (character and equipment meshes, colours) | Written for Painting Ball Z during PBZ-133 after the owner's character and equipment concept sheets (procedural geometry; no external sources, no textures) | Project-owned |
+| `PropKit` prop meshes and kits, `prop_toon.gdshader`, `ArenaDressing`, `FeatureLooks` models, `lava.gdshader`, `water.gdshader`, `chevrons.gdshader`, `target_ring.gdshader`, `cracks.gdshader`, `void_mist.gdshader`, `Spinner` (environment art) | Written for Painting Ball Z during PBZ-180 (procedural geometry and shaders; no external sources, no textures) | Project-owned |
 | `paint_trail.gdshader`, `paint_splat.gdshader`, `PaintMarks`, `CharacterPaint` (paint trails and splats) | Written for Painting Ball Z during PBZ-137 (procedural shaders and geometry; no external sources) | Project-owned |
 | `VaporOverlay`, the vapour cloud, air rings, frost puff and pad glow (`MovementEffects`, `GeneratedArena.set_refill_glow`) | Written for Painting Ball Z during PBZ-136 (procedural drawing and particles; no external sources) | Project-owned |
 | `MarkerModel.build_pod`, the pod reload animation (`ProceduralHumanoidRig`) | Written for Painting Ball Z during PBZ-135 (procedural geometry; no external sources) | Project-owned |

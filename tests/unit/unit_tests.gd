@@ -13861,7 +13861,7 @@ func test_pbz_branding() -> void:
 	var display := load("res://ui/theme/fonts/pbz_display.ttf") as FontFile
 	var missing := PackedStringArray()
 	if display != null:
-		for ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!?.,:;-+=_/'\"()%#<>*":
+		for ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!?.,:;-+=_/'\"()%#<>*$·":  # PBZ-130: $ and ·
 			if not display.has_char(ch.unicode_at(0)):
 				missing.append(ch)
 	var upper := display.get_string_size("PAINTING BALL Z", HORIZONTAL_ALIGNMENT_LEFT, -1, 40) if display != null else Vector2.ZERO
@@ -14403,4 +14403,108 @@ func test_shop_panel() -> void:
 	Session.roster = saved.roster
 	Session.state = saved.state
 	Session.is_host = saved.host
+	Online.provider.local_user_id = saved.user
+
+
+## PBZ-130 (UI-04, GAME.md 14): the arcade HUD. Warnings (out of gas, empty hopper with the reload
+## key or reloading, low gas, low paint, none); charge pips (size, clamping, progress only while a
+## charge is missing); round label and team or free-for-all score entries; the reward line; the
+## status plates inside a 1152 x 648 screen during a match and hidden outside one; readable plate
+## text over the brightest background (WCAG); no colours of their own in the HUD scripts.
+func test_arcade_hud() -> void:
+	var ammo := MarkerAmmo.full(Loadout.starting())
+	var key := PlayerInput.action_label(&"reload").to_upper()
+	var texts := PackedStringArray()
+	texts.append(HudStatus.warning_text(ammo))
+	ammo.paint = 8
+	texts.append(HudStatus.warning_text(ammo))
+	ammo.gas = 9
+	texts.append(HudStatus.warning_text(ammo))
+	ammo.paint = 0
+	texts.append(HudStatus.warning_text(ammo))
+	ammo.start_reload(0, 1000)
+	texts.append(HudStatus.warning_text(ammo))
+	ammo.gas = 0
+	texts.append(HudStatus.warning_text(ammo))
+	check(texts == PackedStringArray(["", "LOW PAINT · %s TO RELOAD" % key, "LOW GAS", "HOPPER EMPTY · %s TO RELOAD" % key, "HOPPER EMPTY · RELOADING",
+		"OUT OF GAS · REFILL AT YOUR SPAWN"]), "arcade HUD: ammunition warnings by urgency (%s)" % " | ".join(texts))
+	var pips := ChargePips.new()
+	pips.set_state(3, 1, 0.5)
+	var wide := pips.custom_minimum_size
+	var first := [pips.total(), pips.available(), pips._progress]
+	pips.set_state(2, 5, 0.3)
+	check(first == [3, 1, 0.5] and is_equal_approx(wide.x, 3 * (2 * ChargePips.RADIUS + ChargePips.GAP) - ChargePips.GAP + 2 * ChargePips.OUTLINE)
+		and pips.total() == 2 and pips.available() == 2 and pips._progress == 0.0,
+		"arcade HUD: charge pips size by count, clamp, and show progress only while a charge is missing")
+	pips.free()
+	var saved := {roster = Session.roster.duplicate(true), state = Session.state, host = Session.is_host, teams = Groups.teams.duplicate(),
+		enabled = Groups.config.teams_enabled, override = Groups.config.color_override, rows = ScoreLedger.rows.duplicate(true),
+		team_rows = ScoreLedger.teams.duplicate(true), phase = MatchPhases.machine.phase, user = Online.provider.local_user_id}
+	Online.provider.local_user_id = "ua"
+	Session.roster.clear()
+	Session.roster["ua"] = {user_id = "ua", name = "Me", order = 0, host = true}
+	Session.roster["ub"] = {user_id = "ub", name = "Bo", order = 1}
+	Session.roster["uc"] = {user_id = "uc", name = "Cyrus", order = 2}
+	Session.state = Session.State.ACTIVE
+	MatchPhases.machine.phase = PhaseMachine.Phase.COMBAT
+	ScoreLedger.rows.clear()
+	for user: String in {"ua": 12, "ub": 30, "uc": 7}:
+		var row := PackedInt32Array()
+		row.resize(ScoreLedger.ROW)
+		row[ScoreLedger.Stat.POINTS] = {"ua": 12, "ub": 30, "uc": 7}[user]
+		ScoreLedger.rows[user] = row
+	Groups.config.teams_enabled = false
+	var ffa := HudStatus.score_entries("ua")
+	Groups.config.teams_enabled = true
+	Groups.config.color_override = true
+	Groups.teams = {"ua": 1, "ub": 0, "uc": 1}
+	ScoreLedger.teams = {0: PackedInt32Array([30, 30, 0]), 1: PackedInt32Array([19, 19, 1])}
+	var teams := HudStatus.score_entries("ua")
+	check(ffa.size() == 2 and ffa[0].caption == "YOU" and ffa[0].value == 12 and ffa[1].caption == "BO" and ffa[1].value == 30
+		and teams.size() == Groups.config.team_count and teams[1].caption == "YOU" and teams[1].own and teams[1].value == 19 and teams[0].value == 30
+		and teams[0].chip != null and HudStatus.round_text() == "ROUND %d/%d" % [GameState.ids.round_in_cycle + 1, MatchPhases.machine.maps],
+		"arcade HUD: round label, free-for-all (you and the best opponent) and team score entries with chips")
+	var holder := Control.new()
+	holder.size = Vector2(1152, 648)
+	add_child(holder)
+	var status := HudStatus.new()
+	holder.add_child(status)
+	await get_tree().process_frame
+	status.refresh()
+	await get_tree().process_frame
+	var area := Rect2(holder.global_position, holder.size)
+	var plates := [status._clock_plate, status._score_plate]
+	var inside := plates.all(func(p: Control) -> bool: return p.visible and area.encloses(p.get_global_rect()))
+	var cells := status._left_scores.get_child_count() + status._right_scores.get_child_count()
+	check(status.visible and inside and cells == teams.size() and status._score.text == "12" and status._money.text == "$0"
+		and not status._gear_plate.visible and not status._move_plate.visible and status.warning.text == "",
+		"arcade HUD: clock and score plates inside the screen, one score cell per team, gear and charges hidden without a player")
+	MatchPhases.machine.phase = PhaseMachine.Phase.NONE
+	status.refresh()
+	check(not status.visible, "arcade HUD: hidden outside a match")
+	holder.queue_free()
+	var theme := ThemeDB.get_project_theme()
+	var plate := (theme.get_stylebox("panel", "HudPlate") as StyleBoxFlat).bg_color
+	var worst := Color.WHITE.blend(plate)  # the plate over a white sky
+	var ratios := [_contrast(theme.get_color("font_color", "HudCaption"), worst), _contrast(theme.get_color("font_color", "HudValue"), worst),
+		_contrast(theme.get_color("font_color", "HudMoney"), worst), _contrast(theme.get_color("font_color", "HudWarning"), worst)]
+	check(ratios[0] >= 4.5 and ratios[1] >= 4.5 and ratios[2] >= 4.5 and ratios[3] >= 3.0,
+		"arcade HUD: plate text readable over a white sky (caption, value, money ≥ 4.5; large warning ≥ 3: %s)" % str(ratios))
+	var colours := PackedStringArray()
+	for path in ["res://ui/hud/hud_status.gd", "res://ui/hud/match_hud.gd"]:
+		var source := FileAccess.get_file_as_string(path)
+		if "add_theme_color_override" in source or "add_theme_stylebox_override" in source:
+			colours.append(path.get_file())
+	check(colours.is_empty() and not "Color(" in FileAccess.get_file_as_string("res://ui/hud/hud_status.gd"),
+		"arcade HUD: the status plates draw no colours of their own (%s)" % ", ".join(colours))
+	await get_tree().process_frame
+	MatchPhases.machine.phase = saved.phase
+	ScoreLedger.rows = saved.rows
+	ScoreLedger.teams = saved.team_rows
+	Session.roster = saved.roster
+	Session.state = saved.state
+	Session.is_host = saved.host
+	Groups.teams = saved.teams
+	Groups.config.teams_enabled = saved.enabled
+	Groups.config.color_override = saved.override
 	Online.provider.local_user_id = saved.user

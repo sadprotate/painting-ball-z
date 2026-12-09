@@ -13,9 +13,13 @@ extends SceneTree
 ## categories: the selected one gold, like the tabs); PBZ-128 adds RowPanel and RowPanelSelf (the
 ## scoreboard's rows; the local player's edged in gold); PBZ-129 adds ShopRow (the shop's upgrade
 ## rows: navy, the selected one gold-edged, readable under light and gold text), PriceLabel (gold
-## prices) and MoneyLabel (the shop's wallet and timer figures).
+## prices) and MoneyLabel (the shop's wallet and timer figures); PBZ-130 adds the arcade HUD's
+## HudPlate (translucent dark plates at the screen edges), HudCaption, HudValue, HudTimer,
+## HudMoney, HudWarning and the HudBar, HudBarGas and HudBarReload progress bars.
 
 const OUT := "res://ui/theme/pbz_theme.tres"
+## PBZ-130: opacity of the HUD plates (TEXT_DIM captions keep 4.5:1 even over a white sky).
+const HUD_PLATE_ALPHA := 0.82
 const DISPLAY_FONT := "res://ui/theme/fonts/pbz_display.ttf"
 
 # Palette: ui/theme/ui_palette.gd (UIPalette), shared with the screens.
@@ -97,6 +101,12 @@ func _labels(t: Theme, display: Font) -> void:
 		HeaderLabel = [display, 30, GOLD, 8, Vector2(3, 3)],
 		SectionLabel = [display, 22, CYAN, 6, Vector2.ZERO],
 		MoneyLabel = [display, 30, GOLD, 6, Vector2(2, 2)],  # PBZ-129: the shop's wallet and timer
+		# PBZ-130: the arcade HUD (outlined: readable over any part of the arena).
+		HudCaption = [display, 13, TEXT_DIM, 4, Vector2.ZERO],
+		HudValue = [display, 22, TEXT, 6, Vector2(2, 2)],
+		HudTimer = [display, 32, GOLD, 8, Vector2(2, 2)],
+		HudMoney = [display, 22, GOLD, 6, Vector2(2, 2)],
+		HudWarning = [display, 22, ORANGE, 7, Vector2(2, 2)],
 	}
 	for name: String in variations:
 		var v: Array = variations[name]
@@ -284,6 +294,13 @@ func _containers(t: Theme, display: Font) -> void:
 	t.set_stylebox("panel", "RowPanel", box(Color(NAVY_DEEP, 0.75), Color.TRANSPARENT, 0, 8, Vector4(8, 3, 8, 3)))
 	t.set_type_variation("RowPanelSelf", "PanelContainer")
 	t.set_stylebox("panel", "RowPanelSelf", box(NAVY_LIGHT, GOLD, 2, 8, Vector4(8, 3, 8, 3)))
+	# PBZ-130: the HUD's plates (dark enough for dim captions over a bright sky) and bars.
+	t.set_type_variation("HudPlate", "PanelContainer")
+	t.set_stylebox("panel", "HudPlate", box(Color(NAVY_DEEP, HUD_PLATE_ALPHA), Color(BLUE_EDGE, 0.85), 2, 10, Vector4(12, 6, 12, 6)))
+	for bar: Array in [["HudBar", GOLD], ["HudBarGas", CYAN], ["HudBarReload", ORANGE]]:
+		t.set_type_variation(bar[0], "ProgressBar")
+		t.set_stylebox("background", bar[0], box(Color(INK, 0.85), Color(BLUE_EDGE, 0.6), 1, 3, Vector4.ZERO))
+		t.set_stylebox("fill", bar[0], box(bar[1], Color.TRANSPARENT, 0, 3, Vector4.ZERO))
 	var line := StyleBoxLine.new()
 	line.color = Color(BLUE_EDGE, 0.9)
 	line.thickness = 2

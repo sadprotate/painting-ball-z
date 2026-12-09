@@ -322,12 +322,9 @@ func _build_team_strips() -> void:
 		_team_strips[team] = label
 
 
-## The team's colour chip when team colours apply (GroupConfig.team_colors_apply), else null.
+## The team's colour chip when team colours apply, else null (UIKit.team_chip).
 static func _team_chip(team: int) -> Texture2D:
-	var cfg := Groups.config
-	if not cfg.team_colors_apply() or team < 0 or team >= cfg.team_colors.size() or not Groups.palette().is_valid_index(cfg.team_colors[team]):
-		return null
-	return UIKit.swatch(Groups.palette().color_at(cfg.team_colors[team]))
+	return UIKit.team_chip(team)
 
 
 ## Scoreboard order: team play by team (no team last), then by score; free-for-all by score;

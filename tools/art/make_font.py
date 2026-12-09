@@ -141,6 +141,12 @@ def build_glyphs():
     g["<"] = (380, [P((0, 280), (0, 410), (380, 610), (380, 480)), P((0, 290), (0, 420), (380, 220), (380, 90))])
     g[">"] = (380, [P((380, 280), (380, 410), (0, 610), (0, 480)), P((380, 290), (380, 420), (0, 220), (0, 90))])
     g["*"] = (360, [R(130, 360, 230, CAP), P((0, 560), (40, 640), (360, 470), (320, 390)), P((0, 470), (40, 390), (360, 560), (320, 640))])
+    # PBZ-130: money ("$1,240" in the shop and HUD) and the separator dot ("Round 3 · 2:41").
+    # $: the S with thinner strokes inside the cap height and a stem through it, top and bottom.
+    w, s2, d0, d1 = 450, 110, 300, 400
+    g["$"] = (w, [R(0, CAP - 60 - s2, w, CAP - 60, tl=C), R(0, d0, s2, CAP - 60, tl=C, bl=50), R(0, d0, w, d1, bl=50, tr=50),
+                  R(w - s2, 60, w, d1, tr=50, br=C), R(0, 60, w, 60 + s2, br=C), R(w // 2 - 55, -40, w // 2 + 55, CAP + 40, br=30)])
+    g["·"] = (S, [R(0, m0 - 6, S, m0 - 6 + S, br=40)])
     return g
 
 
@@ -317,7 +323,7 @@ def rasterize(polys, width, height, scale, origin, ss=3):
 
 
 def specimen(glyphs, path):
-    lines = ["PAINTING BALL Z", "ABCDEFGHIJKLM", "NOPQRSTUVWXYZ", "0123456789 !?.,:;-+=", "READY! ROUND 3/10 +250 #1 (X) 100%"]
+    lines = ["PAINTING BALL Z", "ABCDEFGHIJKLM", "NOPQRSTUVWXYZ", "0123456789 !?.,:;-+=", "READY! ROUND 3/10 +250 #1 (X) 100%", "$1,240 · 2:41 · $80"]
     scale, line_h, width = 0.09, 100, 1700
     img = np.zeros((line_h * len(lines) + 20, width, 3))
     img[:] = (24, 34, 72)

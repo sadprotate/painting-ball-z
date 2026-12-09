@@ -165,6 +165,15 @@ static func reveal(host: Node, controls: Array, step: float = REVEAL_STEP) -> Tw
 	return tween
 
 
+## The colour chip of `team` when team colours apply (GroupConfig.team_colors_apply), else null
+## (PBZ-128 scoreboard, PBZ-130 HUD).
+static func team_chip(team: int) -> Texture2D:
+	var cfg := Groups.config
+	if not cfg.team_colors_apply() or team < 0 or team >= cfg.team_colors.size() or not Groups.palette().is_valid_index(cfg.team_colors[team]):
+		return null
+	return swatch(Groups.palette().color_at(cfg.team_colors[team]))
+
+
 ## A short bright pulse of `control` (PBZ-129: purchase feedback); the returned tween runs on `control`.
 static func flash(control: CanvasItem) -> Tween:
 	control.modulate = FLASH_TINT

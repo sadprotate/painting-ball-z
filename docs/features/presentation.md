@@ -51,7 +51,7 @@ Actual implementation of Painting Ball Z's look: rendering foundation, biome loo
 
 **Icon:** drawn as vectors by `tools/art/make_icon.py` and rendered at each size (no downscaled bitmap): a navy badge with a gold rim, PBZ Display's red "Z" with a thick black outline and a light top edge, the logo's gold orbit ring passing behind and in front of it, and from 48 px the logo's red paintball with a yellow star. `ui/branding/pbz_icon.png` (256 px, `application/config/icon`) and `ui/branding/pbz_icon.ico` (256, 128, 64, 48, 32, 16 px PNG images; `application/icon` of the "Windows Desktop" export preset, embedded into `PBZ.exe`). The logo's own "Z" is fused with its neighbouring letters, so it could not be cut out cleanly.
 
-**Display typeface "PBZ Display":** `ui/theme/fonts/pbz_display.ttf` (58 glyphs, 7.6 KB), drawn and written as TrueType by `tools/art/make_font.py` (no font tool, no download, no existing font traced):
+**Display typeface "PBZ Display":** `ui/theme/fonts/pbz_display.ttf` (60 glyphs, 7.9 KB; PBZ-130 added "$" and "·" for money and HUD separators), drawn and written as TrueType by `tools/art/make_font.py` (no font tool, no download, no existing font traced):
 - angular, heavy, slanted about 12°; every glyph a union of chamfered bars and thick diagonals on a 700-unit cap height, the signature corner cut top-left and bottom-right (round letters cut all four);
 - A–Z, 0–9 and `! ? . , : ; - + = _ / ' " ( ) % # < > *`; lower case maps to the capitals (a display face); other characters (·, ×, —, accented letters) come from the font fallback;
 - used for titles, headers, section headings, buttons and tabs; body text, fields and values keep Godot's default font (ART_DIRECTION §15.5).
@@ -132,6 +132,28 @@ godot --headless --path . -s tools/art/build_theme.gd -- --profile=dev8 --provid
 - No reduced-motion option exists; the menu motions are short (≤ 0.45 s) one-time entrances and a slow drift, and nothing flashes.
 
 **Shop (PBZ-129):** progression.md "Shop panel". On the window scrim: painted "Shop" title; the wallet and the time left in `MoneyLabel` (display face, gold, outlined); categories as `SideTab`; upgrade rows as `ShopRow` (navy, a thin blue edge; hover lighter with a light-gold edge; the selected row gold-edged; the labels inside keep light text, so every state stays readable); affordable prices in `PriceLabel` (gold), others dim; the preview card on a `StripPanel`; Buy and Ready accented; a purchase pulses the wallet and the row (`UIKit.flash`, the only brightness tint, kept in the kit); the panel fades in like the other overlays. The rows' text never relies on colour alone: unaffordable rows keep their price and the card says how much is missing; "MAX" and "LIMIT" are words.
+
+**Match HUD (PBZ-130, GAME.md §14, UI-04):** `HudStatus` (`ui/hud/hud_status.gd`) inside `MatchHud`: translucent `HudPlate` plates (dark navy at `HUD_PLATE_ALPHA` 0.82, blue edge, chamfered) at the screen's edges, so the centre stays clear for the crosshair, hit feedback and announcements:
+- Top centre: the round ("ROUND 3/10", "ENDLESS") over the clock in `HudTimer` (display 32, gold); the scores either side, each team's round points with its colour chip and "YOU" over your own team, in free-for-all yours and the best opponent's; outside combat the phase line (results, shop ready count, cycle end, loading).
+- Top right: SCORE with the cycle total under it; the aura line; MONEY in `HudMoney` (display 22, gold) with the paid round's reward ("+$200") while it shows, or "FROZEN" in endless play; the objective lines; the cycle standings at the cycle's end.
+- Bottom right: HOPPER and GAS as numbers and bars (`HudBar` gold, `HudBarGas` cyan), the propellant in the caption ("GAS · CO2"), RELOADING with the seconds left and an orange bar (`HudBarReload`) while a reload runs, and the effective fire rate ("FIRES 5/S · HOPPER-LIMITED" when the hopper holds the marker back).
+- Bottom left, under the chat: JUMPS and DODGES as pips (`ChargePips`, `ui/widgets/charge_pips.gd`: a filled disc is a ready charge, a ring a spent one, the next dodge charge fills clockwise with its recovery) with the seconds left.
+- Under the crosshair: one warning in `HudWarning` (display 22, orange), the most urgent first: "OUT OF GAS · REFILL AT YOUR SPAWN", "HOPPER EMPTY · R TO RELOAD" (the bound key; "RELOADING" while it runs), "LOW GAS", "LOW PAINT · R TO RELOAD" (20 % or less, `HudStatus.LOW_SHARE`).
+- Captions in `HudCaption` (display 13, dim), values in `HudValue` (display 22); all HUD text is outlined. Notices and the vote banner sit under the clock plate (`MatchHud.NOTICE_TOP`). No health or stamina bar. The display face gained "$" and "·" for money and separators.
+- Nothing is sent and nothing needs recovery: the plates read replicated and locally predicted state (MatchPhases, ScoreLedger, Auras, Economy, Objectives, CycleResults, Respawns, `Markers.local_now()`, the local player) 20 times a second and hide outside a match; the gear and movement plates hide while the player has no character.
+
+**Tests (PBZ-130):**
+- Unit `test_arcade_hud`: warnings by urgency with the bound reload key; pips sized by count, clamped, progress only while a charge is missing; round label; free-for-all (you and the best opponent) and team score entries with chips; clock and score plates inside 1152 × 648 with one score cell per team, gear and charges hidden without a player; hidden outside a match; plate text over a white sky ≥ 4.5:1 (captions, values, money) and ≥ 3:1 (the large warning); no colours of their own in the HUD scripts.
+- `hud_live_probe` (solo ENet match, testing_diagnostics.md): 10/10 PASS.
+- `ui_layout_probe`: the match HUD with the chat open fits and its plates, the chat and each other never overlap at all 7 window shapes.
+
+**Decisions:** PBZ-130:
+- Plates on the edges rather than a full-width bar: the centre (crosshair, hitmarkers, chain counter, PBZ-131's announcements) stays clear and the chat keeps its corner above the movement plate.
+- The hopper and gas figures come from the owner's prediction (`Markers.local_now()`), so they count down with each shot without waiting for the host; the host still decides every shot.
+- Warnings are words with the reload key, not colour alone (GAME.md §14), one at a time, the most urgent first.
+- The clock plate shows every team's round points in team play but only you and the leader (or the runner-up when you lead) in free-for-all, so eight players never crowd the top; the scoreboard has everyone.
+
+**Outstanding checks:** PBZ-130: the HUD as drawn by the GPU over real arenas is NOT RUN (headless only while the owner uses this PC); readability during rapid combat and at a distance from the screen: HUMAN TEST REQUIRED (UI-04).
 
 **Decisions:** PBZ-128: one panel stays the scoreboard and the management screen (GAME.md: "Tab becomes the scoreboard plus accessible player/team management"); the statistic columns appear only during a match so the lobby list stays short; the round's values are shown with the cycle's in tooltips because the round decides the map winner, and map wins are always the cycle's.
 

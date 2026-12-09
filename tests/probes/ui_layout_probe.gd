@@ -98,6 +98,7 @@ func _screens(size_label: String) -> void:
 		hud.chat.open()
 		await _wait(0.2)
 		_check_all(size_label, "match HUD with chat open")
+		_check_hud_overlap(size_label, hud)
 		hud.chat.close()
 	var overlay := _find(app, "DiagnosticsOverlay") as Control
 	if overlay:
@@ -175,6 +176,28 @@ func _check_all(size_label: String, screen: String) -> void:
 		print("PASS %s · %s" % [size_label, screen])
 	else:
 		_fail("%s · %s" % [size_label, screen], "; ".join(bad.slice(0, 4)) + (" (+%d more)" % (bad.size() - 4) if bad.size() > 4 else ""))
+
+
+## PBZ-130: the HUD's plates, the open chat and the warning line never cover each other.
+func _check_hud_overlap(size_label: String, hud: MatchHud) -> void:
+	var st := hud.status
+	var parts := {clock = st._clock_plate, score = st._score_plate, gear = st._gear_plate, move = st._move_plate, chat = hud.chat}
+	var names := parts.keys()
+	var bad := PackedStringArray()
+	for i in names.size():
+		var a := parts[names[i]] as Control
+		if a == null or not a.is_visible_in_tree():
+			bad.append("%s not shown" % names[i])
+			continue
+		for j in range(i + 1, names.size()):
+			var b := parts[names[j]] as Control
+			if b != null and b.is_visible_in_tree() and a.get_global_rect().intersects(b.get_global_rect()):
+				bad.append("%s overlaps %s" % [names[i], names[j]])
+	_checked += 1
+	if bad.is_empty():
+		print("PASS %s · HUD plates apart" % size_label)
+	else:
+		_fail("%s · HUD plates apart" % size_label, ", ".join(bad))
 
 
 ## Inside a scroll container or a clipping parent: that ancestor is checked instead.

@@ -1,32 +1,31 @@
 class_name MatchHud
 extends Control
-## In-match HUD (docs/features/settings_ui.md "Match HUD"): crosshair, interaction prompt,
-## short notices and the optional FPS/Ping indicators (Gameplay settings; hidden
-## while the F3 overlay shows the same values). Bland grayscale, theme label styles.
-## It never shows health, damage, ammunition, inventory, score, objectives or nameplates, and no
-## automatic control tutorial (permanent template rule, round 3 UI-001: games add their own).
-## Crosshair and prompt hide while a menu, dialog or text field owns the input.
+## In-match HUD (docs/features/settings_ui.md "Match HUD", presentation.md "Match HUD"): crosshair,
+## interaction prompt, short notices and the optional FPS/Ping indicators (Gameplay settings; hidden
+## while the F3 overlay shows the same values), theme label styles.
+## MFT's rule against ammunition, score and objectives on the HUD is template history: Painting Ball
+## Z's arcade HUD shows them (GAME.md §14); there is still no health or stamina bar and no automatic
+## control tutorial. Crosshair and prompt hide while a menu, dialog or text field owns the input.
 ## PBZ-036: a placeholder CO2 vapour obstruction (soft white cloud on the muzzle side, lower right)
 ## follows the local player's VaporCloud; the final cloud is PBZ-136. It never hides the crosshair
 ## and never affects aiming.
-## PBZ-051: a placeholder phase line at the top centre (round, timer, countdown; MatchPhases.hud_text)
-## until the arcade HUD (PBZ-148). PBZ-053: a placeholder respawn countdown above the centre
-## ("Respawning in 3", 2, 1, "GO"; Respawns.hud_text). PBZ-056: a placeholder score line at the top right
-## ("Score 12 · Team 30"; ScoreLedger.hud_text) until the arcade HUD. PBZ-057: placeholder hit feedback
-## (HitFeedbackView: hitmarkers, chain counter, point pop-ups, announcements and their sounds).
-## PBZ-058: the aura line under the score ("Fantastic!  14/22"; Auras.hud_text); tier announcements and
-## the first-person edge glow are HitFeedbackView's.
-## PBZ-060: the money line under it ("Money 320", "Money 320 (+200)" while the round's rewards show;
-## Economy.hud_text).
-## PBZ-106: the objective lines under it ("Hill: your team", "Hill 2: contested"; Objectives.hud_text)
-## until the arcade HUD (PBZ-130); PBZ-107: "· moves in 12 s" for a moving hill and the notice "The
-## hill moved!" when it moves.
+## PBZ-053: the respawn countdown above the centre ("Respawning in 3", 2, 1, "GO"; Respawns.hud_text).
+## PBZ-057: hit feedback (HitFeedbackView: hitmarkers, chain counter, point pop-ups, announcements,
+## their sounds, tier announcements and the first-person aura edge glow).
+## PBZ-107: the notice "The hill moved!" when a moving hill moves.
 ## PBZ-109: the notice "Chest +40" when this player collects loot (LootPickups.collected).
+## PBZ-130: the arcade HUD's status plates (HudStatus) replace the placeholder phase (PBZ-051), score
+## (PBZ-056), aura (PBZ-058), money (PBZ-060) and objective (PBZ-106) lines: round and clock with the
+## scores (top centre), score, aura, money and objectives (top right), hopper, gas, reload and fire
+## rate (bottom right), jump and dodge charges (bottom left, under the chat) and the ammunition
+## warning under the crosshair. Notices and the vote banner sit under the clock plate.
 
 const NOTICE_SECONDS := 4.0
 ## PBZ-109: the loot notice's name of each kind (LootKit.KINDS).
 const LOOT_NAMES := {"loose": "Money", "chest": "Chest", "locker": "Locker", "stash": "Hidden stash", "treasure": "Treasure"}
 const INDICATOR_REFRESH_SEC := 0.25
+## PBZ-130: notices below the clock plate (its height with the phase line).
+const NOTICE_TOP := 112
 
 var _crosshair: _Crosshair
 var _vapor: _Vapor
@@ -37,13 +36,10 @@ var _voice: Label
 var _notice_left := 0.0
 var _indicators: Label
 var _indicator_timer := 0.0
-var _phase: Label
 var _respawn: Label
 var _protection: Label
-var _score: Label
-var _aura: Label  # PBZ-058: the local player's aura line
-var _money: Label  # PBZ-060: the local player's money line
-var _objectives: Label  # PBZ-106: the active zones' status
+## PBZ-130: the status plates (round, clock, scores, aura, money, objectives, ammunition, charges).
+var status: HudStatus
 ## PBZ-057: hitmarkers, chain counter, point pop-ups and announcements.
 var feedback: HitFeedbackView
 
@@ -65,47 +61,14 @@ func _ready() -> void:
 	_indicators.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_indicators)
 
-	_phase = UIKit.label("", &"HudLabel")
-	_phase.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_phase.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
-	_phase.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_phase.position.y = 12
-	_phase.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_phase)
-	_score = UIKit.label("", &"HudLabel")
-	_score.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_score.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	_score.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_score.position += Vector2(-16, 36)
-	_score.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_score)
-	_aura = UIKit.label("", &"HudLabel")
-	_aura.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_aura.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	_aura.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_aura.position += Vector2(-16, 60)
-	_aura.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_aura)
-	_money = UIKit.label("", &"HudLabel")
-	_money.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_money.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	_money.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_money.position += Vector2(-16, 84)
-	_money.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_money)
-	_objectives = UIKit.label("", &"HudLabel")
-	_objectives.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_objectives.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	_objectives.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_objectives.position += Vector2(-16, 108)
-	_objectives.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_objectives)
+	status = HudStatus.new()
+	add_child(status)
 	_respawn = _centered_label(&"TitleLabel", Vector2(0, -120))
 	_protection = _centered_label(&"", Vector2(0, -80))
 	_prompt = _centered_label(&"", Vector2(0, 26))
 	_notice = _centered_label(&"", Vector2(0, 0))
 	_notice.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
-	_notice.position.y = 48
+	_notice.position.y = NOTICE_TOP
 	_notice.grow_horizontal = Control.GROW_DIRECTION_BOTH
 
 	if Product.text_chat_enabled():
@@ -121,7 +84,7 @@ func _ready() -> void:
 	vote.compact = true
 	vote.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
 	vote.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	vote.position.y = 84
+	vote.position.y = NOTICE_TOP + 36
 	add_child(vote)
 	WorldSync.player_recovered.connect(_on_player_recovered)
 	Combat.eliminated.connect(_on_combat_elimination)
@@ -144,14 +107,8 @@ func _process(delta: float) -> void:
 	_crosshair.queue_redraw()
 	_prompt.text = "[%s]  %s" % [PlayerInput.action_label(&"interact"), prompt] if prompt != "" else ""
 	_voice.text = _voice_text()
-	_phase.text = MatchPhases.hud_text() + Shop.ready_text()
 	_respawn.text = Respawns.hud_text()
 	_protection.text = Respawns.protection_text()
-	var cycle_text := CycleResults.hud_text()  # PBZ-068: the cycle scoreboard during the cycle results
-	_score.text = cycle_text if cycle_text != "" else ScoreLedger.hud_text()
-	_aura.text = Auras.hud_text()
-	_money.text = Economy.hud_text()
-	_objectives.text = Objectives.hud_text()
 	if _notice_left > 0.0:
 		_notice_left -= delta
 		_notice.modulate.a = clampf(_notice_left / 0.6, 0.0, 1.0)

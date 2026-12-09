@@ -89,7 +89,7 @@ static func value_text(id: int, levels: Dictionary, balance: BalanceConfig) -> S
 	var gear := Loadout.from_levels(levels, b)
 	match id:
 		BalanceIds.Upgrade.MOVE_SPEED:
-			return "%s m/s running speed" % _num(b.move_speed_at(l), 1)
+			return "%s m/s running speed" % number(b.move_speed_at(l), 1)
 		BalanceIds.Upgrade.KNOCKBACK:
 			return "%d%% knockback dealt" % roundi(b.outgoing_factor(l) * 100.0)
 		BalanceIds.Upgrade.RESISTANCE:
@@ -105,25 +105,25 @@ static func value_text(id: int, levels: Dictionary, balance: BalanceConfig) -> S
 		BalanceIds.Upgrade.DODGE_DISTANCE:
 			return "%d%% dodge distance" % roundi(b.dodge_impulse_at(l) / b.dodge_impulse * 100.0)
 		BalanceIds.Upgrade.DODGE_COOLDOWN:
-			return "%s s per dodge charge" % _num(b.dodge_cooldown_at(l), 2)
+			return "%s s per dodge charge" % number(b.dodge_cooldown_at(l), 2)
 		BalanceIds.Upgrade.AIR_CONTROL:
 			return "%d%% air control" % roundi(b.air_acceleration_at(l) / b.air_acceleration * 100.0)
 		BalanceIds.Upgrade.SLIDE_ACCELERATION:
 			return "%d%% slide acceleration" % roundi(b.slope_factor_at(l) / b.slope_acceleration_factor * 100.0)
 		BalanceIds.Upgrade.RELOAD_SPEED:
-			return "%s s reload (%d balls)" % [_num(gear.reload_seconds(), 2), gear.hopper_capacity()]
+			return "%s s reload (%d balls)" % [number(gear.reload_seconds(), 2), gear.hopper_capacity()]
 		BalanceIds.Upgrade.MARKER_TIER:
-			return "%s marker · %s/s" % [gear.marker_name(), _num(gear.marker_rate(), 1)]
+			return "%s marker · %s/s" % [gear.marker_name(), number(gear.marker_rate(), 1)]
 		BalanceIds.Upgrade.HOPPER_CAPACITY:
 			return "%d balls" % gear.hopper_capacity()
 		BalanceIds.Upgrade.ELECTRIC_FEED:
-			return "%s hopper · feeds %s/s" % [gear.feed_name(), _num(gear.feed_rate(), 1)]
+			return "%s hopper · feeds %s/s" % [gear.feed_name(), number(gear.feed_rate(), 1)]
 		BalanceIds.Upgrade.GAS_CAPACITY:
 			return "%d shots of %s" % [gear.gas_capacity(), gear.propellant_name()]
 		BalanceIds.Upgrade.COMPRESSED_AIR:
 			return "%s · %s" % [gear.propellant_name(), "vapor clouds your view" if gear.makes_vapor() else "no vapor"]
 		BalanceIds.Upgrade.BARREL_TIER:
-			return "%s barrel · %s m/s · %d m range" % [gear.barrel_name(), _num(gear.launch_speed(), 1), roundi(gear.effective_range())]
+			return "%s barrel · %s m/s · %d m range" % [gear.barrel_name(), number(gear.launch_speed(), 1), roundi(gear.effective_range())]
 	return "Level %d" % l
 
 
@@ -141,26 +141,26 @@ static func note(id: int, levels: Dictionary, balance: BalanceConfig) -> String:
 			var after := Loadout.from_levels(next, b)
 			if gear.feed_limited():
 				return "Limited: your %s hopper feeds only %s/s, so you fire %s/s, not %s/s. The Electric Hopper removes the limit." % [
-					gear.feed_name().to_lower(), _num(gear.feed_rate(), 1), _num(gear.fire_rate(), 1), _num(gear.marker_rate(), 1)]
+					gear.feed_name().to_lower(), number(gear.feed_rate(), 1), number(gear.fire_rate(), 1), number(gear.marker_rate(), 1)]
 			if spec and not spec.uncapped() and int(levels.get(id, 0)) < spec.max_level and after.feed_limited():
 				return "Needs the Electric Hopper to fire faster than %s/s: the %s hopper feeds at most %s/s." % [
-					_num(after.feed_rate(), 1), gear.feed_name().to_lower(), _num(after.feed_rate(), 1)]
+					number(after.feed_rate(), 1), gear.feed_name().to_lower(), number(after.feed_rate(), 1)]
 			return "Hold fire for automatic shots. Each shot uses one ball and one unit of gas."
 		BalanceIds.Upgrade.ELECTRIC_FEED:
 			if gear.electric_feed:
-				return "Feeds up to %s/s: no marker is held back." % _num(gear.feed_rate(), 1)
+				return "Feeds up to %s/s: no marker is held back." % number(gear.feed_rate(), 1)
 			if gear.feed_limited():
 				return "Your %s/s marker fires only %s/s now: this lifts the limit to %s/s. Keeps your hopper capacity." % [
-					_num(gear.marker_rate(), 1), _num(gear.fire_rate(), 1), _num(b.electric_feed_rate, 1)]
+					number(gear.marker_rate(), 1), number(gear.fire_rate(), 1), number(b.electric_feed_rate, 1)]
 			return "Feeds up to %s/s instead of %s/s: worth it once your marker fires faster than %s/s. Keeps your hopper capacity." % [
-				_num(b.electric_feed_rate, 1), _num(b.gravity_feed_rate, 1), _num(b.gravity_feed_rate, 1)]
+				number(b.electric_feed_rate, 1), number(b.gravity_feed_rate, 1), number(b.gravity_feed_rate, 1)]
 		BalanceIds.Upgrade.HOPPER_CAPACITY:
 			var next := levels.duplicate()
 			next[id] = int(levels.get(id, 0)) + 1
 			var after := Loadout.from_levels(next, b)
 			if after.hopper_capacity() != gear.hopper_capacity():
-				return "Keeps the feed type. A bigger hopper reloads slower: %s s now, %s s after." % [_num(gear.reload_seconds(), 2), _num(after.reload_seconds(), 2)]
-			return "Keeps the feed type. Reload: %s s." % _num(gear.reload_seconds(), 2)
+				return "Keeps the feed type. A bigger hopper reloads slower: %s s now, %s s after." % [number(gear.reload_seconds(), 2), number(after.reload_seconds(), 2)]
+			return "Keeps the feed type. Reload: %s s." % number(gear.reload_seconds(), 2)
 		BalanceIds.Upgrade.RELOAD_SPEED:
 			return "Reload time also grows with hopper capacity. You can fire while reloading."
 		BalanceIds.Upgrade.GAS_CAPACITY:
@@ -183,8 +183,8 @@ static func note(id: int, levels: Dictionary, balance: BalanceConfig) -> String:
 ## The marker line of the shop: "Fires 5/s · Pro marker 8/s · Gravity-fed hopper 5/s (limits the rate)".
 static func fire_summary(levels: Dictionary, balance: BalanceConfig) -> String:
 	var gear := Loadout.from_levels(levels, balance)
-	return "Fires %s/s · %s marker %s/s · %s hopper %s/s%s" % [_num(gear.fire_rate(), 1), gear.marker_name(), _num(gear.marker_rate(), 1),
-		gear.feed_name(), _num(gear.feed_rate(), 1), " (limits the rate)" if gear.feed_limited() else ""]
+	return "Fires %s/s · %s marker %s/s · %s hopper %s/s%s" % [number(gear.fire_rate(), 1), gear.marker_name(), number(gear.marker_rate(), 1),
+		gear.feed_name(), number(gear.feed_rate(), 1), " (limits the rate)" if gear.feed_limited() else ""]
 
 
 ## True when the wallet buys at least one upgrade.
@@ -205,7 +205,7 @@ static func money_text(amount: int) -> String:
 	return "%s$%s%s" % ["-" if amount < 0 else "", digits, out]
 
 
-## A number with at most `decimals` decimals, without trailing zeros ("8", "1.5", "0.85").
-static func _num(value: float, decimals: int) -> String:
+## A number with at most `decimals` decimals, without trailing zeros ("8", "1.5", "0.85"); the HUD uses it too.
+static func number(value: float, decimals: int) -> String:
 	var text := String.num(value, decimals)
 	return text.rstrip("0").rstrip(".") if "." in text else text

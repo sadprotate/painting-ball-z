@@ -6,8 +6,8 @@
 script = ExtResource("1")
 id = &"ice"
 display_name = "Ice"
-footstep_sound = &"step_concrete"
-landing_sound = &"land_concrete"
+footstep_sound = &"move_step_ice"
+landing_sound = &"move_land_ice"
 impact_sound = &"impact_concrete"
 footstep_volume_db = -2.0
 slippery = true

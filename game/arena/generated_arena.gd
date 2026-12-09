@@ -36,6 +36,8 @@ extends MatchWorld
 ##   - "Stations" (PBZ-180): the gas rack beside each spawn ("Station<k>", in slot order);
 ##   - "Dressing" (PBZ-180): the set dressing (ArenaDressing: scatter props, backdrop, void mist),
 ##     cosmetic only and outside the arena's signature;
+##   - "ArenaSounds" (PBZ-147): the features' looping ambience and the collapsing tiles' sounds
+##     (ArenaSounds), cosmetic only;
 ## and the elimination boundary (`playable_bounds` = the definition's bounds) and gravity
 ## multiplier. Everything is seed-derived and identical on every peer; nothing here is networked.
 ## Teardown is freeing the node: meshes, shapes and bodies belong to it (only the biome materials
@@ -144,6 +146,7 @@ func setup(arena_descriptor: GenDescriptor, arena_definition: Dictionary, summar
 	_spawn_nodes(definition["spawns"])
 	var request := descriptor.request_bytes() if descriptor != null else var_to_bytes(definition.get("bounds"))
 	add_child(ArenaDressing.build(definition, request, float(GraphicsSettings.effects().get("decor", 1.0))))
+	add_child(ArenaSounds.build(self))  # PBZ-147: feature ambience and collapse sounds
 	set_meta(&"arena_stats", {pieces = pieces.size(), hazards = hazards.size(), features = features.size(), spawns = spawn_points_count(),
 		zones = (objectives["zones"] as Array).size(), loot = (loot["items"] as Array).size()})
 	build_usec = Time.get_ticks_usec() - started

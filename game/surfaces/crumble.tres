@@ -6,8 +6,8 @@
 script = ExtResource("1")
 id = &"crumble"
 display_name = "Crumbling stone"
-footstep_sound = &"step_concrete"
-landing_sound = &"land_concrete"
+footstep_sound = &"move_step_crumble"
+landing_sound = &"move_land_crumble"
 impact_sound = &"impact_concrete"
 footstep_volume_db = 1.0
 noise_multiplier = 1.1

@@ -1075,6 +1075,8 @@ Validation refuses a treasure chance outside 0â€“1, stashes or chests outside 0â
 - Generated arenas became the project's match scene; the graybox arena stays a fixture for the measured gameplay tests (`--match-scene=res://world/graybox/graybox_arena.tscn`; the e2e gameplay roles set it).
 - Lava surfaces and station pads got a simple development look here so arenas were playable; their finished art is PBZ-180 (presentation.md "Environment art").
 
+**Sounds (PBZ-147):** `ArenaSounds` (the last child, "ArenaSounds") gives portals, lava, fans, wind zones and moving platforms a looping ambience emitter (at most 16) and collapsing tiles their crack and fall; built from the same records on every peer, cosmetic, outside the signature (audio.md "Environment sounds").
+
 **Outstanding checks:** the GPU look of generated arenas (lava, pads, biomes in game) NOT RUN (headless only, see presentation.md); host migration on generated arenas: covered since PBZ-114 by the ENet group `genrec` (a transfer and a crash mid-map, a crash during the next arena's load; recovery.md "Generated arena state"); real EOS sessions on generated arenas, loading time on slower PCs and with eight players: HUMAN TEST REQUIRED.
 
 ## Descriptor replication and signature verification (PBZ-089)

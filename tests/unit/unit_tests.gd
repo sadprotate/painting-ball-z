@@ -16885,3 +16885,237 @@ func test_marker_sounds() -> void:
 		"own marker: at the head (centred), quieter than another player's; only the owner hears its gas refill (%s, %s)" % [own_shot, own.last])
 	remote.queue_free()
 	local.queue_free()
+
+
+## PBZ-147 (UI-09, GAME.md §6, §9.2, §15): movement sounds. The library has the jumps, dodge takes,
+## slide, landings, hard landing, water and traversal sounds; every surface has its own landing,
+## ice and crumbling stone their own steps; a character jumping with ground below sounds a ground
+## jump, in mid-air an air jump; a dodge whooshes; a hard landing adds its deep layer; a slide
+## starts its sound and a loop whose level follows the speed until it ends; water splashes in and
+## out (not where a character already stands at the start); another player reaching a launch pad
+## fires its sound once; the owner's launch and portal are its own events, never sampled twice.
+func test_movement_sounds() -> void:
+	var singles: Array[StringName] = [PlayerSounds.JUMP, PlayerSounds.AIR_JUMP, PlayerSounds.SLIDE_START, PlayerSounds.SLIDE_LOOP,
+		PlayerSounds.LAND_HEAVY, PlayerSounds.WATER_ENTER, PlayerSounds.WATER_EXIT, PlayerSounds.LAUNCH, PlayerSounds.PORTAL]
+	var missing := singles.filter(func(id: StringName) -> bool: return not Audio.library.get_stream(id) is AudioStreamWAV)
+	var takes := func(id: StringName, count: int) -> bool:
+		var r := Audio.library.get_stream(id) as AudioStreamRandomizer
+		return r != null and r.streams_count == count
+	var by_id := {}
+	for surface in SurfaceLibrary.get_default().surfaces:
+		by_id[surface.id] = [surface.footstep_sound, surface.landing_sound]
+	var expected := {&"concrete": [&"step_concrete", &"move_land_concrete"], &"metal": [&"step_metal", &"move_land_metal"],
+		&"ice": [&"move_step_ice", &"move_land_ice"], &"crumble": [&"move_step_crumble", &"move_land_crumble"]}
+	var surfaces_ok := true
+	for id in expected:
+		surfaces_ok = surfaces_ok and by_id.get(id) == expected[id] and Audio.has_sound(expected[id][1])
+	check(missing.is_empty() and takes.call(PlayerSounds.DODGE, 3) and takes.call(&"move_step_ice", 4) and takes.call(&"move_step_crumble", 4)
+		and surfaces_ok,
+		"movement sounds in the library; each surface its landing, ice and crumbling stone their steps (missing %s, surfaces %s)" % [missing, by_id])
+	var ground := StaticBody3D.new()
+	ground.collision_layer = 1
+	var ground_shape := CollisionShape3D.new()
+	var ground_box := BoxShape3D.new()
+	ground_box.size = Vector3(60.0, 1.0, 20.0)
+	ground_shape.shape = ground_box
+	ground.add_child(ground_shape)
+	ground.position = Vector3(220.0, -0.5, 0.0)
+	add_child(ground)
+	var scene := load("res://game/player/player.tscn") as PackedScene
+	var remote := scene.instantiate() as PlayerCharacter
+	remote.setup("move-remote", false)
+	add_child(remote)
+	remote.global_position = Vector3(200.0, 0.0, 0.0)
+	var sounds := remote.get_node("Sounds") as PlayerSounds
+	sounds.set_physics_process(false)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var last := func() -> StringName: return sounds.played[-1].id if not sounds.played.is_empty() else &""
+	remote.jumped.emit()
+	var ground_jump: StringName = last.call()
+	remote.global_position = Vector3(200.0, 3.0, 0.0)
+	remote.jumped.emit()
+	var air_jump: StringName = last.call()
+	remote.global_position = Vector3(200.0, 0.0, 0.0)
+	remote.dodged.emit(Vector3.FORWARD)
+	var dodge: StringName = last.call()
+	remote.landed.emit(0.9)
+	var hard := [sounds.played[-2].id, sounds.played[-1].id]
+	remote.landed.emit(0.4)
+	var soft: StringName = last.call()
+	check(ground_jump == PlayerSounds.JUMP and air_jump == PlayerSounds.AIR_JUMP and dodge == PlayerSounds.DODGE
+		and hard[1] == PlayerSounds.LAND_HEAVY and Audio.has_sound(hard[0]) and hard[0] != PlayerSounds.LAND_HEAVY and soft == hard[0],
+		"jumps, dodges and landings: a ground and an air jump, the dodge whoosh, a hard landing's deep layer over the surface's landing (%s, %s, %s, %s, %s)" % [ground_jump, air_jump, dodge, hard, soft])
+	sounds.poll()
+	remote.sliding = true
+	remote.velocity = Vector3(PlayerSounds.SLIDE_FULL_SPEED + 2.0, 0.0, 0.0)
+	sounds.poll()
+	var slide_start: StringName = last.call()
+	var slide_on := sounds.slide_loop_on
+	var slide_db := sounds._slide_loop.volume_db
+	remote.velocity = Vector3.ZERO
+	sounds.poll()
+	var slow_db := sounds._slide_loop.volume_db
+	remote.sliding = false
+	sounds.poll()
+	check(slide_start == PlayerSounds.SLIDE_START and slide_on and is_equal_approx(slide_db, PlayerSounds.SLIDE_DB.y)
+		and is_equal_approx(slow_db, PlayerSounds.SLIDE_DB.x) and not sounds.slide_loop_on and sounds._slide_loop.stream is AudioStreamWAV
+		and (sounds._slide_loop.stream as AudioStreamWAV).loop_mode == AudioStreamWAV.LOOP_FORWARD,
+		"slide: its start, a looping scrape louder with speed, stopped when it ends (%s, %.1f dB fast, %.1f dB still)" % [slide_start, slide_db, slow_db])
+	var water := WaterVolume.new()
+	var water_shape := CollisionShape3D.new()
+	var water_box := BoxShape3D.new()
+	water_box.size = Vector3(4.0, 2.0, 4.0)
+	water_shape.shape = water_box
+	water.add_child(water_shape)
+	water.position = Vector3(200.0, 0.5, 0.0)
+	add_child(water)
+	var pad := LaunchPad.new()
+	var pad_shape := CollisionShape3D.new()
+	var pad_box := BoxShape3D.new()
+	pad_box.size = Vector3(1.5, 0.6, 1.5)
+	pad_shape.shape = pad_box
+	pad.add_child(pad_shape)
+	pad.position = Vector3(215.0, 0.3, 0.0)
+	add_child(pad)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var count := sounds.played.size()
+	sounds.poll()
+	var splash: StringName = last.call() if sounds.played.size() > count else &""
+	remote.global_position = Vector3(208.0, 0.0, 0.0)
+	sounds.poll()
+	var out: StringName = last.call()
+	remote.global_position = Vector3(215.0, 0.0, 0.0)
+	sounds.poll()
+	var launch: StringName = last.call()
+	var launches := sounds.played.filter(func(p: Dictionary) -> bool: return p.id == PlayerSounds.LAUNCH).size()
+	sounds.poll()
+	var once := sounds.played.filter(func(p: Dictionary) -> bool: return p.id == PlayerSounds.LAUNCH).size() == launches
+	check(splash == PlayerSounds.WATER_ENTER and out == PlayerSounds.WATER_EXIT and launch == PlayerSounds.LAUNCH and once
+		and (sounds.played[-1].position as Vector3).is_equal_approx(pad.global_position),
+		"water splashes in and out; another player reaching a launch pad fires it once at the pad (%s, %s, %s)" % [splash, out, launch])
+	var fresh := scene.instantiate() as PlayerCharacter
+	fresh.setup("move-fresh", false)
+	add_child(fresh)
+	fresh.global_position = Vector3(200.0, 0.0, 0.0)
+	var fresh_sounds := fresh.get_node("Sounds") as PlayerSounds
+	fresh_sounds.set_physics_process(false)
+	fresh_sounds.poll()
+	check(fresh_sounds.played.is_empty(), "a character already standing in water at the start makes no splash (%s)" % [fresh_sounds.played])
+	var local := scene.instantiate() as PlayerCharacter
+	local.setup("move-local", true, PlayerConfig.load_default())
+	local.input.scripted = true
+	add_child(local)
+	local.global_position = Vector3(215.0, 0.0, 0.0)
+	var own := local.get_node("Sounds") as PlayerSounds
+	own.set_physics_process(false)
+	own.poll()
+	var sampled := own.played.filter(func(p: Dictionary) -> bool: return p.id == PlayerSounds.LAUNCH).size()
+	local.launched.emit(Vector3.UP * 10.0)
+	var launched: StringName = own.played[-1].id if not own.played.is_empty() else &""
+	local.traversed_portal.emit(0)
+	var portal: StringName = own.played[-1].id if not own.played.is_empty() else &""
+	check(sampled == 0 and launched == PlayerSounds.LAUNCH and portal == PlayerSounds.PORTAL,
+		"own character: its launch and portal from its own events, a pad never sampled twice (%d sampled, %s, %s)" % [sampled, launched, portal])
+	for node: Node in [remote, fresh, local, water, pad, ground]:
+		node.queue_free()
+
+
+## PBZ-147 (UI-09, GAME.md §9.2): arena sounds. Portals, lava, fans, wind and moving platforms get a
+## looping emitter with their own sound and level (a platform's on its body), in that priority, at
+## most MAX_EMITTERS; never started under --headless; a collapsing tile cracks at its warning and
+## falls with a thud, once per bridge per BRIDGE_REPEAT_MSEC, nothing while the arena settles or
+## when a tile is restored; a generated arena builds them.
+func test_arena_sounds() -> void:
+	var kinds_ok := true
+	for kind in ArenaSounds.EMITTERS:
+		kinds_ok = kinds_ok and Audio.library.get_stream(ArenaSounds.EMITTERS[kind][0]) is AudioStreamWAV
+	var portals: Array[Vector3] = [Vector3(1, 1, 0), Vector3(2, 1, 0), Vector3(3, 1, 0)]
+	var lava: Array[Vector3] = [Vector3(0, 0, 5), Vector3(0, 0, 9)]
+	var fan := ForceVolume.new()
+	fan.kind = ForceVolume.Kind.FAN
+	fan.position = Vector3(4, 2, 4)
+	var wind := ForceVolume.new()
+	wind.kind = ForceVolume.Kind.WIND
+	var holder := Node3D.new()
+	holder.position = Vector3(10, 0, 0)
+	holder.add_child(wind)
+	wind.position = Vector3(1, 1, 1)
+	var bodies: Array[Node3D] = [Node3D.new(), Node3D.new()]
+	var airflow: Array[ForceVolume] = [wind, fan]
+	var sounds := ArenaSounds.assemble(portals, lava, airflow, bodies, [] as Array[CollapseBridge])
+	var kinds := sounds.emitters.map(func(e: SoundEmitter) -> StringName: return e.get_meta(&"kind"))
+	var wrong := PackedStringArray()
+	for e in sounds.emitters:
+		var spec: Array = ArenaSounds.EMITTERS[e.get_meta(&"kind")]
+		if e.sound_id != spec[0] or not is_equal_approx(e.volume_db, float(spec[1])) or e.start_playing:
+			wrong.append(e.name)
+	check(kinds_ok and kinds == [&"portal", &"portal", &"portal", &"lava", &"lava", &"fan", &"wind", &"platform", &"platform"]
+		and wrong.is_empty() and sounds.emitters[0].position == portals[0] and sounds.emitters[5].position == fan.position
+		and sounds.emitters[6].position == Vector3(11, 1, 1) and sounds.emitters[7].get_parent() == bodies[0] and sounds.skipped == 0,
+		"arena emitters: portals, lava, fans, wind, platforms (on their bodies) with their sounds and levels, not started headless (%s, wrong %s)" % [kinds, wrong])
+	sounds.free()
+	for body in bodies:
+		body.free()
+	holder.free()
+	fan.free()
+	var crowd: Array[Vector3] = []
+	for i in ArenaSounds.MAX_EMITTERS + 4:
+		crowd.append(Vector3(i, 0, 0))
+	var capped := ArenaSounds.assemble(crowd, [] as Array[Vector3], [] as Array[ForceVolume], [] as Array[Node3D], [] as Array[CollapseBridge])
+	check(capped.emitters.size() == ArenaSounds.MAX_EMITTERS and capped.skipped == 4, "arena emitters: at most %d, the rest skipped (%d)" % [ArenaSounds.MAX_EMITTERS, capped.skipped])
+	capped.free()
+	var bridge := CollapseBridge.new()
+	for i in 3:
+		var tile := StaticBody3D.new()
+		tile.position = Vector3(i * 2.0, 5.0, 0.0)
+		bridge.add_child(tile)
+		bridge.tiles.append(tile)
+	add_child(bridge)
+	bridge.set_physics_process(false)  # no record: only its signal is used here
+	var tiles := ArenaSounds.assemble([] as Array[Vector3], [] as Array[Vector3], [] as Array[ForceVolume], [] as Array[Node3D], [bridge] as Array[CollapseBridge])
+	add_child(tiles)
+	bridge.tile_changed.emit(1, FeatureKit.Collapse.WARNING, 0.0)
+	var settling := tiles.played.size()
+	tiles._ready_at -= ArenaSounds.SETTLE_MSEC
+	bridge.tile_changed.emit(1, FeatureKit.Collapse.WARNING, 0.0)
+	var crack: Dictionary = tiles.played[-1] if not tiles.played.is_empty() else {}
+	bridge.tile_changed.emit(2, FeatureKit.Collapse.WARNING, 0.0)
+	var together := tiles.played.size()
+	tiles._bridge_at.clear()
+	bridge.tile_changed.emit(2, FeatureKit.Collapse.DOWN, 0.0)
+	var fall: Dictionary = tiles.played[-1] if not tiles.played.is_empty() else {}
+	tiles._bridge_at.clear()
+	bridge.tile_changed.emit(2, FeatureKit.Collapse.INTACT, 0.0)
+	check(settling == 0 and crack.get("id") == ArenaSounds.TILE_CRACK and (crack.position as Vector3).is_equal_approx(bridge.tiles[1].global_position)
+		and together == 1 and fall.get("id") == ArenaSounds.TILE_FALL and tiles.played.size() == 2,
+		"collapsing tiles: cracks at the warning, a fall when it drops, once per bridge at a time, nothing while settling or when restored (%s)" % [tiles.played])
+	tiles.queue_free()
+	bridge.queue_free()
+	# A generated arena builds its sounds from its features.
+	var gen := ArenaGenerator.standard()
+	var built: GeneratedArena = null
+	var expected := -1
+	for s in 6:
+		var desc := GenDescriptor.create(14700 + s * 37, 4)
+		var result := gen.generate(desc)
+		if not result.ok():
+			continue
+		var features: Array = result.definition.get("features", [])
+		var count := FeatureKit.of_kind(features, "portal").size() + (result.definition["hazards"] as Array).size() \
+			+ GeneratedArena.arena_airflow(features).size() + FeatureKit.of_kind(features, "platform").size()
+		if count == 0 and s < 5:
+			continue
+		built = (load(GeneratedArena.SCENE) as PackedScene).instantiate() as GeneratedArena
+		if built.setup(result.descriptor, result.definition, result.summary()) != "":
+			built.free()
+			built = null
+			continue
+		expected = mini(count, ArenaSounds.MAX_EMITTERS)
+		break
+	var arena_sounds := built.get_node_or_null("ArenaSounds") as ArenaSounds if built != null else null
+	check(arena_sounds != null and arena_sounds.emitters.size() == expected,
+		"a generated arena builds its sounds (%s emitters, expected %d)" % [arena_sounds.emitters.size() if arena_sounds else -1, expected])
+	if built != null:
+		built.free()

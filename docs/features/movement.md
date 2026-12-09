@@ -260,3 +260,6 @@ Every receiving peer stores the rider's offset from the slab at `rt` (`local`). 
 - **A counter in the state, explained by the host,** rather than hop records in the state. The host verifies the counter against the geometry, so a lie gains nothing. A counter survives lost states (the next state's advance still counts every portal), costs one byte, and also tells proxies where not to interpolate.
 - **Widened openings and a speed-envelope path bound** for the host's chain: the owner's real motion between two states is a curve, and the chord may cross a little beside the opening.
 - Players standing at an exit are not checked before a traversal. The arrival overlaps them for a frame, and the player separation of PBZ-023 pushes them apart, as for any two players meeting.
+
+## Movement sounds (PBZ-147)
+Jumps (ground or air), dodges, slides (start and a loop following the speed), landings by surface with a deep layer for hard ones, steps on ice and crumbling stone, water entry and exit, launch pads and the owner's portal crossings have their own sounds: audio.md "Movement sounds". `PlayerSounds` follows the existing signals and the replicated slide flag on every peer; it adds no state, message or host check.

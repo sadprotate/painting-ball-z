@@ -47,6 +47,29 @@
 [ext_resource type="AudioStream" path="res://assets/audio/marker/marker_gas_refill.wav" id="37_l6bcr"]
 [ext_resource type="AudioStream" path="res://audio/streams/marker_fire_co2.tres" id="38_a4e4f"]
 [ext_resource type="AudioStream" path="res://audio/streams/marker_fire_air.tres" id="39_u8njh"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_jump.wav" id="40_4367s"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_air_jump.wav" id="41_2ua8s"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_slide_start.wav" id="42_mi4mk"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_slide_loop.wav" id="43_v2hfv"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_land_concrete.wav" id="44_xxr0u"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_land_metal.wav" id="45_7v5re"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_land_ice.wav" id="46_l8gdw"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_land_crumble.wav" id="47_e48ik"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_land_heavy.wav" id="48_eqsi5"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_water_enter.wav" id="49_hmo0d"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_water_exit.wav" id="50_6fjsh"]
+[ext_resource type="AudioStream" path="res://assets/audio/environment/env_launch_pad.wav" id="51_nio5l"]
+[ext_resource type="AudioStream" path="res://assets/audio/environment/env_portal_whoosh.wav" id="52_bn503"]
+[ext_resource type="AudioStream" path="res://assets/audio/environment/env_portal_hum.wav" id="53_j0810"]
+[ext_resource type="AudioStream" path="res://assets/audio/environment/env_wind_loop.wav" id="54_hbv4a"]
+[ext_resource type="AudioStream" path="res://assets/audio/environment/env_fan_loop.wav" id="55_4ne1k"]
+[ext_resource type="AudioStream" path="res://assets/audio/environment/env_platform_hum.wav" id="56_ww1x5"]
+[ext_resource type="AudioStream" path="res://assets/audio/environment/env_tile_crack.wav" id="57_1h7uv"]
+[ext_resource type="AudioStream" path="res://assets/audio/environment/env_tile_fall.wav" id="58_hbt7v"]
+[ext_resource type="AudioStream" path="res://assets/audio/environment/env_lava_loop.wav" id="59_j73om"]
+[ext_resource type="AudioStream" path="res://audio/streams/move_dodge.tres" id="60_s5jj1"]
+[ext_resource type="AudioStream" path="res://audio/streams/move_step_ice.tres" id="61_kipy2"]
+[ext_resource type="AudioStream" path="res://audio/streams/move_step_crumble.tres" id="62_qh01x"]
 
 [resource]
 script = ExtResource("1")
@@ -72,6 +95,15 @@ extra = Dictionary[StringName, AudioStream]({
 &"door_open": ExtResource("11_eg01u"),
 &"emitter_hum": ExtResource("15_7cl0v"),
 &"endless_music": ExtResource("32_62dba"),
+&"env_fan_loop": ExtResource("55_4ne1k"),
+&"env_launch_pad": ExtResource("51_nio5l"),
+&"env_lava_loop": ExtResource("59_j73om"),
+&"env_platform_hum": ExtResource("56_ww1x5"),
+&"env_portal_hum": ExtResource("53_j0810"),
+&"env_portal_whoosh": ExtResource("52_bn503"),
+&"env_tile_crack": ExtResource("57_1h7uv"),
+&"env_tile_fall": ExtResource("58_hbt7v"),
+&"env_wind_loop": ExtResource("54_hbv4a"),
 &"flashlight_click": ExtResource("14_5xlbu"),
 &"hit_body": ExtResource("18_0qo07"),
 &"hit_head": ExtResource("19_ni27t"),
@@ -91,6 +123,20 @@ extra = Dictionary[StringName, AudioStream]({
 &"marker_gas_refill": ExtResource("37_l6bcr"),
 &"marker_reload_done": ExtResource("36_0ejyh"),
 &"marker_reload_pour": ExtResource("35_odbl0"),
+&"move_air_jump": ExtResource("41_2ua8s"),
+&"move_dodge": ExtResource("60_s5jj1"),
+&"move_jump": ExtResource("40_4367s"),
+&"move_land_concrete": ExtResource("44_xxr0u"),
+&"move_land_crumble": ExtResource("47_e48ik"),
+&"move_land_heavy": ExtResource("48_eqsi5"),
+&"move_land_ice": ExtResource("46_l8gdw"),
+&"move_land_metal": ExtResource("45_7v5re"),
+&"move_slide_loop": ExtResource("43_v2hfv"),
+&"move_slide_start": ExtResource("42_mi4mk"),
+&"move_step_crumble": ExtResource("62_qh01x"),
+&"move_step_ice": ExtResource("61_kipy2"),
+&"move_water_enter": ExtResource("49_hmo0d"),
+&"move_water_exit": ExtResource("50_6fjsh"),
 &"round_results_music": ExtResource("29_innq0"),
 &"shop_music": ExtResource("30_diwbw"),
 &"step_concrete": ExtResource("16_ihyf1"),

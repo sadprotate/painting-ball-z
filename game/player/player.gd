@@ -299,6 +299,7 @@ func _ready() -> void:
 		Markers.local_reload.connect(_on_local_reload)
 	else:
 		rig.set_view_mode(false)
+		Settings.setting_changed.connect(_on_outline_setting)
 
 
 ## PBZ-135: this peer's player started a reload: replicated as an action so other peers draw it.
@@ -315,6 +316,20 @@ func apply_appearance() -> void:
 	rig.set_skin_color(color)
 	if color == null:
 		rig.set_tint(0 if Groups.config.color_mode == "uniform" else display_order)
+	refresh_outline()
+
+
+## PBZ-143: other players' characters carry a thin glow in their colour (PlayerOutline: depth-tested,
+## never through walls); never the local one (first person). Gameplay > Player Outlines turns it off.
+func refresh_outline() -> void:
+	if rig == null or is_local:
+		return
+	rig.set_outline(PlayerOutline.color_for(Groups.skin_color(user_id)) if PlayerOutline.enabled() else null)
+
+
+func _on_outline_setting(id: String, _value: Variant) -> void:
+	if id == PlayerOutline.SETTING:
+		refresh_outline()
 
 
 func _unhandled_input(event: InputEvent) -> void:

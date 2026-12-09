@@ -47,6 +47,9 @@ var reload_progress := -1.0
 var proportions: StickmanProportions
 var standing_height := 1.8
 var crouch_height := 1.15
+## PBZ-143: the outline's colour (null: none) and this rig's own outline material.
+var _outline_color: Variant = null
+var _outline_material: ShaderMaterial
 
 
 ## Local first-person view on/off: hide the head (keep its shadow), switch to view-space hands.
@@ -90,6 +93,33 @@ func set_tint(_index: int) -> void:
 ## (tint_material multiplies the albedo).
 func set_skin_color(_color: Variant) -> void:
 	pass
+
+
+## PBZ-143: the outline around this character (PlayerOutline): its colour, or null for none. Kept,
+## so parts rebuilt later (a new marker) get it too (refresh_outline).
+func set_outline(color: Variant) -> void:
+	_outline_color = color
+	if color is Color:
+		if _outline_material == null:
+			_outline_material = PlayerOutline.new_material(color)
+		else:
+			_outline_material.set_shader_parameter(&"outline_color", color)
+	refresh_outline()
+
+
+## The outline colour set (null: none).
+func outline_color() -> Variant:
+	return _outline_color
+
+
+## Puts the outline on every character mesh (or takes it off); rigs call it after rebuilding parts.
+func refresh_outline() -> void:
+	PlayerOutline.apply(self, _outline_material if _outline_color is Color else null, _outline_skip())
+
+
+## Parts never outlined (the first-person view model); null for none.
+func _outline_skip() -> Node:
+	return null
 
 
 ## Global position just above the head, following posture (nameplates, player.md "Nameplates").

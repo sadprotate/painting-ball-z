@@ -10824,6 +10824,7 @@ func test_auras() -> void:
 	var readers := PackedStringArray()
 	var bounty_only := true
 	var audit_only := true
+	var names_only := true
 	for path in _gd_files(["res://game", "res://net"]):
 		var text := FileAccess.get_file_as_string(path)
 		if text.contains("Auras.") and path != "res://game/match/auras.gd":
@@ -10833,10 +10834,13 @@ func test_auras() -> void:
 			elif path == "res://game/match/match_cleanup.gd":
 				# PBZ-072: the cleanup audit (tests, F3) only asks whether any aura is left.
 				audit_only = text.count("Auras.") == text.count("Auras.units.is_empty()") + text.count("Auras.units.size()")
+			elif path == "res://game/match/final_awards.gd":
+				# PBZ-140 (found by PBZ-143): an award's text names the highest stage reached (a static name).
+				names_only = text.count("Auras.") == text.count("Auras.tier_name(")
 	readers.sort()
 	check(same_loadout and Combat.impact_for("ub", "ua", Vector3(10, 0, 0)) == impact_before
-		and readers == PackedStringArray(["combat.gd", "match_cleanup.gd"]) and bounty_only and audit_only,
-		"auras: cosmetic only: build and knockback unchanged at Super God Man; game and network code read only the bounty and the cleanup audit whether any aura is left (%s)" % ", ".join(readers))
+		and readers == PackedStringArray(["combat.gd", "final_awards.gd", "match_cleanup.gd"]) and bounty_only and audit_only and names_only,
+		"auras: cosmetic only: build and knockback unchanged at Super God Man; game and network code read only the bounty, the cleanup audit whether any aura is left and the stage names of the final awards (%s)" % ", ".join(readers))
 	# Replication.
 	var data: Dictionary = A._capture_state()
 	var bad: Array = [null, {}, data.merged({n = -1}, true), data.merged({e = "1"}, true), data.merged({a = []}, true), data.merged({a = {"bad id": 3}}, true),
@@ -15948,6 +15952,11 @@ func test_round_intro() -> void:
 	MatchArena.local_serial = 4
 	MatchArena.loaded = ["ua"] as Array[String]
 	MatchArena.progress = {"ub": ArenaLoader.Stage.GENERATING}
+	# PBZ-143: set, not assumed. The host's load timeout counts from _began_at (0 after a reset): in the
+	# full suite the process has run longer than the timeout, so the host released the round at once.
+	MatchArena.released = false
+	MatchArena.late = [] as Array[String]
+	MatchArena._began_at = Time.get_ticks_msec() - 3000.0
 	MatchPhases.machine.enter(PhaseMachine.Phase.LOADING, 2, -1, Session.host_msec() - 3000.0)
 	var loading := ArenaLoadingPanel.new()
 	holder.add_child(loading)
@@ -16610,3 +16619,101 @@ func test_controller_navigation() -> void:
 	InputDevices.using_controller = saved_controller
 	holder.queue_free()
 	await get_tree().process_frame
+
+
+## PBZ-143 (UI-06, GAME.md §13, ART_DIRECTION.md §4): the thin glow in the player's colour around other
+## players. The hull shader compiles, is culled on its front faces and keeps the depth test (no view
+## through walls); every mesh of a remote character's own cel material carries it, in the lightened
+## player colour, also after its marker is rebuilt; effects (aura), the view model and the local
+## character never do; the setting removes and restores it; the nameplate keeps its colour, its
+## depth test and its place above the aura.
+func test_player_outlines() -> void:
+	var shader := PlayerOutline.shader()
+	var names: Array = shader.get_shader_uniform_list().map(func(u: Dictionary) -> String: return str(u["name"]))
+	var code := shader.code
+	check("outline_color" in names and "width_px" in names and code.contains("cull_front") and not code.contains("depth_test_disabled")
+		and not code.contains("depth_draw_never") and code.contains("unshaded"),
+		"outline shader: compiles (%s); an inverted hull (front faces culled), depth-tested and depth-writing, unshaded" % [names])
+	var red := Color(0.85, 0.12, 0.1)
+	var glow := PlayerOutline.color_for(red)
+	check(absf(glow.h - red.h) < 0.001 and glow.v >= red.v and glow.s < red.s and is_equal_approx(glow.a, 1.0)
+		and PlayerOutline.color_for(null) == PlayerOutline.NEUTRAL.lerp(Color.WHITE, PlayerOutline.LIGHTEN)
+		and is_equal_approx(PlayerOutline.LIGHTEN, Nameplate.TEXT_LIGHTEN),
+		"outline colour: the player's hue made lighter, like the nameplate's text; neutral players light grey")
+	var saved_setting: Variant = Settings.get_setting(PlayerOutline.SETTING)
+	Settings.set_setting(PlayerOutline.SETTING, true)
+	var scene := load("res://game/player/player.tscn") as PackedScene
+	var remote := scene.instantiate() as PlayerCharacter
+	remote.setup("outline-remote", false)
+	add_child(remote)
+	var outlined := func(player: PlayerCharacter) -> Array:
+		var on := 0
+		var off := 0
+		var wrong := 0
+		for node in player.find_children("*", "GeometryInstance3D", true, false):
+			var mesh := node as GeometryInstance3D
+			if PlayerOutline.is_character_mesh(mesh):
+				if mesh.material_overlay == null:
+					off += 1
+				elif mesh.material_overlay == player.rig._outline_material:
+					on += 1
+				else:
+					wrong += 1
+			elif mesh.material_overlay != null:
+				wrong += 1
+		return [on, off, wrong]
+	var first: Array = outlined.call(remote)
+	var material := remote.rig._outline_material
+	var expected := PlayerOutline.color_for(Groups.skin_color("outline-remote"))
+	var shown_color: Variant = material.get_shader_parameter(&"outline_color") if material != null else null
+	check(int(first[0]) >= 20 and int(first[1]) == 0 and int(first[2]) == 0 and shown_color is Color and (shown_color as Color).is_equal_approx(expected)
+		and is_equal_approx(float(material.get_shader_parameter(&"width_px")), PlayerOutline.WIDTH_PX),
+		"remote character: every part of the stickman and its marker outlined in its lightened colour, nothing else (%s)" % [first])
+	# A new build rebuilds the marker: its new parts get the outline too.
+	remote.rig.set_equipment(Loadout.from_levels({BalanceIds.Upgrade.MARKER_TIER: 6, BalanceIds.Upgrade.ELECTRIC_FEED: 1,
+		BalanceIds.Upgrade.COMPRESSED_AIR: 1, BalanceIds.Upgrade.BARREL_TIER: 4}))
+	var rebuilt: Array = outlined.call(remote)
+	check(int(rebuilt[0]) > int(first[0]) and int(rebuilt[1]) == 0 and int(rebuilt[2]) == 0,
+		"remote character: a rebuilt marker is outlined at once (%s)" % [rebuilt])
+	# Under an aura: the effect is not outlined, the colours stay, the nameplate stays above it.
+	var plate := remote.nameplate
+	var plate_color := plate.modulate if plate != null else Color.BLACK
+	remote.set_aura(BalanceIds.AuraTier.SUPER_STRONG_MAN_3)
+	var effect := remote.get_node_or_null("Aura") as AuraEffect
+	var with_aura: Array = outlined.call(remote)
+	var highest := -128
+	if effect != null:
+		for node in effect.find_children("*", "GeometryInstance3D", true, false):
+			var effect_material := (node as GeometryInstance3D).material_override
+			if effect_material != null:
+				highest = maxi(highest, effect_material.render_priority)
+	var color_now: Variant = material.get_shader_parameter(&"outline_color")
+	check(effect != null and int(with_aura[2]) == 0 and int(with_aura[1]) == 0 and color_now is Color and (color_now as Color).is_equal_approx(expected)
+		and plate != null and plate.modulate.r == plate_color.r and plate.modulate.g == plate_color.g and plate.modulate.b == plate_color.b
+		and plate.render_priority > highest and plate.outline_render_priority > highest and not plate.no_depth_test,
+		"under an aura: no outline on the effect, outline and nameplate keep the player's colour, the nameplate draws above the aura (%d > %d) and keeps its depth test (%s)"
+		% [plate.render_priority if plate != null else -1, highest, with_aura])
+	remote.set_aura(BalanceIds.AuraTier.NORMAL)
+	# The setting: off removes every outline at once, on restores it.
+	Settings.set_setting(PlayerOutline.SETTING, false)
+	var off_state: Array = outlined.call(remote)
+	var off_color: Variant = remote.rig.outline_color()
+	Settings.set_setting(PlayerOutline.SETTING, true)
+	var on_state: Array = outlined.call(remote)
+	check(int(off_state[0]) == 0 and int(off_state[2]) == 0 and off_color == null and int(on_state[1]) == 0 and int(on_state[0]) == int(rebuilt[0]),
+		"Player Outlines setting: Off removes them from other players at once, On brings them back (%s, %s)" % [off_state, on_state])
+	# The local character (first person) is never outlined, nor its view model.
+	var local := scene.instantiate() as PlayerCharacter
+	local.setup("outline-local", true, PlayerConfig.load_default())
+	local.input.scripted = true
+	add_child(local)
+	var local_overlays := 0
+	for node in local.find_children("*", "GeometryInstance3D", true, false):
+		if (node as GeometryInstance3D).material_overlay != null:
+			local_overlays += 1
+	check(local_overlays == 0 and local.rig.outline_color() == null, "local character: no outline on its body or its first-person view model (%d)" % local_overlays)
+	remote.queue_free()
+	local.queue_free()
+	Settings.set_setting(PlayerOutline.SETTING, saved_setting)
+	await get_tree().process_frame
+

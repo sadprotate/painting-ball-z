@@ -225,6 +225,11 @@ func set_equipment(loadout: Loadout) -> void:
 		_fp_marker.build(loadout, _top)
 	if before != "" and _marker.signature != before:
 		play_action(&"equip")  # PBZ-134: show the new equipment off
+	refresh_outline()  # PBZ-143: the rebuilt marker's parts get the outline too
+
+
+func _outline_skip() -> Node:
+	return _fp_gear
 
 
 ## PBZ-133: the muzzle as drawn: the view model's in first person, else the held marker's.

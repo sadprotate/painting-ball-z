@@ -251,6 +251,26 @@ Flame height (share of the character's height), width, sparkle count and glow ra
 
 **Outstanding checks:** PBZ-133: the models as drawn by the GPU (proportions against the character sheet, readability of team colours, cel highlights, the view model's size and place on screen, clipping of the barrel into walls at close range, the shop render) are NOT RUN (headless only while the owner uses this PC; `tests/probes/character_shot.tscn` and `screenshot_probe` need a window); look and comfort: HUMAN TEST REQUIRED (UI-06).
 
+## Player outlines and nameplate readability (PBZ-143)
+
+**Purpose (GAME.md §13 "Subtle colored outline/glow improves readability, without mandatory through-wall visibility (proposed default: visible silhouettes only)", ART_DIRECTION.md §4, UI-06):** a far, thin stickman stays readable against any scenery, its team recognizable under an aura, without revealing anyone behind walls.
+
+**Outline (`PlayerOutline`, `game/look/player_outline.gd`; `player_outline.gdshader`):**
+- An inverted hull: the shader is the `material_overlay` of every mesh drawn with the character's own cel material (`CharacterLook`, `PlayerOutline.is_character_mesh`): head, mask, torso, limbs, gloves, boots, marker, hopper, tank, barrel, reload pod. Its back faces are pushed outward along the projected normal by `WIDTH_PX` (1.4) interface pixels at the 648-pixel base height (about 2.3 px at 1080p, 3.1 px at 1440p), so the band keeps its on-screen width at any distance: a stickman at 25 m is ringed as clearly as one at 3 m, and its thin limbs read as coloured strokes. The character's front faces hide the rest of the hull.
+- Colour: the player's effective colour (`Groups.skin_color`: team colour in team play, own colour in free-for-all) mixed with `LIGHTEN` (35 %) white, like the nameplate's text; a light grey (`NEUTRAL`) for a neutral player. Unshaded: the same band in shadow and in sunlight. The screen-space ink outline (PBZ-083) traces its outer edge, so the silhouette reads ink, glow, body.
+- **No wallhack:** the hull is an ordinary opaque, depth-tested and depth-writing surface; walls, floors, cover and other players in front hide it exactly as they hide the body. Nothing is drawn on top of geometry, nothing is shown that the body does not show.
+- Where: other players' characters only (`PlayerCharacter.refresh_outline`, from `apply_appearance`: spawn and every `Groups.changed`, so a team switch recolours it at once). Never the local character (first person; its world model is on `SELF_LAYER`), the first-person view model (`ProceduralHumanoidRig._outline_skip`), the aura, the protection shell, paint marks or other effects (their own materials). `CharacterRig.set_outline(color | null)` keeps the colour, so a rebuilt marker (`set_equipment`, a purchase) is outlined at once (`refresh_outline`). Blinking and hiding follow the rig (`rig.visible`).
+- Setting: Gameplay > Player Outlines (`gameplay/player_outlines`, On by default; settings_ui.md) removes or restores it on every other player at once. Local presentation only: nothing is replicated, nothing changes hit volumes or scoring.
+
+**Nameplates under the final presentation:** unchanged in behaviour (player.md "Nameplates": all players, hidden behind geometry, 25 m). Verified with the PBZ presentation: the text keeps the player's colour while an aura burns (auras never recolour the character or plate, PBZ-132), the plate draws above every aura, shell and paint effect (render priority 10, outline 9; the effects use 0) and keeps its depth test with occlusion on, and its colour family matches the outline's (same `LIGHTEN`).
+
+**Decisions:** PBZ-143:
+- Inverted hull with a screen-constant width rather than a fresnel rim: a rim fades to nothing on thin limbs at distance, where readability matters most; the hull adds one cheap pass on about 60–90 meshes per character, independent of the outline quality setting.
+- No through-wall or always-on-top variant, not even for teammates (GAME.md default "visible silhouettes only"; the owner may ask for a teammate-only option later).
+- Corners of the crisp meshes (marker body, grip) leave small notches in the band where their split normals diverge; at 2–3 px they are not worth smoothed normals.
+
+**Outstanding checks:** PBZ-143: the band's look on the GPU (width, colour against each biome, under every aura stage, in portals and fog) and its cost with eight players: in-game review and PERF checks pending (HUMAN TEST REQUIRED for readability in real fights).
+
 ## Animation and movement effects (PBZ-134)
 
 **Purpose (GAME.md §13 "fast speed lines", ART_DIRECTION.md §4 and §10, UI-06, UI-08):** the stickman moves like an arcade fighter in both views: jumps, dodges, slides, shots, hits and eliminations each read at a glance, with dust, streaks and speed lines, and equipment changes show on the model. Presentation only: nothing here is sent, recovered or read by gameplay; the hit volumes stay `StickmanHitboxes` (the animations are short and small so the drawn body stays near them).
@@ -804,6 +824,7 @@ Presentation only: everything reads replicated state (MatchPhases, MatchArena, S
 | --- | --- | --- |
 | `game/look/*.gdshader`, biome palettes (`BiomeLooks`) | Written for Painting Ball Z during PBZ-083 (no external sources, no textures) | Project-owned |
 | `game/look/toon_character.gdshader`, `game/player/model/*` (character and equipment meshes, colours) | Written for Painting Ball Z during PBZ-133 after the owner's character and equipment concept sheets (procedural geometry; no external sources, no textures) | Project-owned |
+| `PlayerOutline`, `player_outline.gdshader` (player outlines) | Written for Painting Ball Z during PBZ-143 (code and shader; no external sources) | Project-owned |
 | `SeedLibraryPanel`, `EndlessConfigPanel`, `ArenaSeedStrip` (seed library, rotation editor, endless configuration, arena seed line) | Written for Painting Ball Z during PBZ-141 (code and texts; no external sources) | Project-owned |
 | `RoundResultsPanel`, `FinalResultsPanel`, `ResultsKit`, `FinalAwards` (results screens, the award names and texts) | Written for Painting Ball Z during PBZ-140 (code and original award names; no external sources) | Project-owned |
 | `RespawnCamera`, `RespawnCues`, `protection_shield.gdshader` (respawn view, countdown and protection cues, the shield's look) | Written for Painting Ball Z during PBZ-139 (code and shader; no external sources) | Project-owned |

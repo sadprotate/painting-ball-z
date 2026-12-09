@@ -40,6 +40,9 @@ static func _gameplay(s: Node) -> void:
 		help = "Whose names appear above other players (never through walls).",
 		visible = func() -> bool: return bool(ProjectSettings.get_setting("nameplates/enabled", true)),
 		apply = func(v: String) -> void: NameplateConfig.current().visibility = v})
+	# PBZ-143 (GAME.md §13): the thin glow in each player's colour around other players (PlayerOutline).
+	s.define({id = "gameplay/player_outlines", category = c, group = "Interface", label = "Player Outlines", default = true,
+		help = "A thin glow in each player's colour around other players. Never shown through walls."})
 	s.define(_percent({id = "gameplay/screen_shake", category = c, group = "Comfort", label = "Screen Shake Intensity",
 		default = 1.0, help = "Camera jolts such as landing. 0% turns them off."}))
 	s.define(_percent({id = "gameplay/head_bob", category = c, group = "Comfort", label = "Head Bob Intensity",

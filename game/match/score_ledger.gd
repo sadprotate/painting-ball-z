@@ -46,7 +46,7 @@ extends GameSystem
 ## unless the capture is newer.
 
 ## Host, PBZ-060: round `round_id` was settled (its result and map wins are final): its rewards
-## follow (Economy).
+## follow (Economy). PBZ-120: emitted after the settlement was sent.
 signal round_settled(round_id: int)
 ## Host, PBZ-062: score event `event` was applied, its points credited to `team` (the actor's team at
 ## that moment, -1 none): the fighter income buckets of shared income (Economy).
@@ -396,8 +396,15 @@ func host_settle_round(ended: int) -> bool:
 	stats.settled += 1
 	stats.draws += 1 if result == RESULT_DRAW else 0
 	AppLog.info("match", "Round serial %d settled: %s." % [round_id, result_text()])
-	_published_msec = -100000  # publish the settlement at once
-	_changed()
+	# PBZ-120: the settlement, with every event recorded until now (a publication may otherwise wait
+	# up to PUBLISH_INTERVAL_MS), is on the wire before anything derived from it: the payment and
+	# CycleResults' finalization (sent at once) follow it on the same reliable channel. A peer that
+	# holds a result therefore holds its settlement, and a new host never settles the round otherwise.
+	_dirty = false
+	_published_msec = Time.get_ticks_msec()
+	serial = mini(serial + 1, MAX_SERIAL)
+	state_changed.emit()
+	publish_now()
 	round_settled.emit(round_id)
 	return true
 

@@ -77,6 +77,7 @@ E2E_TIMEOUT=420 group genrec host_genrec client_succ_genrec,client_follow_genrec
 # PBZ-115 (NET-06, NET-07): phase timers, the shop ready state and round and cycle results through
 # transfers in the overview, combat, shop and cycle results and a host crash at a round's settlement.
 E2E_TIMEOUT=400 group phaserec host_phaserec client_succ_phaserec,client_follow_phaserec --reservation-sec=30
+E2E_TIMEOUT=300 group settlerec host_settlerec client_a_settlerec,client_b_settlerec,client_c_settlerec --reservation-sec=180
 group groups host_groups client_party_groups,client_solo_groups
 group automation host_auto client_auto,client_auto,client_auto --e2e-clients=3
 pair devkeys host_devkeys:client_devkeys --e2e-with-app --dev-tools --reservation-sec=8
@@ -165,6 +166,7 @@ if [ "$P" = "enet" ]; then
 	group shoprec_impaired host_shoprec client_succ_shoprec,client_follow_shoprec --reservation-sec=30 --net-impair=80,30,0.05
 	E2E_TIMEOUT=420 group genrec_impaired host_genrec client_succ_genrec,client_follow_genrec --reservation-sec=30 --net-impair=80,30,0.05
 	E2E_TIMEOUT=420 group phaserec_impaired host_phaserec client_succ_phaserec,client_follow_phaserec --reservation-sec=30 --net-impair=80,30,0.05
+	E2E_TIMEOUT=360 group settlerec_impaired host_settlerec client_a_settlerec,client_b_settlerec,client_c_settlerec --reservation-sec=180 --net-impair=80,30,0.05
 	# PBZ-178 (NET-12, CMB-20): shot broadcast with four players at 20 shots/s under the same impairment;
 	# the eight-player variant is in docs/features/testing_diagnostics.md.
 	E2E_TIMEOUT=300 group shots host_shots client_shots,client_shots,client_shots --e2e-clients=3 --e2e-soak-sec=8 --net-impair=80,30,0.05

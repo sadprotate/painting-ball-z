@@ -88,6 +88,8 @@ func _ready() -> void:
 		MatchPhases.test_timings = RESPAWN_TIMINGS.duplicate()  # PBZ-116: playing at once, an hour-long round
 	elif role_name.ends_with("_phaserec"):
 		MatchPhases.test_timings = PHASEREC_TIMINGS.duplicate()  # PBZ-115: two maps of short real phases, a long shop
+	elif role_name.ends_with("_settlerec"):
+		MatchPhases.test_timings = SETTLEREC_TIMINGS.duplicate()  # PBZ-120: one map, a 45 s round, quick respawns
 	elif role_name.ends_with("_shoprec"):
 		MatchPhases.test_timings = SHOPREC_TIMINGS.duplicate()  # PBZ-113: one short round, then a long shop
 	elif role_name.ends_with("_liferec"):
@@ -104,7 +106,7 @@ func _ready() -> void:
 			or role_name.ends_with("_respawn") or role_name.ends_with("_protect") or role_name.ends_with("_teamswitch") or role_name.ends_with("_gen")
 			or role_name.ends_with("_liferec") or role_name.ends_with("_shoprec") or role_name.ends_with("_genrec")
 			or role_name.ends_with("_phaserec") or role_name.ends_with("_reserve") or role_name.ends_with("_stalehost")
-			or role_name.ends_with("_gameauthz")):
+			or role_name.ends_with("_gameauthz") or role_name.ends_with("_settlerec")):
 		Session.match_scene_override = TEST_MAP
 	elif role_name.ends_with("_genrec"):
 		# PBZ-114 (GEN-14, NET-06): every feature on every peer (whichever hosts generates the same
@@ -176,7 +178,7 @@ func _ready() -> void:
 			or role_name.ends_with("_protect") or role_name.ends_with("_teamswitch") or role_name.ends_with("_gen") \
 			or role_name.ends_with("_liferec") or role_name.ends_with("_shoprec") or role_name.ends_with("_genrec") \
 			or role_name.ends_with("_phaserec") or role_name.ends_with("_reserve") or role_name.ends_with("_stalehost") \
-			or role_name.ends_with("_gameauthz"):
+			or role_name.ends_with("_gameauthz") or role_name.ends_with("_settlerec"):
 		Session.state_changed.connect(_load_world_without_app)
 		MatchArena.arena_requested.connect(_load_arena_without_app)  # PBZ-179: a new round's arena
 		MatchArena.arena_changed.connect(_on_arena_known)  # PBZ-088: a generated match load's arena
@@ -304,6 +306,10 @@ func _ready() -> void:
 		"client_protect": ok = await _client_protect()
 		"host_shots": ok = await _host_shots()
 		"client_shots": ok = await _client_shots()
+		"host_settlerec": ok = await _host_settlerec()
+		"client_a_settlerec": ok = await _client_settlerec("a")
+		"client_b_settlerec": ok = await _client_settlerec("b")
+		"client_c_settlerec": ok = await _client_settlerec("c")
 	if MeteredPeer.requested():
 		# PBZ-119 (NET-12): every packet this process sent, measured; none may exceed the EOS budget.
 		var meter := MeteredPeer.summary()
@@ -9624,13 +9630,13 @@ func _shoprec_state() -> String:
 
 
 ## PBZ-113 (client): joins, waits until the host placed the teams (a team change unreadies), readies.
-func _shoprec_join(id_mark: String) -> bool:
+func _shoprec_join(id_mark: String, teams_mark := "sr_teams") -> bool:
 	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
 	var code := await _read_code()
 	_mark(id_mark, Session.local_user_id())
 	if code == "" or Session.join_by_code(code) != "": return false
 	if not await _step("joined lobby", func() -> bool: return Session.state == Session.State.LOBBY, 60): return false
-	await _mark_wait("sr_teams", 90)
+	await _mark_wait(teams_mark, 90)
 	Session.set_ready(true)
 	if not await _step("match active", func() -> bool: return _match_live(), 60): return false
 	return await _step("character spawned", func() -> bool: return WorldSync.local_player() != null, 10)
@@ -10930,3 +10936,279 @@ func _client_portal_gen() -> bool:
 	if not await _step("portal: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 60): return false
 	_mark("portal_lobby", "back")
 	return _portal_result(own).hops == 1 and int(seen.jumps) == 1 and p.distance_to(walked.pos) < PORTAL_SETTLED
+
+
+# --- PBZ-120: settlement, loot and deaths across host crashes (ECO-11, CMB-19) ---------------------
+
+## PBZ-120: one map (its round is the cycle's last), a 45 s round, short results, quick respawns.
+const SETTLEREC_TIMINGS := {overview = 0.0, countdown = 0.0, round = 45.0, results = 4.0, shop = 30.0, maps = 1, respawn = 1.0,
+	protection = 0.0}
+## PBZ-120: the values of loot item 1 (claimed before the first crash) and item 2 (claimed in the
+## crash's frame, then on the new host).
+const SETTLEREC_LOOT := [41, 31]
+## PBZ-120: points c's team scores in the last map's final frame: enough to win it.
+const SETTLEREC_LAST_POINTS := 100
+var _settlerec_seq := 0
+
+
+## PBZ-120 (host, test fixture): a ball of `attacker` hits `victim`'s body now, resolved like a real
+## one (Combat checks the victim's presence, life, protection and team).
+func _settlerec_hit(attacker: String, victim: String) -> void:
+	_settlerec_seq += 1
+	Combat._on_shot_resolved(attacker, _settlerec_seq, {target = victim, kind = ProjectileFlight.Kind.BODY, fired = Session.host_msec()})
+
+
+## PBZ-120: every player's wallet, team, life, alive flag, round points, hits, kills and deaths, loot
+## items 1 and 2 and the shared-income cursors, as this peer sees them.
+func _settlerec_state() -> String:
+	var users: Array = Session.roster.keys()
+	users.sort()
+	var parts := PackedStringArray()
+	for user: String in users:
+		parts.append("%s:m%d:t%d:l%d:a%d:p%d:h%d:k%d:d%d" % [user, Economy.money(user), Groups.team_of(user), GameState.life_of(user),
+			1 if Respawns.alive(user) else 0, ScoreLedger.points(user), ScoreLedger.stat(user, ScoreLedger.Stat.HITS),
+			ScoreLedger.stat(user, ScoreLedger.Stat.KILLS), ScoreLedger.stat(user, ScoreLedger.Stat.DEATHS)])
+	parts.append("loot:%d%d" % [1 if Economy.is_claimed(1) else 0, 1 if Economy.is_claimed(2) else 0])
+	parts.append("cursors:" + _economy_mark().get_slice("|", 1))
+	return ";".join(parts)
+
+
+## PBZ-120: the round's settlement, every wallet and the cycle's finalization, as this peer sees them.
+func _settlerec_final() -> String:
+	var winners := PackedStringArray()
+	for winner: Variant in CycleResults.winners:
+		winners.append(str(winner))
+	return "%s|%s|finalized %d, map %d, winners %s" % [_settlement_signature(), _wallet_signature(), CycleResults.finalized,
+		CycleResults.last_round, "+".join(winners)]
+
+
+## PBZ-120: every one of `users` connected (not away) and in the arena.
+func _settlerec_back(users: Array) -> bool:
+	return users.all(func(user: String) -> bool: return (Session.roster.has(user) and not Session.is_away(user)
+		and bool(Session.roster[user].get("loaded", false))))
+
+
+## PBZ-120 (ECO-11, CMB-19): four players, teams {this host, a} and {b, c}, shared income on, one map.
+## (A) Published before the crash: this host and a each hit b four times, then in one frame this
+## host's fifth ball eliminates b and a's finds b gone; a claims loot item 1 for its team. (B) In one
+## frame a eliminates c, c claims loot item 2 for its team, and this host is killed before the frame
+## ends, so none of it is ever sent. The clients check the recoveries (_client_settlerec).
+func _host_settlerec() -> bool:
+	_clear_marks()
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	Session.host_lobby({name = "E2E settlement recovery", public = false, capacity = 4, late_join = false})
+	if not await _step("lobby created", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+	var options := MatchOptions.new()
+	options.shared_income = true
+	if MatchSetup.host_set_options(options) != "": return false
+	var mine := Session.local_user_id()
+	_mark("id_host", mine)
+	_write_code()
+	var a := (await _mark_wait("id_client_a_settlerec", 90)).strip_edges()
+	var b := (await _mark_wait("id_client_b_settlerec", 90)).strip_edges()
+	var c := (await _mark_wait("id_client_c_settlerec", 90)).strip_edges()
+	if not await _step("four players", func() -> bool: return Session.roster.has(a) and Session.roster.has(b) and Session.roster.has(c), 60): return false
+	var team_a := Groups.team_of(mine)
+	var team_b := 1 - team_a
+	var placed := [Groups.assign_team(a, team_a), Groups.assign_team(b, team_b), Groups.assign_team(c, team_b)]
+	if not await _step("settlerec: teams {this host, a} and {b, c}", func() -> bool:
+			return Groups.team_of(a) == team_a and Groups.team_of(b) == team_b and Groups.team_of(c) == team_b, 10):
+		_log("team assignment: %s" % str(placed))
+		return false
+	_mark("st_teams")
+	Session.set_ready(true)
+	if not await _step("all ready", func() -> bool: return Session.all_ready(), 30): return false
+	if Session.start_match() != "": return false
+	if not await _step("settlerec: combat, everyone in play", func() -> bool:
+			return _match_live() and WorldSync.players.size() == 4 and [mine, a, b, c].all(func(u: String) -> bool: return MatchArena.in_play(u)), 40):
+		return false
+
+	# (A) CMB-19: two attackers finish the same victim in one frame: one death, one credit.
+	_settlerec_seq = 100
+	for _i in 4:
+		_settlerec_hit(mine, b)
+		_settlerec_hit(a, b)
+	var gone := int(Combat.stats.gone_hits)
+	var dups := int(Combat.stats.duplicate_deaths)
+	_settlerec_hit(mine, b)
+	_settlerec_hit(a, b)
+	var claimed := _claim_shared(a, 1, SETTLEREC_LOOT[0])
+	if not await _step("settlerec (A): two attackers in one frame: b eliminated once, credited to this host; a's fifth ball found b gone; item 1 claimed", func() -> bool:
+			return (claimed and ScoreLedger.stat(b, ScoreLedger.Stat.DEATHS) == 1 and ScoreLedger.stat(mine, ScoreLedger.Stat.KILLS) == 1
+				and ScoreLedger.stat(a, ScoreLedger.Stat.KILLS) == 0 and ScoreLedger.stat(mine, ScoreLedger.Stat.HITS) == 5
+				and ScoreLedger.stat(a, ScoreLedger.Stat.HITS) == 4 and int(Combat.stats.gone_hits) == gone + 1
+				and int(Combat.stats.duplicate_deaths) == dups and Economy.is_claimed(1) and Economy.audit()), 2):
+		_log("settlerec (A): %s; %s" % [_settlerec_state(), str(Combat.stats)])
+		return false
+	if not await _step("settlerec (A): b back in play", func() -> bool: return Respawns.alive(b), 10): return false
+	await get_tree().create_timer(2.5).timeout  # the session envelope (1 s heartbeat) carries every change so far
+	var before := _settlerec_state()
+	_log("settlerec (A): %s" % before)
+	_mark("st_before", before)
+	for tag in ["a", "b", "c"]:
+		if (await _mark_wait("st_a_" + tag, 20)).strip_edges() != "ok": return false
+
+	# (B) One frame: c eliminated, item 2 claimed, this host killed before anything is published.
+	_settlerec_seq = 150
+	var life_c := GameState.life_of(c)
+	for _i in 5:
+		_settlerec_hit(a, c)
+	var lost_claim := Economy.host_claim_loot(c, MatchArena.serial, 2, SETTLEREC_LOOT[1])
+	_log("settlerec (B): here c eliminated (deaths %d, life %d), item 2 claimed %s; killing this host in the same frame" % [
+		ScoreLedger.stat(c, ScoreLedger.Stat.DEATHS), life_c, lost_claim])
+	_log("simulating host crash (process kill)")
+	# Every check of this role passed; the kill is the scenario (run_regression.sh reads this line).
+	_log("RESULT host_settlerec PASS (ends by a deliberate process kill)")
+	OS.kill(OS.get_process_id())
+	return false
+
+
+## PBZ-120 (client a, b or c): checks that nothing of the killed host's last frame survived; the
+## peer the selector picks repeats those events once (_settlerec_new_host) and is killed in the frame
+## it settles the last map; the last two check the late settlement, payment and finalization.
+func _client_settlerec(tag: String) -> bool:
+	var role := "client_%s_settlerec" % tag
+	if not await _shoprec_join("id_" + role, "st_teams"): return false
+	var host := (await _mark_wait("id_host", 5)).strip_edges()
+	var a := (await _mark_wait("id_client_a_settlerec", 5)).strip_edges()
+	var b := (await _mark_wait("id_client_b_settlerec", 5)).strip_edges()
+	var c := (await _mark_wait("id_client_c_settlerec", 5)).strip_edges()
+	var before := (await _mark_wait("st_before", 90)).strip_edges()
+	if not await _step("settlerec (A): the host's state here", func() -> bool: return _settlerec_state() == before, 10):
+		_log("settlerec (A): here %s" % _settlerec_state())
+		return false
+	var heard: Array = []
+	Combat.eliminated.connect(func(victim: String, _attacker: String, _cause: StringName, _event: int) -> void: heard.append(victim))
+	_mark("st_a_" + tag, "ok")
+
+	# (C) The host was killed in the frame of c's elimination and item 2's claim.
+	if not await _step("settlerec (C): a new host after the crash, everyone back", func() -> bool:
+			return (Session.state == Session.State.ACTIVE and Session.epoch == 1 and not Session.recovery.is_active() and Session.link_up()
+				and not str(Session.host_entry().get("user_id", "")) in ["", host] and _settlerec_back([a, b, c]) and _match_live()), 90):
+		return false
+	var x1 := str(Session.host_entry().get("user_id", ""))
+	_log("settlerec (C): %s took over%s; announced here after the mark: %s; own teleport sequence %d; successor rule: %s" % [x1,
+		" (this peer)" if Session.is_host else "", str(heard), WorldSync._local_tp, Session.recovery_node.last_choice])
+	if not await _step("settlerec (C): nothing of the crash frame survived: c alive in the same life, item 2 unclaimed, wallets and cursors as before", func() -> bool:
+			return _settlerec_state() == before, 10):
+		_log("settlerec (C): here %s" % _settlerec_state())
+		return false
+	if Session.is_host:
+		return await _settlerec_new_host(role, tag, a, b, c)
+	_mark("st_cs_" + tag, "ok")
+	var after_c := (await _mark_wait("st_c", 60)).strip_edges()
+	if not await _step("settlerec (C): the new host's state here", func() -> bool: return _settlerec_state() == after_c, 10):
+		_log("settlerec (C): here %s" % _settlerec_state())
+		return false
+	_mark("st_c_" + tag, "ok")
+	# What this replica holds while the first successor hosts (logged when it is lost): which of the
+	# killed host's last publications arrived decides which path the next host takes.
+	var held := {text = ""}
+	var watch := func() -> void:
+		if Session.epoch == 1 and not Session.is_host:
+			held.text = "%s, ledger %s (round %d), paid round %d, cycle finalized %d" % [PhaseMachine.name_of(MatchPhases.phase()),
+				"settled" if ScoreLedger.is_frozen() else "open", ScoreLedger.round_id, Economy.paid_round, CycleResults.finalized]
+	get_tree().process_frame.connect(watch)
+
+	# (D) The new host was killed in the frame it settled, paid and finalized the last map.
+	var settled := (await _mark_wait("st_settled", 90)).strip_edges()
+	var survivors := [a, b, c].filter(func(u: String) -> bool: return u != x1)
+	if not await _step("settlerec (D): another host after the second crash, both back", func() -> bool:
+			return (Session.state == Session.State.ACTIVE and Session.epoch == 2 and not Session.recovery.is_active() and Session.link_up()
+				and not str(Session.host_entry().get("user_id", "")) in ["", host, x1] and _settlerec_back(survivors)), 90): return false
+	get_tree().process_frame.disconnect(watch)
+	_log("settlerec (D): %s took over%s; this replica held when the first successor was lost: %s; successor rule: %s" % [
+		str(Session.host_entry().get("user_id", "")), " (this peer)" if Session.is_host else "", held.text, Session.recovery_node.last_choice])
+	if not await _step("settlerec (D): the last map settled, paid and finalized once, as the killed host had", func() -> bool:
+			return ScoreLedger.is_frozen() and _settlerec_final() == settled and Economy.audit(), 40):
+		_log("settlerec (D): here %s; the killed host had %s" % [_settlerec_final(), settled])
+		return false
+	if not await _step("settlerec (D): the cycle results", func() -> bool:
+			return MatchPhases.phase() == PhaseMachine.Phase.CYCLE_RESULTS and _settlerec_final() == settled, 30): return false
+	if Session.is_host:
+		_log("settlerec (D): settled here %d (late %d), paid here: late %d, refused %d; cycle finalized here %d (late %d), repeat refused %d; %s" % [
+			int(ScoreLedger.stats.settled), int(ScoreLedger.stats.late_settlements), int(Economy.stats.late), int(Economy.stats.duplicate),
+			int(CycleResults.stats.finalized), int(CycleResults.stats.late), int(CycleResults.stats.duplicates), Economy.describe()])
+		await get_tree().create_timer(1.0).timeout
+		_mark("st_done", _settlerec_final() + "#" + _settlerec_state())
+		return (await _mark_wait("st_done_ok", 30)).strip_edges() == "ok"
+	var done := (await _mark_wait("st_done", 60)).strip_edges()
+	var same := await _step("settlerec (D): the new host's results here", func() -> bool:
+			return _settlerec_final() + "#" + _settlerec_state() == done, 10)
+	_mark("st_done_ok", "ok" if same else "fail")
+	return same
+
+
+## PBZ-120 (the first crash's successor): the killed host's last frame happens once here: item 1 is
+## not claimed twice, item 2 is claimed once (divided from the recovered cursor), c's life is
+## eliminated once. Then this peer is killed in the frame it settles, pays and finalizes the last map.
+func _settlerec_new_host(role: String, tag: String, a: String, b: String, c: String) -> bool:
+	for other: String in ["a", "b", "c"]:
+		if other != tag and (await _mark_wait("st_cs_" + other, 20)).strip_edges() != "ok": return false
+	# ENet sends an RPC as soon as it is put, so the killed host's teleport of c (with a new teleport
+	# sequence) and its elimination announcement reached the clients; its deferred state did not.
+	# The new host's snapshot gave c this host's sequence back: c's movement is accepted here.
+	var others := [a, b, c].filter(func(u: String) -> bool: return u != Session.local_user_id())
+	var seqs := {}
+	for user: String in others:
+		seqs[user] = int(WorldSync._records.get(user, {}).get("seq", -1))
+	if not await _step("settlerec (C): this new host accepts the other survivors' movement states", func() -> bool:
+			return others.all(func(u: String) -> bool: return (bool(WorldSync._records.get(u, {}).get("has_seq", false))
+				and int(WorldSync._records.get(u, {}).get("seq", -1)) != int(seqs[u]))), 5):
+		_log("settlerec (C): records %s" % str(others.map(func(u: String) -> String: return "%s tp %d seq %s" % [u,
+			int(WorldSync._records.get(u, {}).get("tp", -1)), str(WorldSync._records.get(u, {}).get("seq", "?"))])))
+		return false
+	var wallets := _economy_mark()
+	var repeated := Economy.host_claim_loot(a, MatchArena.serial, 1, SETTLEREC_LOOT[0])
+	var claimed := _claim_shared(c, 2, SETTLEREC_LOOT[1])
+	var again := Economy.host_claim_loot(c, MatchArena.serial, 2, SETTLEREC_LOOT[1])
+	if not await _step("settlerec (C): item 1 (sent before the crash) not claimed twice; item 2 (lost) claimed once, divided from the recovered cursor", func() -> bool:
+			return not repeated and claimed and not again and Economy.is_claimed(1) and Economy.is_claimed(2) and Economy.audit(), 2):
+		_log("settlerec (C): before %s; repeated %s, claimed %s, again %s; %s" % [wallets, repeated, claimed, again, Economy.describe()])
+		return false
+	_settlerec_seq = 200
+	var life_c := GameState.life_of(c)
+	var gone := int(Combat.stats.gone_hits)
+	var dups := int(Combat.stats.duplicate_deaths)
+	for _i in 6:
+		_settlerec_hit(a, c)
+	if not await _step("settlerec (C): c's life eliminated once now; the sixth ball finds c gone", func() -> bool:
+			return (ScoreLedger.stat(c, ScoreLedger.Stat.DEATHS) == 1 and ScoreLedger.stat(a, ScoreLedger.Stat.KILLS) == 1
+				and int(Combat.stats.gone_hits) == gone + 1 and int(Combat.stats.duplicate_deaths) == dups), 2):
+		_log("settlerec (C): %s; %s" % [_settlerec_state(), str(Combat.stats)])
+		return false
+	if not await _step("settlerec (C): c back in play in its next life", func() -> bool: return Respawns.alive(c) and GameState.life_of(c) > life_c, 10):
+		return false
+	await get_tree().create_timer(1.5).timeout
+	var after_c := _settlerec_state()
+	_log("settlerec (C): %s" % after_c)
+	_mark("st_c", after_c)
+	for other: String in ["a", "b", "c"]:
+		if other != tag and (await _mark_wait("st_c_" + other, 20)).strip_edges() != "ok": return false
+	# (D) In the round's last frame (SceneTree.process_frame runs before MatchPhases' timer; under 25 ms left) c's team
+	# scores enough to win the map: an event the ledger has not sent yet (it publishes at most every
+	# 250 ms). The timer then ends the round in the same frame, and this host is killed once it has
+	# settled, paid and finalized the cycle.
+	var last := {done = false, ok = false, frame = -1}
+	get_tree().process_frame.connect(func() -> void:
+		if (not last.done and MatchPhases.phase() == PhaseMachine.Phase.COMBAT and not MatchPhases.machine.is_paused()
+				and MatchPhases.left_ms() <= 25.0):
+			last.done = true
+			last.frame = Engine.get_process_frames()
+			last.ok = _inject_points(c, SETTLEREC_LAST_POINTS)
+			# The host clock counts whole milliseconds and a continued deadline is fractional: the
+			# deadline is brought to now, so the timer ends the round in this very frame.
+			MatchPhases.machine.ends_at = minf(MatchPhases.machine.ends_at, Session.host_msec()))
+	ScoreLedger.round_settled.connect(func(_round_id: int) -> void:
+		var settled := _settlerec_final()
+		var same_frame: bool = last.ok and int(last.frame) == Engine.get_process_frames()
+		_mark("st_settled", settled)
+		_log("settlerec (D): c's team scored %d in the round's last frame (%s); settled, paid and finalized here: %s; killing this host in the same frame" % [
+			SETTLEREC_LAST_POINTS, "yes" if same_frame else "NO: %s" % str(last), settled])
+		_log("simulating new host crash (process kill)")
+		# Every check of this role passed; the kill is the scenario (run_regression.sh reads this line).
+		_log("RESULT %s %s (ends by a deliberate process kill)" % [role, "PASS" if same_frame else "FAIL"])
+		OS.kill(OS.get_process_id()))
+	await get_tree().create_timer(90.0).timeout
+	_log("settlerec (D): the round never ended")
+	return false

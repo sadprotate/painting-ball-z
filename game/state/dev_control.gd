@@ -32,11 +32,19 @@ const MAX_ANSWER_CHARS := 200
 const MAX_LABEL_CHARS := 48
 const REQUESTS_PER_SECOND := 2.0
 const REQUEST_BURST := 6.0
+## A client paces its own requests one below the host's burst (PBZ-155): a developer clicking too
+## fast is told at once, and network jitter never makes the host drop a paced client's request.
+const CLIENT_BURST := REQUEST_BURST - 1.0
+const TOO_FAST := "Too many developer actions at once: wait a moment."
 ## Accepted actions kept in the replicated log (the count keeps growing). The whole state goes in
 ## one reliable message, so it stays far below the 1170-byte EOS packet (unit test_dev_tools).
 const LOG_SIZE := 4
 const MAX_USED := 1 << 30
 const ANSWER_TIMEOUT_MS := 5000
+## Menu sections of the shared actions (PBZ-154, PBZ-155).
+const ARENA_SECTION := "Arena (shared)"
+const PLAYER_SECTION := "Player (shared, for yourself)"
+const MATCH_SECTION := "Match (shared)"
 
 ## Registered shared actions: id -> {label, run: Callable(user_id: String, args: Dictionary) -> String}.
 ## The same code registers them on every peer; only the host's registry decides.
@@ -106,6 +114,12 @@ static func valid_args(value: Variant) -> bool:
 	return var_to_bytes(value).size() <= MAX_ARGS_BYTES
 
 
+## The text an action with an input received (`{text}`), stripped; null when absent or not text.
+static func text_arg(args: Dictionary) -> Variant:
+	var text: Variant = args.get("text", "")
+	return str(text).strip_edges() if typeof(text) == TYPE_STRING else null
+
+
 func label_of(id: String) -> String:
 	return str((actions[id] as Dictionary).label) if actions.has(id) else id
 
@@ -126,12 +140,15 @@ func request(id: String, args: Dictionary = {}) -> String:
 		return "Unknown developer action."
 	if not valid_args(args):
 		return "The action's arguments are too large."
+	if not Session.is_host:
+		if not Session.link_up():
+			return "Not connected to the host."
+		if not allow_request(Session.local_user_id(), "dev_send", REQUESTS_PER_SECOND, CLIENT_BURST):
+			return TOO_FAST
 	stats.sent += 1
 	if Session.is_host:
 		_answer(id, host_request(Session.local_user_id(), id, args))
 		return ""
-	if not Session.link_up():
-		return "Not connected to the host."
 	pending[id] = Time.get_ticks_msec()
 	_rpc_request.rpc_id(1, id, args)
 	return ""

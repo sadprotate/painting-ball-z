@@ -130,7 +130,7 @@ func _ready() -> void:
 			_report_again.call_deferred()
 			_request_layout_again.call_deferred())
 	WorldSync.world_changed.connect(_on_world)
-	DevControl.register("arena_seed", "Next Arena Seed", _dev_arena_seed, {section = "Arena (shared)",
+	DevControl.register("arena_seed", "Next Arena Seed", _dev_arena_seed, {section = DevControl.ARENA_SECTION,
 		help = "The next generated arena uses this seed (empty: a new random seed, shown in the announcement). Applies when the next arena is made.",
 		input = "seed code, number or phrase"})
 

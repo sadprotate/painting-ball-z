@@ -124,6 +124,9 @@ func _ready() -> void:
 			serial = 0  # follow the new host's publications from the first one
 	)
 	MatchArena.arena_changed.connect(func() -> void: host_begin_loot(MatchArena.serial))  # every arena, the match load's too
+	DevControl.register("grant_money", "Grant Money", _dev_grant, {section = DevControl.PLAYER_SECTION,
+		help = "Credits this amount to your own wallet (an ordinary credit: the money limit and the frozen endless economy apply).",
+		input = "amount"})
 
 
 func _section_key() -> String:
@@ -435,6 +438,22 @@ func _transfer(deltas: Dictionary) -> String:
 ## Wallets, purchase records and the audit stay exactly as they were.
 func frozen() -> bool:
 	return MatchPhases.machine.endless and MatchPhases.phase() != PhaseMachine.Phase.NONE
+
+
+## Host, developer action "grant_money" (PBZ-155, DEV-03; DevControl checked the host's developer
+## mode and the requester): `{text}` is a whole amount from 1 to the money limit, credited to the
+## requester's own wallet through the ordinary atomic transfer (saturating at the limit; refused while
+## the endless economy is frozen). Announced with the amount by DevControl.
+func _dev_grant(user: String, args: Dictionary) -> String:
+	var text: Variant = DevControl.text_arg(args)
+	var limit := Balance.active().money_limit
+	if text == null or not str(text).is_valid_int() or str(text).length() > 18 or int(str(text)) < 1 or int(str(text)) > limit:
+		return "The amount must be a whole number from 1 to %d." % limit
+	var refusal := host_transfer({user: int(str(text))})
+	if refusal != "":
+		return "Refused: %s." % refusal
+	DevControl.note("+%d, wallet %d" % [int(str(text)), money(user)])
+	return ""
 
 
 ## Host, PBZ-061: credits `amount` (>= 0) to `user` atomically. False when refused.

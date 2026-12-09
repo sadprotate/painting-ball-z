@@ -107,7 +107,7 @@ func _ready() -> void:
 			or role_name.ends_with("_respawn") or role_name.ends_with("_protect") or role_name.ends_with("_teamswitch") or role_name.ends_with("_gen")
 			or role_name.ends_with("_liferec") or role_name.ends_with("_shoprec") or role_name.ends_with("_genrec")
 			or role_name.ends_with("_phaserec") or role_name.ends_with("_reserve") or role_name.ends_with("_stalehost")
-			or role_name.ends_with("_gameauthz") or role_name.ends_with("_settlerec")):
+			or role_name.ends_with("_gameauthz") or role_name.ends_with("_settlerec") or role_name.ends_with("_devmatch")):
 		Session.match_scene_override = TEST_MAP
 	elif role_name.ends_with("_genrec"):
 		# PBZ-114 (GEN-14, NET-06): every feature on every peer (whichever hosts generates the same
@@ -163,6 +163,11 @@ func _ready() -> void:
 			Balance.active().collapse_timer_share = 0.0
 			Balance.active().collapse_reset_seconds = 60.0
 			Balance.active().objective_mode_weights = PackedFloat64Array([0.0, 1.0, 0.0, 0.0])
+	elif role_name.ends_with("_devmatch"):
+		# PBZ-155: generated arenas (the replay makes a new one) and long phases, which only the
+		# developer actions end; the developer seed sequence keeps the arenas reproducible.
+		MatchPhases.test_timings = DEVMATCH_TIMINGS.duplicate()
+		MatchArena.test_seed = GEN_SEED
 	else:
 		Session.match_scene_override = GRAYBOX_MAP
 	if _args.has("--e2e-with-app"):
@@ -179,7 +184,7 @@ func _ready() -> void:
 			or role_name.ends_with("_protect") or role_name.ends_with("_teamswitch") or role_name.ends_with("_gen") \
 			or role_name.ends_with("_liferec") or role_name.ends_with("_shoprec") or role_name.ends_with("_genrec") \
 			or role_name.ends_with("_phaserec") or role_name.ends_with("_reserve") or role_name.ends_with("_stalehost") \
-			or role_name.ends_with("_gameauthz") or role_name.ends_with("_settlerec"):
+			or role_name.ends_with("_gameauthz") or role_name.ends_with("_settlerec") or role_name.ends_with("_devmatch"):
 		Session.state_changed.connect(_load_world_without_app)
 		MatchArena.arena_requested.connect(_load_arena_without_app)  # PBZ-179: a new round's arena
 		MatchArena.arena_changed.connect(_on_arena_known)  # PBZ-088: a generated match load's arena
@@ -217,6 +222,8 @@ func _ready() -> void:
 		"client_follow_migrate": ok = await _client_follow_migrate()
 		"host_devkeys": ok = await _host_devkeys()
 		"client_devkeys": ok = await _client_devkeys()
+		"host_devmatch": ok = await _host_devmatch()
+		"client_devmatch": ok = await _client_devmatch()
 		"host_cycles": ok = await _cycles(true)
 		"client_cycles": ok = await _cycles(false)
 		"host_authz": ok = await _host_authz()
@@ -1728,6 +1735,9 @@ func _client_recover() -> bool:
 	return Session.state == Session.State.MAIN_MENU
 
 
+## PBZ-155: phases long enough that only the client's developer actions end them.
+const DEVMATCH_TIMINGS := {overview = 120.0, countdown = 120.0, round = 600.0, results = 120.0, shop = 90.0, maps = 3, arena = 60.0,
+	respawn = 0.0, protection = 0.0}
 ## PBZ-154: what the devkeys client types into the developer menu as the next arena's seed.
 const E2E_DEV_SEED := "e2e dev seed"
 
@@ -1815,6 +1825,119 @@ func _client_devkeys() -> bool:
 				and DevControl.host_accepts() == DevTools.enabled()), 5): return false
 	await Session.leave()
 	DevControl.unregister("e2e_probe")
+	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
+
+
+## PBZ-155 (DEV-03): the test grants and phase controls of a client through DevControl in a real
+## round. Host: watches the client's requests take effect: a replayed round on a new arena (same
+## round, next arena), the phases it ends, its aura, money and upgrade, the round it ends settled
+## once, the next round; every accepted action announced and counted.
+func _host_devmatch() -> bool:
+	if not await _host_until_active(false, false): return false
+	var client := ""
+	for user: String in Session.roster:
+		if user != Session.local_user_id():
+			client = user
+	var first_round := GameState.round_id()
+	var settled: int = ScoreLedger.stats.settled
+	var replay_line := func() -> String:
+		for t: String in _chat:
+			if t.begins_with("DEV: ") and t.contains(" used Replay Round on a New Arena (arena "):
+				return t
+		return ""
+	if not await _step("devmatch: the round replayed on a new arena (same round)", func() -> bool:
+			var line: String = replay_line.call()
+			return (line != "" and MatchArena.serial == line.get_slice("(arena ", 1).to_int() and GameState.round_id() == first_round
+				and MatchPhases.phase() == PhaseMachine.Phase.OVERVIEW), 60): return false
+	var replayed_arena := MatchArena.serial
+	if not await _step("devmatch: overview and countdown ended early: combat", func() -> bool:
+			return MatchPhases.phase() == PhaseMachine.Phase.COMBAT, 40): return false
+	if not await _step("devmatch: the client's aura, money and upgrade", func() -> bool:
+			return (Auras.tier_of(client) == 5 and Economy.money(client) >= 500
+				and Builds.level_of(client, BalanceIds.Upgrade.GAS_CAPACITY) == 2), 40): return false
+	if not await _step("devmatch: the round ended early, settled once; results, shop, the next round", func() -> bool:
+			return (GameState.round_id() > first_round and MatchArena.serial == replayed_arena + 1
+				and ScoreLedger.stats.settled == settled + 1 and Auras.tier_of(client) == 0), 60): return false
+	_log("devmatch: chat %s" % [_chat.filter(func(t: String) -> bool: return t.begins_with("DEV: "))])
+	if not await _step("devmatch: every accepted action announced and counted; no request dropped (%s)" % DevControl.stats, func() -> bool:
+			return (DevControl.used == 9 and _chat.filter(func(t: String) -> bool: return t.begins_with("DEV: ")).size() == 9
+				and DevControl.stats.dropped == 0), 10): return false
+	await _mark_wait("devmatch_done", 60)
+	await Session.leave()
+	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
+
+
+## Client, PBZ-155: sends each developer action and checks its effect on this peer.
+func _client_devmatch() -> bool:
+	var answers := {}
+	DevControl.answered.connect(func(id: String, result: String) -> void: answers[id] = result)
+	# Paced like a person in the menu (DevControl.REQUESTS_PER_SECOND); a dropped request would end
+	# in DevControl's own "No answer" after ANSWER_TIMEOUT_MS.
+	var ask := func(id: String, text: String) -> String:
+		await get_tree().create_timer(0.6).timeout
+		answers.erase(id)
+		var sent := DevControl.request(id, {text = text} if text != "" else {})
+		if sent != "":
+			return sent
+		var deadline := Time.get_ticks_msec() + DevControl.ANSWER_TIMEOUT_MS + 3000
+		while not answers.has(id) and Time.get_ticks_msec() < deadline:
+			await get_tree().process_frame
+		return str(answers.get(id, "no answer"))
+	if not await _client_until_active(false, false): return false
+	var me := Session.local_user_id()
+	if not await _step("devmatch: overview", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.OVERVIEW, 30): return false
+	var early_aura: String = await ask.call("force_aura", "5")
+	var first_arena := MatchArena.serial
+	var replayed: String = await ask.call("replay_round", "")
+	if not await _step("devmatch: replay accepted; this PC loaded the new arena; aura refused before combat (%s)" % early_aura, func() -> bool:
+			return (replayed == "" and early_aura.contains("live round") and MatchArena.serial == first_arena + 1
+				and MatchArena.local_serial == MatchArena.serial and MatchPhases.phase() == PhaseMachine.Phase.OVERVIEW), 60): return false
+	var ended_overview: String = await ask.call("end_phase", "")
+	if not await _step("devmatch: overview ended (%s)" % ended_overview, func() -> bool:
+			return ended_overview == "" and MatchPhases.phase() == PhaseMachine.Phase.COUNTDOWN, 10): return false
+	var ended_countdown: String = await ask.call("end_phase", "")
+	if not await _step("devmatch: countdown ended: combat (%s)" % ended_countdown, func() -> bool:
+			return ended_countdown == "" and MatchPhases.phase() == PhaseMachine.Phase.COMBAT and MatchPhases.controls_live(), 10): return false
+	var money_before := Economy.money(me)
+	var aura: String = await ask.call("force_aura", "5")
+	var grant: String = await ask.call("grant_money", "500")
+	var upgrade: String = await ask.call("set_upgrade", "Gas Tank 2")
+	var late_replay: String = await ask.call("replay_round", "")
+	if not await _step("devmatch: aura, money and upgrade on this PC; no replay in combat (%s; %s; %s; %s)" % [aura, grant, upgrade, late_replay], func() -> bool:
+			return (aura == "" and grant == "" and upgrade == "" and late_replay.begins_with("Only before the round's combat")
+				and Auras.tier_of(me) == 5 and Economy.money(me) == money_before + 500
+				and Builds.level_of(me, BalanceIds.Upgrade.GAS_CAPACITY) == 2 and WorldSync.local_player() != null
+				and WorldSync.local_player().loadout.describe() == Builds.loadout(me).describe()), 20): return false
+	# A burst beyond this PC's budget is refused here at once; the host answers every request that
+	# was sent (a refusal: no such tier) and drops none (host step: DevControl.stats.dropped == 0).
+	await get_tree().create_timer(3.0).timeout  # a full budget again
+	var burst_answers: Array[String] = []
+	var on_burst := func(id: String, result: String) -> void:
+		if id == "force_aura":
+			burst_answers.append(result)
+	DevControl.answered.connect(on_burst)
+	var burst_sent := 0
+	var too_fast := 0
+	for i in 8:
+		var r := DevControl.request("force_aura", {text = "no such tier"})
+		if r == "":
+			burst_sent += 1
+		elif r == DevControl.TOO_FAST:
+			too_fast += 1
+	if not await _step("devmatch: a burst paced on this PC (%d sent, %d refused here), every sent one answered" % [burst_sent, too_fast], func() -> bool:
+			return (too_fast >= 1 and burst_sent >= 1 and burst_sent + too_fast == 8 and burst_answers.size() == burst_sent
+				and burst_answers.all(func(t: String) -> bool: return t.begins_with("Type a tier"))), 10): return false
+	DevControl.answered.disconnect(on_burst)
+	await get_tree().create_timer(3.0).timeout
+	var round_before := GameState.round_id()
+	for phase_name: String in ["combat", "results", "shop"]:
+		var ended: String = await ask.call("end_phase", "")
+		if not await _step("devmatch: %s ended (%s)" % [phase_name, ended], func() -> bool:
+				return ended == "" and PhaseMachine.name_of(MatchPhases.phase()) != phase_name, 20): return false
+	if not await _step("devmatch: the next round; the aura reset at the round's end", func() -> bool:
+			return GameState.round_id() > round_before and Auras.tier_of(me) == 0, 30): return false
+	_mark("devmatch_done")
+	await Session.leave()
 	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
 
 

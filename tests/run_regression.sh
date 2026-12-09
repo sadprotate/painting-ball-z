@@ -84,6 +84,9 @@ group automation host_auto client_auto,client_auto,client_auto --e2e-clients=3
 # by the host, the menu's interruption and confirmed host crash, the developer count carried by the migration.
 # PBZ-154: the next arena's seed typed into the menu's field, held by the host and carried by the migration.
 pair devkeys host_devkeys:client_devkeys --e2e-with-app --dev-tools --reservation-sec=8
+# PBZ-155 (DEV-03): a client's test grants and phase controls through DevControl in a real round: a replayed round on a
+# new arena, phases ended early, aura, money and upgrade, the round settled once, every action announced and counted.
+pair devmatch host_devmatch:client_devmatch
 # PBZ-030 (EQ-02): automatic fire cadence of host and client, forged fire requests refused.
 pair firing host_fire:client_fire
 # PBZ-039 (CMB-09): duel on the arena lane: head and body classification, leads on strafing targets.

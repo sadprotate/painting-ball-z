@@ -44,7 +44,7 @@ var test_timings: Dictionary = timings_from_args(OS.get_cmdline_user_args())
 ## Host: the arena of the current round is ready (MatchArena.barrier_passed since PBZ-179; this
 ## default, the session's all-loaded barrier, holds only before MatchArena is ready); LOADING waits for it.
 var arena_ready: Callable = func() -> bool: return Session.state == Session.State.ACTIVE
-var stats := {transitions = 0, rounds = 0, rounds_ended = 0, pauses = 0, holds = 0, takeovers = 0, shops_ended = 0, continuations = 0, endless = 0, endless_arenas = 0}
+var stats := {transitions = 0, rounds = 0, rounds_ended = 0, pauses = 0, holds = 0, takeovers = 0, shops_ended = 0, continuations = 0, endless = 0, endless_arenas = 0, replays = 0}
 ## PBZ-097: the arena clock outside a session (offline tools and probes): physics time in ms,
 ## advanced every physics frame; probes may set it.
 var offline_arena_ms := 0.0
@@ -59,6 +59,12 @@ var _arena_ms := 0.0  # PBZ-097: the arena clock's last known value
 func _ready() -> void:
 	super._ready()
 	Session.state_changed.connect(_on_match_state)
+	DevControl.register("end_phase", "End This Phase", _dev_end_phase, {section = DevControl.MATCH_SECTION,
+		help = "Ends the current timed phase now (overview, countdown, round, results or shop); the next one follows as usual.",
+		confirm = "Every player moves to the next phase now. Ending a round settles it with the scores so far."})
+	DevControl.register("replay_round", "Replay Round on a New Arena", _dev_replay_round, {section = DevControl.MATCH_SECTION,
+		help = "Before the round's combat (overview or countdown): loads a new arena for this round (the next arena's seed if one is set).",
+		confirm = "Every player loads a new arena for this round now."})
 
 
 func _section_key() -> String:
@@ -256,6 +262,39 @@ func _host_step(now: float) -> bool:
 	else:
 		start = machine.ends_at
 	return _host_advance(start)
+
+
+## Host, developer action "end_phase" (PBZ-155, DEV-03; DevControl checked the host's developer
+## mode and the requester; the menu asks first): a timed phase ends now and its successor begins as
+## if its timer had run out (a round ending settles with its scores so far). Not while loading (the
+## arena barrier), at the cycle results or in the endless arena (the host's decisions), nor during a
+## host change.
+func _dev_end_phase(_user: String, _args: Dictionary) -> String:
+	var current := machine.phase
+	if current not in [PhaseMachine.Phase.OVERVIEW, PhaseMachine.Phase.COUNTDOWN, PhaseMachine.Phase.COMBAT,
+			PhaseMachine.Phase.RESULTS, PhaseMachine.Phase.SHOP]:
+		return "Only a timed phase can end early (now: %s)." % PhaseMachine.NAMES[current]
+	if Session.is_frozen() or machine.is_paused():
+		return "A host change is in progress."
+	if not _host_advance(Session.host_msec()):
+		return "The phase could not end."
+	DevControl.note("%s ended, now %s" % [PhaseMachine.NAMES[current], PhaseMachine.NAMES[machine.phase]])
+	return ""
+
+
+## Host, developer action "replay_round" (PBZ-155, DEV-03, PROCEDURAL_GENERATION.md §15 "regenerate in
+## an authorized test context"): during the overview or the countdown (nothing of the round has been
+## played or scored), the round returns to LOADING with a new arena (MatchArena: the developer's next
+## arena seed when one is set, else a new random seed; the old arena resets like any replacement).
+func _dev_replay_round(_user: String, _args: Dictionary) -> String:
+	if machine.phase not in [PhaseMachine.Phase.OVERVIEW, PhaseMachine.Phase.COUNTDOWN]:
+		return "Only before the round's combat (overview or countdown; now: %s)." % PhaseMachine.NAMES[machine.phase]
+	if Session.is_frozen() or machine.is_paused():
+		return "A host change is in progress."
+	stats.replays += 1
+	_host_enter(PhaseMachine.Phase.LOADING, Session.host_msec())
+	DevControl.note("arena %d" % MatchArena.serial)
+	return ""
 
 
 ## Host, PBZ-067 (ECO-08): the shop ends before its timer because every eligible player is ready

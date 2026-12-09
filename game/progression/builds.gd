@@ -34,6 +34,9 @@ func _ready() -> void:
 	Session.roster_changed.connect(_on_roster)
 	Session.state_changed.connect(_on_state)
 	Session.host_changed.connect(_on_host_changed)
+	DevControl.register("set_upgrade", "Set Upgrade Level", _dev_set_upgrade, {section = DevControl.PLAYER_SECTION,
+		help = "Sets one of your upgrades to a level, prerequisites and prices ignored (a shop name or key, then the level: \"Gas Tank 2\", \"move_speed 5\", 0 removes).",
+		input = "upgrade and level"})
 
 
 # --- Queries (every peer) -----------------------------------------------------------------------
@@ -91,6 +94,46 @@ func reset() -> void:
 	_sent_peers.clear()
 	for user: String in users:
 		changed.emit(user)
+
+
+# --- Developer action (PBZ-155) --------------------------------------------------------------------
+
+## Host, developer action "set_upgrade" (DEV-03; DevControl checked the host's developer mode and the
+## requester): `{text}` = an upgrade's shop name or key and a level. The requester's own build gets
+## that level (capped entries up to their maximum; uncapped ones up to MAX_STORED_LEVEL, BalanceConfig
+## keeping every derived value inside the safety envelope), replicated like a purchase; no money
+## changes and no purchase is recorded. Prerequisites the shop enforces (tiers in order) are not.
+func _dev_set_upgrade(user: String, args: Dictionary) -> String:
+	var text: Variant = DevControl.text_arg(args)
+	var parsed := parse_upgrade(str(text) if text != null else "")
+	if parsed.has("error"):
+		return str(parsed.error)
+	var spec: UpgradeSpec = parsed.spec
+	var next := levels_of(user).duplicate()
+	next[int(spec.id)] = int(parsed.level)
+	if not set_levels(user, next):
+		return "The build could not be changed."
+	DevControl.note("%s level %d" % [spec.label, level_of(user, spec.id)])
+	return ""
+
+
+## "Gas Tank 2", "gas_capacity 2", "move speed 10" -> {spec, level}; else {error}.
+static func parse_upgrade(text: String) -> Dictionary:
+	var words := text.strip_edges().split(" ", false)
+	if words.size() < 2 or not words[-1].is_valid_int() or words[-1].length() > 10:
+		return {error = "Type an upgrade's shop name or key, then a level (\"Gas Tank 2\")."}
+	var wanted := " ".join(words.slice(0, words.size() - 1)).to_lower().replace("_", " ")
+	var level := int(words[-1])
+	var found: UpgradeSpec = null
+	for spec: UpgradeSpec in Balance.active().upgrades:
+		if spec != null and (str(spec.key).replace("_", " ") == wanted or spec.label.to_lower() == wanted):
+			found = spec
+	if found == null:
+		return {error = "Unknown upgrade \"%s\": use its shop name or key (\"Gas Tank\", \"move_speed\")." % wanted.left(32)}
+	var top := MAX_STORED_LEVEL if found.uncapped() else found.max_level
+	if level < 0 or level > top:
+		return {error = "%s takes levels 0 to %d." % [found.label, top]}
+	return {spec = found, level = level}
 
 
 # --- Encoding and validation --------------------------------------------------------------------

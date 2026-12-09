@@ -596,3 +596,6 @@ Each peer computes it; nothing extra is sent. A rider's state carries the arena 
 - The bounty is added by Combat at the kill (reading the victim's aura before its death resets it) rather than by a later correction, so the kill is one event with one total.
 - An actor counting down to its respawn earns no aura from a late credit: the aura belongs to a life.
 - The double headshot milestone earns no aura (none configured in BALANCE.md §8); the table stays as approved.
+
+## Developer phase and aura controls (PBZ-155)
+In developer mode the F5 menu's "Match (shared)" section holds *End This Phase* (`MatchPhases._dev_end_phase`: a timed phase ends now through `_host_advance`; an ended round settles once with its scores so far) and *Replay Round on a New Arena* (`MatchPhases._dev_replay_round`: overview or countdown only, the round re-enters LOADING with the same round serial and a new arena), both confirmed first; *Force Aura Tier* (`Auras._dev_force_aura`, `Auras.parse_tier`) sets the requester's aura for its current life during a live round (bounty paid, awards' highest-aura record untouched). Host-validated, announced and counted by DevControl (testing_diagnostics.md "Test grants and phase controls"); the states they change are the ordinary recovered sections. Unit `test_dev_match_tools`; pair `devmatch`.

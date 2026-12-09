@@ -69,6 +69,9 @@ func _ready() -> void:
 			serial = 0  # follow the new host's publications from the first one
 	)
 	WorldSync.player_added.connect(func(player: PlayerCharacter) -> void: player.set_aura(tier_of(player.user_id)))
+	DevControl.register("force_aura", "Force Aura Tier", _dev_force_aura, {section = DevControl.PLAYER_SECTION,
+		help = "Sets your aura to a tier for this life (0 Normal to 7 Super God Man!, or its name). Its shutdown bounty applies; awards ignore it.",
+		input = "tier number or name"})
 
 
 func _section_key() -> String:
@@ -174,6 +177,44 @@ func _on_eliminated(victim: String, _attacker: String, _cause: StringName, _even
 	var next := units.duplicate()
 	next.erase(victim)
 	_apply_units(next, true)
+
+
+## Host, developer action "force_aura" (PBZ-155, DEV-03; DevControl checked the host's developer
+## mode and the requester): the requester's aura becomes tier `{text}` (a number or a tier name) for
+## its current life, at that tier's threshold, during a live round only. It shows, announces and
+## resets like an earned aura and an opponent's elimination pays its bounty (what it is for testing);
+## the awards' highest-aura record (ScoreLedger) is not touched.
+func _dev_force_aura(user: String, args: Dictionary) -> String:
+	if not MatchPhases.controls_live():
+		return "Needs a live round (combat or endless)."
+	if Respawns.is_respawning(user) or not WorldSync.players.has(user):
+		return "Your player is not in play (respawning)."
+	var text: Variant = DevControl.text_arg(args)
+	var tier := parse_tier(str(text) if text != null else "")
+	var b := Balance.active()
+	if tier < 0:
+		return "Type a tier from 0 to %d or its name (\"Majestic\")." % (b.aura_thresholds.size() - 1)
+	var next := units.duplicate()
+	if tier == 0:
+		next.erase(user)
+	else:
+		next[user] = int(b.aura_thresholds[tier])
+	_apply_units(next, true)
+	DevControl.note(b.aura_tier_name(tier))
+	return ""
+
+
+## A tier from a number ("3") or a name ("majestic", "Super God Man!"); -1 when neither.
+static func parse_tier(text: String) -> int:
+	var b := Balance.active()
+	var t := text.strip_edges()
+	if t.is_valid_int() and t.length() <= 3:
+		return int(t) if int(t) >= 0 and int(t) < b.aura_thresholds.size() else -1
+	var wanted := t.to_lower().replace("!", "").strip_edges()
+	for tier in b.aura_thresholds.size():
+		if wanted != "" and b.aura_tier_name(tier).to_lower().replace("!", "").strip_edges() == wanted:
+			return tier
+	return -1
 
 
 ## Host: every aura back to Normal (the round ended, a new arena).

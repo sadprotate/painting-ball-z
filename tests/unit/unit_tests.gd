@@ -17503,6 +17503,110 @@ func _dev_job(jobs: DevArenaTools) -> PackedStringArray:
 	return PackedStringArray(["timed out"])
 
 
+## PBZ-155 (DEV-03): the test grants and phase controls. Upgrade and tier texts parse (names, keys,
+## caps); money is credited to the requester through the ordinary transfer (refused while the endless
+## economy is frozen), an upgrade level set and removed, each announced with its detail; aura and
+## phase controls refuse outside the phases they apply to; disruptive controls ask first in the menu.
+func test_dev_match_tools() -> void:
+	var b := Balance.active()
+	var gas := Builds.parse_upgrade("Gas Tank 2")
+	var by_key := Builds.parse_upgrade("gas_capacity 1")
+	var spaced := Builds.parse_upgrade("move speed 10")
+	var over := Builds.parse_upgrade("Gas Tank 3")
+	var unknown := Builds.parse_upgrade("rocket boots 1")
+	var bare := Builds.parse_upgrade("5")
+	check(gas.has("spec") and (gas.spec as UpgradeSpec).id == BalanceIds.Upgrade.GAS_CAPACITY and int(gas.level) == 2
+		and by_key.has("spec") and int(by_key.level) == 1 and spaced.has("spec") and (spaced.spec as UpgradeSpec).id == BalanceIds.Upgrade.MOVE_SPEED
+		and int(spaced.level) == 10 and str(over.get("error", "")).contains("levels 0 to 2") and str(unknown.get("error", "")).begins_with("Unknown upgrade")
+		and bare.has("error"), "dev match tools: upgrades by shop name or key, levels within the entry's cap (%s, %s, %s)" % [over, unknown, bare])
+	var top := b.aura_thresholds.size() - 1
+	check(Auras.parse_tier("3") == 3 and Auras.parse_tier(b.aura_tier_name(3).to_upper()) == 3 and Auras.parse_tier(b.aura_tier_name(top)) == top
+		and Auras.parse_tier(str(top + 1)) == -1 and Auras.parse_tier("") == -1 and Auras.parse_tier("nonsense") == -1,
+		"dev match tools: aura tiers by number or name")
+	var was_host := Session.is_host
+	var was_state := Session.state
+	var saved_roster := Session.roster.duplicate(true)
+	var saved_wallets: Dictionary = Economy.wallets.duplicate()
+	var saved_credited: int = Economy.credited
+	var saved_levels: Dictionary = Builds.levels.duplicate(true)
+	var saved_phase := MatchPhases.machine.phase
+	var saved_endless := MatchPhases.machine.endless
+	var chat: Array[String] = []
+	var on_chat := func(entry: Dictionary) -> void: chat.append(str(entry.get("text", "")))
+	Session.chat_received.connect(on_chat)
+	DevControl._reset_state()
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	Session.roster["pa"] = {user_id = "pa", name = "Ann", peer_id = 1}
+	DevControl.allow_override = 1
+	MatchPhases.machine.phase = PhaseMachine.Phase.NONE
+	# Money.
+	var before := Economy.money("pa")
+	var granted := DevControl.host_request("pa", "grant_money", {text = "250"})
+	var refusals := [DevControl.host_request("pa", "grant_money", {text = "0"}), DevControl.host_request("pa", "grant_money", {text = "abc"}),
+		DevControl.host_request("pa", "grant_money", {text = 5}), DevControl.host_request("pa", "grant_money", {text = str(b.money_limit + 1)})]
+	MatchPhases.machine.endless = true
+	MatchPhases.machine.phase = PhaseMachine.Phase.ENDLESS
+	var frozen := DevControl.host_request("pa", "grant_money", {text = "10"})
+	MatchPhases.machine.endless = saved_endless
+	MatchPhases.machine.phase = PhaseMachine.Phase.NONE
+	check(granted == "" and Economy.money("pa") == before + 250 and chat.has("DEV: Ann used Grant Money (+250, wallet %d)." % (before + 250))
+		and refusals.all(func(r: Variant) -> bool: return str(r).begins_with("The amount must be")) and frozen.contains("frozen")
+		and Economy.money("pa") == before + 250, "dev match tools: money credited to the requester and announced; bad amounts and the frozen economy refused (%s, %s)" % [refusals, frozen])
+	# Upgrades.
+	var set_two := DevControl.host_request("pa", "set_upgrade", {text = "Gas Tank 2"})
+	var level_two := Builds.level_of("pa", BalanceIds.Upgrade.GAS_CAPACITY)
+	var removed := DevControl.host_request("pa", "set_upgrade", {text = "gas_capacity 0"})
+	var bad_upgrade := DevControl.host_request("pa", "set_upgrade", {text = "Gas Tank 9"})
+	check(set_two == "" and level_two == 2 and chat.has("DEV: Ann used Set Upgrade Level (Gas Tank level 2).") and removed == ""
+		and Builds.levels_of("pa").is_empty() and bad_upgrade.contains("levels 0 to 2") and Economy.money("pa") == before + 250,
+		"dev match tools: an upgrade level set and removed without money or purchase records (%s)" % bad_upgrade)
+	# Aura and phases outside a match.
+	var aura := DevControl.host_request("pa", "force_aura", {text = "3"})
+	var end_phase := DevControl.host_request("pa", "end_phase", {})
+	var replay := DevControl.host_request("pa", "replay_round", {})
+	check(aura.contains("live round") and end_phase.begins_with("Only a timed phase") and replay.begins_with("Only before the round's combat")
+		and DevControl.used == 3, "dev match tools: aura and phase controls refused outside their phases (%s; %s; %s)" % [aura, end_phase, replay])
+	# The menu: sections, fields, and the disruptive controls asking first.
+	var tools := DevTools.new()
+	add_child(tools)
+	var menu := DevMenu.new(tools)
+	add_child(menu)
+	await get_tree().process_frame
+	var by_id := {}
+	for entry in tools.entries():
+		by_id[entry.id] = entry
+	var asked := menu.activate("end_phase")
+	await get_tree().process_frame
+	var dialog: ModalDialog = null
+	for child in menu.find_children("*", "ModalDialog", true, false):
+		dialog = child as ModalDialog
+	var confirm_asked := dialog != null  # read before Cancel frees it (a freed object compares equal to null)
+	if dialog != null:
+		dialog._choose("Cancel")
+	await get_tree().process_frame
+	check(str((by_id.get("grant_money", {}) as Dictionary).get("section", "")) == DevControl.PLAYER_SECTION and str(by_id.grant_money.input) == "amount"
+		and str(by_id.end_phase.section) == DevControl.MATCH_SECTION and str(by_id.end_phase.confirm) != "" and str(by_id.replay_round.confirm) != ""
+		and str(by_id.force_aura.input) != "" and str(by_id.set_upgrade.input) != "" and asked == "Waiting for confirmation…" and confirm_asked
+		and menu.status == "Cancelled." and DevControl.used == 3, "dev match tools: grouped in the menu; the phase controls ask first (%s; %s; %s; %s; used %d)" % [
+		menu.status, asked, confirm_asked, [str(by_id.get("grant_money", {}).get("section")), str(by_id.get("grant_money", {}).get("input")),
+		str(by_id.get("end_phase", {}).get("section")), str(by_id.get("end_phase", {}).get("confirm")).left(20), str(by_id.get("replay_round", {}).get("confirm")).left(20),
+		str(by_id.get("force_aura", {}).get("input")), str(by_id.get("set_upgrade", {}).get("input"))], DevControl.used])
+	menu.close()
+	tools.queue_free()
+	Session.chat_received.disconnect(on_chat)
+	DevControl.allow_override = -1
+	DevControl._reset_state()
+	Economy.wallets = saved_wallets
+	Economy.credited = saved_credited
+	Builds.levels = saved_levels
+	MatchPhases.machine.phase = saved_phase
+	Session.roster = saved_roster
+	Session.is_host = was_host
+	Session.state = was_state
+	await get_tree().process_frame
+
+
 ## PBZ-152 (DEV-01): F3 pages. Lines pack in order into columns no taller than the room, a line
 ## taller than the room alone, more parts when a page needs them; the key steps through every page
 ## and part, then hides. The overview shows performance, load, the arena's seed and authority; the

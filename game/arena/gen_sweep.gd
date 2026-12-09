@@ -8,6 +8,10 @@ extends RefCounted
 ## first … first + count − 1, generation player counts cycling through low … high. A diagnostic
 ## harness, not generation code: it times each call (GenResult.elapsed_usec) from outside
 ## game/generation, whose code reads no clock (PBZ-088).
+## PBZ-157 (PERF-07, GEN-01, GEN-04): optionally in reverse order, keeping one identity line per arena
+## (signature_line) for comparison with another process's sweep (compare_lines), and reproducing
+## every accepted arena on a second generator as a client would (reproducer); the first seed of
+## each rejection kind and the accepted candidate that needed the most retries are reported.
 
 const MAX_LISTED := 12
 
@@ -46,11 +50,42 @@ var loot_budget := 0
 var loot_empty := 0
 var loot_missed := 0
 var hard_zones := 0
+## PBZ-157: the first rejection of each reason kind (reason_names order): "seed (players),
+## candidate n"; the generated arena (not a fallback) with the most rejected candidates.
+var reason_examples: PackedStringArray = []
+var most_rejected := 0
+var most_rejected_text := ""
+## PBZ-157: identity lines (signature_line) when kept; reproductions on `reproducer` (every
+## accepted arena rebuilt from its resolved descriptor, signature compared) and their failures.
+var keep_signatures := false
+var signature_lines: PackedStringArray = []
+var reproducer: ArenaGenerator
+var reproduced := 0
+var reproduce_failed := 0
+var reproduce_seeds: PackedStringArray = []
+## PBZ-157: wall time per stage over every candidate run (µs), in pipeline order, when timed.
+var stage_time_names: Array[String] = []
+var stage_time_usec: Array[int] = []
+## PBZ-157: the full reports (GenResult.report) of the first `detail_limit` arenas with rejected
+## candidates, for investigating them.
+var detail_limit := 0
+var details: PackedStringArray = []
 
 
-static func run(generator: ArenaGenerator, first: int, count: int, low := 2, high := 8) -> GenSweep:
+## Options (PBZ-157): `reverse` (bool: last seed first; each seed keeps its player count),
+## `signatures` (bool: keep signature_lines), `reproducer` (an ArenaGenerator: reproduce every
+## accepted arena on it), `stage_times` (bool: time every stage of `generator`, time_stages),
+## `details` (int: keep the reports of that many arenas with rejected candidates).
+static func run(generator: ArenaGenerator, first: int, count: int, low := 2, high := 8, options := {}) -> GenSweep:
 	var sweep := GenSweep.new()
-	for i in count:
+	sweep.detail_limit = int(options.get("details", 0))
+	if bool(options.get("stage_times", false)):
+		sweep.time_stages(generator)
+	sweep.keep_signatures = bool(options.get("signatures", false))
+	sweep.reproducer = options.get("reproducer") as ArenaGenerator
+	var reverse := bool(options.get("reverse", false))
+	for k in count:
+		var i := count - 1 - k if reverse else k
 		var seed_value := first + i
 		var players := low + i % (high - low + 1)
 		var started := Time.get_ticks_usec()
@@ -65,12 +100,18 @@ func add(seed_value: int, players: int, result: GenResult) -> void:
 	retries += result.rejections.size()
 	for rejection: Dictionary in result.rejections:
 		_count(stage_names, stage_counts, str(rejection["stage"]))
-		_count(reason_names, reason_counts, "%s: %s" % [rejection["stage"], reason_kind(str(rejection["reason"]))])
+		var kind := "%s: %s" % [rejection["stage"], reason_kind(str(rejection["reason"]))]
+		if not reason_names.has(kind):
+			reason_examples.append("%d (%d players), %s" % [seed_value, players, "fallback" if rejection["fallback"] else "candidate %d" % int(rejection["attempt"])])
+		_count(reason_names, reason_counts, kind)
 	times.append(result.elapsed_usec / 1000.0)
 	time_seeds.append(seed_value)
 	match result.status:
 		GenResult.Status.GENERATED:
 			generated += 1
+			if result.rejections.size() > most_rejected:
+				most_rejected = result.rejections.size()
+				most_rejected_text = "seed %d, %d players, candidate %d" % [seed_value, players, result.descriptor.attempt]
 		GenResult.Status.FALLBACK:
 			fallback += 1
 			if fallback_seeds.size() < MAX_LISTED:
@@ -79,6 +120,17 @@ func add(seed_value: int, players: int, result: GenResult) -> void:
 			failed += 1
 			if failed_seeds.size() < MAX_LISTED:
 				failed_seeds.append("%d (%d): %s" % [seed_value, players, result.error.left(120)])
+	if not result.rejections.is_empty() and details.size() < detail_limit:
+		details.append("\n".join(result.report()))
+	if keep_signatures:
+		signature_lines.append(signature_line(seed_value, players, result))
+	if reproducer != null and result.ok():
+		reproduced += 1
+		var again := reproducer.reproduce(result.descriptor)
+		if not again.ok() or again.descriptor.signature != result.descriptor.signature:
+			reproduce_failed += 1
+			if reproduce_seeds.size() < MAX_LISTED:
+				reproduce_seeds.append("%d (%d): %s" % [seed_value, players, again.error.left(120) if again.error != "" else "a different signature"])
 	if result.ok():
 		for stage: String in result.stage_work:
 			var at := work_names.find(stage)
@@ -107,6 +159,65 @@ func add(seed_value: int, players: int, result: GenResult) -> void:
 		loot_worth += LootKit.total(loot)
 		loot_budget += int(loot.get("budget", 0))
 		loot_empty += 1 if (loot.get("items", []) as Array).is_empty() else 0
+
+
+## PBZ-157: replaces `generator`'s stages with wrappers of the same names that run them unchanged
+## and add their wall time here (the generation code itself reads no clock).
+func time_stages(generator: ArenaGenerator) -> void:
+	var wrapped: Array[GenStage] = []
+	for stage in generator.stages:
+		var inner := stage
+		var at := stage_time_names.size()
+		stage_time_names.append(inner.stage_name)
+		stage_time_usec.append(0)
+		wrapped.append(GenStage.of(inner.stage_name, func(ctx: GenContext) -> String:
+			var started := Time.get_ticks_usec()
+			var reason := inner.run(ctx)
+			stage_time_usec[at] += Time.get_ticks_usec() - started
+			return reason))
+	generator.stages = wrapped
+
+
+## PBZ-157: "seed players status attempt signature" (status GENERATED, FALLBACK or FAILED; the
+## accepted candidate, −1 when none; the signature in hex, "-" when none): one arena's resolved
+## identity, compared between processes, orders and machines (compare_lines).
+static func signature_line(seed_value: int, players: int, result: GenResult) -> String:
+	var accepted := result.ok()
+	return "%d %d %s %d %s" % [seed_value, players, GenResult.Status.keys()[result.status], result.descriptor.attempt if accepted else -1,
+		result.descriptor.signature.hex_encode() if accepted else "-"]
+
+
+## PBZ-157: compares identity lines with reference lines (another sweep's, in any order). A line's
+## key is everything before its last three fields (status, attempt, signature): "seed players",
+## with any prefix the caller added (the sweep tool adds the family). Returns {same, different,
+## missing (only in the reference), extra (only in `lines`), examples (differing pairs, at most
+## MAX_LISTED)}.
+static func compare_lines(lines: PackedStringArray, reference: PackedStringArray) -> Dictionary:
+	var by_key := {}
+	for line in reference:
+		by_key[_line_key(line)] = line.strip_edges()
+	var same := 0
+	var different := 0
+	var extra := 0
+	var examples: PackedStringArray = []
+	for line in lines:
+		var key := _line_key(line)
+		if not by_key.has(key):
+			extra += 1
+			continue
+		if str(by_key[key]) == line.strip_edges():
+			same += 1
+		else:
+			different += 1
+			if examples.size() < MAX_LISTED:
+				examples.append("%s | reference %s" % [line.strip_edges(), by_key[key]])
+		by_key.erase(key)
+	return {same = same, different = different, missing = by_key.size(), extra = extra, examples = examples}
+
+
+static func _line_key(line: String) -> String:
+	var parts := line.strip_edges().split(" ", false)
+	return " ".join(parts.slice(0, maxi(parts.size() - 3, 0)))
 
 
 ## Mean, 95th percentile and worst time per arena (ms).
@@ -139,7 +250,20 @@ func report(label: String, slow := 5) -> String:
 	lines.append("  time per arena: mean %.0f ms · 95%% %.0f ms · worst %.0f ms (%s)" % [t.x, t.y, t.z, ", ".join(slowest(slow))])
 	if not stage_names.is_empty():
 		lines.append("  rejections by stage: %s" % ", ".join(_pairs(stage_names, stage_counts)))
-		lines.append("  rejections by reason: %s" % ", ".join(_pairs(reason_names, reason_counts)))
+		var reasons: PackedStringArray = []
+		for k in reason_names.size():
+			reasons.append("%s ×%d (first: %s)" % [reason_names[k], reason_counts[k], reason_examples[k] if k < reason_examples.size() else "?"])
+		lines.append("  rejections by reason: %s" % ", ".join(reasons))
+	if most_rejected_text != "":
+		lines.append("  most rejected candidates before a generated arena: %d (%s)" % [most_rejected, most_rejected_text])
+	if reproducer != null:
+		lines.append("  reproduced on a second generator: %d, failed %d%s" % [reproduced, reproduce_failed,
+			(" (%s)" % "; ".join(reproduce_seeds)) if not reproduce_seeds.is_empty() else ""])
+	if not stage_time_names.is_empty():
+		var spent: PackedStringArray = []
+		for k in stage_time_names.size():
+			spent.append("%s %.0f" % [stage_time_names[k], stage_time_usec[k] / 1000.0 / maxi(arenas, 1)])
+		lines.append("  time per stage (ms per arena, rejected candidates included): %s" % ", ".join(spent))
 	var work: PackedStringArray = []
 	for k in work_names.size():
 		work.append("%s %d" % [work_names[k], int(work_totals[k] / maxi(generated + fallback, 1))])

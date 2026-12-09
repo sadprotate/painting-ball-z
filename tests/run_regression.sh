@@ -42,6 +42,11 @@ run features_course 0 timeout 400 "$G" --headless --fixed-fps 60 --path . res://
 run platforms_course 0 timeout 400 "$G" --headless --fixed-fps 60 --path . res://tests/probes/platform_probe.tscn -- --profile=dev7 --provider=none
 run collapses_course 0 timeout 400 "$G" --headless --fixed-fps 60 --path . res://tests/probes/collapse_probe.tscn -- --profile=dev7 --provider=none
 run portals_course 0 timeout 400 "$G" --headless --fixed-fps 60 --path . res://tests/probes/portal_probe.tscn -- --profile=dev7 --provider=none
+# PBZ-157 (GEN-01, GEN-04, PERF-07): a short seed sweep with every accepted arena reproduced (the
+# full representative sweep is in generation.md), and the slowest arenas of that sweep loaded
+# through ArenaLoader with frames running.
+run seed_sweep 0 timeout 900 "$G" --headless --path . -s res://tools/gen_sweep.gd -- --provider=none --profile=dev7 --seeds=100 --reproduce=on
+run arena_load 0 timeout 300 "$G" --headless --path . res://tests/probes/arena_load_probe.tscn -- --profile=dev7 --provider=none --arenas=868:8,875:8,272:7
 run settings_set 0 timeout 60 "$G" --headless --path . res://tests/probes/settings_probe.tscn -- --profile=dev6 $PA --set
 run settings_check 0 timeout 60 "$G" --headless --path . res://tests/probes/settings_probe.tscn -- --profile=dev6 $PA --check
 if [ "$P" = "eos" ]; then

@@ -11602,11 +11602,35 @@ func test_gen_diagnostics() -> void:
 		and sweep.fallback_seeds.size() == 3 and sweep.times.size() == 3 and text.contains("3 arenas · generated 0 · fallback 3 · failed 0")
 		and GenSweep.reason_kind("trap region 12 (4 m², (1.25, -0.5, 3))") == "trap region # (# m², (#, #, #))",
 		"diagnostics: sweep counts, rejection kinds and report:\n%s" % text)
-	var mixed := GenSweep.run(ArenaGenerator.standard(), 500, 8)
+	var mixed := GenSweep.run(ArenaGenerator.standard(), 500, 8, 2, 8, {signatures = true})
 	var stats := mixed.time_stats()
 	check(mixed.arenas == 8 and mixed.generated + mixed.fallback + mixed.failed == 8 and mixed.failed == 0 and stats.x > 0.0 and stats.x <= stats.z and stats.y <= stats.z
 		and mixed.slowest(3).size() == 3 and mixed.work_names.has("reach"),
 		"diagnostics: a mixed sweep of the standard pipeline:\n%s" % mixed.report("mixed"))
+	# PBZ-157 (GEN-01, PERF-07): the same seeds in reverse order on a fresh generator, each accepted
+	# arena reproduced on another, resolve to identical identity lines; the comparison finds a
+	# changed signature, an arena only in the reference and one only here; the first seed of each
+	# rejection kind is kept.
+	var backward := GenSweep.run(ArenaGenerator.standard(), 500, 8, 2, 8, {signatures = true, reverse = true, reproducer = ArenaGenerator.standard(), stage_times = true})
+	var same := GenSweep.compare_lines(mixed.signature_lines, backward.signature_lines)
+	var altered := backward.signature_lines.duplicate()
+	altered[0] = altered[0].left(-1) + ("1" if altered[0].ends_with("0") else "0")
+	altered.remove_at(1)
+	altered.append("9999 2 GENERATED 0 00")
+	var diff := GenSweep.compare_lines(mixed.signature_lines, altered)
+	var line0 := mixed.signature_lines[0].split(" ")
+	var backward_text := backward.report("backward")
+	check(mixed.signature_lines.size() == 8 and backward.signature_lines.size() == 8 and backward.signature_lines[0].begins_with("507 ")
+		and line0.size() == 5 and line0[0] == "500" and line0[1] == "2" and line0[4].length() == 32
+		and backward.reproduced == 8 and backward.reproduce_failed == 0 and backward_text.contains("reproduced on a second generator: 8, failed 0")
+		and str(backward.stage_time_names) == str(ArenaGenerator.standard().stages.map(func(st: GenStage) -> String: return st.stage_name))
+		and backward.stage_time_usec.all(func(us: int) -> bool: return us >= 0) and backward_text.contains("time per stage (ms per arena")
+		and int(same.same) == 8 and int(same.different) == 0 and int(same.missing) == 0 and int(same.extra) == 0
+		and int(diff.same) == 6 and int(diff.different) == 1 and int(diff.missing) == 1 and int(diff.extra) == 1 and (diff.examples as PackedStringArray).size() == 1
+		and str(sweep.reason_examples) == str(PackedStringArray(["900 (2 players), candidate 0"])) and sweep.most_rejected_text == ""
+		and text.contains("(first: 900 (2 players), candidate 0)")
+		and GenSweep.signature_line(1, 3, failed) == "1 3 FAILED -1 -",
+		"diagnostics: identity lines independent of order, generator and stage timing, reproduced, compared; first seed per rejection kind (%s; %s):\n%s" % [same, diff, backward_text])
 
 
 ## PBZ-088 (GEN-15; generation.md "Arena instantiation and teardown"): a generated arena becomes a

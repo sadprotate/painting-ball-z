@@ -9,13 +9,37 @@ extends NetworkProvider
 ## tested locally. It is not a lobby service (has_lobby_service() stays false, recovery.md), but
 ## it refuses a stale host's update: when the record names another host with a newer epoch, the
 ## update fails and lobby_owner_changed tells this PC to step down, as EOS ownership would (B06-S13).
+## M07 checkpoint (PBZ-117 follow-up): while this PC hosts, the record is also read every
+## OWNER_CHECK_SEC, so a host that froze and woke up learns of a newer host about as fast as EOS's
+## lobby update notification would tell it, not only at its next lobby update or when its peers
+## time out (about 9 s later).
 
 const BASE_PORT := 24600
 const PORT_RANGE := 200
 const RECORD_DIR := "user://enet_lobbies/"
+const OWNER_CHECK_SEC := 1.0
 
 var _lobby: Dictionary = {}
 var _address := "127.0.0.1"
+var _owner_check_left := OWNER_CHECK_SEC
+var _owner_reported := ""
+
+
+## While hosting: a newer host named by the record is reported once (lobby_owner_changed).
+func _process(delta: float) -> void:
+	var code := str(_lobby.get("code", ""))
+	if code == "" or str(_lobby.get("host_id", "")) != local_user_id:
+		return
+	_owner_check_left -= delta
+	if _owner_check_left > 0.0:
+		return
+	_owner_check_left = OWNER_CHECK_SEC
+	var record := _read_record(code)
+	var owner := str(record.get("host_id", ""))
+	if owner != "" and owner != local_user_id and owner != _owner_reported and int(record.get("epoch", 0)) > int(_lobby.get("epoch", 0)):
+		_owner_reported = owner
+		AppLog.warn("online", "Local lobby record: another player hosts epoch %d." % int(record.epoch))
+		lobby_owner_changed.emit(owner)
 
 
 func get_provider_name() -> String:
@@ -39,6 +63,7 @@ func start() -> void:
 
 
 func create_lobby(options: Dictionary) -> Dictionary:
+	_owner_reported = ""
 	var code := LobbyCode.generate(Product.lobby_code_length())
 	_lobby = {
 		id = LobbyCode.lobby_id_for(code), code = code, host_id = local_user_id,
@@ -63,6 +88,7 @@ func find_lobby_by_code(code: String) -> Dictionary:
 
 
 func join_lobby(lobby: Dictionary) -> Dictionary:
+	_owner_reported = ""
 	_lobby = lobby.duplicate()
 	_lobby.host_id = "enet-host"
 	return AsyncOp.success({lobby = _lobby.duplicate()})

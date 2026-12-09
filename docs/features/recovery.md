@@ -276,7 +276,11 @@ everything (`SessionRecovery.abort`, phase TERMINATED/reset).
   host ended the session ("The host ended the session.", no takeover; B06-S12); a newer epoch announced
   by another player is followed instead of a takeover. The record itself refuses an update from a stale
   host when another player already hosts a newer epoch (`EnetProvider.update_lobby` fails and emits
-  `lobby_owner_changed`), so a stalled former host cannot overwrite the successor (B06-S13). The new host rebuilds from its own
+  `lobby_owner_changed`), so a stalled former host cannot overwrite the successor (B06-S13). Since the M07
+  checkpoint the hosting PC also reads the record every second (`LocalENetProvider.OWNER_CHECK_SEC`) and reports a
+  newer host once through `lobby_owner_changed`, as EOS's lobby update would, so a host that froze and woke steps
+  down at once instead of when its peers time out (about 9 s later; the `stalehost` regression lost that race by
+  about 1 s once). The new host rebuilds from its own
   replica + the last session envelope; the lost host gets a normal reservation (nobody waits for it).
 - **Takeover (`_take_over`):** restore session section → `Session.become_host` (new server peer at the
   new epoch; other players become `away` + `returning`; reservations kept; admin mutes reapplied;

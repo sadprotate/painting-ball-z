@@ -16101,6 +16101,11 @@ func test_respawn_cues() -> void:
 	await get_tree().process_frame
 	check(badge and last and not cues._badge.visible and RespawnCues.badge_text() == "" and R.is_protected("ua"),
 		"respawn cues: the badge PROTECTED 3 with a full bar above the crosshair, flickering at 1 in the last second, gone at the player's own shot")
+	var cue_ids: Array[StringName] = [RespawnCues.TICK_SOUND, RespawnCues.GO_SOUND, RespawnCues.SHIELD_SOUND, PlayerCharacter.SHIELD_POP_SOUND]
+	check(cues.sounds.count(RespawnCues.TICK_SOUND) == 3 and cues.sounds.slice(-2) == [RespawnCues.GO_SOUND, RespawnCues.SHIELD_SOUND]
+		and cue_ids.all(func(id: StringName) -> bool: return Audio.library.get_stream(id) is AudioStreamWAV)
+		and FileAccess.get_file_as_string("res://game/player/player.gd").contains("Audio.play_at(SHIELD_POP_SOUND"),
+		"respawn cues (PBZ-149): a tick at 3, 2, 1, the shield forming at GO!, its pop at the own shot; other players' shields pop audibly (%s)" % [cues.sounds])
 	# Another player's shield: the shader, its time left, the pop at its end (none at a death).
 	R._protect_local("ub", Time.get_ticks_msec() + 3000)
 	await get_tree().process_frame
@@ -17237,6 +17242,241 @@ func test_impact_effects() -> void:
 		WorldSync.players[user] = saved.players[user]
 	Online.provider.local_user_id = saved.user
 	fx.queue_free()
+	bob.queue_free()
+
+
+## PBZ-149 (UI-05, UI-09, GAME.md §14): the announcer. Every call is in the library at 44.1 kHz (the
+## kill's three takes without random pitch), the countdown's short enough for its beat. One line at a
+## time: a call waits while another speaks, the more important first, at most MAX_QUEUE waiting (the
+## least important dropped), stale ones dropped; an urgent call cuts and clears; chatter only when
+## quiet and spaced; no repeats. Feedback entries and aura tiers map to calls in the library, through
+## HitFeedbackView: the local player's own, others' only from Super Strong Man.
+func test_announcer_voice() -> void:
+	var lines: Array = (load("res://tools/build_audio_library.gd") as GDScript).get_script_constant_map().ANNOUNCER
+	var missing := lines.filter(func(line: String) -> bool:
+		var wav := Audio.library.get_stream(StringName("call_" + line)) as AudioStreamWAV
+		return wav == null or wav.mix_rate != 44100)
+	var kill := Audio.library.get_stream(&"call_kill") as AudioStreamRandomizer
+	var beat := ["count_3", "count_2", "count_1", "go"].all(func(line: String) -> bool:
+		return Audio.library.get_stream(StringName("call_" + line)).get_length() < 0.9)
+	var longest := 0.0
+	for line: String in lines:
+		var stream := Audio.library.get_stream(StringName("call_" + line))
+		longest = maxf(longest, stream.get_length() if stream != null else 99.0)
+	check(lines.size() == 40 and missing.is_empty() and kill != null and kill.streams_count == 3 and kill.random_pitch == 1.0
+		and kill.random_volume_offset_db == 0.0 and beat and longest <= 4.0,
+		"announcer: 40 lines and the kill's 3 steady takes in the library at 44.1 kHz, countdown under 0.9 s, none over 4 s (missing %s, longest %.2f s)"
+		% [missing, longest])
+	var v := AnnouncerVoice.new()
+	add_child(v)
+	var ms := func(id: StringName) -> int:
+		return int(AnnouncerVoice.length_of(Audio.library.get_stream(id)) * 1000.0) + AnnouncerVoice.GAP_MS
+	v.say(&"call_double_kill", 8, 1000)
+	v.say(&"call_removal", 4, 1100)
+	v.say(&"call_fantastic", 12, 1150)
+	v.say(&"call_double_removal", 5, 1200)
+	var waiting := v.queue.map(func(q: Dictionary) -> StringName: return q.id)
+	v.say(&"call_fantastic", 12, 1250)
+	v.say(&"call_double_kill", 8, 1260)
+	var end: int = 1000 + ms.call(&"call_double_kill")
+	v.update(end - 1)
+	var still := v.speaking
+	v.update(end)
+	var next := v.speaking
+	v.update(end + ms.call(&"call_fantastic"))
+	check(waiting == [&"call_fantastic", &"call_double_removal"] and v.stats.dropped == 1 and v.stats.repeats == 2 and still == &"call_double_kill"
+		and next == &"call_fantastic" and v.stats.stale == 1 and v.speaking == &"" and v.queue.is_empty(),
+		"announcer: one line at a time, the more important call first, at most %d waiting, no repeats, stale calls dropped (%s, %s)"
+		% [AnnouncerVoice.MAX_QUEUE, waiting, v.stats])
+	v.say(&"call_impressive", 11, 5000)
+	v.say(&"call_removal", 4, 5010)
+	v.say(&"call_count_3", AnnouncerVoice.URGENT, 5100)
+	var urgent := [v.speaking, v.queue.size(), v.stats.cut]
+	v.reset()
+	v.say(&"call_headshot", 1, 10000)
+	v.say(&"call_double_hit", 1, 10010)
+	var quiet_only := v.queue.is_empty() and v.speaking == &"call_headshot"
+	v.update(10000 + ms.call(&"call_headshot"))
+	v.say(&"call_triple_hit", 2, 10000 + AnnouncerVoice.CHATTER_GAP_MS - 1)
+	var spaced := v.speaking == &""
+	v.say(&"call_triple_hit", 2, 10000 + AnnouncerVoice.CHATTER_GAP_MS)
+	var takes := 0.0
+	for i in kill.streams_count:
+		takes = maxf(takes, kill.get_stream(i).get_length())
+	check(urgent == [&"call_count_3", 0, 1] and quiet_only and spaced and v.speaking == &"call_triple_hit" and v.stats.chatter == 2
+		and is_equal_approx(AnnouncerVoice.length_of(kill), takes),
+		"announcer: the countdown cuts in and clears the queue; chatter only when quiet and %d ms apart; a randomizer lasts its longest take (%s)"
+		% [AnnouncerVoice.CHATTER_GAP_MS, urgent])
+	v.queue_free()
+	var T := FeedbackCodec.Type
+	var cases := [
+		[{type = T.HIT, flags = FeedbackCodec.FLAG_HEAD}, [&"call_headshot"]],
+		[{type = T.HIT, flags = FeedbackCodec.FLAG_TRIPLE_HIT | FeedbackCodec.FLAG_HEAD}, [&"call_triple_hit"]],
+		[{type = T.HIT, flags = FeedbackCodec.FLAG_DOUBLE_HEADSHOT | FeedbackCodec.FLAG_HEAD}, [&"call_double_headshot"]],
+		[{type = T.HIT, flags = 0}, []],
+		[{type = T.KILL, flags = 0}, [&"call_kill"]],
+		[{type = T.KILL, flags = FeedbackCodec.FLAG_HEAD}, [&"call_headshot_kill"]],
+		[{type = T.KILL, flags = FeedbackCodec.FLAG_SHUTDOWN}, [&"call_shutdown"]],
+		[{type = T.KILL, flags = FeedbackCodec.FLAG_DOUBLE_KILL | FeedbackCodec.FLAG_SHUTDOWN}, [&"call_double_kill", &"call_shutdown"]],
+		[{type = T.KILL, flags = FeedbackCodec.FLAG_REVENGE}, [&"call_revenge"]],
+		[{type = T.RING_OUT, flags = FeedbackCodec.FLAG_TRIPLE_KILL}, [&"call_triple_kill"]],
+		[{type = T.RING_OUT, flags = FeedbackCodec.FLAG_REVENGE}, [&"call_ring_out", &"call_revenge"]],
+		[{type = T.REMOVAL, flags = 0, count = 2}, [&"call_double_removal"]],
+		[{type = T.CHAIN_END, flags = 0}, []],
+	]
+	var wrong := []
+	var unknown := []
+	for c: Array in cases:
+		var calls := FeedbackAnnouncer.calls_of(c[0])
+		var ids := calls.map(func(call: Dictionary) -> StringName: return call.id)
+		if ids != c[1] or (calls.size() == 2 and int(calls[1].priority) >= int(calls[0].priority)):
+			wrong.append([c[0], ids])
+		for id: StringName in ids:
+			if not Audio.has_sound(id):
+				unknown.append(id)
+	for tier in range(1, BalanceIds.AuraTier.size()):
+		if not Audio.has_sound(FeedbackAnnouncer.tier_call(tier)):
+			unknown.append(FeedbackAnnouncer.tier_call(tier))
+	check(wrong.is_empty() and unknown.is_empty() and FeedbackAnnouncer.tier_call(0) == &"",
+		"announcer: entries and aura tiers map to calls in the library, the follow-up word after the main one (wrong %s, unknown %s)" % [wrong, unknown])
+	var saved_user: String = Online.provider.local_user_id
+	Online.provider.local_user_id = "an-me"
+	var holder := Control.new()
+	holder.size = Vector2(1152, 648)
+	add_child(holder)
+	var view := HitFeedbackView.new()
+	holder.add_child(view)
+	await get_tree().process_frame
+	CombatFeedback.feedback.emit({type = T.KILL, flags = FeedbackCodec.FLAG_DOUBLE_KILL, other = "an-bob", count = 0, hits = 0, heads = 0, points = 20, event = 0})
+	view._process(0.0)
+	var said := view.voice.speaking
+	Auras.tier_changed.emit("an-me", BalanceIds.AuraTier.FANTASTIC, BalanceIds.AuraTier.IMPRESSIVE)
+	Auras.tier_changed.emit("an-bob", BalanceIds.AuraTier.MAJESTIC, BalanceIds.AuraTier.FANTASTIC)
+	Auras.tier_changed.emit("an-bob", BalanceIds.AuraTier.SUPER_STRONG_MAN, BalanceIds.AuraTier.UNSTOPPABLE)
+	view._process(0.0)
+	var queued := view.voice.queue.map(func(q: Dictionary) -> StringName: return q.id)
+	check(view.voice.get_parent() == view and said == &"call_double_kill" and queued == [&"call_super_strong_man", &"call_fantastic"],
+		"announcer in the HUD: the own kill's call, then the aura calls: another player's only from Super Strong Man (%s, %s)" % [said, queued])
+	holder.queue_free()
+	view.announcer.reset()
+	Online.provider.local_user_id = saved_user
+	CombatFeedback._forget()
+	CombatFeedback.sent_log.clear()
+
+
+## PBZ-149 (UI-09, GAME.md §14): match cues. The interface, purchase, countdown, round-end and aura
+## sounds are final 44.1 kHz streams and the shop rings the register; the countdown says "Three!" to
+## "Go!" on the beat; each phase entry gets its call once (the overview's round, final round or
+## endless call; the round end only when combat ends; the shop); "Victory!" for the winners, "Good
+## game!" for the others; another player's ordinary tier sounds where that player is (HitFeedbackView),
+## never the own one, a major one, a decrease or a restore.
+func test_match_cues() -> void:
+	var ids: Array[StringName] = [&"ui_click", &"ui_select", &"ui_confirm", &"ui_back", &"ui_notify", &"ui_error", &"ui_purchase", &"countdown_tick",
+		&"countdown_go", &"round_end", &"aura_up", &"aura_major", &"aura_transform"]
+	var old := ids.filter(func(id: StringName) -> bool:
+		var wav := Audio.library.get_stream(id) as AudioStreamWAV
+		return wav == null or wav.mix_rate != 44100)
+	check(old.is_empty() and FileAccess.get_file_as_string("res://ui/shop/shop_panel.gd").contains("Audio.play_ui(&\"purchase\")"),
+		"match cues: interface, purchase, countdown, round-end and aura sounds are the final 44.1 kHz ones; a purchase rings the register (%s)" % [old])
+	var m := MatchPhases.machine
+	var saved := {round = GameState.ids.round_in_cycle, maps = m.maps, endless = m.endless, serial = m.serial, phase = m.phase,
+		user = Online.provider.local_user_id, finalized = CycleResults.finalized, cycle = CycleResults.cycle, winners = CycleResults.winners.duplicate(),
+		team_play = CycleResults.team_play, players = WorldSync.players.duplicate()}
+	m.maps = 10
+	m.endless = false
+	var calls := []
+	for r in [0, 8, 9]:
+		GameState.ids.round_in_cycle = r
+		calls.append(MatchHud.round_call())
+	m.maps = 12
+	GameState.ids.round_in_cycle = 10
+	calls.append(MatchHud.round_call())
+	m.endless = true
+	calls.append(MatchHud.round_call())
+	m.endless = false
+	m.maps = 10
+	GameState.ids.round_in_cycle = 2
+	check(calls == [&"call_round_1", &"call_round_9", &"call_final_round", &"call_round_next", &"call_endless"],
+		"match cues: the overview calls the round, the cycle's final round or the endless arena (%s)" % [calls])
+	Online.provider.local_user_id = "cue-me"
+	var hud := MatchHud.new()
+	add_child(hud)
+	await get_tree().process_frame
+	var voice := hud.feedback.voice
+	voice.reset()
+	hud.countdown_cue("3")
+	var three := voice.speaking
+	hud.countdown_cue("2")
+	var two := voice.speaking
+	hud.countdown_cue("GO!")
+	var go := voice.speaking
+	hud.countdown_cue("5")
+	check(three == &"call_count_3" and two == &"call_count_2" and go == &"call_go" and voice.speaking == &"call_go" and voice.stats.cut == 2,
+		"match cues: the countdown's calls on the beat, each cutting the last (%s, %s, %s)" % [three, two, go])
+	var heard := func(serial: int, phase: PhaseMachine.Phase, previous: PhaseMachine.Phase) -> StringName:
+		voice.reset()
+		m.serial = serial
+		var before := voice.played.size()
+		hud.phase_cue(phase, previous)
+		return voice.played[-1] if voice.played.size() > before else &""
+	var overview: StringName = heard.call(900001, PhaseMachine.Phase.OVERVIEW, PhaseMachine.Phase.LOADING)
+	var again: StringName = heard.call(900001, PhaseMachine.Phase.OVERVIEW, PhaseMachine.Phase.LOADING)
+	var restored: StringName = heard.call(900002, PhaseMachine.Phase.RESULTS, PhaseMachine.Phase.NONE)
+	var ended: StringName = heard.call(900003, PhaseMachine.Phase.RESULTS, PhaseMachine.Phase.COMBAT)
+	var shop: StringName = heard.call(900004, PhaseMachine.Phase.SHOP, PhaseMachine.Phase.RESULTS)
+	m.phase = PhaseMachine.Phase.CYCLE_RESULTS
+	CycleResults.finalized = 1
+	CycleResults.cycle = GameState.ids.cycle
+	CycleResults.team_play = false
+	CycleResults.winners = ["cue-me"]
+	heard.call(900005, PhaseMachine.Phase.CYCLE_RESULTS, PhaseMachine.Phase.RESULTS)
+	hud._cycle_call()
+	var won: StringName = voice.played[-1] if not voice.played.is_empty() else &""
+	CycleResults.winners = ["cue-other"]
+	heard.call(900006, PhaseMachine.Phase.CYCLE_RESULTS, PhaseMachine.Phase.RESULTS)
+	hud._cycle_call()
+	var lost: StringName = voice.played[-1] if not voice.played.is_empty() else &""
+	check(overview == &"call_round_3" and again == &"" and restored == &"" and ended == &"call_round_over" and shop == &"call_upgrade_time"
+		and won == &"call_victory" and lost == &"call_good_game",
+		"match cues: each phase entry's call once, the round end only from combat, victory for the winners (%s)" % [[overview, again, restored, ended, shop, won, lost]])
+	hud.queue_free()
+	m.maps = saved.maps
+	m.endless = saved.endless
+	m.serial = saved.serial
+	m.phase = saved.phase
+	GameState.ids.round_in_cycle = saved.round
+	CycleResults.finalized = saved.finalized
+	CycleResults.cycle = saved.cycle
+	CycleResults.winners = saved.winners
+	CycleResults.team_play = saved.team_play
+	var holder := Control.new()
+	holder.size = Vector2(1152, 648)
+	add_child(holder)
+	var view := HitFeedbackView.new()
+	holder.add_child(view)
+	var bob := (load("res://game/player/player.tscn") as PackedScene).instantiate() as PlayerCharacter
+	bob.setup("cue-bob", false)
+	add_child(bob)
+	bob.global_position = Vector3(240, 0, 0)
+	await get_tree().physics_frame
+	WorldSync.players.clear()
+	WorldSync.players["cue-bob"] = bob
+	var T := BalanceIds.AuraTier
+	Auras.tier_changed.emit("cue-bob", T.FANTASTIC, T.IMPRESSIVE)
+	var flare: Vector3 = view.transforms[-1] if not view.transforms.is_empty() else Vector3.ZERO
+	Auras.tier_changed.emit("cue-bob", T.IMPRESSIVE, T.FANTASTIC)
+	Auras.tier_changed.emit("cue-bob", T.SUPER_STRONG_MAN, T.UNSTOPPABLE)
+	Auras.tier_changed.emit("cue-me", T.FANTASTIC, T.IMPRESSIVE)
+	Auras.tier_changed.emit("cue-bob", T.MAJESTIC, T.MAJESTIC)
+	check(Audio.has_sound(HitFeedbackView.TRANSFORM_SOUND) and flare.is_equal_approx(bob.global_position + Vector3.UP) and view.transforms.size() == 1,
+		"match cues: another player's aura tier sounds where that player is; nothing for the own, a major, a decrease or a restore (%s)" % [view.transforms])
+	WorldSync.players.clear()
+	for user: String in saved.players:
+		WorldSync.players[user] = saved.players[user]
+	Online.provider.local_user_id = saved.user
+	view.announcer.reset()
+	view.voice.reset()
+	holder.queue_free()
 	bob.queue_free()
 
 

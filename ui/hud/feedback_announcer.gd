@@ -20,6 +20,9 @@ const SHOW_MS := 900
 const SHORT_MS := 420
 const MAX_QUEUE := 2
 const POINTS_WINDOW_MS := 700
+## PBZ-149: the announcer's call per BalanceIds.AuraTier.
+const TIER_CALLS: Array[StringName] = [&"", &"call_impressive", &"call_fantastic", &"call_majestic", &"call_unstoppable",
+	&"call_super_strong_man", &"call_super_strong_man_3", &"call_super_god_man"]
 
 var marker := Marker.NONE
 var marker_since := 0
@@ -191,6 +194,55 @@ static func announcement_of(entry: Dictionary) -> Dictionary:
 				return {text = "DOUBLE REMOVAL", sub = name_of(other), priority = 5, kind = &"removal"}
 			return {text = "REMOVAL", sub = name_of(other), priority = 4, kind = &"removal"}
 	return {}
+
+
+## PBZ-149: the announcer's calls for an entry, [{id, priority}] in speaking order (AnnouncerVoice):
+## the banner's main word and, when the kill also ended a streak or avenged, that word after it (a
+## plain kill that did gives only that word: the kill confirmation already says "kill"). At most two.
+static func calls_of(entry: Dictionary) -> Array[Dictionary]:
+	var type := int(entry.get("type", 0))
+	var flags := int(entry.get("flags", 0))
+	var said := announcement_of(entry)
+	var calls: Array[Dictionary] = []
+	if said.is_empty():
+		return calls
+	var priority := int(said.priority)
+	match type:
+		FeedbackCodec.Type.HIT:
+			if flags & FeedbackCodec.FLAG_DOUBLE_HEADSHOT:
+				calls.append({id = &"call_double_headshot", priority = priority})
+			elif flags & FeedbackCodec.FLAG_TRIPLE_HIT:
+				calls.append({id = &"call_triple_hit", priority = priority})
+			elif flags & FeedbackCodec.FLAG_DOUBLE_HIT:
+				calls.append({id = &"call_double_hit", priority = priority})
+			elif flags & FeedbackCodec.FLAG_HEAD:
+				calls.append({id = &"call_headshot", priority = priority})
+		FeedbackCodec.Type.KILL, FeedbackCodec.Type.RING_OUT:
+			var main := &"call_kill"
+			if flags & FeedbackCodec.FLAG_TRIPLE_KILL:
+				main = &"call_triple_kill"
+			elif flags & FeedbackCodec.FLAG_DOUBLE_KILL:
+				main = &"call_double_kill"
+			elif type == FeedbackCodec.Type.RING_OUT:
+				main = &"call_ring_out"
+			elif flags & FeedbackCodec.FLAG_HEAD:
+				main = &"call_headshot_kill"
+			var extra := &"call_shutdown" if flags & FeedbackCodec.FLAG_SHUTDOWN else (&"call_revenge" if flags & FeedbackCodec.FLAG_REVENGE else &"")
+			if extra != &"" and main == &"call_kill":
+				calls.append({id = extra, priority = priority})
+			else:
+				calls.append({id = main, priority = priority})
+				if extra != &"":
+					calls.append({id = extra, priority = priority - 1})
+		FeedbackCodec.Type.REMOVAL:
+			var count := int(entry.get("count", 1))
+			calls.append({id = &"call_triple_removal" if count >= 3 else (&"call_double_removal" if count == 2 else &"call_removal"), priority = priority})
+	return calls
+
+
+## PBZ-149: the announcer's call for reaching aura `tier` (&"" for Normal).
+static func tier_call(tier: int) -> StringName:
+	return TIER_CALLS[clampi(tier, 0, TIER_CALLS.size() - 1)]
 
 
 static func name_of(user_id: String) -> String:

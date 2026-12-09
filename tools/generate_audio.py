@@ -2,10 +2,9 @@
 is made by tools/audio/make_music.py; the template's sine-pad menu loop is gone.
 
 Usage (from the project root):  python tools/generate_audio.py
-Output: assets/audio/ui/*.wav, assets/audio/player/*.wav,
-assets/audio/interactions/*.wav, assets/audio/environment/*.wav, assets/audio/feedback/*.wav
-(16-bit mono PCM; `python tools/generate_audio.py feedback` writes only the PBZ-058 aura cues; the hit
-feedback sounds come from tools/audio/make_sfx.py since PBZ-148).
+Output: assets/audio/player/*.wav, assets/audio/interactions/*.wav,
+assets/audio/environment/emitter_hum_loop.wav (16-bit mono PCM, 22.05 kHz). The interface sounds,
+hit feedback and aura cues come from tools/audio/make_sfx.py (PBZ-148, PBZ-149).
 Then run tools/build_audio_library.gd (Godot) to register new ids in audio/audio_library.tres.
 Deterministic: running it again reproduces identical files. Replace any file at the same
 path (or re-point audio/audio_library.tres) to swap in real assets.
@@ -17,7 +16,6 @@ import struct
 import wave
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-UI_RATE = 22050
 
 
 def write_wav(rel_path, samples, rate):
@@ -33,22 +31,6 @@ def write_wav(rel_path, samples, rate):
     print("wrote %s (%d bytes)" % (rel_path, os.path.getsize(path)))
 
 
-def tone(freqs, duration, rate, volume, attack=0.004, decay=None, wave_shape="sine"):
-    """Sum of partials with a short attack and exponential (or linear) release."""
-    n = int(duration * rate)
-    out = []
-    for i in range(n):
-        t = i / rate
-        env = min(1.0, t / attack) if attack > 0 else 1.0
-        env *= math.exp(-t / decay) if decay else max(0.0, 1.0 - t / duration)
-        s = 0.0
-        for f, a in freqs:
-            phase = 2 * math.pi * f * t
-            s += a * (math.sin(phase) if wave_shape == "sine" else (1.0 if math.sin(phase) >= 0 else -1.0) * 0.35)
-        out.append(s * env * volume)
-    return out
-
-
 def sweep(f0, f1, duration, rate, volume):
     n = int(duration * rate)
     out, phase = [], 0.0
@@ -59,16 +41,6 @@ def sweep(f0, f1, duration, rate, volume):
         env = min(1.0, t / 0.005) * max(0.0, 1.0 - t / duration) ** 1.5
         out.append(math.sin(phase) * env * volume)
     return out
-
-
-def ui_sounds():
-    write_wav("assets/audio/ui/click.wav", tone([(1100, 1.0), (2200, 0.25)], 0.045, UI_RATE, 0.45, decay=0.012), UI_RATE)
-    write_wav("assets/audio/ui/select.wav", tone([(1500, 1.0)], 0.03, UI_RATE, 0.18, decay=0.008), UI_RATE)
-    confirm = tone([(660, 1.0), (1320, 0.2)], 0.07, UI_RATE, 0.4, decay=0.05) + tone([(990, 1.0), (1980, 0.2)], 0.12, UI_RATE, 0.4, decay=0.06)
-    write_wav("assets/audio/ui/confirm.wav", confirm, UI_RATE)
-    write_wav("assets/audio/ui/back.wav", sweep(700, 420, 0.12, UI_RATE, 0.4), UI_RATE)
-    write_wav("assets/audio/ui/notify.wav", tone([(880, 1.0), (1320, 0.5), (1760, 0.2)], 0.35, UI_RATE, 0.35, decay=0.12), UI_RATE)
-    write_wav("assets/audio/ui/error.wav", tone([(196, 1.0), (207.65, 0.9), (392, 0.3)], 0.32, UI_RATE, 0.4, decay=0.15), UI_RATE)
 
 
 # --- Batch 02: movement, interaction and environment sounds -------------------------------
@@ -200,28 +172,7 @@ def environment_sounds():
     write_wav("assets/audio/environment/emitter_hum_loop.wav", [x * 0.5 for x in out], FX_RATE)
 
 
-def feedback_sounds():
-    """Painting Ball Z aura cues (PBZ-058). PBZ-148: the hit, headshot, kill, ring-out and removal
-    confirmations are made by tools/audio/make_sfx.py (group "feedback") and no longer here."""
-    # PBZ-058: aura tiers: a rising shimmer (own tier) and a bigger rising chord with a low swell (major tier, heard by everyone).
-    shimmer = mix(sweep(600, 1500, 0.5, FX_RATE, 0.5), delay(sweep(900, 2200, 0.45, FX_RATE, 0.35), 0.05),
-        delay(ring([(1760, 0.3, 0.15), (2640, 0.2, 0.1)], 0.4), 0.3))
-    write_wav("assets/audio/feedback/aura_up.wav", shimmer, FX_RATE)
-    swell = [x * min(1.0, i / (0.4 * FX_RATE)) for i, x in enumerate(tone([(110, 0.6), (165, 0.3), (220, 0.2)], 0.9, FX_RATE, 0.8))]
-    rise = mix(sweep(300, 1200, 0.6, FX_RATE, 0.45), delay(sweep(450, 1800, 0.55, FX_RATE, 0.35), 0.04))
-    major = ring([(523, 0.45, 0.35), (659, 0.4, 0.33), (784, 0.4, 0.3), (1047, 0.3, 0.25), (1568, 0.15, 0.2)], 1.0)
-    write_wav("assets/audio/feedback/aura_major.wav", mix(swell, rise, delay(scale(major, 0.8), 0.5),
-        delay(burst(0.5, 630, 2000, 8000, 0.02, 0.15, 0.15), 0.5)), FX_RATE)
-
-
-
 if __name__ == "__main__":
-    import sys
-    if sys.argv[1:] == ["feedback"]:  # only the Painting Ball Z aura cues
-        feedback_sounds()
-        sys.exit(0)
-    ui_sounds()
     movement_sounds()
     interaction_sounds()
     environment_sounds()
-    feedback_sounds()

@@ -32,6 +32,12 @@ const PROTECT_EDGE_ALPHA := 0.2
 const PROTECT_COLOR := Color("3fe0ff")
 ## Flicker in the last second of protection (toggles per second / 2).
 const FLICKER_HZ := 6.0
+## PBZ-149: the cues' sounds (2D, Effects): a tick at 3, 2, 1, the return under the forming shield at
+## GO!, and the shield's pop when the protection ends by time or the player's own shot (not at a
+## death: the next countdown has begun by then).
+const TICK_SOUND := &"respawn_tick"
+const GO_SOUND := &"respawn_go"
+const SHIELD_SOUND := &"shield_pop"
 
 var camera: RespawnCamera
 var _number: Label
@@ -42,6 +48,9 @@ var _badge_text: Label
 var _bar: ProgressBar
 var _badge_hint: Label
 var _shown_number := ""
+## PBZ-149: the last sounds played (tests).
+var sounds: Array[StringName] = []
+var _badge_shown := false
 
 
 func _ready() -> void:
@@ -133,6 +142,7 @@ func _refresh() -> void:
 		_shown_number = text
 		_number.text = text
 		if text != "":
+			_cue(GO_SOUND if text == "GO!" else TICK_SOUND)
 			_number.reset_size()
 			_number.pivot_offset = _number.size * 0.5
 			_number.scale = Vector2.ONE * NUMBER_POP
@@ -152,6 +162,9 @@ func _refresh() -> void:
 		_caption.position = Vector2(c.x - _caption.size.x * 0.5, c.y + RING_Y + RING_RADIUS + 6.0)
 	var badge := badge_text()
 	_badge.visible = badge != ""
+	if _badge_shown and not _badge.visible and not Respawns.is_respawning(Session.local_user_id()):
+		_cue(SHIELD_SOUND)
+	_badge_shown = _badge.visible
 	if _badge.visible:
 		_badge_text.text = badge
 		_bar.value = Respawns.local_protection_share()
@@ -160,6 +173,13 @@ func _refresh() -> void:
 		_badge.modulate.a = 0.45 if flicker_dim() else 1.0
 	_update_view()
 	queue_redraw()
+
+
+func _cue(id: StringName) -> void:
+	Audio.play(id, "Effects")
+	sounds.append(id)
+	if sounds.size() > 8:
+		sounds.pop_front()
 
 
 func _draw() -> void:

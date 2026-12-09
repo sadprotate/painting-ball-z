@@ -54,6 +54,8 @@ const FLASHLIGHT_SURFACE_GAP := 0.08
 const PROTECTION_SHELL_RADIUS := 0.75
 const PROTECTION_SHELL_MARGIN := 0.4
 const PROTECTION_SHELL_COLOR := Color(0.55, 0.88, 1.0, 0.22)
+## PBZ-149: an ended shield's sound, where it was.
+const SHIELD_POP_SOUND := &"shield_pop"
 const PROTECTION_SHADER := preload("res://game/look/protection_shield.gdshader")
 static var _shield_material: ShaderMaterial
 const PLAYER_LAYER := 2
@@ -531,9 +533,11 @@ func set_protected(on: bool) -> void:
 
 ## PBZ-139: the sparkle pop of an ended shield, decided at the end of the frame: none when the
 ## protection ended with a death (the countdown has begun by then on every peer) or out of view.
+## PBZ-149: with its sound where it was (`shield_pop`).
 func _pop_shield(at: Vector3) -> void:
 	if is_inside_tree() and get_parent() != null and visible and not respawning and not spawn_protected:
 		MovementEffects.burst(get_parent(), at, &"sparkle", Color(PROTECTION_SHELL_COLOR, 1.0), 0.8)
+		Audio.play_at(SHIELD_POP_SOUND, at, -4.0, 1.0, &"effect")
 
 
 ## PBZ-139: the shared shield material.

@@ -13,6 +13,13 @@ recordings or third-party material (docs/features/audio.md "Generated assets", p
     impact       PBZ-148: paintballs bursting on scenery, characters and masks, the elimination
                  pop, the void ring-out star, the lava sizzle, the removal burst, loot pickups and
                  a hidden stash's faint twinkle (seamless loop).
+    aura         PBZ-149: aura transformations (the own ordinary tier, the major tiers everyone
+                 hears, another player's tier in the world).
+    ui           PBZ-149: interface sounds (press, focus, confirm, back, notice, refusal) and the
+                 shop's purchase; they replace tools/generate_audio.py's placeholders.
+    match        PBZ-149: the countdown's ticks and GO, the round-end whistle, the respawn
+                 countdown's ticks, the return with the shield forming, the shield's pop.
+    (The announcer's voice lines: tools/audio/make_announcer.py.)
 
 Usage:
     python tools/audio/make_sfx.py [--group <name> ...]
@@ -812,6 +819,256 @@ def loot_stash_hint():
     return normalize(out[:n] + air, 0.5)
 
 
+# --- Aura transformations (PBZ-149) -----------------------------------------------------------------
+
+def _crackle(rng, n, count, start, end):
+    """Electric crackles: tiny high-passed noise snaps scattered between `start` and `end` s."""
+    def make(r, level):
+        m = samples(0.012)
+        return highpass(r.standard_normal(m), 3500) * decay(m, 0.002) * level
+    return scatter(rng, n, count, start, end, make, (1.4, 1.4))
+
+
+def _saw_chord(freqs, n, rng, cutoff, detune=0.004):
+    """A bright held chord: three slightly detuned saws per note through a low-pass."""
+    t = times(n)
+    out = np.zeros(n)
+    for f in freqs:
+        for d in (-detune, 0.0, detune):
+            ff = f * (1.0 + d)
+            out += 2.0 * ((t * ff + rng.random()) % 1.0) - 1.0
+    return lowpass(out / (3.0 * len(freqs)), cutoff, 2)
+
+
+def aura_up():
+    """The local player's aura reaches an ordinary tier: an energy charge rising (a noise sweep and
+    a gliding tone with vibrato), then a bright major stab with sparkles."""
+    rng = np.random.default_rng(1491_0)
+    n = samples(1.25)
+    t = times(n)
+    rise = whoosh(rng, n, 400.0, 6500.0, 0.45, 0.08) * 0.8
+    glide_f = 220.0 * 2.0 ** (np.clip(t / 0.48, 0.0, 1.0) * 2.0) * (1.0 + 0.012 * np.sin(2.0 * np.pi * 7.0 * t))
+    glide = np.sin(2.0 * np.pi * np.cumsum(glide_f) / SR) * np.clip(t / 0.05, 0.0, 1.0) * np.clip((0.55 - t) / 0.06, 0.0, 1.0) * 0.35
+    stab = np.zeros(n)
+    m = samples(0.75)
+    chord = np.zeros(m)
+    for f in (523.3, 659.3, 784.0, 1046.5):
+        chord += _tone(f * (1.0 + rng.uniform(-0.003, 0.003)), m, 0.004, 0.3, 0.6)
+    place(stab, chord * 0.32, 0.48)
+    sparkle = np.zeros(n)
+    for i in range(7):
+        place(sparkle, _bell(rng.uniform(2600.0, 5200.0), samples(0.3), 0.08, rng=rng) * 0.18, 0.5 + i * 0.07 + rng.uniform(0.0, 0.03))
+    return normalize(fades(rise + glide + stab + sparkle, 0.002, 0.12))
+
+
+def aura_major():
+    """Anyone reaches Super Strong Man or above (heard by everyone): a deep boom, a distorted roar
+    rising with electric crackles, then a huge held chord over a sub swell."""
+    rng = np.random.default_rng(1491_1)
+    n = samples(2.4)
+    t = times(n)
+    boom = sweep(90.0, 45.0, n, 0.25) * decay(n, 0.4) * 0.3
+    roar_f = 70.0 * 2.0 ** (np.clip(t / 0.85, 0.0, 1.0) * 2.0)
+    phase = np.cumsum(roar_f) / SR
+    saw = 2.0 * (phase % 1.0) - 1.0
+    env = np.clip(t / 0.7, 0.0, 1.0) ** 2 * np.clip((0.95 - t) / 0.12, 0.0, 1.0)
+    roar = highpass(lowpass(np.tanh(saw * 3.0) + bandpass(rng.standard_normal(n), 200, 1800) * 0.5, 2400), 160) * env * 0.6
+    rise = whoosh(rng, n, 300.0, 5000.0, 0.85, 0.06) * 0.45
+    crackle = _crackle(rng, n, 28, 0.15, 1.6) * 0.5
+    hit = np.zeros(n)
+    m = samples(1.5)
+    chord = _saw_chord((130.8, 196.0, 261.6, 329.6, 392.0), m, rng, 3200.0) * np.clip(times(m) / 0.01, 0.0, 1.0) * decay(m, 0.6)
+    place(hit, chord * 1.5, 0.88)
+    place(hit, sweep(110.0, 50.0, samples(0.8), 0.2) * decay(samples(0.8), 0.3) * 0.3, 0.88)
+    place(hit, highpass(rng.standard_normal(samples(1.2)), 5000) * decay(samples(1.2), 0.35) * 0.18, 0.88)
+    out = np.tanh((boom + roar + rise + crackle + hit) * 1.3)
+    return normalize(fades(out, 0.002, 0.3))
+
+
+def aura_transform():
+    """Another player's aura reaches a new ordinary tier, heard where they are: a short upward
+    flare of air with a small bright chime."""
+    rng = np.random.default_rng(1491_2)
+    n = samples(0.75)
+    flare = whoosh(rng, n, 600.0, 5200.0, 0.28, 0.1) * 0.9
+    chime = np.zeros(n)
+    place(chime, _tone(1046.5, samples(0.45), 0.003, 0.16, 0.6) * 0.3, 0.26)
+    place(chime, _tone(1568.0, samples(0.45), 0.003, 0.18, 0.6) * 0.3, 0.3)
+    crackle = _crackle(rng, n, 6, 0.15, 0.4) * 0.25
+    return normalize(fades(flare + chime + crackle, 0.002, 0.1))
+
+
+# --- Interface and purchases (PBZ-149) --------------------------------------------------------------
+
+def ui_click():
+    """A button pressed: a crisp plastic 'tock' with a short pitched body."""
+    rng = np.random.default_rng(1492_0)
+    n = samples(0.07)
+    hit = bandpass(rng.standard_normal(n), 1500, 7000) * decay(n, 0.0025)
+    body = np.sin(2.0 * np.pi * 1250.0 * times(n)) * decay(n, 0.012) * 0.6
+    return normalize(fades(hit + body, 0.0002, 0.01), 0.7)
+
+
+def ui_select():
+    """Focus or hover moves (often, so quiet and short): a light high tick."""
+    rng = np.random.default_rng(1492_1)
+    n = samples(0.05)
+    blip = np.sin(2.0 * np.pi * 2400.0 * times(n)) * decay(n, 0.009)
+    air = highpass(rng.standard_normal(n), 4000) * decay(n, 0.002) * 0.3
+    return normalize(fades(blip + air, 0.0003, 0.008), 0.45)
+
+
+def ui_confirm():
+    """A choice confirmed: two quick rising plucked notes (E6, B6)."""
+    n = samples(0.36)
+    out = np.zeros(n)
+    place(out, _tone(1318.5, samples(0.3), 0.002, 0.07, 0.5) * 0.8, 0.0)
+    place(out, _tone(1975.5, samples(0.3), 0.002, 0.1, 0.5), 0.07)
+    return normalize(fades(out, 0.0005, 0.05), 0.75)
+
+
+def ui_back():
+    """Back or cancel: two soft falling notes (G5, D5) with a breath of air down."""
+    rng = np.random.default_rng(1492_3)
+    n = samples(0.26)
+    out = np.zeros(n)
+    place(out, _tone(784.0, samples(0.2), 0.002, 0.05, 0.3) * 0.8, 0.0)
+    place(out, _tone(587.3, samples(0.22), 0.002, 0.07, 0.3) * 0.8, 0.06)
+    air = whoosh(rng, n, 2500.0, 700.0, 0.02, 0.08) * 0.25
+    return normalize(fades(out + air, 0.0005, 0.04), 0.65)
+
+
+def ui_notify():
+    """Something happened worth a look: a clear bell 'ding' with a small sparkle."""
+    rng = np.random.default_rng(1492_4)
+    n = samples(0.6)
+    ding = _bell(1568.0, n, 0.35, ((1.0, 1.0), (2.0, 0.25), (3.0, 0.1)))
+    second = np.zeros(n)
+    place(second, _bell(2093.0, samples(0.5), 0.28, ((1.0, 1.0), (2.0, 0.2))) * 0.6, 0.08)
+    sparkle = highpass(rng.standard_normal(n), 6000) * decay(n, 0.05) * 0.06
+    return normalize(fades(ding * 0.7 + second + sparkle, 0.0005, 0.08), 0.75)
+
+
+def ui_error():
+    """Refused: two short buzzy low 'bonks' (a filtered square at 220 Hz; its harmonics carry it on
+    small speakers)."""
+    n = samples(0.32)
+    out = np.zeros(n)
+    m = samples(0.11)
+    t = times(m)
+    square = np.sign(np.sin(2.0 * np.pi * 220.0 * t)) * 0.6 + np.sin(2.0 * np.pi * 110.0 * t) * 0.12
+    bonk = lowpass(square, 2400) * np.clip(t / 0.003, 0.0, 1.0) * np.exp(-t / 0.05)
+    place(out, bonk, 0.0)
+    place(out, bonk * 0.85, 0.13)
+    return normalize(fades(out, 0.0005, 0.03), 0.75)
+
+
+def ui_purchase():
+    """An upgrade bought: a register's mechanical clack and drawer 'ka-', coins, and a rising
+    'ching' arpeggio ending on a bright bell."""
+    rng = np.random.default_rng(1492_6)
+    n = samples(0.95)
+    clack = np.zeros(n)
+    for at, level in ((0.0, 1.0), (0.045, 0.7)):
+        m = samples(0.06)
+        place(clack, (bandpass(rng.standard_normal(m), 900, 6000) * decay(m, 0.004) + resonance(420.0, m, 0.02, rng) * 0.5) * level, at)
+    coins = scatter(rng, n, 7, 0.06, 0.32, _clink(), (1.0, 2.0)) * 0.7
+    arp = np.zeros(n)
+    for i, f in enumerate((1046.5, 1318.5, 1568.0)):
+        place(arp, _tone(f, samples(0.3), 0.002, 0.1, 0.6) * 0.32, 0.1 + i * 0.055)
+    place(arp, _bell(2093.0, samples(0.7), 0.35, ((1.0, 1.0), (2.0, 0.3), (3.0, 0.1))) * 0.5, 0.27)
+    return normalize(fades(clack + coins + arp, 0.0005, 0.12), 0.85)
+
+
+# --- Match cues (PBZ-149): countdown and round end ---------------------------------------------------
+
+def _beep(freq, n, seconds):
+    """A punchy synth beep: a square with its fifth an octave up, softened by a low-pass."""
+    t = times(n)
+    x = np.sign(np.sin(2.0 * np.pi * freq * t)) * 0.6 + np.sin(2.0 * np.pi * freq * 1.5 * t) * 0.25
+    return lowpass(x, freq * 5.0) * np.clip(t / 0.003, 0.0, 1.0) * np.exp(-t / seconds)
+
+
+def countdown_tick():
+    """3, 2, 1: a punchy beep on A5 over a short drum hit."""
+    rng = np.random.default_rng(1493_0)
+    n = samples(0.4)
+    beep = _beep(880.0, n, 0.12) * 0.75
+    kick = sweep(150.0, 60.0, n, 0.03) * decay(n, 0.06) * 0.4
+    snap = bandpass(rng.standard_normal(n), 1500, 7000) * decay(n, 0.006) * 0.4
+    return normalize(fades(beep + kick + snap, 0.0005, 0.05))
+
+
+def countdown_go():
+    """GO: the beep an octave up and held, a crash, a deep hit and a rising whoosh."""
+    rng = np.random.default_rng(1493_1)
+    n = samples(1.1)
+    beep = _beep(1760.0, n, 0.35) * 0.4 + _beep(1318.5, n, 0.3) * 0.25
+    hit = sweep(170.0, 55.0, n, 0.05) * decay(n, 0.15) * 0.4
+    crash = highpass(rng.standard_normal(n), 3000) * decay(n, 0.35) * 0.35
+    rise = whoosh(rng, n, 500.0, 6000.0, 0.25, 0.25) * 0.35
+    return normalize(fades(np.tanh((beep + hit + crash + rise) * 1.2), 0.0005, 0.15))
+
+
+def round_end():
+    """The round's time is up: a referee's trilled whistle blast over a short brass-like stab."""
+    rng = np.random.default_rng(1493_2)
+    n = samples(1.3)
+    t = times(n)
+    m = samples(0.85)
+    tw = times(m)
+    trill = 1.0 + 0.06 * np.sign(np.sin(2.0 * np.pi * 32.0 * tw))  # the pea rattling in the whistle
+    f = 2900.0 * trill
+    whistle = np.sin(2.0 * np.pi * np.cumsum(f) / SR) + 0.3 * np.sin(4.0 * np.pi * np.cumsum(f) / SR)
+    whistle = whistle * (1.0 + 0.35 * bandpass(rng.standard_normal(m), 20, 60) * 4.0)  # breath
+    whistle *= np.clip(tw / 0.02, 0.0, 1.0) * np.clip((0.85 - tw) / 0.08, 0.0, 1.0)
+    whistle += bandpass(rng.standard_normal(m), 2500, 6000) * 0.12 * np.clip((0.85 - tw) / 0.08, 0.0, 1.0)
+    out = np.zeros(n)
+    place(out, whistle * 0.42, 0.0)
+    stab = _saw_chord((146.8, 220.0, 293.7, 440.0), n, rng, 1800.0) * np.clip(t / 0.015, 0.0, 1.0) * np.exp(-t / 0.4)
+    out += stab * 0.7
+    out += sweep(110.0, 45.0, n, 0.08) * decay(n, 0.2) * 0.5
+    return normalize(fades(out, 0.001, 0.15))
+
+
+def respawn_tick():
+    """The respawn countdown's 3, 2, 1: a soft wooden tick over a short low tone (calmer than the
+    round's countdown)."""
+    rng = np.random.default_rng(1493_3)
+    n = samples(0.24)
+    t = times(n)
+    knock = bandpass(rng.standard_normal(n), 800, 4000) * decay(n, 0.004) * 0.6
+    body = np.sin(2.0 * np.pi * 620.0 * t) * decay(n, 0.04) * 0.5 + np.sin(2.0 * np.pi * 310.0 * t) * decay(n, 0.06) * 0.3
+    return normalize(fades(knock + body, 0.0003, 0.04), 0.6)
+
+
+def respawn_go():
+    """Back in the arena: air rushing up and a glassy shimmer as the protection shield forms."""
+    rng = np.random.default_rng(1493_4)
+    n = samples(0.85)
+    t = times(n)
+    rise = whoosh(rng, n, 500.0, 5000.0, 0.18, 0.12) * 0.6
+    glass = np.zeros(n)
+    for i, f in enumerate((1568.0, 2093.0, 2637.0)):
+        place(glass, _bell(f, samples(0.6), 0.25, ((1.0, 1.0), (2.32, 0.3), (4.1, 0.12))) * 0.3, 0.12 + i * 0.045)
+    hum = np.sin(2.0 * np.pi * 523.3 * t) * (0.75 + 0.25 * np.sin(2.0 * np.pi * 12.0 * t)) * np.clip((t - 0.1) / 0.15, 0.0, 1.0) * np.exp(-np.maximum(t - 0.25, 0.0) / 0.25) * 0.2
+    return normalize(fades(rise + glass + hum, 0.001, 0.1), 0.8)
+
+
+def shield_pop():
+    """A protection shield ending (by time or a shot): a soft bubble pop and a few glassy tinkles."""
+    rng = np.random.default_rng(1493_5)
+    n = samples(0.55)
+    pop = sweep(1100.0, 280.0, n, 0.02) * decay(n, 0.03) * 0.8
+    puff = bandpass(rng.standard_normal(n), 1500, 6000) * decay(n, 0.01) * 0.4
+
+    def tinkle(r, level):
+        m = samples(0.25)
+        return _bell(r.uniform(2500.0, 4500.0), m, r.uniform(0.04, 0.08), rng=r) * level * 0.5
+    tinkles = scatter(rng, n, 5, 0.02, 0.25, tinkle, (1.0, 2.0))
+    return normalize(fades(pop + puff + tinkles, 0.0005, 0.08), 0.8)
+
+
 # --- Registry ------------------------------------------------------------------------------------------
 
 GROUPS = {
@@ -889,6 +1146,28 @@ GROUPS = {
         ("loot_chest", loot_chest),
         ("loot_treasure", loot_treasure),
         ("loot_stash_hint", loot_stash_hint),
+    ],
+    "aura": [
+        ("aura_up", aura_up),
+        ("aura_major", aura_major),
+        ("aura_transform", aura_transform),
+    ],
+    "ui": [
+        ("click", ui_click),
+        ("select", ui_select),
+        ("confirm", ui_confirm),
+        ("back", ui_back),
+        ("notify", ui_notify),
+        ("error", ui_error),
+        ("purchase", ui_purchase),
+    ],
+    "match": [
+        ("countdown_tick", countdown_tick),
+        ("countdown_go", countdown_go),
+        ("round_end", round_end),
+        ("respawn_tick", respawn_tick),
+        ("respawn_go", respawn_go),
+        ("shield_pop", shield_pop),
     ],
 }
 

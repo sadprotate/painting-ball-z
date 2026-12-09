@@ -2,13 +2,13 @@
 
 importer="wav"
 type="AudioStreamWAV"
-uid="uid://bfoioct6vvawr"
-path="res://.godot/imported/aura_up.wav-f5eb64e135ee28a5d1afa7d4fff4c9b8.sample"
+uid="uid://urh5o66eugr6"
+path="res://.godot/imported/call_go.wav-b8cc226f2d1f69fc201c7194f71f1218.sample"
 
 [deps]
 
-source_file="res://assets/audio/feedback/aura_up.wav"
-dest_files=["res://.godot/imported/aura_up.wav-f5eb64e135ee28a5d1afa7d4fff4c9b8.sample"]
+source_file="res://assets/audio/announcer/call_go.wav"
+dest_files=["res://.godot/imported/call_go.wav-b8cc226f2d1f69fc201c7194f71f1218.sample"]
 
 [params]
 

@@ -454,7 +454,7 @@ func _on_purchase_result(id: int, _from_level: int, code: int) -> void:
 	var label := spec.label if spec else "Upgrade"
 	if code == BalanceIds.Refusal.OK:
 		_status.text = "Bought %s: %s." % [label, ShopOffers.value_text(id, _levels(), Balance.active())]
-		Audio.play_ui(&"notify")
+		Audio.play_ui(&"purchase")  # PBZ-149: the register's 'ka-ching'
 		UIKit.flash(_money)
 		if _rows.has(id):
 			UIKit.flash(_rows[id].button)

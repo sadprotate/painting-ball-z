@@ -575,7 +575,7 @@ Each peer computes it; nothing extra is sent. A rider's state carries the arena 
 
 **Announcements (every peer, `Auras.tier_changed`):** a tier increase is announced to the player itself ("FANTASTIC!", sound `aura_up`), and from `aura_global_announcement_tier` (Super Strong Man!) to everyone ("ANN: SUPER STRONG MAN!", sound `aura_major`), as the most important lines of the announcer (priority above any kill). One change that crosses several thresholds announces only the highest. A client's first publication after joining or reconnecting restores silently.
 
-**Presentation (final sounds with the audio of PBZ-149):**
+**Presentation (sounds and announcer since PBZ-149, audio.md "Announcer" and "Match, interface and aura cues": the own tier's `aura_up` and call, everyone's major tier's `aura_major` and call, another player's ordinary tier's `aura_transform` at that player):**
 - world (PBZ-132, presentation.md "Power auras"): other players' characters carry their stage's flames, glow, swirls, sparkles, lifted rocks, lightning and halo (`AuraEffect`), burning around the silhouette, never over it (team colours stay readable); a tier increase flares;
 - first person: a subtle glow at the screen's edges (within 7 % of the screen, never near the crosshair) in the stage's colour, stronger with the tier, flaring at an increase, with sparkles inside the side bands from Fantastic!;
 - HUD (PBZ-131): STREAK in the score plate with the tier, a bar toward the next tier and "14/22 TO MAJESTIC!" ("120 · TOP TIER").

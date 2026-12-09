@@ -8,6 +8,11 @@ extends Control
 ## reached tier of one change), with their sounds; a subtle glow at the screen's edges in first person
 ## while the local player has an aura (never near the crosshair); PBZ-132: in the stage's colour
 ## with a flare at a tier increase and sparkles inside the side bands.
+## PBZ-149: the announcer's voice (`voice`, AnnouncerVoice) says the calls of the same events
+## (FeedbackAnnouncer.calls_of, tier_call): the local player's own, and aura calls from Super Strong
+## Man! for anyone, like the banner. Another player's rise to an ordinary tier is heard where that
+## player is instead (`aura_transform`: a flare of air and a chime, beside AuraEffect's flare;
+## announced increases only, so a restore stays silent).
 ## PBZ-131 (UI-05): the arcade presentation:
 ##   - hitmarkers that differ in shape as well as colour (UIPalette HIT_*): body short white ticks;
 ##     headshot longer gold ticks with cardinal marks; kill long red strokes in a ring with a burst of
@@ -24,6 +29,9 @@ extends Control
 ##     while a menu, dialog or the chat owns the input (set_aim_aids, MatchHud).
 ## Nothing here is sent or recovered: it only presents the host's feedback entries.
 
+## PBZ-149: another player's ordinary tier transformation, heard where that player is.
+const TRANSFORM_SOUND := &"aura_transform"
+const TRANSFORM_DB := -3.0
 const BODY_COLOR := UIPalette.HIT_BODY
 const HEAD_COLOR := UIPalette.HIT_HEAD
 const KILL_COLOR := UIPalette.HIT_KILL
@@ -76,7 +84,11 @@ var _chain_box: VBoxContainer
 var _meter: ChainMeter
 var _chain: Label
 var _points: Label
-var _tier_lines: Array[Dictionary] = []  # PBZ-058: {text, sub, priority, sound} waiting for the next frame
+var _tier_lines: Array[Dictionary] = []  # PBZ-058: {text, sub, priority, sound, call} waiting for the next frame
+## PBZ-149: the announcer's voice (MatchHud's phase calls use it too).
+var voice: AnnouncerVoice
+## PBZ-149: where the last other players' tier transformations were heard (tests).
+var transforms: Array[Vector3] = []
 var _shown := ""  # the announcement on the banner, for the punch
 var _shown_repeats := 1
 var _aim_aids := true
@@ -114,9 +126,16 @@ func _ready() -> void:
 	_points = _label(&"PointsLabel")
 	_points.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	add_child(_points)
+	voice = AnnouncerVoice.new()
+	voice.name = "AnnouncerVoice"
+	add_child(voice)
 	CombatFeedback.feedback.connect(func(entry: Dictionary) -> void: _pending.append(entry))
-	MatchArena.arena_replaced.connect(func(_arena: int) -> void: announcer.reset())
-	Session.host_changed.connect(func(_user_id: String) -> void: announcer.reset())
+	MatchArena.arena_replaced.connect(func(_arena: int) -> void:
+		announcer.reset()
+		voice.reset())
+	Session.host_changed.connect(func(_user_id: String) -> void:
+		announcer.reset()
+		voice.reset())
 	Auras.tier_changed.connect(_on_tier_changed)
 
 
@@ -128,9 +147,19 @@ func _on_tier_changed(user: String, tier: int, previous: int) -> void:
 	var major := Auras.is_global(tier)
 	if user == Session.local_user_id():
 		_edge_burst_until = Time.get_ticks_msec() * 0.001 + EDGE_BURST_SEC  # PBZ-132: the edges flare
-		_tier_lines.append({text = title, sub = "", priority = 10 + tier, sound = &"aura_major" if major else &"aura_up"})
+		_tier_lines.append({text = title, sub = "", priority = 10 + tier, sound = &"aura_major" if major else &"aura_up",
+			call = FeedbackAnnouncer.tier_call(tier)})
 	elif major:
-		_tier_lines.append({text = "%s: %s" % [FeedbackAnnouncer.name_of(user), title], sub = "", priority = 10 + tier, sound = &"aura_major"})
+		_tier_lines.append({text = "%s: %s" % [FeedbackAnnouncer.name_of(user), title], sub = "", priority = 10 + tier, sound = &"aura_major",
+			call = FeedbackAnnouncer.tier_call(tier)})
+	else:
+		var body := WorldSync.players.get(user) as PlayerCharacter
+		if body != null and is_instance_valid(body) and body.is_inside_tree() and not body.respawning:
+			var at := body.global_position + Vector3.UP
+			Audio.play_at(TRANSFORM_SOUND, at, TRANSFORM_DB, 1.0, &"effect")
+			transforms.append(at)
+			if transforms.size() > 8:
+				transforms.pop_front()
 
 
 func _label(variation: StringName) -> Label:
@@ -150,10 +179,13 @@ func _process(delta: float) -> void:
 		if id != &"" and tier > strongest:
 			strongest = tier
 			sound = id
+		for call: Dictionary in FeedbackAnnouncer.calls_of(entry):
+			voice.say(call.id, int(call.priority), now)
 	_pending.clear()
 	for line: Dictionary in _tier_lines:
 		announcer.push_line(str(line.text), str(line.sub), int(line.priority), now)
 		sound = line.sound  # an aura tier outranks any hit sound of the frame
+		voice.say(line.call, int(line.priority), now)
 	_tier_lines.clear()
 	if sound != &"":
 		Audio.play(sound, "Effects")

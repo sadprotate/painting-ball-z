@@ -29,6 +29,11 @@ extends Control
 ## PBZ-140: the round results (RoundResultsPanel, during the results phase once the settlement has
 ## arrived) and the final results with the awards and the host's choice (FinalResultsPanel, during
 ## the cycle results), opened from here like the overview; the status plates hide under both.
+## PBZ-149: the match's sound cues and announcer calls on every peer: a tick and "Three!", "Two!",
+## "One!" with the countdown, a GO hit and "Go!" (urgent: on the beat), "Round three!" / "Final
+## round!" / "Endless mode!" as the overview begins, the round-end whistle and "Round over!" when
+## the round's time is up, "Upgrade time!" as the shop opens, and "Victory!" for the cycle's winners
+## or "Good game!" for the others once the final results arrive (phase_cue, once per phase entry).
 
 const NOTICE_SECONDS := 4.0
 ## PBZ-109: the loot notice's name of each kind (LootKit.KINDS).
@@ -40,8 +45,14 @@ const NOTICE_TOP := 112
 const GO_MS := 900.0
 ## PBZ-138: the countdown number's pop when it changes.
 const COUNTDOWN_POP := 1.4
+## PBZ-149: the announcer's priority for match phase calls (above combat and aura calls).
+const PHASE_CALL_PRIORITY := 30
+## PBZ-149: how long the final results may take to arrive and still get their call.
+const CYCLE_CALL_WAIT_MS := 5000
 
 var _crosshair: _Crosshair
+var _cued_serial := -1  # PBZ-149: the phase entry whose cue played
+var _cycle_call_since := -1  # PBZ-149: ms since the final results' call waits for them (-1: none)
 var _vapor: VaporOverlay
 var _prompt: Label
 var _notice: Label
@@ -119,6 +130,7 @@ func _ready() -> void:
 	# PBZ-138: the loading screen and the overview switch the moment the phase or arena changes, not
 	# a frame later.
 	MatchPhases.phase_changed.connect(func(_p: PhaseMachine.Phase, _q: PhaseMachine.Phase) -> void: _sync_intro())
+	MatchPhases.phase_changed.connect(phase_cue)  # PBZ-149
 	MatchArena.arena_changed.connect(_sync_intro)
 	_sync_intro()
 
@@ -126,6 +138,7 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	_sync_intro()
 	_update_countdown()
+	_cycle_call()
 	var player := WorldSync.local_player()
 	_vapor.set_intensity(player.vapor_intensity() if player != null else 0.0)
 	var input_active := App.instance != null and App.instance.gameplay_input_allowed()
@@ -187,10 +200,67 @@ func _update_countdown() -> void:
 	_countdown.text = text
 	if text == "":
 		return
+	countdown_cue(text)
 	_countdown.pivot_offset = _countdown.get_combined_minimum_size() * 0.5
 	_countdown.scale = Vector2.ONE * COUNTDOWN_POP
 	var tween := _countdown.create_tween().set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	tween.tween_property(_countdown, "scale", Vector2.ONE, 0.25)
+
+
+## PBZ-149: the countdown's sound and call for a new countdown text ("3", "2", "1", "GO!").
+func countdown_cue(text: String) -> void:
+	if text == "GO!":
+		Audio.play(&"countdown_go", "Effects")
+		feedback.voice.say(&"call_go", AnnouncerVoice.URGENT)
+	elif text != "":
+		Audio.play(&"countdown_tick", "Effects")
+		if text in ["1", "2", "3"]:
+			feedback.voice.say(StringName("call_count_" + text), AnnouncerVoice.URGENT)
+
+
+## PBZ-149: a phase's cue, once per phase entry (the machine's serial: a host change or a restore
+## that reports the same entry again says nothing).
+func phase_cue(phase: PhaseMachine.Phase, previous: PhaseMachine.Phase) -> void:
+	if MatchPhases.machine.serial == _cued_serial:
+		return
+	_cued_serial = MatchPhases.machine.serial
+	_cycle_call_since = -1
+	match phase:
+		PhaseMachine.Phase.OVERVIEW:
+			feedback.voice.say(round_call(), PHASE_CALL_PRIORITY)
+		PhaseMachine.Phase.RESULTS:
+			if previous == PhaseMachine.Phase.COMBAT:  # the time ran out now, not a return into the results
+				Audio.play(&"round_end", "Effects")
+				feedback.voice.say(&"call_round_over", PHASE_CALL_PRIORITY)
+		PhaseMachine.Phase.SHOP:
+			feedback.voice.say(&"call_upgrade_time", PHASE_CALL_PRIORITY)
+		PhaseMachine.Phase.CYCLE_RESULTS:
+			_cycle_call_since = Time.get_ticks_msec()
+
+
+## PBZ-149: the overview's call: "Endless mode!", "Final round!" for the cycle's last map, "Round
+## one!" to "Round nine!", "Next round!" beyond.
+static func round_call() -> StringName:
+	if MatchPhases.machine.endless:
+		return &"call_endless"
+	var number := GameState.ids.round_in_cycle + 1
+	var maps := MatchPhases.machine.maps
+	if maps > 1 and number >= maps:
+		return &"call_final_round"
+	return StringName("call_round_%d" % number) if number >= 1 and number <= 9 else &"call_round_next"
+
+
+## PBZ-149: "Victory!" or "Good game!" once the cycle's results have arrived (they follow the phase).
+func _cycle_call() -> void:
+	if _cycle_call_since < 0:
+		return
+	if MatchPhases.phase() != PhaseMachine.Phase.CYCLE_RESULTS or Time.get_ticks_msec() - _cycle_call_since > CYCLE_CALL_WAIT_MS:
+		_cycle_call_since = -1
+		return
+	if not (CycleResults.has_result() and CycleResults.is_current()):
+		return
+	_cycle_call_since = -1
+	feedback.voice.say(&"call_victory" if CycleResults.is_winner(Session.local_user_id()) else &"call_good_game", PHASE_CALL_PRIORITY)
 
 
 ## "FPS: 144" / "Ping: 33 ms" lines per the Gameplay settings ("" = nothing enabled). An unmeasured

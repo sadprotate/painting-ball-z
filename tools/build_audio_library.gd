@@ -1,8 +1,9 @@
 extends SceneTree
 ## Registers the generated gameplay sounds in audio/audio_library.tres (AudioLibrary.extra) and
 ## builds AudioStreamRandomizer resources for sounds with variations (audio/streams/<id>.tres).
-## Run after `python tools/generate_audio.py` (sounds), `python tools/audio/make_music.py` (music,
-## PBZ-144) and an import:
+## Run after `python tools/generate_audio.py` (template sounds), `python tools/audio/make_sfx.py`
+## (game sounds, PBZ-146 on), `python tools/audio/make_announcer.py` (announcer, PBZ-149),
+## `python tools/audio/make_music.py` (music, PBZ-144) and an import:
 ##   godot --headless --path . --import
 ##   godot --headless --path . -s res://tools/build_audio_library.gd -- --provider=none
 ## To replace a sound, overwrite the WAV at the same path (or assign another stream to the id in
@@ -43,9 +44,19 @@ const SINGLE := {
 	&"hit_kill": "feedback/hit_kill.wav",
 	&"hit_ringout": "feedback/hit_ringout.wav",
 	&"hit_removal": "feedback/hit_removal.wav",
-	# PBZ-058: aura tiers.
-	&"aura_up": "feedback/aura_up.wav",
-	&"aura_major": "feedback/aura_major.wav",
+	# PBZ-058, PBZ-149: aura transformations (tools/audio/make_sfx.py, group "aura").
+	&"aura_up": "aura/aura_up.wav",
+	&"aura_major": "aura/aura_major.wav",
+	&"aura_transform": "aura/aura_transform.wav",
+	# PBZ-149: the shop's purchase (Audio.play_ui), the countdown and the round end (group "ui", "match").
+	&"ui_purchase": "ui/purchase.wav",
+	&"countdown_tick": "match/countdown_tick.wav",
+	&"countdown_go": "match/countdown_go.wav",
+	&"round_end": "match/round_end.wav",
+	# PBZ-149: the respawn countdown, the return under protection and the shield's end (RespawnCues, player.gd).
+	&"respawn_tick": "match/respawn_tick.wav",
+	&"respawn_go": "match/respawn_go.wav",
+	&"shield_pop": "match/shield_pop.wav",
 	# PBZ-144: music (tools/audio/make_music.py; MusicDirector). The menu theme is `menu_music`.
 	&"lobby_music": "music/lobby_theme.ogg",
 	&"combat_music_a": "music/combat_a.ogg",
@@ -86,6 +97,15 @@ const SINGLE := {
 	&"endless_music": "music/endless.ogg",
 }
 const MENU_MUSIC := "music/menu_theme.ogg"
+## PBZ-149: the announcer's lines (tools/audio/make_announcer.py): id `call_<name>` from
+## announcer/call_<name>.wav; the kill's three takes are `call_kill` in VARIED.
+const ANNOUNCER: Array[String] = ["headshot", "double_headshot", "double_hit", "triple_hit", "headshot_kill", "double_kill",
+	"triple_kill", "ring_out", "shutdown", "revenge", "removal", "double_removal", "triple_removal", "impressive", "fantastic",
+	"majestic", "unstoppable", "super_strong_man", "super_strong_man_3", "super_god_man", "count_3", "count_2", "count_1", "go",
+	"round_1", "round_2", "round_3", "round_4", "round_5", "round_6", "round_7", "round_8", "round_9", "round_next",
+	"final_round", "endless", "round_over", "upgrade_time", "victory", "good_game"]
+## Varied ids played as recorded: no random pitch or level (voices).
+const STEADY: Array[StringName] = [&"call_kill"]
 
 const VARIED := {
 	&"step_concrete": ["player/step_concrete_1.wav", "player/step_concrete_2.wav", "player/step_concrete_3.wav", "player/step_concrete_4.wav"],
@@ -101,6 +121,8 @@ const VARIED := {
 	# PBZ-146: marker shots, three variations per propellant.
 	&"marker_fire_co2": ["marker/marker_fire_co2_1.wav", "marker/marker_fire_co2_2.wav", "marker/marker_fire_co2_3.wav"],
 	&"marker_fire_air": ["marker/marker_fire_air_1.wav", "marker/marker_fire_air_2.wav", "marker/marker_fire_air_3.wav"],
+	# PBZ-149: the announcer's kill call, three takes ("Splat!", "Painted!", "Eliminated!").
+	&"call_kill": ["announcer/call_kill_1.wav", "announcer/call_kill_2.wav", "announcer/call_kill_3.wav"],
 }
 
 
@@ -112,11 +134,17 @@ func _initialize() -> void:
 			push_error("Missing %s (run the generator and an import first)." % SINGLE[id])
 			continue
 		library.extra[id] = stream
+	for line: String in ANNOUNCER:
+		var voice := load("res://assets/audio/announcer/call_%s.wav" % line) as AudioStream
+		if voice == null:
+			push_error("Missing announcer/call_%s.wav (run tools/audio/make_announcer.py and an import first)." % line)
+			continue
+		library.extra[StringName("call_" + line)] = voice
 	for id: StringName in VARIED:
 		var randomizer := AudioStreamRandomizer.new()
 		randomizer.playback_mode = AudioStreamRandomizer.PLAYBACK_RANDOM_NO_REPEATS
-		randomizer.random_pitch = 1.08
-		randomizer.random_volume_offset_db = 1.5
+		randomizer.random_pitch = 1.0 if id in STEADY else 1.08
+		randomizer.random_volume_offset_db = 0.0 if id in STEADY else 1.5
 		for file: String in VARIED[id]:
 			randomizer.add_stream(-1, load("res://assets/audio/" + file) as AudioStream)
 		var path := "res://audio/streams/%s.tres" % id

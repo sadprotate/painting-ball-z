@@ -373,7 +373,7 @@ Objective seconds send nothing. Every chain that ends sends CHAIN_END to its own
 
 **Delivery:** the host's own records at once; the others batched per frame to their player (`_rpc_feedback`, reliable, 10-byte `FeedbackCodec` records, at most 100 per packet = 1008 bytes encoded). Clients deliver each score event once (a repeated event id is dropped, `stats.duplicates`); chain ends always. Unknown players and malformed batches are refused (`stats.unknown`, `stats.bad`). `CombatFeedback.feedback(entry)` gives the local presentation {type, flags, other (user id), hits, heads, count, points, event}.
 
-**Presentation (PBZ-131 arcade presentation, presentation.md "Combat feedback"; final sounds PBZ-148 (the confirmations and ImpactEffects), announcer PBZ-149):**
+**Presentation (PBZ-131 arcade presentation, presentation.md "Combat feedback"; final sounds PBZ-148 (the confirmations and ImpactEffects), the announcer's calls PBZ-149, audio.md "Announcer"):**
 - hitmarkers around the crosshair, distinct in shape and colour (GAME.md §15: white body, gold headshot, red elimination, never colour alone; `UIPalette.HIT_*`): body short white ticks (180 ms); headshot longer gold ticks with cardinal marks (260 ms); kill long red strokes in a ring with a burst of rays (480 ms); ring-out orange strokes in a dashed ring with a burst; removal cyan strokes in a square; each punches in larger for 90 ms;
 - a "+N" pop-up beside the crosshair that rises and fades (points of events within 700 ms add up);
 - the consecutive-hit counter under the crosshair while a chain lives: a `ChainMeter` (a cell per hit, a diamond per headshot; limits from BalanceConfig) over "Chain 3/5 · Heads 1/3 · Bob"; hidden with the crosshair while a menu, dialog or the chat owns the input;

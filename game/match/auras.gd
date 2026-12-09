@@ -111,7 +111,7 @@ func _restore_state(data: Variant, as_host: bool) -> void:
 		applied = maxi(applied, int(d.e))
 		publish()
 		return
-	if int(d.n) < serial:
+	if int(d.n) < serial and not adopting:  # PBZ-117: never the first replication of a new host connection (GameSystem.adopting)
 		return  # a late message
 	serial = int(d.n)
 	applied = maxi(applied, int(d.e))

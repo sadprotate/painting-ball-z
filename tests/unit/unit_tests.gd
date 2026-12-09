@@ -7263,6 +7263,77 @@ func test_match_arena() -> void:
 ## PBZ-053: respawn countdowns: wire form and refusals, the countdown and the life beginning at
 ## the respawn, zero countdown at once, departures and new arenas, clients following and a new host
 ## keeping its own estimate, the HUD line, the developer timing.
+## PBZ-117 (NET-05): a client adopts the first replication of a new host connection whatever its
+## serial (the new host continues from its own replica, which can be behind a former host that woke
+## after a takeover or a client one publication ahead), then orders later ones by serial again.
+func test_new_authority_adoption() -> void:
+	var was_host := Session.is_host
+	var was_state := Session.state
+	var saved_phases: Dictionary = MatchPhases.machine.capture(Session.host_msec()) if Session.is_host else {}
+	Session.state = Session.State.ACTIVE
+	ScoreLedger._reset_state()  # rows earlier tests left would fail validation
+	Economy._reset_state()
+	Respawns._reset_state()
+	# Captures made by a host whose serials are behind this peer's.
+	Session.is_host = true
+	ScoreLedger.serial = 3
+	Economy.serial = 3
+	MatchPhases.machine.serial = 5
+	var ledger_new: Dictionary = ScoreLedger._capture_state()
+	var economy_new: Dictionary = Economy._capture_state()
+	var phases_new: Dictionary = MatchPhases._capture_state()
+	Session.is_host = false
+	var older := func(d: Dictionary, key: String) -> Dictionary:
+		var copy := d.duplicate(true)
+		if key == "h":
+			var h: PackedInt64Array = copy.h
+			h[0] = h[0] - 1
+			copy.h = h
+		else:
+			copy[key] = int(copy[key]) - 1
+		return copy
+	# This peer saw more of the previous host: its serials are ahead.
+	ScoreLedger.serial = 9
+	Economy.serial = 9
+	Respawns.serial = 9
+	var phase_serial := int(phases_new.n)
+	MatchPhases.machine.serial = phase_serial + 4
+	var systems: Array = [ScoreLedger, Economy, Respawns, MatchPhases]
+	# The same connection: an older serial is a late message and is ignored.
+	for system: GameSystem in systems:
+		system._followed_link = system.multiplayer.multiplayer_peer.get_instance_id() if system.multiplayer.multiplayer_peer != null else 0
+	ScoreLedger._replicate_state(ledger_new)
+	Economy._replicate_state(economy_new)
+	Respawns._replicate_state({n = 4, u = {}, p = {}})
+	MatchPhases._replicate_state(phases_new)
+	var ignored := ScoreLedger.serial == 9 and Economy.serial == 9 and Respawns.serial == 9 and MatchPhases.machine.serial == phase_serial + 4
+	# A new host connection: its first replication is adopted, whatever its serial.
+	for system: GameSystem in systems:
+		system._followed_link = -1
+	ScoreLedger._replicate_state(ledger_new)
+	Economy._replicate_state(economy_new)
+	Respawns._replicate_state({n = 4, u = {}, p = {}})
+	MatchPhases._replicate_state(phases_new)
+	var adopted := ScoreLedger.serial == 3 and Economy.serial == 3 and Respawns.serial == 4 and MatchPhases.machine.serial == phase_serial \
+		and not ScoreLedger.adopting and not MatchPhases.adopting
+	# Then ordered again on that connection.
+	ScoreLedger._replicate_state(older.call(ledger_new, "h"))
+	Economy._replicate_state(older.call(economy_new, "h"))
+	Respawns._replicate_state({n = 3, u = {}, p = {}})
+	MatchPhases._replicate_state(older.call(phases_new, "n"))
+	var ordered := ScoreLedger.serial == 3 and Economy.serial == 3 and Respawns.serial == 4 and MatchPhases.machine.serial == phase_serial
+	check(ignored and adopted and ordered, "new authority: a lower serial on the same connection ignored %s; the first replication of a new host connection adopted %s; ordered again after it %s" % [
+		ignored, adopted, ordered])
+	Session.is_host = was_host
+	Session.state = was_state
+	ScoreLedger._reset_state()
+	Economy._reset_state()
+	Respawns._reset_state()
+	MatchPhases._reset_state()
+	if not saved_phases.is_empty():
+		MatchPhases.machine.restore(saved_phases)
+
+
 ## PBZ-116 (NET-04): a reserved (away) player's frozen body is out of play on every peer (hidden, no
 ## obstacle, no target, no bridge trigger) and back in play when the player returns; the local
 ## player's own character is never marked away; a departed shooter's balls and ammunition go.

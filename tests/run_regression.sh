@@ -130,6 +130,9 @@ if [ "$P" = "enet" ]; then
 	# PBZ-116 (NET-04): the away body, a reservation expiring (the reconnection refused) and a kick with a
 	# ball in the air (the kicked player's join refused); local stalls, so ENet only.
 	E2E_TIMEOUT=400 pair reserve host_reserve:client_reserve --reservation-sec=20
+	# PBZ-117 (NET-05, NET-07): a host stalled past the takeover wakes, runs a stale host step (the round
+	# ended, settled and paid on it alone) and must follow the new host's state; local stalls, so ENet only.
+	E2E_TIMEOUT=300 pair stalehost host_stalehost:client_stalehost
 	E2E_TIMEOUT=420 group capacity host_group client_group,client_group,client_group --e2e-clients=3 --e2e-soak-sec=60 --e2e-walk-sec=6
 	# PBZ-026 (NET-10, NET-12): movement soak under 80 +/- 30 ms lag and 5 % loss; the eight-player
 	# variant is in docs/features/testing_diagnostics.md.

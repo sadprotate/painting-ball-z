@@ -188,7 +188,7 @@ func _restore_state(data: Variant, as_host: bool) -> void:
 		serial = maxi(serial, int(h[0])) + 1
 		_complete_takeover()
 		return
-	if int(h[0]) < serial:
+	if int(h[0]) < serial and not adopting:  # PBZ-117: never the first replication of a new host connection (GameSystem.adopting)
 		return  # a late message
 	_adopt(d)
 

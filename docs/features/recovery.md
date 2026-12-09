@@ -287,7 +287,8 @@ everything (`SessionRecovery.abort`, phase TERMINATED/reset).
   released, at most `online/migration_rejoin_sec` → "X is now the host.".
 - **Split-brain (Task 28):** epochs in socket names and every snapshot/freeze/migrate message; a host
   that sees another lobby owner or loses the lobby steps down immediately and recovers as a client;
-  the old host never serves the new epoch; stale-epoch messages are ignored.
+  the old host never serves the new epoch; stale-epoch messages are ignored. PBZ-117: a woken former
+  host's own stale state is replaced by the new host's ("One new authority, stale host events" below).
 - **Objects (Task 30):** holders are user IDs and survive migration; held objects of departed or
   not-returning players are released; props switch kinematic ↔ simulated through `on_authority`.
 - **Held objects in future games (owner, closure):** the template's rule — an away player's held
@@ -553,3 +554,18 @@ The session layer is inherited ("Disconnects, reservations, reconnection" above,
 - **Hidden rather than shown frozen:** an intangible figure that balls pass through would read as a bug, and a frozen body on a moving platform would float; nameplates already hid away players. The character stays in the world, where it froze, so the inherited return within `RETURN_TOLERANCE` is unchanged.
 - **One presentation point:** `Respawns._present` already owned the out-of-play states (respawning, protection) on every peer, so the away state joins them instead of a new system; `PlayerCharacter.is_obstacle()` combines respawning and away.
 - **Drop, not resolve, a departed shooter's balls:** a result needs the shooter's roster entry (scoring and its wire order), and pushes by a player who has left would be effects without a player; the visual balls end on their own.
+
+### One new authority, stale host events (PBZ-117)
+
+**One new authority (inherited, verified):** every host change raises `Session.epoch`; the transport's socket (EOS) or port (ENet) carries it, so clients of the new host never exchange packets with the old one; every authority RPC is accepted only from the server of the client's current connection; the lobby record refuses an update from a host whose epoch was superseded, and a host that sees another owner steps down at once and recovers as a client ("Split-brain" above). A takeover restores the sections once and runs each system's completing host steps once (`GameSystem._complete_takeover`, PBZ-113).
+
+**Stale host events:** a host that stalls past the takeover (a frozen PC) still believes it hosts when it wakes, until its next lobby check. In those frames it runs host steps: a round whose deadline passed during the stall ends, is settled and paid on that PC alone. Nothing of it reaches the other players (their connections now belong to the new epoch), and it processes no client request (those connections are gone). But its own serials are then ahead of the new host's, which continues from its own replica (+1).
+
+**Completed (PBZ-117):** client replications were ordered by each system's serial (`MatchPhases`, `MatchArena`, `ScoreLedger`, `Economy`, `CycleResults`, `Respawns`, `Auras`, `Objectives`, `Collapses`: "a late message" when lower), so such a former host, once following the new host, ignored the new host's state until its serials caught up: it showed the stale results of a round still being played (proven by the test with the fix disabled: the former host in "results #5" while the new host played combat #4). The same applied to a client that had received one more publication from a crashed host than its successor. `GameSystem._replicate_state` now adopts the first replication received on each new host connection whatever its serial (`adopting`; every replication is the host's whole current state), and orders later ones by serial again; `MatchArena` treats an adopted different arena as a new one (its world is reloaded).
+
+**Tests:**
+- Unit `test_new_authority_adoption`: on the same connection a lower serial is ignored (ScoreLedger, Economy, Respawns, MatchPhases); the first replication of a new host connection is adopted with lower serials; ordered again after it.
+- ENet pair `stalehost` (`E2E_TIMEOUT=300 bash tests/e2e/run_pair.sh <godot> <dir> host_stalehost:client_stalehost --provider=enet`; regression `stalehost`, ENet only): the test arena, a 40 s round; the host gives 3 and 2 points and stalls its main thread for 24 s with 22 s of combat left. The client takes over in combat (12.1 s left) and continues the round. Woken, the former host runs one host step (as it would before its lobby check): its round ends, is settled and paid (phase serial 5). It steps down once and follows the new host: combat #4, the round neither settled nor paid, both wallets 0; then the new host's settlement and payment (200 and 120), once, identical on both; the new host saw combat then results once each, its round timer ran 39 992 ms of 40 000, one takeover, no late settlement, audit intact; the former host never hosted again. PASS (2026-12-08); with the adoption disabled it fails as described above.
+- Not covered: real EOS (the lobby service's owner change; HUMAN TEST REQUIRED); a former host that began a new arena while stale (the same adoption, MatchArena reloads the world; not run).
+
+**Decisions:** PBZ-117: adopt per host connection rather than per epoch: the epoch changes on a client before its old connection is replaced, so a last message from the old host could arrive with the new epoch; a new connection only ever carries the new host's messages, and its first replication is that host's current state by construction (sent to every new peer).

@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`117/177 completed | 66.1% | 0 in progress | 0 blocked | 60 pending | human validation pending: 91 tasks`
+`118/177 completed | 66.7% | 0 in progress | 0 blocked | 59 pending | human validation pending: 92 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 117 | |
+| Completed | 118 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 60 | Includes deferred tasks |
+| Pending (remaining) | 59 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 91 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 92 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | |
-| Overall completion | 66.1% | |
+| Overall completion | 66.7% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M07 |
-| Current task | PBZ-117 |
-| Last completed task | PBZ-116 |
-| Next eligible task | PBZ-117 |
+| Current task | PBZ-118 |
+| Last completed task | PBZ-117 |
+| Next eligible task | PBZ-118 |
 | Latest checkpoint commit | M06 checkpoint (recorded with PBZ-113; regression on `fa1403d`, pushed with PBZ-112 at `ef37335`; Milestones "M06") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -54,12 +54,12 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M04 | Session lifecycle and economy | 23 | 23 | 100.0% |
 | M05 | Procedural generation foundation | 20 | 20 | 100.0% |
 | M06 | Hazards, portals and objectives | 19 | 19 | 100.0% |
-| M07 | Multiplayer recovery and integration | 12 | 5 | 41.7% |
+| M07 | Multiplayer recovery and integration | 12 | 6 | 50.0% |
 | M08 | Presentation, art and interface | 21 | 0 | 0.0% |
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **117** | **66.1%** |
+| **Total** | | **177** | **118** | **66.7%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -192,8 +192,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-113 | M07 | PBZ-112 | NET-03, ECO-11 | completed | ENet group shoprec PASS clean and with 80 ± 30 ms lag and 5 % loss (wallets, teams, round and cycle rows, levels and ready set identical after a reconnection and a transfer in the shop; host crash one frame after two purchases: state after both, audit holds, later purchase charged once, round 2 on the kept cycle rows; fails with the previous Builds restore); fixes: a takeover's host steps (late settlement, payment, purchase completion, finalization) run once the peer is the host; Builds keeps the new host's replica; unit test_economy_rewards, test_purchases, test_builds; takeover groups and generated pairs PASS; unit 174/0 | `db5b0bb` | HUMAN TEST REQUIRED: shop reconnection, transfer and host crash during purchases with real EOS |
 | PBZ-114 | M07 | PBZ-113 | GEN-14, NET-06 | completed | ENet group genrec PASS clean and with 80 ± 30 ms lag and 5 % loss (three players, every generated feature: arena, seed, signature, bridge triggers, loot claims, zone state and points agree on every peer after a transfer and after the successor's crash one frame after a claim; worlds kept, platforms on the arena clock, portal traversal on each new host without correction; a host crash one frame after arena 2 begins: the follower resumes the same arena and seed, fresh); verification only, nothing to complete | `48a5f96` | HUMAN TEST REQUIRED: host transfer and crash on generated arenas with real EOS and slower PCs |
 | PBZ-115 | M07 | PBZ-114 | NET-06, NET-07 | completed | ENet group phaserec PASS clean (three runs) and with 80 ± 30 ms lag and 5 % loss: transfers in the overview, combat, shop and cycle results and a host crash one frame after a round's settlement; every phase once, in order and on time on every peer; rounds settled and paid once; the shop ready set kept; the cycle finalized once; verification only, no product gap | `4bfe283` | Real EOS phase, shop and results recovery: HUMAN TEST REQUIRED |
-| PBZ-116 | M07 | PBZ-115 | NET-04 | completed | Unit test_away_body PASS, suite 175/0; ENet pair reserve PASS twice (the away body hidden, no target and no obstacle with its state kept; after expiry every game state released and the reconnection refused; kicked with a ball in the air: no result or push, refused by its exclusion in the lobby); respawn, recovery, liferec, adverse rerun PASS | (this commit) | Real EOS reservation expiry and kick (EOS lobby block): HUMAN TEST REQUIRED |
-| PBZ-117 | M07 | PBZ-116 | NET-05, NET-06, NET-07 | pending | — | — | — |
+| PBZ-116 | M07 | PBZ-115 | NET-04 | completed | Unit test_away_body PASS, suite 175/0; ENet pair reserve PASS twice (the away body hidden, no target and no obstacle with its state kept; after expiry every game state released and the reconnection refused; kicked with a ball in the air: no result or push, refused by its exclusion in the lobby); respawn, recovery, liferec, adverse rerun PASS | `f55a348` | Real EOS reservation expiry and kick (EOS lobby block): HUMAN TEST REQUIRED |
+| PBZ-117 | M07 | PBZ-116 | NET-05, NET-06, NET-07 | completed | Unit test_new_authority_adoption PASS; suite 176/0. ENet pair stalehost PASS (woken former host's stale round end, settlement and payment replaced by the new host's state; one settlement and payment; one takeover); fails with the adoption disabled. Reruns: phaserec, shoprec, migration, genrec groups and host_leave pair PASS. | (this commit) | Real EOS owner change with a stalled host: HUMAN TEST REQUIRED |
 | PBZ-118 | M07 | PBZ-117 | NET-11 | pending | — | — | — |
 | PBZ-119 | M07 | PBZ-118 | NET-12, CMB-20 | pending | — | — | — |
 | PBZ-120 | M07 | PBZ-119 | ECO-11, CMB-19 | pending | — | — | — |
@@ -393,6 +393,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-114 | GEN-14, NET-06 | ENet group `genrec` PASS clean and with 80 ± 30 ms lag and 5 % loss (seed 4128, three players, every feature: one signature of arena, seed, signature, bridge triggers, loot claims, zone state and points agrees on every peer after a transfer and after the successor's crash one frame after a claim (after it, both runs); worlds kept; platforms on the arena clock; portal traversal on each new host with 0 corrections; the hill scores on top of the kept points; a host crash one frame after arena 2 begins, both peers still generating: the follower resumes arena 2, seed 4129, fresh, the previous world freed, no stale collision) |
 | PBZ-115 | NET-06, NET-07 | ENet group `phaserec` PASS clean (three runs) and with 80 ± 30 ms lag and 5 % loss (three players, two maps: transfers in round 1's overview and combat, a host crash one frame after round 1's settlement and payment, transfers in the shop and at the cycle results; every peer saw each phase once and in order, each timed phase within 20 ms of its length through transfers, the crash phase off by each client's detection gap (−144, +405, +407 ms) and exact on the new host; round 1 and 2 settled and paid once, wallets equal to the rewards; the shop ready set kept, the shop ended by the remaining players' ready; the cycle finalized once, never again by the new host; the continuation shop once) |
 | PBZ-116 | NET-04 | Unit `test_away_body` PASS (away: hidden, no obstacle, no target, no pose, no bridge trigger; own character never away; back while respawning stays no obstacle; a departed shooter's balls end without a result, its ammunition and clock go); unit suite 175/0. ENet pair `reserve` PASS twice (reservation 20 s: two balls through the away body with no result, push or enemy hit, the host inside it, money, build and points kept, hit again once back; after expiry wallet (700 into `removed`, audit intact), build, row, ammunition and poses gone, the reconnection refused for no late join; kicked with a ball in the air: the flight ended without a result or push, excluded, its join refused by the exclusion in the lobby). Rerun unchanged: `respawn` pair, `recovery` and `liferec` groups PASS; `adverse` pair PASS |
+| PBZ-117 | NET-05, NET-06, NET-07 | Unit `test_new_authority_adoption` PASS (a lower serial ignored on the same connection; the first replication of a new host connection adopted; ordered again after it). ENet pair `stalehost` PASS (the host stalls 24 s with 22 s of combat left; the client takes over in combat; the woken former host's stale step ends, settles and pays its round alone (phase serial 5), then, following the new host, it shows combat #4, nothing settled or paid, then one settlement and payment identical on both; the new host's round timer 39 992/40 000 ms; one takeover). With the adoption disabled the same test FAILS (the former host stays in "results #5" while the new host plays combat #4). Unit suite 176/0. Rerun after the change: ENet groups `phaserec`, `shoprec`, `migration`, `genrec` and pair `host_leave` PASS. |
 
 ## Technical decisions
 
@@ -517,6 +518,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-114 | Generated arena recovery: verification only (every generated system already registers its section or derives its state from the record and the arena clock); the load crash is placed one frame after the arena record changes, the hardest point for resuming the same descriptor |
 | PBZ-115 | Phase, shop and results recovery: verification only (every section already registered, late settlement, payment and finalization already deferred by PBZ-113); a crash is noticed after the transport's peer timeout (about 9.5 s locally) and the clients' phase estimates run until then, so the test's results last 22 s |
 | PBZ-116 | A reserved player's frozen body is hidden and out of play on every peer (not shown frozen: an intangible figure would read as a bug), applied with the other out-of-play states by `Respawns._present`; a departed shooter's balls are dropped rather than resolved (a result needs its roster entry; pushes by a departed player would be effects without a player) |
+| PBZ-117 | Clients adopt the first replication of each new host connection whatever its serial (per connection, not per epoch: the epoch changes before the old connection is replaced); the old host's traffic is already excluded by per-epoch sockets and ports |
 
 ## Outstanding questions
 

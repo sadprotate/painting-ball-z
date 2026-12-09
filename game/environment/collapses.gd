@@ -103,7 +103,7 @@ func _restore_state(data: Variant, as_host: bool) -> void:
 		serial = maxi(serial, int(d.n))
 		publish()
 		return
-	if int(d.a) < arena or (int(d.a) == arena and int(d.n) < serial):
+	if not adopting and (int(d.a) < arena or (int(d.a) == arena and int(d.n) < serial)):  # PBZ-117: never the first replication of a new host connection (GameSystem.adopting)
 		stats.ignored += 1
 		return  # an older arena or a late message
 	_adopt(d)

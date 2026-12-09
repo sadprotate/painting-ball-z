@@ -80,6 +80,8 @@ func _ready() -> void:
 		MatchPhases.test_timings = RESPAWN_TIMINGS.duplicate()
 	elif role_name.ends_with("_protect"):
 		MatchPhases.test_timings = PROTECT_TIMINGS.duplicate()
+	elif role_name.ends_with("_stalehost"):
+		MatchPhases.test_timings = STALEHOST_TIMINGS.duplicate()  # PBZ-117: a 40 s round, long results
 	elif role_name.ends_with("_reserve"):
 		MatchPhases.test_timings = RESPAWN_TIMINGS.duplicate()  # PBZ-116: playing at once, an hour-long round
 	elif role_name.ends_with("_phaserec"):
@@ -99,7 +101,7 @@ func _ready() -> void:
 			or role_name.ends_with("_self") or role_name.ends_with("_falls") or role_name.ends_with("_phases") or role_name.ends_with("_arena")
 			or role_name.ends_with("_respawn") or role_name.ends_with("_protect") or role_name.ends_with("_teamswitch") or role_name.ends_with("_gen")
 			or role_name.ends_with("_liferec") or role_name.ends_with("_shoprec") or role_name.ends_with("_genrec")
-			or role_name.ends_with("_phaserec") or role_name.ends_with("_reserve")):
+			or role_name.ends_with("_phaserec") or role_name.ends_with("_reserve") or role_name.ends_with("_stalehost")):
 		Session.match_scene_override = TEST_MAP
 	elif role_name.ends_with("_genrec"):
 		# PBZ-114 (GEN-14, NET-06): every feature on every peer (whichever hosts generates the same
@@ -170,7 +172,7 @@ func _ready() -> void:
 			or role_name.ends_with("_falls") or role_name.ends_with("_phases") or role_name.ends_with("_arena") or role_name.ends_with("_respawn") \
 			or role_name.ends_with("_protect") or role_name.ends_with("_teamswitch") or role_name.ends_with("_gen") \
 			or role_name.ends_with("_liferec") or role_name.ends_with("_shoprec") or role_name.ends_with("_genrec") \
-			or role_name.ends_with("_phaserec") or role_name.ends_with("_reserve"):
+			or role_name.ends_with("_phaserec") or role_name.ends_with("_reserve") or role_name.ends_with("_stalehost"):
 		Session.state_changed.connect(_load_world_without_app)
 		MatchArena.arena_requested.connect(_load_arena_without_app)  # PBZ-179: a new round's arena
 		MatchArena.arena_changed.connect(_on_arena_known)  # PBZ-088: a generated match load's arena
@@ -277,6 +279,8 @@ func _ready() -> void:
 		"host_genrec": ok = await _host_genrec()
 		"host_phaserec": ok = await _host_phaserec()
 		"host_reserve": ok = await _host_reserve()
+		"host_stalehost": ok = await _host_stalehost()
+		"client_stalehost": ok = await _client_stalehost()
 		"client_reserve": ok = await _client_reserve()
 		"client_succ_phaserec": ok = await _client_succ_phaserec()
 		"client_follow_phaserec": ok = await _client_follow_phaserec()
@@ -8341,6 +8345,117 @@ func _client_follow_liferec() -> bool:
 			and Session.last_error.contains("ended"), 60): return false
 	Session.acknowledge_failure()
 	return true
+
+
+# --- PBZ-117: one new authority, a woken former host's stale events discarded ---
+
+const STALEHOST_TIMINGS := {overview = 0.0, countdown = 0.0, round = 40.0, results = 15.0, shop = 60.0, maps = 2, respawn = 1.0,
+	protection = 0.0}
+## The host's stall: 2 s past its round's end, and well after the client's takeover (it notices the
+## silence within about 10 s and retries the host for 10 s).
+const STALEHOST_STALL_MS := 24000
+const STALEHOST_LEFT_MS := 22000.0
+
+
+## PBZ-117 (NET-05, NET-07; recovery.md "One new authority, stale host events"): two players on the
+## test arena. The host gives 3 and 2 points, then stalls its main thread (a frozen PC) with 22 s of
+## combat left, for 24 s. The client notices, takes over and continues the round from its own
+## estimate. Woken, this former host still believes it hosts: it runs one host step (as a woken host
+## does in the frames before it notices), which ends the round, settles and pays it, all raising its
+## serials above the new host's. It must then step down once, follow the new host and show the new
+## host's state, not its own stale one: combat still running, the round neither settled nor paid; then
+## the new host's settlement and payment, once, identical on both.
+func _host_stalehost() -> bool:
+	_clear_marks()
+	_phaserec_watch()
+	if not await _host_until_active(): return false
+	var mine := Session.local_user_id()
+	var client := ""
+	for user: String in Session.roster:
+		if user != mine:
+			client = user
+	if not (_inject_points(mine, 3) and _inject_points(client, 2)): return false
+	if not await _step("stalehost: combat with 22 s left", func() -> bool:
+			return MatchPhases.phase() == PhaseMachine.Phase.COMBAT and MatchPhases.left_ms() <= STALEHOST_LEFT_MS, 30): return false
+	var round_1 := GameState.round_id()
+	var serials := [MatchPhases.machine.serial, ScoreLedger.serial, Economy.serial]
+	_mark("sh_stall", str(round_1))
+	_log("stalehost: stalling %d ms with %.1f s of combat left (phase, ledger, economy serials %s)" % [STALEHOST_STALL_MS, MatchPhases.left_ms() / 1000.0, str(serials)])
+	OS.delay_msec(STALEHOST_STALL_MS)
+	# Woken: one host step before noticing anything (the round's deadline has passed).
+	var still_host := Session.is_host
+	MatchPhases._process(0.0)
+	var stale := [PhaseMachine.name_of(MatchPhases.phase()), ScoreLedger.settled_round == round_1, Economy.paid_round == round_1,
+		MatchPhases.machine.serial, ScoreLedger.serial, Economy.serial]
+	_log("stalehost: woken as host %s; one stale host step: phase %s, settled %s, paid %s, serials %s; wallets %s" % [still_host, stale[0], stale[1], stale[2],
+		str(stale.slice(3)), _wallet_signature()])
+	if not await _step("stalehost: the woken former host ran a stale host step (round ended, settled and paid here)", func() -> bool:
+			return still_host and str(stale[0]) == "results" and bool(stale[1]) and bool(stale[2]) and int(stale[3]) > int(serials[0]), 1): return false
+	if not await _step("stalehost: stepped down, following the new host", func() -> bool: return not Session.is_host and Session.epoch == 1 \
+			and not Session.recovery.is_active() and Session.state == Session.State.ACTIVE and Session.link_up() \
+			and str(Session.host_entry().get("user_id", "")) == client, 40): return false
+	var follows := func() -> bool:
+		return (MatchPhases.phase() == PhaseMachine.Phase.COMBAT and GameState.round_id() == round_1 and ScoreLedger.settled_round != round_1
+			and Economy.paid_round != round_1 and Economy.money(mine) == 0 and Economy.money(client) == 0)
+	var at_once: bool = follows.call()
+	_log("stalehost: following the new host: phase %s #%d, settled %s, paid %s, wallets %s, serials %s" % [PhaseMachine.name_of(MatchPhases.phase()),
+		MatchPhases.machine.serial, ScoreLedger.settled_round == round_1, Economy.paid_round == round_1, _wallet_signature(),
+		str([MatchPhases.machine.serial, ScoreLedger.serial, Economy.serial])])
+	if not await _step("stalehost: the new host's state, not this PC's stale one: combat running, the round neither settled nor paid", func() -> bool:
+			return at_once and follows.call(), 1): return false
+	_mark("sh_back")
+	var paid := (await _mark_wait("sh_paid", 60)).strip_edges().split("|")
+	if paid.size() != 2: return false
+	if not await _step("stalehost: the new host's settlement and payment, once, as the new host has them", func() -> bool:
+			return (ScoreLedger.settled_round == round_1 and Economy.paid_round == round_1 and _wallet_signature() == paid[0]
+				and _settlement_signature() == paid[1] and Economy.audit() and Economy.money(mine) == Economy.reward(mine) and Economy.reward(mine) > 0), 10):
+		_log("stalehost: wallets %s (new host %s); settlement %s (%s)" % [_wallet_signature(), paid[0], _settlement_signature(), paid[1]])
+		return false
+	_log("stalehost: hosted again: %s" % str(_pr.hosted))
+	_mark("sh_back_ok")
+	if (await _mark_wait("sh_end", 30)).strip_edges() == "fail": return false
+	if not await _step("session ended by the new host", func() -> bool: return Session.state == Session.State.FAILED \
+			and Session.last_error.contains("ended"), 60): return false
+	Session.acknowledge_failure()
+	return (_pr.hosted as Array).is_empty()
+
+
+func _client_stalehost() -> bool:
+	_phaserec_watch()
+	if not await _client_until_active(): return false
+	var round_1 := int((await _mark_wait("sh_stall", 60)).strip_edges())
+	if not await _step("stalehost: took over after the host went silent", func() -> bool: return Session.is_host and Session.epoch == 1 \
+			and not Session.recovery.is_active(), 60): return false
+	_log("stalehost: took over: phase %s #%d, %.1f s left, round %d; successor rule: %s" % [PhaseMachine.name_of(MatchPhases.phase()),
+		MatchPhases.machine.serial, MatchPhases.left_ms() / 1000.0, GameState.round_id(), Session.recovery_node.last_choice])
+	if not await _step("stalehost: the round continues here", func() -> bool:
+			return MatchPhases.phase() == PhaseMachine.Phase.COMBAT and GameState.round_id() == round_1 and ScoreLedger.settled_round != round_1, 2): return false
+	await _mark_wait("sh_back", 60)
+	if not await _step("stalehost: round 1 ended, settled and paid here, once", func() -> bool:
+			return MatchPhases.phase() == PhaseMachine.Phase.RESULTS and ScoreLedger.settled_round == round_1 and Economy.paid_round == round_1, 40): return false
+	_mark("sh_paid", "%s|%s" % [_wallet_signature(), _settlement_signature()])
+	# The zero-length overview and countdown reach this client merged into combat; combat then results,
+	# each once, and the round's timer ran its length here (the host's stall and the takeover included).
+	var names: Array = (_pr.seen as Array).map(func(e: Array) -> String: return str(e[1])).filter(
+		func(n: String) -> bool: return n in ["combat", "results"])
+	var combat_serial := -1
+	for entry: Array in _pr.seen:
+		if str(entry[1]) == "combat":
+			combat_serial = int(entry[0])
+	var combat_ms := int(_pr.run.get(combat_serial, 0))
+	var timed := absi(combat_ms - int(STALEHOST_TIMINGS.round * 1000.0)) <= PHASEREC_TOLERANCE_MS
+	_log("stalehost: phases %s, combat ran %d ms; %s; takeovers here %s; %s" % [str(names), combat_ms, Economy.describe(), str(_pr.hosted),
+		Session.recovery_node.diagnostics_text().split("\n")[0]])
+	if not await _step("stalehost: one new authority; combat then results once each, the round its length; one settlement and one payment", func() -> bool:
+			return ((_pr.hosted as Array) == ["1:combat"] and names == ["combat", "results"] and timed and int(ScoreLedger.stats.late_settlements) == 0
+				and Economy.audit()), 1):
+		_mark("sh_end", "fail")
+		return false
+	_mark("sh_end")
+	await _mark_wait("sh_back_ok", 30)
+	await get_tree().create_timer(0.5).timeout
+	if Session.end_session() != "": return false
+	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
 
 
 # --- PBZ-116: reservation expiry, the away body and kick exclusions ---

@@ -14,7 +14,11 @@ extends Node
 ##   - session end resets it; becoming or losing host calls _on_authority();
 ##   - host steps that complete a takeover (late settlements, payments, purchases) go in
 ##     _after_takeover(), requested from _restore_state() by _complete_takeover(): a takeover
-##     restores the sections before the peer is the host (PBZ-113).
+##     restores the sections before the peer is the host (PBZ-113);
+##   - a client orders replications by the subclass's serial, except the first one on each new host
+##     connection, which it adopts whatever its serial (`adopting`, PBZ-117): a new host continues
+##     from its own replica, so its serials can be lower than those of a peer that saw more of the
+##     previous host (a former host that woke after a takeover, a client one publication ahead).
 ## Subclasses override the virtual methods below and add their own @rpc request handlers that call
 ## request_user() first and validate every argument with Wire.
 
@@ -24,6 +28,13 @@ var _flush_queued := false
 var _sent_peers: Dictionary = {}  # host: peer_id -> true once the current state was sent
 var _budgets: Dictionary = {}  # host: "user_id|op" -> [tokens, last_msec]
 var _takeover_due := false  # PBZ-113: _after_takeover() waits for this peer to become the host
+var _followed_link := 0  # client, PBZ-117: instance id of the host connection this peer last followed
+## Client, PBZ-117: true while _restore_state() applies the first replication received on a new host
+## connection (a reconnection, transfer or migration). Every replication is the host's whole current
+## state, so that one replaces this peer's replica even when its serials are lower; subclasses skip
+## their "late message" serial checks while it is set. Later replications on the same connection are
+## ordered by serial again.
+var adopting := false
 
 
 # --- Virtual interface ---------------------------------------------------------------------------
@@ -205,7 +216,11 @@ func _replicate_state(data: Variant) -> void:
 	if issue != "":
 		AppLog.warn("state", "Ignored malformed %s state from the host: %s." % [_section_key(), issue])
 		return
+	var link := multiplayer.multiplayer_peer.get_instance_id() if multiplayer.multiplayer_peer != null else 0
+	adopting = link != _followed_link
+	_followed_link = link
 	_restore_state(data, false)
+	adopting = false
 	state_changed.emit()
 
 

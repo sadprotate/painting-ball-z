@@ -186,9 +186,11 @@ static func validate(data: Variant) -> String:
 
 func _restore_state(data: Variant, as_host: bool) -> void:
 	var d := data as Dictionary
-	if int(d.a) < serial:
+	if int(d.a) < serial and not adopting:
 		return  # older than what this peer already has (a late message, or an older capture)
-	var newer := int(d.a) > serial
+	# PBZ-117: the first replication of a new host connection is adopted whatever its serial (a former
+	# host may have begun an arena the new host never did): any other arena is a new one here.
+	var newer := int(d.a) > serial or (adopting and int(d.a) != serial)
 	serial = int(d.a)
 	round_id = int(d.r)
 	scene = str(d.s)

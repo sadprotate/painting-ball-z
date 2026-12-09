@@ -416,7 +416,7 @@ static func timings_from_args(args: PackedStringArray) -> Dictionary:
 
 ## Client: the host's phase. Older serials (a late message) are ignored.
 func _follow(data: Variant) -> void:
-	if int(data.n) < machine.serial:
+	if int(data.n) < machine.serial and not adopting:  # PBZ-117: never the first replication of a new host connection (GameSystem.adopting)
 		return
 	var previous := machine.phase
 	var new_phase := int(data.n) != machine.serial

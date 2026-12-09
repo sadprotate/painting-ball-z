@@ -560,6 +560,50 @@ Each peer computes it; nothing extra is sent. A rider's state carries the arena 
 
 **Decisions:** PBZ-122: `session_residue()` audits the real reset paths as `lobby_residue()` does (no new cleanup code was needed: every leave, abandon and cancel already ended clean). The world frees at the end of the frame of the state change, so checks wait (bounded) for it.
 
+## Repeated cycles and endless regeneration (PBZ-160)
+
+**Purpose (TESTING.md PERF-04 "Ten rounds plus continuation and repeated endless regeneration: node/resource/timer counts return toward expected baseline; no monotonically growing stale state"):** a long session must not accumulate anything: every arena, round and cycle leaves the process as it found it.
+
+**Measurement (ENet pair `endure`, regression; testing_diagnostics.md "Repeated cycles and endless regeneration"):**
+
+- *Run:* two players, short real phases. Ten maps, the host's continuation with ten more, then the endless arena and ten endless arena changes (eleven endless arenas), back to the lobby, then the main menu: 31 arenas in 3 min 41 s.
+- *Arena:* every map and endless arena is the same full-feature arena: lava, a launch pad, a moving platform, a breaking bridge, portals, objectives and loot, forced on both peers through a one-slot rotation and the endless choice. Samples therefore compare like with like.
+- *Activity:* both players fire through every round and for a second in every endless arena.
+- *Samples, both peers, after every map's results and after every endless arena:*
+  - engine nodes, objects, resources and orphans;
+  - nodes outside the arena, Timer nodes and running tweens;
+  - signal connections on the autoloads and the scene tree;
+  - memory;
+  - the size of every array, dictionary or packed array held by an autoload's script variables (179) or by a class's static variables (22, for example `StickmanHitboxes::_extents`, `MeshKit::_cache`, `MeteredPeer::all`).
+
+**Results (2026-12-09, local ENet, one PC; PASS):**
+
+- *Every map and every endless arena, both peers, after the first two:*
+  - host 845 nodes (77 outside the arena), 4,256 objects (endless 4,258–4,260), 585 resources; the client 849 nodes, 4,257 objects, 585 resources;
+  - 0 orphans, 5 Timer nodes, no running tween, 177 connections throughout;
+  - memory +0.10 MB over 18 cycle maps, +0.05 MB over 9 endless arenas.
+- *Containers:*
+  - none grows from map to map;
+  - `CycleResults` rows step from 0 to 2 once, when the first cycle is finalized, and are replaced (not appended) by the second;
+  - `AppLog` history and `Session.chat_history` grow with each map's log line or system message up to their caps (`AppLog.MAX_HISTORY`, `Session.CHAT_HISTORY_LIMIT`, 100 each) and are checked against them.
+- *Main menu before and after:* the same nodes plus the positional voice pool (32 `AudioStreamPlayer3D`, `Audio.POOL_SIZE`, made on first use), the same 139 connections, no orphan. Objects +254 and resources +9 are scripts, materials and the pool loaded on first use.
+
+**Findings while measuring (test-side, no game change):**
+
+- The first menu sample was taken before the autoloads' deferred connections (Combat, Projectiles and Markers connect a frame late): it now waits two frames.
+- Samples that kept every container's name in a dictionary grew memory by about 40 kB per sample, which looked like a leak of 0.04 MB per map. They now pack the sizes against one key list, about 1 kB each.
+
+**Not measured:**
+
+- SceneTreeTimers (`create_timer`), which Godot does not count: each ends on its own, and none is held across arenas (Timer nodes and tweens are counted).
+- Hours-long sessions and real EOS: HUMAN TEST REQUIRED (playtest stage 3).
+
+**Decisions:** PBZ-160:
+
+- Repeat one full-feature arena rather than a random rotation, so counts can be required equal, not merely similar.
+- Judge growth by the late samples against the early ones after two warm-up samples.
+- Accept bounded logs only up to their documented caps.
+
 ## Power aura and bounty (PBZ-058)
 
 **Purpose (GAME.md §5, BALANCE.md §8, SCORE-02, SCORE-03, SCORE-04):** a cosmetic power streak of the current life that makes successful players conspicuous and worth a shutdown bounty, with no gameplay advantage.

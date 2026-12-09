@@ -109,7 +109,7 @@ func _ready() -> void:
 			or role_name.ends_with("_liferec") or role_name.ends_with("_shoprec") or role_name.ends_with("_genrec")
 			or role_name.ends_with("_phaserec") or role_name.ends_with("_reserve") or role_name.ends_with("_stalehost")
 			or role_name.ends_with("_gameauthz") or role_name.ends_with("_settlerec") or role_name.ends_with("_devmatch")
-			or role_name.ends_with("_load")):
+			or role_name.ends_with("_load") or role_name.ends_with("_endure")):
 		Session.match_scene_override = TEST_MAP
 	elif role_name.ends_with("_genrec"):
 		# PBZ-114 (GEN-14, NET-06): every feature on every peer (whichever hosts generates the same
@@ -170,6 +170,13 @@ func _ready() -> void:
 		# developer actions end; the developer seed sequence keeps the arenas reproducible.
 		MatchPhases.test_timings = DEVMATCH_TIMINGS.duplicate()
 		MatchArena.test_seed = GEN_SEED
+	elif role_name.ends_with("_endure"):
+		# PBZ-160: every feature forced on every peer (the full-feature arena is the same on both),
+		# short real phases, ten maps a cycle.
+		MatchPhases.test_timings = ENDURE_TIMINGS.duplicate()
+		for knob in ["lava_chance", "pad_chance", "platform_chance", "collapse_chance", "portal_chance"]:
+			Balance.active().set(knob, 1.0)
+		Balance.active().collapse_timer_share = 0.0
 	elif role_name.ends_with("_load"):
 		# PBZ-158: a generated portal-heavy arena (portals forced on every peer, so their generation
 		# profiles agree) and a long round.
@@ -195,7 +202,7 @@ func _ready() -> void:
 			or role_name.ends_with("_liferec") or role_name.ends_with("_shoprec") or role_name.ends_with("_genrec") \
 			or role_name.ends_with("_phaserec") or role_name.ends_with("_reserve") or role_name.ends_with("_stalehost") \
 			or role_name.ends_with("_gameauthz") or role_name.ends_with("_settlerec") or role_name.ends_with("_devmatch") \
-			or role_name.ends_with("_load"):
+			or role_name.ends_with("_load") or role_name.ends_with("_endure"):
 		Session.state_changed.connect(_load_world_without_app)
 		MatchArena.arena_requested.connect(_load_arena_without_app)  # PBZ-179: a new round's arena
 		MatchArena.arena_changed.connect(_on_arena_known)  # PBZ-088: a generated match load's arena
@@ -261,6 +268,8 @@ func _ready() -> void:
 		"client_knock": ok = await _client_knock()
 		"host_pushfire": ok = await _host_pushfire()
 		"client_pushfire": ok = await _client_pushfire()
+		"host_endure": ok = await _host_endure()
+		"client_endure": ok = await _client_endure()
 		"host_friendly": ok = await _host_friendly()
 		"client_friendly": ok = await _client_friendly()
 		"host_self": ok = await _host_self()
@@ -4599,6 +4608,310 @@ func _client_shots() -> bool:
 	_mark("shots_%d" % idx, var_to_str({fired = fired, received = received[0], delay_mean = mean, delay_max = delays.max() if not delays.is_empty() else 0.0,
 		speeds = speeds.keys(), unknown = int(Projectiles.stats.unknown_shooter), bad = int(Projectiles.stats.bad_packets), up = bytes.x, down = bytes.y}))
 	await _mark_wait("shots_done", 120)
+	return true
+
+
+# --- PBZ-160: repeated cycles and endless regeneration (PERF-04) ------------------------------------
+
+## PBZ-160: short real phases; ten maps a cycle.
+const ENDURE_TIMINGS := {overview = 1.0, countdown = 0.5, round = 3.0, results = 0.8, shop = 0.5, maps = 10, arena = 30.0}
+## PBZ-160: endless arenas loaded after the first one (the same arena each time).
+const ENDURE_ENDLESS := 10
+## PBZ-160: samples left out at the start of each segment (shared pools are made on first use).
+const ENDURE_WARMUP := 2
+## PBZ-160: samples compared at each end of a segment.
+const ENDURE_WINDOW := 3
+## PBZ-160: memory a segment may gain (MB): allocator noise and the samples this test keeps
+## (about 1 kB each: container sizes are packed against one key list).
+const ENDURE_MEM_ALLOWANCE_MB := 0.25
+
+## PBZ-160: the container names, in the order of every sample's packed sizes.
+var _endure_keys := PackedStringArray()
+var _endure_index := {}
+
+
+## PBZ-160: the arena of every map and every endless round: the full-feature arena (every feature
+## forced on every peer, see the role setup), so samples compare like with like.
+func _endure_arena() -> GenDescriptor:
+	return ArenaGenerator.standard().generate(GenDescriptor.create(_full_seed(), 2)).descriptor
+
+
+## PBZ-160: holds the trigger of this peer's character (scripted), or releases it.
+func _endure_fire(on: bool) -> void:
+	var me := WorldSync.local_player()
+	if me != null:
+		me.input.scripted = true
+		me.input.fire = on
+
+
+## PBZ-160: what this peer holds now. Engine counts; nodes outside the arena; Timer nodes; running
+## tweens; signal connections on the autoloads and the scene tree; the size of every array,
+## dictionary or packed array held by an autoload's script variables and by any class's static
+## variables (stale state shows as one that keeps growing). With `census`, nodes by parent and class.
+func _endure_sample(tag: String, segment: String, census := false) -> Dictionary:
+	var world_nodes := 0
+	if is_instance_valid(WorldSync.world):
+		world_nodes = WorldSync.world.find_children("*", "", true, false).size() + 1
+	var all := get_tree().root.find_children("*", "", true, false)
+	var timers := 0
+	var counts := {}
+	for node in all:
+		if node is Timer:
+			timers += 1
+		if census:
+			var key := "%s/%s" % [node.get_parent().name, node.get_class()]
+			counts[key] = int(counts.get(key, 0)) + 1
+	var connections := 0
+	var by_signal := {}
+	for sig in get_tree().get_signal_list():
+		var n := get_tree().get_signal_connection_list(StringName(sig.name)).size()
+		connections += n
+		if n > 0:
+			by_signal["SceneTree.%s" % sig.name] = n
+	var state := PackedInt32Array()
+	state.resize(_endure_keys.size())
+	state.fill(-1)
+	for node in get_tree().root.get_children():
+		if node == self or node == get_tree().current_scene:
+			continue
+		for sig in node.get_signal_list():
+			var n := node.get_signal_connection_list(StringName(sig.name)).size()
+			connections += n
+			if n > 0:
+				by_signal["%s.%s" % [node.name, sig.name]] = n
+		if node.get_script() == null:
+			continue
+		for prop in node.get_property_list():
+			if int(prop.usage) & PROPERTY_USAGE_SCRIPT_VARIABLE != 0:
+				var n := _endure_size(node.get(prop.name))
+				if n >= 0:
+					state = _endure_put(state, "%s.%s" % [node.name, prop.name], n)
+	for entry in ProjectSettings.get_global_class_list():
+		var path := str(entry.path)
+		if not path.begins_with("res://game/") and not path.begins_with("res://net/") and not path.begins_with("res://core/") \
+				and not path.begins_with("res://ui/") and not path.begins_with("res://audio/"):
+			continue
+		var script := load(path) as Script
+		if script == null:
+			continue
+		for prop in script.get_property_list():
+			if int(prop.usage) & PROPERTY_USAGE_SCRIPT_VARIABLE != 0:
+				var n := _endure_size(script.get(prop.name))
+				if n >= 0:
+					state = _endure_put(state, "%s::%s" % [entry["class"], prop.name], n)
+	var m := _metric("endure %s" % tag)
+	m.tag = tag
+	m.segment = segment
+	m.outside = int(m.nodes) - world_nodes
+	m.timers = timers
+	m.tweens = get_tree().get_processed_tweens().size()
+	m.connections = connections
+	m.state = state
+	if census:
+		m.census = counts
+		m.signals = by_signal
+	_log("ENDURE %s: outside the arena %d nodes, %d timers, %d tweens, %d connections, %d containers" % [tag, int(m.outside), timers,
+		int(m.tweens), connections, state.size()])
+	return m
+
+
+## PBZ-160: `state` with the size `n` of container `key` (a new key extends the shared key list).
+func _endure_put(state: PackedInt32Array, key: String, n: int) -> PackedInt32Array:
+	var i := int(_endure_index.get(key, -1))
+	if i < 0:
+		i = _endure_keys.size()
+		_endure_keys.append(key)
+		_endure_index[key] = i
+	if state.size() <= i:
+		var old := state.size()
+		state.resize(i + 1)
+		for k in range(old, i + 1):
+			state[k] = -1
+	state[i] = n
+	return state
+
+
+static func _endure_size(value: Variant) -> int:
+	match typeof(value):
+		TYPE_ARRAY, TYPE_DICTIONARY, TYPE_PACKED_BYTE_ARRAY, TYPE_PACKED_INT32_ARRAY, TYPE_PACKED_INT64_ARRAY, TYPE_PACKED_FLOAT32_ARRAY, \
+				TYPE_PACKED_FLOAT64_ARRAY, TYPE_PACKED_STRING_ARRAY, TYPE_PACKED_VECTOR2_ARRAY, TYPE_PACKED_VECTOR3_ARRAY, TYPE_PACKED_COLOR_ARRAY, \
+				TYPE_PACKED_VECTOR4_ARRAY:
+			return value.size()
+	return -1
+
+
+## PBZ-160: what kept growing in `segment` of `samples` (after ENDURE_WARMUP): each count compared
+## between the first and the last ENDURE_WINDOW samples (growth = the smallest late value minus the
+## largest early one) against `allowance`; every container that grew at ENDURE_WINDOW or more steps
+## and ended above its early values (a one-time step, such as finalized cycle results, is not
+## growth); the bounded logs against their caps. Returns the problems; logs the
+## series.
+func _endure_growth(who: String, samples: Array, keys: PackedStringArray, segment: String, allowance: Dictionary) -> PackedStringArray:
+	var series: Array = samples.filter(func(m: Dictionary) -> bool: return str(m.segment) == segment)
+	var problems := PackedStringArray()
+	if series.size() < ENDURE_WARMUP + 2 * ENDURE_WINDOW:
+		problems.append("%s %s: only %d samples" % [who, segment, series.size()])
+		return problems
+	series = series.slice(ENDURE_WARMUP)
+	var lines := PackedStringArray()
+	for key: String in ["nodes", "outside", "objects", "resources", "orphans", "timers", "tweens", "connections", "mem"]:
+		var values: Array = series.map(func(m: Dictionary) -> float: return float(m[key]))
+		var early: float = values.slice(0, ENDURE_WINDOW).max()
+		var late: float = values.slice(values.size() - ENDURE_WINDOW).min()
+		var growth := late - early
+		lines.append("%s %s (growth %s)" % [key, str(values.map(func(v: float) -> String: return ("%.1f" % v) if key == "mem" else str(int(v)))),
+			("%.1f" % growth) if key == "mem" else str(int(growth))])
+		if allowance.has(key) and growth > float(allowance[key]):
+			problems.append("%s %s: %s grew by %s (allowed %s)" % [who, segment, key, ("%.1f" % growth) if key == "mem" else str(int(growth)), str(allowance[key])])
+	var mem_gain := float(series[-1].mem) - float(series[0].mem)
+	lines.append("memory %+.2f MB over %d samples" % [mem_gain, series.size()])
+	if mem_gain > ENDURE_MEM_ALLOWANCE_MB:
+		problems.append("%s %s: memory grew %.2f MB (allowed %.2f)" % [who, segment, mem_gain, ENDURE_MEM_ALLOWANCE_MB])
+	# Bounded logs by design: they grow with every map or message up to their cap.
+	var caps := {"AppLog::_history": AppLog.MAX_HISTORY, "Session.chat_history": Session.CHAT_HISTORY_LIMIT}
+	for i in keys.size():
+		var key := keys[i]
+		var values: Array = series.map(func(m: Dictionary) -> int:
+			var sizes: PackedInt32Array = m.state
+			return (maxi(0, sizes[i]) if i < sizes.size() else 0))
+		if caps.has(key):
+			if values.max() > int(caps[key]):
+				problems.append("%s %s: %s over its cap %d: %s" % [who, segment, key, int(caps[key]), str(values)])
+			continue
+		var rises := 0
+		for j in range(1, values.size()):
+			rises += 1 if values[j] > values[j - 1] else 0
+		if rises >= ENDURE_WINDOW and int(values.slice(values.size() - ENDURE_WINDOW).min()) > int(values.slice(0, ENDURE_WINDOW).max()):
+			problems.append("%s %s: %s kept growing %s" % [who, segment, key, str(values)])
+	_log("endure %s %s: %s" % [who, segment, "; ".join(lines)])
+	return problems
+
+
+## PBZ-160 (PERF-04): ten maps, the host's continuation with ten more, the endless arena and ten
+## endless arena changes, then the lobby and the main menu; the same full-feature arena every time,
+## both players firing in every round. Both peers sample after every map and arena; the host checks
+## both: no count grows across a cycle or the endless regenerations, no container keeps growing,
+## and the main menu afterwards holds what it held before plus the pools made on first use.
+func _host_endure() -> bool:
+	var arena := _endure_arena()
+	var options := MatchSetup.options.duplicate_options()
+	if options.set_rotation([arena.to_bytes()] as Array[PackedByteArray]) != "": return false
+	var maps := int(ENDURE_TIMINGS.maps)
+	# After the autoloads' deferred connections (Combat, Projectiles, Markers connect a frame late).
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var samples: Array = [_endure_sample("menu before", "menu", true)]
+	if not await _host_until_active(false, false, options): return false
+	for k in range(1, 2 * maps + 1):
+		if not await _step("endure: map %d live" % k, func() -> bool:
+				return MatchArena.local_serial == k and MatchPhases.phase() == PhaseMachine.Phase.COMBAT and WorldSync.local_player() != null, 60): return false
+		_endure_fire(true)
+		if not await _step("endure: map %d results" % k, func() -> bool:
+				return MatchPhases.phase() in [PhaseMachine.Phase.RESULTS, PhaseMachine.Phase.CYCLE_RESULTS], 30): return false
+		_endure_fire(false)
+		await get_tree().create_timer(0.3).timeout
+		samples.append(_endure_sample("map %d" % k, "cycle"))
+		if k == maps:
+			if not await _step("endure: cycle 1 results", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.CYCLE_RESULTS, 20): return false
+			if not await _step("endure: the host continues with another cycle", func() -> bool: return MatchPhases.host_continue() == "", 1): return false
+	if not await _step("endure: cycle 2 results", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.CYCLE_RESULTS, 20): return false
+	if not await _step("endure: the host opens the endless arena", func() -> bool: return MatchPhases.host_endless(arena) == "", 1): return false
+	for e in ENDURE_ENDLESS + 1:
+		var serial := 2 * maps + 1 + e
+		if e > 0:
+			await _mark_wait("endure_play_%d" % (serial - 1), 60)  # the client plays the current arena
+			var answer := MatchPhases.host_endless_arena(arena)
+			if answer != "":
+				_log("STEP FAIL endure: endless arena %d refused: %s" % [serial, answer])
+				return false
+		if not await _step("endure: endless arena %d played" % serial, func() -> bool:
+				return MatchArena.local_serial == serial and MatchPhases.phase() == PhaseMachine.Phase.ENDLESS and WorldSync.local_player() != null, 60): return false
+		_endure_fire(true)
+		await get_tree().create_timer(1.0).timeout
+		_endure_fire(false)
+		await get_tree().create_timer(0.3).timeout
+		samples.append(_endure_sample("endless %d" % serial, "endless"))
+	Session.return_to_lobby()
+	if not await _step("endure: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 30): return false
+	await get_tree().create_timer(1.0).timeout
+	samples.append(_endure_sample("lobby", "lobby", true))
+	var client_report: Variant = str_to_var(await _mark_wait("endure_client", 120))
+	var client_samples: Variant = (client_report as Dictionary).get("samples") if client_report is Dictionary else null
+	if not client_samples is Array:
+		_log("STEP FAIL endure: no samples from the client")
+		return false
+	_mark("endure_done")
+	if Session.end_session() != "": return false
+	if not await _step("endure: back in the main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 30): return false
+	await get_tree().create_timer(1.5).timeout
+	samples.append(_endure_sample("menu after", "menu", true))
+	var client_menu: Variant = str_to_var(await _mark_wait("endure_client_menu", 60))
+	var problems := PackedStringArray()
+	var allowance := {outside = 0, orphans = 0, timers = 0, tweens = 0, connections = 0}
+	for pair: Array in [["host", samples, _endure_keys],
+			["client", (client_samples as Array) + ([client_menu] if client_menu is Dictionary else []), PackedStringArray((client_report as Dictionary).get("keys", []))]]:
+		var who: String = pair[0]
+		var list: Array = pair[1]
+		var keys: PackedStringArray = pair[2]
+		problems.append_array(_endure_growth(who, list, keys, "cycle", allowance))
+		problems.append_array(_endure_growth(who, list, keys, "endless", allowance))
+		var menus: Array = list.filter(func(m: Dictionary) -> bool: return str(m.segment) == "menu")
+		if menus.size() == 2:
+			var before: Dictionary = menus[0]
+			var after: Dictionary = menus[1]
+			var added := _census_change(before.census, after.census)
+			_log("endure %s menu: nodes %d -> %d, objects %d -> %d, resources %d -> %d, orphans %d -> %d, connections %d -> %d, memory %.1f -> %.1f MB; nodes added %s; connections changed %s" % [who,
+				int(before.nodes), int(after.nodes), int(before.objects), int(after.objects), int(before.resources), int(after.resources),
+				int(before.orphans), int(after.orphans), int(before.connections), int(after.connections), float(before.mem), float(after.mem), added,
+				_census_change(before.signals, after.signals)])
+			if int(after.orphans) > int(before.orphans):
+				problems.append("%s menu: orphans %d -> %d" % [who, int(before.orphans), int(after.orphans)])
+			if int(after.connections) != int(before.connections):
+				problems.append("%s menu: connections %d -> %d" % [who, int(before.connections), int(after.connections)])
+			if not (added.is_empty() or added == {"Audio/AudioStreamPlayer3D": Audio.POOL_SIZE}):
+				problems.append("%s menu: nodes left besides the positional voice pool: %s" % [who, added])
+		else:
+			problems.append("%s: %d main-menu samples" % [who, menus.size()])
+	for p in problems:
+		_log("endure problem: %s" % p)
+	return await _step("endure: no count grew across two cycles and the endless regenerations, no container kept growing, no orphan left (%d problems)" % problems.size(),
+			func() -> bool: return problems.is_empty(), 1)
+
+
+func _client_endure() -> bool:
+	var maps := int(ENDURE_TIMINGS.maps)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var samples: Array = [_endure_sample("menu before", "menu", true)]
+	if not await _client_until_active(false, false): return false
+	for k in range(1, 2 * maps + 1):
+		if not await _step("endure: map %d live" % k, func() -> bool:
+				return MatchArena.local_serial == k and MatchPhases.phase() == PhaseMachine.Phase.COMBAT and WorldSync.local_player() != null, 60): return false
+		_endure_fire(true)
+		if not await _step("endure: map %d results" % k, func() -> bool:
+				return MatchPhases.phase() in [PhaseMachine.Phase.RESULTS, PhaseMachine.Phase.CYCLE_RESULTS], 30): return false
+		_endure_fire(false)
+		await get_tree().create_timer(0.3).timeout
+		samples.append(_endure_sample("map %d" % k, "cycle"))
+	for e in ENDURE_ENDLESS + 1:
+		var serial := 2 * maps + 1 + e
+		if not await _step("endure: endless arena %d played" % serial, func() -> bool:
+				return MatchArena.local_serial == serial and MatchPhases.phase() == PhaseMachine.Phase.ENDLESS and WorldSync.local_player() != null, 90): return false
+		_endure_fire(true)
+		await get_tree().create_timer(1.0).timeout
+		_endure_fire(false)
+		await get_tree().create_timer(0.3).timeout
+		samples.append(_endure_sample("endless %d" % serial, "endless"))
+		_mark("endure_play_%d" % serial)
+	if not await _step("endure: back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY and WorldSync.world == null, 60): return false
+	await get_tree().create_timer(1.0).timeout
+	samples.append(_endure_sample("lobby", "lobby", true))
+	_mark("endure_client", var_to_str({keys = _endure_keys, samples = samples}))
+	await _mark_wait("endure_done", 60)
+	if not await _step("endure: back in the main menu", func() -> bool: return Session.state in [Session.State.MAIN_MENU, Session.State.FAILED], 60): return false
+	Session.acknowledge_failure()
+	await get_tree().create_timer(1.5).timeout
+	_mark("endure_client_menu", var_to_str(_endure_sample("menu after", "menu", true)))
 	return true
 
 

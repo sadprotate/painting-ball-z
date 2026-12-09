@@ -142,6 +142,10 @@ E2E_TIMEOUT=300 pair removal_gen host_removal_gen:client_removal_gen
 E2E_TIMEOUT=300 pair loot_gen host_loot_gen:client_loot_gen
 E2E_TIMEOUT=300 pair loot_rounds_gen host_loot_rounds_gen:client_loot_rounds_gen
 E2E_TIMEOUT=360 pair full_gen host_full_gen:client_full_gen
+# PBZ-160 (PERF-04): ten maps, a continuation of ten more and eleven endless arenas (the same
+# full-feature arena, both players firing): nodes, objects, resources, timers, tweens, connections
+# and memory flat on both peers, no container growing, the main menu as before plus the voice pool.
+E2E_TIMEOUT=900 pair endure host_endure:client_endure
 pair teamswitch host_teamswitch:client_teamswitch
 E2E_TIMEOUT=300 pair abandon_gen host_abandon_gen:client_abandon_gen
 # PBZ-053 (SES-04): death, 3 s countdown at the fixed spawn, no control, no target or obstacle, the next life at the respawn.

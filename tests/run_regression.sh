@@ -58,6 +58,8 @@ pair gameplay_ui host_play:client_play --e2e-with-app
 pair objects host_objects:client_objects
 pair admin host_admin:client_admin
 pair authz host_authz:client_authz
+# PBZ-118 (NET-11): hostile requests and forged host messages against every game system.
+E2E_TIMEOUT=200 pair gameauthz host_gameauthz:client_gameauthz
 group vote host_vote client_vote,client_target
 pair host_leave host_leave:client_hostleft
 pair host_crash host_crash:client_hostleft

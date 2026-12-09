@@ -14,7 +14,7 @@ Actual networking of Painting Ball Z (PBZ). Everything below "Selected integrati
 | Identities | EOS Product User ID (device ID sign-in) is the stable identity; names cosmetic; peer IDs transient; ENet identity `local-<profile>-<hex>` | Unchanged; one Windows account = one PUID, shared with MFT while the EOS product is shared |
 | Protocol | `product/network_protocol_version` = 5, exact match at browser, handshake and snapshots | Stays 5 until the first incompatible wire change, then 6 (architecture.md policy) |
 | Host authority | Host = peer 1; clients send requests to the host only; host maps transport sender → roster identity; `server_relay=false` | All new state host-authoritative (CLAUDE.md §4.2) |
-| Validation | Join admission (game = app ID, protocol, capacity, exclusion, late join, reservation; the display version is informational); `WorldSync` request checks (distance, line of sight, ownership); movement plausibility; chat sanitizing and burst limit (5 per 5 s, 200 characters) | Extend movement plausibility (PBZ-026); validate every new request (PBZ-118 audit) |
+| Validation | Join admission (game = app ID, protocol, capacity, exclusion, late join, reservation; the display version is informational); `WorldSync` request checks (distance, line of sight, ownership); movement plausibility; chat sanitizing and burst limit (5 per 5 s, 200 characters) | Extend movement plausibility (PBZ-026); every client request audited, inherited type checks and lobby request rates completed (PBZ-118, "Client request validation" below) |
 | Teams, colours, nameplates | `Groups`: parties, teams, colours as a host-owned StateSync section with RPC requests; nameplates (Label3D) read team/colour locally; team mode from project settings; team changes lobby-only | Team/FFA per lobby (PBZ-177), team switching through Tab in matches (PBZ-073), presentation (PBZ-028, PBZ-143) |
 | Chat | Text chat through `Session` (all / team / party channels), sanitized, rate-limited, host relays | Kept; voice removed (PBZ-009) |
 | Reconnection | Reserved place for `online/reservation_sec` = 180 s, rejoin with saved state, also with late join off | Kept; covers all new state (M07) |
@@ -88,6 +88,35 @@ Design rules: host-authoritative, requests validated by sender identity, compact
 | Extended sessions, endless | Host choice after the tenth round; endless freezes the economy | Phase + economy flags | PBZ-069–072 |
 | Team switching in a match | Client request through Tab; host validates; Groups section updated | `groups` section | PBZ-073 |
 | All of the above after reconnection or migration | Restored exactly once; stale-epoch messages rejected; no duplicate rewards, deaths, purchases or pickups | — | PBZ-112–122 |
+
+## Client request validation (PBZ-118, NET-11)
+
+Every message a client can make the host run, audited on 2026-12-08. Every other RPC is `@rpc("authority")`: Godot refuses it from a client before any game code runs (an engine error line "not allowed … Mode is authority"). Identity is always the transport sender mapped to a roster identity (`Session.user_for_peer`, `GameSystem.request_user()` also refusing away players); no request carries a trusted identity.
+
+| Entry point (any_peer) | Types and ranges | Rate (per player) | Phase, ownership and other rules |
+| --- | --- | --- | --- |
+| `Markers._rpc_fire(seq, stamp, origin, direction)` | `Wire`: sequence 1..2^40, stamp, finite origin within the coordinate bound, finite direction of length 0.9–1.1 | 60/s, burst 40 | In play, sequence, host clock window, marker spacing, ammunition and gas, origin near the host's view of the player (equipment.md, combat.md) |
+| `Markers._rpc_reload(seq, stamp)`, `_rpc_refill_gas(seq, stamp)` | Integers in range | Own budgets | In play, sequence, clock window; a reload never back-dated past the round trip; a refill only inside the player's own spawn refill zone |
+| `Shop._rpc_buy(id, from_level)` | id 0..0xFFFF, level 0..2^31−1 | 8/s, burst 8 | Shop phase, known upgrade, `from_level` = the current level, price within the wallet, prerequisites (progression.md) |
+| `Shop._rpc_ready(phase_serial, on)` | Integer, bool | Ready budget | The current shop phase only |
+| `MatchArena._rpc_loaded`, `_rpc_progress`, `_rpc_layout_request` | Serial in range; stage within the loader's stages | 4/s; 2/s burst 8; 0.1/s burst 3 | The current arena only |
+| `Groups._rpc_request(op, a, b)` | Integer op; values read by `_int`/`_str` (anything else becomes a refused value) | 4/s, burst 8 (PBZ-118) | Lobby: own team, colour and party; match: own team only, 1 s apart; only the host assigns (groups.md) |
+| `Admin._rpc_vote_start(target)`, `_rpc_vote_cast(id, yes)` | String; integer and bool (PBZ-118) | 1/s burst 3; 2/s burst 4 (PBZ-118), plus the vote cooldowns | The host is never a target; one vote; eligible voters once (administration.md) |
+| `SessionRecovery._rpc_transfer_reply(epoch, accept)` | Integer, bool (PBZ-118) | Only with an open offer | The offered player, current epoch |
+| `Session._rpc_set_ready(value)` | bool (PBZ-118) | 4/s, burst 6 (PBZ-118) | Lobby only; a team first |
+| `Session._rpc_loaded(match_id)`, `_rpc_pong(sent)`, `_rpc_leaving(kind)` | Integer (PBZ-118); any value read as "exit" or "leave" | Idempotent, no reply | The current match; the sender's own ping and departure |
+| `Session._rpc_chat_request(text, channel)` | Strings (PBZ-118: the text too) | 5 per 5 s | Sanitized, at most 200 characters, channel membership (communication.md) |
+| `StateSync._rpc_ack(id, ok, error)` | Integer, bool, String (PBZ-118) | Bounded by pending transfers; retries capped | Only a transfer pending for that peer |
+| `WorldSync._rpc_state`, `_rpc_interact`, `_rpc_entity_action`, `_rpc_release` | Typed parameters (the engine refuses other types); codec decoding, finite values | Unreliable sequence; request budget | Movement plausibility and holds; reach, line of sight, availability, controls live; holder only (movement.md, interactions.md) |
+| `PeerVoiceTransport._rpc_frames` | — | — | Never instantiated: voice is disabled (`communication/voice_enabled=false`, PBZ-009) |
+
+**Completed (PBZ-118):** seven inherited handlers converted values with `int()`/`bool()`/`str()` before checking them: a container value raised a script error and aborted the handler (no state change, but not a refusal by a check; proven by `gameauthz` with the old handlers: five script errors, in `_rpc_transfer_reply`, `_rpc_ack`, `_rpc_loaded`, `_rpc_pong`, `_rpc_vote_cast`). They now check types first. The lobby requests whose acceptance the host broadcasts to everyone (ready, teams/colours/parties, votes) had no rate limit; they now use `Session.requests` (`RequestBudget`, net/request_budget.gd, cleared with the session).
+
+**What a client cannot do:** mint money (wallets change only in the host's settlement, loot claim and purchase paths), force upgrades (builds change only through `Shop.host_purchase`), score (ledger events only from host-resolved shots, deaths and objectives), or cause a host transition (recovery messages are authority-only; a transfer reply counts only for an open offer).
+
+**Not covered:** a hostile client can make the host print engine error lines (authority refusals, typed-parameter mismatches) as fast as it sends: log volume in Godot's RPC layer, no state change; not mitigated. No anti-cheat claim: a trusted host can do anything.
+
+**Tests:** ENet pair `gameauthz` (`E2E_TIMEOUT=200 bash tests/e2e/run_pair.sh <godot> <dir> host_gameauthz:client_gameauthz --provider=enet`; regression `gameauthz`) and the inherited `authz` pair; unit `test_request_budget`.
 
 Provider: Epic Online Services through the **EOSG** GDExtension. Provider-specific code stays behind the provider interface (architecture.md). Painting Ball Z has no Steam integration.
 

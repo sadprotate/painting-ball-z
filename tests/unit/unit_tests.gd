@@ -7263,6 +7263,22 @@ func test_match_arena() -> void:
 ## PBZ-053: respawn countdowns: wire form and refusals, the countdown and the life beginning at
 ## the respawn, zero countdown at once, departures and new arenas, clients following and a new host
 ## keeping its own estimate, the HUD line, the developer timing.
+## PBZ-118 (NET-11): the inherited lobby requests' budget: a burst, then refusals; per player and
+## operation; cleared with the session.
+func test_request_budget() -> void:
+	var budget := RequestBudget.new()
+	var burst: Array = []
+	for i in 5:
+		burst.append(budget.allow("a", "ready", 0.001, 3.0))
+	var other_op := budget.allow("a", "groups", 0.001, 3.0)
+	var other_user := budget.allow("b", "ready", 0.001, 3.0)
+	budget.clear()
+	var after_clear := budget.allow("a", "ready", 0.001, 3.0)
+	check(burst == [true, true, true, false, false] and other_op and other_user and after_clear,
+		"request budget: burst %s, another operation %s, another player %s, after clear %s" % [str(burst), other_op, other_user, after_clear])
+	check(Session.requests is RequestBudget, "the session owns the lobby request budget")
+
+
 ## PBZ-117 (NET-05): a client adopts the first replication of a new host connection whatever its
 ## serial (the new host continues from its own replica, which can be behind a former host that woke
 ## after a takeover or a client one publication ahead), then orders later ones by serial again.

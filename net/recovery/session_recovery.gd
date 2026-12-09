@@ -581,8 +581,8 @@ func answer_transfer(accept: bool) -> void:
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_transfer_reply(ep: Variant, accept: Variant) -> void:
 	var s := Session
-	if not s.is_host or int(ep) != s.epoch or _offer_out.is_empty():
-		return
+	if not s.is_host or typeof(ep) != TYPE_INT or typeof(accept) != TYPE_BOOL or int(ep) != s.epoch or _offer_out.is_empty():
+		return  # PBZ-118: wrong types are refused, never converted
 	var user_id := s.user_for_peer(multiplayer.get_remote_sender_id())
 	if user_id != str(_offer_out.user_id):
 		return

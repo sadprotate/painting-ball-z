@@ -85,6 +85,11 @@ var _close_reason := ""
 var _close_title := ""
 var _pending_joins: Dictionary = {}  # peer_id -> {user_id, name}
 var _chat_times: Dictionary = {}  # user_id -> Array[float]
+## Host, PBZ-118 (NET-11): per-player budgets of the lobby requests whose acceptance is broadcast
+## to every player (ready here, teams and parties in Groups, votes in Admin).
+var requests := RequestBudget.new()
+const READY_PER_SECOND := 4.0
+const READY_BURST := 6.0
 var _next_order := 0
 var _last_host_contact_msec := 0
 var _heartbeat: Timer
@@ -857,6 +862,7 @@ func _reset_session() -> void:
 	chat_history.clear()
 	_pending_joins.clear()
 	_chat_times.clear()
+	requests.clear()
 	_join_op = null
 	_close_reason = ""
 	_close_title = ""
@@ -1309,10 +1315,10 @@ func set_ready(value: bool) -> void:
 
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_set_ready(value: Variant) -> void:
-	if is_host and state == State.LOBBY:
+	if is_host and state == State.LOBBY and typeof(value) == TYPE_BOOL:  # PBZ-118: types, then a rate
 		var entry := _sender_entry()
-		if not entry.is_empty():
-			_host_set_ready(entry.user_id, bool(value))
+		if not entry.is_empty() and requests.allow(entry.user_id, "ready", READY_PER_SECOND, READY_BURST):
+			_host_set_ready(entry.user_id, value)
 
 
 func _host_set_ready(user_id: String, value: bool) -> void:
@@ -1553,7 +1559,7 @@ func report_loaded() -> void:
 ## the host answers with the authoritative state; the player becomes active once it is applied.
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_loaded(id: Variant) -> void:
-	if not is_host or int(id) != match_id:
+	if not is_host or typeof(id) != TYPE_INT or int(id) != match_id:
 		return
 	var entry := _sender_entry()
 	if entry.is_empty():
@@ -1678,8 +1684,8 @@ func send_chat(text: String, channel: String = "global") -> void:
 func _rpc_chat_request(text: Variant, channel: Variant) -> void:
 	if is_host:
 		var entry := _sender_entry()
-		if not entry.is_empty() and channel is String:
-			_host_chat(entry.user_id, str(text), channel)
+		if not entry.is_empty() and text is String and channel is String:
+			_host_chat(entry.user_id, text, channel)
 
 
 ## Host: validates and delivers one message. Team and party messages go only to the current
@@ -1942,7 +1948,7 @@ func _rpc_ping(sent_msec: int) -> void:
 
 @rpc("any_peer", "call_remote", "unreliable")
 func _rpc_pong(sent_msec: Variant) -> void:
-	if is_host:
+	if is_host and typeof(sent_msec) == TYPE_INT:
 		_loss.answered(multiplayer.get_remote_sender_id(), int(sent_msec))
 		var entry := _sender_entry()
 		if not entry.is_empty():

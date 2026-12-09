@@ -31,6 +31,9 @@ const LOBBY_ONLY := "Teams, parties and colours can only change in the lobby."
 ## PBZ-073: in a running match only team changes; at most one per player per this many ms (a switch
 ## resets nothing, so the limit only bounds traffic and chat notices).
 const MATCH_SWITCH_INTERVAL_MS := 1000
+## PBZ-118 (NET-11): a player's team, colour and party requests (each accepted one is broadcast).
+const REQUESTS_PER_SECOND := 4.0
+const REQUEST_BURST := 8.0
 const MATCH_PARTIES_ONLY_LOBBY := "Parties and colours can only change in the lobby."
 const SWITCH_NOT_NOW := "Teams can change once the match is running."
 const SWITCH_WAIT := "Wait a moment before switching teams again."
@@ -328,7 +331,7 @@ func _rpc_request(op: Variant, a: Variant, b: Variant) -> void:
 	if not Session.is_host:
 		return
 	var user_id := Session.user_for_peer(multiplayer.get_remote_sender_id())
-	if user_id == "" or typeof(op) != TYPE_INT:
+	if user_id == "" or typeof(op) != TYPE_INT or not Session.requests.allow(user_id, "groups", REQUESTS_PER_SECOND, REQUEST_BURST):
 		return
 	var problem := _host_request(user_id, int(op), a, b)
 	if problem != "":

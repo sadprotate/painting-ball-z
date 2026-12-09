@@ -8,6 +8,12 @@ extends Node
 
 signal vote_changed
 
+## PBZ-118 (NET-11): a player's vote requests (Session.requests); the start also has the vote cooldowns.
+const VOTE_START_PER_SECOND := 1.0
+const VOTE_START_BURST := 3.0
+const VOTE_CAST_PER_SECOND := 2.0
+const VOTE_CAST_BURST := 4.0
+
 ## Client-side view of the running vote ({} = none): id, target, target_name, initiator,
 ## initiator_name, required, yes, no, eligible (Array), voted (Array), ends_msec (local clock).
 var vote: Dictionary = {}
@@ -174,19 +180,19 @@ func cast_vote(yes: bool) -> void:
 
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_vote_start(target: Variant) -> void:
-	if not Session.is_host:
+	if not Session.is_host or not (target is String or target is StringName):  # PBZ-118: types, then a rate
 		return
 	var initiator := Session.user_for_peer(multiplayer.get_remote_sender_id())
-	if initiator != "":
+	if initiator != "" and Session.requests.allow(initiator, "vote_start", VOTE_START_PER_SECOND, VOTE_START_BURST):
 		_host_start_vote(initiator, str(target))
 
 
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_vote_cast(vote_id: Variant, yes: Variant) -> void:
-	if not Session.is_host:
+	if not Session.is_host or typeof(vote_id) != TYPE_INT or typeof(yes) != TYPE_BOOL:
 		return
 	var voter := Session.user_for_peer(multiplayer.get_remote_sender_id())
-	if voter != "":
+	if voter != "" and Session.requests.allow(voter, "vote_cast", VOTE_CAST_PER_SECOND, VOTE_CAST_BURST):
 		_host_cast(voter, int(vote_id), bool(yes))
 
 

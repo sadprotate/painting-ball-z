@@ -80,6 +80,8 @@ func _ready() -> void:
 		MatchPhases.test_timings = RESPAWN_TIMINGS.duplicate()
 	elif role_name.ends_with("_protect"):
 		MatchPhases.test_timings = PROTECT_TIMINGS.duplicate()
+	elif role_name.ends_with("_gameauthz"):
+		MatchPhases.test_timings = GAMEAUTHZ_TIMINGS.duplicate()  # PBZ-118: a 14 s round, then the shop
 	elif role_name.ends_with("_stalehost"):
 		MatchPhases.test_timings = STALEHOST_TIMINGS.duplicate()  # PBZ-117: a 40 s round, long results
 	elif role_name.ends_with("_reserve"):
@@ -101,7 +103,8 @@ func _ready() -> void:
 			or role_name.ends_with("_self") or role_name.ends_with("_falls") or role_name.ends_with("_phases") or role_name.ends_with("_arena")
 			or role_name.ends_with("_respawn") or role_name.ends_with("_protect") or role_name.ends_with("_teamswitch") or role_name.ends_with("_gen")
 			or role_name.ends_with("_liferec") or role_name.ends_with("_shoprec") or role_name.ends_with("_genrec")
-			or role_name.ends_with("_phaserec") or role_name.ends_with("_reserve") or role_name.ends_with("_stalehost")):
+			or role_name.ends_with("_phaserec") or role_name.ends_with("_reserve") or role_name.ends_with("_stalehost")
+			or role_name.ends_with("_gameauthz")):
 		Session.match_scene_override = TEST_MAP
 	elif role_name.ends_with("_genrec"):
 		# PBZ-114 (GEN-14, NET-06): every feature on every peer (whichever hosts generates the same
@@ -172,7 +175,8 @@ func _ready() -> void:
 			or role_name.ends_with("_falls") or role_name.ends_with("_phases") or role_name.ends_with("_arena") or role_name.ends_with("_respawn") \
 			or role_name.ends_with("_protect") or role_name.ends_with("_teamswitch") or role_name.ends_with("_gen") \
 			or role_name.ends_with("_liferec") or role_name.ends_with("_shoprec") or role_name.ends_with("_genrec") \
-			or role_name.ends_with("_phaserec") or role_name.ends_with("_reserve") or role_name.ends_with("_stalehost"):
+			or role_name.ends_with("_phaserec") or role_name.ends_with("_reserve") or role_name.ends_with("_stalehost") \
+			or role_name.ends_with("_gameauthz"):
 		Session.state_changed.connect(_load_world_without_app)
 		MatchArena.arena_requested.connect(_load_arena_without_app)  # PBZ-179: a new round's arena
 		MatchArena.arena_changed.connect(_on_arena_known)  # PBZ-088: a generated match load's arena
@@ -280,6 +284,8 @@ func _ready() -> void:
 		"host_phaserec": ok = await _host_phaserec()
 		"host_reserve": ok = await _host_reserve()
 		"host_stalehost": ok = await _host_stalehost()
+		"host_gameauthz": ok = await _host_gameauthz()
+		"client_gameauthz": ok = await _client_gameauthz()
 		"client_stalehost": ok = await _client_stalehost()
 		"client_reserve": ok = await _client_reserve()
 		"client_succ_phaserec": ok = await _client_succ_phaserec()
@@ -8347,6 +8353,196 @@ func _client_follow_liferec() -> bool:
 	return true
 
 
+# --- PBZ-118: hostile client requests against the game systems ---
+
+const GAMEAUTHZ_TIMINGS := {overview = 0.0, countdown = 0.0, round = 14.0, results = 3.0, shop = 40.0, maps = 2, respawn = 1.0,
+	protection = 0.0}
+
+
+## Counts GDScript runtime errors on this peer (as the unit suite does): a hostile value must be
+## refused by a check, never by a failed conversion.
+class ScriptErrorCount extends Logger:
+	var count := 0
+
+	func _log_error(_function: String, _file: String, _line: int, _code: String, _rationale: String, _editor_notify: bool, error_type: int,
+			_script_backtraces: Array[ScriptBacktrace]) -> void:
+		if error_type == ERROR_TYPE_SCRIPT:
+			count += 1
+
+	func _log_message(_message: String, _error: bool) -> void:
+		pass
+
+
+## Host: everything a client must not be able to change by itself (PBZ-118).
+func _gameauthz_state(client: String) -> Dictionary:
+	var mine := Session.local_user_id()
+	var ammo := Markers.ammo_of(client)
+	return {
+		host = [Session.is_host, Session.epoch, Session.match_id, Session.state, Session.roster.size()],
+		phase = [MatchPhases.phase(), MatchPhases.machine.serial, GameState.round_id(), MatchArena.serial],
+		wallets = _wallet_signature(),
+		economy = [Economy.paid_round, Economy.audit()],
+		builds = [Builds.levels_of(mine).duplicate(), Builds.levels_of(client).duplicate()],
+		scores = [ScoreLedger.points(mine), ScoreLedger.points(client), ScoreLedger.points(mine, true), ScoreLedger.points(client, true),
+			int(ScoreLedger.stats.events), int(ScoreLedger.stats.deaths), ScoreLedger.settled_round],
+		teams = Groups.teams.duplicate(),
+		shots = [int(Markers.shots.get(mine, 0)), int(Markers.shots.get(client, 0))],
+		ammo = [ammo.paint, ammo.capacity, ammo.gas, ammo.gas_capacity, ammo.reloads_done] if ammo != null else [],
+		ready = Shop.ready_counts(),
+		purchases = int(Shop.stats.accepted),
+		vote = Admin.vote_active(),
+	}
+
+
+## Host: the keys whose values differ between two _gameauthz_state() captures.
+func _gameauthz_diff(a: Dictionary, b: Dictionary) -> Array:
+	return a.keys().filter(func(key: String) -> bool: return var_to_str(a[key]) != var_to_str(b[key]))
+
+
+## PBZ-118 (NET-11; recovery.md "Client request validation"): two players on the test arena. During
+## combat and again in the shop the client sends every game system's host-only messages (forged
+## replications, builds, answers, eliminations, results, pickups, layouts) and the game requests
+## with wrong types, out-of-range values, the wrong phase, another player's identity and floods,
+## plus the inherited requests with values of the wrong type. The host must refuse all of them: no
+## wallet, build, score, team, shot, ammunition, purchase, ready or phase changes; still the host,
+## same epoch; refusal counters raised; and no script error (every hostile value is refused by a
+## check, never by a failed conversion).
+func _host_gameauthz() -> bool:
+	_clear_marks()
+	var errors := ScriptErrorCount.new()
+	OS.add_logger(errors)
+	if not await _host_until_active(): return false
+	var client := _other_user()
+	if not await _step("gameauthz: combat with time left", func() -> bool:
+			return MatchPhases.phase() == PhaseMachine.Phase.COMBAT and MatchPhases.left_ms() >= 9000.0, 20): return false
+	var before := _gameauthz_state(client)
+	var counters := [int(Shop.stats.dropped) + int(Shop.stats.refused) + int(Shop.stats.ready_refused), int(MatchArena.stats.layouts_refused),
+		int(Groups.stats.switch_refused)]
+	_mark("ga_a", var_to_str({arena = MatchArena.serial, phase = MatchPhases.machine.serial, host = Session.local_user_id()}))
+	if (await _mark_wait("ga_a_sent", 30)) == "": return false
+	await get_tree().create_timer(1.5).timeout
+	var after := _gameauthz_state(client)
+	var changed := _gameauthz_diff(before, after)
+	var raised := [int(Shop.stats.dropped) + int(Shop.stats.refused) + int(Shop.stats.ready_refused) > int(counters[0]),
+		int(MatchArena.stats.layouts_refused) > int(counters[1]), int(Groups.stats.switch_refused) > int(counters[2])]
+	_log("gameauthz: combat: changed %s; refusals raised (shop, layouts, teams) %s; script errors %d; %s" % [str(changed), str(raised),
+		errors.count, Shop.describe()])
+	var combat_ok := changed.is_empty() and not raised.has(false) and errors.count == 0
+	_mark("ga_a_ok", "1" if combat_ok else "0")
+	if not await _step("gameauthz: combat: nothing changed, every hostile request refused, no script error", func() -> bool: return combat_ok, 1): return false
+	if not await _step("gameauthz: the shop", func() -> bool:
+			return MatchPhases.phase() == PhaseMachine.Phase.SHOP and MatchPhases.left_ms() >= 20000.0, 30): return false
+	before = _gameauthz_state(client)
+	var shop_counters := [int(Shop.stats.dropped), int(Shop.stats.refused), int(Shop.stats.ready_refused)]
+	_mark("ga_b", var_to_str({phase = MatchPhases.machine.serial, level = int(Builds.levels_of(client).get(BalanceIds.Upgrade.MARKER_TIER, 0))}))
+	if (await _mark_wait("ga_b_sent", 30)) == "": return false
+	await get_tree().create_timer(1.5).timeout
+	after = _gameauthz_state(client)
+	changed = _gameauthz_diff(before, after)
+	raised = [int(Shop.stats.dropped) > int(shop_counters[0]), int(Shop.stats.refused) > int(shop_counters[1]),
+		int(Shop.stats.ready_refused) > int(shop_counters[2])]
+	_log("gameauthz: shop: changed %s; refusals raised (dropped, refused, ready) %s; script errors %d; %s" % [str(changed), str(raised),
+		errors.count, Shop.describe()])
+	var shop_ok := changed.is_empty() and not raised.has(false) and errors.count == 0
+	_mark("ga_b_ok", "1" if shop_ok else "0")
+	if not await _step("gameauthz: shop: no purchase, build, wallet or ready change, every hostile request refused, no script error", func() -> bool:
+			return shop_ok, 1): return false
+	OS.remove_logger(errors)
+	if Session.end_session() != "": return false
+	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
+
+
+func _client_gameauthz() -> bool:
+	if not await _client_until_active(): return false
+	var info: Dictionary = str_to_var(await _mark_wait("ga_a", 60))
+	var me := Session.local_user_id()
+	var host := str(info.host)
+	var arena := int(info.arena)
+	var recovery: Node = Session.recovery_node
+	var nan := Vector3(NAN, 0.0, 0.0)
+	# 1. Host-only messages of every game system: the engine refuses them from a client.
+	var forged_wallets := {h = PackedInt64Array([1 << 30, 1, 1, 1]), w = {me: 999999}}
+	Economy.rpc_id(1, "_replicate_state", forged_wallets)
+	ScoreLedger.rpc_id(1, "_replicate_state", {h = PackedInt64Array([1 << 30]), r = {me: [999]}})
+	MatchPhases.rpc_id(1, "_replicate_state", {p = PhaseMachine.Phase.SHOP, n = 1 << 30})
+	Builds.rpc_id(1, "_rpc_build", me, PackedInt32Array([BalanceIds.Upgrade.MARKER_TIER, 9]))
+	Shop.rpc_id(1, "_rpc_answer", BalanceIds.Upgrade.MARKER_TIER, 0, 0)
+	Combat.rpc_id(1, "_rpc_eliminated", 1, host, me, "forged")
+	CombatFeedback.rpc_id(1, "_rpc_feedback", {forged = true})
+	Projectiles.rpc_id(1, "_rpc_shots", PackedByteArray([1, 2, 3]))
+	Projectiles.rpc_id(1, "_rpc_results", PackedByteArray([1, 2, 3]))
+	Markers.rpc_id(1, "_rpc_refused", 1, 0)
+	Markers.rpc_id(1, "_rpc_ammo", 1, 1, {}, true)
+	LootPickups.rpc_id(1, "_rpc_collected", arena, 0, me, 99999)
+	MatchArena.rpc_id(1, "_rpc_layout_chunk", PackedByteArray([1, 2, 3]))
+	MatchArena.rpc_id(1, "_rpc_layout_refused", arena, "forged")
+	# 2. Game requests with wrong types, ranges, phase or identity, and floods.
+	Markers.rpc_id(1, "_rpc_fire", [1], {}, "origin", nan)
+	Markers.rpc_id(1, "_rpc_fire", 0, 0, Vector3.ZERO, Vector3.FORWARD)  # sequence 0 is out of range
+	Markers.rpc_id(1, "_rpc_fire", 1, 0, Vector3(1.0e9, 0.0, 0.0), Vector3.FORWARD)  # beyond any arena
+	Markers.rpc_id(1, "_rpc_fire", 1, 0, Vector3.ZERO, Vector3(5.0, 0.0, 0.0))  # not a direction
+	Markers.rpc_id(1, "_rpc_fire", 1, 0, Vector3.ZERO, nan)
+	for i in 100:
+		Markers.rpc_id(1, "_rpc_fire", "x", i, Vector3.ZERO, Vector3.FORWARD)  # a flood of malformed shots
+	Markers.rpc_id(1, "_rpc_reload", [], 1)
+	Markers.rpc_id(1, "_rpc_reload", -1, 0)
+	Markers.rpc_id(1, "_rpc_refill_gas", {}, "x")
+	Shop.rpc_id(1, "_rpc_buy", BalanceIds.Upgrade.MARKER_TIER, 0)  # well-formed, but combat is not the shop
+	Shop.rpc_id(1, "_rpc_buy", [], {})
+	Shop.rpc_id(1, "_rpc_buy", -1, 0)
+	Shop.rpc_id(1, "_rpc_buy", 0x10000, 0)
+	Shop.rpc_id(1, "_rpc_ready", int(info.phase), "yes")
+	Shop.rpc_id(1, "_rpc_ready", [], true)
+	Shop.rpc_id(1, "_rpc_ready", int(info.phase), true)  # well-formed, but combat is not the shop
+	MatchArena.rpc_id(1, "_rpc_loaded", [])
+	MatchArena.rpc_id(1, "_rpc_loaded", arena + 5)
+	MatchArena.rpc_id(1, "_rpc_progress", arena, 99)
+	MatchArena.rpc_id(1, "_rpc_progress", {}, [])
+	MatchArena.rpc_id(1, "_rpc_layout_request", "x")
+	for i in 6:
+		MatchArena.rpc_id(1, "_rpc_layout_request", arena)  # more than the layout budget
+	Groups.rpc_id(1, "_rpc_request", Groups.Op.ASSIGN_TEAM, host, 0)  # only the host assigns
+	Groups.rpc_id(1, "_rpc_request", [], 1, 2)
+	Groups.rpc_id(1, "_rpc_request", Groups.Op.SET_TEAM, [], null)
+	for i in 20:
+		Groups.rpc_id(1, "_rpc_request", Groups.Op.SET_COLOR, 0, null)  # lobby only, and a flood
+	# 3. Inherited requests with values of the wrong type (refused by checks, PBZ-118).
+	Session.rpc_id(1, "_rpc_set_ready", [1])
+	Session.rpc_id(1, "_rpc_loaded", {})
+	Session.rpc_id(1, "_rpc_pong", [])
+	Session.rpc_id(1, "_rpc_chat_request", [1], "global")
+	Session.rpc_id(1, "_rpc_chat_request", "x", 5)
+	Admin.rpc_id(1, "_rpc_vote_start", [])
+	Admin.rpc_id(1, "_rpc_vote_cast", [], {})
+	recovery.rpc_id(1, "_rpc_transfer_reply", [], 1)
+	StateSync.rpc_id(1, "_rpc_ack", {}, [], 5)
+	# 4. World requests with typed parameters: the engine refuses other types before any code runs.
+	WorldSync.rpc_id(1, "_rpc_state", [1, 2])
+	WorldSync.rpc_id(1, "_rpc_interact", [], {})
+	WorldSync.rpc_id(1, "_rpc_entity_action", "x", 5)
+	WorldSync.rpc_id(1, "_rpc_release", {}, "x", 1, 2)
+	_mark("ga_a_sent")
+	if (await _mark_wait("ga_a_ok", 30)).strip_edges() != "1": return false
+	var shop: Dictionary = str_to_var(await _mark_wait("ga_b", 60))
+	var level := int(shop.level)
+	Shop.rpc_id(1, "_rpc_buy", BalanceIds.Upgrade.MARKER_TIER, level + 5)  # a level this player does not have
+	Shop.rpc_id(1, "_rpc_buy", BalanceIds.Upgrade.MARKER_TIER, -1)
+	Shop.rpc_id(1, "_rpc_buy", 0xFFFF, 0)  # no such upgrade
+	for i in 30:
+		Shop.rpc_id(1, "_rpc_buy", 0xFFFF, 0)  # a flood
+	await get_tree().create_timer(1.2).timeout  # the ready budget is separate; the buy budget refills
+	Shop.rpc_id(1, "_rpc_ready", int(shop.phase) - 1, true)  # an earlier phase
+	Shop.rpc_id(1, "_rpc_ready", int(shop.phase), "yes")
+	Builds.rpc_id(1, "_rpc_build", me, PackedInt32Array([BalanceIds.Upgrade.MARKER_TIER, level + 3]))
+	Economy.rpc_id(1, "_replicate_state", forged_wallets)
+	_mark("ga_b_sent")
+	if (await _mark_wait("ga_b_ok", 30)).strip_edges() != "1": return false
+	if not await _step("session ended by the host", func() -> bool: return Session.state == Session.State.FAILED \
+			and Session.last_error.contains("ended"), 30): return false
+	Session.acknowledge_failure()
+	return true
+
+
 # --- PBZ-117: one new authority, a woken former host's stale events discarded ---
 
 const STALEHOST_TIMINGS := {overview = 0.0, countdown = 0.0, round = 40.0, results = 15.0, shop = 60.0, maps = 2, respawn = 1.0,
@@ -8694,7 +8890,7 @@ const PHASEREC_ORDER := "overview,countdown,combat,results,shop,overview,countdo
 ## PBZ-115, every peer: phases entered [serial, name, round id, cycle], and per phase serial its name,
 ## its length and the ms its timer ran on this peer (neither frozen nor paused); "epoch:phase" each
 ## time this peer became the host.
-var _pr := {seen = [], names = {}, durations = {}, run = {}, hosted = []}
+var _pr := {seen = [], names = {}, durations = {}, run = {}, hosted = [], crash = {}}
 
 
 ## PBZ-115: starts this peer's phase record.
@@ -8720,12 +8916,25 @@ func _phaserec_watch() -> void:
 				was_frozen = Session.is_frozen()
 				_log("phaserec: %s during %s #%d after %d ms of it" % ["frozen" if was_frozen else "unfrozen",
 					PhaseMachine.name_of(MatchPhases.phase()), serial, int(_pr.run.get(serial, 0))])
+				# PBZ-118: a freeze from losing the host (not a deliberate transfer) starts when this
+				# peer detects the loss; the detection time differs between peers (ENet's timeout is
+				# about 5-10 s here). The peer that takes over publishes how long the phase had run
+				# on it; a follower's own count then differs from the length by the detection gap.
+				if was_frozen and Session.recovery.phase != RecoveryState.Phase.HOST_TRANSFER:
+					_pr.crash[serial] = [int(_pr.run.get(serial, 0)), Session.epoch]
+				elif not was_frozen and (_pr.crash as Dictionary).has(serial):
+					if Session.is_host:
+						_mark("pr_crashrun_%d" % serial, str(_pr.crash[serial][0]))
+					if Session.is_host or Session.epoch == int(_pr.crash[serial][1]):
+						(_pr.crash as Dictionary).erase(serial)  # the new host, or back to the same host
 			last = now).call()
 
 
 ## PBZ-115: this peer's phase record: the phases it entered (loading left out) are the first entries
 ## of PHASEREC_ORDER, at least `count`, each once (rising serials); every timed phase that ended ran
-## within PHASEREC_TOLERANCE_MS of its length. [ok, text].
+## within PHASEREC_TOLERANCE_MS of its length; PBZ-118: a phase in which this peer followed a new
+## host after a crash, within the tolerance of its length plus this peer's detection time minus the
+## new host's (as the new host recorded it), the gap being reported. [ok, text].
 func _phaserec_check(count: int) -> Array:
 	var names := PackedStringArray()
 	var rising := true
@@ -8744,9 +8953,19 @@ func _phaserec_check(count: int) -> Array:
 			continue
 		var run := int(_pr.run.get(serial, 0))
 		var length := int(_pr.durations[serial])
+		var note := ""
+		if (_pr.crash as Dictionary).has(serial):
+			var record := _dir().path_join("mark_pr_crashrun_%d.txt" % serial)
+			if FileAccess.file_exists(record):
+				var gap := int(FileAccess.get_file_as_string(record).strip_edges()) - int(_pr.crash[serial][0])
+				length -= gap
+				note = " (crash: detected %+d ms from the new host)" % -gap
+			else:
+				note = " (crash: no record from the new host)"
+				length = -1000000
 		var good := absi(run - length) <= PHASEREC_TOLERANCE_MS
 		timers_ok = timers_ok and good
-		lines.append("%s#%d %d/%d%s" % [_pr.names[serial], serial, run, length, "" if good else " (!)"])
+		lines.append("%s#%d %d/%d%s%s" % [_pr.names[serial], serial, run, length, note, "" if good else " (!)"])
 	return [order_ok and timers_ok and not lines.is_empty(), "order %s%s; timers %s" % [",".join(names), "" if order_ok else " (!)", " ".join(lines)]]
 
 

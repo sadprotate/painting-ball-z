@@ -15234,3 +15234,114 @@ func test_pod_reload() -> void:
 	await get_tree().process_frame
 	Session._reset_session()
 	Groups._reset()
+
+
+## PBZ-136 (UI-08, EQ-08; presentation.md "Propellant and refill presentation"): another player's CO2
+## shots roll vapour out of its drawn barrel and compressed-air shots pop a faint ring instead; the
+## local player's own first-person vapour is a cel cloud on the marker's side, larger and more opaque
+## with the pooled intensity, never reaching the crosshair; the spawn pad glows while its player stands
+## in the gas refill zone (with a frost puff for another player entering it, once) and returns to its
+## resting look after; the HUD flashes the gas row at a refill.
+func test_vapor_and_refill() -> void:
+	_groups_lobby(["host", "p2"])
+	Groups.colors["p2"] = 1
+	var scene := load("res://game/player/player.tscn") as PackedScene
+	var remote := scene.instantiate() as PlayerCharacter
+	remote.setup("p2", false)
+	add_child(remote)
+	await get_tree().process_frame
+	var effects := remote.get_node_or_null("MovementEffects") as MovementEffects
+	var co2 := Loadout.from_levels({})
+	var air := Loadout.from_levels({BalanceIds.Upgrade.COMPRESSED_AIR: 1})
+	# CO2: the vapour rolls out of the drawn muzzle along the aim.
+	remote.loadout = co2
+	remote.vapor.clear()
+	remote.draw_shot()
+	effects._process(0.016)
+	var muzzle: Variant = remote.rig.muzzle_position()
+	var co2_cloud := effects.vapor_cloud.emitting and not effects.air_rings.emitting and muzzle is Vector3 \
+		and effects.vapor_cloud.global_position.distance_to(muzzle) < 0.001 \
+		and (-effects.vapor_cloud.global_basis.z).dot(remote.aim_forward()) > 0.99
+	var puffed := remote.vapor_intensity()
+	# Compressed air: no vapour, a short ring.
+	remote.loadout = air
+	remote.vapor.clear()
+	remote.draw_shot()
+	effects._process(0.016)
+	var air_ring := effects.air_rings.emitting and not effects.vapor_cloud.emitting and remote.vapor_intensity() == 0.0
+	effects._process(0.1)
+	var ring_ends := not effects.air_rings.emitting
+	check(effects != null and co2_cloud and puffed > 0.2 and air_ring and ring_ends,
+		"propellant: another player's CO2 shot rolls vapour out of its drawn barrel (%s, intensity %.2f); compressed air pops a short ring (%s, ended %s) and no vapour"
+		% [co2_cloud, puffed, air_ring, ring_ends])
+	# First-person vapour: grows with the intensity and keeps the crosshair clear.
+	var view := Vector2(1920, 1080)
+	var cover := func(amount: float) -> float:
+		var sum := 0.0
+		for lobe: Array in VaporOverlay.cloud_lobes(view, amount, 0.7):
+			sum += pow(float(lobe[1]), 2.0) * float(lobe[2])
+		return sum
+	var nearest := INF
+	var lower_right := true
+	for amount: float in [0.1, 0.3, 0.6, 1.0]:
+		for step in 40:
+			for lobe: Array in VaporOverlay.cloud_lobes(view, amount, step * 0.1):
+				nearest = minf(nearest, (lobe[0] as Vector2).distance_to(view * 0.5) - float(lobe[1]))
+				lower_right = lower_right and (lobe[0] as Vector2).x > view.x * 0.5 and (lobe[0] as Vector2).y > view.y * 0.4
+	check(VaporOverlay.cloud_lobes(view, 0.0, 0.0).is_empty() and cover.call(1.0) > cover.call(0.3) * 1.8 and cover.call(0.3) > 0.0
+		and nearest >= view.y * VaporOverlay.CLEAR_SHARE - 0.5 and lower_right,
+		"propellant: the first-person cloud is empty without vapour, covers %.1fx more at the bound than one puff, stays on the marker's side (%s) and %.0f px clear of the crosshair"
+		% [cover.call(1.0) / maxf(1.0, cover.call(0.3)), lower_right, nearest])
+	# Refill: the spawn pad glows while the player stands in its zone.
+	var result := ArenaGenerator.standard().generate(GenDescriptor.create(5200, 2))
+	var arena := (load(GeneratedArena.SCENE) as PackedScene).instantiate() as GeneratedArena
+	var why := "generation: %s" % result.error if not result.ok() else arena.setup(result.descriptor, result.definition, result.summary())
+	if why != "":
+		check(false, "refill: arena %s" % why)
+		arena.free()
+		remote.queue_free()
+		return
+	add_child(arena)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var index := arena.assigned_spawn("p2")
+	var pad := arena.get_node("SpawnPads/Pad%d" % (posmod(index, arena.spawn_points.size()) + 1)) as Decal
+	# The arena's own characters for the roster: driven by hand below (the world's "p2" as the subject).
+	for character: PlayerCharacter in WorldSync.players.values():
+		(character.get_node("MovementEffects") as MovementEffects).set_process(false)
+	for k in arena.spawn_points.size():
+		arena.set_refill_glow(k, 0.0)
+	var subject := WorldSync.players["p2"] as PlayerCharacter
+	var fx := subject.get_node("MovementEffects") as MovementEffects
+	subject.global_position = arena.spawn_transform(index).origin + Vector3(12.0, 0.0, 0.0)
+	fx._process(0.016)
+	var resting := pad.modulate
+	subject.global_position = arena.spawn_transform(index).origin
+	var bursts := MovementEffects.alive()
+	fx._process(0.016)
+	var entered := fx.in_refill and pad.modulate.g > resting.g + 0.3 and MovementEffects.alive() == bursts + 1
+	fx._process(0.016)
+	var once := MovementEffects.alive() == bursts + 1
+	subject.global_position = arena.spawn_transform(index).origin + Vector3(12.0, 0.0, 0.0)
+	fx._process(0.016)
+	var left := not fx.in_refill and pad.modulate == resting and resting == GeneratedArena.PAD_COLOUR
+	check(entered and once and left,
+		"refill: the spawn pad glows while its player stands in the zone (%s, a frost puff once: %s) and returns to its resting look after (%s)"
+		% [entered, once, left])
+	# HUD: a refill flashes the gas row.
+	var status := HudStatus.new()
+	add_child(status)
+	await get_tree().process_frame
+	Markers.local_gas_refill.emit(1)
+	var flashed := status.refill_flash
+	status._process(HudStatus.REFILL_FLASH_SEC + 0.1)
+	check(is_equal_approx(flashed, HudStatus.REFILL_FLASH_SEC) and status.refill_flash == 0.0
+		and HudStatus.gas_caption("CO2", true) == "GAS · CO2 · REFILLED" and HudStatus.gas_caption("Compressed air", false) == "GAS · COMPRESSED AIR",
+		"refill: the HUD's gas row flashes \"REFILLED\" for %.1f s after a refill" % HudStatus.REFILL_FLASH_SEC)
+	status.queue_free()
+	remote.queue_free()
+	arena.queue_free()
+	await get_tree().process_frame
+	await get_tree().physics_frame
+	Session._reset_session()
+	Groups._reset()

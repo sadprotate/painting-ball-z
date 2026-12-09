@@ -226,8 +226,7 @@ func _on_local_shot(seq: int, shot: Dictionary) -> void:
 	var offset: Vector3 = (muzzle as Vector3) - (shot.origin as Vector3) if muzzle is Vector3 else aim.basis * LOCAL_MUZZLE
 	v.add_ball(float(shot.stamp), shot.origin, Ballistics.launch_velocity(shot.direction, speed), _gravity(),
 		offset, paint_color(player.user_id), "%s/%d" % [player.user_id, seq & 0xFFFF])
-	if player.rig != null:
-		player.rig.play_action(&"fire")  # PBZ-134: the marker kicks
+	player.draw_shot()  # PBZ-134/PBZ-136: the marker kicks, vapour or air
 
 
 func _on_remote_shot(user: String, shot: Dictionary) -> void:
@@ -246,8 +245,8 @@ func _on_remote_shot(user: String, shot: Dictionary) -> void:
 			var pose := shooter.hit_pose()
 			offset = pose.a[7] + (shot.direction as Vector3) * 0.15 - (shot.origin as Vector3)
 	v.add_ball(float(shot.stamp), shot.origin, shot.velocity, _gravity(), offset, paint_color(user), "%s/%d" % [user, int(shot.seq) & 0xFFFF])
-	if shooter != null and shooter.rig != null:
-		shooter.rig.play_action(&"fire")  # PBZ-134
+	if shooter != null:
+		shooter.draw_shot()  # PBZ-134/PBZ-136
 
 
 func _on_shot_result(user: String, seq: int, result: Dictionary) -> void:

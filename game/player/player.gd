@@ -30,6 +30,9 @@ signal dodged(direction: Vector3)
 signal impulsed(delta_v: Vector3, clamped: bool)
 ## PBZ-036: this player's marker emitted a CO2 puff (presentation).
 signal vapor_puff
+## PBZ-136: a shot of this character was drawn on this peer (its own predicted shot, or another
+## player's announced one): the marker kicks, CO2 puffs vapour, compressed air pops.
+signal shot_drawn
 ## PBZ-101: the local character passed through portal `index` (PortalNetwork; presentation hook).
 signal traversed_portal(index: int)
 
@@ -371,6 +374,17 @@ func emit_vapor() -> void:
 	if loadout != null and loadout.makes_vapor():
 		vapor.emit(Time.get_ticks_msec() * 0.001)
 		vapor_puff.emit()
+
+
+## PBZ-134/PBZ-136: presentation of one drawn shot (Projectiles, every peer): the marker's kick, and
+## for another player's shot its CO2 vapour (the owner's own vapour is emitted when its trigger
+## fires, _update_trigger).
+func draw_shot() -> void:
+	if rig != null:
+		rig.play_action(&"fire")
+	if not is_local:
+		emit_vapor()
+	shot_drawn.emit()
 
 
 ## PBZ-036: the current vapour intensity (0 = clear view, up to co2_cloud_max).

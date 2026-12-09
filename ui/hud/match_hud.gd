@@ -28,7 +28,7 @@ const INDICATOR_REFRESH_SEC := 0.25
 const NOTICE_TOP := 112
 
 var _crosshair: _Crosshair
-var _vapor: _Vapor
+var _vapor: VaporOverlay
 var _prompt: Label
 var _notice: Label
 var chat: ChatPanel
@@ -47,7 +47,7 @@ var feedback: HitFeedbackView
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_vapor = _Vapor.new()
+	_vapor = VaporOverlay.new()  # PBZ-136
 	_vapor.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_vapor.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_vapor)
@@ -219,28 +219,3 @@ func _voice_text() -> String:
 		return "Transmitting%s" % (" (device)" if Voice.tx_route != "" else "")
 	var status := Voice.local_status()
 	return status if status in ["Muted by the host", "Microphone problem"] else ""
-
-
-## PBZ-036: placeholder first-person CO2 vapour: overlapping translucent discs on the muzzle side,
-## opacity following the pooled intensity (drawn only while above zero).
-class _Vapor:
-	extends Control
-
-	const MAX_ALPHA := 0.85
-	var intensity := 0.0
-
-	func set_intensity(value: float) -> void:
-		if not is_equal_approx(value, intensity):
-			intensity = value
-			queue_redraw()
-
-	func _draw() -> void:
-		if intensity <= 0.001:
-			return
-		var view := size
-		var centre := Vector2(view.x * 0.76, view.y * 0.8)
-		var radius := view.y * 0.34
-		for ring in 6:
-			var t := float(ring) / 6.0
-			var alpha := intensity * MAX_ALPHA * (1.0 - t) * 0.32
-			draw_circle(centre + Vector2(-radius * 0.35 * t, -radius * 0.2 * t), radius * (1.0 - t * 0.55), Color(0.94, 0.96, 1.0, alpha))

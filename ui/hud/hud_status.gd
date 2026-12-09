@@ -12,7 +12,8 @@ extends Control
 ##     end, the cycle standings.
 ##   - bottom right: hopper paint and gas as numbers and bars with the propellant, the running
 ##     reload with its progress, the effective fire rate ("hopper-limited" when the hopper holds
-##     the marker back).
+##     the marker back). PBZ-136: a gas refill at the spawn's zone (Markers.local_gas_refill) flashes
+##     the gas row ("REFILLED", the bar brightened) for REFILL_FLASH_SEC.
 ##   - bottom left (under the chat): jump and dodge charges as pips (ChargePips), the next dodge
 ##     charge filling with its recovery and the seconds left.
 ##   - under the crosshair: one warning at a time: out of gas, empty hopper (with the reload key),
@@ -28,6 +29,10 @@ const EDGE := 12.0
 ## Share of a capacity below which paint or gas counts as low.
 const LOW_SHARE := 0.2
 const WARNING_OFFSET := 92.0
+## PBZ-136: how long the gas row shows a refill (s) and how much brighter its bar (the theme's own
+## colour, no hue of its own) is at the flash's start.
+const REFILL_FLASH_SEC := 1.0
+const REFILL_BRIGHTNESS := 1.8
 
 var _clock_plate: PanelContainer
 var _round: Label
@@ -61,6 +66,7 @@ var _dodges: ChargePips
 var _dodge_time: Label
 var warning: Label
 var _refresh_left := 0.0
+var refill_flash := 0.0
 
 
 func _ready() -> void:
@@ -77,11 +83,17 @@ func _ready() -> void:
 	warning.position.y += WARNING_OFFSET
 	warning.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(warning)
+	Markers.local_gas_refill.connect(_on_gas_refill)
 	refresh()
+
+
+func _on_gas_refill(_seq: int) -> void:
+	refill_flash = REFILL_FLASH_SEC
 
 
 func _process(delta: float) -> void:
 	_refresh_left -= delta
+	refill_flash = maxf(0.0, refill_flash - delta)
 	if _refresh_left <= 0.0:
 		_refresh_left = REFRESH_SEC
 		refresh()
@@ -311,7 +323,9 @@ func refresh() -> void:
 		_reload.text = "%.1f s" % left
 		_reload_bar.max_value = 1.0
 		_reload_bar.value = clampf(1.0 - left / total, 0.0, 1.0)
-	_gas_caption.text = "GAS · %s" % loadout.propellant_name().to_upper()
+	_gas_caption.text = gas_caption(loadout.propellant_name(), refill_flash > 0.0)
+	_gas_bar.self_modulate = Color.WHITE * lerpf(1.0, REFILL_BRIGHTNESS, refill_flash / REFILL_FLASH_SEC)
+	_gas_bar.self_modulate.a = 1.0
 	_gas.text = "%d/%d" % [ammo.gas, ammo.gas_capacity]
 	_gas_bar.max_value = maxi(1, ammo.gas_capacity)
 	_gas_bar.value = ammo.gas
@@ -455,6 +469,11 @@ static func reward_text(me: String) -> String:
 static func ammo_view(me: String) -> MarkerAmmo:
 	var ammo := Markers.local_now()
 	return ammo if ammo != null else MarkerAmmo.full(Builds.loadout(me))
+
+
+## The gas row's caption: the propellant, and "REFILLED" just after a refill (PBZ-136).
+static func gas_caption(propellant: String, refilled: bool) -> String:
+	return "GAS · %s%s" % [propellant.to_upper(), " · REFILLED" if refilled else ""]
 
 
 ## The most urgent ammunition warning ("" when none): out of gas, empty hopper (with the reload key

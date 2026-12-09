@@ -181,6 +181,12 @@ func show_loot(_index: int, _on: bool) -> void:
 	pass
 
 
+## PBZ-136: how strongly spawn `index`'s refill pad glows (0 = its resting look, 1 = full), while its
+## player stands in the zone (MovementEffects). Worlds without pads ignore it.
+func set_refill_glow(_index: int, _strength: float) -> void:
+	pass
+
+
 ## PBZ-035: whether spawn `index` has a gas refill zone.
 func has_refill_zone(index: int) -> bool:
 	return _refill_boxes.has(_spawn_key(index))

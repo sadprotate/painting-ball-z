@@ -3702,6 +3702,12 @@ func _gas_zone_script(me: PlayerCharacter) -> String:
 ## PBZ-035, host: places both players 3.5 m in front of their own spawn facing it, runs the gas
 ## zone script with the client and checks for each player: no refusal, as many refills accepted
 ## as the owner made, and the same ammunition on host and owner.
+## PBZ-136: this peer's match HUD status plates (null when no match HUD is shown).
+func _find_hud_status() -> HudStatus:
+	var hud: MatchHud = App.instance.hud() if App.instance != null else null
+	return hud.status if hud != null else null
+
+
 func _host_gas_zone(me: PlayerCharacter, mine: String, client: String, refused: Dictionary) -> bool:
 	Builds.set_levels(client, _reload_levels())
 	Builds.set_levels(mine, _reload_levels())
@@ -3715,11 +3721,27 @@ func _host_gas_zone(me: PlayerCharacter, mine: String, client: String, refused: 
 	var refills := {}
 	var on_refill := func(user: String) -> void: refills[user] = int(refills.get(user, 0)) + 1
 	Markers.gas_refilled.connect(on_refill)
+	# PBZ-136: the client's spawn pad glows here while it stands in its zone; my HUD flashes my refills.
+	var pad := world.get_node_or_null("SpawnPads/Pad%d" % (world._spawn_key(world.assigned_spawn(client)) + 1)) as Decal
+	var seen := {glow = false, flash = false, inside = false}
+	var proxy_fx := WorldSync.players[client].get_node("MovementEffects") as MovementEffects
+	var status := _find_hud_status()
+	var watch := func() -> void:
+		seen.inside = bool(seen.inside) or proxy_fx.in_refill
+		seen.glow = bool(seen.glow) or (pad != null and pad.modulate.g > GeneratedArena.PAD_COLOUR.g + 0.3)
+		seen.flash = bool(seen.flash) or (status != null and status.refill_flash > 0.0)
+	get_tree().process_frame.connect(watch)
 	_mark("fire_gas")
 	var own := await _gas_zone_script(me)
 	var report := (await _mark_wait("fired_gas", 60)).strip_edges()
 	await get_tree().create_timer(0.5).timeout
 	Markers.gas_refilled.disconnect(on_refill)
+	get_tree().process_frame.disconnect(watch)
+	# The graybox world of this pair has no pads and runs without the UI: then only the zone test
+	# of the client's character is checked here (the pad glow and the flash: unit test_vapor_and_refill).
+	if not await _step("gas zone: the client's character stood in its zone as drawn here (%s); its pad glowed (%s); my HUD flashed my refills (%s)"
+			% [seen.inside, seen.glow if pad != null else "no pads in this world", seen.flash if status != null else "no HUD in this run"], func() -> bool:
+			return bool(seen.inside) and (pad == null or bool(seen.glow)) and (status == null or bool(seen.flash)), 1): return false
 	for entry: Array in [["client", client, report], ["host", mine, own]]:
 		var parts := str(entry[2]).split("|")
 		var host_wire := Markers.ammo_of(str(entry[1])).to_wire()
@@ -3902,9 +3924,24 @@ func _host_fire() -> bool:
 		stamps.clear()
 		refused.clear()
 		dirs.clear()
+		# PBZ-136: the client's shots as drawn here: vapour from its barrel on CO2, rings on air.
+		var drawn := {vapor = false, rings = false}
+		var proxy_fx := WorldSync.players[client].get_node("MovementEffects") as MovementEffects
+		var watch := func() -> void:
+			drawn.vapor = bool(drawn.vapor) or proxy_fx.vapor_cloud.emitting
+			drawn.rings = bool(drawn.rings) or proxy_fx.air_rings.emitting
+		get_tree().process_frame.connect(watch)
 		_mark("fire_" + name)
 		var own := await _fire_for(me, float(phase[2]), bool(phase[3]))
 		var report := (await _mark_wait("fired_" + name, 40)).strip_edges()
+		await get_tree().create_timer(0.3).timeout
+		get_tree().process_frame.disconnect(watch)
+		if name in ["electric", "air"]:
+			var co2 := name == "electric"
+			var own_fx := me.get_node("MovementEffects") as MovementEffects
+			if not await _step("%s: the client's shots drawn here with %s (vapour %s, rings %s); my own vapour in first person only (%s)"
+					% [name, "vapour" if co2 else "air rings and no vapour", drawn.vapor, drawn.rings, own_fx.vapor_cloud == null], func() -> bool:
+					return bool(drawn.vapor) == co2 and bool(drawn.rings) == not co2 and own_fx.vapor_cloud == null, 1): return false
 		var interval := Builds.loadout(client).shot_interval() * 1000.0
 		await get_tree().create_timer(1.0).timeout  # the client's last shots arrive
 		# PBZ-031/PBZ-032: after emptying the hopper (gas) the client forges one more shot: refused,

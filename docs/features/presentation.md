@@ -136,7 +136,7 @@ godot --headless --path . -s tools/art/build_theme.gd -- --profile=dev8 --provid
 **Match HUD (PBZ-130, GAME.md §14, UI-04):** `HudStatus` (`ui/hud/hud_status.gd`) inside `MatchHud`: translucent `HudPlate` plates (dark navy at `HUD_PLATE_ALPHA` 0.82, blue edge, chamfered) at the screen's edges, so the centre stays clear for the crosshair, hit feedback and announcements:
 - Top centre: the round ("ROUND 3/10", "ENDLESS") over the clock in `HudTimer` (display 32, gold); the scores either side, each team's round points with its colour chip and "YOU" over your own team, in free-for-all yours and the best opponent's; outside combat the phase line (results, shop ready count, cycle end, loading).
 - Top right: SCORE with the cycle total under it; the aura line; MONEY in `HudMoney` (display 22, gold) with the paid round's reward ("+$200") while it shows, or "FROZEN" in endless play; the objective lines; the cycle standings at the cycle's end.
-- Bottom right: HOPPER and GAS as numbers and bars (`HudBar` gold, `HudBarGas` cyan), the propellant in the caption ("GAS · CO2"), RELOADING with the seconds left and an orange bar (`HudBarReload`) while a reload runs, and the effective fire rate ("FIRES 5/S · HOPPER-LIMITED" when the hopper holds the marker back).
+- Bottom right: HOPPER and GAS as numbers and bars (`HudBar` gold, `HudBarGas` cyan), the propellant in the caption ("GAS · CO2"; PBZ-136: "GAS · CO2 · REFILLED" with a brightened bar for 1 s after a refill), RELOADING with the seconds left and an orange bar (`HudBarReload`) while a reload runs, and the effective fire rate ("FIRES 5/S · HOPPER-LIMITED" when the hopper holds the marker back).
 - Bottom left, under the chat: JUMPS and DODGES as pips (`ChargePips`, `ui/widgets/charge_pips.gd`: a filled disc is a ready charge, a ring a spent one, the next dodge charge fills clockwise with its recovery) with the seconds left.
 - Under the crosshair: one warning in `HudWarning` (display 22, orange), the most urgent first: "OUT OF GAS · REFILL AT YOUR SPAWN", "HOPPER EMPTY · R TO RELOAD" (the bound key; "RELOADING" while it runs), "LOW GAS", "LOW PAINT · R TO RELOAD" (20 % or less, `HudStatus.LOW_SHARE`).
 - Captions in `HudCaption` (display 13, dim), values in `HudValue` (display 22); all HUD text is outlined. Notices and the vote banner sit under the clock plate (`MatchHud.NOTICE_TOP`). No health or stamina bar. The display face gained "$" and "·" for money and separators.
@@ -312,12 +312,45 @@ Flame height (share of the character's height), width, sparkle count and glow ra
 
 **Outstanding checks:** PBZ-135: the pour as drawn by the GPU (readability, the obstruction's size on screen at the default field of view, pod and paintball look) is NOT RUN (headless only); feel HUMAN TEST REQUIRED (UI-08, EQ-04). The reload sound is PBZ-146.
 
+## Propellant and refill presentation (PBZ-136)
+
+**Purpose (GAME.md §7 "CO2 vapor", §7.2, ART_DIRECTION.md §10, UI-08, EQ-08):** CO2 shots visibly puff vapour that obscures the shooter's own view, compressed-air shots show only a faint pop of air, and touching the gas refill zone is visible to everyone. Presentation only: the aim, shots, validation and every authoritative value never read it (equipment.md "Propellant", "Gas refill zone").
+
+**Drawn shots (`PlayerCharacter.draw_shot()`, signal `shot_drawn`):** `Projectiles` calls it for the local player's predicted shot and for every other player's announced shot (replaced the PBZ-134 direct `play_action(&"fire")`): the marker kicks; another player's character emits a vapour puff into its own `VaporCloud` (`emit_vapor()`, CO2 only), so its cloud pools like the owner's. The owner's puff is still emitted by its trigger (`_update_trigger`), never twice.
+
+**World view (`MovementEffects`, other players' characters only):**
+- `VaporCloud` (GPU particles, `motion_fx` puffs in `VAPOR_COLOR`): placed at the drawn muzzle (`CharacterRig.muzzle_position()`) with its -Z along the aim, emitting while the character's vapour intensity is above 0.01; its amount follows the intensity (`amount_ratio` 0.25 + intensity), so rapid CO2 fire rolls a thicker cloud that swells and rises.
+- `AirRings` (compressed air): a faint ring of small puffs around the barrel's mouth for `AIR_RING_SEC` 0.06 s after each drawn shot, nothing else.
+- Counts follow the Effects graphics setting like the other movement effects.
+
+**First person (`VaporOverlay`, `ui/hud/vapor_overlay.gd`, replaced the PBZ-036 placeholder `MatchHud._Vapor`):** the local player's own cloud as a cel-shaded screen overlay on the marker's side (lower right): `LOBES` 9 overlapping lobes, each with a darker rim, a shaded underside and a light top, rolling slowly upward. Size and opacity follow `PlayerCharacter.vapor_intensity()` (one puff fades within `co2_puff_seconds`, rapid fire pools up to `co2_cloud_max`), so rapid CO2 fire hides much more of the lower right view (about 7x one puff's coverage at the bound). Each lobe is shrunk so that at least `CLEAR_SHARE` (10 % of the screen height) around the crosshair stays free. Compressed air never draws it.
+
+**Refill zone:**
+- `MatchWorld.set_refill_glow(index, strength)` (a no-op hook on other worlds; `GeneratedArena` blends the spawn pad decal from `PAD_COLOUR` to the bright `PAD_GLOW`).
+- Every character's `MovementEffects` (`_update_refill`) checks, each frame, whether it stands in its own spawn's refill zone (`MatchWorld.in_refill_zone`, the same test as `Markers.touch_refill`) and pulses its pad (`PAD_PULSE_HZ` 1.5) while it does; leaving, a world change or the character's removal returns the pad to its resting look. Visible to everyone, including the owner looking down.
+- Another player entering the zone also gets a frost puff (burst kind `frost`, once per entry).
+- The owner's HUD (`HudStatus`, `Markers.local_gas_refill`) flashes the gas row for `REFILL_FLASH_SEC` 1.0 s after each refill: the caption reads "GAS · CO2 · REFILLED" (`HudStatus.gas_caption`) and the bar's theme colour brightens (`REFILL_BRIGHTNESS` 1.8, no hue of its own).
+- The refill sound is PBZ-146.
+
+**Tests:**
+- Unit `test_vapor_and_refill`: another player's CO2 shot emits at the muzzle along the aim (intensity 0.30), compressed air pops a ring that ends and no vapour; the first-person cloud is empty without vapour, grows about 7x from one puff to the bound, stays on the marker's side and 116 px clear of the crosshair (1080 p, every intensity and time sampled); the spawn pad glows while the world's character stands in its zone with one frost puff and returns exactly to `PAD_COLOUR` after; the HUD's gas row flashes for 1.0 s.
+- Compile 295/295.
+- E2E `fire` ENet pair PASS: in the `electric` phase (CO2) the host draws the client's shots with vapour and no rings, in the `air` phase with rings and no vapour; the host's own character has no world cloud (first person only); at the gas zone the host sees the client's character standing in its own zone (the test that drives the glow). This pair's graybox world has no pads and runs without the UI, so its step checks the glow and the HUD flash only when they exist; both are covered by the unit test.
+
+**Decisions:** PBZ-136:
+- The first-person vapour stays a screen-space overlay rather than particles in front of the camera: it is cheap, its coverage is exact and testable, and it is guaranteed to keep the crosshair free (GAME.md: obscures the view, no accuracy change).
+- Other players' vapour is derived on each peer from the shots it draws; nothing new is replicated.
+- The pad glow is driven by each character's own position test on every peer, so it needs no message; the owner's refill feedback stays on the HUD, where it can't hide the view.
+
+**Outstanding checks:** PBZ-136: the GPU look of the cloud, rings, frost and pad glow, and the overlay's readability in play, are NOT RUN (headless only); feel HUMAN TEST REQUIRED (UI-08, EQ-08).
+
 ## Asset provenance
 
 | Asset | Origin | Licence |
 | --- | --- | --- |
 | `game/look/*.gdshader`, biome palettes (`BiomeLooks`) | Written for Painting Ball Z during PBZ-083 (no external sources, no textures) | Project-owned |
 | `game/look/toon_character.gdshader`, `game/player/model/*` (character and equipment meshes, colours) | Written for Painting Ball Z during PBZ-133 after the owner's character and equipment concept sheets (procedural geometry; no external sources, no textures) | Project-owned |
+| `VaporOverlay`, the vapour cloud, air rings, frost puff and pad glow (`MovementEffects`, `GeneratedArena.set_refill_glow`) | Written for Painting Ball Z during PBZ-136 (procedural drawing and particles; no external sources) | Project-owned |
 | `MarkerModel.build_pod`, the pod reload animation (`ProceduralHumanoidRig`) | Written for Painting Ball Z during PBZ-135 (procedural geometry; no external sources) | Project-owned |
 | `game/player/motion_fx.gdshader`, `MovementEffects`, `EliminationPop` (movement and elimination effects, speed lines) | Written for Painting Ball Z during PBZ-134 (procedural particles and drawing; no external sources, no textures) | Project-owned |
 | `game/player/aura_*.gdshader`, aura stages (`AuraLook`) | Written for Painting Ball Z during PBZ-132 from the owner's concept sheet's stage colours (no external sources, no textures) | Project-owned |

@@ -42,6 +42,8 @@ const LAVA_LIFT := 0.02
 const LAVA_COLOUR := Color(1.0, 0.36, 0.06)
 const LAVA_GLOW := Color(1.0, 0.28, 0.02)
 const PAD_COLOUR := Color(0.2, 0.85, 0.9, 0.75)
+## PBZ-136: the pad's colour at full glow (over 1: a bright HDR glow under the bloom setting).
+const PAD_GLOW := Color(0.7, 1.6, 1.7, 1.0)
 ## Pad decal: projected down from this height above the spawn over this depth.
 const PAD_HEIGHT := 0.6
 const PAD_DEPTH := 1.2
@@ -591,6 +593,13 @@ static func loot_material(look: String) -> StandardMaterial3D:
 			m.emission_energy_multiplier = 0.35
 		_loot_materials[look] = m
 	return _loot_materials[look]
+
+
+## PBZ-136 (MatchWorld.set_refill_glow): the spawn pad between its resting colour and PAD_GLOW.
+func set_refill_glow(index: int, strength: float) -> void:
+	var pad := get_node_or_null("SpawnPads/Pad%d" % (_spawn_key(index) + 1)) as Decal
+	if pad != null:
+		pad.modulate = PAD_COLOUR.lerp(PAD_GLOW, clampf(strength, 0.0, 1.0))
 
 
 func _spawn_nodes(records: Array) -> void:

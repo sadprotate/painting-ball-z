@@ -5,7 +5,11 @@ extends Node3D
 ## landing), an air ring for jumps in the air, a dust trail while sliding, streaks trailing a dodge
 ## and very fast flight (knockback, launch pads; not on the local character, whose first-person
 ## view has screen speed lines instead, HitFeedbackView), and the paint burst with the stickman popping
-## away at an elimination (elimination()). Static bursts are one-shot particles in the world,
+## away at an elimination (elimination()). PBZ-136: the CO2 vapour cloud at another player's drawn
+## muzzle while its shots puff (PlayerCharacter.vapor_intensity; the local player's own cloud is the
+## first-person VaporOverlay), faint air rings for its compressed-air shots instead, and the gas
+## refill zone: the player's spawn pad glows while it stands in it (every character, MatchWorld
+## set_refill_glow) and a frost puff rises around another player entering it. Static bursts are one-shot particles in the world,
 ## counted against MAX_BURSTS on this peer and freed after their lifetime. Amounts follow the
 ## Effects graphics setting (GraphicsSettings.effects()). Presentation only.
 
@@ -26,7 +30,15 @@ const KINDS := {
 	"air": {life = 0.4, amount = 12},
 	"paint": {life = 0.9, amount = 36},
 	"sparkle": {life = 0.7, amount = 14},
+	"frost": {life = 0.8, amount = 18},
 }
+## PBZ-136: vapour (CO2) and air-ring (compressed air) colours, the pad's pulse rate (Hz) and how long
+## an air ring emits after a shot (s).
+const VAPOR_COLOR := Color(0.93, 0.96, 1.0, 0.8)
+const AIR_RING_COLOR := Color(0.85, 0.95, 1.0, 0.3)
+const FROST_COLOR := Color(0.7, 0.92, 1.0, 0.85)
+const PAD_PULSE_HZ := 1.5
+const AIR_RING_SEC := 0.06
 
 static var _alive := 0
 static var _shared := {}
@@ -35,6 +47,11 @@ var player: PlayerCharacter
 var slide_dust: GPUParticles3D
 var streaks: GPUParticles3D
 var _dodge_left := 0.0
+var vapor_cloud: GPUParticles3D  # PBZ-136, other players only
+var air_rings: GPUParticles3D
+var in_refill := false
+var _air_left := 0.0
+var _refill_index := -1
 
 
 ## Bursts alive on this peer (tests, diagnostics).
@@ -51,9 +68,15 @@ func _ready() -> void:
 		streaks = _emitter("Streaks", _process_material("streak"), _quad(0.05, 1, 0.9), maxi(2, roundi(16 * share)), 0.25)
 		streaks.position = Vector3(0.0, 0.9, 0.0)
 		add_child(streaks)
+	if not player.is_local:
+		vapor_cloud = _emitter("VaporCloud", _process_material("vapor"), _quad(0.34, 0), maxi(4, roundi(28 * share)), 0.8)
+		add_child(vapor_cloud)
+		air_rings = _emitter("AirRings", _process_material("air_ring"), _quad(0.05, 0), maxi(4, roundi(16 * share)), 0.22)
+		add_child(air_rings)
 	player.jumped.connect(_on_jumped)
 	player.landed.connect(_on_landed)
 	player.dodged.connect(_on_dodged)
+	player.shot_drawn.connect(_on_shot_drawn)
 	Combat.eliminated.connect(_on_eliminated)
 	Respawns.respawned.connect(_on_respawned)
 
@@ -71,6 +94,51 @@ func _process(delta: float) -> void:
 			var back := -player.velocity.normalized()
 			var side := back.cross(Vector3.UP if absf(back.y) < 0.95 else Vector3.RIGHT).normalized()
 			streaks.global_basis = Basis(side, back, side.cross(back))
+	_air_left = maxf(0.0, _air_left - delta)
+	if vapor_cloud != null:
+		var muzzle: Variant = player.rig.muzzle_position() if player.rig != null else null
+		var intensity := player.vapor_intensity()
+		vapor_cloud.emitting = shown and muzzle is Vector3 and intensity > 0.01
+		air_rings.emitting = shown and muzzle is Vector3 and _air_left > 0.0
+		if muzzle is Vector3:
+			# Both emitters' -Z along the aim: vapour rolls forward out of the barrel, rings around it.
+			var aim := Basis.looking_at(player.aim_forward(), Vector3.UP if absf(player.aim_forward().y) < 0.98 else Vector3.BACK)
+			vapor_cloud.global_transform = Transform3D(aim, muzzle)
+			air_rings.global_transform = Transform3D(aim, muzzle)
+			vapor_cloud.amount_ratio = clampf(0.25 + intensity, 0.0, 1.0)
+	_update_refill()
+
+
+## PBZ-136: the player's spawn pad glows (pulsing) while the player stands in its gas refill zone;
+## another player entering it also gets a frost puff (the owner sees its refill on the HUD).
+func _update_refill() -> void:
+	var world := WorldSync.world
+	var inside := false
+	var index := -1
+	if world != null and player.visible and player.user_id != "" and player.is_inside_tree():
+		index = world.assigned_spawn(player.user_id)
+		inside = index >= 0 and world.has_refill_zone(index) and world.in_refill_zone(index, MatchWorld.refill_point(player))
+	if inside and not in_refill and not player.is_local:
+		burst(player.get_parent(), player.global_position + Vector3.UP * 0.9, &"frost", FROST_COLOR, 1.0)
+	if _refill_index >= 0 and (not inside or index != _refill_index) and world != null:
+		world.set_refill_glow(_refill_index, 0.0)
+	in_refill = inside
+	_refill_index = index if inside else -1
+	if inside:
+		world.set_refill_glow(index, 0.75 + 0.25 * sin(Time.get_ticks_msec() * 0.001 * TAU * PAD_PULSE_HZ))
+
+
+func _exit_tree() -> void:
+	if _refill_index >= 0 and WorldSync.world != null:
+		WorldSync.world.set_refill_glow(_refill_index, 0.0)
+	_refill_index = -1
+
+
+## PBZ-136: a shot of this character was drawn here: compressed air shows a faint ring (CO2's cloud
+## follows the vapour intensity).
+func _on_shot_drawn() -> void:
+	if player.loadout != null and not player.loadout.makes_vapor():
+		_air_left = AIR_RING_SEC
 
 
 func _on_jumped() -> void:
@@ -251,6 +319,47 @@ static func _process_material(kind: String) -> ParticleProcessMaterial:
 			p.initial_velocity_min = 0.6
 			p.initial_velocity_max = 1.6
 			p.gravity = Vector3(0, 0.5, 0)
+		"frost":  # cold puffs rising around a character topping up its gas
+			p.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+			p.emission_sphere_radius = 0.45
+			p.direction = Vector3.UP
+			p.spread = 40.0
+			p.initial_velocity_min = 0.6
+			p.initial_velocity_max = 1.4
+			p.damping_min = 1.0
+			p.damping_max = 2.0
+			p.gravity = Vector3(0, 0.4, 0)
+			p.scale_curve = grow
+		"vapor":  # CO2 vapour rolling out of the barrel (emitter -Z along the aim), spreading and rising
+			p.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+			p.emission_sphere_radius = 0.04
+			p.direction = Vector3(0, 0, -1)
+			p.spread = 28.0
+			p.initial_velocity_min = 1.0
+			p.initial_velocity_max = 2.4
+			p.damping_min = 3.0
+			p.damping_max = 4.5
+			p.gravity = Vector3(0, 0.3, 0)
+			p.color = VAPOR_COLOR
+			var swell := CurveTexture.new()
+			swell.curve = Curve.new()
+			swell.curve.add_point(Vector2(0.0, 0.35))
+			swell.curve.add_point(Vector2(1.0, 1.6))
+			p.scale_curve = swell
+		"air_ring":  # a faint pop of air around the barrel's mouth (compressed air)
+			p.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
+			p.emission_ring_axis = Vector3(0, 0, 1)
+			p.emission_ring_radius = 0.03
+			p.emission_ring_inner_radius = 0.025
+			p.emission_ring_height = 0.0
+			p.direction = Vector3(0, 0, -1)
+			p.spread = 180.0
+			p.initial_velocity_min = 1.2
+			p.initial_velocity_max = 1.6
+			p.damping_min = 6.0
+			p.damping_max = 7.0
+			p.gravity = Vector3.ZERO
+			p.color = AIR_RING_COLOR
 		"dust_trail":  # puffs left behind a slide
 			p.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 			p.emission_box_extents = Vector3(0.15, 0.02, 0.15)

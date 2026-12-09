@@ -186,8 +186,7 @@ func _restore_state(data: Variant, as_host: bool) -> void:
 		if int(h[0]) > serial:
 			_adopt(d)
 		serial = maxi(serial, int(h[0])) + 1
-		if _finalize_if_due():
-			stats.late += 1  # the previous host settled the last map but its finalization never arrived
+		_complete_takeover()
 		return
 	if int(h[0]) < serial:
 		return  # a late message
@@ -262,6 +261,13 @@ func is_last_map() -> bool:
 
 ## Host: finalizes the cycle once its last map is settled (a settlement, or a new host's restore).
 ## True when it finalized now.
+## New host (PBZ-113: once it is the host, after ScoreLedger's late settlement).
+func _after_takeover() -> void:
+	if _finalize_if_due():
+		stats.late += 1  # the previous host settled the last map but its finalization never arrived
+		publish()
+
+
 func _finalize_if_due() -> bool:
 	if not Session.is_host or not Session.is_in_session():
 		return false

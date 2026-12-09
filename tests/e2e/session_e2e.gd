@@ -80,6 +80,8 @@ func _ready() -> void:
 		MatchPhases.test_timings = RESPAWN_TIMINGS.duplicate()
 	elif role_name.ends_with("_protect"):
 		MatchPhases.test_timings = PROTECT_TIMINGS.duplicate()
+	elif role_name.ends_with("_shoprec"):
+		MatchPhases.test_timings = SHOPREC_TIMINGS.duplicate()  # PBZ-113: one short round, then a long shop
 	elif role_name.ends_with("_liferec"):
 		# PBZ-112 (NET-03, NET-06): the configured countdown and protection; 6 s reloads on every
 		# peer, so a reload started before the successor's crash outlives it.
@@ -92,7 +94,7 @@ func _ready() -> void:
 			or role_name.ends_with("_hits") or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly")
 			or role_name.ends_with("_self") or role_name.ends_with("_falls") or role_name.ends_with("_phases") or role_name.ends_with("_arena")
 			or role_name.ends_with("_respawn") or role_name.ends_with("_protect") or role_name.ends_with("_teamswitch") or role_name.ends_with("_gen")
-			or role_name.ends_with("_liferec")):
+			or role_name.ends_with("_liferec") or role_name.ends_with("_shoprec")):
 		Session.match_scene_override = TEST_MAP
 	elif role_name.ends_with("_gen"):
 		MatchPhases.test_timings = (PLAT_TIMINGS if role_name.ends_with("_plat_gen") or role_name.ends_with("_bridge_gen")
@@ -151,7 +153,7 @@ func _ready() -> void:
 			or role_name.ends_with("_chains") or role_name.ends_with("_knock") or role_name.ends_with("_friendly") or role_name.ends_with("_self") \
 			or role_name.ends_with("_falls") or role_name.ends_with("_phases") or role_name.ends_with("_arena") or role_name.ends_with("_respawn") \
 			or role_name.ends_with("_protect") or role_name.ends_with("_teamswitch") or role_name.ends_with("_gen") \
-			or role_name.ends_with("_liferec"):
+			or role_name.ends_with("_liferec") or role_name.ends_with("_shoprec"):
 		Session.state_changed.connect(_load_world_without_app)
 		MatchArena.arena_requested.connect(_load_arena_without_app)  # PBZ-179: a new round's arena
 		MatchArena.arena_changed.connect(_on_arena_known)  # PBZ-088: a generated match load's arena
@@ -252,6 +254,9 @@ func _ready() -> void:
 		"host_liferec": ok = await _host_liferec()
 		"client_succ_liferec": ok = await _client_succ_liferec()
 		"client_follow_liferec": ok = await _client_follow_liferec()
+		"host_shoprec": ok = await _host_shoprec()
+		"client_succ_shoprec": ok = await _client_succ_shoprec()
+		"client_follow_shoprec": ok = await _client_follow_shoprec()
 		"client_loot_rounds_gen": ok = await _client_loot_round()
 		"client_loot_gen": ok = await _client_loot_gen()
 		"client_removal_gen": ok = await _client_removal_gen()
@@ -8307,6 +8312,266 @@ func _client_follow_liferec() -> bool:
 	var dodged_c: Array = await _liferec_dodge_all(me)
 	_mark("lr_c_dodged", "%d|%d" % dodged_c)
 	await _mark_wait("lr_end", 60)
+	if not await _step("session ended by the host (no migration)", func() -> bool: return Session.state == Session.State.FAILED \
+			and Session.last_error.contains("ended"), 60): return false
+	Session.acknowledge_failure()
+	return true
+
+
+# --- PBZ-113: wallets, purchases, team state and scoring ledgers through a reconnection, a host
+# transfer and a host migration during the shop (NET-03, ECO-11) ----------------------------------------
+# Group host_shoprec (H, dev1), client_succ_shoprec (S, dev2), client_follow_shoprec (F, dev3), team play
+# with shared income on the graybox arena, `--reservation-sec=30`. H and F start as teammates, S
+# opposes them. Round 1 (15 s): every player scores, then F switches to S's team and scores again,
+# so both teams' rows hold points of F. The shop (90 s) follows the settlement; F gets a test credit.
+#   (A) NET-03: F declares itself ready and drops its connection; back, every peer shows the same
+#       wallets, levels, teams, cycle score rows, team wins and ready set as before;
+#   (B) F buys a marker tier from H; H hands the host role to S: S holds exactly H's state, F buys the
+#       next tier from S once;
+#   (C) F buys Move Speed and S crashes one frame after accepting it: H takes over holding either the
+#       state before that purchase or the state after it, never money without the upgrade or the
+#       reverse (Economy.audit holds); F buys Move Speed again: charged once more for the next level.
+#       Then H ends the shop by declaring itself ready (the reserved successor never holds it) and
+#       the next round scores on top of the kept cycle rows.
+
+const SHOPREC_TIMINGS := {overview = 0.0, countdown = 0.0, round = 15.0, results = 1.0, shop = 90.0, maps = 3, respawn = 0.0,
+	protection = 0.0}
+## F's test credit in the shop, enough for every purchase of the scenario.
+const SHOPREC_CREDIT := 5000
+
+
+## PBZ-113: every player's wallet, team, round and cycle points, cycle deaths, marker tier, Move Speed
+## and Jump Height levels and ready flag, then both teams' round and cycle points and map wins, as this
+## peer sees them.
+func _shoprec_state() -> String:
+	var users: Array = Session.roster.keys()
+	users.sort()
+	var parts := PackedStringArray()
+	for user: String in users:
+		parts.append("%s:m%d:t%d:p%d/%d:d%d:mt%d:ms%d:jh%d:r%d" % [user, Economy.money(user), Groups.team_of(user), ScoreLedger.points(user),
+			ScoreLedger.points(user, true), ScoreLedger.stat(user, ScoreLedger.Stat.DEATHS, true),
+			Builds.level_of(user, BalanceIds.Upgrade.MARKER_TIER), Builds.level_of(user, BalanceIds.Upgrade.MOVE_SPEED),
+			Builds.level_of(user, BalanceIds.Upgrade.JUMP_HEIGHT), 1 if Shop.ready_users.has(user) else 0])
+	for team in 2:
+		parts.append("T%d:%d/%d:w%d" % [team, ScoreLedger.team_points(team), ScoreLedger.team_points(team, true), ScoreLedger.team_wins(team)])
+	return ";".join(parts)
+
+
+## PBZ-113 (client): joins, waits until the host placed the teams (a team change unreadies), readies.
+func _shoprec_join(id_mark: String) -> bool:
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	var code := await _read_code()
+	_mark(id_mark, Session.local_user_id())
+	if code == "" or Session.join_by_code(code) != "": return false
+	if not await _step("joined lobby", func() -> bool: return Session.state == Session.State.LOBBY, 60): return false
+	await _mark_wait("sr_teams", 90)
+	Session.set_ready(true)
+	if not await _step("match active", func() -> bool: return _match_live(), 60): return false
+	return await _step("character spawned", func() -> bool: return WorldSync.local_player() != null, 10)
+
+
+## PBZ-113 (requester): buys the next level of `id` and waits for the host's answer; returns the
+## refusal code (-1 without an answer).
+func _shoprec_buy(id: int, answers: Array, wait_sec := 5.0) -> int:
+	var before := answers.size()
+	if Shop.request_purchase(id) != "":
+		return -2
+	var until := Time.get_ticks_msec() + int(wait_sec * 1000.0)
+	while answers.size() == before and Time.get_ticks_msec() < until:
+		await get_tree().process_frame
+	return int(answers[before][2]) if answers.size() > before else -1
+
+
+func _host_shoprec() -> bool:
+	_clear_marks()
+	if not await _step("online ready", func() -> bool: return Online.is_ready(), 60): return false
+	Session.host_lobby({name = "E2E shop recovery", public = false, capacity = 4, late_join = false})
+	if not await _step("lobby created", func() -> bool: return Session.state == Session.State.LOBBY, 40): return false
+	var options := MatchOptions.new()
+	options.shared_income = true
+	if MatchSetup.host_set_options(options) != "": return false
+	_mark("id_host", Session.local_user_id())
+	_write_code()
+	var succ := (await _mark_wait("id_client_succ_shoprec", 90)).strip_edges()
+	var follow := (await _mark_wait("id_client_follow_shoprec", 90)).strip_edges()
+	if not await _step("three players", func() -> bool: return Session.roster.has(succ) and Session.roster.has(follow), 60): return false
+	var mine := Session.local_user_id()
+	var team_a := Groups.team_of(mine)
+	var team_b := 1 - team_a
+	var placed := [Groups.assign_team(follow, team_a), Groups.assign_team(succ, team_b)]
+	if not await _step("shoprec: the follower on this host's team, the successor opposite", func() -> bool:
+			return Groups.team_of(follow) == team_a and Groups.team_of(succ) == team_b, 10):
+		_log("team assignment: %s" % str(placed))
+		return false
+	_mark("sr_teams")
+	Session.set_ready(true)
+	if not await _step("all ready", func() -> bool: return Session.all_ready(), 30): return false
+	if Session.start_match() != "": return false
+	if not await _step("match active", func() -> bool: return _match_live() and WorldSync.players.size() == 3, 40): return false
+
+	# Round 1: everyone scores, the follower switches to the successor's team and scores again.
+	var scored := _inject_points(mine, 6) and _inject_points(succ, 5) and _inject_points(follow, 3)
+	await get_tree().create_timer(float(Groups.MATCH_SWITCH_INTERVAL_MS) / 1000.0 + 0.3).timeout
+	var switched := Groups.assign_team(follow, team_b)
+	scored = _inject_points(follow, 2) and scored
+	if not await _step("shoprec: round 1 scored; the follower switched; its earlier points stay with this host's team", func() -> bool:
+			return (scored and switched == "" and Groups.team_of(follow) == team_b and ScoreLedger.team_points(team_a) == 9
+				and ScoreLedger.team_points(team_b) == 7 and ScoreLedger.points(follow) == 5), 3): return false
+	if not await _step("shoprec: the shop after round 1", func() -> bool: return MatchPhases.phase() == PhaseMachine.Phase.SHOP, 40): return false
+	if not Economy.host_credit(follow, SHOPREC_CREDIT): return false
+	await get_tree().create_timer(0.5).timeout
+	_log("shoprec: shop open; %s; %s" % [Economy.describe(), ScoreLedger.describe()])
+	_mark("sr_shop", _shoprec_state())
+
+	# (A) NET-03: the follower readies, drops its connection and comes back.
+	await _mark_wait("sr_a_ready", 30)
+	if not await _step("shoprec (A): the follower's ready reached the host", func() -> bool: return Shop.ready_users.has(follow), 5): return false
+	var before_a := _shoprec_state()
+	var seen := {away = false}
+	Session.roster_changed.connect(func() -> void:
+		if Session.is_away(follow) and Session.reservation_left(follow) > 0.0:
+			seen.away = true)
+	_mark("sr_a_drop", before_a)
+	if not await _step("shoprec (A): the follower's place reserved", func() -> bool: return seen.away, 20): return false
+	if not await _step("shoprec (A): the follower back and synchronized", func() -> bool: return Session.roster.has(follow) \
+			and not Session.is_away(follow) and Session.roster[follow].loaded, 40): return false
+	var back_a := (await _mark_wait("sr_a_back", 30)).strip_edges()
+	_log("shoprec (A): before %s; after %s; the follower sees %s" % [before_a, _shoprec_state(), back_a])
+	if not await _step("shoprec (A): wallets, levels, teams, score rows and the ready set kept through the reconnection; the same on the follower", func() -> bool:
+			return _shoprec_state() == before_a and back_a == before_a and MatchPhases.phase() == PhaseMachine.Phase.SHOP, 3): return false
+
+	# (B) A purchase on this host, then the host role moves to the successor.
+	var price_mt0 := Balance.active().next_price(BalanceIds.Upgrade.MARKER_TIER, 0)
+	var money_f := Economy.money(follow)
+	_mark("sr_b_buy")
+	if (await _mark_wait("sr_b_bought", 20)).strip_edges() != str(BalanceIds.Refusal.OK): return false
+	if not await _step("shoprec (B): the follower's marker tier bought once", func() -> bool:
+			return Builds.level_of(follow, BalanceIds.Upgrade.MARKER_TIER) == 1 and Economy.money(follow) == money_f - price_mt0 and Economy.audit(), 3): return false
+	await get_tree().create_timer(0.3).timeout
+	var before_b := _shoprec_state()
+	_mark("sr_b", before_b)
+	var offer := Session.recovery_node.offer_transfer(succ)
+	if offer != "":
+		_log("offer refused: %s" % offer)
+		return false
+	if not await _step("shoprec (B): a regular player of the successor", func() -> bool: return not Session.is_host and Session.epoch == 1 \
+			and Session.state == Session.State.ACTIVE and not Session.recovery.is_active() and Session.link_up() \
+			and str(Session.host_entry().get("user_id", "")) == succ, 60): return false
+
+	# (C) The successor crashes one frame after accepting two purchases; this player takes over.
+	var c_before := (await _mark_wait("sr_c_buy", 90)).strip_edges()
+	if not await _step("shoprec (C): took over after the successor was lost", func() -> bool: return Session.is_host and Session.epoch == 2 \
+			and not Session.recovery.is_active(), 120): return false
+	_log("successor rule: %s" % Session.recovery_node.last_choice)
+	var c_after := (await _mark_wait("sr_c_after", 5)).strip_edges()
+	var now_c := _shoprec_state()
+	var completed := "after" if now_c == c_after else ("before" if now_c == c_before else "neither")
+	_log("shoprec (C): before the purchase %s; after it %s; now %s (%s); %s" % [c_before, c_after, now_c, completed, Economy.describe()])
+	if not await _step("shoprec (C): the state of the crashed host before or after its last purchases, never money without the upgrade or the reverse", func() -> bool:
+			return completed != "neither" and Economy.audit() and MatchPhases.phase() == PhaseMachine.Phase.SHOP, 3): return false
+	if not await _step("shoprec (C): the follower back on the new host", func() -> bool: return Session.roster.has(follow) \
+			and not Session.is_away(follow) and Session.roster[follow].loaded, 40): return false
+	var level_ms := Builds.level_of(follow, BalanceIds.Upgrade.MOVE_SPEED)
+	var price_ms := Balance.active().next_price(BalanceIds.Upgrade.MOVE_SPEED, level_ms)
+	money_f = Economy.money(follow)
+	_mark("sr_c_rebuy", "%d" % level_ms)
+	if (await _mark_wait("sr_c_rebought", 20)).strip_edges() != str(BalanceIds.Refusal.OK): return false
+	if not await _step("shoprec (C): the follower buys Move Speed's next level from the new host, charged once", func() -> bool:
+			return Builds.level_of(follow, BalanceIds.Upgrade.MOVE_SPEED) == level_ms + 1 and Economy.money(follow) == money_f - price_ms and Economy.audit(), 3): return false
+	var cycle := [ScoreLedger.points(mine, true), ScoreLedger.team_points(team_a, true), ScoreLedger.team_wins(team_a) + ScoreLedger.team_wins(team_b)]
+	var ready_sent := Shop.request_ready_state(true)
+	if not await _step("shoprec (C): this host's ready ends the shop (the reserved successor never holds it); round 2", func() -> bool:
+			return ready_sent == "" and MatchPhases.phase() == PhaseMachine.Phase.COMBAT and GameState.ids.round_in_cycle == 1, 15): return false
+	var round2 := _inject_points(mine, 1)
+	if not await _step("shoprec (C): round 2 scores on top of the kept cycle rows", func() -> bool:
+			return (round2 and ScoreLedger.points(mine) == 1 and ScoreLedger.points(mine, true) == int(cycle[0]) + 1
+				and ScoreLedger.team_points(team_a, true) == int(cycle[1]) + 1 and int(cycle[2]) == 1), 3): return false
+	_log("shoprec: round 2 %s" % ScoreLedger.describe())
+	_mark("sr_end")
+	await get_tree().create_timer(0.5).timeout
+	if Session.end_session() != "": return false
+	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
+
+
+func _client_succ_shoprec() -> bool:
+	Session.recovery_node.transfer_offered.connect(func(_n: String, _s: float) -> void: Session.recovery_node.answer_transfer(true))
+	if not await _shoprec_join("id_client_succ_shoprec"): return false
+	var follow := (await _mark_wait("id_client_follow_shoprec", 30)).strip_edges()
+	var b := (await _mark_wait("sr_b", 150)).strip_edges()
+	if not await _step("shoprec (B): became host in the shop", func() -> bool: return Session.is_host and Session.epoch == 1 \
+			and not Session.recovery.is_active(), 60): return false
+	if not await _step("shoprec (B): everyone back", func() -> bool: return Session.connected_count() == 3 \
+			and Session.roster.values().all(func(e: Dictionary) -> bool: return e.loaded), 40): return false
+	_log("shoprec (B): marked %s; here %s" % [b, _shoprec_state()])
+	if not await _step("shoprec (B): wallets, levels, teams, score rows and the ready set carried over by the transfer", func() -> bool:
+			return _shoprec_state() == b and Economy.audit() and MatchPhases.phase() == PhaseMachine.Phase.SHOP, 3): return false
+	var price := Balance.active().next_price(BalanceIds.Upgrade.MARKER_TIER, 1)
+	var money := Economy.money(follow)
+	_mark("sr_b_buy2")
+	if (await _mark_wait("sr_b_bought2", 20)).strip_edges() != str(BalanceIds.Refusal.OK): return false
+	if not await _step("shoprec (B): the follower's next tier bought once from the new host", func() -> bool:
+			return Builds.level_of(follow, BalanceIds.Upgrade.MARKER_TIER) == 2 and Economy.money(follow) == money - price and Economy.audit(), 3): return false
+	await get_tree().create_timer(2.5).timeout  # a session envelope (1 s heartbeat) carries the purchase
+	var crash := {armed = true}
+	Builds.changed.connect(func(user: String) -> void:
+		if crash.armed and user == follow and Builds.level_of(follow, BalanceIds.Upgrade.MOVE_SPEED) == 1:
+			crash.armed = false
+			_mark("sr_c_after", _shoprec_state())
+			_log("shoprec (C): accepted the follower's Jump Height (level %d) and Move Speed (%s); crashing one frame later" % [
+				Builds.level_of(follow, BalanceIds.Upgrade.JUMP_HEIGHT), Economy.describe()])
+			_log("simulating new host crash (process kill)")
+			# Every check of this role passed; the kill is the scenario (run_regression.sh reads this line).
+			_log("RESULT client_succ_shoprec PASS (ends by a deliberate process kill)")
+			(func() -> void:
+				await get_tree().process_frame
+				OS.kill(OS.get_process_id())).call())
+	_mark("sr_c_buy", _shoprec_state())
+	await get_tree().create_timer(30.0).timeout
+	_log("shoprec (C): the follower's purchase never arrived")
+	return false
+
+
+func _client_follow_shoprec() -> bool:
+	if not await _shoprec_join("id_client_follow_shoprec"): return false
+	var original := (await _mark_wait("id_host", 5)).strip_edges()
+	var succ := (await _mark_wait("id_client_succ_shoprec", 5)).strip_edges()
+	var answers: Array = []
+	Shop.purchase_result.connect(func(id: int, from_level: int, code: int) -> void: answers.append([id, from_level, code]))
+	var shop := (await _mark_wait("sr_shop", 60)).strip_edges()
+	if not await _step("shoprec: the shop and the host's state here", func() -> bool:
+			return MatchPhases.phase() == PhaseMachine.Phase.SHOP and _shoprec_state() == shop, 5): return false
+	# (A) Ready, then a dropped connection.
+	if Shop.request_ready_state(true) != "": return false
+	if not await _step("shoprec (A): ready", func() -> bool: return Shop.is_ready(), 5): return false
+	_mark("sr_a_ready")
+	var before_a := (await _mark_wait("sr_a_drop", 20)).strip_edges()
+	Session.recovery_node.dev_interrupt()
+	if not await _step("shoprec (A): recovering", func() -> bool: return Session.recovery.is_active(), 5): return false
+	if not await _step("shoprec (A): reconnected and synchronized", func() -> bool: return not Session.recovery.is_active() \
+			and Session.state == Session.State.ACTIVE and Session.link_up() and WorldSync.local_player() != null, 40): return false
+	if not await _step("shoprec (A): the host's state again, still ready", func() -> bool: return _shoprec_state() == before_a and Shop.is_ready(), 5): return false
+	_mark("sr_a_back", _shoprec_state())
+	# (B) A purchase from each host.
+	await _mark_wait("sr_b_buy", 30)
+	_mark("sr_b_bought", str(await _shoprec_buy(BalanceIds.Upgrade.MARKER_TIER, answers)))
+	if not await _step("shoprec (B): following the successor", func() -> bool: return Session.epoch == 1 \
+			and str(Session.host_entry().get("user_id", "")) == succ and not Session.recovery.is_active() and Session.link_up(), 60): return false
+	await _mark_wait("sr_b_buy2", 30)
+	_mark("sr_b_bought2", str(await _shoprec_buy(BalanceIds.Upgrade.MARKER_TIER, answers)))
+	# (C) Two purchases in one frame, which the successor accepts as it crashes (its last snapshot
+	# older than both), then the same upgrade from the new host.
+	await _mark_wait("sr_c_buy", 30)
+	if Shop.request_purchase(BalanceIds.Upgrade.JUMP_HEIGHT) != "": return false
+	var crash_answer := await _shoprec_buy(BalanceIds.Upgrade.MOVE_SPEED, answers, 3.0)
+	_log("shoprec (C): the crashing host's answer: %d" % crash_answer)
+	if not await _step("shoprec (C): with the original host after the crash", func() -> bool: return Session.epoch == 2 \
+			and str(Session.host_entry().get("user_id", "")) == original and not Session.recovery.is_active() and Session.link_up(), 120): return false
+	var level := int((await _mark_wait("sr_c_rebuy", 30)).strip_edges())
+	if not await _step("shoprec (C): the new host's level of Move Speed here", func() -> bool:
+			return Builds.level_of(Session.local_user_id(), BalanceIds.Upgrade.MOVE_SPEED) == level, 5): return false
+	_mark("sr_c_rebought", str(await _shoprec_buy(BalanceIds.Upgrade.MOVE_SPEED, answers)))
+	_log("shoprec: purchase answers %s; %s" % [str(answers), Economy.describe()])
+	await _mark_wait("sr_end", 60)
 	if not await _step("session ended by the host (no migration)", func() -> bool: return Session.state == Session.State.FAILED \
 			and Session.last_error.contains("ended"), 60): return false
 	Session.acknowledge_failure()

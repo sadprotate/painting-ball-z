@@ -176,8 +176,7 @@ func _restore_state(data: Variant, as_host: bool) -> void:
 		serial = maxi(serial, int(h[0])) + 1
 		applied = maxi(applied, int(h[3]))
 		deaths_through = maxi(deaths_through, int(h[4]))
-		_host_sync_round()
-		_settle_if_ended()
+		_complete_takeover()
 		publish()
 		return
 	if int(h[0]) < serial:
@@ -405,6 +404,13 @@ func host_settle_round(ended: int) -> bool:
 
 ## Host (a new host's restore): a round that ended (RESULTS or later) but is not settled in this
 ## replica (the previous host's settlement never arrived) is settled now, from the replica.
+## New host (PBZ-113: once it is the host): the current round, and a round that ended without its
+## settlement arriving.
+func _after_takeover() -> void:
+	_host_sync_round()
+	_settle_if_ended()
+
+
 func _settle_if_ended() -> void:
 	var phase := MatchPhases.phase()
 	if (phase == PhaseMachine.Phase.RESULTS or phase == PhaseMachine.Phase.SHOP or phase == PhaseMachine.Phase.CYCLE_RESULTS) \

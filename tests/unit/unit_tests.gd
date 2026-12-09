@@ -3427,8 +3427,12 @@ func test_builds() -> void:
 	check(Builds.levels_of("p1").is_empty() and Builds.loadout("p1").marker_tier == 0, "builds: reset returns everyone to the starting loadout")
 	Builds._restore_section(section, {})
 	check(Builds.levels_of("p1").is_empty(), "builds: clients ignore snapshot copies (replication is newer)")
+	# PBZ-113: the replica is never older than a snapshot (build changes are sent at once; snapshot
+	# chunks follow on the same ordered channel): a purchase received after the capture is kept.
+	Builds.levels["p1"] = {BalanceIds.Upgrade.MARKER_TIER: 3, BalanceIds.Upgrade.JUMP_CHARGES: 1}
 	Builds._restore_section(section, {as_host = true})
-	check(Builds.loadout("p1").marker_tier == 2 and Builds.level_of("p1", BalanceIds.Upgrade.JUMP_CHARGES) == 1, "builds: the new host restores every build")
+	check(Builds.loadout("p1").marker_tier == 3 and Builds.level_of("p1", BalanceIds.Upgrade.JUMP_CHARGES) == 1,
+		"builds: the new host keeps its replica over an older snapshot (a purchase after the capture survives)")
 	check(Builds.set_levels("p1", {}) and Builds.levels_of("p1").is_empty() and not Builds.levels.has("p1"), "builds: an empty build is the starting build")
 	# PBZ-052: a match launch (start or restart) returns everyone to the starting build, on the host only.
 	Builds.set_levels("p1", {BalanceIds.Upgrade.MARKER_TIER: 3})
@@ -9689,6 +9693,20 @@ func test_economy_rewards() -> void:
 	M._restore_state(M._capture_state().merged({h = PackedInt64Array([0, M.paid_round])}, true), true)
 	check(replica_round != GameState.round_id() and late_paid and M.money("ub") == ub_before + b.participation_reward + b.winner_reward,
 		"economy: a new host pays a settled round its replica has not paid, once")
+	# PBZ-113: a real takeover restores before this peer is the host; the payment follows when it
+	# becomes the authority, once.
+	Session.is_host = false
+	M._reset_state()
+	M._restore_state(unpaid, false)
+	Session.is_host = false
+	M._restore_state(unpaid.merged({h = PackedInt64Array([0, replica_round])}, true), true)
+	var waited := M.paid_round == replica_round and M.money("ub") == ub_before
+	Session.is_host = true
+	M._authority_hook(true)
+	var paid_after := M.paid_round == GameState.round_id() and M.money("ub") == ub_before + b.participation_reward + b.winner_reward
+	M._authority_hook(true)
+	check(waited and paid_after and M.money("ub") == ub_before + b.participation_reward + b.winner_reward,
+		"economy: a takeover restored before this peer is the host pays the round once it is the host, once (PBZ-113)")
 	# A match launch starts everyone at 0.
 	M.host_reset_all()
 	check(M.wallets.is_empty() and M.paid_round == 0, "economy: a match launch starts everyone at 0")
@@ -10012,6 +10030,17 @@ func test_purchases() -> void:
 	M._restore_state(data.merged({h = PackedInt64Array([0, data.h[1], data.h[2], data.h[3], data.h[4], data.h[5], data.h[6], data.h[7]])}, true), true)
 	check(completed_once and int(M.stats.completed) - completed_before == 1 and M.money("ua") == money_now and M.audit(),
 		"purchases: a new host completes a charged purchase its builds missed, once, without charging again")
+	# PBZ-113: in a real takeover the restore precedes hosting (Builds refuses changes until then).
+	Builds.set_levels("ua", levels_missing)
+	Session.is_host = false
+	M._restore_state(data.merged({h = PackedInt64Array([0, data.h[1], data.h[2], data.h[3], data.h[4], data.h[5], data.h[6], data.h[7]])}, true), true)
+	var waited_purchase := Builds.levels_of("ua") == levels_missing and int(M.stats.completed) - completed_before == 1
+	Session.is_host = true
+	M._authority_hook(true)
+	var completed_later := Builds.levels_of("ua") == levels_full and int(M.stats.completed) - completed_before == 2
+	M._authority_hook(true)
+	check(waited_purchase and completed_later and int(M.stats.completed) - completed_before == 2 and M.money("ua") == money_now and M.audit(),
+		"purchases: a takeover restored before this peer is the host completes the purchase once it is the host, once (PBZ-113)")
 	# Replication and validation of the purchase records.
 	var q: PackedInt32Array = data.q
 	var bad: Array = [data.merged({q = PackedInt32Array([0, 20])}, true), data.merged({q = PackedInt32Array([5, 20, 1])}, true),

@@ -5,9 +5,10 @@ extends Node
 ## and developer grants change it through set_levels on the host only; clients never send builds.
 ## Autoload "Builds". Replication is per player (one reliable message of at most ~300 bytes per
 ## build), not the whole table, so eight full builds never approach the 1170-byte EOS packet limit.
-## Recovery: the "builds" session section; the new host adopts it after a transfer or migration and
-## resends every build; clients rely on that replication. A reserved player's build is kept; a
-## player who leaves the roster loses it; leaving the session clears everything.
+## Recovery: the "builds" session section; after a transfer or migration the new host keeps its own
+## replica, never older than any snapshot (PBZ-113, _restore_section), and resends every build;
+## clients rely on that replication. A reserved player's build is kept; a player who leaves the
+## roster loses it; leaving the session clears everything.
 ## PBZ-052 (GAME.md §3, SES-01, EQ-01): every match launch (start from the lobby or host restart:
 ## a new cycle) returns every player to the starting build first, so a match always begins from
 ## equal conditions with no initial upgrades. Continuing another ten maps (PBZ-069) keeps builds: it
@@ -213,20 +214,23 @@ func _capture_section(_ctx: Dictionary) -> Variant:
 	return out
 
 
-## New host only (transfer, migration): adopt the previous host's builds. Clients ignore snapshot
-## copies; the host's per-player replication is never older.
+## New host only (transfer, migration): keeps its own replica and resends every build. Clients ignore
+## snapshot copies. PBZ-113: every build change is sent at once (reliable, ordered), while a snapshot
+## is captured first and its chunks may be paced over later frames on the same channel, so a
+## completed snapshot is never newer than this peer's replica and can be older: adopting it dropped
+## a purchase made while the snapshot was in transit (money charged, level lost; Economy keeps only
+## each player's last purchase to complete). The successor is always a synchronized client, whose
+## replica holds every build (an empty build is the starting build, so the capture cannot fill gaps).
 func _restore_section(data: Variant, ctx: Dictionary) -> void:
 	if not ctx.get("as_host", false) or validate_section(data) != "":
 		return
-	var before := levels.keys()
-	levels.clear()
+	var differs := 0
 	for user: Variant in (data as Dictionary):
-		var clean := decode((data as Dictionary)[user])
-		if not clean.is_empty():
-			levels[str(user)] = clean
+		if decode((data as Dictionary)[user]) != levels_of(str(user)):
+			differs += 1
+	if differs > 0:
+		AppLog.info("builds", "Kept this replica's builds over an older snapshot (%d build(s) differed)." % differs)
 	_sent_peers.clear()
-	for user: Variant in before + levels.keys():
-		changed.emit(str(user))
 	Session.mark_session_dirty()
 	_send_to_new_peers()
 

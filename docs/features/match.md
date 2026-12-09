@@ -392,7 +392,7 @@ Each peer computes it; nothing extra is sent. A rider's state carries the arena 
 
 **Authority and replication:** in the ledger's section (header: settled round and result; map wins in the player rows and team rows), published at once when settled. Clients only display it.
 
-**Recovery:** a new host never settles a round twice; if its replica shows the round ended (RESULTS, SHOP or CYCLE_RESULTS of the ledger's round) but not settled (the previous host's settlement publication lost), it settles it from its replica (`stats.late_settlements`); a host change during COMBAT lets the new host's own timer end and settle the round. Migration at settlement, results and continuation across phases is verified in M07 (PBZ-115, PBZ-120).
+**Recovery:** a new host never settles a round twice; if its replica shows the round ended (RESULTS, SHOP or CYCLE_RESULTS of the ledger's round) but not settled (the previous host's settlement publication lost), it settles it from its replica (`stats.late_settlements`; PBZ-113: once the peer is the host, `GameSystem._after_takeover`); a host change during COMBAT lets the new host's own timer end and settle the round. Migration at settlement, results and continuation across phases is verified in M07 (PBZ-115, PBZ-120).
 
 **Presentation (placeholder):** the second HUD line with `result_text()` while frozen; F3 "Score:" shows the result or "live" and the map wins. Results screens: PBZ-140.
 
@@ -422,7 +422,7 @@ Each peer computes it; nothing extra is sent. A rider's state carries the arena 
 
 **Authority and replication:** host-owned, published at once at finalization (`{h [serial, finalized, cycle, last round, by, team play, record teams, total teams], u users, r record indices, s LEB128 record rows, w winners, t LEB128 team rows, x LEB128 totals, y LEB128 team totals}`; validated: header consistency, unique plausible users at most `HARD_MAX_PLAYERS`, record indices, winners known, at most ten unique teams with non-negative values, team rows only in team play, value counts). 988 bytes for eight players and ten teams with large values, inside the 1106-byte budget. Clients only display it.
 
-**Recovery:** section `cycle_results` (session scope, after `session`, `game_ids`, `match_phases`, `score_ledger`). A new host keeps its replica unless the capture is newer; if the restored ledger holds the last map settled but this cycle is not finalized (the previous host's publication was lost), it finalizes it from the ledger, once (`stats.late`). Reconnecting clients receive it with the other sections.
+**Recovery:** section `cycle_results` (session scope, after `session`, `game_ids`, `match_phases`, `score_ledger`). A new host keeps its replica unless the capture is newer; if the restored ledger holds the last map settled but this cycle is not finalized (the previous host's publication was lost), it finalizes it from the ledger, once (`stats.late`; PBZ-113: once the peer is the host, after the ledger's late settlement). Reconnecting clients receive it with the other sections.
 
 **Presentation (placeholder until PBZ-140):** during CYCLE_RESULTS the score area shows `hud_text()`: "Cycle 1 complete · Ann wins the cycle with 6 map wins", one line per placement ("1. Blue Team · 6 map wins · 340 points"), the local player's line (map wins, points, kills, headshots) and, after more than one cycle, "Session (2 cycles): …". F3 "Cycle results: cycles 1 · cycle 1 (round serial 10): … · late 0, duplicates 0". Log `[match] Cycle 1 finalized: …`. Awards (PBZ-140) read the record's statistics.
 

@@ -249,10 +249,7 @@ func _restore_state(data: Variant, as_host: bool) -> void:
 		if int(h[0]) > serial:
 			_adopt(d)
 		serial = maxi(serial, int(h[0])) + 1
-		_complete_purchases()
-		if ScoreLedger.is_frozen() and paid_round != ScoreLedger.round_id:
-			stats.late += 1
-			host_pay_round(ScoreLedger.round_id)
+		_complete_takeover()
 		publish()
 		return
 	if int(h[0]) < serial:
@@ -611,6 +608,15 @@ func host_purchase(user: String, id: int, level: int, price: int) -> bool:
 	return true
 
 
+## New host (PBZ-113: once it is the host, after ScoreLedger's own takeover steps): completes the
+## purchases its builds missed and pays a settled round its state has not paid (never twice).
+func _after_takeover() -> void:
+	_complete_purchases()
+	if ScoreLedger.is_frozen() and paid_round != ScoreLedger.round_id:
+		stats.late += 1
+		host_pay_round(ScoreLedger.round_id)
+
+
 ## New host, PBZ-066: a recorded purchase whose level the builds lack was charged by the previous
 ## host but its build message never arrived: complete it (never charged again).
 func _complete_purchases() -> void:
@@ -620,7 +626,8 @@ func _complete_purchases() -> void:
 		if Session.roster.has(user) and Builds.level_of(user, id) < row[1]:
 			var levels := Builds.levels_of(user).duplicate()
 			levels[int(id)] = row[1]
-			Builds.set_levels(user, levels)
+			if not Builds.set_levels(user, levels):
+				continue
 			stats.completed += 1
 			AppLog.warn("shop", "Completed a purchase the previous host had charged: %s, upgrade %d level %d." % [user, int(id), row[1]])
 

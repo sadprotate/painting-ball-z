@@ -66,6 +66,9 @@ group migration host_migrate client_succ_migrate,client_follow_migrate --reserva
 # PBZ-112 (NET-03, NET-06): equipment, pending shots, life and movement through a reconnection, a host
 # transfer during a respawn and a host crash with a reload running and a ball in the air.
 group liferec host_liferec client_succ_liferec,client_follow_liferec --reservation-sec=30
+# PBZ-113 (NET-03, NET-06, ECO-07): wallets, purchases, teams and ledgers through a reconnection and a
+# transfer in the shop and a host crash one frame after accepting two purchases.
+group shoprec host_shoprec client_succ_shoprec,client_follow_shoprec --reservation-sec=30
 group groups host_groups client_party_groups,client_solo_groups
 group automation host_auto client_auto,client_auto,client_auto --e2e-clients=3
 pair devkeys host_devkeys:client_devkeys --e2e-with-app --dev-tools --reservation-sec=8
@@ -145,6 +148,7 @@ if [ "$P" = "enet" ]; then
 	E2E_TIMEOUT=300 pair loot_rounds_gen_impaired host_loot_rounds_gen:client_loot_rounds_gen --net-impair=80,30,0.05
 	E2E_TIMEOUT=360 pair full_gen_impaired host_full_gen:client_full_gen --net-impair=80,30,0.05
 	group liferec_impaired host_liferec client_succ_liferec,client_follow_liferec --reservation-sec=30 --net-impair=80,30,0.05
+	group shoprec_impaired host_shoprec client_succ_shoprec,client_follow_shoprec --reservation-sec=30 --net-impair=80,30,0.05
 	# PBZ-178 (NET-12, CMB-20): shot broadcast with four players at 20 shots/s under the same impairment;
 	# the eight-player variant is in docs/features/testing_diagnostics.md.
 	E2E_TIMEOUT=300 group shots host_shots client_shots,client_shots,client_shots --e2e-clients=3 --e2e-soak-sec=8 --net-impair=80,30,0.05

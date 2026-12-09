@@ -11,7 +11,10 @@ extends Node
 ##     client that becomes host after an unexpected host loss restores the latest values;
 ##   - clients send requests only to the host; request_user() maps the transport sender to its
 ##     roster identity (never a client-supplied id) and allow_request() applies a rate budget;
-##   - session end resets it; becoming or losing host calls _on_authority().
+##   - session end resets it; becoming or losing host calls _on_authority();
+##   - host steps that complete a takeover (late settlements, payments, purchases) go in
+##     _after_takeover(), requested from _restore_state() by _complete_takeover(): a takeover
+##     restores the sections before the peer is the host (PBZ-113).
 ## Subclasses override the virtual methods below and add their own @rpc request handlers that call
 ## request_user() first and validate every argument with Wire.
 
@@ -20,6 +23,7 @@ signal state_changed
 var _flush_queued := false
 var _sent_peers: Dictionary = {}  # host: peer_id -> true once the current state was sent
 var _budgets: Dictionary = {}  # host: "user_id|op" -> [tokens, last_msec]
+var _takeover_due := false  # PBZ-113: _after_takeover() waits for this peer to become the host
 
 
 # --- Virtual interface ---------------------------------------------------------------------------
@@ -68,6 +72,12 @@ func _on_authority(_as_host: bool) -> void:
 	pass
 
 
+## New host, PBZ-113: the host steps that complete a takeover restore (a late settlement, payment,
+## purchase or finalization). Requested by _complete_takeover(); runs once this peer is the host.
+func _after_takeover() -> void:
+	pass
+
+
 # --- Lifecycle -------------------------------------------------------------------------------------
 
 func _ready() -> void:
@@ -84,6 +94,7 @@ func _on_session_state(_state: Session.State) -> void:
 	if not Session.is_in_session():
 		_sent_peers.clear()
 		_budgets.clear()
+		_takeover_due = false
 		_reset_state()
 		state_changed.emit()
 
@@ -97,6 +108,25 @@ func _on_host_changed(_user_id: String) -> void:
 
 func _authority_hook(as_host: bool) -> void:
 	_on_authority(as_host)
+	if not as_host:
+		_takeover_due = false
+	elif _takeover_due:
+		_takeover_due = false
+		_after_takeover()
+		state_changed.emit()
+		publish()
+
+
+## From _restore_state() of a new host, PBZ-113: runs _after_takeover() now when this peer is
+## already the host, else when it becomes the authority (session_recovery `_take_over` restores
+## the session sections first, then starts hosting, then calls the authority hooks in dependency
+## order, so a system's steps see the systems it depends on completed).
+func _complete_takeover() -> void:
+	if Session.is_host:
+		_takeover_due = false
+		_after_takeover()
+	else:
+		_takeover_due = true
 
 
 # --- Snapshot section ------------------------------------------------------------------------------

@@ -173,13 +173,14 @@ func detect(bridges: Array[CollapseBridge], feet: PackedVector3Array, now: float
 	return changed
 
 
-## Host: the feet that can trigger a tile: players in play in the current arena, alive and grounded
-## (a remote player's reported flag, PlayerStateCodec).
+## Host: the feet that can trigger a tile: players in play in the current arena, alive, not away
+## (PBZ-116) and grounded (a remote player's reported flag, PlayerStateCodec).
 static func _standing_feet() -> PackedVector3Array:
 	var out := PackedVector3Array()
 	for user: String in WorldSync.players:
 		var body: PlayerCharacter = WorldSync.players[user]
-		if is_instance_valid(body) and body.is_inside_tree() and body.grounded and MatchArena.in_play(user) and Respawns.alive(user):
+		if is_instance_valid(body) and body.is_inside_tree() and body.grounded and MatchArena.in_play(user) and Respawns.alive(user) \
+				and not Session.is_away(user):
 			out.append(body.global_position)
 	return out
 

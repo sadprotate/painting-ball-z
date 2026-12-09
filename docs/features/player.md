@@ -90,7 +90,9 @@ Local players own a `PlayerInteractor` (interactions.md), updated after movement
   never overwrites its own.
 - Freeze: `Player._physics_process` stops input and movement while `Session.is_frozen()`; the local
   player sends no state; the host ignores states from players not loaded. A reserved player's character
-  stays where it was until the player returns or the reservation expires.
+  stays where it was until the player returns or the reservation expires; PBZ-116: meanwhile it is
+  hidden and out of play on every peer (`PlayerCharacter.set_away`: no obstacle, no target;
+  recovery.md "Reservation expiry, the away body and kick exclusions").
 - Returning player: keeps its own frozen position (accepted by the host within `RETURN_TOLERANCE` 3 m).
 - Late joiner spawn: first spawn point not used by a present character (`MatchWorld.late_join_spawn_index`).
 

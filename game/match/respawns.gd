@@ -17,6 +17,12 @@ extends GameSystem
 ## life there); a player who leaves the roster drops its countdown; a reserved (away) player's
 ## countdown runs on.
 ##
+## PBZ-116 (NET-04): a reserved (away) player's character is out of play on every peer while it is
+## away (PlayerCharacter.set_away, applied here with the other out-of-play states at every roster
+## change): hidden, no obstacle, no target (Projectiles, Combat), no bridge trigger (Collapses), no
+## zone occupant or loot collector (Objectives, LootPickups), so its frozen body can neither be
+## farmed for hits nor block anyone; it is back in play the moment the player is back.
+##
 ## PBZ-055 (GAME.md §11, BALANCE.md §2, §4, SES-05, SES-06; match.md "Spawn protection"): every
 ## respawn begins `protection_seconds` (3 s; developer `--protection-seconds=S`, 0 = none) of spawn
 ## protection, which ends early the moment the host accepts a shot of the player (Markers.shot_fired:
@@ -328,6 +334,8 @@ func _publish_change() -> void:
 
 
 func _on_roster() -> void:
+	for user: String in WorldSync.players:
+		_present(user)  # PBZ-116: away or back
 	var changed := false
 	for user: String in counting.keys():
 		if not Session.roster.has(user):
@@ -403,6 +411,7 @@ func _present(user: String) -> void:
 	if player == null:
 		return
 	player.set_respawning(counting.has(user))
+	player.set_away(user != Session.local_user_id() and Session.is_in_session() and Session.is_away(user))  # PBZ-116
 	player.set_protected(protected_until.has(user))
 	if player.rig != null:
 		player.rig.visible = not counting.has(user) or _blink_on

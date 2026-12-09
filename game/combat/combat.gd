@@ -222,7 +222,7 @@ func _on_shot_resolved(user: String, seq: int, result: Dictionary) -> void:
 		return
 	var target := str(result.get("target", ""))
 	# PBZ-179: a player still loading the arena is not in play: like a departed target (GONE).
-	var present := WorldSync.players.has(target) and MatchArena.in_play(target) and Respawns.alive(target)  # PBZ-179, PBZ-053
+	var present := target_present(target)
 	var outcome := outcome_of(user, result, present, Groups.are_teammates(user, target),
 		float(_life_since.get(target, -INF)), Respawns.is_protected(target))  # PBZ-055
 	apply(user, outcome, target, int(result.get("kind", -1)) == ProjectileFlight.Kind.HEAD, seq)
@@ -294,10 +294,10 @@ func _kill_parts(attacker: String, victim: String, kind: BalanceIds.ScoreEvent) 
 ## Host, PBZ-045: a player impact as it happens (arrival order): an enemy hit pushes the target
 ## along the ball's velocity at the contact. Friendly and self impacts: PBZ-047, PBZ-048.
 func _on_impact(user: String, _seq: int, result: Dictionary) -> void:
-	if not Session.is_host or not enabled or not knockback_enabled or not MatchPhases.controls_live():
-		return  # PBZ-051: no pushes outside live play
+	if not Session.is_host or not enabled or not knockback_enabled or not MatchPhases.controls_live() or not Session.roster.has(user):
+		return  # PBZ-051: no pushes outside live play; PBZ-116: nor by a departed shooter
 	var target := str(result.get("target", ""))
-	if not pushes(user, result, WorldSync.players.has(target) and MatchArena.in_play(target) and Respawns.alive(target)):  # PBZ-179, PBZ-053
+	if not pushes(user, result, target_present(target)):
 		return
 	if target != user and Respawns.is_protected(target):
 		stats.protected_impacts += 1  # PBZ-055: other players' impacts never push a protected player
@@ -497,6 +497,12 @@ func _environmental_death(victim: String, cause: StringName) -> String:
 func _on_player_added(player: PlayerCharacter) -> void:
 	if Session.is_host and GameState.life_of(player.user_id) == 0:
 		begin_life(player.user_id)
+
+
+## Host: `target`'s character takes part in the arena now: it exists, has loaded the arena (PBZ-179),
+## is alive (PBZ-053) and is not away (PBZ-116: a reserved player's frozen body is no target).
+func target_present(target: String) -> bool:
+	return WorldSync.players.has(target) and MatchArena.in_play(target) and Respawns.alive(target) and not Session.is_away(target)
 
 
 func _end_player(user_id: String) -> void:

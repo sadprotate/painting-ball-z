@@ -134,6 +134,7 @@ func _ready() -> void:
 	WorldSync.player_eliminated.connect(_on_eliminated)
 	Session.state_changed.connect(_on_state)
 	Session.roster_changed.connect(_send_to_returning)
+	WorldSync.player_removed.connect(_forget)
 	(func() -> void: MatchArena.arena_replaced.connect(func(_serial: int) -> void: _reset_ammo())).call_deferred()  # PBZ-179: full again
 
 
@@ -589,6 +590,17 @@ func _check_aim(player: PlayerCharacter, origin: Vector3, direction: Vector3, ag
 	if not origin.is_finite() or origin.distance_to(player.aim_transform().origin) > tolerance:
 		return ShotClock.Refusal.BAD_ORIGIN
 	return ShotClock.Refusal.OK
+
+
+## Host, PBZ-116 (NET-04): a player who left the roster (left, reservation expired, kicked): its
+## ammunition and shot clock go (it can only come back as a new player of a new match).
+func _forget(user: String) -> void:
+	_ammo.erase(user)
+	_clocks.erase(user)
+	_clock_peers.erase(user)
+	_processed.erase(user)
+	_ack_due.erase(user)
+	_ack_peers.erase(user)
 
 
 ## The player's ShotClock; a request from another connection (reconnection, a restarted game)

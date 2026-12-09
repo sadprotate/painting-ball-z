@@ -80,6 +80,8 @@ func _ready() -> void:
 		MatchPhases.test_timings = RESPAWN_TIMINGS.duplicate()
 	elif role_name.ends_with("_protect"):
 		MatchPhases.test_timings = PROTECT_TIMINGS.duplicate()
+	elif role_name.ends_with("_reserve"):
+		MatchPhases.test_timings = RESPAWN_TIMINGS.duplicate()  # PBZ-116: playing at once, an hour-long round
 	elif role_name.ends_with("_phaserec"):
 		MatchPhases.test_timings = PHASEREC_TIMINGS.duplicate()  # PBZ-115: two maps of short real phases, a long shop
 	elif role_name.ends_with("_shoprec"):
@@ -97,7 +99,7 @@ func _ready() -> void:
 			or role_name.ends_with("_self") or role_name.ends_with("_falls") or role_name.ends_with("_phases") or role_name.ends_with("_arena")
 			or role_name.ends_with("_respawn") or role_name.ends_with("_protect") or role_name.ends_with("_teamswitch") or role_name.ends_with("_gen")
 			or role_name.ends_with("_liferec") or role_name.ends_with("_shoprec") or role_name.ends_with("_genrec")
-			or role_name.ends_with("_phaserec")):
+			or role_name.ends_with("_phaserec") or role_name.ends_with("_reserve")):
 		Session.match_scene_override = TEST_MAP
 	elif role_name.ends_with("_genrec"):
 		# PBZ-114 (GEN-14, NET-06): every feature on every peer (whichever hosts generates the same
@@ -168,7 +170,7 @@ func _ready() -> void:
 			or role_name.ends_with("_falls") or role_name.ends_with("_phases") or role_name.ends_with("_arena") or role_name.ends_with("_respawn") \
 			or role_name.ends_with("_protect") or role_name.ends_with("_teamswitch") or role_name.ends_with("_gen") \
 			or role_name.ends_with("_liferec") or role_name.ends_with("_shoprec") or role_name.ends_with("_genrec") \
-			or role_name.ends_with("_phaserec"):
+			or role_name.ends_with("_phaserec") or role_name.ends_with("_reserve"):
 		Session.state_changed.connect(_load_world_without_app)
 		MatchArena.arena_requested.connect(_load_arena_without_app)  # PBZ-179: a new round's arena
 		MatchArena.arena_changed.connect(_on_arena_known)  # PBZ-088: a generated match load's arena
@@ -274,6 +276,8 @@ func _ready() -> void:
 		"client_follow_shoprec": ok = await _client_follow_shoprec()
 		"host_genrec": ok = await _host_genrec()
 		"host_phaserec": ok = await _host_phaserec()
+		"host_reserve": ok = await _host_reserve()
+		"client_reserve": ok = await _client_reserve()
 		"client_succ_phaserec": ok = await _client_succ_phaserec()
 		"client_follow_phaserec": ok = await _client_follow_phaserec()
 		"client_succ_genrec": ok = await _client_succ_genrec()
@@ -8335,6 +8339,225 @@ func _client_follow_liferec() -> bool:
 	await _mark_wait("lr_end", 60)
 	if not await _step("session ended by the host (no migration)", func() -> bool: return Session.state == Session.State.FAILED \
 			and Session.last_error.contains("ended"), 60): return false
+	Session.acknowledge_failure()
+	return true
+
+
+# --- PBZ-116: reservation expiry, the away body and kick exclusions ---
+
+## PBZ-116: the client's state the host keeps while it is reserved ("money|levels|points").
+func _reserve_state(user: String) -> String:
+	return "%d|%s|%d" % [Economy.money(user), str(Builds.levels.get(user, {})), ScoreLedger.points(user)]
+
+
+## PBZ-116, client: a silent connection (a stalled main thread, as a frozen PC or a lost network
+## would be) until the host writes `wake`; at most `limit_sec`.
+func _reserve_block(wake: String, limit_sec: float) -> void:
+	var path := _dir().path_join("mark_%s.txt" % wake)
+	var until := Time.get_ticks_msec() + int(limit_sec * 1000.0)
+	while not FileAccess.file_exists(path) and Time.get_ticks_msec() < until:
+		OS.delay_msec(100)
+
+
+## PBZ-116 (NET-04; recovery.md "Reservation expiry, the away body and kick exclusions"): run with
+## --reservation-sec=20, the test arena, playing at once.
+## (A) The away body: the client goes silent; while it is reserved its character, where it froze, is
+## hidden, no target (two of the host's balls fly through it: no result, push or chain) and no
+## obstacle (the host stands inside it); its money, build and points are kept. Back, it is visible, an
+## obstacle and hit again.
+## (B) Expiry: the client goes silent past its reservation: the host releases its place and its
+## character, wallet (the economy audit holds), build, score row, ammunition and poses; the client's
+## later reconnection is refused (no late join) and it stays out.
+## (C) Kick: the client joins the lobby again (allowed: an expired reservation is no exclusion), the
+## next match starts; the client fires a high ball and the host kicks it while the ball is in the air:
+## the ball ends without a result or push, the place and state go; the client's join by the same code
+## is refused (excluded).
+func _host_reserve() -> bool:
+	_clear_marks()
+	if not await _host_until_active(): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var mine := Session.local_user_id()
+	var client := ""
+	for user: String in Session.roster:
+		if user != mine:
+			client = user
+	var proxy := WorldSync.players[client] as PlayerCharacter
+	var world := WorldSync.world
+	var spawn := world.spawn_transform(world.assigned_spawn(client)).origin
+	var on_client: Array = []  # results of the host's balls on the client
+	Projectiles.shot_resolved.connect(func(user: String, _seq: int, result: Dictionary) -> void:
+		if user == mine and str(result.get("target", "")) == client:
+			on_client.append(int(result.get("kind", -1))))
+	var pushes := [0, 0]  # [pushes on the client, pushes by the client]
+	Combat.knocked.connect(func(attacker: String, target: String, _dv: Vector3) -> void:
+		if target == client:
+			pushes[0] += 1
+		if attacker == client:
+			pushes[1] += 1)
+	Builds.set_levels(mine, HITS_LEVELS)
+	Markers.host_refill(mine)
+	Builds.set_levels(client, LIFE_LEVELS)
+	if not (Economy.host_credit(client, 700) and _inject_points(client, 5) and _inject_points(mine, 3)): return false
+	var flat := Vector3(-spawn.x, 0.0, -spawn.z).normalized()
+	var spot := spawn + flat * 8.0
+	WorldSync.teleport_player(mine, spot, atan2(flat.x, flat.z))
+	WorldSync.teleport_player(client, spawn + flat * 2.0, atan2(flat.x, flat.z))
+	await get_tree().create_timer(0.5).timeout
+	var kept := _reserve_state(client)
+	var aim := func() -> void: _aim_ballistic(me, proxy.global_position + Vector3.UP * CHAINS_TORSO)
+
+	# (A) The away body.
+	_mark("rs_a_go")
+	if not await _step("reserve (A): the client reserved", func() -> bool:
+			return Session.is_away(client) and Session.reservation_left(client) > 0.0, 40): return false
+	var frozen_at := proxy.global_position
+	await get_tree().create_timer(0.3).timeout
+	var body_out := not proxy.visible and proxy.collision_layer == 0 and not proxy.is_obstacle() and not Projectiles.histories.has(client) \
+		and not Combat.target_present(client)
+	var chain_before := int(Combat.stats.enemy_hits)
+	var fired := 0
+	for _i in 2:
+		if await _fire_once(me, aim) >= 0:
+			fired += 1
+	await get_tree().create_timer(1.0).timeout
+	WorldSync.teleport_player(mine, frozen_at, 0.0)  # the host stands inside it
+	await get_tree().create_timer(0.4).timeout
+	var inside := Vector2(me.global_position.x - frozen_at.x, me.global_position.z - frozen_at.z).length()
+	_log("reserve (A): away %.1f s left; body hidden, no obstacle, no target %s; %d balls fired through it: results on it %s, pushes %d, enemy hits +%d; host inside it %.2f m; kept %s (was %s)" % [
+		Session.reservation_left(client), str(body_out), fired, str(on_client), pushes[0], int(Combat.stats.enemy_hits) - chain_before, inside,
+		_reserve_state(client), kept])
+	if not await _step("reserve (A): the away body is hidden, no target, no obstacle; money, build and points kept", func() -> bool:
+			return (body_out and fired == 2 and on_client.is_empty() and pushes[0] == 0 and int(Combat.stats.enemy_hits) == chain_before
+				and inside < 0.2 and Session.is_away(client) and _reserve_state(client) == kept and proxy.global_position.distance_to(frozen_at) < 0.01), 1): return false
+	WorldSync.teleport_player(mine, spot, atan2(flat.x, flat.z))
+	await get_tree().create_timer(0.3).timeout
+	_mark("rs_a_wake")
+	if not await _step("reserve (A): the client back", func() -> bool:
+			return Session.roster.has(client) and not Session.is_away(client) and bool(Session.roster[client].loaded), 60): return false
+	if not await _step("reserve (A): its body visible and an obstacle again, its state kept", func() -> bool:
+			return proxy.visible and proxy.is_obstacle() and proxy.collision_layer == PlayerCharacter.PLAYER_LAYER and _reserve_state(client) == kept, 5): return false
+	await _mark_wait("rs_a_back", 20)
+	var hits_before := on_client.size()
+	var shots := 0
+	while on_client.size() == hits_before and shots < 8:
+		if await _fire_once(me, aim) >= 0:
+			shots += 1
+		await get_tree().create_timer(0.6).timeout
+	if not await _step("reserve (A): the returned client is hit again", func() -> bool: return on_client.size() > hits_before, 3): return false
+
+	# (B) The reservation expires.
+	var removed_before := Economy.removed
+	var money_out := Economy.money(client)
+	_mark("rs_b_go")
+	if not await _step("reserve (B): the client reserved", func() -> bool: return Session.is_away(client), 40): return false
+	if not await _step("reserve (B): its reservation expired: place and character released", func() -> bool:
+			return not Session.roster.has(client) and not WorldSync.players.has(client), 60): return false
+	await get_tree().create_timer(0.3).timeout
+	var gone := (not Economy.wallets.has(client) and Economy.removed == removed_before + money_out and Economy.audit() and not Builds.levels.has(client)
+		and not ScoreLedger.rows.has(client) and not Markers._ammo.has(client) and not Projectiles.histories.has(client)
+		and not Respawns.is_respawning(client) and not Session.excluded.has(client))
+	_log("reserve (B): released; wallet, build, row, ammunition, poses gone %s (%d money removed); not excluded %s" % [str(gone), Economy.removed - removed_before,
+		str(not Session.excluded.has(client))])
+	if not await _step("reserve (B): every state of the expired player gone, the economy audit intact, no exclusion", func() -> bool: return gone, 1): return false
+	_mark("rs_b_wake")
+	var refused := (await _mark_wait("rs_b_refused", 90)).strip_edges()
+	_log("reserve (B): the client's reconnection ended with '%s'" % refused)
+	if not await _step("reserve (B): the expired player's reconnection refused, never readmitted", func() -> bool:
+			return refused != "null" and not Session.roster.has(client) and Session.state == Session.State.ACTIVE, 2): return false
+
+	# (C) Kick with a ball in the air.
+	if Session.return_to_lobby() != "": return false
+	if not await _step("reserve (C): back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY, 20): return false
+	_mark("rs_c_lobby")
+	if not await _step("reserve (C): the client joined the lobby again", func() -> bool:
+			return Session.roster.has(client) and bool(Session.roster[client].ready), 60): return false
+	Session.set_ready(true)
+	if not await _step("all ready", func() -> bool: return Session.all_ready(), 30): return false
+	if Session.start_match() != "": return false
+	if not await _step("reserve (C): the next match live", func() -> bool: return _match_live() and WorldSync.players.has(client), 40): return false
+	_mark("rs_c_fire")
+	if not await _step("reserve (C): the client's ball in the air", func() -> bool:
+			return Projectiles._flights.any(func(f: ProjectileFlight) -> bool: return f.user == client), 20): return false
+	var departed := int(Projectiles.stats.departed_flights)
+	pushes[1] = 0
+	if Session.remove_player(client) != "": return false
+	await get_tree().create_timer(5.0).timeout  # longer than the ball's flight
+	_log("reserve (C): kicked with a ball in the air: departed flights +%d, pushes by it %d, excluded %s" % [int(Projectiles.stats.departed_flights) - departed,
+		pushes[1], str(Session.excluded.has(client))])
+	if not await _step("reserve (C): the kicked player's ball ended without a result or push; place and state gone; excluded", func() -> bool:
+			return (int(Projectiles.stats.departed_flights) == departed + 1 and pushes[1] == 0 and not Projectiles._flights.any(
+				func(f: ProjectileFlight) -> bool: return f.user == client) and not Session.roster.has(client) and not WorldSync.players.has(client)
+				and not Economy.wallets.has(client) and not Builds.levels.has(client) and not Markers._ammo.has(client) and Session.excluded.has(client)
+				and Economy.audit()), 1): return false
+	var retry := (await _mark_wait("rs_c_retry", 60)).strip_edges()
+	if not await _step("reserve (C): the kicked player's join refused during the match", func() -> bool:
+			return retry != "null" and not Session.roster.has(client), 2): return false
+	# In the lobby no late-join rule applies: only the exclusion refuses it.
+	if Session.return_to_lobby() != "": return false
+	if not await _step("reserve (C): back in the lobby", func() -> bool: return Session.state == Session.State.LOBBY, 20): return false
+	_mark("rs_c_lobby2")
+	var retry2 := (await _mark_wait("rs_c_retry2", 60)).strip_edges()
+	_log("reserve (C): the kicked player's join in the lobby ended with '%s'" % retry2)
+	if not await _step("reserve (C): the kicked player's join refused in the lobby by its exclusion", func() -> bool:
+			return retry2.contains("removed") and not Session.roster.has(client) and Session.excluded.has(client), 2): return false
+	if Session.end_session() != "": return false
+	return await _step("back to main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20)
+
+
+func _client_reserve() -> bool:
+	if not await _client_until_active(): return false
+	var me := WorldSync.local_player()
+	me.input.scripted = true
+	var code := await _read_code()
+	# (A) Silent until the host has checked the away body.
+	await _mark_wait("rs_a_go", 60)
+	_reserve_block("rs_a_wake", 90)
+	if not await _step("reserve (A): reconnected", func() -> bool: return Session.state == Session.State.ACTIVE and not Session.recovery.is_active() \
+			and Session.link_up() and WorldSync.local_player() != null, 60): return false
+	_mark("rs_a_back")
+	# (B) Silent past the reservation.
+	await _mark_wait("rs_b_go", 120)
+	_reserve_block("rs_b_wake", 120)
+	if not await _step("reserve (B): the reconnection refused", func() -> bool:
+			return Session.state in [Session.State.FAILED, Session.State.MAIN_MENU] and not Session.recovery.is_active(), 120): return false
+	_log("reserve (B): %s: %s" % [Session.State.keys()[Session.state], Session.last_error])
+	_mark("rs_b_refused", Session.last_error)
+	Session.acknowledge_failure()
+	# (C) Back in the host's lobby (an expired reservation is no exclusion), then kicked with a ball in the air.
+	await _mark_wait("rs_c_lobby", 60)
+	if not await _step("reserve (C): main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20): return false
+	if Session.join_by_code(code) != "": return false
+	if not await _step("reserve (C): joined the lobby again", func() -> bool: return Session.state == Session.State.LOBBY, 60): return false
+	Session.set_ready(true)
+	if not await _step("reserve (C): the next match", func() -> bool: return _match_live() and WorldSync.local_player() != null, 60): return false
+	me = WorldSync.local_player()
+	me.input.scripted = true
+	await _mark_wait("rs_c_fire", 30)
+	var seq := await _fire_once(me, func() -> void:
+		me.pitch = deg_to_rad(SELF_PITCH_DEG))
+	if seq < 0: return false
+	if not await _step("reserve (C): kicked", func() -> bool: return Session.state in [Session.State.FAILED, Session.State.MAIN_MENU], 30): return false
+	_log("reserve (C): %s: %s" % [Session.State.keys()[Session.state], Session.last_error])
+	Session.acknowledge_failure()
+	if not await _step("reserve (C): main menu after the kick", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20): return false
+	var join := Session.join_by_code(code)
+	var refused := join != "" or await _step("reserve (C): the join by the same code refused", func() -> bool:
+			return Session.state in [Session.State.FAILED, Session.State.MAIN_MENU] and Session.last_error != "", 60)
+	_log("reserve (C): rejoin attempt: '%s' / %s: %s" % [join, Session.State.keys()[Session.state], Session.last_error])
+	_mark("rs_c_retry", Session.last_error if join == "" else join)
+	if not refused or Session.state in [Session.State.LOBBY, Session.State.ACTIVE]: return false
+	Session.acknowledge_failure()
+	# Again while the host waits in its lobby: refused by the host's exclusion.
+	await _mark_wait("rs_c_lobby2", 60)
+	if not await _step("reserve (C): main menu", func() -> bool: return Session.state == Session.State.MAIN_MENU, 20): return false
+	join = Session.join_by_code(code)
+	var refused2 := join != "" or await _step("reserve (C): the join in the lobby refused", func() -> bool:
+			return Session.state in [Session.State.FAILED, Session.State.MAIN_MENU] and Session.last_error != "", 60)
+	var why := Session.last_error if join == "" else join
+	_log("reserve (C): join in the lobby: %s: %s" % [Session.State.keys()[Session.state], why])
+	_mark("rs_c_retry2", why)
+	if not refused2 or Session.state in [Session.State.LOBBY, Session.State.ACTIVE]: return false
 	Session.acknowledge_failure()
 	return true
 

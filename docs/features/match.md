@@ -218,6 +218,8 @@ Each peer computes it; nothing extra is sent. A rider's state carries the arena 
 
 **Ends without a respawn:** a new arena (everyone begins a new life there), a match launch or restart, a return to the lobby, a departure from the roster. A reserved (away) player's countdown runs on and it respawns while away.
 
+**Away (PBZ-116, NET-04):** `Respawns._present` also applies the away state at every roster change: a reserved player's character, where it froze, is hidden, no obstacle and no target on every peer (never the local player's own character) until the player is back (recovery.md "Reservation expiry, the away body and kick exclusions").
+
 **Authority and replication:** host-authoritative; `{n serial, u {user: ms left}}` (reliable, at every change; the serial is monotonic for the session, so a restart's clearing is never older than the previous match's messages). Clients keep each end in their own clock; older messages are ignored.
 
 **Recovery:** section `respawns` (SESSION, after `match_arena`).

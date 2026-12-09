@@ -7263,6 +7263,93 @@ func test_match_arena() -> void:
 ## PBZ-053: respawn countdowns: wire form and refusals, the countdown and the life beginning at
 ## the respawn, zero countdown at once, departures and new arenas, clients following and a new host
 ## keeping its own estimate, the HUD line, the developer timing.
+## PBZ-116 (NET-04): a reserved (away) player's frozen body is out of play on every peer (hidden, no
+## obstacle, no target, no bridge trigger) and back in play when the player returns; the local
+## player's own character is never marked away; a departed shooter's balls and ammunition go.
+func test_away_body() -> void:
+	var saved_roster := Session.roster.duplicate(true)
+	var was_host := Session.is_host
+	var was_state := Session.state
+	var saved_players := WorldSync.players.duplicate()
+	var me := Session.local_user_id()
+	Session.roster.clear()
+	Session.roster[me] = {user_id = me, name = "me", order = 0, away = false, loaded = true}
+	Session.roster["ua"] = {user_id = "ua", name = "n-ua", order = 1, away = false, loaded = true}
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	Respawns._reset_state()
+	var root := Node3D.new()
+	add_child(root)
+	var scene := load("res://game/player/player.tscn") as PackedScene
+	var other := scene.instantiate() as PlayerCharacter
+	other.setup("ua", false)
+	root.add_child(other)
+	other.global_position = Vector3(3, 0, 0)
+	var mine := scene.instantiate() as PlayerCharacter
+	mine.setup(me, false)  # the local user's id: never shown away to itself
+	root.add_child(mine)
+	WorldSync.players.clear()
+	WorldSync.players["ua"] = other
+	WorldSync.players[me] = mine
+	await get_tree().process_frame
+	other.grounded = true
+	var feet := func() -> int: return 1 if Collapses._standing_feet().has(other.global_position) else 0  # the away player's feet
+	Respawns._on_roster()
+	Projectiles._record_poses()
+	var before: bool = (Combat.target_present("ua") and other.visible and other.is_obstacle() and other.collision_layer == PlayerCharacter.PLAYER_LAYER
+		and Projectiles.histories.has("ua") and feet.call() == 1)
+	if not before:
+		print("away body (before): present %s visible %s obstacle %s layer %d pose %s feet %d" % [Combat.target_present("ua"), other.visible,
+			other.is_obstacle(), other.collision_layer, Projectiles.histories.has("ua"), feet.call()])
+	Session.roster["ua"].away = true
+	Session.roster[me].away = true
+	Respawns._on_roster()
+	Projectiles._record_poses()
+	var away: bool = (other.away and not other.visible and not other.is_obstacle() and other.collision_layer == 0 and not Combat.target_present("ua")
+		and not Projectiles.histories.has("ua") and feet.call() == 0)
+	var own_kept := not mine.away and mine.visible and mine.is_obstacle()
+	check(before and away and own_kept, "away body: in play %s; away: hidden, no obstacle, no target, no pose, no bridge trigger %s; own character never away %s" % [
+		before, away, own_kept])
+	# Respawning and away together: an obstacle again only when both are over.
+	Respawns.counting["ua"] = Time.get_ticks_msec() + 60000
+	Session.roster["ua"].away = false
+	Respawns._on_roster()
+	var still_respawning := not other.away and other.visible and other.collision_layer == 0 and not other.is_obstacle()
+	Respawns.counting.erase("ua")
+	Respawns._present("ua")
+	Projectiles._record_poses()
+	var back: bool = other.is_obstacle() and other.collision_layer == PlayerCharacter.PLAYER_LAYER and Combat.target_present("ua") and Projectiles.histories.has("ua")
+	check(still_respawning and back, "away body: back while respawning stays no obstacle (%s); back in play after the countdown (%s)" % [still_respawning, back])
+	# A departed shooter: its balls in the air end without a result; its ammunition and clock go.
+	var flight := ProjectileFlight.new()
+	flight.user = "ub"
+	var kept_flight := ProjectileFlight.new()
+	kept_flight.user = "ua"
+	var saved_flights := Projectiles._flights.duplicate()
+	Projectiles._flights.assign([flight, kept_flight])
+	var departed_before := int(Projectiles.stats.departed_flights)
+	var resolved_before := int(Projectiles.stats.resolved)
+	Projectiles._ledgers["ub"] = ShotLedger.new()
+	Projectiles._forget("ub")
+	var balls_gone: bool = (Projectiles._flights.size() == 1 and Projectiles._flights[0].user == "ua" and int(Projectiles.stats.departed_flights) == departed_before + 1
+		and int(Projectiles.stats.resolved) == resolved_before and not Projectiles._ledgers.has("ub"))
+	Projectiles._flights.assign(saved_flights)
+	Markers._ammo["ub"] = MarkerAmmo.new()
+	Markers._clocks["ub"] = ShotClock.new()
+	Markers._forget("ub")
+	var ammo_gone := not Markers._ammo.has("ub") and not Markers._clocks.has("ub")
+	check(balls_gone and ammo_gone, "away body: a departed shooter's balls end without a result (%s), its ammunition and shot clock go (%s)" % [
+		balls_gone, ammo_gone])
+	WorldSync.players.clear()
+	for user: String in saved_players:
+		WorldSync.players[user] = saved_players[user]
+	root.queue_free()
+	Session.roster = saved_roster
+	Session.is_host = was_host
+	Session.state = was_state
+	Respawns._reset_state()
+
+
 func test_respawns() -> void:
 	var R := Respawns
 	var good := {n = 4, u = {"ua": 2500, "ub": 0}, p = {"uc": 1500}}

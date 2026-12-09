@@ -203,7 +203,8 @@ everything (`SessionRecovery.abort`, phase TERMINATED/reset).
 - Classification on the host: a client that announces `_rpc_leaving("leave"/"exit")` before closing is
   released at once ("X left." / "X exited the game."); kicks and votes remove first; anything else is
   unexpected → `_reserve`: roster entry `away = true` (wire flag 16), slot counted, character kept and
-  frozen at its last position, held objects released, voice device holds end, voice from that user
+  frozen at its last position (PBZ-116: hidden and out of play, "Reservation expiry, the away body
+  and kick exclusions" below), held objects released, voice device holds end, voice from that user
   stops, system chat "X lost connection. Their place is kept for 3 minutes." The host expires it after
   `reservation_sec()` (`online/reservation_sec`, default 180; dev override `--reservation-sec=N`,
   clamped 5–3600) → "X did not return; their place was released."
@@ -524,3 +525,31 @@ transfer and a host migration, and complete what is missing.
 - Not covered: a host crash at the last map's finalization (the same late path, unit-tested; PBZ-120 verifies recovery during settlement); real EOS (HUMAN TEST REQUIRED).
 
 **Decisions:** PBZ-115: the timer record counts only time a peer was neither frozen nor paused, so the invariant reads "every phase ran its length while the session was live"; the results last 22 s so the crash at the settlement is noticed during them; the roles are fixed by who took over in (C), because a peer accepting an offer can already be host when its script reaches the next branch.
+
+### Reservation expiry, the away body and kick exclusions (PBZ-116)
+
+The session layer is inherited ("Disconnects, reservations, reconnection" above, administration.md "Host kick and session exclusion"): an unexpected disconnect reserves the place for `online/reservation_sec` (180 s); the reservation then expires and the place is released; a kick or a successful vote kick removes the player at once and excludes its stable id for the rest of the session. PBZ-116 completes what that means for the game:
+
+| Situation | Character | Game state | Return |
+| --- | --- | --- | --- |
+| Reserved (away) | stays where it froze (its return continues from there) but out of play on every peer: hidden, no obstacle, no target, no bridge trigger, no zone occupant, no loot collector; its respawn countdown and protection run on | kept: money, build, ammunition, score rows, team, aura; a participant of the round's rewards and of its team's shared income; never holds the shop or an arena load | readmitted with everything kept; back in play at once |
+| Reservation expired | removed | released: wallet (counted in `Economy.removed`, so the audit holds), build, score row (its team keeps the points), ammunition and shot clock, poses, chains, countdown and protection, aura; no longer a reward or shared-income recipient; its balls in the air end without a result | refused while the match runs (no late join); allowed into the lobby again, as a new player of the next match |
+| Kicked or voted out | removed | as an expired reservation | refused for the rest of the session (`Session.excluded`, kept through host changes); EOS also blocks the lobby |
+
+**Completed (PBZ-116):**
+- **The away body is out of play.** The frozen body of a reserved player remained a full target: other players' balls hit it, built chains on it, scored and could eliminate it, while its knockback was refused, so it could be farmed for points without moving. `PlayerCharacter.set_away` (applied by `Respawns` with the other out-of-play states at every roster change, never to the local player's own character) hides it and removes it as an obstacle; Projectiles keeps no pose of an away player (balls pass through) and `Combat.target_present` treats it as absent; Collapses ignores its feet. Objectives and LootPickups already excluded away players.
+- **A departed shooter's balls end without a result.** When a player leaves the roster (left, expired, kicked) its balls in the air kept flying on the host: they could still push players, and their result records named the shooter by a join order no longer in the roster (order 0 is another player). `Projectiles._forget` ends them silently (`stats.departed_flights`) and drops the player's ledger, poses and fire delays; `Combat._on_impact` ignores a shooter no longer in the roster; `Markers._forget` drops its ammunition and shot clock. Clients' drawn balls end on their own (geometry or lifetime).
+
+**Tests:**
+- Unit `test_away_body`: in play before; away: hidden, no obstacle (layer 0), no target (`Combat.target_present` false, no pose), no bridge trigger; the local player's own character never away; back while still respawning stays no obstacle, back in play after the countdown; a departed shooter's balls end without a result (`departed_flights` +1, nothing resolved) and its ammunition and shot clock go. Unit suite 175/0.
+- ENet pair `reserve` (`E2E_TIMEOUT=400 bash tests/e2e/run_pair.sh <godot> <dir> host_reserve:client_reserve --provider=enet --reservation-sec=20`; regression `reserve`, ENet only: the client goes silent by stalling its main thread until the host writes a mark). PASS twice (2026-12-08).
+  - (A) away body: reserved with 17.7 s left, its body hidden, no obstacle, no target; two of the host's balls flew through it (no result, no push, no enemy hit); the host stood inside it (0.00 m from where it froze); money 700, build and 5 points kept. Back: visible, an obstacle, its state kept, hit again.
+  - (B) expiry: the client silent past its 20 s reservation: place and character released; wallet (700 into `Economy.removed`, the audit intact), build, score row, ammunition and poses gone; not excluded. Its later reconnection was refused ("This match is in progress and does not allow late joining.") and it was never readmitted.
+  - (C) kick: back in the lobby the expired player joined again (no exclusion) and the next match started; the client fired a ball straight up and the host kicked it while the ball was in the air: the flight ended without a result (`departed_flights` +1), no push by it, place, wallet, build and ammunition gone, excluded. Its join by the same code was refused during the match (the client's own late-join precheck) and again while the host waited in its lobby, by the host's exclusion ("You were removed from this session and cannot rejoin it.").
+- Rerun after the change, unchanged: ENet `respawn` pair, `recovery` and `liferec` groups PASS; `adverse` pair: see STATUS.md "Focused tests".
+- Not covered: real EOS (an EOS kick also blocks the lobby; HUMAN TEST REQUIRED), a vote kick with a ball in the air (the same `remove_player` path), an expiry during a host change (the reservation travels as seconds left, inherited).
+
+**Decisions:** PBZ-116:
+- **Hidden rather than shown frozen:** an intangible figure that balls pass through would read as a bug, and a frozen body on a moving platform would float; nameplates already hid away players. The character stays in the world, where it froze, so the inherited return within `RETURN_TOLERANCE` is unchanged.
+- **One presentation point:** `Respawns._present` already owned the out-of-play states (respawning, protection) on every peer, so the away state joins them instead of a new system; `PlayerCharacter.is_obstacle()` combines respawning and away.
+- **Drop, not resolve, a departed shooter's balls:** a result needs the shooter's roster entry (scoring and its wire order), and pushes by a player who has left would be effects without a player; the visual balls end on their own.

@@ -72,6 +72,10 @@ var rig: CharacterRig
 ## PBZ-053 (Respawns): counting down to a respawn at the assigned spawn: held, not an obstacle for
 ## other characters (no collision layer, no contact push or carry); set on every peer.
 var respawning := false
+## PBZ-116 (Respawns, NET-04): another player's character while that player is reserved (away,
+## disconnected): it stays where it froze (its return continues from there) but is out of play on
+## every peer: hidden, no obstacle (as while respawning) and no target (Projectiles keeps no pose).
+var away := false
 ## PBZ-055 (Respawns): spawn-protected, on every peer; another player's character shows a
 ## translucent shell (placeholder until the art tasks), the owner its HUD line instead.
 var spawn_protected := false
@@ -481,10 +485,26 @@ func set_aura(tier: int) -> void:
 ## through; the world still holds it (its own mask is unchanged).
 func set_respawning(on: bool) -> void:
 	respawning = on
-	collision_layer = 0 if on else PLAYER_LAYER
+	collision_layer = PLAYER_LAYER if is_obstacle() else 0
 	if on:
 		riding = null
 		velocity = Vector3.ZERO
+
+
+## PBZ-116: away (reserved) on every peer: hidden and no obstacle until the player is back.
+func set_away(on: bool) -> void:
+	if away == on:
+		return
+	away = on
+	visible = not on
+	collision_layer = PLAYER_LAYER if is_obstacle() else 0
+	if on:
+		riding = null
+
+
+## Other characters collide with this one, push it and can stand on it (PBZ-053, PBZ-116).
+func is_obstacle() -> bool:
+	return not respawning and not away
 
 
 func is_first_person() -> bool:
@@ -603,8 +623,8 @@ func _update_player_contacts(delta: float) -> void:
 	var best := INF
 	for node in get_tree().get_nodes_in_group(PLAYER_GROUP):
 		var other := node as PlayerCharacter
-		if other == null or other == self or other.respawning:
-			continue  # PBZ-053: a respawning character is no obstacle
+		if other == null or other == self or not other.is_obstacle():
+			continue  # PBZ-053, PBZ-116: a respawning or away character is no obstacle
 		var offset := other.global_position - global_position
 		var flat := Vector2(offset.x, offset.z).length()
 		var other_top := other.global_position.y + other.body_height()

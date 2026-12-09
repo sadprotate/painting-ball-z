@@ -124,7 +124,7 @@ Real EOS delivery: HUMAN TEST REQUIRED.
 - Only an enemy hit continues a chain. `Combat.outcome_of(user, result, present, teammates)` sorts each resolved shot:
   - MISS: a world contact, leaving the arena, expiry, a forced miss (ledger overflow) or a muzzle-blocked shot (it ends on the wall);
   - SELF: the shooter's own volumes (a ball that comes back to it: fired upwards and falling, or through portals, PBZ-102; PBZ-048);
-  - GONE: a player no longer in the match world;
+  - GONE: a player no longer in the match world, still loading the arena, counting down to a respawn or away (PBZ-116: a reserved player's frozen body; `Combat.target_present`), though Projectiles keeps no pose of the last three, so balls pass through them;
   - FRIENDLY: a teammate;
   - ENEMY_HIT: anyone else.
 - Every outcome other than ENEMY_HIT interrupts the shooter's chain completely (`AccuracyChains.interrupt`, both counters to nothing) and is counted (`stats.misses`, `friendly_hits`, `self_hits`, `gone_hits`, `interrupted`). PBZ-055: another player's hit on a spawn-protected player is PROTECTED (`stats.protected_hits`; before the friendly and stale rules), never counted, and its impact never pushes (`stats.protected_impacts`; match.md "Spawn protection"). A chain that existed reports `chain_changed` with zero counts and the outcome.

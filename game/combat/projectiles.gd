@@ -66,7 +66,7 @@ var stats := {records_sent = 0, packets_sent = 0, bytes_sent = 0, records_receiv
 	bad_packets = 0, largest_packet = 0, unknown_shooter = 0, flights_started = 0, flights_overflow = 0,
 	ended_world = 0, ended_out = 0, ended_expired = 0, ended_body = 0, ended_head = 0, muzzle_blocked = 0,
 	resolved = 0, ledger_overflow = 0, results_sent = 0, result_packets = 0, results_received = 0, bad_results = 0,
-	no_clock = 0}
+	no_clock = 0, departed_flights = 0}
 ## Host: user id -> PoseHistory.
 ## PBZ-039: recent one-way delays of each client's fire requests, user id -> [[host ms received,
 ## host ms received - stamp], ...] (at most FIRE_DELAY_SAMPLES, FIRE_DELAY_WINDOW_MS old).
@@ -93,6 +93,7 @@ func _ready() -> void:
 	Session.state_changed.connect(_on_state)
 	Session.host_changed.connect(func(_user: String) -> void: _reset())
 	WorldSync.player_teleported.connect(func(user: String) -> void: histories.erase(user))
+	WorldSync.player_removed.connect(_forget)
 	(func() -> void: MatchArena.arena_replaced.connect(func(_serial: int) -> void: _reset())).call_deferred()  # PBZ-179: balls of the old arena
 
 
@@ -111,6 +112,24 @@ func _reset() -> void:
 func _on_state(state: Session.State) -> void:
 	if state != Session.State.ACTIVE:
 		_reset()
+
+
+## PBZ-116 (NET-04): a player who left the roster (left, reservation expired, kicked): its balls in
+## the air end on the host without a result (no impact, push, score or record naming a departed
+## player); its ledger, poses and fire delays go. Clients' drawn balls end on their own (geometry or
+## lifetime).
+func _forget(user: String) -> void:
+	var kept: Array[ProjectileFlight] = []
+	for flight in _flights:
+		if flight.user == user:
+			stats.departed_flights += 1
+		else:
+			kept.append(flight)
+	_flights = kept
+	_ledgers.erase(user)
+	histories.erase(user)
+	fire_delays.erase(user)
+	_misses_out.erase(user)
 
 
 ## The shooter's view delay in ms: remote players are drawn `interpolation_delay_ms` in the past,
@@ -390,8 +409,8 @@ func _record_poses() -> void:
 	var me := Session.local_user_id()
 	for user: String in WorldSync.players:
 		var player := WorldSync.players[user] as PlayerCharacter
-		if Respawns.is_respawning(user) or not MatchArena.in_play(user):
-			histories.erase(user)  # PBZ-053, PBZ-179: not a target (balls pass through)
+		if Respawns.is_respawning(user) or not MatchArena.in_play(user) or Session.is_away(user):
+			histories.erase(user)  # PBZ-053, PBZ-179, PBZ-116 (away): not a target (balls pass through)
 			continue
 		if not histories.has(user):
 			histories[user] = PoseHistory.new()

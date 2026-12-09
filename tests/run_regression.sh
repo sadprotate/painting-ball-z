@@ -127,6 +127,9 @@ pair protect host_protect:client_protect
 # Batch 06 Tasks 27-28 (ENet only: local stalls, cuts and simulated participants; not EOS evidence).
 if [ "$P" = "enet" ]; then
 	E2E_TIMEOUT=700 pair adverse host_adverse:client_adverse
+	# PBZ-116 (NET-04): the away body, a reservation expiring (the reconnection refused) and a kick with a
+	# ball in the air (the kicked player's join refused); local stalls, so ENet only.
+	E2E_TIMEOUT=400 pair reserve host_reserve:client_reserve --reservation-sec=20
 	E2E_TIMEOUT=420 group capacity host_group client_group,client_group,client_group --e2e-clients=3 --e2e-soak-sec=60 --e2e-walk-sec=6
 	# PBZ-026 (NET-10, NET-12): movement soak under 80 +/- 30 ms lag and 5 % loss; the eight-player
 	# variant is in docs/features/testing_diagnostics.md.

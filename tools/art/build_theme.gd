@@ -11,7 +11,9 @@ extends SceneTree
 ## buttons with a gold edge bar), AccentButton (a screen's primary action, paint-orange) and
 ## StripPanel (small dark strips over the menu backdrop); PBZ-127 adds SideTab (the settings
 ## categories: the selected one gold, like the tabs); PBZ-128 adds RowPanel and RowPanelSelf (the
-## scoreboard's rows; the local player's edged in gold).
+## scoreboard's rows; the local player's edged in gold); PBZ-129 adds ShopRow (the shop's upgrade
+## rows: navy, the selected one gold-edged, readable under light and gold text), PriceLabel (gold
+## prices) and MoneyLabel (the shop's wallet and timer figures).
 
 const OUT := "res://ui/theme/pbz_theme.tres"
 const DISPLAY_FONT := "res://ui/theme/fonts/pbz_display.ttf"
@@ -94,6 +96,7 @@ func _labels(t: Theme, display: Font) -> void:
 		TitleLabel = [display, 56, GOLD, 12, Vector2(4, 5)],
 		HeaderLabel = [display, 30, GOLD, 8, Vector2(3, 3)],
 		SectionLabel = [display, 22, CYAN, 6, Vector2.ZERO],
+		MoneyLabel = [display, 30, GOLD, 6, Vector2(2, 2)],  # PBZ-129: the shop's wallet and timer
 	}
 	for name: String in variations:
 		var v: Array = variations[name]
@@ -114,6 +117,9 @@ func _labels(t: Theme, display: Font) -> void:
 	t.set_type_variation("FeedbackLabel", "Label")
 	t.set_color("font_color", "FeedbackLabel", TEXT)
 	t.set_font_size("font_size", "FeedbackLabel", 16)
+	t.set_type_variation("PriceLabel", "Label")  # PBZ-129: affordable prices
+	t.set_color("font_color", "PriceLabel", GOLD)
+	t.set_font_size("font_size", "PriceLabel", 18)
 	t.set_type_variation("HudLabel", "Label")
 	t.set_color("font_color", "HudLabel", TEXT)
 	t.set_color("font_outline_color", "HudLabel", Color(INK, 0.9))
@@ -198,6 +204,20 @@ func _buttons(t: Theme, display: Font) -> void:
 	t.set_color("font_hover_color", "SideTab", TEXT)
 	for color: String in ["font_pressed_color", "font_hover_pressed_color"]:
 		t.set_color(color, "SideTab", INK)
+	# PBZ-129: shop upgrade rows (toggle buttons in a group whose labels are child Labels, so every
+	# state keeps a navy background): the selected row gold-edged, hover lighter.
+	t.set_type_variation("ShopRow", "Button")
+	var row_normal := box(NAVY_DEEP, BLUE_EDGE, 1, 8, Vector4(14, 4, 14, 4))
+	var row_hover := box(NAVY_LIGHT, GOLD_LIGHT, 2, 8, Vector4(14, 4, 14, 4))
+	var row_selected := box(NAVY_LIGHT, GOLD, 3, 8, Vector4(14, 4, 14, 4))
+	t.set_stylebox("normal", "ShopRow", row_normal)
+	t.set_stylebox("hover", "ShopRow", row_hover)
+	t.set_stylebox("pressed", "ShopRow", row_selected)
+	t.set_stylebox("hover_pressed", "ShopRow", row_selected)
+	t.set_stylebox("disabled", "ShopRow", row_normal)
+	t.set_stylebox("focus", "ShopRow", focus_ring(8))
+	for color: String in ["font_color", "font_hover_color", "font_focus_color", "font_pressed_color", "font_hover_pressed_color"]:
+		t.set_color(color, "ShopRow", TEXT)
 	# Values (resolutions, devices, names) keep the body font: it has every symbol.
 	_button_styles(t, "OptionButton", 0.0)
 	t.set_color("font_hover_color", "OptionButton", INK)

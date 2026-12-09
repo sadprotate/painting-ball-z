@@ -140,7 +140,7 @@ In the endless arena (match.md "Endless arena") `Economy.frozen()` is true: `_tr
 
 **Wire and recovery:** section `shop` (session scope, after `session` and `match_phases`): `{p shop phase serial, r PackedStringArray ready users}` (validated: serial in range, at most 16 unique plausible user ids, no set without a shop; 368 bytes with eight players). A new host keeps the set only if it belongs to the restored shop phase; a host without this shop's set starts it at the first request. Reconnecting clients receive it with the other sections.
 
-**Presentation:** placeholder suffix on the phase line during the shop (`ready_text()`, until the shop UI of PBZ-129): "Shop · next round in 1:23 · ready 1 of 3 · not ready"; F3 "Shop: open · ready 1/3 (phase N, N changes, N refused) · …"; log `[shop] <name> is ready (1 of 3).` and `[match] Shop ended early with 71.2 s left: every player is ready.` The Ready action itself is part of the shop panel (PBZ-129); until then, the shop ends at its timer in manual play.
+**Presentation:** the shop panel shows the ready count and the Ready button ("Shop panel (PBZ-129)"); the HUD keeps a compact suffix on the phase line during the shop (`ready_text()`): "Shop · next round in 1:23 · ready 1 of 3 · not ready"; F3 "Shop: open · ready 1/3 (phase N, N changes, N refused) · …"; log `[shop] <name> is ready (1 of 3).` and `[match] Shop ended early with 71.2 s left: every player is ready.` The Ready action itself is part of the shop panel (PBZ-129); until then, the shop ends at its timer in manual play.
 
 **Tests:**
 - Unit `test_shop_ready`: only connected roster players and the current shop phase count (stale and future serials, an away and an unknown player refused); a repeat changes nothing; taking ready back; every connected player ready, the away one never holding it; the last player not ready disconnecting leaves everyone ready and its return holds the shop again; replication; a new host keeps the same shop's set and drops another phase's; a host without the set starts it at the first request; a new phase clears it; refused and no early end outside the shop; 10 malformed forms refused; 368 bytes.
@@ -151,6 +151,34 @@ In the endless arena (match.md "Endless arena") `Economy.frozen()` is true: `_tr
 - The ready request names the shop phase's serial instead of a request sequence: late and replayed messages can never ready the next shop.
 - The host polls the condition every frame (at most eight players) rather than reacting to each event, so disconnects, host changes and simultaneous requests need no separate paths.
 - Ready is a declaration, not a lock: purchases stay open until the shop ends; nothing requires readying.
+
+## Shop panel (PBZ-129)
+
+**Purpose (GAME.md §8.3, ECO-08, UI-01):** the shop between rounds as a practical categorized screen: balance, the upgrades with their current and next value, level, price, compatibility and bottleneck notes and whether they can be bought; a preview before every purchase (nothing is spent without pressing Buy); the time left and the Ready action; keyboard, mouse and controller.
+
+**Code:** `ShopPanel` (`ui/shop/shop_panel.gd`) and `ShopOffers` (`ui/shop/shop_offers.gd`, pure static functions of the balance catalogue, a build and a wallet: `categories`, `offer`, `value_text`, `note`, `fire_summary`, `anything_affordable`, `money_text`). `App` calls `ShopPanel.sync()` on `MatchPhases.phase_changed` and session state changes: the panel opens by itself when the shop opens (`Shop.is_open()`), on every peer, and closes itself when the phase is no longer SHOP (or the session leaves ACTIVE or the match turns endless). It opens under a menu already open (scoreboard, Match Menu, settings: the overlay's first child), blocks gameplay input and releases the cursor while open (`App.push_modal_panel`), and its Tab opens the scoreboard on top.
+
+**Behaviour:**
+- Header: painted title "Shop" with "Upgrades for the next round (cycle): permanent for this session, no selling or refunds."; Money (`Economy.money`), Time left (`MatchPhases.left_ms`), "Ready n of m" (`Shop.ready_counts`) and the Ready / Not Ready button (`Shop.request_ready_state`; the accent while not ready).
+- Categories (`ShopOffers.CATEGORIES`, SideTab buttons): Marker (marker, hopper capacity, electric hopper, gas tank, compressed air, barrel, reload speed), Movement, Dodge, Knockback; a catalogue entry no category names appears under "Other".
+- Rows (`ShopRow` toggle buttons): name, level ("2/6", "Lv 3" without a limit) and price (gold when affordable, dim when not, "MAX" at the top, "LIMIT" at a technical limit); the reason as tooltip. The Marker category shows the firing summary ("Fires 5/s · Pro marker 8/s · Gravity-fed hopper 5/s (limits the rate)").
+- Preview card for the selected row: level, Now, Next (the value after the purchase from `BalanceConfig`'s derived values, through `Loadout` for equipment), Price, the compatibility note and why it cannot be bought (not enough money with the amount missing, highest level, technical limit, shop closed). Notes: the marker/hopper bottleneck (GAME.md §7: "Limited: your gravity-fed hopper feeds only 5/s, so you fire 5/s, not 8/s…", "Needs the Electric Hopper to fire faster than 5/s…"), what the electric hopper lifts, that a bigger hopper reloads slower (now and after), that conversions keep capacity, sequential charges, no limit on repeatable statistics, resistance never immunity.
+- Selecting (focus, hover click) only previews. Buy ("Buy for $120", accent) sends `Shop.request_purchase`; Buy stays disabled until the host's answer (`Shop.purchase_result`; retry allowed after 3 s without an answer). Accepted: "Bought Marker: Rapid marker · 3/s.", the notify sound and a bright pulse of the wallet and the row (`UIKit.flash`); refused: "Marker not bought: <reason>" and the error sound. The host decides as before (progression.md "Purchases").
+- A hint line: when nothing is affordable, "Nothing more you can afford: press Ready whenever you like."; always "Tab: scoreboard · Buying stays possible after Ready until the shop ends."
+- Focus: the first upgrade focused on opening; left from a row goes to its category, right to Buy; left from Buy back to the selected row; pressing a category switches it and focuses its selected row; pressing a row moves the focus to Buy.
+
+**Authority and recovery:** none of its own: it reads the replicated `Economy`, `Builds`, `Shop` and `MatchPhases` state and sends only the existing requests; after a host change it shows the new host's state (a purchase without an answer can be retried after 3 s; a repeated request is refused NOT_NEXT_LEVEL without charge).
+
+**Tests:**
+- Unit `test_shop_panel`: categories cover the catalogue once, an unknown entry under Other; offers (too expensive with the missing amount and preview, buyable, highest level, technical limit); the bottleneck and compatibility notes; money text; the panel in a shop phase with this peer the host: tabs, rows, firing summary, wallet, ready count, the first upgrade focused with Buy beside it in the focus chain, selecting spends nothing, Buy disabled when unaffordable, Buy spends exactly the price and raises one level with feedback, Ready toggles, category switch, fits 1152 × 648, closes when the phase ends, no colours of its own.
+- `shop_ui_probe` (headless, ENet, solo development match): no panel during combat or the results; the panel opens with the shop phase and blocks gameplay input; the paid wallet shown; selecting spends nothing; Buy through the panel spends exactly the price and raises one level; Tab opens and closes the scoreboard over the shop; Ready ends the shop at once and the panel closes; round 2 plays with the bought level.
+- `ui_layout_probe`: "shop" and "scoreboard over the shop" inside the window at all 7 window shapes.
+- A client's purchase through the panel uses the same `Shop.request_purchase` path the ENet `phases` duel verifies; look and feel in a real match with friends and controllers: HUMAN TEST REQUIRED.
+
+**Decisions:** PBZ-129:
+- Categorized panels with a preview card rather than a skill tree (GAME.md §8.3 leaves the choice to Opus): one screen, every upgrade two presses away, the effect always shown before buying.
+- The bottleneck is explained, not enforced: purchases stay independent (BALANCE.md §5); the shop says when the hopper limits the marker and what fixes it.
+- The panel opens by itself because players cannot move during the shop phase; it has no Close button: Ready is the way out, and the Match Menu and scoreboard open over it.
 
 ## Purchases (PBZ-066)
 
@@ -168,7 +196,7 @@ In the endless arena (match.md "Endless arena") `Economy.frozen()` is true: `_tr
 
 **Wire and size:** economy section field `q` PackedInt32Array [user index, upgrade id, level]* (validated: multiple of three, known buyer index once, known upgrade other than NONE, level at least 1). The whole economy section with every record in use (eight players, wallets, rewards, a full claims bitset, four fighter buckets and a purchase record each, ten cursors) is 1080 bytes, inside the 1106-byte budget (1170 minus 64 bytes of RPC headroom); any further field must keep that bound (buckets are empty during the shop, records could be cleared at the next round if room is needed).
 
-**Presentation:** the shop panel (prices, current and next values, the Ready action) is PBZ-129; F3 shows "purchases N (completed N)" in the economy line.
+**Presentation:** the shop panel ("Shop panel (PBZ-129)"): prices, current and next values, notes and the purchase feedback; F3 shows "purchases N (completed N)" in the economy line.
 
 **Tests:**
 - Unit `test_purchases`: one accepted request takes exactly its price and raises exactly one level; a repeated message and a skipped tier refused without charge (ECO-07); the third jump is the limit, a fourth refused without charge (ECO-10); unaffordable, unknown, NONE, negative and outsider requests change no wallet or build (EQ-11); refused in combat, results, overview, cycle end, without a match, outside a live match and for an away player; the host's own request answers through `purchase_result`; spending counted by the audit; no sell or refund entry; a new host completes a charged purchase its builds missed, once, without charging again; records replicate; 8 malformed forms refused; 1080 bytes.

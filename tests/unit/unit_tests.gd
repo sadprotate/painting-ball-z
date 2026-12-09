@@ -14279,3 +14279,128 @@ func test_scoreboard() -> void:
 	Groups.teams = saved.teams
 	Groups.config.teams_enabled = saved.enabled
 	Groups.config.color_override = saved.override
+
+
+## PBZ-129 (GAME.md 8.3, ECO-08, UI-01): the shop. ShopOffers: categories cover the catalogue once
+## (an unknown entry goes to "Other"); an offer's level, current and next value, price, state and
+## reason (buyable, too expensive, highest level, technical limit); the marker and hopper
+## bottleneck and the compatibility notes; money text. ShopPanel in a shop phase (this peer the
+## host, a real purchase through Shop): categories as SideTabs, rows with level and price, the
+## firing summary, selecting previews without spending, Buy disabled when unaffordable, Buy
+## spends exactly the price and raises one level with feedback, Ready toggles the shop's ready
+## set, the focus chain row -> Buy -> row, closing when the phase ends, no colours of its own.
+func test_shop_panel() -> void:
+	var U := BalanceIds.Upgrade
+	var b := Balance.active()
+	var cats := ShopOffers.categories(b)
+	var covered := {}
+	var duplicate := false
+	for c: Dictionary in cats:
+		for id: int in c.ids:
+			duplicate = duplicate or covered.has(id)
+			covered[id] = true
+	var extra := BalanceConfig.new()
+	extra.upgrades.append(UpgradeSpec.make(99 as BalanceIds.Upgrade, &"unit_extra", "Unit Extra", 50, 3, 0.1))
+	var extra_cats := ShopOffers.categories(extra)
+	var last: Dictionary = extra_cats[extra_cats.size() - 1]
+	check(cats.size() == 4 and cats[0].title == "Marker" and cats[0].ids.size() == 7 and covered.size() == b.upgrades.size() and not duplicate
+		and last.title == "Other" and last.ids.size() == 1 and last.ids[0] == 99,
+		"shop offers: four categories cover the catalogue once (%d of %d), an unknown entry under Other" % [covered.size(), b.upgrades.size()])
+	var price := b.next_price(U.MARKER_TIER, 0)
+	var poor := ShopOffers.offer(U.MARKER_TIER, {}, price - 20, b)
+	var buy := ShopOffers.offer(U.MOVE_SPEED, {}, 10000, b)
+	var top := ShopOffers.offer(U.ELECTRIC_FEED, {U.ELECTRIC_FEED: 1}, 10000, b)
+	var limit := ShopOffers.offer(U.MOVE_SPEED, {U.MOVE_SPEED: 100000}, 1 << 40, b)
+	check(poor.state == ShopOffers.State.POOR and poor.price == price and poor.reason == "Not enough money: $20 more needed." and poor.level_text == "Level 0 of 6"
+		and poor.current == "%s marker · 1/s" % Loadout.MARKER_NAMES[0] and poor.next == "%s marker · 3/s" % Loadout.MARKER_NAMES[1],
+		"shop offers: too expensive shows the price, the missing money and the preview (%s -> %s; %s)" % [poor.current, poor.next, poor.reason])
+	check(buy.state == ShopOffers.State.BUY and buy.reason == "" and buy.next != buy.current and buy.level_text == "Level 0" and "No level limit" in buy.note
+		and top.state == ShopOffers.State.MAX and top.next == "" and top.price == -1 and top.reason == "Highest level reached."
+		and limit.state == ShopOffers.State.LIMIT and limit.reason != "",
+		"shop offers: buyable (%s -> %s), highest level, technical limit (%s)" % [buy.current, buy.next, limit.reason])
+	var limited := ShopOffers.note(U.MARKER_TIER, {U.MARKER_TIER: 3}, b)
+	var freed := ShopOffers.note(U.MARKER_TIER, {U.MARKER_TIER: 3, U.ELECTRIC_FEED: 1}, b)
+	var needs := ShopOffers.note(U.MARKER_TIER, {U.MARKER_TIER: 2}, b)
+	var lift := ShopOffers.note(U.ELECTRIC_FEED, {U.MARKER_TIER: 3}, b)
+	check(limited.begins_with("Limited: your gravity-fed hopper feeds only 5/s, so you fire 5/s, not 8/s.") and not freed.begins_with("Limited")
+		and needs.begins_with("Needs the Electric Hopper to fire faster than 5/s") and "lifts the limit" in lift
+		and ShopOffers.fire_summary({U.MARKER_TIER: 3}, b).ends_with("(limits the rate)") and not "limits" in ShopOffers.fire_summary({U.MARKER_TIER: 3, U.ELECTRIC_FEED: 1}, b)
+		and "reloads slower" in ShopOffers.note(U.HOPPER_CAPACITY, {}, b) and "Keeps the tank size" in ShopOffers.note(U.COMPRESSED_AIR, {}, b),
+		"shop offers: the hopper bottleneck and compatibility notes (%s | %s)" % [limited, needs])
+	check(ShopOffers.money_text(0) == "$0" and ShopOffers.money_text(1240) == "$1,240" and ShopOffers.money_text(1234567) == "$1,234,567"
+		and ShopOffers.money_text(-50) == "-$50" and not ShopOffers.anything_affordable({}, 0, b) and ShopOffers.anything_affordable({}, 80, b),
+		"shop offers: money text and the affordable test")
+	# The panel in a shop phase, this peer the host.
+	var saved := {roster = Session.roster.duplicate(true), state = Session.state, host = Session.is_host, phase = MatchPhases.machine.phase,
+		user = Online.provider.local_user_id}
+	Online.provider.local_user_id = "ua"
+	Session.roster.clear()
+	Session.roster["ua"] = {user_id = "ua", name = "Me", order = 0, host = true}
+	Session.roster["ub"] = {user_id = "ub", name = "Other", order = 1}
+	Session.is_host = true
+	Session.state = Session.State.ACTIVE
+	Builds.reset()
+	Economy._reset_state()
+	Shop._reset_state()
+	MatchPhases.machine.phase = PhaseMachine.Phase.SHOP
+	Shop.ready_phase = MatchPhases.machine.serial
+	Economy.host_credit("ua", price + 30)
+	var holder := Control.new()
+	holder.size = Vector2(1152, 648)
+	add_child(holder)
+	var panel := ShopPanel.new()
+	holder.add_child(panel)
+	await get_tree().create_timer(0.5).timeout
+	var row: Dictionary = panel._rows.get(int(U.MARKER_TIER), {})
+	check(panel._tabs.size() == 4 and panel._tabs[0].button_pressed and panel._tabs[0].theme_type_variation == &"SideTab" and panel._rows.size() == 7
+		and panel._fire.visible and panel._fire.text.begins_with("Fires 1/s") and (row.level as Label).text == "0/6"
+		and (row.price as Label).text == ShopOffers.money_text(price) and (row.price as Label).theme_type_variation == &"PriceLabel"
+		and panel._money.text == ShopOffers.money_text(price + 30) and panel._ready_count.text == "Ready 0 of 2",
+		"shop panel: categories, rows with level and price, firing summary, wallet, ready count (%s · %s)" % [panel._money.text, panel._ready_count.text])
+	var focused := get_viewport().gui_get_focus_owner()
+	check(focused == row.button and panel._selected == U.MARKER_TIER and not panel._buy.disabled and panel._buy.text == "Buy for %s" % ShopOffers.money_text(price)
+		and (row.button as Button).focus_neighbor_right == (row.button as Button).get_path_to(panel._buy) and panel._buy.focus_neighbor_left == panel._buy.get_path_to(row.button),
+		"shop panel: the first upgrade focused and previewed, Buy beside it in the focus chain (%s)" % panel._buy.text)
+	panel.select(U.ELECTRIC_FEED)
+	await get_tree().process_frame
+	var electric_price := b.next_price(U.ELECTRIC_FEED, 0)
+	check(panel._buy.disabled and panel._detail_reason.text.begins_with("Not enough money") and Economy.money("ua") == price + 30
+		and ((panel._rows[int(U.ELECTRIC_FEED)].price as Label).theme_type_variation == &"DimLabel") and electric_price > price + 30,
+		"shop panel: selecting previews without spending; an unaffordable upgrade cannot be bought (%s)" % panel._detail_reason.text)
+	panel.select(U.MARKER_TIER)
+	panel._buy.pressed.emit()
+	await get_tree().process_frame
+	check(Economy.money("ua") == 30 and Builds.level_of("ua", U.MARKER_TIER) == 1 and panel._status.text.begins_with("Bought Marker:")
+		and (row.level as Label).text == "1/6" and panel._fire.text.begins_with("Fires 3/s") and panel._pending == -1,
+		"shop panel: Buy spends exactly the price and raises one level, with feedback (%s)" % panel._status.text)
+	panel._ready_button.pressed.emit()
+	await get_tree().process_frame
+	var readied := Shop.is_ready() and panel._ready_button.text == "Not Ready" and panel._ready_count.text == "Ready 1 of 2"
+	panel._ready_button.pressed.emit()
+	await get_tree().process_frame
+	check(readied and not Shop.is_ready() and panel._ready_button.text == "Ready" and panel._ready_button.theme_type_variation == &"AccentButton",
+		"shop panel: Ready toggles this player's ready state")
+	panel._tabs[2].pressed.emit()
+	await get_tree().process_frame
+	check(panel._category == 2 and not panel._fire.visible and panel._rows.has(int(U.DODGE_CHARGES)) and panel._tabs[2].button_pressed,
+		"shop panel: switching category")
+	var area := Rect2(holder.global_position, holder.size)
+	var window := (panel._list.get_parent().get_parent().get_parent() as Control)
+	check(area.encloses(window.get_global_rect()), "shop panel: fits 1152 x 648 (%s)" % window.get_global_rect())
+	MatchPhases.machine.phase = PhaseMachine.Phase.LOADING
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var source := FileAccess.get_file_as_string("res://ui/shop/shop_panel.gd")
+	check(not is_instance_valid(panel) or panel.is_queued_for_deletion(), "shop panel: closes when the shop phase ends")
+	check(not "Color(" in source and not "add_theme_color_override" in source and not "add_theme_stylebox_override" in source,
+		"shop panel: no colours of its own (theme only)")
+	holder.queue_free()
+	await get_tree().process_frame
+	Builds.reset()
+	Economy._reset_state()
+	Shop._reset_state()
+	MatchPhases.machine.phase = saved.phase
+	Session.roster = saved.roster
+	Session.state = saved.state
+	Session.is_host = saved.host
+	Online.provider.local_user_id = saved.user

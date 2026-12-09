@@ -131,6 +131,8 @@ godot --headless --path . -s tools/art/build_theme.gd -- --profile=dev8 --provid
 - The 2D backdrop is part of the menu identity now and stays under PBZ-125's live scene (and behind the host, join and lobby screens), so menus never show a flat colour.
 - No reduced-motion option exists; the menu motions are short (≤ 0.45 s) one-time entrances and a slow drift, and nothing flashes.
 
+**Shop (PBZ-129):** progression.md "Shop panel". On the window scrim: painted "Shop" title; the wallet and the time left in `MoneyLabel` (display face, gold, outlined); categories as `SideTab`; upgrade rows as `ShopRow` (navy, a thin blue edge; hover lighter with a light-gold edge; the selected row gold-edged; the labels inside keep light text, so every state stays readable); affordable prices in `PriceLabel` (gold), others dim; the preview card on a `StripPanel`; Buy and Ready accented; a purchase pulses the wallet and the row (`UIKit.flash`, the only brightness tint, kept in the kit); the panel fades in like the other overlays. The rows' text never relies on colour alone: unaffordable rows keep their price and the card says how much is missing; "MAX" and "LIMIT" are words.
+
 **Decisions:** PBZ-128: one panel stays the scoreboard and the management screen (GAME.md: "Tab becomes the scoreboard plus accessible player/team management"); the statistic columns appear only during a match so the lobby list stays short; the round's values are shown with the cycle's in tooltips because the round decides the map winner, and map wins are always the cycle's.
 
 **Decisions:** PBZ-127: the in-match menu keeps its inherited name in the bindings ("Pause Menu") but its title says "Match Menu" and that the match keeps running, since nothing pauses (SES-12).

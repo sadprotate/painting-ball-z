@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`128/177 completed | 72.3% | 0 in progress | 0 blocked | 49 pending | human validation pending: 101 tasks`
+`129/177 completed | 72.9% | 0 in progress | 0 blocked | 48 pending | human validation pending: 102 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 128 | |
+| Completed | 129 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 49 | Includes deferred tasks |
+| Pending (remaining) | 48 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 101 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 102 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 1 | `ui_layout_probe`: the F3 diagnostics panel is taller than the screen at every window shape (7 of 133 checks; found by PBZ-127's first headless run; fixed by PBZ-152, see Known issues) |
-| Overall completion | 72.3% | |
+| Overall completion | 72.9% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M08 |
-| Current task | PBZ-129 |
-| Last completed task | PBZ-128 |
-| Next eligible task | PBZ-129 |
+| Current task | PBZ-130 |
+| Last completed task | PBZ-129 |
+| Next eligible task | PBZ-130 |
 | Latest checkpoint commit | M06 checkpoint (recorded with PBZ-113; regression on `fa1403d`, pushed with PBZ-112 at `ef37335`; Milestones "M06") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -55,11 +55,11 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M05 | Procedural generation foundation | 20 | 20 | 100.0% |
 | M06 | Hazards, portals and objectives | 19 | 19 | 100.0% |
 | M07 | Multiplayer recovery and integration | 12 | 12 | 100.0% |
-| M08 | Presentation, art and interface | 21 | 4 | 19.0% |
+| M08 | Presentation, art and interface | 21 | 5 | 23.8% |
 | M09 | Audio and effects | 8 | 0 | 0.0% |
 | M10 | Developer tools and performance | 12 | 0 | 0.0% |
 | M11 | Final integration and delivery | 12 | 0 | 0.0% |
-| **Total** | | **177** | **128** | **72.3%** |
+| **Total** | | **177** | **129** | **72.9%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -204,8 +204,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-124 | M08 | PBZ-123 | UI-01 | completed | Logo (owner's Logo.png cleaned, 1280 px transparent), vector icon (six sizes, export .ico), original PBZ Display TTF (58 glyphs) and generated pbz_theme.tres; unit test_pbz_branding PASS (glyphs, transparency, paths, variations, focus ring, WCAG contrast), unit 181/181, compile 278/278; Windows export OK (icon embedded, no concept art), exported smoke exit 0 | `1200b1c` | In-game render of theme, menu logo and boot splash NOT RUN (headless only); look and readability (UI-01): HUMAN TEST REQUIRED |
 | PBZ-126 | M08 | PBZ-124 | UI-01, UI-03 | completed | Main menu (logo + large slanted buttons left, player card, version strip; slide/fade entrance), host, join, progress and lobby reskinned with UIKit title strokes, MainMenuButton/AccentButton/StripPanel, colour chips (roster, team/colour choices), drawn MenuBackdrop; unit test_menu_screens PASS (variations, contrast, chips, no own colours, main-menu layout at 16:9/21:9/4:3, focus, entrance, lobby chips and status colours); unit 182/182, compile 281/281. Headless ui_layout_probe: after the M07 regression (shared ENet port) | `407198d` | In-game render of the reskinned screens NOT RUN (headless only); look, feel and controller use (UI-01, UI-03): HUMAN TEST REQUIRED |
 | PBZ-127 | M08 | PBZ-126 | UI-01, UI-12, SES-12 | completed | Settings (painted title, SideTab categories, Save accented, rows fade in), in-match menu ('Match Menu', match keeps running, Resume accented) and dialogs reskinned; UIKit.scrim; interact binding and voice wording hidden; unit test_settings_and_match_menu PASS, unit 183/183, compile 281/281; menu_live_probe 10/10 (SES-12: timer, physics, no pause, input gated); headless ui_layout_probe 126 PASS, 7 FAIL all F3 diagnostics overflow (pre-existing, open for PBZ-152) | `5ca8097` | In-game render NOT RUN (headless only); look and controller use (UI-01): HUMAN TEST REQUIRED |
-| PBZ-128 | M08 | PBZ-127 | UI-01, NET-08 | completed | Tab panel is the match scoreboard: phase subtitle, team strips, per-player score, kills, ring-outs, headshots, removals and map wins (ScoreLedger, cycle tooltips) beside the team, vote-kick and host controls; rows by team then score, own row gold-edged, skin/team chips; unit test_scoreboard PASS, unit 184/184, compile 281/281; headless ui_layout_probe player management lobby+match PASS in 7 shapes | (this commit) | In-game render NOT RUN (headless only); readability and controller use in a real match (UI-01): HUMAN TEST REQUIRED |
-| PBZ-129 | M08 | PBZ-128 | UI-01, ECO-08 | pending | — | — | — |
+| PBZ-128 | M08 | PBZ-127 | UI-01, NET-08 | completed | Tab panel is the match scoreboard: phase subtitle, team strips, per-player score, kills, ring-outs, headshots, removals and map wins (ScoreLedger, cycle tooltips) beside the team, vote-kick and host controls; rows by team then score, own row gold-edged, skin/team chips; unit test_scoreboard PASS, unit 184/184, compile 281/281; headless ui_layout_probe player management lobby+match PASS in 7 shapes | `6ce69d1` | In-game render NOT RUN (headless only); readability and controller use in a real match (UI-01): HUMAN TEST REQUIRED |
+| PBZ-129 | M08 | PBZ-128 | UI-01, ECO-08 | completed | Categorized shop panel (Marker/Movement/Dodge/Knockback) opening with the shop phase: wallet, time left, Ready, rows with level and price, preview card (now/next/price/notes/reason), marker-hopper bottleneck notes, explicit Buy with host answer feedback; unit test_shop_panel PASS, unit 185/185, compile 283/283; shop_ui_probe 12/12 (real solo ENet match: buy, Tab, Ready ends shop); ui_layout_probe shop PASS in 7 shapes | (this commit) | In-game render NOT RUN (headless only); shop usability with keyboard, mouse and controller in a real multiplayer match (UI-01, ECO-08): HUMAN TEST REQUIRED |
 | PBZ-130 | M08 | PBZ-129 | UI-04 | pending | — | — | — |
 | PBZ-131 | M08 | PBZ-130 | UI-05 | pending | — | — | — |
 | PBZ-132 | M08 | PBZ-131 | UI-07 | pending | — | — | — |
@@ -404,6 +404,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-124 | UI-01 | Logo (owner's `Logo.png` cleaned to 1280 px with transparency), icon (vector-drawn, six sizes, `.ico` in the export preset), original typeface PBZ Display (TrueType written by script, 58 glyphs) and the shared theme (`pbz_theme.tres` built by script). Unit `test_pbz_branding` PASS (characters, transparency, paths outside `concept_art/`, type variations, focus ring, WCAG contrast); unit 181/181, compile 278/278. Windows export OK: six icon images inside `PBZ.exe`, pack without concept art or the MFT theme, exported smoke exit 0. In-game render of the theme, logo and boot splash NOT RUN (headless only). |
 | PBZ-127 | UI-01, UI-12, SES-12 | Unit `test_settings_and_match_menu` PASS (SideTab contrast in every state; settings painted title, one SideTab per category with only the open one pressed, Save accented, rows faded in, switching; match menu title and accented, focused Resume; no own colours in settings, match menu, dialogs; `interact` not listed but still bound; no voice or microphone wording in visible settings; Voice hidden); unit 183/183, compile 281/281. `menu_live_probe` (headless, ENet) 10/10 PASS: with the in-match menu and settings open for 3 s the tree is not paused, time scale 1, the round timer counted 3002 ms in 3002 ms, physics 180/180 steps, match live, input blocked, allowed again after closing. Headless `ui_layout_probe` (first headless run; 7 window shapes): every screen including the reskinned main menu, settings categories, exit dialog, host, join, loading, lobby, player management and match HUD PASS (126 checks); 7 FAIL, all the F3 diagnostics panel taller than the screen (pre-existing; open, PBZ-152). In-game render NOT RUN (headless only). |
 | PBZ-128 | UI-01, NET-08 | Unit `test_scoreboard` PASS (title and phase subtitle, team strips with round points, map wins (singular) and cycle points, rows by team then score, the local row `RowPanelSelf`, score, kills, ring-outs and map wins from `ScoreLedger` with cycle tooltips, headings aligned over their values, skin and team chips, fits 1152 × 648, every management control in the focus chain, focus back on Close after a rebuild, the plain Players list outside a match, no colours of its own); `management_controller` PASS unchanged; unit 184/184, compile 281/281. Headless `ui_layout_probe`: player management in the lobby and in a match PASS in all 7 window shapes; the 7 F3 diagnostics failures unchanged (open, PBZ-152). In-game render NOT RUN (headless only). |
+| PBZ-129 | UI-01, ECO-08 | Unit `test_shop_panel` PASS (categories cover the catalogue once, Other for unknown entries; offers too expensive / buyable / highest level / technical limit with previews and reasons; bottleneck and compatibility notes; money text; the panel in a host shop phase: tabs, rows, firing summary, wallet, ready count, focus chain row ↔ Buy, selecting spends nothing, Buy disabled when unaffordable, Buy spends exactly the price and raises one level with feedback, Ready toggles, category switch, fits 1152 × 648, closes with the phase, no colours of its own); unit 185/185, compile 283/283. New `shop_ui_probe` (headless, ENet, solo development match) 12/12 PASS: no panel in combat or results, opens with the shop phase and blocks gameplay input, paid wallet shown, select spends nothing, Buy spends $80 and raises one level, Tab opens and closes the scoreboard over it, Ready ends the shop at once, the panel closes, round 2 has the level. `ui_layout_probe`: shop and scoreboard over the shop PASS at all 7 window shapes (F3 7 FAIL unchanged, PBZ-152). Clients use the same `Shop.request_purchase` path as the ENet `phases` duel. In-game render NOT RUN (headless only). |
 
 ## Technical decisions
 
@@ -539,6 +540,7 @@ Run decisions are recorded here with their task ID; feature-level detail goes in
 | PBZ-126 | Colour chips (16 px, dark border, beside the name) replace MFT's archived grayscale rule in the lobby roster and team/colour choices. A drawn 2D sky backdrop (`MenuBackdrop`) sits under every out-of-match screen and later under PBZ-125's live scene. The big-button variation is `MainMenuButton` because `MenuButton` is a Godot class (its styles would have reached the lobby's Invite… menus). The palette moved to `UIPalette` (`ui/theme/ui_palette.gd`), read by the theme script and the screens. `ui_layout_probe` runs headless (root viewport sizes) so layouts are checked without a window. |
 | PBZ-127 | Hidden as unsupported: the `interact` binding (no interaction key in Painting Ball Z; still bound for the template fixtures) and the voice/microphone wording of two audio help texts; other visible settings were checked to be applied. The in-match menu is titled "Match Menu" and says the match keeps running (nothing pauses: SES-12 measured by the new headless `menu_live_probe`). One `UIKit.scrim` dim layer for overlays. The F3 diagnostics overflow found by the first headless layout run is left to PBZ-152, whose task is to rework the F3 content. |
 | PBZ-128 | The Tab panel stays one screen: scoreboard and player/team management together (GAME.md §14). Statistic columns only during a match (the lobby list stays short); this map's values with the cycle's in tooltips (the map decides the round winner), map wins always the cycle's; rows by team then score. The panel reads the replicated `ScoreLedger` only: no new state, message or recovery section. |
+| PBZ-129 | Shop as categorized panels (Marker, Movement, Dodge, Knockback; Other for unlisted entries) with a preview card and an explicit Buy, rather than a skill tree (GAME.md §8.3 leaves the choice open). The marker/hopper bottleneck is explained in notes and the firing summary, not enforced (BALANCE.md §5 keeps purchases independent). The panel opens by itself with the shop phase on every peer (players cannot move then) and has no Close: Ready ends it, the Match Menu and scoreboard open over it. |
 
 ## Outstanding questions
 

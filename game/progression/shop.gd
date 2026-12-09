@@ -279,7 +279,7 @@ func is_ready() -> bool:
 	return ready_users.has(Session.local_user_id())
 
 
-## Placeholder HUD suffix during the shop (until PBZ-129): " · ready 1 of 3 · you are ready", "".
+## Compact HUD suffix during the shop (the shop panel, PBZ-129, shows the same): " · ready 1 of 3 · you are ready", "".
 func ready_text() -> String:
 	if MatchPhases.phase() != PhaseMachine.Phase.SHOP or not Session.is_in_session():
 		return ""

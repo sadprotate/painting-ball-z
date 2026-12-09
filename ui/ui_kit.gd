@@ -23,6 +23,9 @@ const REVEAL_SEC := 0.22
 ## through, settings and dialogs dim more.
 const SCRIM_MENU := 0.5
 const SCRIM_WINDOW := 0.62
+## PBZ-129: a short bright pulse confirming a change (shop purchases): modulate, back to white.
+const FLASH_TINT := Color(1.8, 1.8, 1.5)
+const FLASH_SEC := 0.45
 
 
 ## A rebindable action that closes a menu (pause_menu, interact, player_management). Menus read it
@@ -159,6 +162,14 @@ static func reveal(host: Node, controls: Array, step: float = REVEAL_STEP) -> Tw
 	for i in items.size():
 		items[i].modulate.a = 0.0
 		tween.tween_property(items[i], "modulate:a", 1.0, REVEAL_SEC).set_delay(i * step)
+	return tween
+
+
+## A short bright pulse of `control` (PBZ-129: purchase feedback); the returned tween runs on `control`.
+static func flash(control: CanvasItem) -> Tween:
+	control.modulate = FLASH_TINT
+	var tween := control.create_tween()
+	tween.tween_property(control, "modulate", Color.WHITE, FLASH_SEC).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	return tween
 
 

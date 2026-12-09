@@ -75,6 +75,8 @@ func _ready() -> void:
 	Session.recovery_node.transfer_offered.connect(_on_transfer_offered)
 	Session.recovery_node.transfer_finished.connect(func(_ok: bool, text: String) -> void: Session.local_notice(text))
 	Session.state_changed.connect(_on_session_state)
+	Session.state_changed.connect(func(_s: Session.State) -> void: ShopPanel.sync())
+	MatchPhases.phase_changed.connect(func(_p: PhaseMachine.Phase, _q: PhaseMachine.Phase) -> void: ShopPanel.sync())  # PBZ-129
 	MatchArena.arena_requested.connect(_on_arena_requested)
 	MatchArena.arena_changed.connect(_on_arena_known)
 	_on_session_state(Session.state)

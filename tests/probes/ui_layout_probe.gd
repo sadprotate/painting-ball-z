@@ -114,6 +114,21 @@ func _screens(size_label: String) -> void:
 	await _wait(0.3)
 	_check_all(size_label, "player management (match)")
 	app._close_player_panel()
+	# PBZ-129: the shop panel. The probe's round lasts an hour, so the phase is set to the shop for
+	# this check only (the panel reads it; nothing else runs in that time) and put back.
+	var phase := MatchPhases.machine.phase
+	MatchPhases.machine.phase = PhaseMachine.Phase.SHOP
+	ShopPanel.open()
+	await _wait(0.5)
+	_check_all(size_label, "shop")
+	app.open_player_panel()
+	await _wait(0.3)
+	_check_all(size_label, "scoreboard over the shop")
+	app._close_player_panel()
+	if ShopPanel.is_open():
+		ShopPanel.current().close()
+	await _wait(0.1)
+	MatchPhases.machine.phase = phase
 	Session.leave()
 	await _until(func() -> bool: return Session.state == Session.State.MAIN_MENU, 15.0)
 	await _wait(0.3)

@@ -6,7 +6,7 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 | Item | Value |
 | --- | --- |
-| Run | **Autonomous Run 01 — in progress** (started 2026-12-07; paused by the owner on 2026-12-08 for a PC restart during PBZ-119, resumed on the owner's instruction the same day) |
+| Run | **Autonomous Run 01 — implementation complete and delivered 2026-12-09; stopped at the delivery boundary, awaiting the owner's review and human acceptance (no pull request, no merge)** (started 2026-12-07; paused by the owner on 2026-12-08 for a PC restart during PBZ-119, resumed on the owner's instruction the same day) |
 | Authorization reference | Owner's master authorization for Autonomous Run 01 (2026-12-07), saved verbatim in `docs/run/PROMPT.md` |
 | Run branch | `PBZ-01-PG`, created 2026-12-07 from clean synchronized `main` at `f4b4fd0` |
 | Baseline | MFT v1.1.0, tag `v1.1.0`, commit `52fa40c8089f4ad6f9e54eff139c0285d5ea635a`, protocol 5; plus the PBZ-00 initialization (merged into `main`: PRs #1–#3, last merge `f4b4fd0`) |
@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`176/177 completed | 99.4% | 0 in progress | 0 blocked | 1 pending | human validation pending: 149 tasks`
+`177/177 completed | 100.0% | 0 in progress | 0 blocked | 0 pending | human validation pending: 150 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 176 | |
+| Completed | 177 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 1 | Includes deferred tasks |
+| Pending (remaining) | 0 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 149 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 150 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | The F3 layout failure (`ui_layout_probe` 7 FAIL since PBZ-127) is fixed by PBZ-152 (Known issues) |
-| Overall completion | 99.4% | |
+| Overall completion | 100.0% | |
 
 | Item | Value |
 | --- | --- |
-| Current milestone | M11 |
-| Current task | PBZ-175 |
-| Last completed task | PBZ-174 |
-| Next eligible task | PBZ-175 |
+| Current milestone | None |
+| Current task | None |
+| Last completed task | PBZ-175 |
+| Next eligible task | None |
 | Latest checkpoint commit | Delivery (PBZ-174): branch pushed at `e06f1f8`; tag `PBZ-v0.0.1-run01-playtest` on the build commit `8d144d3`; the final records are pushed with PBZ-175 |
 | Delivery status | Private prerelease published 2026-12-09 ("Delivery" below); human acceptance pending; no pull request, no merge |
 
@@ -58,8 +58,8 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M08 | Presentation, art and interface | 21 | 21 | 100.0% |
 | M09 | Audio and effects | 8 | 8 | 100.0% |
 | M10 | Developer tools and performance | 12 | 12 | 100.0% |
-| M11 | Final integration and delivery | 12 | 11 | 91.7% |
-| **Total** | | **177** | **176** | **99.4%** |
+| M11 | Final integration and delivery | 12 | 12 | 100.0% |
+| **Total** | | **177** | **177** | **100.0%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -252,8 +252,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-171 | M11 | PBZ-170 | REL-01 | completed | Export pipeline exit 0 from commit 8d144d3: PBZ.exe, PBZ.pck, EOS and Visual C++ runtime DLLs; clean-Windows dependency check OK; ZIP 57.7 MB, 8 files, SHA-256 d0ac65c4...900e; pack holds the credentials only inside PBZ.pck and no tests, graybox, concept art, tools or docs | `99e89a8` | Launch on a clean second PC: HUMAN TEST REQUIRED |
 | PBZ-172 | M11 | PBZ-171 | REL-02, NET-16 | completed | Exact unzipped package (8 files identical to build/windows, ZIP hash matches sidecar): smoke exit 0 with real EOS sign-in and network online; developer arguments refused without --dev-tools; RuntimeBroker +0 MB outside OneDrive vs +64 MB in 60 s from OneDrive | `d0fc0b2` | Two-PC real EOS session on this build, windowed launch, GPU and audio: HUMAN TEST REQUIRED (PLAYTEST.md) |
 | PBZ-173 | M11 | PBZ-172 | REL-03 | completed | ZIP SHA-256 d0ac65c4...900e equals sidecar; all CRCs valid; exactly 8 expected files in one top folder; clean-Windows dependencies and signed VC++ runtime; exe identity Painting Ball Z / Sad Dev / 0.0.1.0; EOS values only inside PBZ.pck (restricted game-client config, extractable by design); no standalone secrets or developer paths; PEM markers equal to the official template | `e06f1f8` | Clean-PC launch of the package: HUMAN TEST REQUIRED |
-| PBZ-174 | M11 | PBZ-173 | REL-04 | completed | Repository access verified (private, owner the only collaborator, no invitations, deploy keys or forks); pushed changes scanned for secrets; annotated tag PBZ-v0.0.1-run01-playtest on build commit 8d144d3; branch and tag pushed; private prerelease published with the ZIP and .sha256; downloaded asset hash d0ac65c4...900e verified | (this commit) | Owner review of the prerelease; distribution to friends is the owner's decision |
-| PBZ-175 | M11 | PBZ-174 | REL-04, REL-05 | pending | — | — | — |
+| PBZ-174 | M11 | PBZ-173 | REL-04 | completed | Repository access verified (private, owner the only collaborator, no invitations, deploy keys or forks); pushed changes scanned for secrets; annotated tag PBZ-v0.0.1-run01-playtest on build commit 8d144d3; branch and tag pushed; private prerelease published with the ZIP and .sha256; downloaded asset hash d0ac65c4...900e verified | `d21f051` | Owner review of the prerelease; distribution to friends is the owner's decision |
+| PBZ-175 | M11 | PBZ-174 | REL-04, REL-05 | completed | Inventory reconciled (177/177 completed, 0 blocked, 0 failed); exact pack holds all 331 res:// paths referenced by shipped files, none excluded; release evidence and final report delivered; stopped before any pull request | (this commit) | Owner review and human acceptance (PLAYTEST.md); a match start of the exported PBZ.exe (stage 1.3); pull request and merge only with owner approval |
 
 Retired IDs (completed by PBZ-00 before the run, outside the denominator): PBZ-002 (inherited inventory, architecture/networking reconciliation), PBZ-004 (product identity), PBZ-007 (export identity). Evidence: `docs/run/PREPARATION.md`.
 
@@ -446,6 +446,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-172 | REL-02, NET-16 | Exact package: ZIP SHA-256 equals its `.sha256` sidecar; unzipped with Expand-Archive outside OneDrive into one top folder `PBZ-v0.0.1-Run01-Windows`, 8 files byte-identical to `build/windows/`. `PBZ.exe --headless -- --profile=dev7 --smoke-exit=3`: exit 0, "Starting Painting Ball Z 0.0.1 · protocol 6 · Godot 4.7.2-stable (official) · from MFT 1.1.0 · balance BALANCE.md r2", provider EOS, SDK initialized, **real EOS sign-in** ("Signed in. Product User ID", clock within 5 s of Epic's, network status online), clean "Exiting." and EOS shutdown. With `--provider=enet --reservation-sec=5 --solo-start` and no `--dev-tools`: both development arguments refused with a warning, provider stays EOS, sign-in PASS. RuntimeBroker (60 s headless each): from the unzipped folder +0.0 MB; from OneDrive `build/windows/` +64.1 MB (0.99 MB/s), confirming the install advice. EOS availability: sign-in available on this PC; lobbies, P2P and the browser were proven with one identity in PBZ-167; two-PC sessions on this build: HUMAN TEST REQUIRED (PLAYTEST.md stage 2). Windowed launch, GPU and audio of the export: NOT RUN (headless) |
 | PBZ-173 | REL-03 | `build/PBZ-v0.0.1-Run01-Windows.zip` (59 MB on disk, 57.7 MB): SHA-256 d0ac65c458fae9b23cda7409b9077366c6baf7f4923077d3d41d0207283c900e equals `<zip>.sha256`; every entry's CRC valid (Python `zipfile.testzip`); one top folder `PBZ-v0.0.1-Run01-Windows` with exactly the 8 expected files (PBZ.exe, PBZ.pck, EOSSDK-Win64-Shipping.dll, libeosg.windows.template_release.x86_64.dll, xaudio2_9redist.dll, vcruntime140.dll, vcruntime140_1.dll, msvcp140.dll); dependency check from PBZ-171: every import available on clean Windows; Visual C++ runtime Microsoft-signed (Authenticode valid). Identity: PBZ.exe product and description "Painting Ball Z", company "Sad Dev", version 0.0.1.0. Secret inventory (script prints key names and counts, never values): the five EOS values occur only in PBZ.pck (the packed `config/eos_credentials.cfg`: a game-client credential, restricted policy, extractable by design; networking.md); no standalone credential, config or key file; no developer path (`C:\Users\<user>`, OneDrive) in any entry; PBZ.exe holds 7 PEM marker strings, identical in number and kind to the official `windows_release_x86_64.exe` template (TLS parser text, no key data after any). The ZIP is not committed (`build/` gitignored) |
 | PBZ-174 | REL-04 | Access verified with the GitHub API before publishing (private, user-owned, owner the only collaborator, no invitations, deploy keys or forks); release authorization: CLAUDE.md §7 and §12 (private releases with verified access, owner-approved tag and package names), the brief forbids only a public release. Pushed changes scanned first (36 commits: no credential value, user path, e-mail address or token in added lines). Annotated tag `PBZ-v0.0.1-run01-playtest` on the build commit `8d144d3` (later commits change documentation only); branch and tag pushed; `gh release create --verify-tag --prerelease` with the ZIP and `.sha256`; `gh release view`: prerelease, not a draft, 2 assets; repository still private; the ZIP downloaded back has SHA-256 d0ac65c4…900e |
+| PBZ-175 | REL-04, REL-05 | Inventory reconciled: 177 tasks, every one completed with evidence and a commit (ledger), 0 blocked, 0 failed; the four counts sum to 177. Static check of the exact pack: 368 shipped files reference 331 distinct `res://` paths, all present in PBZ.pck (as the file, its `.remap` or its `.import`), none in `tests/`, `tools/`, `docs/`, `build/` or `world/graybox/`. Runtime match start from the exported pack: the console engine with `--main-pack` cannot load the exported EOS library (failed approach, recorded in `tests/probes/export_match_smoke.gd`); the exported PBZ.exe itself was NOT RUN for a match (hosting may raise a Windows Firewall prompt on the owner's screen; PLAYTEST.md gains a firewall note). Final report delivered to the owner; stopped at the delivery boundary: no pull request, no merge |
 | PBZ-125, PBZ-138 to PBZ-141, PBZ-180 | (see ledger) | Evidence recorded in the task ledger rows |
 
 ## Technical decisions
@@ -626,7 +627,7 @@ The PBZ-00 owner questions were answered on 2026-12-07 (`docs/run/PREPARATION.md
 | Review of the remaining GAME.md §17 defaults and approval of the reconciled specification documents | Run start (CLAUDE.md §12) | Resolved 2026-12-07: recommendations approved with three modifications (no end-of-round team-switch restriction, portal self-hits treated like friendly fire, lightweight final awards); GAME.md, PROCEDURAL_GENERATION.md, BALANCE.md and TESTING.md approved (`docs/run/PREPARATION.md` §8) |
 | Master authorization of the complete run | Run start | Resolved 2026-12-07: master authorization for Autonomous Run 01 (`docs/run/PROMPT.md`) |
 | Real players and second PC for human playtests | Human acceptance | Owner, after delivery |
-| Exported build cannot start a match (match scene is the non-exported test fixture) | Exports between PBZ-010 and PBZ-176 | Resolved by PBZ-176: `game/match_scene` is the exported graybox arena; export verified to contain `world/graybox/graybox_arena` and no `tests/` fixtures, exported smoke start/exit PASS (a match start in an exported build is part of the delivery smoke test, PBZ-172) |
+| Exported build cannot start a match (match scene is the non-exported test fixture) | Exports between PBZ-010 and PBZ-176 | Resolved by PBZ-176: `game/match_scene` is the exported graybox arena; export verified to contain `world/graybox/graybox_arena` and no `tests/` fixtures, exported smoke start/exit PASS (a match start in an exported build was planned for the delivery smoke test, PBZ-172). Since PBZ-088 the match scene is `world/generated/generated_arena.tscn`; PBZ-164 left the graybox arena out of the export. Delivery (PBZ-175): the Run 01 pack holds every one of the 331 `res://` paths that the 368 shipped files reference and none points into an excluded folder (static check of the exact pack); a runtime match start of the exported PBZ.exe was NOT RUN, because hosting listens on UDP from the build's own path and can raise a Windows Firewall prompt on the owner's screen: PLAYTEST.md 1.3, or `tests/probes/export_match_smoke.gd` with the owner's go-ahead |
 | Early `AsyncOp` timeouts in headless e2e clients (join failed "timed out" within 2 ms; automation group, twice) | Every network operation with a timeout (`AsyncOp`) | Resolved at the M01 checkpoint: scaled timer plus real-time guard (see Milestones); the inherited short `ignore_time_scale` delays in `eos_provider.gd`, `session.gd` and `session_recovery.gd` are cosmetic waits and stay unchanged |
 | Client exit 139 (segfault) once during a test teardown host change: the host left after the impaired 8-player soak, a client reconnecting to the new host (which was itself quitting) crashed after "Attempt 1 failed" (PBZ-026) | Recovery when a new host disappears during the takeover | Mitigated: the same run showed delayed impaired messages sent to the next host's connection ("unknown peer ID 1"); delayed messages are now bound to their peer. Not reproduced in two reruns or the regression; the MFT records note a similar one-off client segfault (Batch 03); watch in later group runs |
 | A unit-test helper aborted silently: PBZ-096's `_features_problem` hit a GDScript runtime error on a feature kind it did not know, so its later checks never ran and the test still passed | `test_gen_features` coverage between PBZ-096 and PBZ-097 | Resolved by PBZ-097: helper fixed (platform records measured by their path), and the unit runner now fails any test during which a GDScript runtime error occurs (a `Logger` counts them) |

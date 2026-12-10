@@ -19,6 +19,7 @@
    - Unzip the whole package into a folder outside OneDrive, for example `C:\Games\PBZ`, and run `PBZ.exe`. Keep the folder together: the DLLs beside the executable are needed.
    - Not on a OneDrive-synced Desktop or Documents folder: on the development PC every program started from OneDrive made a Windows process (`RuntimeBroker.exe`) grow until the PC ran out of memory. For this build, measured: about 1 MB a second (3.5 GB an hour) started from OneDrive, none from another folder. This is a Windows/OneDrive behaviour, not the game.
    - Windows may warn about an unsigned program: choose More info → Run anyway.
+   - When you host or join, Windows Defender Firewall may ask whether `PBZ.exe` may communicate: allow it on private networks; otherwise direct connections between PCs may have to go through Epic's relays or fail.
 2. **Data and logs:** `%APPDATA%\Sad Dev\PBZ\` holds:
    - `settings.cfg`;
    - the seed library;

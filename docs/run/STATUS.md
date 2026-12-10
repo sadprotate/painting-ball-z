@@ -18,31 +18,31 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`175/177 completed | 98.9% | 0 in progress | 0 blocked | 2 pending | human validation pending: 148 tasks`
+`176/177 completed | 99.4% | 0 in progress | 0 blocked | 1 pending | human validation pending: 149 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 175 | |
+| Completed | 176 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 2 | Includes deferred tasks |
+| Pending (remaining) | 1 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 148 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 149 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | The F3 layout failure (`ui_layout_probe` 7 FAIL since PBZ-127) is fixed by PBZ-152 (Known issues) |
-| Overall completion | 98.9% | |
+| Overall completion | 99.4% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M11 |
-| Current task | PBZ-174 |
-| Last completed task | PBZ-173 |
-| Next eligible task | PBZ-174 |
-| Latest checkpoint commit | M06 checkpoint (recorded with PBZ-113; regression on `fa1403d`, pushed with PBZ-112 at `ef37335`; Milestones "M06") |
-| Delivery status | Not started (no playtest build, no release) |
+| Current task | PBZ-175 |
+| Last completed task | PBZ-174 |
+| Next eligible task | PBZ-175 |
+| Latest checkpoint commit | Delivery (PBZ-174): branch pushed at `e06f1f8`; tag `PBZ-v0.0.1-run01-playtest` on the build commit `8d144d3`; the final records are pushed with PBZ-175 |
+| Delivery status | Private prerelease published 2026-12-09 ("Delivery" below); human acceptance pending; no pull request, no merge |
 
 ## Milestones
 
@@ -58,8 +58,8 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M08 | Presentation, art and interface | 21 | 21 | 100.0% |
 | M09 | Audio and effects | 8 | 8 | 100.0% |
 | M10 | Developer tools and performance | 12 | 12 | 100.0% |
-| M11 | Final integration and delivery | 12 | 10 | 83.3% |
-| **Total** | | **177** | **175** | **98.9%** |
+| M11 | Final integration and delivery | 12 | 11 | 91.7% |
+| **Total** | | **177** | **176** | **99.4%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -251,8 +251,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-170 | M11 | PBZ-169 | NET-16, REL-05 | completed | Documentation only: feature docs finalized (architecture status for the delivery, stale planned wording removed, index), GAME.md section 18 delivery status with regression totals, docs/run/PLAYTEST.md written with four stages and limitations; checklist claims spot-checked against the code | `8d144d3` | NET-16 two-PC real EOS session and REL-05 clean-machine/physical-device testing: HUMAN TEST REQUIRED (PLAYTEST.md stages 2-4) |
 | PBZ-171 | M11 | PBZ-170 | REL-01 | completed | Export pipeline exit 0 from commit 8d144d3: PBZ.exe, PBZ.pck, EOS and Visual C++ runtime DLLs; clean-Windows dependency check OK; ZIP 57.7 MB, 8 files, SHA-256 d0ac65c4...900e; pack holds the credentials only inside PBZ.pck and no tests, graybox, concept art, tools or docs | `99e89a8` | Launch on a clean second PC: HUMAN TEST REQUIRED |
 | PBZ-172 | M11 | PBZ-171 | REL-02, NET-16 | completed | Exact unzipped package (8 files identical to build/windows, ZIP hash matches sidecar): smoke exit 0 with real EOS sign-in and network online; developer arguments refused without --dev-tools; RuntimeBroker +0 MB outside OneDrive vs +64 MB in 60 s from OneDrive | `d0fc0b2` | Two-PC real EOS session on this build, windowed launch, GPU and audio: HUMAN TEST REQUIRED (PLAYTEST.md) |
-| PBZ-173 | M11 | PBZ-172 | REL-03 | completed | ZIP SHA-256 d0ac65c4...900e equals sidecar; all CRCs valid; exactly 8 expected files in one top folder; clean-Windows dependencies and signed VC++ runtime; exe identity Painting Ball Z / Sad Dev / 0.0.1.0; EOS values only inside PBZ.pck (restricted game-client config, extractable by design); no standalone secrets or developer paths; PEM markers equal to the official template | (this commit) | Clean-PC launch of the package: HUMAN TEST REQUIRED |
-| PBZ-174 | M11 | PBZ-173 | REL-04 | pending | — | — | — |
+| PBZ-173 | M11 | PBZ-172 | REL-03 | completed | ZIP SHA-256 d0ac65c4...900e equals sidecar; all CRCs valid; exactly 8 expected files in one top folder; clean-Windows dependencies and signed VC++ runtime; exe identity Painting Ball Z / Sad Dev / 0.0.1.0; EOS values only inside PBZ.pck (restricted game-client config, extractable by design); no standalone secrets or developer paths; PEM markers equal to the official template | `e06f1f8` | Clean-PC launch of the package: HUMAN TEST REQUIRED |
+| PBZ-174 | M11 | PBZ-173 | REL-04 | completed | Repository access verified (private, owner the only collaborator, no invitations, deploy keys or forks); pushed changes scanned for secrets; annotated tag PBZ-v0.0.1-run01-playtest on build commit 8d144d3; branch and tag pushed; private prerelease published with the ZIP and .sha256; downloaded asset hash d0ac65c4...900e verified | (this commit) | Owner review of the prerelease; distribution to friends is the owner's decision |
 | PBZ-175 | M11 | PBZ-174 | REL-04, REL-05 | pending | — | — | — |
 
 Retired IDs (completed by PBZ-00 before the run, outside the denominator): PBZ-002 (inherited inventory, architecture/networking reconciliation), PBZ-004 (product identity), PBZ-007 (export identity). Evidence: `docs/run/PREPARATION.md`.
@@ -445,6 +445,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-171 | REL-01 | `tools/export_windows.ps1 -Godot <console exe> -Zip -ZipSuffix Run01` (engine hard-linked outside OneDrive) from commit 8d144d3: exit 0 in 39 s; credentials check passed (values never printed); `build/windows/`: PBZ.exe 109 410 304 B, PBZ.pck 13 706 456 B, EOSSDK-Win64-Shipping.dll, libeosg template_release, xaudio2_9redist.dll and the bundled Visual C++ runtime 14.51.36247.0 (vcruntime140, vcruntime140_1, msvcp140); dependency check "every dependency is available on clean Windows"; package `build/PBZ-v0.0.1-Run01-Windows.zip` 57.7 MB, 8 files, SHA-256 d0ac65c458fae9b23cda7409b9077366c6baf7f4923077d3d41d0207283c900e. Pack inventory from the export log: 1101 resources, 376 audio entries; `config/eos_credentials.cfg` only inside PBZ.pck; nothing from `tests/`, `world/graybox/`, `concept_art/`, `tools/` or `docs/`. `export_presets.cfg` unchanged |
 | PBZ-172 | REL-02, NET-16 | Exact package: ZIP SHA-256 equals its `.sha256` sidecar; unzipped with Expand-Archive outside OneDrive into one top folder `PBZ-v0.0.1-Run01-Windows`, 8 files byte-identical to `build/windows/`. `PBZ.exe --headless -- --profile=dev7 --smoke-exit=3`: exit 0, "Starting Painting Ball Z 0.0.1 · protocol 6 · Godot 4.7.2-stable (official) · from MFT 1.1.0 · balance BALANCE.md r2", provider EOS, SDK initialized, **real EOS sign-in** ("Signed in. Product User ID", clock within 5 s of Epic's, network status online), clean "Exiting." and EOS shutdown. With `--provider=enet --reservation-sec=5 --solo-start` and no `--dev-tools`: both development arguments refused with a warning, provider stays EOS, sign-in PASS. RuntimeBroker (60 s headless each): from the unzipped folder +0.0 MB; from OneDrive `build/windows/` +64.1 MB (0.99 MB/s), confirming the install advice. EOS availability: sign-in available on this PC; lobbies, P2P and the browser were proven with one identity in PBZ-167; two-PC sessions on this build: HUMAN TEST REQUIRED (PLAYTEST.md stage 2). Windowed launch, GPU and audio of the export: NOT RUN (headless) |
 | PBZ-173 | REL-03 | `build/PBZ-v0.0.1-Run01-Windows.zip` (59 MB on disk, 57.7 MB): SHA-256 d0ac65c458fae9b23cda7409b9077366c6baf7f4923077d3d41d0207283c900e equals `<zip>.sha256`; every entry's CRC valid (Python `zipfile.testzip`); one top folder `PBZ-v0.0.1-Run01-Windows` with exactly the 8 expected files (PBZ.exe, PBZ.pck, EOSSDK-Win64-Shipping.dll, libeosg.windows.template_release.x86_64.dll, xaudio2_9redist.dll, vcruntime140.dll, vcruntime140_1.dll, msvcp140.dll); dependency check from PBZ-171: every import available on clean Windows; Visual C++ runtime Microsoft-signed (Authenticode valid). Identity: PBZ.exe product and description "Painting Ball Z", company "Sad Dev", version 0.0.1.0. Secret inventory (script prints key names and counts, never values): the five EOS values occur only in PBZ.pck (the packed `config/eos_credentials.cfg`: a game-client credential, restricted policy, extractable by design; networking.md); no standalone credential, config or key file; no developer path (`C:\Users\<user>`, OneDrive) in any entry; PBZ.exe holds 7 PEM marker strings, identical in number and kind to the official `windows_release_x86_64.exe` template (TLS parser text, no key data after any). The ZIP is not committed (`build/` gitignored) |
+| PBZ-174 | REL-04 | Access verified with the GitHub API before publishing (private, user-owned, owner the only collaborator, no invitations, deploy keys or forks); release authorization: CLAUDE.md §7 and §12 (private releases with verified access, owner-approved tag and package names), the brief forbids only a public release. Pushed changes scanned first (36 commits: no credential value, user path, e-mail address or token in added lines). Annotated tag `PBZ-v0.0.1-run01-playtest` on the build commit `8d144d3` (later commits change documentation only); branch and tag pushed; `gh release create --verify-tag --prerelease` with the ZIP and `.sha256`; `gh release view`: prerelease, not a draft, 2 assets; repository still private; the ZIP downloaded back has SHA-256 d0ac65c4…900e |
 | PBZ-125, PBZ-138 to PBZ-141, PBZ-180 | (see ledger) | Evidence recorded in the task ledger rows |
 
 ## Technical decisions
@@ -635,9 +636,21 @@ The PBZ-00 owner questions were answered on 2026-12-07 (`docs/run/PREPARATION.md
 | F3 diagnostics panel taller than the screen (`ui_layout_probe` 7 FAIL, every window shape: the panel grew with the M03–M07 system lines and the PBZ-124 theme's larger panel margins; the font already shrinks to its 11 px minimum) | Diagnostics readability (developer overlay only) | Fixed by PBZ-152: F3 pages packed to the window (layout probe: every page and part fits at all seven window shapes) |
 | Eight-player shot soak on local ENet (PBZ-178 `shots` with seven clients, `E2E_MAX_FPS=60`, rerun by PBZ-158): host side passes (1283 shots accepted, none refused, delivery 49–56 ms) but one client drew 636 of the others' 1123 balls (56.6 %, received 8.0 kB/s against 11.8 kB/s for the others; no malformed or unknown record) | Cosmetic unreliable shot broadcast to one peer on an overloaded PC (eight processes on four cores); every shot and result is reliable and host-decided | Open, not established: suspected ENet's default packet throttle dropping unreliable packets to a peer whose round trip jumps. Not in the regression (it runs the four-player impaired variant, PASS 95.4–96.3 %); real EOS throughput HUMAN TEST REQUIRED (playtest stage 4); revisit in the PBZ-177 regression |
 
+## Delivery
+
+| Item | Value |
+| --- | --- |
+| Build | Painting Ball Z 0.0.1, network protocol 6, exported by PBZ-171 from `8d144d3f527a9dfb1e70d69038ccca9b1aa483b2` (later commits change `docs/` only) |
+| Package | `build/PBZ-v0.0.1-Run01-Windows.zip` (local, gitignored), 60 477 175 B, 8 files; SHA-256 `d0ac65c458fae9b23cda7409b9077366c6baf7f4923077d3d41d0207283c900e` (`<zip>.sha256`) |
+| Release | Private GitHub prerelease "Painting Ball Z 0.0.1 — Run 01 playtest", tag `PBZ-v0.0.1-run01-playtest` (annotated, on the build commit): https://github.com/sadprotate/painting-ball-z/releases/tag/PBZ-v0.0.1-run01-playtest — assets: the ZIP and its `.sha256`; the asset downloaded back from GitHub has the same SHA-256 |
+| Access verified before publishing | Repository `sadprotate/painting-ball-z` private, user-owned; collaborators: the owner only (admin); no pending invitations, no deploy keys, no forks (GitHub API, 2026-12-09) |
+| Branch | `PBZ-01-PG` pushed to `origin` (upstream set); no pull request; `main` untouched |
+| Evidence | Export PBZ-171, smoke and EOS sign-in PBZ-172, package and secret inventory PBZ-173 (Focused test results) |
+| Human playtest | `docs/run/PLAYTEST.md`, stages 1 to 4; the owner decides on distribution to friends |
+
 ## Human validation pending
 
-None from the run yet. Inherited MFT checks that are still not passed (real EOS with three to eight players, physical monitors and DPI, group host migration and others) are listed in `docs/run/PREPARATION.md` and are never reported as passed.
+148 tasks carry human-only acceptance (each ledger row's manual column; never PASS). Grouped by the playtest stage that covers them (`docs/run/PLAYTEST.md`): feel, look, sound and performance on one PC (stage 1); real EOS between two PCs, including joining, reconnection and host migration on the same build (stage 2, NET-16); friends sessions with full cycles, continuation and endless (stage 3); group sizes, laptop hardware and arena variety (stage 4, REL-05). Inherited MFT checks that are still not passed (real EOS with three to eight players, physical monitors and DPI, group host migration and others) are listed in `docs/run/PREPARATION.md` and are never reported as passed.
 
 ## Resumption instructions
 

@@ -41,7 +41,9 @@ group() { # name, host role, client roles (comma separated), extra args...
 run eosg_smoke 0 timeout 60 "$G" --headless --path . -s res://tests/eosg_smoke_test.gd -- --profile=dev7 --provider=none
 run core_config 0 timeout 60 "$G" --headless --path . -s res://tests/core_config_test.gd -- --profile=dev7 --provider=none
 run compile_all 0 timeout 90 "$G" --headless --path . res://tests/probes/compile_probe.tscn -- $PA
-run unit 0 timeout 600 "$G" --headless --path . res://tests/unit/unit_tests.tscn -- --profile=dev7 --provider=none
+# PBZ-168: 223 tests take about 400 s on a quiet 4-core PC and 830 s beside a game on the same CPU;
+# the limit only guards against a hang.
+run unit 0 timeout 1200 "$G" --headless --path . res://tests/unit/unit_tests.tscn -- --profile=dev7 --provider=none
 run player_course 0 timeout 200 "$G" --headless --fixed-fps 60 --path . res://tests/probes/player_probe.tscn -- --profile=dev7 --provider=none
 run test_map 0 timeout 200 "$G" --headless --fixed-fps 60 --path . res://tests/probes/map_probe.tscn -- --profile=dev7 --provider=none
 run acoustics 0 timeout 200 "$G" --headless --fixed-fps 60 --path . res://tests/probes/acoustics_probe.tscn -- --profile=dev7 --provider=none

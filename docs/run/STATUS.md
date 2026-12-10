@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`169/177 completed | 95.5% | 0 in progress | 0 blocked | 8 pending | human validation pending: 142 tasks`
+`170/177 completed | 96.0% | 0 in progress | 0 blocked | 7 pending | human validation pending: 143 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 169 | |
+| Completed | 170 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 8 | Includes deferred tasks |
+| Pending (remaining) | 7 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 142 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 143 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | The F3 layout failure (`ui_layout_probe` 7 FAIL since PBZ-127) is fixed by PBZ-152 (Known issues) |
-| Overall completion | 95.5% | |
+| Overall completion | 96.0% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M11 |
-| Current task | PBZ-168 |
-| Last completed task | PBZ-167 |
-| Next eligible task | PBZ-168 |
+| Current task | PBZ-169 |
+| Last completed task | PBZ-168 |
+| Next eligible task | PBZ-169 |
 | Latest checkpoint commit | M06 checkpoint (recorded with PBZ-113; regression on `fa1403d`, pushed with PBZ-112 at `ef37335`; Milestones "M06") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -58,8 +58,8 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M08 | Presentation, art and interface | 21 | 21 | 100.0% |
 | M09 | Audio and effects | 8 | 8 | 100.0% |
 | M10 | Developer tools and performance | 12 | 12 | 100.0% |
-| M11 | Final integration and delivery | 12 | 4 | 33.3% |
-| **Total** | | **177** | **169** | **95.5%** |
+| M11 | Final integration and delivery | 12 | 5 | 41.7% |
+| **Total** | | **177** | **170** | **96.0%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -246,7 +246,7 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-165 | M11 | PBZ-164 | CMB-20, MOV-14, EQ-12 | completed | Final combat/movement/equipment ENet regression (new REGRESSION_ONLY filter): 23/26 PASS after a void first attempt (Windows memory exhaustion, cause: executables started from OneDrive); defect found and fixed: MarkerTrigger pulled its schedule back closer than one interval after a backward step of the clock estimate (host refused the shot; unit test_marker_trigger extended, FAIL before/PASS after); retest firing, firing_impaired, shots, movement PASS; load FAIL CPU-starved by the owner's game (18.4 physics ticks/s), retest in PBZ-169 | `edc091b` | Load test retest on a quieter PC (PBZ-169); movement feel, aiming and controller play: HUMAN TEST REQUIRED; real EOS: NOT RUN |
 | PBZ-166 | M11 | PBZ-165 | SES-07, SES-08, SES-09, GEN-15, GEN-17, ECO-11 | completed | Final session/economy/objective/procedural ENet regression, 42 entries: 41 PASS (four courses, 100-seed sweep 0 failed and reproduced, arena load, sessions, groups, automation, phases, generation pairs and their impaired runs, team switching); fail_gen FAIL on a music flicker while a client reloaded the match during recovery: fixed (MusicDirector.choose; unit test_music extended), rerun twice PASS | `ad4304d` | Real EOS lobbies, sessions and economy between PCs: HUMAN TEST REQUIRED; arena variety and fairness: human playtest |
 | PBZ-167 | M11 | PBZ-166 | NET-05, NET-06, NET-07, NET-10, NET-11, NET-12 | completed | Final recovery/security regression, 29 ENet entries: 28 PASS (host leave/crash, recovery, migration, the five recovery groups clean and impaired, authorization, admin, vote, adverse, reserve, capacity, dev tools); stalehost FAIL only in the PBZ-151 presentation audit on the scenario's forced stale step: audit narrowed to that step, rerun PASS; real EOS one identity: online_ready, eos_lobbies, eos_p2p PASS, lobby_browser stale MFT late-join check replaced (no late join in PBZ), PASS | `d24b19e` | Real EOS with two identities (migration, reconnection, stale host between PCs): HUMAN TEST REQUIRED |
-| PBZ-168 | M11 | PBZ-167 | UI-01, UI-12, PERF-04 | pending | — | — | — |
+| PBZ-168 | M11 | PBZ-167 | UI-01, UI-12, PERF-04 | completed | Final UI/audio/settings/stability regression: EOSG smoke, core config, compile 354/0, test map, acoustics, render load, settings persistence, endurance (two cycles and endless regenerations, nothing grew), UI layout 610 screens 0 failures PASS; unit suite PASS 223/223 (829 s beside the owner's game; runner limit raised from 600 s to 1200 s) | (this commit) | Visual quality, animated UI, audible sound and mix, controller navigation on real hardware, GPU performance: HUMAN TEST REQUIRED |
 | PBZ-169 | M11 | PBZ-168 | BASE-04 | pending | — | — | — |
 | PBZ-170 | M11 | PBZ-169 | NET-16, REL-05 | pending | — | — | — |
 | PBZ-171 | M11 | PBZ-170 | REL-01 | pending | — | — | — |
@@ -439,6 +439,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-165 | CMB-20, MOV-14, EQ-12 | Final ENet regression of combat, movement and equipment (`REGRESSION_ONLY`, new filter in `tests/run_regression.sh`), local ENet on one PC, headless, the owner playing World of Warcraft on the same 4-core CPU. First attempt void: Windows' RuntimeBroker memory exhaustion killed processes at startup (cause measured: executables started from OneDrive; known issues); rerun after the owner's PC restart: 23 of 26 PASS (player_course, gameplay_ui, firing, hits, chains, knock, pushfire, extreme, friendly, self, falls, respawn, protect and the nine impaired pairs). FAIL movement: one host correction ("moved 2.05 m more than allowed") in the 30 s impaired soak; two further reruns PASS. FAIL shots: one shot refused as faster than the marker allows: a defect, the trigger pulled its schedule back to now + one interval when the clock estimate stepped back by more than a frame (fixed in `MarkerTrigger`, unit `test_marker_trigger` extended: FAIL before the fix, PASS after; `test_shot_clock`, `test_markers_host` PASS); a second rerun FAIL at 89.4 % delivery of remote shot visuals under the simulated 5 % loss (floor 90 %; 95.4-96.3 % with a quiet PC in PBZ-158): the host's impairment dropped 2.2 % of its sends, the rest were unreliable ENet packets lost while frames stalled under CPU contention; threshold kept. Retest after the fix (engine started outside OneDrive): firing, firing_impaired, shots (641 accepted, 0 refused, worst delivery 92.7 %), movement PASS. FAIL load (eight players, maximum fire rate): physics fell to 18.4 ticks/s while firing (59.9 in PBZ-158), frame p95 950 ms, 749 shots refused as too old; CPU-starved (eight processes beside the owner's game on 4 cores), retest in PBZ-169 on a quieter PC |
 | PBZ-166 | SES-07, SES-08, SES-09, GEN-15, GEN-17, ECO-11 | Final ENet regression of sessions, match phases, economy, objectives and procedural arenas (42 entries, `REGRESSION_ONLY`; engine started outside OneDrive, one PC, headless): 41 PASS on the first run: features, platforms, collapses and portals courses (25/36/18/37 checks, 0 failures), seed_sweep (100 seeds: 100 generated, 0 fallback, 0 failed, 100 reproduced on a second generator; mean 565 ms, worst 2.27 s), arena_load (3 arenas), session_ui, session_private, objects, groups, automation, phases, arena, gen, mis_gen, rot_gen, endless_gen, the ten feature pairs (plat, bridge, lava, portal, hill, relocate, removal, loot, loot_rounds, full), teamswitch, and phases, arena, teamswitch and the ten feature pairs again with 80 +/- 30 ms lag and 5 % loss. FAIL fail_gen (GEN-17): the arena failure, explicit error, reconnection and recovery all passed, but the presentation audit found lobby music for 924 ms between two cinematic tracks while the client reloaded the match during its recovery: a defect, fixed (`MusicDirector.choose` keeps the match music while the match reloads frozen; unit `test_music` extended, PASS); fail_gen rerun twice PASS, no flicker. The startup compile errors printed by `-s res://tools/gen_sweep.gd` (autoload names not yet registered when the script is first compiled) are followed by a complete sweep and exit 0 |
 | PBZ-167 | NET-05, NET-06, NET-07, NET-10, NET-11, NET-12 | Final recovery and security regression (29 ENet entries, `REGRESSION_ONLY`, engine outside OneDrive, one PC): 28 PASS on the first run: badproto, admin, authz, gameauthz, vote, host_leave, host_crash, recovery, migration, liferec, shoprec, genrec, phaserec, settlerec (and the five recovery groups again with 80 +/- 30 ms lag and 5 % loss), devkeys, devmatch, abandon_gen, adverse, reserve, capacity, cancel_join, offline_guard, bad_code. FAIL stalehost (three runs): every authority check passed (the woken former host's stale round end, settlement and payment replaced by the new host's state, one settlement and payment), but the PBZ-151 presentation audit, which this entry had not run under before, reported the forced stale step's round-results music (0.1-0.5 s) followed by the new host's combat music as a bounce: a test conflict, resolved by exempting only that deliberately forced step (host change at its serial followed by a client change; audit now names phase, serial, state and host role of each change); stalehost, phases, fail_gen PASS after. Real EOS, one identity (`eos`): online_ready, eos_lobbies, eos_p2p PASS; lobby_browser FAIL on the inherited MFT check that a late-join checkbox exists and is on (Painting Ball Z has no late joining, GAME.md §2): probe updated to require no late-join option, rerun PASS (14 checks). Two identities, real EOS migration and reconnection between PCs: NOT RUN (one Windows user = one EOS identity) |
+| PBZ-168 | UI-01, UI-12, PERF-04 | Final UI, audio, settings and resource stability regression (`REGRESSION_ONLY`, engine outside OneDrive, one PC, headless, the owner's game using about 2.3 of the 4 cores): eosg_smoke, core_config PASS; compile_all 354 files, 0 failed; test_map, acoustics (0 failures); render_load (2 arenas profiled, 0 failures); settings_set then settings_check PASS (values, muted bus, non-ASCII name, 7 buses restored); endure PASS (two ten-map cycles and the endless regenerations: no count grew, no container kept growing, no orphan; lobby and menu back to their baselines); `ui_layout_probe` 610 screens, 0 failures. unit: the runner's 600 s limit stopped the suite after 179 tests without a failure; the suite alone then PASS 223/223 in 829 s (404 s in PBZ-164 on a quieter PC); the runner's limit, a hang guard only, raised to 1200 s. GPU rendering, audible sound and windowed UI: NOT RUN (headless; human playtest) |
 | PBZ-125, PBZ-138 to PBZ-141, PBZ-180 | (see ledger) | Evidence recorded in the task ledger rows |
 
 ## Technical decisions

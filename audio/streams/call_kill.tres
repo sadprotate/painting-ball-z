@@ -1,0 +1,11 @@
+[gd_resource type="AudioStreamRandomizer" format=3]
+
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_kill_1.wav" id="1_ulhkw"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_kill_2.wav" id="2_ack8w"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_kill_3.wav" id="3_qklrh"]
+
+[resource]
+streams_count = 3
+stream_0/stream = ExtResource("1_ulhkw")
+stream_1/stream = ExtResource("2_ack8w")
+stream_2/stream = ExtResource("3_qklrh")

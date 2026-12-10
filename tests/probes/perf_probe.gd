@@ -16,6 +16,7 @@ var _dir := ""
 
 
 func _ready() -> void:
+	MatchPhases.test_timings = {overview = 0.0, countdown = 0.0, round = 3600.0}  # PBZ-051: play at once (developer test timings)
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--perf-sec="):
 			_sec = float(arg.get_slice("=", 1))
@@ -95,6 +96,7 @@ func _run_client() -> void:
 
 func _start_and_measure_match() -> void:
 	var t0 := Time.get_ticks_msec()
+	MatchSetup.solo_cli = true  # PBZ-177: this probe starts alone (development-only solo start)
 	Session.start_match()
 	while Session.state != Session.State.ACTIVE:
 		if Time.get_ticks_msec() - t0 > 60000:

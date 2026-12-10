@@ -12,6 +12,7 @@ var _failures := PackedStringArray()
 
 
 func _ready() -> void:
+	MatchPhases.test_timings = {overview = 0.0, countdown = 0.0, round = 3600.0}  # PBZ-051: play at once (developer test timings)
 	Settings.set_value("voice", "consent", "granted")  # no microphone notice dialog in the probe
 	get_window().grab_focus()
 	add_child(load("res://ui/app.tscn").instantiate())
@@ -20,6 +21,8 @@ func _ready() -> void:
 	await _wait(1.5)
 	Session.set_ready(true)
 	await _wait(0.3)
+	MatchSetup.solo_cli = true  # PBZ-177: this probe starts alone (development-only solo start)
+	Session.match_scene_override = "res://tests/fixtures/test_map/test_map.tscn"  # PBZ-176: the sign checks need the test map
 	Session.start_match()
 	var deadline := Time.get_ticks_msec() + 15000
 	while Session.state != Session.State.ACTIVE and Time.get_ticks_msec() < deadline:
@@ -94,37 +97,75 @@ func _ready() -> void:
 	Input.action_release(&"move_forward")
 	await _wait(0.3)
 
-	# Push-to-talk (Batch 03): transmits only while held with gameplay input free; typing in chat
-	# or opening a menu never transmits and releases a held key (no stuck transmission).
-	Voice.set_mode(Voice.Mode.PUSH_TO_TALK)
-	await _ensure_window_focus()
-	_key(KEY_T, true)
-	await _wait(0.1)
-	# Push-to-talk listens only while the window has OS focus (App.voice_keys_allowed); a probe
-	# window started behind another application reports it here instead of a false gate failure.
-	_check(Voice._ptt_held(), "push-to-talk key held arms transmission (window focused: %s)" % get_window().has_focus())
-	_key(KEY_T, false)
-	await _wait(0.1)
-	_check(not Voice._ptt_held(), "releasing push-to-talk stops")
+	# PBZ-123 (NET-13): the Painting Ball Z actions under chat. While the field has focus nothing
+	# fires, dodges or reloads; a fire key held through chat waits for its release; then all three
+	# work again.
+	var reloads := [0]
+	Markers.local_reload.connect(func(_seq: int, _duration: float) -> void: reloads[0] += 1)
+	Input.action_press(&"fire")
+	await _wait(0.3)
+	Input.action_release(&"fire")
+	await _wait(0.2)
+	var fired := Markers.local_fired
+	_check(fired > 0, "fire works with gameplay input free (%d shots)" % fired)
+	var dodges := me.dodge_count
 	_press(&"chat_open")
 	await _wait(0.2)
-	_key(KEY_T, true)
+	Input.action_press(&"fire")
+	_press(&"dodge")
+	_press(&"reload")
+	await _wait(0.4)
+	_check(chat.is_open and Markers.local_fired == fired and me.dodge_count == dodges and reloads[0] == 0,
+			"typing in chat: no shot, dodge or reload (shots %d, dodges %d, reloads %d)" % [Markers.local_fired - fired, me.dodge_count - dodges, reloads[0]])
+	_press(&"pause_menu")
+	await _wait(0.4)
+	_check(not chat.is_open and App.instance.gameplay_input_allowed() and Markers.local_fired == fired,
+			"a fire key held through chat waits for its release (shots %d)" % (Markers.local_fired - fired))
+	Input.action_release(&"fire")
 	await _wait(0.1)
-	_check(not Voice._ptt_held(), "typing T in chat does not transmit")
-	_key(KEY_T, false)
-	_press(&"pause_menu")
+	Input.action_press(&"fire")
 	await _wait(0.3)
-	_key(KEY_T, true)
-	await _wait(0.1)
-	_check(Voice._ptt_held(), "push-to-talk works again after chat (window focused: %s)" % get_window().has_focus())
-	_press(&"pause_menu")
+	Input.action_release(&"fire")
+	_press(&"reload")
+	await _wait(0.2)
+	_press(&"dodge")
 	await _wait(0.3)
-	_check(App.instance._escape_menu != null and not Voice._ptt_held(), "opening the menu releases a held push-to-talk")
-	_key(KEY_T, false)
-	_press(&"pause_menu")
+	_check(Markers.local_fired > fired and reloads[0] >= 1 and me.dodge_count != dodges,
+			"after chat: fire, reload and dodge work again (shots %d, reloads %d, dodges %d)" % [Markers.local_fired - fired, reloads[0], me.dodge_count - dodges])
 	await _wait(0.3)
-	Voice.set_mode(Voice.Mode.VOICE_ACTIVATION)
-	await _outgoing_voice_checks()
+
+	# Push-to-talk (Batch 03): transmits only while held with gameplay input free; typing in chat
+	# or opening a menu never transmits and releases a held key (no stuck transmission).
+	if Product.voice_enabled():  # PBZ-009: no voice in Painting Ball Z; kept for builds that enable it
+		Voice.set_mode(Voice.Mode.PUSH_TO_TALK)
+		await _ensure_window_focus()
+		_key(KEY_T, true)
+		await _wait(0.1)
+		# Push-to-talk listens only while the window has OS focus (App.voice_keys_allowed); a probe
+		# window started behind another application reports it here instead of a false gate failure.
+		_check(Voice._ptt_held(), "push-to-talk key held arms transmission (window focused: %s)" % get_window().has_focus())
+		_key(KEY_T, false)
+		await _wait(0.1)
+		_check(not Voice._ptt_held(), "releasing push-to-talk stops")
+		_press(&"chat_open")
+		await _wait(0.2)
+		_key(KEY_T, true)
+		await _wait(0.1)
+		_check(not Voice._ptt_held(), "typing T in chat does not transmit")
+		_key(KEY_T, false)
+		_press(&"pause_menu")
+		await _wait(0.3)
+		_key(KEY_T, true)
+		await _wait(0.1)
+		_check(Voice._ptt_held(), "push-to-talk works again after chat (window focused: %s)" % get_window().has_focus())
+		_press(&"pause_menu")
+		await _wait(0.3)
+		_check(App.instance._escape_menu != null and not Voice._ptt_held(), "opening the menu releases a held push-to-talk")
+		_key(KEY_T, false)
+		_press(&"pause_menu")
+		await _wait(0.3)
+		Voice.set_mode(Voice.Mode.VOICE_ACTIVATION)
+		await _outgoing_voice_checks()
 
 	# Readable sign (arena start sign at (4, 0, -10.5), facing +Z).
 	WorldSync.teleport_player(me.user_id, Vector3(4.0, 0.05, -8.8), 0.0)
@@ -197,11 +238,13 @@ func _settings_window_checks() -> void:
 		await _wait(0.15)
 		rects["capturing"] = panel._window.get_global_rect()
 		(page[0] as BindingsPage)._end_capture()
-	panel.show_category("voice")
-	Voice.set_mic_test(true)
-	await _wait(0.15)
-	rects["test"] = panel._window.get_global_rect()
-	Voice.set_mic_test(false)
+	_check(Product.voice_enabled() or not panel._tabs.has("voice"), "no Voice tab while voice is disabled (PBZ-009)")
+	if Product.voice_enabled():  # PBZ-009: no microphone test without voice
+		panel.show_category("voice")
+		Voice.set_mic_test(true)
+		await _wait(0.15)
+		rects["test"] = panel._window.get_global_rect()
+		Voice.set_mic_test(false)
 	panel.show_category("audio")
 	await _wait(0.15)
 	rects["audio again"] = panel._window.get_global_rect()
@@ -212,11 +255,12 @@ func _settings_window_checks() -> void:
 	for text in ["Back", "Save Settings", "Reset Defaults", "Reset All Settings"]:
 		var found := panel.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.text == text)
 		_check(found.size() == 1 and _on_screen(found[0]), "settings footer button '%s' visible on screen" % text)
-	panel.show_category("voice")
-	await _wait(0.15)
-	panel._scroll.scroll_vertical = 100000
-	await _wait(0.15)
-	_check(panel._scroll.scroll_vertical > 0 and _on_screen(panel._calibration_label), "Voice page scrolls to its last rows (%d px)" % panel._scroll.scroll_vertical)
+	if Product.voice_enabled():  # PBZ-009: the Voice page only says that voice is disabled
+		panel.show_category("voice")
+		await _wait(0.15)
+		panel._scroll.scroll_vertical = 100000
+		await _wait(0.15)
+		_check(panel._scroll.scroll_vertical > 0 and _on_screen(panel._calibration_label), "Voice page scrolls to its last rows (%d px)" % panel._scroll.scroll_vertical)
 	await _settings_feedback_checks(panel)
 	panel._close()
 	await _wait(0.2)
@@ -344,23 +388,24 @@ func _settings_feedback_checks(panel: SettingsPanel) -> void:
 	panel._feedback_left = 0.01
 	await _wait(0.1)
 	_check(panel.feedback_text() == SettingsPanel.IDLE_TEXT, "the saved note returns to the automatic-saving text")
-	panel.show_category("voice")
-	var mode := Voice.mode()
-	Voice.set_mic_test(true)
-	await _wait(0.1)
-	_check(panel._test_banner.visible and panel._test_banner.text.begins_with("MICROPHONE TEST RUNNING") and _on_screen(panel._test_banner)
-			and Voice.mode() == mode, "microphone test shown as a separate local state (nothing saved)")
-	Voice.set_mic_test(false)
-	await _wait(0.1)
-	_check(not panel._test_banner.visible, "test banner hidden after the test")
-	Voice.start_calibration()
-	await _wait(0.1)
-	_check(panel._test_banner.visible and panel._test_banner.text.begins_with("CALIBRATING"), "calibration shown as a separate local state")
-	var deadline := Time.get_ticks_msec() + 5000
-	while Voice.calibrating and Time.get_ticks_msec() < deadline:
-		await get_tree().process_frame
-	await _wait(0.1)
-	_check(not Voice.calibrating and not panel._test_banner.visible, "calibration banner hidden when it ends")
+	if Product.voice_enabled():  # PBZ-009: microphone test and calibration exist only with voice
+		panel.show_category("voice")
+		var mode := Voice.mode()
+		Voice.set_mic_test(true)
+		await _wait(0.1)
+		_check(panel._test_banner.visible and panel._test_banner.text.begins_with("MICROPHONE TEST RUNNING") and _on_screen(panel._test_banner)
+				and Voice.mode() == mode, "microphone test shown as a separate local state (nothing saved)")
+		Voice.set_mic_test(false)
+		await _wait(0.1)
+		_check(not panel._test_banner.visible, "test banner hidden after the test")
+		Voice.start_calibration()
+		await _wait(0.1)
+		_check(panel._test_banner.visible and panel._test_banner.text.begins_with("CALIBRATING"), "calibration shown as a separate local state")
+		var deadline := Time.get_ticks_msec() + 5000
+		while Voice.calibrating and Time.get_ticks_msec() < deadline:
+			await get_tree().process_frame
+		await _wait(0.1)
+		_check(not Voice.calibrating and not panel._test_banner.visible, "calibration banner hidden when it ends")
 	Audio.set_volume("Music", old_value / 100.0)
 
 

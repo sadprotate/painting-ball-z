@@ -12,13 +12,45 @@ extends RefCounted
 ## world's Environment (WorldEnvironment of the match map), when a match loads and on change; the
 ## settings decide whether AO and glow are on, the map keeps its own parameters for them.
 ## Brightness multiplies the map's authored colour adjustment (black stays black).
+## Outlines (PBZ-083): the stylized outline pass (OutlinePass) follows `graphics/outlines` itself:
+## Low uses depth edges only, Medium and above add normal creases.
+## Portal views (PBZ-103): PortalViews reads `graphics/portal_views` every frame (portal_views()).
+## Effects (PBZ-132, ART_DIRECTION.md §12 "bounded particle, decal and aura budgets per quality
+## level"): `graphics/effects` scales the auras' particles, lifted rocks and lightning (effects());
+## an aura applies the level at its next tier change.
 
 const DEFAULT_PRESET := "medium"
 const PRESETS := {
-	low = {"graphics/shadow_quality": "low", "graphics/anti_aliasing": "off", "graphics/ambient_occlusion": "off", "graphics/bloom": false},
-	medium = {"graphics/shadow_quality": "medium", "graphics/anti_aliasing": "off", "graphics/ambient_occlusion": "off", "graphics/bloom": false},
-	high = {"graphics/shadow_quality": "high", "graphics/anti_aliasing": "msaa2", "graphics/ambient_occlusion": "medium", "graphics/bloom": true},
-	ultra = {"graphics/shadow_quality": "ultra", "graphics/anti_aliasing": "msaa4", "graphics/ambient_occlusion": "high", "graphics/bloom": true},
+	low = {"graphics/shadow_quality": "low", "graphics/anti_aliasing": "off", "graphics/ambient_occlusion": "off", "graphics/bloom": false,
+		"graphics/outlines": "low", "graphics/portal_views": "low", "graphics/effects": "low"},
+	medium = {"graphics/shadow_quality": "medium", "graphics/anti_aliasing": "off", "graphics/ambient_occlusion": "off", "graphics/bloom": false,
+		"graphics/outlines": "high", "graphics/portal_views": "medium", "graphics/effects": "medium"},
+	high = {"graphics/shadow_quality": "high", "graphics/anti_aliasing": "msaa2", "graphics/ambient_occlusion": "medium", "graphics/bloom": true,
+		"graphics/outlines": "high", "graphics/portal_views": "high", "graphics/effects": "high"},
+	ultra = {"graphics/shadow_quality": "ultra", "graphics/anti_aliasing": "msaa4", "graphics/ambient_occlusion": "high", "graphics/bloom": true,
+		"graphics/outlines": "high", "graphics/portal_views": "high", "graphics/effects": "high"},
+}
+## PBZ-132: effect budgets per `graphics/effects` level: the share of each aura stage's particles
+## (AuraLook), of its lifted rocks, the lightning's rate, and the first-person sparkles at the
+## screen's edges. PBZ-134: `particles` also scales the movement effects (MovementEffects);
+## `speed_lines`: the first-person speed lines at the screen's edges (HitFeedbackView). PBZ-180:
+## `decor`: the share of a generated arena's scatter props drawn (ArenaDressing; also the airflow
+## streaks, FeatureLooks).
+const EFFECTS := {
+	low = {particles = 0.35, rocks = 0.0, lightning = 0.5, screen_sparkles = 0, speed_lines = 8, decor = 0.35},
+	medium = {particles = 0.65, rocks = 0.5, lightning = 1.0, screen_sparkles = 6, speed_lines = 14, decor = 0.7},
+	high = {particles = 1.0, rocks = 1.0, lightning = 1.0, screen_sparkles = 12, speed_lines = 22, decor = 1.0},
+}
+## PBZ-103 (PROCEDURAL_GENERATION.md §7 "Cap recursive render depth, visible portal camera count and
+## render resolution through graphics settings", PERF-02; generation.md "Portal views"): live views
+## through portals per level: views rendered at once (0: the portals' coloured surfaces only), the
+## render height cap (px) and the share of the opening's height on screen rendered. Views never
+## recurse at any level (a portal seen in a view shows its surface).
+const PORTAL_VIEWS := {
+	off = {views = 0, height = 0, scale = 0.0},
+	low = {views = 1, height = 384, scale = 0.5},
+	medium = {views = 2, height = 768, scale = 0.75},
+	high = {views = 4, height = 1080, scale = 1.0},
 }
 const SHADOWS := {
 	low = {directional = 1024, positional = 1024, filter = RenderingServer.SHADOW_QUALITY_HARD},
@@ -80,6 +112,26 @@ static func sync_preset() -> void:
 		_selecting = false
 
 
+## PBZ-103: the portal view values of the current `graphics/portal_views` level, with `level`.
+## PBZ-132: the budgets of the current `graphics/effects` level (EFFECTS) with its name as `level`.
+static func effects() -> Dictionary:
+	var key := str(Settings.get_setting("graphics/effects"))
+	if not EFFECTS.has(key):
+		key = "medium"
+	var values: Dictionary = (EFFECTS[key] as Dictionary).duplicate()
+	values.level = key
+	return values
+
+
+static func portal_views() -> Dictionary:
+	var key := str(Settings.get_setting("graphics/portal_views"))
+	if not PORTAL_VIEWS.has(key):
+		key = "medium"
+	var values: Dictionary = (PORTAL_VIEWS[key] as Dictionary).duplicate()
+	values.level = key
+	return values
+
+
 static func shadow_quality() -> String:
 	var value := str(Settings.get_setting("graphics/shadow_quality"))
 	return value if SHADOWS.has(value) else "medium"
@@ -103,11 +155,28 @@ static func apply(viewport: Viewport = null) -> void:
 	apply_environment()
 
 
+## PBZ-163 (PERF-06, F3 Systems page): the graphics adapter, renderer and settings frames are
+## measured with, so a playtest report says on what and how: "Graphics: NVIDIA GeForce GTX 1070 ·
+## forward_plus (d3d12) · V-Sync on · FPS limit 60 · preset low: shadows low, AA off, AO off, bloom
+## off, outlines low, portal views low, effects low, textures high, anisotropy 4×".
+static func diagnostics_text() -> String:
+	var headless := DisplayServer.get_name() == "headless"
+	var adapter := "" if headless else RenderingServer.get_video_adapter_name()
+	var renderer := "%s (%s)" % [RenderingServer.get_current_rendering_method(), RenderingServer.get_current_rendering_driver_name()]
+	var vsync := "headless" if headless else ("on" if DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED else "off")
+	return "Graphics: %s · %s · V-Sync %s · FPS limit %s · preset %s: shadows %s, AA %s, AO %s, bloom %s, outlines %s, portal views %s, effects %s, textures %s, anisotropy %s×" % [
+		adapter if adapter != "" else "no adapter (headless)", renderer, vsync, str(Engine.max_fps) if Engine.max_fps > 0 else "unlimited",
+		Settings.get_setting("graphics/preset"), shadow_quality(), Settings.get_setting("graphics/anti_aliasing"),
+		Settings.get_setting("graphics/ambient_occlusion"), "on" if Settings.get_setting("graphics/bloom") else "off",
+		Settings.get_setting("graphics/outlines"), portal_views().level, effects().get("level", Settings.get_setting("graphics/effects")),
+		Settings.get_setting("graphics/texture_quality"), Settings.get_setting("graphics/anisotropic_filtering")]
+
+
 static func apply_all() -> void:
 	apply()
-	AppLog.info("graphics", "Graphics: preset %s, shadows %s, AA %s, AO %s, bloom %s." % [Settings.get_setting("graphics/preset"),
+	AppLog.info("graphics", "Graphics: preset %s, shadows %s, AA %s, AO %s, bloom %s, portal views %s." % [Settings.get_setting("graphics/preset"),
 		shadow_quality(), Settings.get_setting("graphics/anti_aliasing"), Settings.get_setting("graphics/ambient_occlusion"),
-		"on" if Settings.get_setting("graphics/bloom") else "off"])
+		"on" if Settings.get_setting("graphics/bloom") else "off", portal_views().level])
 
 
 ## The environment of the 3D world being shown (the match map's WorldEnvironment), or null.

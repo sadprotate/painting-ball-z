@@ -10,7 +10,7 @@ extends RefCounted
 ##   [controller_binds] <action> = "<code>"              one controller input per action
 ## Codes: "key:<physical keycode>", "mouse:<button index>", "joybutton:<button>",
 ## "joyaxis:<axis>:+" / "joyaxis:<axis>:-". A missing or invalid entry means the default.
-## Development-only keys (DevTools F7–F9) are not actions and never appear here.
+## Development-only keys (DevTools F4 inspection, F5 developer menu; PBZ-153) are not actions and never appear here.
 ##
 ## Games add actions with register({...}) after adding their defaults to the Input Map; the
 ## Keybinds and Controller pages list them automatically.
@@ -34,18 +34,17 @@ static var actions: Array[Dictionary] = [
 	{id = &"move_left", label = "Move Left", group = "Movement", hold = true, required = true, stick = "move"},
 	{id = &"move_right", label = "Move Right", group = "Movement", hold = true, required = true, stick = "move"},
 	{id = &"jump", label = "Jump", group = "Movement"},
-	{id = &"sprint", label = "Sprint", group = "Movement", hold = true},
+	{id = &"dodge", label = "Dodge", group = "Movement"},  # PBZ-015: Shift / LB, direction from the movement input
 	{id = &"crouch", label = "Crouch", group = "Movement", hold = true},
 	{id = &"look_up", label = "Look Up", group = "Camera", hold = true, keyboard = false, stick = "look"},
 	{id = &"look_down", label = "Look Down", group = "Camera", hold = true, keyboard = false, stick = "look"},
 	{id = &"look_left", label = "Look Left", group = "Camera", hold = true, keyboard = false, stick = "look"},
 	{id = &"look_right", label = "Look Right", group = "Camera", hold = true, keyboard = false, stick = "look"},
-	{id = &"toggle_view", label = "Switch Camera", group = "Camera"},
-	{id = &"interact", label = "Interact / Pick Up", group = "Actions", hold = true},
-	{id = &"drop", label = "Drop", group = "Actions"},
-	{id = &"throw", label = "Throw", group = "Actions"},
-	{id = &"flashlight", label = "Flashlight", group = "Actions"},
-	{id = &"push_to_talk", label = "Push-to-Talk", group = "Communication", context = Context.VOICE, hold = true},
+	{id = &"fire", label = "Fire", group = "Combat", hold = true},  # PBZ-030: left mouse / right trigger, held = automatic fire
+	{id = &"reload", label = "Reload", group = "Combat"},  # PBZ-033: R / Y, one reload per press
+	# PBZ-127: Painting Ball Z has no interaction key (loot, refills and portals work by touch,
+	# GAME.md); the action stays bound for the template test fixtures but is not listed.
+	{id = &"interact", label = "Interact / Pick Up", group = "Actions", hold = true, keyboard = false, controller = false},
 	{id = &"chat_open", label = "Text Chat", group = "Communication"},
 	{id = &"player_management", label = "Player Stats & Management", group = "Interface"},
 	{id = &"toggle_diagnostics", label = "Diagnostics", group = "Interface", context = Context.GLOBAL},
@@ -81,8 +80,6 @@ static func listed(controller: bool) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for def in actions:
 		if not bool(def.get("rebind", true)) or not bool(def.get("controller" if controller else "keyboard", true)):
-			continue
-		if def.id == &"toggle_view" and not PlayerCamera.third_person_enabled():
 			continue
 		result.append(def)
 	return result
@@ -432,6 +429,12 @@ static func code_label(code: String, style: String = "xbox") -> String:
 static func prompt_label(id: StringName, controller: bool, style: String = "xbox") -> String:
 	if controller:
 		var joy := controller_binding(id)
+		if joy == "" and MENU_BUTTONS.has(id):
+			# PBZ-142: Godot's built-in menu actions get their pad button at run time (MENU_BUTTONS), not
+			# in the project's Input Map, so without this a controller prompt named Enter or Escape.
+			var pad := InputEventJoypadButton.new()
+			pad.button_index = MENU_BUTTONS[id] as JoyButton
+			joy = event_code(pad)
 		if joy != "":
 			return code_label(joy, style)
 	for code in keyboard_bindings(id):

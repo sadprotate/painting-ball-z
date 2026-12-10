@@ -99,7 +99,7 @@ static func logo() -> Texture2D:
 	return _texture("product/logo")
 
 
-## Optional picture behind every menu screen ("" = plain menu_background_color; MFT ships none).
+## Optional picture behind every menu screen ("" = the drawn backdrop and the live menu scene, PBZ-125).
 static func menu_background() -> Texture2D:
 	return _texture("product/menu_background")
 
@@ -141,7 +141,13 @@ static func default_lobby_public() -> bool:
 
 
 static func default_late_join() -> bool:
-	return bool(online("default_late_join", true))
+	return late_join_allowed() and bool(online("default_late_join", false))
+
+
+## Painting Ball Z (PBZ-008): new players never join a match in progress (online/late_join_allowed,
+## false). Reconnection into a reserved place is separate and stays enabled (recovery.md).
+static func late_join_allowed() -> bool:
+	return bool(online("late_join_allowed", false))
 
 
 static func title() -> String:

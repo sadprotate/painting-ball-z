@@ -6,7 +6,8 @@ extends RefCounted
 ##   interact (E): interactable.interact_locally(player) if it handles itself (signs), otherwise
 ##                 WorldSync.request_interact() — the host validates distance, line of sight and
 ##                 the object's own rules, then changes state for everyone;
-##   throw (LMB) / drop (G): release the held prop (WorldSync.request_release()).
+##   throw / drop: release the held prop (WorldSync.request_release()); test fixtures only since
+##                 PBZ-010 (scripted PlayerInput.press(), no binding: LMB fires in Painting Ball Z).
 ##
 ## Interactable contract (duck-typed, group "interactable"): interaction_prompt(player) -> String
 ## ("" = not usable now), host_interact(player) (host only, after validation), optional

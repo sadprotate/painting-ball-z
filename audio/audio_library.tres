@@ -1,8 +1,10 @@
 [gd_resource type="Resource" script_class="AudioLibrary" format=3]
 
 [ext_resource type="Script" path="res://audio/audio_library.gd" id="1"]
+[ext_resource type="AudioStream" path="res://assets/audio/aura/aura_major.wav" id="1_4v4l1"]
 [ext_resource type="AudioStream" path="res://assets/audio/player/land_concrete.wav" id="1_fmk5k"]
 [ext_resource type="AudioStream" path="res://assets/audio/ui/click.wav" id="2"]
+[ext_resource type="AudioStream" path="res://assets/audio/aura/aura_up.wav" id="2_64n3o"]
 [ext_resource type="AudioStream" path="res://assets/audio/player/land_metal.wav" id="2_jyhnp"]
 [ext_resource type="AudioStream" path="res://assets/audio/ui/select.wav" id="3"]
 [ext_resource type="AudioStream" path="res://assets/audio/player/jump.wav" id="3_7s8xb"]
@@ -14,7 +16,7 @@
 [ext_resource type="AudioStream" path="res://assets/audio/interactions/ball_drop.wav" id="6_0qo07"]
 [ext_resource type="AudioStream" path="res://assets/audio/ui/error.wav" id="7"]
 [ext_resource type="AudioStream" path="res://assets/audio/interactions/ball_impact_concrete.wav" id="7_ni27t"]
-[ext_resource type="AudioStream" path="res://assets/audio/music/menu_loop.wav" id="8"]
+[ext_resource type="AudioStream" path="res://assets/audio/music/menu_theme.ogg" id="8"]
 [ext_resource type="AudioStream" path="res://assets/audio/interactions/ball_impact_metal.wav" id="8_86pxo"]
 [ext_resource type="AudioStream" path="res://assets/audio/interactions/impact_concrete.wav" id="9_jiekr"]
 [ext_resource type="AudioStream" path="res://assets/audio/interactions/impact_metal.wav" id="10_px7uv"]
@@ -25,6 +27,122 @@
 [ext_resource type="AudioStream" path="res://assets/audio/environment/emitter_hum_loop.wav" id="15_7cl0v"]
 [ext_resource type="AudioStream" path="res://audio/streams/step_concrete.tres" id="16_ihyf1"]
 [ext_resource type="AudioStream" path="res://audio/streams/step_metal.tres" id="17_innq0"]
+[ext_resource type="AudioStream" path="res://assets/audio/feedback/hit_body.wav" id="18_0qo07"]
+[ext_resource type="AudioStream" path="res://assets/audio/feedback/hit_head.wav" id="19_ni27t"]
+[ext_resource type="AudioStream" path="res://assets/audio/feedback/hit_kill.wav" id="20_86pxo"]
+[ext_resource type="AudioStream" path="res://assets/audio/feedback/hit_ringout.wav" id="21_jiekr"]
+[ext_resource type="AudioStream" path="res://assets/audio/feedback/hit_removal.wav" id="22_px7uv"]
+[ext_resource type="AudioStream" path="res://assets/audio/music/lobby_theme.ogg" id="25_eg01u"]
+[ext_resource type="AudioStream" path="res://assets/audio/music/combat_a.ogg" id="26_m1mco"]
+[ext_resource type="AudioStream" path="res://assets/audio/music/combat_b.ogg" id="27_f0ujs"]
+[ext_resource type="AudioStream" path="res://assets/audio/music/cinematic.ogg" id="28_ihyf1"]
+[ext_resource type="AudioStream" path="res://assets/audio/music/round_results.ogg" id="29_innq0"]
+[ext_resource type="AudioStream" path="res://assets/audio/music/shop_theme.ogg" id="30_diwbw"]
+[ext_resource type="AudioStream" path="res://assets/audio/music/victory.ogg" id="31_r5d5r"]
+[ext_resource type="AudioStream" path="res://assets/audio/music/endless.ogg" id="32_62dba"]
+[ext_resource type="AudioStream" path="res://assets/audio/marker/marker_dry.wav" id="33_p0amt"]
+[ext_resource type="AudioStream" path="res://assets/audio/marker/marker_gas_out.wav" id="34_xql7e"]
+[ext_resource type="AudioStream" path="res://assets/audio/marker/marker_reload_pour.wav" id="35_odbl0"]
+[ext_resource type="AudioStream" path="res://assets/audio/marker/marker_reload_done.wav" id="36_0ejyh"]
+[ext_resource type="AudioStream" path="res://assets/audio/marker/marker_gas_refill.wav" id="37_l6bcr"]
+[ext_resource type="AudioStream" path="res://audio/streams/marker_fire_co2.tres" id="38_a4e4f"]
+[ext_resource type="AudioStream" path="res://audio/streams/marker_fire_air.tres" id="39_u8njh"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_jump.wav" id="40_4367s"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_air_jump.wav" id="41_2ua8s"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_slide_start.wav" id="42_mi4mk"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_slide_loop.wav" id="43_v2hfv"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_land_concrete.wav" id="44_xxr0u"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_land_metal.wav" id="45_7v5re"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_land_ice.wav" id="46_l8gdw"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_land_crumble.wav" id="47_e48ik"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_land_heavy.wav" id="48_eqsi5"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_water_enter.wav" id="49_hmo0d"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_water_exit.wav" id="50_6fjsh"]
+[ext_resource type="AudioStream" path="res://assets/audio/environment/env_launch_pad.wav" id="51_nio5l"]
+[ext_resource type="AudioStream" path="res://assets/audio/environment/env_portal_whoosh.wav" id="52_bn503"]
+[ext_resource type="AudioStream" path="res://assets/audio/environment/env_portal_hum.wav" id="53_j0810"]
+[ext_resource type="AudioStream" path="res://assets/audio/environment/env_wind_loop.wav" id="54_hbv4a"]
+[ext_resource type="AudioStream" path="res://assets/audio/environment/env_fan_loop.wav" id="55_4ne1k"]
+[ext_resource type="AudioStream" path="res://assets/audio/environment/env_platform_hum.wav" id="56_ww1x5"]
+[ext_resource type="AudioStream" path="res://assets/audio/environment/env_tile_crack.wav" id="57_1h7uv"]
+[ext_resource type="AudioStream" path="res://assets/audio/environment/env_tile_fall.wav" id="58_hbt7v"]
+[ext_resource type="AudioStream" path="res://assets/audio/environment/env_lava_loop.wav" id="59_j73om"]
+[ext_resource type="AudioStream" path="res://audio/streams/move_dodge.tres" id="60_s5jj1"]
+[ext_resource type="AudioStream" path="res://audio/streams/move_step_ice.tres" id="61_kipy2"]
+[ext_resource type="AudioStream" path="res://audio/streams/move_step_crumble.tres" id="62_qh01x"]
+[ext_resource type="AudioStream" path="res://assets/audio/feedback/death_self.wav" id="63_j0810"]
+[ext_resource type="AudioStream" path="res://assets/audio/feedback/ringout_self.wav" id="64_hbv4a"]
+[ext_resource type="AudioStream" path="res://assets/audio/impact/elim_pop.wav" id="65_4ne1k"]
+[ext_resource type="AudioStream" path="res://assets/audio/impact/ringout_star.wav" id="66_ww1x5"]
+[ext_resource type="AudioStream" path="res://assets/audio/impact/lava_sizzle.wav" id="67_1h7uv"]
+[ext_resource type="AudioStream" path="res://assets/audio/impact/removal_burst.wav" id="68_hbt7v"]
+[ext_resource type="AudioStream" path="res://assets/audio/impact/loot_coins.wav" id="69_j73om"]
+[ext_resource type="AudioStream" path="res://assets/audio/impact/loot_chest.wav" id="70_s5jj1"]
+[ext_resource type="AudioStream" path="res://assets/audio/impact/loot_treasure.wav" id="71_kipy2"]
+[ext_resource type="AudioStream" path="res://assets/audio/impact/loot_stash_hint.wav" id="72_qh01x"]
+[ext_resource type="AudioStream" path="res://audio/streams/paint_splat.tres" id="73_f3bqd"]
+[ext_resource type="AudioStream" path="res://audio/streams/paint_hit.tres" id="74_1vcir"]
+[ext_resource type="AudioStream" path="res://audio/streams/paint_headshot.tres" id="75_bwxnn"]
+[ext_resource type="AudioStream" path="res://assets/audio/aura/aura_transform.wav" id="76_opmt7"]
+[ext_resource type="AudioStream" path="res://assets/audio/ui/purchase.wav" id="77_v3fmq"]
+[ext_resource type="AudioStream" path="res://assets/audio/match/countdown_tick.wav" id="78_0krx5"]
+[ext_resource type="AudioStream" path="res://assets/audio/match/countdown_go.wav" id="79_iqpte"]
+[ext_resource type="AudioStream" path="res://assets/audio/match/round_end.wav" id="80_v5utx"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_headshot.wav" id="81_74q10"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_double_headshot.wav" id="82_pr48l"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_double_hit.wav" id="83_xwbq2"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_triple_hit.wav" id="84_a76mt"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_headshot_kill.wav" id="85_3iq1e"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_double_kill.wav" id="86_4ntsg"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_triple_kill.wav" id="87_umfxi"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_ring_out.wav" id="88_80waa"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_shutdown.wav" id="89_32tj3"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_revenge.wav" id="90_tfa65"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_removal.wav" id="91_ca0on"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_double_removal.wav" id="92_53l3e"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_triple_removal.wav" id="93_ugq4g"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_impressive.wav" id="94_al550"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_fantastic.wav" id="95_phb4c"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_majestic.wav" id="96_dgr5n"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_unstoppable.wav" id="97_avdif"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_super_strong_man.wav" id="98_r6y2r"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_super_strong_man_3.wav" id="99_tyjld"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_super_god_man.wav" id="100_f7ne2"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_count_3.wav" id="101_7fp4x"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_count_2.wav" id="102_0fxkj"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_count_1.wav" id="103_ungwv"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_go.wav" id="104_cpchk"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_round_1.wav" id="105_0w151"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_round_2.wav" id="106_v6joa"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_round_3.wav" id="107_vy1tw"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_round_4.wav" id="108_ktrb6"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_round_5.wav" id="109_8uypx"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_round_6.wav" id="110_iolag"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_round_7.wav" id="111_sc3tj"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_round_8.wav" id="112_5jmlh"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_round_9.wav" id="113_d5goy"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_round_next.wav" id="114_p7bol"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_final_round.wav" id="115_ao2mc"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_endless.wav" id="116_d8ml8"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_round_over.wav" id="117_8wwvp"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_upgrade_time.wav" id="118_igbd8"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_victory.wav" id="119_pnb5l"]
+[ext_resource type="AudioStream" path="res://assets/audio/announcer/call_good_game.wav" id="120_mdekg"]
+[ext_resource type="AudioStream" path="res://audio/streams/call_kill.tres" id="121_w4fbe"]
+[ext_resource type="AudioStream" path="res://assets/audio/match/respawn_tick.wav" id="122_v3fmq"]
+[ext_resource type="AudioStream" path="res://assets/audio/match/respawn_go.wav" id="123_0krx5"]
+[ext_resource type="AudioStream" path="res://assets/audio/match/shield_pop.wav" id="124_iqpte"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_land_grass.wav" id="125_80waa"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_land_snow.wav" id="126_32tj3"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_land_alien.wav" id="127_tfa65"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_land_cloud.wav" id="128_ca0on"]
+[ext_resource type="AudioStream" path="res://audio/streams/move_step_stone.tres" id="129_53l3e"]
+[ext_resource type="AudioStream" path="res://audio/streams/move_step_rock.tres" id="130_ugq4g"]
+[ext_resource type="AudioStream" path="res://audio/streams/move_step_grass.tres" id="131_al550"]
+[ext_resource type="AudioStream" path="res://audio/streams/move_step_snow.tres" id="132_phb4c"]
+[ext_resource type="AudioStream" path="res://audio/streams/move_step_alien.tres" id="133_dgr5n"]
+[ext_resource type="AudioStream" path="res://audio/streams/move_step_cloud.tres" id="134_avdif"]
+[ext_resource type="AudioStream" path="res://audio/streams/move_step_metal.tres" id="135_r6y2r"]
 
 [resource]
 script = ExtResource("1")
@@ -36,21 +154,139 @@ ui_notify = ExtResource("6")
 ui_error = ExtResource("7")
 menu_music = ExtResource("8")
 extra = Dictionary[StringName, AudioStream]({
+&"aura_major": ExtResource("1_4v4l1"),
+&"aura_transform": ExtResource("76_opmt7"),
+&"aura_up": ExtResource("2_64n3o"),
 &"ball_drop": ExtResource("6_0qo07"),
 &"ball_impact_concrete": ExtResource("7_ni27t"),
 &"ball_impact_metal": ExtResource("8_86pxo"),
 &"ball_pickup": ExtResource("4_ssafa"),
 &"ball_throw": ExtResource("5_oqhk4"),
+&"call_count_1": ExtResource("103_ungwv"),
+&"call_count_2": ExtResource("102_0fxkj"),
+&"call_count_3": ExtResource("101_7fp4x"),
+&"call_double_headshot": ExtResource("82_pr48l"),
+&"call_double_hit": ExtResource("83_xwbq2"),
+&"call_double_kill": ExtResource("86_4ntsg"),
+&"call_double_removal": ExtResource("92_53l3e"),
+&"call_endless": ExtResource("116_d8ml8"),
+&"call_fantastic": ExtResource("95_phb4c"),
+&"call_final_round": ExtResource("115_ao2mc"),
+&"call_go": ExtResource("104_cpchk"),
+&"call_good_game": ExtResource("120_mdekg"),
+&"call_headshot": ExtResource("81_74q10"),
+&"call_headshot_kill": ExtResource("85_3iq1e"),
+&"call_impressive": ExtResource("94_al550"),
+&"call_kill": ExtResource("121_w4fbe"),
+&"call_majestic": ExtResource("96_dgr5n"),
+&"call_removal": ExtResource("91_ca0on"),
+&"call_revenge": ExtResource("90_tfa65"),
+&"call_ring_out": ExtResource("88_80waa"),
+&"call_round_1": ExtResource("105_0w151"),
+&"call_round_2": ExtResource("106_v6joa"),
+&"call_round_3": ExtResource("107_vy1tw"),
+&"call_round_4": ExtResource("108_ktrb6"),
+&"call_round_5": ExtResource("109_8uypx"),
+&"call_round_6": ExtResource("110_iolag"),
+&"call_round_7": ExtResource("111_sc3tj"),
+&"call_round_8": ExtResource("112_5jmlh"),
+&"call_round_9": ExtResource("113_d5goy"),
+&"call_round_next": ExtResource("114_p7bol"),
+&"call_round_over": ExtResource("117_8wwvp"),
+&"call_shutdown": ExtResource("89_32tj3"),
+&"call_super_god_man": ExtResource("100_f7ne2"),
+&"call_super_strong_man": ExtResource("98_r6y2r"),
+&"call_super_strong_man_3": ExtResource("99_tyjld"),
+&"call_triple_hit": ExtResource("84_a76mt"),
+&"call_triple_kill": ExtResource("87_umfxi"),
+&"call_triple_removal": ExtResource("93_ugq4g"),
+&"call_unstoppable": ExtResource("97_avdif"),
+&"call_upgrade_time": ExtResource("118_igbd8"),
+&"call_victory": ExtResource("119_pnb5l"),
+&"cinematic_music": ExtResource("28_ihyf1"),
+&"combat_music_a": ExtResource("26_m1mco"),
+&"combat_music_b": ExtResource("27_f0ujs"),
+&"countdown_go": ExtResource("79_iqpte"),
+&"countdown_tick": ExtResource("78_0krx5"),
+&"death_self": ExtResource("63_j0810"),
 &"door_close": ExtResource("12_m1mco"),
 &"door_open": ExtResource("11_eg01u"),
+&"elim_pop": ExtResource("65_4ne1k"),
 &"emitter_hum": ExtResource("15_7cl0v"),
+&"endless_music": ExtResource("32_62dba"),
+&"env_fan_loop": ExtResource("55_4ne1k"),
+&"env_launch_pad": ExtResource("51_nio5l"),
+&"env_lava_loop": ExtResource("59_j73om"),
+&"env_platform_hum": ExtResource("56_ww1x5"),
+&"env_portal_hum": ExtResource("53_j0810"),
+&"env_portal_whoosh": ExtResource("52_bn503"),
+&"env_tile_crack": ExtResource("57_1h7uv"),
+&"env_tile_fall": ExtResource("58_hbt7v"),
+&"env_wind_loop": ExtResource("54_hbv4a"),
 &"flashlight_click": ExtResource("14_5xlbu"),
+&"hit_body": ExtResource("18_0qo07"),
+&"hit_head": ExtResource("19_ni27t"),
+&"hit_kill": ExtResource("20_86pxo"),
+&"hit_removal": ExtResource("22_px7uv"),
+&"hit_ringout": ExtResource("21_jiekr"),
 &"impact_concrete": ExtResource("9_jiekr"),
 &"impact_metal": ExtResource("10_px7uv"),
 &"jump": ExtResource("3_7s8xb"),
 &"land_concrete": ExtResource("1_fmk5k"),
 &"land_metal": ExtResource("2_jyhnp"),
+&"lava_sizzle": ExtResource("67_1h7uv"),
+&"lobby_music": ExtResource("25_eg01u"),
+&"loot_chest": ExtResource("70_s5jj1"),
+&"loot_coins": ExtResource("69_j73om"),
+&"loot_stash_hint": ExtResource("72_qh01x"),
+&"loot_treasure": ExtResource("71_kipy2"),
+&"marker_dry": ExtResource("33_p0amt"),
+&"marker_fire_air": ExtResource("39_u8njh"),
+&"marker_fire_co2": ExtResource("38_a4e4f"),
+&"marker_gas_out": ExtResource("34_xql7e"),
+&"marker_gas_refill": ExtResource("37_l6bcr"),
+&"marker_reload_done": ExtResource("36_0ejyh"),
+&"marker_reload_pour": ExtResource("35_odbl0"),
+&"move_air_jump": ExtResource("41_2ua8s"),
+&"move_dodge": ExtResource("60_s5jj1"),
+&"move_jump": ExtResource("40_4367s"),
+&"move_land_alien": ExtResource("127_tfa65"),
+&"move_land_cloud": ExtResource("128_ca0on"),
+&"move_land_concrete": ExtResource("44_xxr0u"),
+&"move_land_crumble": ExtResource("47_e48ik"),
+&"move_land_grass": ExtResource("125_80waa"),
+&"move_land_heavy": ExtResource("48_eqsi5"),
+&"move_land_ice": ExtResource("46_l8gdw"),
+&"move_land_metal": ExtResource("45_7v5re"),
+&"move_land_snow": ExtResource("126_32tj3"),
+&"move_slide_loop": ExtResource("43_v2hfv"),
+&"move_slide_start": ExtResource("42_mi4mk"),
+&"move_step_alien": ExtResource("133_dgr5n"),
+&"move_step_cloud": ExtResource("134_avdif"),
+&"move_step_crumble": ExtResource("62_qh01x"),
+&"move_step_grass": ExtResource("131_al550"),
+&"move_step_ice": ExtResource("61_kipy2"),
+&"move_step_metal": ExtResource("135_r6y2r"),
+&"move_step_rock": ExtResource("130_ugq4g"),
+&"move_step_snow": ExtResource("132_phb4c"),
+&"move_step_stone": ExtResource("129_53l3e"),
+&"move_water_enter": ExtResource("49_hmo0d"),
+&"move_water_exit": ExtResource("50_6fjsh"),
+&"paint_headshot": ExtResource("75_bwxnn"),
+&"paint_hit": ExtResource("74_1vcir"),
+&"paint_splat": ExtResource("73_f3bqd"),
+&"removal_burst": ExtResource("68_hbt7v"),
+&"respawn_go": ExtResource("123_0krx5"),
+&"respawn_tick": ExtResource("122_v3fmq"),
+&"ringout_self": ExtResource("64_hbv4a"),
+&"ringout_star": ExtResource("66_ww1x5"),
+&"round_end": ExtResource("80_v5utx"),
+&"round_results_music": ExtResource("29_innq0"),
+&"shield_pop": ExtResource("124_iqpte"),
+&"shop_music": ExtResource("30_diwbw"),
 &"step_concrete": ExtResource("16_ihyf1"),
 &"step_metal": ExtResource("17_innq0"),
-&"switch_click": ExtResource("13_f0ujs")
+&"switch_click": ExtResource("13_f0ujs"),
+&"ui_purchase": ExtResource("77_v3fmq"),
+&"victory_music": ExtResource("31_r5d5r")
 })

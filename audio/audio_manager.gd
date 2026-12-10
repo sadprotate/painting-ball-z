@@ -10,20 +10,26 @@ extends Node
 ## Interface sounds are wired automatically for every BaseButton that enters the tree:
 ##   pressed -> "click" (override per button with meta "ui_sound" = &"confirm"/&"back"/&"none"),
 ##   hover/keyboard focus -> "select". The same sound never plays twice within MIN_REPEAT_MSEC.
-## Music keeps playing across menu screens; play_music() with the current id is a no-op.
+## Music keeps playing across menu screens; play_music() with the current id is a no-op. PBZ-144:
+## MusicDirector picks the track (menu, lobby, combat); a change crossfades between two players.
+## PBZ-150: an Announcer bus with its own volume (AnnouncerVoice), and positional voices limited
+## per category (VOICE_CATEGORIES, play_at) so sustained fire never silences rarer sounds.
 
-const BUSES: PackedStringArray = ["Master", "Music", "UI", "Effects", "Ambience", "Voice"]
+const BUSES: PackedStringArray = ["Master", "Music", "UI", "Effects", "Ambience", "Voice", "Announcer"]
 const LIBRARY_PATH := "res://audio/audio_library.tres"
 const MIN_REPEAT_MSEC := 60
 const OUTPUT_DEFAULT := "Default"
 ## Source buses at or above this cutoff bypass their acoustic low-pass.
 const CUTOFF_BYPASS_HZ := 19000.0
-const DEFAULT_VOLUMES := {Master = 0.8, Music = 0.5, UI = 0.8, Effects = 0.8, Ambience = 0.8, Voice = 0.8}
+## PBZ-144: the level a fading track starts from and ends at.
+const SILENT_DB := -40.0
+const DEFAULT_VOLUMES := {Master = 0.8, Music = 0.5, UI = 0.8, Effects = 0.8, Ambience = 0.8, Voice = 0.8, Announcer = 0.8}
 ## Volume sliders in menu order: bus, label, settings category (incoming voice is on the Voice page).
 const VOLUME_SETTINGS: Array[Dictionary] = [
 	{bus = "Master", label = "Master Volume", category = "audio"},
 	{bus = "Music", label = "Music Volume", category = "audio"},
 	{bus = "Effects", label = "Sound Effects Volume", category = "audio"},
+	{bus = "Announcer", label = "Announcer Volume", category = "audio"},  # PBZ-150
 	{bus = "Ambience", label = "Ambient Volume", category = "audio"},
 	{bus = "UI", label = "UI Volume", category = "audio"},
 	{bus = "Voice", label = "Incoming Voice Volume", category = "voice"},
@@ -33,18 +39,56 @@ var library: AudioLibrary
 var _music: AudioStreamPlayer
 var _music_id := &""
 var _music_tween: Tween
+## PBZ-144: the player fading out during a crossfade (the two swap roles at each change).
+var _music_old: AudioStreamPlayer
+var _music_old_tween: Tween
 var _players: Dictionary = {}  # sound id -> AudioStreamPlayer
 var _last_played: Dictionary = {}  # sound id -> msec
 var _pool: Array[AudioStreamPlayer3D] = []  # positional one-shots (play_at)
-var _pool_next := 0
+## PBZ-150: per pooled voice: busy until (ms), category, start (ms) and source position.
+var _voice_until := PackedInt64Array()
+var _voice_category: Array[StringName] = []
+var _voice_started := PackedInt64Array()
+var _voice_position := PackedVector3Array()
+## PBZ-150: per category {played, replaced, stolen, dropped} (F3, tests).
+var voice_stats: Dictionary = {}
 var _recent_positional: Dictionary = {}  # "id@cell" -> msec (duplicate guard)
 var _free_buses: Array[String] = []
 var _bus_serial := 0
 var _output_preference := OUTPUT_DEFAULT
 var _window_focused := true
 var _stopped := false  # stop_all() ran (exit): nothing new starts
-const POOL_SIZE := 24
+const POOL_SIZE := 32
 const POSITIONAL_REPEAT_MSEC := 40
+## PBZ-150 (UI-09): positional voices by category, so sustained fire from eight markers never takes
+## the voices of rarer, more important sounds:
+##   - each category has a voice limit (VOICE_LIMITS); at its limit a new sound replaces the
+##     category's farthest voice unless it is farther still, then it is dropped (equally far: the
+##     oldest, so one's own rapid fire keeps sounding; without a listener: the oldest);
+##   - when every pooled voice is busy, a sound takes the farthest voice of the least important
+##     category below its own (VOICE_RANK), never one of an equal or more important category; with
+##     none it is dropped;
+##   - a voice is busy until its stream's length (over the pitch) has passed, so the limits hold the
+##     same way under the dummy audio driver as on a sound card.
+## The category is the first VOICE_CATEGORIES prefix the id starts with; everything else is an
+## "event" (eliminations, loot, removals, aura and shield sounds, reloads, doors, tiles...).
+## Splats are "impact", paint hits on players "hit".
+const VOICE_CATEGORIES: Array[Array] = [
+	["marker_fire", &"shot"],
+	["paint_splat", &"impact"], ["ball_impact", &"impact"], ["impact_", &"impact"],
+	["paint_hit", &"hit"], ["paint_headshot", &"hit"],
+	["step_", &"step"], ["move_step", &"step"], ["land_", &"step"], ["move_land", &"step"],
+	["env_tile", &"event"],
+	["move_", &"movement"], ["env_", &"movement"], ["jump", &"movement"],
+]
+const VOICE_LIMITS: Dictionary[StringName, int] = {&"shot": 10, &"impact": 8, &"hit": 6, &"step": 6, &"movement": 6, &"event": 10}
+## Higher outranks lower when the pool is full: splats are the most numerous and least telling;
+## a hit on a player says more than a shot, an elimination or a pickup most.
+const VOICE_RANK: Dictionary[StringName, int] = {&"impact": 0, &"step": 1, &"movement": 2, &"shot": 3, &"hit": 4, &"event": 5}
+## Squared distances closer than this count as equally far (m²).
+const SAME_DISTANCE := 0.0001
+## Busy time of a voice whose stream reports no length.
+const UNKNOWN_LENGTH_MS := 1000
 const RELEASE_WAIT_MSEC := 150  # shutdown(): audio-thread release time
 ## Spatial profiles for positional sounds (docs/features/audio.md "Positional audio"): bus,
 ## attenuation (inverse distance: unit_size = distance of full volume, silent beyond
@@ -75,6 +119,9 @@ func _ready() -> void:
 	_music.bus = "Music"
 	_music.finished.connect(_on_music_finished)
 	add_child(_music)
+	_music_old = AudioStreamPlayer.new()
+	_music_old.bus = "Music"
+	add_child(_music_old)
 	get_tree().node_added.connect(_on_node_added)
 
 
@@ -100,14 +147,18 @@ func stop_all() -> void:
 	_music_id = &""
 	if _music_tween:
 		_music_tween.kill()
-	_music.stop()
-	_music.stream = null
+	if _music_old_tween:
+		_music_old_tween.kill()
+	for music: AudioStreamPlayer in [_music, _music_old]:
+		music.stop()
+		music.stream = null
 	for player: AudioStreamPlayer in _players.values():
 		player.stop()
 		player.stream = null
 	for player in _pool:
 		player.stop()
 		player.stream = null
+	_voice_until.fill(0)
 
 
 func get_volume(bus: String) -> float:
@@ -173,8 +224,15 @@ func play_at(id: StringName, position: Vector3, volume_db: float = 0.0, pitch: f
 	var listener: Variant = Acoustics.listener_position()
 	if listener is Vector3 and float(spatial.max_distance) > 0.0 and position.distance_to(listener) > float(spatial.max_distance):
 		return
+	# PBZ-150: the voice first (a dropped sound costs no acoustic ray).
+	_ensure_pool()
+	var category := voice_category(id)
+	var index := pick_voice(category, position, listener, now)
+	if index < 0:
+		return
 	# Acoustics (Batch 03): walls, doors and openings shape the sound once at its start; a
 	# fully blocked sound is not played at all (no duplicate, no leak through walls).
+	var source := position
 	var bus: String = spatial.bus
 	var shaped := Acoustics.shape_one_shot(position)
 	if not shaped.is_empty():
@@ -183,33 +241,138 @@ func play_at(id: StringName, position: Vector3, volume_db: float = 0.0, pitch: f
 		position = shaped.position
 		volume_db += linear_to_db(float(shaped.gain))
 		bus = muffle_bus(bus, float(shaped.cutoff_hz))
-	if _pool.is_empty():
-		for i in POOL_SIZE:
-			var p := AudioStreamPlayer3D.new()
-			p.name = "Positional%d" % i
-			p.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
-			add_child(p)
-			_pool.append(p)
-	# Reuse a free voice, else the oldest one (round robin).
-	var player: AudioStreamPlayer3D = null
-	for i in POOL_SIZE:
-		var candidate := _pool[(_pool_next + i) % POOL_SIZE]
-		if not candidate.playing:
-			player = candidate
-			break
-	if player == null:
-		player = _pool[_pool_next]
-	_pool_next = (_pool.find(player) + 1) % POOL_SIZE
+	var pitch_scale := clampf(pitch, 0.25, 4.0)
+	_claim_voice(index, category, source, now, stream, pitch_scale)
+	var player := _pool[index]
 	player.stop()
 	player.stream = stream
 	player.bus = bus
 	player.global_position = position
 	player.volume_db = volume_db
-	player.pitch_scale = clampf(pitch, 0.25, 4.0)
+	player.pitch_scale = pitch_scale
 	player.unit_size = spatial.unit_size
 	player.max_distance = spatial.max_distance
 	player.attenuation_filter_cutoff_hz = spatial.cutoff
 	player.play()
+
+
+## PBZ-150: the voice category of a positional sound id (VOICE_CATEGORIES; "event" otherwise).
+static func voice_category(id: StringName) -> StringName:
+	var text := String(id)
+	for entry: Array in VOICE_CATEGORIES:
+		if text.begins_with(entry[0]):
+			return entry[1]
+	return &"event"
+
+
+## PBZ-150: the pooled voice a new `category` sound at `position` takes at `now` (ms), -1 to drop
+## it (the rules at VOICE_CATEGORIES). `listener` is the listener's position or null. No side
+## effects besides the counters.
+func pick_voice(category: StringName, position: Vector3, listener: Variant, now: int) -> int:
+	_ensure_pool()
+	var stats: Dictionary = voice_stats.get(category, {})
+	if stats.is_empty():
+		stats = {played = 0, replaced = 0, stolen = 0, dropped = 0}
+		voice_stats[category] = stats
+	var same: Array[int] = []
+	var free := -1
+	for i in POOL_SIZE:
+		if _voice_until[i] <= now:
+			if free < 0:
+				free = i
+		elif _voice_category[i] == category:
+			same.append(i)
+	if same.size() >= VOICE_LIMITS.get(category, VOICE_LIMITS[&"event"]):
+		var victim := _least_needed(same, listener)
+		if listener is Vector3 and position.distance_squared_to(listener) > _voice_position[victim].distance_squared_to(listener) + SAME_DISTANCE:
+			stats.dropped += 1
+			return -1
+		stats.replaced += 1
+		return victim
+	if free >= 0:
+		return free
+	var rank: int = VOICE_RANK.get(category, VOICE_RANK[&"event"])
+	var lowest := rank
+	var candidates: Array[int] = []
+	for i in POOL_SIZE:
+		var r: int = VOICE_RANK.get(_voice_category[i], VOICE_RANK[&"event"])
+		if r < lowest:
+			lowest = r
+			candidates.clear()
+		if r == lowest and r < rank:
+			candidates.append(i)
+	if candidates.is_empty():
+		stats.dropped += 1
+		return -1
+	stats.stolen += 1
+	return _least_needed(candidates, listener)
+
+
+## PBZ-150: voices busy at `now` (ms), of `category` or all.
+func voices_busy(category: StringName = &"", now: int = -1) -> int:
+	if now < 0:
+		now = Time.get_ticks_msec()
+	var count := 0
+	for i in _voice_until.size():
+		if _voice_until[i] > now and (category == &"" or _voice_category[i] == category):
+			count += 1
+	return count
+
+
+## PBZ-150: seconds a stream lasts (the longest take of a randomizer; 0 when unknown).
+static func stream_length(stream: AudioStream) -> float:
+	var randomizer := stream as AudioStreamRandomizer
+	if randomizer == null:
+		return stream.get_length() if stream != null else 0.0
+	var longest := 0.0
+	for i in randomizer.streams_count:
+		var take := randomizer.get_stream(i)
+		if take != null:
+			longest = maxf(longest, take.get_length())
+	return longest
+
+
+func _ensure_pool() -> void:
+	if not _pool.is_empty():
+		return
+	for i in POOL_SIZE:
+		var p := AudioStreamPlayer3D.new()
+		p.name = "Positional%d" % i
+		p.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
+		add_child(p)
+		_pool.append(p)
+	_voice_until.resize(POOL_SIZE)
+	_voice_until.fill(0)
+	_voice_started.resize(POOL_SIZE)
+	_voice_started.fill(0)
+	_voice_position.resize(POOL_SIZE)
+	_voice_category.resize(POOL_SIZE)
+	_voice_category.fill(&"")
+
+
+## The voice among `indices` least worth keeping: the farthest from the listener (the oldest of
+## equally far ones), the oldest without a listener.
+func _least_needed(indices: Array[int], listener: Variant) -> int:
+	var best := indices[0]
+	for i in indices:
+		var older := _voice_started[i] < _voice_started[best]
+		if listener is Vector3:
+			var far := _voice_position[i].distance_squared_to(listener)
+			var best_far := _voice_position[best].distance_squared_to(listener)
+			if far > best_far + SAME_DISTANCE or (absf(far - best_far) <= SAME_DISTANCE and older):
+				best = i
+		elif older:
+			best = i
+	return best
+
+
+func _claim_voice(index: int, category: StringName, source: Vector3, now: int, stream: AudioStream, pitch_scale: float) -> void:
+	var length := stream_length(stream)
+	_voice_until[index] = now + (int(length / pitch_scale * 1000.0) + 20 if length > 0.0 else UNKNOWN_LENGTH_MS)
+	_voice_category[index] = category
+	_voice_started[index] = now
+	_voice_position[index] = source
+	voice_stats[category].played += 1
 
 
 ## Applies a spatial profile to any AudioStreamPlayer3D (emitters).
@@ -222,22 +385,42 @@ static func apply_profile(player: AudioStreamPlayer3D, profile: StringName) -> v
 	player.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
 
 
-func play_music(id: StringName = &"menu_music") -> void:
+## Plays music `id` from the library, looping, at `volume_db`. PBZ-144: with `fade_sec` > 0 and a
+## track already playing, the new one fades in while the old one fades out (crossfade); the same id
+## again is a no-op. Under --headless only the choice is recorded (the dummy audio driver never
+## releases a playing stream: leak warning at exit).
+func play_music(id: StringName = &"menu_music", fade_sec: float = 0.0, volume_db: float = 0.0) -> void:
 	if _stopped:
 		return
-	if _music_id == id and _music.playing:
+	if _music_id == id and (_music.playing or DisplayServer.get_name() == "headless"):
 		return
-	if DisplayServer.get_name() == "headless":
-		return  # the dummy audio driver never releases a playing stream (leak warning at exit)
 	var stream := library.get_stream(id)
 	if stream == null:
 		return
+	_music_id = id
+	if DisplayServer.get_name() == "headless":
+		return
+	_set_looping(stream)
 	if _music_tween:
 		_music_tween.kill()
-	_music_id = id
-	_music.volume_db = 0.0
+	if fade_sec > 0.0 and _music.playing:
+		# The current player becomes the outgoing one; the other starts the new track.
+		var outgoing := _music
+		_music.finished.disconnect(_on_music_finished)
+		_music = _music_old
+		_music_old = outgoing
+		_music.finished.connect(_on_music_finished)
+		if _music_old_tween:
+			_music_old_tween.kill()
+		_music_old_tween = create_tween()
+		_music_old_tween.tween_property(_music_old, "volume_db", SILENT_DB, fade_sec)
+		_music_old_tween.tween_callback(_music_old.stop)
 	_music.stream = stream
+	_music.volume_db = SILENT_DB if fade_sec > 0.0 else volume_db
 	_music.play()
+	if fade_sec > 0.0:
+		_music_tween = create_tween()
+		_music_tween.tween_property(_music, "volume_db", volume_db, fade_sec)
 
 
 func stop_music(fade_sec: float = 0.6) -> void:
@@ -246,13 +429,23 @@ func stop_music(fade_sec: float = 0.6) -> void:
 	_music_id = &""
 	if _music_tween:
 		_music_tween.kill()
+	if not _music.playing:
+		return
 	_music_tween = create_tween()
-	_music_tween.tween_property(_music, "volume_db", -40.0, fade_sec)
+	_music_tween.tween_property(_music, "volume_db", SILENT_DB, fade_sec)
 	_music_tween.tween_callback(_music.stop)
 
 
 func current_music() -> StringName:
 	return _music_id
+
+
+## PBZ-144: music loops in the stream itself (no gap); the replay on `finished` stays as a fallback.
+static func _set_looping(stream: AudioStream) -> void:
+	if stream is AudioStreamOggVorbis:
+		(stream as AudioStreamOggVorbis).loop = true
+	elif stream is AudioStreamWAV and (stream as AudioStreamWAV).loop_mode == AudioStreamWAV.LOOP_DISABLED:
+		pass  # WAV loops come from their import settings; replayed on `finished` otherwise
 
 
 ## Output device for all game audio, voices included ("Default" follows the system default).

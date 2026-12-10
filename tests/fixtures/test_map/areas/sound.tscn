@@ -1,0 +1,548 @@
+[gd_scene format=3]
+
+[ext_resource type="Material" path="res://tests/fixtures/test_map/materials/wall.tres" id="1_ae0pc"]
+[ext_resource type="Script" path="res://game/objects/door.gd" id="2_w2q5r"]
+[ext_resource type="Material" path="res://tests/fixtures/test_map/materials/metal.tres" id="3_qj686"]
+[ext_resource type="Script" path="res://game/audio/sound_emitter.gd" id="4_eawim"]
+[ext_resource type="Script" path="res://audio/acoustics/acoustic_zone.gd" id="5_s1ujb"]
+[ext_resource type="Script" path="res://audio/acoustics/acoustic_portal.gd" id="6_b1kpy"]
+[ext_resource type="Script" path="res://game/objects/readable_sign.gd" id="7_tmmq4"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_7wpcw"]
+size = Vector3(3.5, 3, 0.3)
+
+[sub_resource type="BoxMesh" id="BoxMesh_vkneq"]
+size = Vector3(3.5, 3, 0.3)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_h50i0"]
+size = Vector3(3.5, 3, 0.3)
+
+[sub_resource type="BoxMesh" id="BoxMesh_2a0c7"]
+size = Vector3(3.5, 3, 0.3)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_tlgcp"]
+size = Vector3(1, 0.88, 0.3)
+
+[sub_resource type="BoxMesh" id="BoxMesh_ts2an"]
+size = Vector3(1, 0.88, 0.3)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_r4bvr"]
+size = Vector3(8, 3, 0.3)
+
+[sub_resource type="BoxMesh" id="BoxMesh_tgram"]
+size = Vector3(8, 3, 0.3)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_wx2e6"]
+size = Vector3(0.3, 3, 8)
+
+[sub_resource type="BoxMesh" id="BoxMesh_ycjjy"]
+size = Vector3(0.3, 3, 8)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_6qaue"]
+size = Vector3(0.3, 3, 5.5)
+
+[sub_resource type="BoxMesh" id="BoxMesh_0jhua"]
+size = Vector3(0.3, 3, 5.5)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_jgljv"]
+size = Vector3(0.3, 3, 1.5)
+
+[sub_resource type="BoxMesh" id="BoxMesh_q0xnl"]
+size = Vector3(0.3, 3, 1.5)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_sces3"]
+size = Vector3(0.3, 0.88, 1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_e7vdo"]
+size = Vector3(0.3, 0.88, 1)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_0lchd"]
+size = Vector3(0.5, 0.8, 0.5)
+
+[sub_resource type="BoxMesh" id="BoxMesh_3havf"]
+size = Vector3(0.5, 0.8, 0.5)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_r22di"]
+size = Vector3(3.5, 3, 0.3)
+
+[sub_resource type="BoxMesh" id="BoxMesh_0g740"]
+size = Vector3(3.5, 3, 0.3)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_gyuvb"]
+size = Vector3(3.5, 3, 0.3)
+
+[sub_resource type="BoxMesh" id="BoxMesh_ifp1u"]
+size = Vector3(3.5, 3, 0.3)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_v4ocn"]
+size = Vector3(1, 0.88, 0.3)
+
+[sub_resource type="BoxMesh" id="BoxMesh_0ecmd"]
+size = Vector3(1, 0.88, 0.3)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_0pwdx"]
+size = Vector3(8, 3, 0.3)
+
+[sub_resource type="BoxMesh" id="BoxMesh_6srfv"]
+size = Vector3(8, 3, 0.3)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_aafik"]
+size = Vector3(0.3, 3, 8)
+
+[sub_resource type="BoxMesh" id="BoxMesh_bdu24"]
+size = Vector3(0.3, 3, 8)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_fuh2t"]
+size = Vector3(0.8, 3, 0.3)
+
+[sub_resource type="BoxMesh" id="BoxMesh_ebox2"]
+size = Vector3(0.8, 3, 0.3)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_m1h87"]
+size = Vector3(0.8, 3, 0.3)
+
+[sub_resource type="BoxMesh" id="BoxMesh_gdsmf"]
+size = Vector3(0.8, 3, 0.3)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_w2o6c"]
+size = Vector3(1, 0.88, 0.3)
+
+[sub_resource type="BoxMesh" id="BoxMesh_oof8a"]
+size = Vector3(1, 0.88, 0.3)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_3rryd"]
+size = Vector3(0.3, 3, 16.3)
+
+[sub_resource type="BoxMesh" id="BoxMesh_fg7m3"]
+size = Vector3(0.3, 3, 16.3)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_c2afs"]
+size = Vector3(0.3, 3, 13.85)
+
+[sub_resource type="BoxMesh" id="BoxMesh_jpkyh"]
+size = Vector3(0.3, 3, 13.85)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_1p8tm"]
+size = Vector3(14, 3, 0.3)
+
+[sub_resource type="BoxMesh" id="BoxMesh_7fxb8"]
+size = Vector3(14, 3, 0.3)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_57h8k"]
+size = Vector3(16.3, 3, 0.3)
+
+[sub_resource type="BoxMesh" id="BoxMesh_15hfs"]
+size = Vector3(16.3, 3, 0.3)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_in27j"]
+size = Vector3(0.3, 3, 0.8)
+
+[sub_resource type="BoxMesh" id="BoxMesh_k4g36"]
+size = Vector3(0.3, 3, 0.8)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_8s2uj"]
+size = Vector3(0.3, 3, 0.8)
+
+[sub_resource type="BoxMesh" id="BoxMesh_614ko"]
+size = Vector3(0.3, 3, 0.8)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_da1s8"]
+size = Vector3(0.3, 0.88, 1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_m6mu8"]
+size = Vector3(0.3, 0.88, 1)
+
+[node name="Sound" type="Node3D" unique_id=361182087]
+
+[node name="HumRoomNorthA" type="StaticBody3D" parent="." unique_id=1253963795]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -10.25, 1.5, 20)
+metadata/surface = &"concrete"
+metadata/acoustic_material = &"wall"
+
+[node name="Shape" type="CollisionShape3D" parent="HumRoomNorthA" unique_id=359596233]
+shape = SubResource("BoxShape3D_7wpcw")
+
+[node name="Mesh" type="MeshInstance3D" parent="HumRoomNorthA" unique_id=877643340]
+material_override = ExtResource("1_ae0pc")
+mesh = SubResource("BoxMesh_vkneq")
+
+[node name="HumRoomNorthB" type="StaticBody3D" parent="." unique_id=510975103]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5.75, 1.5, 20)
+metadata/surface = &"concrete"
+metadata/acoustic_material = &"wall"
+
+[node name="Shape" type="CollisionShape3D" parent="HumRoomNorthB" unique_id=1860410917]
+shape = SubResource("BoxShape3D_h50i0")
+
+[node name="Mesh" type="MeshInstance3D" parent="HumRoomNorthB" unique_id=1779934554]
+material_override = ExtResource("1_ae0pc")
+mesh = SubResource("BoxMesh_2a0c7")
+
+[node name="HumRoomNorthHeader" type="StaticBody3D" parent="." unique_id=830383148]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8, 2.56, 20)
+metadata/surface = &"concrete"
+metadata/acoustic_material = &"wall"
+
+[node name="Shape" type="CollisionShape3D" parent="HumRoomNorthHeader" unique_id=280501711]
+shape = SubResource("BoxShape3D_tlgcp")
+
+[node name="Mesh" type="MeshInstance3D" parent="HumRoomNorthHeader" unique_id=307525031]
+material_override = ExtResource("1_ae0pc")
+mesh = SubResource("BoxMesh_ts2an")
+
+[node name="HumRoomNorthDoor" type="Node3D" parent="." unique_id=294013529]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8, 0, 20)
+script = ExtResource("2_w2q5r")
+height = 2.12
+material = ExtResource("3_qj686")
+
+[node name="HumRoomSouth" type="StaticBody3D" parent="." unique_id=1100608226]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8, 1.5, 28)
+metadata/surface = &"concrete"
+metadata/acoustic_material = &"wall"
+
+[node name="Shape" type="CollisionShape3D" parent="HumRoomSouth" unique_id=104774747]
+shape = SubResource("BoxShape3D_r4bvr")
+
+[node name="Mesh" type="MeshInstance3D" parent="HumRoomSouth" unique_id=1314150036]
+material_override = ExtResource("1_ae0pc")
+mesh = SubResource("BoxMesh_tgram")
+
+[node name="HumRoomWest" type="StaticBody3D" parent="." unique_id=1996095277]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -12, 1.5, 24)
+metadata/surface = &"concrete"
+metadata/acoustic_material = &"wall"
+
+[node name="Shape" type="CollisionShape3D" parent="HumRoomWest" unique_id=930152941]
+shape = SubResource("BoxShape3D_wx2e6")
+
+[node name="Mesh" type="MeshInstance3D" parent="HumRoomWest" unique_id=28035671]
+material_override = ExtResource("1_ae0pc")
+mesh = SubResource("BoxMesh_ycjjy")
+
+[node name="ConnectingWallA" type="StaticBody3D" parent="." unique_id=1434396984]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4, 1.5, 22.75)
+metadata/surface = &"concrete"
+metadata/acoustic_material = &"wall"
+
+[node name="Shape" type="CollisionShape3D" parent="ConnectingWallA" unique_id=227099839]
+shape = SubResource("BoxShape3D_6qaue")
+
+[node name="Mesh" type="MeshInstance3D" parent="ConnectingWallA" unique_id=129785882]
+material_override = ExtResource("1_ae0pc")
+mesh = SubResource("BoxMesh_0jhua")
+
+[node name="ConnectingWallB" type="StaticBody3D" parent="." unique_id=230552548]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4, 1.5, 27.25)
+metadata/surface = &"concrete"
+metadata/acoustic_material = &"wall"
+
+[node name="Shape" type="CollisionShape3D" parent="ConnectingWallB" unique_id=1154995643]
+shape = SubResource("BoxShape3D_jgljv")
+
+[node name="Mesh" type="MeshInstance3D" parent="ConnectingWallB" unique_id=174789185]
+material_override = ExtResource("1_ae0pc")
+mesh = SubResource("BoxMesh_q0xnl")
+
+[node name="ConnectingWallHeader" type="StaticBody3D" parent="." unique_id=180192294]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4, 2.56, 26)
+metadata/surface = &"concrete"
+metadata/acoustic_material = &"wall"
+
+[node name="Shape" type="CollisionShape3D" parent="ConnectingWallHeader" unique_id=506697612]
+shape = SubResource("BoxShape3D_sces3")
+
+[node name="Mesh" type="MeshInstance3D" parent="ConnectingWallHeader" unique_id=117205980]
+material_override = ExtResource("1_ae0pc")
+mesh = SubResource("BoxMesh_e7vdo")
+
+[node name="ConnectingWallDoor" type="Node3D" parent="." unique_id=1025264108]
+transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, -4, 0, 26)
+script = ExtResource("2_w2q5r")
+height = 2.12
+material = ExtResource("3_qj686")
+
+[node name="TestEmitter" type="AudioStreamPlayer3D" parent="." unique_id=1826247417]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8, 1, 25)
+script = ExtResource("4_eawim")
+
+[node name="EmitterBox" type="StaticBody3D" parent="." unique_id=1815824868]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8, 0.4, 25)
+metadata/surface = &"metal"
+metadata/acoustic_material = &"none"
+
+[node name="Shape" type="CollisionShape3D" parent="EmitterBox" unique_id=1192590775]
+shape = SubResource("BoxShape3D_0lchd")
+
+[node name="Mesh" type="MeshInstance3D" parent="EmitterBox" unique_id=1900174252]
+material_override = ExtResource("3_qj686")
+mesh = SubResource("BoxMesh_3havf")
+
+[node name="QuietRoomNorthA" type="StaticBody3D" parent="." unique_id=615397277]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.25, 1.5, 20)
+metadata/surface = &"concrete"
+metadata/acoustic_material = &"wall"
+
+[node name="Shape" type="CollisionShape3D" parent="QuietRoomNorthA" unique_id=368669849]
+shape = SubResource("BoxShape3D_r22di")
+
+[node name="Mesh" type="MeshInstance3D" parent="QuietRoomNorthA" unique_id=435411529]
+material_override = ExtResource("1_ae0pc")
+mesh = SubResource("BoxMesh_0g740")
+
+[node name="QuietRoomNorthB" type="StaticBody3D" parent="." unique_id=519472012]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 1.5, 20)
+metadata/surface = &"concrete"
+metadata/acoustic_material = &"wall"
+
+[node name="Shape" type="CollisionShape3D" parent="QuietRoomNorthB" unique_id=137636120]
+shape = SubResource("BoxShape3D_gyuvb")
+
+[node name="Mesh" type="MeshInstance3D" parent="QuietRoomNorthB" unique_id=714615800]
+material_override = ExtResource("1_ae0pc")
+mesh = SubResource("BoxMesh_ifp1u")
+
+[node name="QuietRoomNorthHeader" type="StaticBody3D" parent="." unique_id=868790024]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.56, 20)
+metadata/surface = &"concrete"
+metadata/acoustic_material = &"wall"
+
+[node name="Shape" type="CollisionShape3D" parent="QuietRoomNorthHeader" unique_id=1950659318]
+shape = SubResource("BoxShape3D_v4ocn")
+
+[node name="Mesh" type="MeshInstance3D" parent="QuietRoomNorthHeader" unique_id=1937371022]
+material_override = ExtResource("1_ae0pc")
+mesh = SubResource("BoxMesh_0ecmd")
+
+[node name="QuietRoomNorthDoor" type="Node3D" parent="." unique_id=943187828]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 20)
+script = ExtResource("2_w2q5r")
+height = 2.12
+material = ExtResource("3_qj686")
+
+[node name="QuietRoomSouth" type="StaticBody3D" parent="." unique_id=1275633167]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.5, 28)
+metadata/surface = &"concrete"
+metadata/acoustic_material = &"wall"
+
+[node name="Shape" type="CollisionShape3D" parent="QuietRoomSouth" unique_id=1565801368]
+shape = SubResource("BoxShape3D_0pwdx")
+
+[node name="Mesh" type="MeshInstance3D" parent="QuietRoomSouth" unique_id=619444892]
+material_override = ExtResource("1_ae0pc")
+mesh = SubResource("BoxMesh_6srfv")
+
+[node name="QuietRoomEast" type="StaticBody3D" parent="." unique_id=1551645197]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 1.5, 24)
+metadata/surface = &"concrete"
+metadata/acoustic_material = &"wall"
+
+[node name="Shape" type="CollisionShape3D" parent="QuietRoomEast" unique_id=589475781]
+shape = SubResource("BoxShape3D_aafik")
+
+[node name="Mesh" type="MeshInstance3D" parent="QuietRoomEast" unique_id=210625914]
+material_override = ExtResource("1_ae0pc")
+mesh = SubResource("BoxMesh_bdu24")
+
+[node name="CorridorNorthEndA" type="StaticBody3D" parent="." unique_id=1623257617]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 8.1, 1.5, 18)
+metadata/surface = &"concrete"
+metadata/acoustic_material = &"wall"
+
+[node name="Shape" type="CollisionShape3D" parent="CorridorNorthEndA" unique_id=1272226520]
+shape = SubResource("BoxShape3D_fuh2t")
+
+[node name="Mesh" type="MeshInstance3D" parent="CorridorNorthEndA" unique_id=1355780645]
+material_override = ExtResource("1_ae0pc")
+mesh = SubResource("BoxMesh_ebox2")
+
+[node name="CorridorNorthEndB" type="StaticBody3D" parent="." unique_id=1153873068]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9.9, 1.5, 18)
+metadata/surface = &"concrete"
+metadata/acoustic_material = &"wall"
+
+[node name="Shape" type="CollisionShape3D" parent="CorridorNorthEndB" unique_id=1759099750]
+shape = SubResource("BoxShape3D_m1h87")
+
+[node name="Mesh" type="MeshInstance3D" parent="CorridorNorthEndB" unique_id=993238306]
+material_override = ExtResource("1_ae0pc")
+mesh = SubResource("BoxMesh_gdsmf")
+
+[node name="CorridorNorthEndHeader" type="StaticBody3D" parent="." unique_id=1096786160]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 2.56, 18)
+metadata/surface = &"concrete"
+metadata/acoustic_material = &"wall"
+
+[node name="Shape" type="CollisionShape3D" parent="CorridorNorthEndHeader" unique_id=726958447]
+shape = SubResource("BoxShape3D_w2o6c")
+
+[node name="Mesh" type="MeshInstance3D" parent="CorridorNorthEndHeader" unique_id=670454425]
+material_override = ExtResource("1_ae0pc")
+mesh = SubResource("BoxMesh_oof8a")
+
+[node name="CorridorNorthEndDoor" type="Node3D" parent="." unique_id=877072189]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 0, 18)
+script = ExtResource("2_w2q5r")
+height = 2.12
+material = ExtResource("3_qj686")
+
+[node name="CorridorEastOuter" type="StaticBody3D" parent="." unique_id=2140005]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 10.15, 1.5, 26.15)
+metadata/surface = &"concrete"
+metadata/acoustic_material = &"wall"
+
+[node name="Shape" type="CollisionShape3D" parent="CorridorEastOuter" unique_id=1806810482]
+shape = SubResource("BoxShape3D_3rryd")
+
+[node name="Mesh" type="MeshInstance3D" parent="CorridorEastOuter" unique_id=691517533]
+material_override = ExtResource("1_ae0pc")
+mesh = SubResource("BoxMesh_fg7m3")
+
+[node name="CorridorEastInner" type="StaticBody3D" parent="." unique_id=294858757]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 7.85, 1.5, 24.925)
+metadata/surface = &"concrete"
+metadata/acoustic_material = &"wall"
+
+[node name="Shape" type="CollisionShape3D" parent="CorridorEastInner" unique_id=798175276]
+shape = SubResource("BoxShape3D_c2afs")
+
+[node name="Mesh" type="MeshInstance3D" parent="CorridorEastInner" unique_id=2012538713]
+material_override = ExtResource("1_ae0pc")
+mesh = SubResource("BoxMesh_jpkyh")
+
+[node name="CorridorSouthInner" type="StaticBody3D" parent="." unique_id=1792358682]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1.5, 31.85)
+metadata/surface = &"concrete"
+metadata/acoustic_material = &"wall"
+
+[node name="Shape" type="CollisionShape3D" parent="CorridorSouthInner" unique_id=1027978415]
+shape = SubResource("BoxShape3D_1p8tm")
+
+[node name="Mesh" type="MeshInstance3D" parent="CorridorSouthInner" unique_id=1106294267]
+material_override = ExtResource("1_ae0pc")
+mesh = SubResource("BoxMesh_7fxb8")
+
+[node name="CorridorSouthOuter" type="StaticBody3D" parent="." unique_id=849275301]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.15, 1.5, 34.15)
+metadata/surface = &"concrete"
+metadata/acoustic_material = &"wall"
+
+[node name="Shape" type="CollisionShape3D" parent="CorridorSouthOuter" unique_id=1151660168]
+shape = SubResource("BoxShape3D_57h8k")
+
+[node name="Mesh" type="MeshInstance3D" parent="CorridorSouthOuter" unique_id=910328641]
+material_override = ExtResource("1_ae0pc")
+mesh = SubResource("BoxMesh_15hfs")
+
+[node name="CorridorWestEndA" type="StaticBody3D" parent="." unique_id=1721114970]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6, 1.5, 32.1)
+metadata/surface = &"concrete"
+metadata/acoustic_material = &"wall"
+
+[node name="Shape" type="CollisionShape3D" parent="CorridorWestEndA" unique_id=379320565]
+shape = SubResource("BoxShape3D_in27j")
+
+[node name="Mesh" type="MeshInstance3D" parent="CorridorWestEndA" unique_id=1940415809]
+material_override = ExtResource("1_ae0pc")
+mesh = SubResource("BoxMesh_k4g36")
+
+[node name="CorridorWestEndB" type="StaticBody3D" parent="." unique_id=476297976]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6, 1.5, 33.9)
+metadata/surface = &"concrete"
+metadata/acoustic_material = &"wall"
+
+[node name="Shape" type="CollisionShape3D" parent="CorridorWestEndB" unique_id=1859158957]
+shape = SubResource("BoxShape3D_8s2uj")
+
+[node name="Mesh" type="MeshInstance3D" parent="CorridorWestEndB" unique_id=1599872801]
+material_override = ExtResource("1_ae0pc")
+mesh = SubResource("BoxMesh_614ko")
+
+[node name="CorridorWestEndHeader" type="StaticBody3D" parent="." unique_id=415569485]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6, 2.56, 33)
+metadata/surface = &"concrete"
+metadata/acoustic_material = &"wall"
+
+[node name="Shape" type="CollisionShape3D" parent="CorridorWestEndHeader" unique_id=833656551]
+shape = SubResource("BoxShape3D_da1s8")
+
+[node name="Mesh" type="MeshInstance3D" parent="CorridorWestEndHeader" unique_id=366151894]
+material_override = ExtResource("1_ae0pc")
+mesh = SubResource("BoxMesh_m6mu8")
+
+[node name="CorridorWestEndDoor" type="Node3D" parent="." unique_id=790986377]
+transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, -6, 0, 33)
+script = ExtResource("2_w2q5r")
+height = 2.12
+material = ExtResource("3_qj686")
+
+[node name="HumRoomAcoustics" type="Node3D" parent="." unique_id=1772975003]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8, 1.5, 24)
+script = ExtResource("5_s1ujb")
+zone_id = &"hum_room"
+size = Vector3(8, 4, 8)
+
+[node name="QuietRoomAcoustics" type="Node3D" parent="." unique_id=799675615]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.5, 24)
+script = ExtResource("5_s1ujb")
+zone_id = &"quiet_room"
+size = Vector3(8, 4, 8)
+
+[node name="CorridorNorthAcoustics" type="Node3D" parent="." unique_id=349875711]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 1.5, 24.925)
+script = ExtResource("5_s1ujb")
+zone_id = &"corridor_north"
+size = Vector3(2.2999997, 4, 13.85)
+
+[node name="CorridorWestAcoustics" type="Node3D" parent="." unique_id=1052372282]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.0749998, 1.5, 33)
+script = ExtResource("5_s1ujb")
+zone_id = &"corridor_west"
+size = Vector3(16.15, 4, 2.3000011)
+
+[node name="HumRoomPortal" type="Node3D" parent="." unique_id=1654690561]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8, 1.2, 20)
+script = ExtResource("6_b1kpy")
+zone_a = &"hum_room"
+door = NodePath("../HumRoomNorthDoor")
+
+[node name="ConnectingPortal" type="Node3D" parent="." unique_id=1318629778]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4, 1.2, 26)
+script = ExtResource("6_b1kpy")
+zone_a = &"hum_room"
+zone_b = &"quiet_room"
+door = NodePath("../ConnectingWallDoor")
+
+[node name="QuietRoomPortal" type="Node3D" parent="." unique_id=1967298925]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.2, 20)
+script = ExtResource("6_b1kpy")
+zone_a = &"quiet_room"
+door = NodePath("../QuietRoomNorthDoor")
+
+[node name="CorridorNorthPortal" type="Node3D" parent="." unique_id=397011877]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 1.2, 18)
+script = ExtResource("6_b1kpy")
+zone_a = &"corridor_north"
+door = NodePath("../CorridorNorthEndDoor")
+
+[node name="CorridorBendPortal" type="Node3D" parent="." unique_id=990040839]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 1.5, 31.85)
+script = ExtResource("6_b1kpy")
+zone_a = &"corridor_north"
+zone_b = &"corridor_west"
+
+[node name="CorridorWestPortal" type="Node3D" parent="." unique_id=1772976608]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6, 1.2, 33)
+script = ExtResource("6_b1kpy")
+zone_a = &"corridor_west"
+door = NodePath("../CorridorWestEndDoor")
+
+[node name="SoundSign" type="Node3D" parent="." unique_id=2003301794]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 3, 0, 17)
+script = ExtResource("7_tmmq4")
+title = "Sound and acoustics"
+text = "Every positional sound and every voice follows the same rules: solid walls block the direct path, closed doors muffle strongly, open doors, openings and corners let sound through (quieter and duller the more bends it takes). Doors fade smoothly while they swing.
+
+West room: a looping test emitter (Ambience volume). Listen with its doors open and closed, from the room next door and from behind its walls.
+East: an L-shaped corridor with a door at each end. With a partner at the far end, talk around the bend, then close a door.
+Solo: use the recording station (south-west studio). {toggle_diagnostics} shows the acoustics line (your zone, active sources)."

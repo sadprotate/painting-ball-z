@@ -1,9 +1,10 @@
 class_name Nameplate
 extends Label3D
 ## The player's name above its character (docs/features/player.md "Nameplates"). Created by
-## PlayerCharacter for other players (and, when configured, the local player in third person).
+## PlayerCharacter for other players (never the local player: Painting Ball Z is first-person only).
 ## Everything is evaluated locally from existing state (roster name, Groups teams, the active
-## camera, physics): no network traffic. Grayscale text with a dark outline, camera-facing,
+## camera, physics): no network traffic. Text in the player's colour (PBZ-028: the team colour in
+## team play, the player's own colour in free-for-all; white when neutral) with a dark outline, camera-facing,
 ## constant on-screen size (optionally smaller and fading with distance), hidden behind walls and
 ## closed doors, beyond the maximum distance, for away (reserved) players and by visibility mode.
 
@@ -15,6 +16,8 @@ const FADE_RATE := 8.0
 ## Height smoothing (absorbs the walking bob and landing dips; still follows crouching).
 const HEIGHT_RATE := 12.0
 const OUTLINE_ALPHA := 0.85
+## PBZ-028: share of white mixed into the player's colour, so dark colours stay legible on the outline.
+const TEXT_LIGHTEN := 0.35
 ## Occlusion: walls, closed doors and other world geometry (player.gd WORLD_LAYER).
 const OCCLUSION_MASK := 1
 
@@ -48,13 +51,29 @@ func _ready() -> void:
 	visible = false
 	_check_left = randf() * CHECK_INTERVAL
 	refresh_name()
+	refresh_color()
 	Session.roster_changed.connect(refresh_name)
+	Groups.changed.connect(refresh_color)
 
 
 ## The roster name (TextRules already limits it), cut with "…" as a safety for long names.
 func refresh_name() -> void:
 	if player:
 		text = short_name(Groups.display_name(player.user_id))
+
+
+## PBZ-028: text colour = the player's effective colour (Groups.skin_color) lightened; white when
+## neutral. Opacity stays with update().
+func refresh_color() -> void:
+	if player == null:
+		return
+	var alpha := modulate.a
+	modulate = text_color(Groups.skin_color(player.user_id))
+	modulate.a = alpha
+
+
+static func text_color(skin: Variant) -> Color:
+	return (skin as Color).lerp(Color.WHITE, TEXT_LIGHTEN) if skin is Color else Color.WHITE
 
 
 static func short_name(name: String) -> String:
@@ -96,7 +115,7 @@ func should_show() -> bool:
 	if not settings.active() or not player.visible or Session.is_away(player.user_id):
 		return false
 	if player.is_local:
-		return settings.show_local_third_person and player.camera_rig != null and player.camera_rig.third_person
+		return false
 	var me := Session.local_user_id()
 	return NameplateConfig.mode_allows(settings.visibility, Groups.config.teams_enabled, Groups.are_teammates(me, player.user_id))
 

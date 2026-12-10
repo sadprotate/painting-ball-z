@@ -8,16 +8,6 @@ extends Node3D
 const FPS := 60.0
 const EXPECTED_ENTITIES := 21  # ball + 12 doors + 4 switches + 4 voice devices (Batch 03)
 const EXPECTED_SIGNS := 12  # 6 (Batch 02) + voice/chat, players, intercoms, radio, recording, range lane (Batch 03)
-## Third-person camera placements: name, feet position, yaw, crouched.
-var CAMERA_CASES := [
-	["right shoulder to wall", Vector3(-23.0, 0.05, -7.55), PI * 0.5, false],
-	["left shoulder to wall", Vector3(-23.0, 0.05, -7.55), -PI * 0.5, false],
-	["interior corner", Vector3(-16.5, 0.05, -7.5), PI * 0.75, false],
-	["exterior corner", Vector3(-15.5, 0.05, -8.5), -PI * 0.25, false],
-	["back to closed door", Vector3(-29.55, 0.05, 4.0), -PI * 0.5, false],
-	["right shoulder to closed door", Vector3(-29.55, 0.05, 4.0), PI, false],
-	["crouched under low roof", Vector3(24.0, 0.05, 5.9), -PI * 0.5, true],
-]
 const EXPECTED_EMITTERS := 2  # sound-area test emitter, dark-room machine (Batch 03)
 
 var map: MatchWorld
@@ -26,7 +16,7 @@ var _failures := PackedStringArray()
 
 
 func _ready() -> void:
-	map = (load("res://world/test_map/test_map.tscn") as PackedScene).instantiate() as MatchWorld
+	map = (load("res://tests/fixtures/test_map/test_map.tscn") as PackedScene).instantiate() as MatchWorld
 	add_child(map)
 	player = (load("res://game/player/player.tscn") as PackedScene).instantiate() as PlayerCharacter
 	player.setup("probe-user", true, PlayerConfig.load_default())
@@ -104,44 +94,56 @@ func _run() -> void:
 	_check(emitters.size() == EXPECTED_EMITTERS and emitters_ok == emitters.size(), "environment emitters playing",
 			"%d/%d" % [emitters_ok, emitters.size()])
 
-	# Jump blocks (z = -6, east): 0.3 m is a step, 0.6 m needs a jump.
+	# Jump blocks (z = -6, east; x 18..20, 21..23, ...): 0.3 m is a step, 0.6 m needs a jump.
+	# PBZ-014: walks are bounded by position, not time (8 m/s gait, momentum-keeping air control).
 	await _place(Vector3(16.5, 0.05, -6.0), -PI * 0.5)
 	player.input.move = Vector2(0, 1)
-	await _frames(int(FPS * 0.75))
+	await _walk_until(func() -> bool: return player.global_position.x > 19.0, 2.0)
 	_check(absf(player.global_position.y - 0.3) < 0.05 and player.grounded, "step up onto 0.3 m block", "y=%.2f x=%.2f" % [player.global_position.y, player.global_position.x])
 	await _frames(int(FPS * 1.5))
 	_check(player.global_position.x < 20.75 and player.global_position.y < 0.35, "0.6 m block stops walking", "x=%.2f y=%.2f" % [player.global_position.x, player.global_position.y])
+	# Jump holding forward until over the block, then pull back (air control keeps momentum).
 	player.input.press("jump")
 	var stood := false
-	for i in int(FPS * 0.8):
+	for i in int(FPS * 1.2):
 		await get_tree().physics_frame
+		if player.global_position.x > 21.5 and player.input.move.y > 0.0:
+			player.input.move = Vector2(0, -1)
+		elif player.input.move.y < 0.0 and player.velocity.x < 0.3:
+			player.input.move = Vector2.ZERO
 		stood = stood or (player.grounded and absf(player.global_position.y - 0.6) < 0.05)
+	player.input.move = Vector2.ZERO
 	_check(stood, "jump onto 0.6 m block", "y=%.2f x=%.2f" % [player.global_position.y, player.global_position.x])
 
 	# Stairs up to the 2 m platform, then down the walkable slope.
 	await _place(Vector3(17.0, 0.05, -10.5), -PI * 0.5)
 	player.input.move = Vector2(0, 1)
-	await _frames(int(FPS * 1.8))
+	await _walk_until(func() -> bool: return player.global_position.x > 21.6, 3.0)
+	player.input.move = Vector2.ZERO
+	await _frames(int(FPS * 0.3))
 	_check(player.global_position.x > 21.2 and absf(player.global_position.y - 2.0) < 0.05, "stairs to the platform", "x=%.2f y=%.2f" % [player.global_position.x, player.global_position.y])
-	await _frames(int(FPS * 2.5))
+	player.input.move = Vector2(0, 1)
+	await _walk_until(func() -> bool: return player.global_position.x > 30.0, 3.0)
+	player.input.move = Vector2.ZERO
+	await _frames(int(FPS * 0.3))
 	_check(player.global_position.x > 29.6 and player.global_position.y < 0.05 and player.grounded, "down the 25° slope", "x=%.2f y=%.2f" % [player.global_position.x, player.global_position.y])
 	await _place(Vector3(31.0, 0.05, -10.5), PI * 0.5)
 	player.input.move = Vector2(0, 1)
-	await _frames(int(FPS * 2.5))
+	await _walk_until(func() -> bool: return player.global_position.x < 24.8, 3.0)
+	player.input.move = Vector2.ZERO
+	await _frames(int(FPS * 0.3))
 	_check(player.global_position.x < 25.2 and absf(player.global_position.y - 2.0) < 0.05, "up the 25° slope", "x=%.2f y=%.2f" % [player.global_position.x, player.global_position.y])
-	# Keep walking west across the platform and down the stairs (0.25 m risers), walking and
-	# sprinting: ground contact all the way, no landing events.
-	for sprint in [false, true]:
+	# Keep walking west across the platform and down the stairs (0.25 m risers): ground contact all
+	# the way, no landing events (PBZ-010: no sprint pass).
+	for label in ["walk"]:
 		await _place(Vector3(23.5, 2.05, -10.5), PI * 0.5)
 		player.input.move = Vector2(0, 1)
-		player.input.sprint = sprint
 		var landings := player.land_count
 		var airborne := 0
 		for i in int(FPS * 2.0):
 			await get_tree().physics_frame
 			if not player.grounded:
 				airborne += 1
-		var label := "sprint" if sprint else "walk"
 		_check(player.global_position.y < 0.05 and player.global_position.x < 18.0 and airborne <= 1 and player.land_count == landings,
 				"stair descent (%s) keeps ground contact" % label,
 				"x=%.2f y=%.2f, %d airborne frames, %d landings" % [player.global_position.x, player.global_position.y, airborne, player.land_count - landings])
@@ -154,6 +156,8 @@ func _run() -> void:
 	for i in int(FPS * 1.5):
 		await get_tree().physics_frame
 		was_airborne = was_airborne or not player.grounded
+		if was_airborne:  # off the edge: pull back so the fall lands below the platform
+			player.input.move = Vector2(0, -1) if player.horizontal_speed() > 0.5 and not player.grounded else Vector2.ZERO
 	_check(was_airborne and player.land_count == (before + 1) % 256 and player.global_position.y < 0.05,
 			"2 m drop falls and lands", "landings %d, y=%.2f" % [player.land_count - before, player.global_position.y])
 
@@ -175,36 +179,7 @@ func _run() -> void:
 	await _frames(int(FPS * 7.0))
 	_check(player.global_position.x > 28.0, "crouched player passes the tunnel", "x=%.2f" % player.global_position.x)
 
-	# Third-person camera never behind solid geometry: shoulders against walls (both sides), interior
-	# and exterior corners, back to a closed door, crouched under a low roof; yaw sweep ±90° around
-	# the base direction in 15° steps at pitches -60..60°.
-	player.set_third_person(true)
-	for c: Array in CAMERA_CASES:
-		await _place(c[1], c[2])
-		player.input.crouch = c[3]
-		await _frames(30)
-		var bad := []
-		for yaw_step in range(-6, 7):
-			for pitch_deg in [-60, -30, 0, 30, 60]:
-				player.rotation.y = float(c[2]) + deg_to_rad(yaw_step * 15.0)
-				player.pitch = deg_to_rad(pitch_deg)
-				await get_tree().process_frame
-				await get_tree().process_frame
-				if not _camera_clear():
-					bad.append("%d/%d" % [yaw_step * 15, pitch_deg])
-		_check(bad.is_empty(), "third-person camera: %s" % c[0], "%d of 65 views blocked %s" % [bad.size(), str(bad.slice(0, 6))])
-	player.input.crouch = false
-	await _place(Vector3(0.0, 0.05, -6.0), 0.0)  # open arena floor
-	await _frames(30)
-	var arm := player.camera_rig.camera.global_position - player.camera_rig.global_position
-	var expected := Vector2(0.4, 2.8).length()  # CameraConfig defaults: shoulder 0.4 m, distance 2.8 m
-	_check(absf(Vector2(arm.x, arm.z).length() - expected) < 0.1, "third-person camera keeps full distance in the open",
-			"%.2f m (expected %.2f)" % [Vector2(arm.x, arm.z).length(), expected])
-	player.set_third_person(false)
-	await _frames(30)
-	_check(player.camera_rig.camera.global_position.distance_to(player.camera_rig.global_position) < 0.05,
-			"back to first person", "")
-
+	# PBZ-010: first-person only; the inherited third-person camera checks were removed.
 	await _crosshair_cases()
 	await _camera_extremes()
 	await _flashlight_at_wall()
@@ -221,8 +196,8 @@ func _run() -> void:
 	_check(left_at > 0.0, "walking off the pier is out of bounds", "after %.2f s" % left_at)
 
 
-## Playtest R01: the crosshair's centre on an object's visible body selects it, in first and third
-## person; the host accepts the point; aiming above the object or standing out of reach does not
+## Playtest R01: the crosshair's centre on an object's visible body selects it (first person; the
+## third-person view was removed by PBZ-010); the host accepts the point; aiming above the object or standing out of reach does not
 ## select it; an object the camera sees but the eye cannot is not selected.
 func _crosshair_cases() -> void:
 	var objects: Array[Node] = [map.find_child("BeachBall", true, false), map.find_child("DoorLampSwitch", true, false),
@@ -231,10 +206,8 @@ func _crosshair_cases() -> void:
 	objects.append(map.find_children("*", "ReadableSign", true, false)[0])
 	for device_name in ["IntercomRoomAIntercom", "RadioSouth", "RecorderStation"]:
 		objects.append(map.find_child(device_name, true, false))
-	for third in [false, true]:
-		player.set_third_person(third)
+	for view in ["first person"]:
 		await _frames(30)
-		var view := "third person" if third else "first person"
 		for obj in objects:
 			var box := _visible_box(obj)
 			var centre := box.get_center()
@@ -263,9 +236,8 @@ func _crosshair_cases() -> void:
 				await _aim_at(centre)
 				picked = PlayerInteractor.pick(player, player.crosshair_transform())
 				_check(picked.is_empty() or picked.node != obj, "crosshair %s out of reach of %s" % [view, obj.name], "")
-	player.set_third_person(false)
 	await _frames(30)
-	# Line of sight: a view (as from a third-person camera) that sees a target past a thin wall which
+	# Line of sight: a view (as from a camera offset from the eye) that sees a target past a thin wall which
 	# blocks the eye. Synthetic bodies high above the map.
 	await _place(Vector3(0.0, 40.0, 40.0), 0.0)
 	var hover := player.global_position  # restored before each pick (the player falls meanwhile)
@@ -287,26 +259,19 @@ func _crosshair_cases() -> void:
 	target.queue_free()
 
 
-## Batch 06 Task 14: the camera settings at their supported limits (Settings schema), out-of-range
-## values, and rapid view switching. Restores the camera defaults afterwards.
+## Batch 06 Task 14: the FOV setting at its supported limits (Settings schema) and out-of-range
+## values (first person; PBZ-010 removed the third-person settings). Restores the camera defaults.
 func _camera_extremes() -> void:
 	Settings.set_setting("camera/fov", 500)
 	_check(int(Settings.get_setting("camera/fov")) <= 95, "out-of-range FOV is limited", "fov=%s" % Settings.get_setting("camera/fov"))
 	var ball: Node = map.find_child("BeachBall", true, false)
 	var switch: Node = map.find_child("DoorLampSwitch", true, false)
-	for preset: Dictionary in [
-			{name = "far, high, steep", fov = 55, height = 0.8, angle = 25, distance = 5.0},
-			{name = "near, low, upward", fov = 95, height = -0.2, angle = -10, distance = 1.5}]:
-		for id in ["fov", "height", "angle", "distance"]:
-			var key: String = "camera/fov" if id == "fov" else "camera/third_person_" + id
-			Settings.set_setting(key, preset[id])
-		player.set_third_person(true)
+	for fov in [55, 95]:
+		Settings.set_setting("camera/fov", fov)
 		await _place(Vector3(0.0, 0.05, -6.0), 0.0)
 		await _frames(45)
-		var view := "third person %s" % preset.name
-		_check(is_equal_approx(player.camera_rig.camera.fov, float(preset.fov)), "%s: FOV applied" % view,
-				"%.1f" % player.camera_rig.camera.fov)
-		# The view never flips: total camera pitch within ±89° at the pitch limits.
+		var view := "first person FOV %d" % fov
+		_check(is_equal_approx(player.camera_rig.camera.fov, float(fov)), "%s: FOV applied" % view, "%.1f" % player.camera_rig.camera.fov)
 		var flips := []
 		for pitch_deg in [-89, -45, 0, 45, 89]:
 			player.pitch = deg_to_rad(pitch_deg)
@@ -316,26 +281,6 @@ func _camera_extremes() -> void:
 			if up.y <= 0.0 or not player.camera_rig.camera.global_position.is_finite():
 				flips.append(pitch_deg)
 		_check(flips.is_empty(), "%s: view upright at every pitch" % view, str(flips))
-		# The camera never crosses geometry along its arm (pivot -> shoulder point -> camera): no view
-		# through walls, doors or roofs. At these limits the straight line from the head may still
-		# graze a roof edge outside a building (accepted, recovery of B06-W09 in the bug register).
-		var bad := []
-		for c: Array in CAMERA_CASES:
-			await _place(c[1], c[2])
-			player.input.crouch = c[3]
-			await _frames(30)
-			for yaw_step in range(-6, 7, 2):
-				for pitch_deg in [-60, 0, 60]:
-					player.rotation.y = float(c[2]) + deg_to_rad(yaw_step * 15.0)
-					player.pitch = deg_to_rad(pitch_deg)
-					await get_tree().process_frame
-					await get_tree().process_frame
-					if not _camera_path_clear():
-						bad.append("%s %d/%d %s" % [c[0], yaw_step * 15, pitch_deg, _camera_block_detail()])
-		player.input.crouch = false
-		_check(bad.is_empty(), "%s: camera clear in %d placements" % [view, CAMERA_CASES.size()],
-				"%d of %d views blocked %s" % [bad.size(), CAMERA_CASES.size() * 21, str(bad.slice(0, 4))])
-		# Crosshair still selects what it covers.
 		for obj: Node in [ball, switch]:
 			var centre := _visible_box(obj).get_center()
 			var stand := _stand_point(obj, centre, 1.6)
@@ -346,32 +291,15 @@ func _camera_extremes() -> void:
 			var picked := PlayerInteractor.pick(player, player.crosshair_transform())
 			_check(not picked.is_empty() and picked.node == obj, "%s: crosshair selects %s" % [view, obj.name],
 					"picked %s" % picked.get("node", null))
-	# Rapid switching (1-3 frames apart) settles in the last requested view.
-	await _place(Vector3(0.0, 0.05, -6.0), 0.0)
-	var third := false
-	for i in 25:
-		third = not third
-		player.set_third_person(third)
-		for f in 1 + i % 3:
-			await get_tree().process_frame
-	await _frames(60)
-	var arm_len := player.camera_rig.camera.global_position.distance_to(player.camera_rig.global_position)
-	_check(third and arm_len > 1.0 and not player.camera_rig._rig_first_person, "rapid view switching settles (third person)",
-			"arm %.2f m, rig first-person %s" % [arm_len, player.camera_rig._rig_first_person])
-	player.set_third_person(false)
-	await _frames(60)
-	arm_len = player.camera_rig.camera.global_position.distance_to(player.camera_rig.global_position)
-	_check(arm_len < 0.05 and player.camera_rig._rig_first_person, "back to first person after switching", "arm %.2f m" % arm_len)
 	Settings.reset_category("camera")
 
 
 ## Batch 06 Task 14: the flashlight stays on the player's side of a wall or closed door they face
-## at arm's length or closer (first and third person, several pitches).
+## at arm's length or closer (first person, several pitches; a test-fixture feature since PBZ-010).
 func _flashlight_at_wall() -> void:
 	player.set_flashlight(true)
 	var bad := []
-	for third in [false, true]:
-		player.set_third_person(third)
+	if true:
 		for c: Array in [["north wall", Vector3(-23.0, 0.05, -7.55), 0.0], ["closed door", Vector3(-29.55, 0.05, 4.0), PI * 0.5]]:
 			await _place(c[1], c[2])
 			await _frames(20)
@@ -383,10 +311,9 @@ func _flashlight_at_wall() -> void:
 				var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(
 						head, light.global_position, PlayerInteractor.RAY_MASK, [player.get_rid()]))
 				if not hit.is_empty():
-					bad.append("%s %s %d°" % ["3P" if third else "1P", c[0], pitch_deg])
-	player.set_third_person(false)
+					bad.append("%s %d°" % [c[0], pitch_deg])
 	player.set_flashlight(false)
-	_check(bad.is_empty(), "flashlight stays in front of a wall it faces", "%d of 12 behind geometry %s" % [bad.size(), str(bad)])
+	_check(bad.is_empty(), "flashlight stays in front of a wall it faces", "%d of 6 behind geometry %s" % [bad.size(), str(bad)])
 
 
 ## Merged global AABB of the visible meshes (doors: the panel; signs: the board).
@@ -427,8 +354,8 @@ func _stand_point(obj: Node, centre: Vector3, distance: float) -> Vector3:
 	return Vector3.INF
 
 
-## Turns the player until the crosshair (camera view axis) points at `point` (the third-person
-## camera moves with the aim, so this iterates); returns the remaining angle in degrees.
+## Turns the player until the crosshair (camera view axis) points at `point` (the camera sits ahead
+## of the head pivot, so this iterates); returns the remaining angle in degrees.
 func _aim_at(point: Vector3) -> float:
 	var error := 180.0
 	for i in 40:
@@ -461,55 +388,12 @@ func _probe_body(at: Vector3, size: Vector3, layer: int) -> StaticBody3D:
 	return body
 
 
-## True when the camera is on the open side of every wall: nothing solid between the eye pivot
-## and the camera, and nothing within the near-plane corners (0.09 m) of the camera.
-func _camera_block_detail() -> String:
-	var cam := player.camera_rig.camera.global_position
-	var pivot := player.camera_rig.global_position
-	var hit := get_world_3d().direct_space_state.intersect_ray(
-			PhysicsRayQueryParameters3D.create(pivot, cam, PlayerCharacter.WORLD_LAYER, [player.get_rid()]))
-	return "(cam %s pivot %s arm %.2f hit %s at %s)" % [cam, pivot, player.camera_rig._arm.get_hit_length(),
-			hit.get("collider", null), hit.get("position", null)]
-
-
-## The arm's own path is clear: pivot -> arm origin (shoulder point) -> camera, and the camera is
-## not inside geometry.
-func _camera_path_clear() -> bool:
-	var pivot := player.camera_rig.global_position
-	var shoulder := player.camera_rig._arm.global_position
-	var cam := player.camera_rig.camera.global_position
-	var space := get_world_3d().direct_space_state
-	for segment: Array in [[pivot, shoulder], [shoulder, cam]]:
-		if (segment[0] as Vector3).distance_to(segment[1]) < 0.001:
-			continue
-		if not space.intersect_ray(PhysicsRayQueryParameters3D.create(segment[0], segment[1],
-				PlayerCharacter.WORLD_LAYER, [player.get_rid()])).is_empty():
-			return false
-	var sphere := SphereShape3D.new()
-	sphere.radius = 0.09
-	var query := PhysicsShapeQueryParameters3D.new()
-	query.shape = sphere
-	query.transform = Transform3D(Basis.IDENTITY, cam)
-	query.collision_mask = PlayerCharacter.WORLD_LAYER
-	query.exclude = [player.get_rid()]
-	return space.intersect_shape(query, 1).is_empty()
-
-
-func _camera_clear() -> bool:
-	var cam := player.camera_rig.camera.global_position
-	var pivot := player.camera_rig.global_position
-	var space := get_world_3d().direct_space_state
-	var ray := PhysicsRayQueryParameters3D.create(pivot, cam, PlayerCharacter.WORLD_LAYER, [player.get_rid()])
-	if not space.intersect_ray(ray).is_empty():
-		return false
-	var sphere := SphereShape3D.new()
-	sphere.radius = 0.09
-	var query := PhysicsShapeQueryParameters3D.new()
-	query.shape = sphere
-	query.transform = Transform3D(Basis.IDENTITY, cam)
-	query.collision_mask = PlayerCharacter.WORLD_LAYER
-	query.exclude = [player.get_rid()]
-	return space.intersect_shape(query, 1).is_empty()
+## Walks (input already set) until `done` or `timeout_sec`.
+func _walk_until(done: Callable, timeout_sec: float) -> void:
+	for i in int(FPS * timeout_sec):
+		if done.call():
+			return
+		await get_tree().physics_frame
 
 
 func _place(at: Vector3, yaw: float) -> void:

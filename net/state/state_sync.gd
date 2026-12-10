@@ -60,7 +60,7 @@ func capture(reason: String, scopes: Array = [StateRegistry.Scope.SESSION, State
 	var sections := registry.capture(context, scopes)
 	return SnapshotTransfer.make_envelope(sections, {
 		epoch = Session.epoch, seq = seq, match_id = Session.match_id, reason = reason,
-		map = WorldSync.world.scene_file_path if WorldSync.world else "",
+		map = WorldSync.map_identity(),  # PBZ-179: scene and arena serial
 	})
 
 
@@ -240,8 +240,8 @@ func acknowledge(transfer_id: int, ok: bool, error: String = "") -> void:
 
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_ack(transfer_id: Variant, ok: Variant, error: Variant) -> void:
-	if not Session.is_host:
-		return
+	if not Session.is_host or typeof(transfer_id) != TYPE_INT or typeof(ok) != TYPE_BOOL or not error is String:
+		return  # PBZ-118: wrong types are refused, never converted
 	var peer := multiplayer.get_remote_sender_id()
 	var id := int(transfer_id)
 	var p: Dictionary = _pending.get(id, {})

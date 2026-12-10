@@ -1,5 +1,7 @@
 # Interactions, shared objects and lighting
 
+**Painting Ball Z (PBZ-010):** everything in this document is test-fixture behaviour: props, doors, switches, lamps, signs, flashlight and their map live in `tests/fixtures/test_map/` or are used only by it; the `throw`, `drop` and `flashlight` actions are gone (scripted test input only), `interact` stays. Painting Ball Z interactions (loot, portals) come with their own tasks.
+
 Host-authoritative world objects (architecture.md decision 2): the host validates every request and owns every state change; clients render what the host decided. Batch 04 (late join, migration) builds on `get_state()` / `apply_state()` of every entity.
 
 ## Entities (`WorldSync`, group `net_entity`)
@@ -25,8 +27,8 @@ Host-authoritative world objects (architecture.md decision 2): the host validate
 - Out of bounds: the host returns the prop to its map placement (technical recovery, logged). There is no manual reset; props stay where players leave them.
 - Known limitation: after a throw the holder sees the ball pause for about one round trip plus 100 ms before it flies (no client-side prediction of thrown objects).
 
-## Beach ball (`world/test_map/objects/beach_ball.tscn`, demonstration content)
-`NetProp` with radius 0.28 m, mass 0.45 kg, bounce 0.62, friction 0.6, linear damp 0.3, angular damp 1.0, continuous collision; grayscale six-gore shader (`world/test_map/objects/beach_ball.gdshader`) so spin is visible. Test map: `BeachBall` at the arena centre. No damage, no score.
+## Beach ball (`tests/fixtures/test_map/objects/beach_ball.tscn`, test fixture since PBZ-010)
+`NetProp` with radius 0.28 m, mass 0.45 kg, bounce 0.62, friction 0.6, linear damp 0.3, angular damp 1.0, continuous collision; grayscale six-gore shader (`tests/fixtures/test_map/objects/beach_ball.gdshader`) so spin is visible. Test map: `BeachBall` at the arena centre. No damage, no score.
 
 ## Doors (`game/objects/door.gd`, `Door`, `@tool`)
 - Built from exports (`width`, `height`, `thickness`, `material`, `surface` = metal); node at the bottom centre of the doorway, panel along local X, hinge at −X. `open_angle` 100°, `open_time` 0.55 s (smoothstep). The panel is an `AnimatableBody3D` (layer world|interactable) moved directly (an AnimatableBody3D does not sync its physics body when a parent node rotates — found in testing).
@@ -54,7 +56,7 @@ Host-authoritative world objects (architecture.md decision 2): the host validate
 - Tests: map probe 57/57 and unit 13/13 PASS after the door changes (doors never trap, door/switch state, crosshair on doors). Captures inspected: open door from inside (daylight wedge on floor and ceiling, sign shadow, far corners dark); closed door from outside (first capture showed a hot spot on the door from the light 0.17 m away, fixed with the render layer; recapture clean). HUMAN TEST REQUIRED: look of the daylight on both PCs, door half-open, a player standing in the doorway.
 
 ## Surfaces (`game/surfaces/`, Task 20)
-- `SurfaceDefinition` resource: `id`, `display_name`, `footstep_sound`, `landing_sound`, `impact_sound`, `footstep_volume_db`, `noise_multiplier`. Shipped: `concrete.tres`, `metal.tres` (metal +1 dB footsteps, ×1.25 noise).
+- `SurfaceDefinition` resource: `id`, `display_name`, `footstep_sound`, `landing_sound`, `impact_sound`, `footstep_volume_db`, `noise_multiplier`, `slippery` (PBZ-022: ice traction, movement.md), `stable` (PBZ-049: standing on it clears fall attribution; false for collapsing and hazard surfaces, combat.md). Shipped: `concrete.tres`, `metal.tres` (metal +1 dB footsteps, ×1.25 noise), `ice.tres` (slippery; concrete sounds until the audio production adds its own).
 - `SurfaceLibrary` (`default_surface_library.tres`, project setting `game/surface_library`): list + `fallback` (concrete). `SurfaceLibrary.surface_of(collider)`: meta `surface` on the collider or its nearest tagged ancestor (stops at the map root); unknown/missing → fallback. Wire id = list index (`index_of`/`by_index`, prop impacts).
 - **Add a surface:** new `SurfaceDefinition` .tres (id, sounds), add it to the library's list, tag colliders with meta `surface = &"<id>"` (the map generator's `_box(..., surface)` does it), add the sounds to the audio library. Test map: concrete ground and walls, metal plate in the arena, metal doors and switch plates.
 
@@ -91,7 +93,7 @@ See player.md "Flashlight": `F` toggles a `SpotLight3D` under the head; the flag
 ## Tests
 - Unit: `test_prop_snapshot_codec` (size, exact position, rotation, full packet under the EOS limit, malformed rejected, prompt only when free), `test_door_and_switch_state`, `test_door_never_traps` (close refused with a player in the sweep, closes when clear, reopens when someone steps in), `test_surface_lookup`, `test_graphics_settings`. PASS.
 - `bash tests/e2e/run_pair.sh <godot> <dir> host_objects:client_objects --provider=enet`: client walks to the ball and picks it up (ball in hand, hold pose), host's competing request refused, client throws (4/4 impacts heard on the client, impact noise event on the host), ball at rest at the identical position on both (0.0000 m), host opens the door and switches the lamp (client sees both), far door request refused, near request closes the door on both, client flashlight visible on the host, ball dropped when its holder leaves. Batch 02: PASS.
-- Visual (screenshot probe `--shot-match` options, see testing_diagnostics.md): third-person hold pose with both hands on the ball; lighting hall with lamp, spotlight and flashlight. One fix from the captures: flashlight moved ahead of the first-person hands (the hand cast a shadow wedge).
+- Visual (screenshot probe `--shot-match` options, see testing_diagnostics.md): hold pose (Batch 02, then in third person; `--shot-tp` is an external review camera since PBZ-010) with both hands on the ball; lighting hall with lamp, spotlight and flashlight. One fix from the captures: flashlight moved ahead of the first-person hands (the hand cast a shadow wedge).
 - Signs: `input_gate_probe` (prompt in view, interact opens the panel, cursor released and input blocked, interact closes without reopening, Escape closes without opening the escape menu) PASS; map probe (6 signs reachable, placeholders resolved) PASS; capture of the open start sign: layout OK. Sign readability at a distance on the laptop: HUMAN TEST REQUIRED.
 - HUMAN TEST REQUIRED: throw feel and the post-throw pause on the thrower's screen, door feel, shadow quality on the laptop, two-PC EOS sync of all objects.
 - Human (Batch 06 final validation, owner, real EOS, desktop + laptop, 2026-12-05): beach ball pickup and throw on both PCs with satisfactory physics and bouncing; doors and light switches synchronized, also under repeated switching: PASS. Simultaneous interactions by several real players: deferred after MFT 1.0.0 (docs/archive/mft-1.1.0/batch06/PLAYTEST.md).

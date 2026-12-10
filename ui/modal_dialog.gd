@@ -34,12 +34,9 @@ func _build(title: String, message: String, choices: PackedStringArray, cancel_c
 	_cancel_choice = cancel_choice
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	var dim := ColorRect.new()
-	dim.color = Color(0, 0, 0, 0.6)
-	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	add_child(dim)
+	UIKit.scrim(self)
 	var box := UIKit.centered_panel(self, Vector2(480, 0))
-	box.add_child(UIKit.label(title, &"HeaderLabel"))
+	box.add_child(UIKit.title_block(title))  # PBZ-127: painted title like every screen
 	_message = UIKit.label(message, &"", true)
 	box.add_child(_message)
 	var row := UIKit.hbox()

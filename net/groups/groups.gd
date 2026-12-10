@@ -9,19 +9,34 @@ extends Node
 ## joining, reconnection, host transfer and host migration (recovery.md "State registry").
 ##
 ## Tables are keyed by stable user_id; reserved (away) players keep their team, colour and party.
-## Membership changes only in the lobby (players are made unready by a team change); matches keep
-## the lobby assignments. Late joiners get an automatic team. Voice never depends on these groups.
+## Membership changes in the lobby (players are made unready by a team change). PBZ-073 (GAME.md
+## §14, BALANCE.md §10.2): in a running match a player may switch its own team and the host may
+## assign one (Tab panel); parties and colours stay lobby-only. A switch changes only the
+## relationship: colour, nameplate, friendly fire, shared-income recipients and future scoring follow
+## the new team at once; nothing else of the player changes (groups.md "Team switching in a
+## match"). Late joiners get an automatic team. Voice never depends on these groups.
 ##
 ## Disable: teams/enabled, parties/enabled, appearance/color_mode (GroupConfig). Game code reads
 ## team_of(), party_of(), are_teammates(), skin_color() and listens to `changed`.
 
 signal changed
+## Host and clients: PBZ-073, a player's team changed in a running match (`previous` -1 = none).
+signal team_switched(user_id: String, previous: int, team: int)
 
 enum Op { SET_TEAM, SET_COLOR, CREATE_PARTY, INVITE, RESPOND, LEAVE_PARTY, REMOVE_MEMBER, ASSIGN_TEAM, BALANCE }
 
 const SECTION_VERSION := 1
 const MAX_INVITES := 16
 const LOBBY_ONLY := "Teams, parties and colours can only change in the lobby."
+## PBZ-073: in a running match only team changes; at most one per player per this many ms (a switch
+## resets nothing, so the limit only bounds traffic and chat notices).
+const MATCH_SWITCH_INTERVAL_MS := 1000
+## PBZ-118 (NET-11): a player's team, colour and party requests (each accepted one is broadcast).
+const REQUESTS_PER_SECOND := 4.0
+const REQUEST_BURST := 8.0
+const MATCH_PARTIES_ONLY_LOBBY := "Parties and colours can only change in the lobby."
+const SWITCH_NOT_NOW := "Teams can change once the match is running."
+const SWITCH_WAIT := "Wait a moment before switching teams again."
 
 ## Effective configuration: the host's once received, otherwise this build's (GroupConfig).
 var config: GroupConfig = GroupConfig.from_project()
@@ -38,6 +53,9 @@ var _known: Dictionary = {}  # host: user_id -> away flag last seen (reconciliat
 var _sent_peers: Dictionary = {}  # host: peer_id -> true once config and state were sent
 var _flush_queued := false
 var _preference_sent := false
+## Host, PBZ-073: in-match switches accepted and refused (F3 "Teams:").
+var stats := {match_switches = 0, switch_refused = 0}
+var _last_switch: Dictionary = {}  # host: user_id -> ticks of its last accepted in-match switch
 var _requested_color := -1  # colour asked for, saved as the preference once the host applied it  # client: the saved colour preference was requested this session
 
 
@@ -313,7 +331,7 @@ func _rpc_request(op: Variant, a: Variant, b: Variant) -> void:
 	if not Session.is_host:
 		return
 	var user_id := Session.user_for_peer(multiplayer.get_remote_sender_id())
-	if user_id == "" or typeof(op) != TYPE_INT:
+	if user_id == "" or typeof(op) != TYPE_INT or not Session.requests.allow(user_id, "groups", REQUESTS_PER_SECOND, REQUEST_BURST):
 		return
 	var problem := _host_request(user_id, int(op), a, b)
 	if problem != "":
@@ -335,7 +353,16 @@ func _host_request(user_id: String, op: int, a: Variant, b: Variant) -> String:
 	if not Session.is_host or not connected(user_id):
 		return ""
 	if Session.state != Session.State.LOBBY:
-		return LOBBY_ONLY
+		# PBZ-073: in a match only team changes, through the same rules as in the lobby.
+		var team_op := op == Op.SET_TEAM or op == Op.ASSIGN_TEAM
+		var problem := _match_problem(op, user_id if op == Op.SET_TEAM else _str(a))
+		if problem == "" and team_op:
+			problem = _host_set_team(user_id, _int(a)) if op == Op.SET_TEAM else _host_assign(user_id, _str(a), _int(b))
+			if problem == "":
+				return ""
+		if team_op:
+			stats.switch_refused += 1
+		return problem
 	match op:
 		Op.SET_TEAM:
 			return _host_set_team(user_id, _int(a))
@@ -358,6 +385,18 @@ func _host_request(user_id: String, op: int, a: Variant, b: Variant) -> String:
 	return "Unknown request."
 
 
+## PBZ-073: whether `op` (moving `mover`) may run in a match: team changes only, while the match
+## runs (not while it starts, loads or a recovery holds it), one per player per interval.
+func _match_problem(op: int, mover: String) -> String:
+	if op != Op.SET_TEAM and op != Op.ASSIGN_TEAM:
+		return MATCH_PARTIES_ONLY_LOBBY if Session.state == Session.State.ACTIVE else LOBBY_ONLY
+	if Session.state != Session.State.ACTIVE or Session.is_frozen():
+		return SWITCH_NOT_NOW
+	if _last_switch.has(mover) and Time.get_ticks_msec() - int(_last_switch[mover]) < MATCH_SWITCH_INTERVAL_MS:
+		return SWITCH_WAIT
+	return ""
+
+
 func _host_set_team(user_id: String, team: int) -> String:
 	if not config.teams_enabled:
 		return "Teams are not used in this game."
@@ -373,10 +412,20 @@ func _host_set_team(user_id: String, team: int) -> String:
 
 
 func _move_to_team(user_id: String, team: int) -> void:
-	if GroupRules.team_of(teams, user_id) == team:
+	var previous := GroupRules.team_of(teams, user_id)
+	if previous == team:
 		return
 	teams[user_id] = team
-	Session.clear_ready(user_id)  # a team change makes the player unready
+	if Session.state == Session.State.LOBBY:
+		Session.clear_ready(user_id)  # a team change makes the player unready
+	elif Session.state == Session.State.ACTIVE and previous >= 0:
+		# PBZ-073: a switch in the running match: only the relationship changes (no unready, no
+		# respawn, refill or teleport); relationships update with `changed` below.
+		_last_switch[user_id] = Time.get_ticks_msec()
+		stats.match_switches += 1
+		AppLog.info("groups", "A player switches from %s to %s during the match." % [team_name(previous), team_name(team)])
+		Session.system_announce("%s switched to %s." % [display_name(user_id), team_name(team)])
+		team_switched.emit(user_id, previous, team)
 	_changed()
 
 
@@ -704,6 +753,19 @@ func _on_host_changed(_user_id: String) -> void:
 		_changed()
 
 
+## Host: rebuilds the configuration (e.g. after the lobby switched between teams and free-for-all,
+## PBZ-177), places players under the new rules and sends configuration and state to every client.
+func host_reapply_config() -> void:
+	if not Session.is_host:
+		return
+	config = GroupConfig.from_project()
+	_known.clear()  # every player is placed again under the new rules (a team when teams are on)
+	_host_reconcile()
+	if Session.is_in_session() and Session.link_up():
+		Session._rpc_clients(_rpc_config, config.to_wire())
+	_changed()
+
+
 func _reset() -> void:
 	var had := not (teams.is_empty() and colors.is_empty() and parties.is_empty() and invites.is_empty())
 	teams.clear()
@@ -824,12 +886,18 @@ func _rpc_state(packet: Variant) -> void:
 	if st.is_empty():
 		AppLog.warn("groups", "Ignored a malformed groups state from the host.")
 		return
+	var before := teams
 	teams = st.teams
 	colors = st.colors
 	parties = st.parties
 	invites = st.invites
 	_save_confirmed_color()
 	changed.emit()
+	if Session.state == Session.State.ACTIVE:
+		for user: String in teams:
+			var previous := GroupRules.team_of(before, user)
+			if before.has(user) and previous != GroupRules.team_of(teams, user):
+				team_switched.emit(user, previous, GroupRules.team_of(teams, user))  # PBZ-073
 
 
 # --- Snapshot section ("groups", session scope) -------------------------------------------------

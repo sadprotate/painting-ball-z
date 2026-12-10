@@ -1,8 +1,9 @@
 class_name LobbyGroupsPanel
 extends VBoxContainer
 ## Lobby controls for teams, skin colours and parties (docs/features/groups.md "Lobby interface").
-## Standard grayscale controls and text only: colours appear by name, never as swatches, coloured
-## buttons or icons (CLAUDE.md §5). Every action is a request the host validates (Groups); a host
+## PBZ-126: team and colour choices show colour chips beside their names (team colours when they
+## apply, the palette in the colour list); colour is never the only information (MFT's grayscale
+## rule is archived template history). Every action is a request the host validates (Groups); a host
 ## refusal arrives as a chat notice, a local one is shown in the status line under the controls.
 ## Rows hide themselves when their system is disabled (teams/enabled, parties/enabled,
 ## appearance/color_mode), so the original team-free lobby stays available.
@@ -145,6 +146,10 @@ func refresh() -> void:
 			if t != current and Groups.team_problem_for(me, t) != "":
 				disabled.append(t + _team_offset)
 		_set_items(_team, items, current + _team_offset if current >= 0 else 0, disabled)
+		if cfg.team_colors_apply():
+			for t in mini(cfg.team_count, cfg.team_colors.size()):
+				if Groups.palette().is_valid_index(cfg.team_colors[t]) and t + _team_offset < _team.item_count:
+					_team.set_item_icon(t + _team_offset, UIKit.swatch(Groups.palette().color_at(cfg.team_colors[t])))
 		_team.disabled = not lobby or not cfg.manual_selection
 		_team.tooltip_text = "" if cfg.manual_selection else "Teams are assigned for you."
 	# Colour
@@ -157,18 +162,23 @@ func refresh() -> void:
 		var items: Array[String] = []
 		var disabled: Array[int] = []
 		var selected := -1
+		var icons: Array[Variant] = []
 		if by_team or not cfg.individual_colors():
 			items.append(Groups.color_label(me) if Groups.color_label(me) != "" else "Neutral")
+			icons.append(Groups.skin_color(me))
 			selected = 0
 		else:
 			var palette := Groups.palette()
 			for i in palette.size():
 				var taken := Groups.color_problem_for(me, i) != ""
 				items.append(palette.color_name(i) + (" (taken)" if taken else ""))
+				icons.append(palette.color_at(i))
 				if taken:
 					disabled.append(i)
 			selected = Groups.color_of(me)
 		_set_items(_color, items, selected, disabled)
+		for i in mini(icons.size(), _color.item_count):
+			_color.set_item_icon(i, UIKit.swatch(icons[i]) if icons[i] is Color else null)
 		_color.disabled = not lobby or by_team or not cfg.colors_selectable()
 	# Party
 	_party_box.visible = cfg.parties_enabled

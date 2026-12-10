@@ -10,7 +10,7 @@ extends Node
 ## - Hot-plugging: a disconnected controller releases every action (no stuck input), another
 ##   connected controller takes over, otherwise prompts return to keyboard/mouse. In a match the HUD
 ##   shows one short notice; no device details.
-## - Window focus loss releases every action (sprint/crouch toggles reset in PlayerInput).
+## - Window focus loss releases every action (the crouch toggle resets in PlayerInput).
 ## - Menus: a controller navigation input with nothing focused focuses the first control of the
 ##   top-most menu (App.focus_default), so menus can always be driven by a controller; an arrow
 ##   key does the same for keyboard players.

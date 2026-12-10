@@ -9,27 +9,36 @@ extends RefCounted
 ##   settings, analog magnitude kept, length never above 1, so diagonals are not faster);
 ## - look: mouse motion (look_delta, pixels) plus the right stick (look_stick(), radians);
 ##   look_inversion() is the one shared X/Y inversion (Controls settings) for both;
-## - sprint/crouch: Hold or Toggle (Gameplay settings). Toggles reset whenever input is blocked,
+## - crouch: Hold or Toggle (Gameplay settings). The toggle resets whenever input is blocked,
 ##   the mode changes, the window loses focus, a controller disconnects or the character is
-##   placed (spawn, restart, recovery); sprint also ends when movement stops or stamina runs out.
-##   A sprint/crouch input still held when gameplay resumes (e.g. B closing a menu) waits for a
-##   release, so closing a menu never crouches the character.
-## Tests replace it with a scripted instance (scripted = true) and set the fields directly.
+##   placed (spawn, restart, recovery). A crouch input still held when gameplay resumes (e.g. B
+##   closing a menu) waits for a release, so closing a menu never crouches the character.
+## - fire (PBZ-030): held, read every frame (automatic fire, MarkerTrigger). Like crouch, a fire
+##   input still held when gameplay resumes (the click that captures the mouse, a trigger held
+##   while a menu closes) waits for a release, so resuming never fires.
+## - jump, dodge, interact, reload (PBZ-033): one activation per press (echoes ignored, consume()
+##   once); a held key never repeats. dodge_direction() gives the dodge direction from the movement input.
+## Tests replace it with a scripted instance (scripted = true) and set the fields directly; press()
+## also drives the fixture-only actions throw, drop and flashlight, which have no binding in
+## Painting Ball Z (PBZ-010 retired them with sprint and toggle_view).
 
 var move := Vector2.ZERO  ## x = right, y = forward, length <= 1
-var sprint := false
 var crouch := false
+var fire := false  ## PBZ-030: fire held
 var scripted := false
 var look_delta := Vector2.ZERO  ## pixels since the last consume_look()
 
 var _pressed: Dictionary = {}  # action -> true until consumed
-var _sprint_latched := false
 var _crouch_latched := false
 var _held_on_resume: Dictionary = {}  # hold action -> true until released
 var _was_allowed := false
 var _toggle_generation := 0
-const EDGE_ACTIONS: PackedStringArray = ["jump", "interact", "throw", "drop", "flashlight", "toggle_view"]
-const TOGGLE_ACTIONS: PackedStringArray = ["sprint", "crouch"]
+const EDGE_ACTIONS: PackedStringArray = ["jump", "dodge", "interact", "reload"]
+## Movement input shorter than this counts as no direction for a dodge (forward is used).
+const DODGE_DIRECTION_MIN := 0.1
+const TOGGLE_ACTIONS: PackedStringArray = ["crouch"]
+## Held actions that wait for a release when gameplay input resumes.
+const RESUME_HELD_ACTIONS: PackedStringArray = ["crouch", "fire"]
 
 ## Incremented by reset_toggles(); every PlayerInput clears its toggles when it changes.
 static var _toggle_reset_count := 0
@@ -43,7 +52,7 @@ static func gameplay_allowed() -> bool:
 	return app != null and app.gameplay_input_allowed() and app.window_focused()
 
 
-## Clears sprint/crouch toggles of every local character (mode change, focus loss, device loss).
+## Clears the crouch toggle of every local character (mode change, focus loss, device loss).
 static func reset_toggles() -> void:
 	_toggle_reset_count += 1
 
@@ -64,13 +73,11 @@ func poll() -> void:
 		return
 	if _toggle_generation != _toggle_reset_count:
 		_toggle_generation = _toggle_reset_count
-		_sprint_latched = false
 		_crouch_latched = false
 	if not gameplay_allowed():
 		move = Vector2.ZERO
-		sprint = false
 		crouch = false
-		_sprint_latched = false
+		fire = false
 		_crouch_latched = false
 		_pressed.clear()
 		look_delta = Vector2.ZERO
@@ -79,27 +86,20 @@ func poll() -> void:
 	if not _was_allowed:
 		_was_allowed = true
 		_held_on_resume.clear()
-		for action in TOGGLE_ACTIONS:
+		for action in RESUME_HELD_ACTIONS:
 			if Input.is_action_pressed(action):
 				_held_on_resume[action] = true
 	for action: String in _held_on_resume.keys():
 		if not Input.is_action_pressed(action):
 			_held_on_resume.erase(action)
 	move = Input.get_vector("move_left", "move_right", "move_back", "move_forward", InputActions.stick_deadzone("move"))
-	if toggle_mode("sprint"):
-		if _pressed.erase("sprint"):
-			_sprint_latched = not _sprint_latched
-		if move.length() < 0.1:
-			_sprint_latched = false
-		sprint = _sprint_latched
-	else:
-		sprint = _held("sprint")
 	if toggle_mode("crouch"):
 		if _pressed.erase("crouch"):
 			_crouch_latched = not _crouch_latched
 		crouch = _crouch_latched
 	else:
 		crouch = _held("crouch")
+	fire = _held("fire")
 
 
 func _held(action: String) -> bool:
@@ -124,12 +124,20 @@ func handle_event(event: InputEvent) -> void:
 			_pressed[action] = true
 
 
-## Returns true once per press of the action (jump, interact, throw, drop, flashlight, toggle_view).
+## PBZ-015 (GAME.md §6.1): direction of a dodge in the character's frame (x = right, y = forward),
+## always length 1: the current movement input (keyboard combinations give the eight directions, a
+## stick its exact angle), forward when no direction is held (owner decision, 2026-12-07).
+func dodge_direction() -> Vector2:
+	return move.normalized() if move.length() >= DODGE_DIRECTION_MIN else Vector2(0, 1)
+
+
+## Returns true once per press of the action (jump, dodge, interact; fixture-only throw, drop,
+## flashlight).
 func consume(action: String) -> bool:
 	return _pressed.erase(action)
 
 
-## Scripted input: simulates one press of an edge action (or of sprint/crouch in Toggle mode).
+## Scripted input: simulates one press of an edge action (or of crouch in Toggle mode).
 func press(action: String) -> void:
 	_pressed[action] = true
 
@@ -160,19 +168,10 @@ static func stick_turn(stick: Vector2, base_speed_deg: Vector2, delta: float) ->
 		deg_to_rad(base_speed_deg.y) * sensitivity.y * curved.y) * delta
 
 
-## Ends a toggled sprint (stamina exhausted) or crouch (jumping up from a crouch).
-func end_toggle(action: String) -> void:
-	if action == "sprint":
-		_sprint_latched = false
-	elif action == "crouch":
-		_crouch_latched = false
-
-
 func clear() -> void:
 	move = Vector2.ZERO
-	sprint = false
 	crouch = false
-	_sprint_latched = false
+	fire = false
 	_crouch_latched = false
 	look_delta = Vector2.ZERO
 	_pressed.clear()

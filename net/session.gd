@@ -49,6 +49,8 @@ var code_revealed := false
 var roster: Dictionary = {}
 ## user_id -> round-trip ms measured by the host (clients receive the host's table).
 var pings: Dictionary = {}
+## PBZ-030: this client's estimate of the host's clock (host_msec()); reset with every new host.
+var host_clock := HostClock.new()
 ## Packet loss of the heartbeat probes (F3; ProbeLoss, packet_loss()).
 var _loss := ProbeLoss.new()
 var chat_history: Array[Dictionary] = []
@@ -83,6 +85,11 @@ var _close_reason := ""
 var _close_title := ""
 var _pending_joins: Dictionary = {}  # peer_id -> {user_id, name}
 var _chat_times: Dictionary = {}  # user_id -> Array[float]
+## Host, PBZ-118 (NET-11): per-player budgets of the lobby requests whose acceptance is broadcast
+## to every player (ready here, teams and parties in Groups, votes in Admin).
+var requests := RequestBudget.new()
+const READY_PER_SECOND := 4.0
+const READY_BURST := 6.0
 var _next_order := 0
 var _last_host_contact_msec := 0
 var _heartbeat: Timer
@@ -95,6 +102,9 @@ var _syncing: Dictionary = {}  # host: peer_id -> user_id waiting for its late-j
 var _join_retry := false  # client: the host's last refusal said "try again shortly"
 var _rejoin_hint := false  # client: joining with a rejoin record (a reserved place is expected)
 var _ending := false  # host: End Session in progress (never migrates)
+## Game rules that can refuse a match start (PBZ-177): callables returning "" or the refusal shown
+## to the host. Game systems append theirs in _ready (MatchSetup: minimum players).
+var start_checks: Array[Callable] = []
 var _session_dirty := false
 var _lobby_sent: Dictionary = {}
 var _lobby_retry_msec := 0
@@ -142,7 +152,23 @@ func is_in_session() -> bool:
 ## Match scene from project setting game/match_scene (any map whose root extends MatchWorld;
 ## architecture.md "Maps"). No built-in fallback: reusable code never depends on the test map. A
 ## missing or unloadable scene ends the match start with "The match scene could not be loaded."
+## Development only (Product.developer_mode()): another match scene than `game/match_scene`, from
+## the user argument --match-scene=res://... or set by tests (PBZ-176: the inherited test map for the
+## e2e roles and probes that use its doors, props and signs). Every instance of a session must use
+## the same scene; release builds ignore it.
+static var match_scene_override := _cli_match_scene()
+
+
+static func _cli_match_scene() -> String:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--match-scene="):
+			return arg.get_slice("=", 1)
+	return ""
+
+
 static func world_scene() -> String:
+	if match_scene_override != "" and Product.developer_mode():
+		return match_scene_override
 	return str(ProjectSettings.get_setting("game/match_scene", ""))
 
 
@@ -167,6 +193,14 @@ func link_up() -> bool:
 	if not _has_peer():
 		return false
 	return is_host or multiplayer.multiplayer_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED
+
+
+## PBZ-030: the host's clock (its Time.get_ticks_msec()) in milliseconds: exact on the host, the
+## HostClock estimate on a client (NAN until the current host's first heartbeat ping arrived).
+func host_msec() -> float:
+	if is_host:
+		return float(Time.get_ticks_msec())
+	return host_clock.host_msec(float(Time.get_ticks_msec()))
 
 
 ## A reserved roster entry: the player lost their connection and may still return.
@@ -276,7 +310,17 @@ func all_ready() -> bool:
 
 
 func can_start() -> bool:
-	return is_host and state == State.LOBBY and all_ready() and Groups.start_problem() == ""
+	return is_host and state == State.LOBBY and all_ready() and Groups.start_problem() == "" and game_start_problem() == ""
+
+
+## The first refusal of the game's start checks (start_checks), "" when none refuses.
+func game_start_problem() -> String:
+	for check in start_checks:
+		if check.is_valid():
+			var problem := str(check.call())
+			if problem != "":
+				return problem
+	return ""
 
 
 ## Host: makes a player unready (Groups: a team change needs a new Ready).
@@ -351,6 +395,8 @@ func host_lobby(options: Dictionary) -> void:
 	var generation := _begin(State.CREATING)
 	var opts := options.duplicate()
 	opts.host_name = Settings.get_player_name()
+	opts.late_join = bool(opts.get("late_join", false)) and Product.late_join_allowed()  # PBZ-008
+	opts.capacity = clampi(int(opts.get("capacity", Product.max_players())), Balance.active().min_players, Product.max_players())  # PBZ-177: 2–8
 	AppLog.info("session", "Creating %s lobby '%s' (capacity %d)." % [
 		"public" if opts.get("public", true) else "private", opts.get("name", ""), opts.get("capacity", 0)])
 	var created := await Online.provider.create_lobby(opts)
@@ -562,6 +608,7 @@ func drop_link() -> void:
 	_pending_joins.clear()
 	_syncing.clear()
 	pings.clear()
+	host_clock.reset()
 	_loss = ProbeLoss.new()  # B06-S05: the next host's probes start a new measurement
 	StateSync.reset(true)
 
@@ -582,6 +629,7 @@ func become_host(new_epoch: int, departed: String, departed_leaves: bool, depart
 	_leaving_peers.clear()
 	_syncing.clear()
 	pings.clear()
+	host_clock.reset()
 	_loss = ProbeLoss.new()
 	lobby.host_id = local_user_id()
 	var me := local_user_id()
@@ -809,10 +857,12 @@ func _reset_session() -> void:
 	lobby = {}
 	roster.clear()
 	pings.clear()
+	host_clock.reset()
 	_loss = ProbeLoss.new()
 	chat_history.clear()
 	_pending_joins.clear()
 	_chat_times.clear()
+	requests.clear()
 	_join_op = null
 	_close_reason = ""
 	_close_title = ""
@@ -830,7 +880,7 @@ func _reset_session() -> void:
 func _hello() -> Dictionary:
 	var hello := {
 		game = Product.app_id(), app_version = Product.version(),
-		protocol = Product.protocol_version(), user_id = local_user_id(), name = Settings.get_player_name(),
+		protocol = Product.protocol_version(), balance = Balance.fingerprint(), user_id = local_user_id(), name = Settings.get_player_name(),
 		epoch = epoch, rejoin = _rejoin_hint or recovery.is_active(), match_id = match_id, chat = chat_history.size(),
 	}
 	var me := WorldSync.local_player()
@@ -930,6 +980,8 @@ static func admission(hello: Dictionary, transport_user_id: String, ctx: Diction
 	if int(hello.get("protocol", -1)) != Product.protocol_version():
 		return _refusal("Incompatible version: the host runs %s (network protocol %d); you run %s (protocol %d). Use the same game version." % [
 			Product.version(), Product.protocol_version(), TextRules.sanitize_chat(str(hello.get("app_version", "?")), VERSION_LABEL_MAX), int(hello.get("protocol", -1))])
+	if str(hello.get("balance", "")) != Balance.fingerprint():  # PBZ-011: same gameplay configuration
+		return _refusal("Incompatible game data: the host runs %s with different gameplay values. Use the same game build." % Product.version())
 	var claimed := str(hello.get("user_id", ""))
 	if claimed == "" or (transport_user_id != "" and transport_user_id != claimed):
 		return _refusal("Your identity could not be verified.")
@@ -1263,10 +1315,10 @@ func set_ready(value: bool) -> void:
 
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_set_ready(value: Variant) -> void:
-	if is_host and state == State.LOBBY:
+	if is_host and state == State.LOBBY and typeof(value) == TYPE_BOOL:  # PBZ-118: types, then a rate
 		var entry := _sender_entry()
-		if not entry.is_empty():
-			_host_set_ready(entry.user_id, bool(value))
+		if not entry.is_empty() and requests.allow(entry.user_id, "ready", READY_PER_SECOND, READY_BURST):
+			_host_set_ready(entry.user_id, value)
 
 
 func _host_set_ready(user_id: String, value: bool) -> void:
@@ -1290,6 +1342,9 @@ func start_match() -> String:
 	var groups_problem := Groups.start_problem()
 	if groups_problem != "":
 		return groups_problem
+	var game_problem := game_start_problem()
+	if game_problem != "":
+		return game_problem
 	Groups.prepare_start()  # automatic team balancing, when enabled (groups.md)
 	_launch_match()
 	return ""
@@ -1504,7 +1559,7 @@ func report_loaded() -> void:
 ## the host answers with the authoritative state; the player becomes active once it is applied.
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_loaded(id: Variant) -> void:
-	if not is_host or int(id) != match_id:
+	if not is_host or typeof(id) != TYPE_INT or int(id) != match_id:
 		return
 	var entry := _sender_entry()
 	if entry.is_empty():
@@ -1629,8 +1684,8 @@ func send_chat(text: String, channel: String = "global") -> void:
 func _rpc_chat_request(text: Variant, channel: Variant) -> void:
 	if is_host:
 		var entry := _sender_entry()
-		if not entry.is_empty() and channel is String:
-			_host_chat(entry.user_id, str(text), channel)
+		if not entry.is_empty() and text is String and channel is String:
+			_host_chat(entry.user_id, text, channel)
 
 
 ## Host: validates and delivers one message. Team and party messages go only to the current
@@ -1670,6 +1725,12 @@ func _chat_allowed(user_id: String) -> bool:
 	return true
 
 
+## Host: a system line in everyone's chat (PBZ-073: team switches in a match). Clients: nothing.
+func system_announce(text: String) -> void:
+	if is_host and is_in_session():
+		_system_chat(text)
+
+
 func _system_chat(text: String, broadcast: bool = true) -> void:
 	var entry := {kind = "system", user_id = "", name = "", text = text}
 	if broadcast and is_host:
@@ -1700,7 +1761,7 @@ func _broadcast_chat(entry: Dictionary) -> void:
 ## being handled also addresses ENet peers already torn down whose disconnect has not been
 ## delivered yet ("Unable to send packet on channel 0, max channels: 0"; B06-S11).
 func _rpc_clients(method: Callable, arg: Variant) -> void:
-	var enet := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	var enet := MeteredPeer.unwrap(multiplayer.multiplayer_peer) as ENetMultiplayerPeer
 	for peer_id in multiplayer.get_peers():
 		if enet != null:
 			var link := enet.get_peer(peer_id)
@@ -1861,8 +1922,14 @@ func _on_snapshot_received(env: Dictionary, id: int) -> void:
 				AppLog.info("session", "Ignored a game state for a previous match (%s)." % reason)
 				StateSync.acknowledge(id, false, "previous match")
 				return
+			var scopes: Array = [StateRegistry.Scope.SESSION, StateRegistry.Scope.WORLD]
+			if str(env.get("map", "")) != WorldSync.map_identity():
+				# PBZ-179: world state of another arena (it changed during the transfer) is not
+				# applied; the host places this player in the current arena once it holds it.
+				scopes = [StateRegistry.Scope.SESSION]
+				AppLog.info("session", "World state of arena '%s' not applied (this PC holds '%s')." % [env.get("map", ""), WorldSync.map_identity()])
 			var result := StateSync.registry.restore(env.sections, {reason = reason, as_host = false,
-				local_user_id = local_user_id(), epoch = epoch})
+				local_user_id = local_user_id(), epoch = epoch}, scopes)
 			WorldSync.flush_deferred()
 			StateSync.acknowledge(id, result.ok, result.error)
 			AppLog.info("session", "Game state applied (%s): %s%s." % [reason, ", ".join(result.restored),
@@ -1874,13 +1941,14 @@ func _on_snapshot_received(env: Dictionary, id: int) -> void:
 @rpc("authority", "call_remote", "unreliable")
 func _rpc_ping(sent_msec: int) -> void:
 	_last_host_contact_msec = Time.get_ticks_msec()
+	host_clock.add_ping(float(sent_msec), float(_last_host_contact_msec))
 	_loss.received(sent_msec)
 	_rpc_pong.rpc_id(1, sent_msec)
 
 
 @rpc("any_peer", "call_remote", "unreliable")
 func _rpc_pong(sent_msec: Variant) -> void:
-	if is_host:
+	if is_host and typeof(sent_msec) == TYPE_INT:
 		_loss.answered(multiplayer.get_remote_sender_id(), int(sent_msec))
 		var entry := _sender_entry()
 		if not entry.is_empty():
@@ -1890,3 +1958,6 @@ func _rpc_pong(sent_msec: Variant) -> void:
 @rpc("authority", "call_remote", "unreliable")
 func _rpc_pings(table: Dictionary) -> void:
 	pings = table
+	var mine: Variant = table.get(local_user_id())
+	if mine is int or mine is float:
+		host_clock.add_round_trip(float(mine))

@@ -1,0 +1,94 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://game/match_world.gd" id="1_we6km"]
+[ext_resource type="PackedScene" path="res://tests/fixtures/test_map/areas/ground.tscn" id="2_7w1xn"]
+[ext_resource type="PackedScene" path="res://tests/fixtures/test_map/areas/arena.tscn" id="3_mrjx5"]
+[ext_resource type="PackedScene" path="res://tests/fixtures/test_map/areas/interaction.tscn" id="4_7owps"]
+[ext_resource type="PackedScene" path="res://tests/fixtures/test_map/areas/lighting.tscn" id="5_l1r7h"]
+[ext_resource type="PackedScene" path="res://tests/fixtures/test_map/areas/movement.tscn" id="6_wrbnj"]
+[ext_resource type="PackedScene" path="res://tests/fixtures/test_map/areas/sound.tscn" id="7_ne1jo"]
+[ext_resource type="PackedScene" path="res://tests/fixtures/test_map/areas/comms.tscn" id="8_i5yuy"]
+[ext_resource type="PackedScene" path="res://tests/fixtures/test_map/objects/beach_ball.tscn" id="9_v2wq7"]
+[ext_resource type="Script" path="res://game/objects/net_prop.gd" id="10_a4sku"]
+
+[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_2q6yk"]
+sky_top_color = Color(0.55, 0.57, 0.6, 1)
+sky_horizon_color = Color(0.75, 0.75, 0.76, 1)
+ground_bottom_color = Color(0.3, 0.3, 0.3, 1)
+ground_horizon_color = Color(0.6, 0.6, 0.6, 1)
+
+[sub_resource type="Sky" id="Sky_u4mvy"]
+sky_material = SubResource("ProceduralSkyMaterial_2q6yk")
+
+[sub_resource type="Environment" id="Environment_6f81d"]
+background_mode = 2
+sky = SubResource("Sky_u4mvy")
+ambient_light_source = 3
+ambient_light_energy = 0.45
+tonemap_mode = 2
+
+[sub_resource type="PhysicsMaterial" id="PhysicsMaterial_ball"]
+friction = 0.6
+bounce = 0.62
+
+[node name="TestMap" type="Node3D" unique_id=664225966]
+script = ExtResource("1_we6km")
+playable_bounds = AABB(-70, -12, -70, 140, 50, 140)
+
+[node name="Environment" type="Node3D" parent="." unique_id=943101327]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="Environment" unique_id=2050444694]
+environment = SubResource("Environment_6f81d")
+
+[node name="Sun" type="DirectionalLight3D" parent="Environment" unique_id=1794799810]
+transform = Transform3D(0.81915206, 0.46984634, -0.32898995, 0, 0.57357645, 0.81915206, 0.57357645, -0.6710101, 0.46984634, 0, 0, 0)
+shadow_enabled = true
+directional_shadow_max_distance = 60.0
+
+[node name="Ground" type="Node3D" parent="." unique_id=321801862 instance=ExtResource("2_7w1xn")]
+
+[node name="Arena" type="Node3D" parent="." unique_id=1719804485 instance=ExtResource("3_mrjx5")]
+
+[node name="Interaction" type="Node3D" parent="." unique_id=718213654 instance=ExtResource("4_7owps")]
+
+[node name="Lighting" type="Node3D" parent="." unique_id=1241502391 instance=ExtResource("5_l1r7h")]
+
+[node name="Movement" type="Node3D" parent="." unique_id=2066482680 instance=ExtResource("6_wrbnj")]
+
+[node name="Sound" type="Node3D" parent="." unique_id=361182087 instance=ExtResource("7_ne1jo")]
+
+[node name="Comms" type="Node3D" parent="." unique_id=1533147306 instance=ExtResource("8_i5yuy")]
+
+[node name="BeachBall" type="RigidBody3D" parent="." unique_id=658124108 instance=ExtResource("9_v2wq7")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.3, 0)
+mass = 0.45
+physics_material_override = SubResource("PhysicsMaterial_ball")
+linear_damp = 0.3
+angular_damp = 1.0
+script = ExtResource("10_a4sku")
+
+[node name="SpawnPoints" type="Node3D" parent="." unique_id=233811370]
+
+[node name="Spawn1" type="Marker3D" parent="SpawnPoints" unique_id=874008521]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.05, 5)
+
+[node name="Spawn2" type="Marker3D" parent="SpawnPoints" unique_id=1875087808]
+transform = Transform3D(0.70710677, 0, 0.70710677, 0, 1, 0, -0.70710677, 0, 0.70710677, 3.535534, 0.05, 3.535534)
+
+[node name="Spawn3" type="Marker3D" parent="SpawnPoints" unique_id=1774427659]
+transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 5, 0.05, 3.061516e-16)
+
+[node name="Spawn4" type="Marker3D" parent="SpawnPoints" unique_id=923372950]
+transform = Transform3D(-0.70710677, 0, 0.70710677, 0, 1, 0, -0.70710677, 0, -0.70710677, 3.535534, 0.05, -3.535534)
+
+[node name="Spawn5" type="Marker3D" parent="SpawnPoints" unique_id=819210738]
+transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 6.123032e-16, 0.05, -5)
+
+[node name="Spawn6" type="Marker3D" parent="SpawnPoints" unique_id=68202029]
+transform = Transform3D(-0.7071068, 0, -0.7071067, 0, 1, 0, 0.7071067, 0, -0.7071068, -3.535534, 0.05, -3.535534)
+
+[node name="Spawn7" type="Marker3D" parent="SpawnPoints" unique_id=1160828199]
+transform = Transform3D(1.1924881e-08, 0, -1, 0, 1, 0, 1, 0, 1.1924881e-08, -5, 0.05, -9.184548e-16)
+
+[node name="Spawn8" type="Marker3D" parent="SpawnPoints" unique_id=492244508]
+transform = Transform3D(0.70710665, 0, -0.7071069, 0, 1, 0, 0.7071069, 0, 0.70710665, -3.535534, 0.05, 3.535534)

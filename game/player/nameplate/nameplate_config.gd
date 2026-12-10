@@ -24,8 +24,6 @@ var min_scale := 0.65
 var fade := true
 ## Hidden while a wall or closed door is between the camera and the player's head.
 var occlusion := true
-## The local player's own nameplate in third-person view.
-var show_local_third_person := false
 
 static var _current: NameplateConfig
 
@@ -39,8 +37,12 @@ static func current() -> NameplateConfig:
 static func from_project() -> NameplateConfig:
 	var c := NameplateConfig.new()
 	c.enabled = bool(ProjectSettings.get_setting("nameplates/enabled", true))
-	var mode := str(ProjectSettings.get_setting("nameplates/visibility", "all"))
-	c.visibility = mode if MODES.has(mode) else "all"
+	c.visibility = project_visibility()
+	# PBZ-028: the player's own choice (gameplay/nameplates) replaces the project default.
+	if Engine.get_main_loop() != null and Settings.has_setting("gameplay/nameplates"):
+		var chosen := str(Settings.get_setting("gameplay/nameplates"))
+		if MODES.has(chosen):
+			c.visibility = chosen
 	c.max_distance = clampf(float(ProjectSettings.get_setting("nameplates/max_distance", 25.0)), 1.0, 500.0)
 	c.vertical_offset = clampf(float(ProjectSettings.get_setting("nameplates/vertical_offset", 0.1)), -1.0, 2.0)
 	c.text_size = clampf(float(ProjectSettings.get_setting("nameplates/text_size", 16)), 6.0, 64.0)
@@ -48,8 +50,13 @@ static func from_project() -> NameplateConfig:
 	c.min_scale = clampf(float(ProjectSettings.get_setting("nameplates/min_scale", 0.65)), 0.1, 1.0)
 	c.fade = bool(ProjectSettings.get_setting("nameplates/fade", true))
 	c.occlusion = bool(ProjectSettings.get_setting("nameplates/occlusion", true))
-	c.show_local_third_person = bool(ProjectSettings.get_setting("nameplates/show_local_third_person", false))
 	return c
+
+
+## The game's default visibility mode (project setting nameplates/visibility).
+static func project_visibility() -> String:
+	var mode := str(ProjectSettings.get_setting("nameplates/visibility", "all"))
+	return mode if MODES.has(mode) else "all"
 
 
 ## Nameplates exist (enabled and not "disabled").

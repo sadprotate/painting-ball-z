@@ -1,11 +1,11 @@
 ## Runs the real app (ui/app.tscn), optionally drives it, and saves one PNG of the window.
 ## Run (not headless): godot --path . res://tests/probes/screenshot_probe.tscn -- --shot=<png> [--shot-host] [--shot-match] [--shot-diag] [--provider=enet]
 ## --shot-match hosts alone and starts the match. Then, in order:
-##   --shot-hud                 fill the HUD with sample values (prompt, stamina, notice)
+##   --shot-hud                 fill the HUD with sample values (prompt, notice)
 ##   --shot-pos=x,y,z           move the local player (--shot-yaw=deg, --shot-pitch=deg)
 ##   --shot-use=id[;id...]      host-side use of entities by net_id (doors, switches)
 ##   --shot-hold                pick up the beach ball      --shot-flashlight   flashlight on
-##   --shot-tp                  third-person view           --shot-read         read the sign in view
+##   --shot-tp                  external review camera      --shot-read         read the sign in view
 ##   --shot-nohud               hide the HUD                --shot-stats        print image luminance
 ##   --shot-escape              open the Escape menu
 ##   --shot-players             Player Management with two sample players and a sample vote
@@ -13,6 +13,7 @@
 ##   --shot-other=x,y,z,yaw     another (remote-mode) player there with its flashlight on
 ##   --shot-other=ahead         another player 5 m ahead, facing the camera (nameplate check)
 ##   --shot-chat                send a message, show a sample received one, open chat with typed text
+##   --shot-fire[=air]          hold fire at 20 shots/s during the capture: CO2 vapour (PBZ-036), or none with =air
 ## With --shot-host:
 ##   --shot-groups              three sample players with teams, colours, a party, an invitation and a team message
 ## Any state (main menu, --shot-host lobby or --shot-match):
@@ -22,6 +23,7 @@ extends Node
 
 
 func _ready() -> void:
+	MatchPhases.test_timings = {overview = 0.0, countdown = 0.0, round = 3600.0}  # PBZ-051: play at once (developer test timings)
 	var shot := ""
 	var host := false
 	var diag := "--shot-diag" in OS.get_cmdline_user_args()
@@ -49,6 +51,7 @@ func _ready() -> void:
 		await get_tree().create_timer(1.5).timeout
 		Session.set_ready(true)
 		await get_tree().create_timer(0.5).timeout
+		MatchSetup.solo_cli = true  # PBZ-177: this probe starts alone (development-only solo start)
 		Session.start_match()
 		while Session.state != Session.State.ACTIVE:
 			await get_tree().process_frame
@@ -86,14 +89,18 @@ func _ready() -> void:
 					break
 		if opts.has("--shot-flashlight"):
 			me.input.press("flashlight")
-		if opts.has("--shot-tp"):
-			me.set_third_person(true)
+		if opts.has("--shot-tp"):  # art review only (no third-person view since PBZ-010)
+			me.rig.set_view_mode(false)
+			var review := Camera3D.new()
+			me.add_child(review)
+			review.position = Vector3(0.4, 1.9, 2.8)
+			review.look_at(me.global_position + Vector3(0, 1.2, 0))
+			review.current = true
 		if opts.has("--shot-read"):
 			await get_tree().create_timer(0.3).timeout
 			me.input.press("interact")
 		if opts.has("--shot-hud"):
 			me.interaction_prompt = "Open door"
-			me.stamina.value = 40.0
 			App.instance.hud().show_notice("Returned to a spawn point (out of bounds).")
 		if opts.has("--shot-nohud"):
 			App.instance.hud().visible = false
@@ -118,6 +125,13 @@ func _ready() -> void:
 			chat.open()
 			chat._field.text = "Typing a reply"
 			chat._field.caret_column = chat._field.text.length()
+		if opts.has("--shot-fire"):  # PBZ-036: rapid fire, so the capture shows the pooled vapour
+			var levels := {BalanceIds.Upgrade.MARKER_TIER: 6, BalanceIds.Upgrade.ELECTRIC_FEED: 1}
+			if str(opts["--shot-fire"]) == "air":
+				levels[BalanceIds.Upgrade.COMPRESSED_AIR] = 1
+			Builds.set_levels(Session.local_user_id(), levels)
+			me.input.scripted = true
+			me.input.fire = true
 		await get_tree().create_timer(1.5).timeout
 	if opts.has("--shot-settings"):
 		App.instance.open_settings()

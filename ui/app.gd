@@ -22,14 +22,17 @@ var _dialogs: Control
 var _screen: Control
 var _screen_kind := ""
 var _world: Node
-var _loading_world := false
-var _world_path := ""
+var _loader: ArenaLoader  # PBZ-088: the world being built (null = none)
+var _awaiting_arena := false  # PBZ-088: a generated match load waits for its arena record
+var _arena_serial := 0  # PBZ-179: the arena the world being loaded is for (0: the match load)
 var _escape_menu: EscapeMenu
 var _settings: SettingsPanel
 var _player_panel: PlayerManagementPanel
 var _consent_open := false
 var _exiting := false
 var _modal_panels := 0
+var _recovery: RecoveryOverlay
+var _focus_key := ""  # PBZ-142: the layers and top-most menu the focus containment was set for
 
 
 func _enter_tree() -> void:
@@ -38,7 +41,7 @@ func _enter_tree() -> void:
 
 func _ready() -> void:
 	get_tree().auto_accept_quit = false
-	AppLog.info("app", "Starting %s." % Product.build_info())
+	AppLog.info("app", "Starting %s · balance %s." % [Product.build_info(), Balance.describe()])
 	var title := Product.title()
 	if Profile.is_dev_profile():
 		title += " [%s]" % Profile.display_name()
@@ -62,20 +65,28 @@ func _ready() -> void:
 		rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_background.add_child(rect)
+	else:
+		_background.add_child(MenuBackdrop.new())  # PBZ-126: drawn sky backdrop (presentation.md "Menu screens")
+		_background.add_child(MenuScene.new())  # PBZ-125: the live islands scene over it (presentation.md "Main-menu scene")
 	_screen_holder = _full_rect_holder(ui_layer)
 	_overlay = _full_rect_holder(_layer(5))
-	_layer(7).add_child(RecoveryOverlay.new())
+	_recovery = RecoveryOverlay.new()
+	_layer(7).add_child(_recovery)
 	_dialogs = _full_rect_holder(_layer(10))
 	_layer(20).add_child(DiagnosticsOverlay.new())
-	if DevTools.requested():
+	if DevTools.enabled():  # PBZ-153: developer mode (editor/debug runs, or `-- --dev-tools`)
 		add_child(DevTools.new())
 	Session.recovery_node.transfer_offered.connect(_on_transfer_offered)
 	Session.recovery_node.transfer_finished.connect(func(_ok: bool, text: String) -> void: Session.local_notice(text))
 	Session.state_changed.connect(_on_session_state)
+	Session.state_changed.connect(func(_s: Session.State) -> void: ShopPanel.sync())
+	MatchPhases.phase_changed.connect(func(_p: PhaseMachine.Phase, _q: PhaseMachine.Phase) -> void: ShopPanel.sync())  # PBZ-129
+	MatchArena.arena_requested.connect(_on_arena_requested)
+	MatchArena.arena_changed.connect(_on_arena_known)
 	_on_session_state(Session.state)
 	if Profile.startup_error != "":
 		ModalDialog.ask(_dialogs, "Profile", Profile.startup_error, ["OK"])
-	if VoiceSelfTest.requested():
+	if Product.voice_enabled() and VoiceSelfTest.requested():  # PBZ-009: no microphone use without voice
 		# Diagnostic (communication.md "Voice self-test"): EOS voice round trip on this PC.
 		var test := VoiceSelfTest.new()
 		test.finished.connect(func(passed: bool, summary: String) -> void:
@@ -89,11 +100,6 @@ func _ready() -> void:
 		if arg.begins_with("--smoke-exit="):
 			# Test aid: start normally, then leave through the regular exit path after N seconds.
 			get_tree().create_timer(arg.get_slice("=", 1).to_float()).timeout.connect(quit_app)
-
-
-func _process(_delta: float) -> void:
-	if _loading_world:
-		_poll_world_load()
 
 
 func _notification(what: int) -> void:
@@ -162,6 +168,27 @@ func open_settings() -> void:
 	_update_mouse()
 
 
+## PBZ-141: the seed library (main menu, lobby, in-game menu); one at a time, over the screen and
+## the match (the in-game menu closes first, as for the player panel).
+func open_seed_library() -> void:
+	if SeedLibraryPanel.is_open():
+		return
+	_close_escape_menu()
+	_overlay.add_child(SeedLibraryPanel.new())
+	_update_mouse()
+
+
+## PBZ-141: the host's endless arena configuration (the final results' and the player panel's
+## Endless Arena and New Endless Arena) while it applies (EndlessConfigPanel.wanted).
+func open_endless_config() -> void:
+	if EndlessConfigPanel.is_open() or not EndlessConfigPanel.wanted():
+		return
+	_close_escape_menu()
+	_close_player_panel()
+	_overlay.add_child(EndlessConfigPanel.new())
+	_update_mouse()
+
+
 func confirm_exit() -> void:
 	var in_session := Session.state != Session.State.MAIN_MENU and Session.state != Session.State.FAILED
 	var choice := await ModalDialog.ask(_dialogs, "Exit game", "Exit %s?%s" % [Product.game_name(),
@@ -210,7 +237,7 @@ func _on_session_state(state: Session.State) -> void:
 		Session.State.STARTING, Session.State.LOADING:
 			_close_player_panel()
 			_show_progress("Loading match", "Cancel", "", true)
-			if is_instance_valid(_world) and not _loading_world:
+			if is_instance_valid(_world) and _loader == null:
 				_unload_world()  # host restart: drop the old match, load a fresh one
 			_load_world()
 		Session.State.ACTIVE:
@@ -224,10 +251,6 @@ func _on_session_state(state: Session.State) -> void:
 	if state in [Session.State.MAIN_MENU, Session.State.FAILED, Session.State.LEAVING, Session.State.DISCOVERY]:
 		_unload_world()
 	_background.visible = state != Session.State.ACTIVE
-	if state == Session.State.ACTIVE:
-		Audio.stop_music()
-	else:
-		Audio.play_music()
 	_update_mouse()
 
 
@@ -385,26 +408,74 @@ func window_focused() -> bool:
 
 
 ## Controller/keyboard navigation with nothing focused (InputDevices): focuses the first control
-## of the top-most menu (dialog, settings, player panel, escape menu, overlay panel, screen). Does
-## nothing while the match owns the input.
+## of the top-most menu (top_menu: dialog, settings, player panel, escape menu, recovery notice,
+## overlay panel, screen; never the match HUD). Does nothing while the match owns the input.
 func focus_default() -> void:
 	if gameplay_input_allowed():
 		return
-	var candidates: Array[Node] = []
+	var top := top_menu()
+	if top == null or (top == _screen and _screen_kind == "match"):
+		return
+	var control := _first_focusable(top)
+	if control:
+		control.grab_focus()
+
+
+## PBZ-142 (UI-03): the menu that owns keyboard and controller focus: the newest dialog, then the
+## settings window, the player panel, the Match Menu, the recovery notice, the newest visible
+## overlay panel (shop, results, seed library, signs…), else the screen (the match HUD included).
+func top_menu() -> Control:
 	if _dialogs.get_child_count() > 0:
-		candidates.append(_dialogs.get_child(_dialogs.get_child_count() - 1))
-	for node: Node in [_settings, _player_panel, _escape_menu]:
-		if is_instance_valid(node):
-			candidates.append(node)
-	if _overlay.get_child_count() > 0:
-		candidates.append(_overlay.get_child(_overlay.get_child_count() - 1))
-	if is_instance_valid(_screen) and _screen_kind != "match":
-		candidates.append(_screen)
-	for node in candidates:
-		var control := _first_focusable(node)
-		if control:
-			control.grab_focus()
-			return
+		return _dialogs.get_child(_dialogs.get_child_count() - 1) as Control
+	for node: Control in [_settings, _player_panel, _escape_menu, _recovery]:
+		if is_instance_valid(node) and node.visible and not node.is_queued_for_deletion():
+			return node
+	for i in range(_overlay.get_child_count() - 1, -1, -1):
+		var panel := _overlay.get_child(i) as Control
+		if panel != null and panel.visible and not panel.is_queued_for_deletion():
+			return panel
+	return _screen if is_instance_valid(_screen) else null
+
+
+## The menus and screens focus can live in (the candidates of top_menu).
+func _focus_layers() -> Array[Control]:
+	var out: Array[Control] = []
+	for parent: Control in [_dialogs, _overlay]:
+		for child in parent.get_children():
+			if child is Control:
+				out.append(child as Control)
+	if is_instance_valid(_recovery):
+		out.append(_recovery)
+	if is_instance_valid(_screen):
+		out.append(_screen)
+	return out
+
+
+func _process(_delta: float) -> void:
+	_contain_focus()
+	MusicDirector.update()  # PBZ-144: the track for the current screen and phase
+
+
+## PBZ-142 (UI-03): keyboard and controller navigation stays inside the top-most menu. Godot looks
+## for a focus neighbour across the whole window, so without this the D-pad could walk from a panel
+## into the screen or panel behind it (a hidden lobby, a covered shop). Every other layer has its
+## focus disabled (focus_behavior_recursive) until it is on top again; the mouse is unaffected. A
+## text field being typed in keeps its layer until the typing ends (chat under a panel that opened
+## by itself), so no keystroke is lost.
+func _contain_focus() -> void:
+	var top := top_menu()
+	var layers := _focus_layers()
+	var key := "%d" % (top.get_instance_id() if top != null else 0)
+	for layer in layers:
+		key += ",%d" % layer.get_instance_id()
+	if key == _focus_key:
+		return
+	var focus := get_viewport().gui_get_focus_owner()
+	if text_input_focused() and top != null and focus != null and not top.is_ancestor_of(focus):
+		return
+	_focus_key = key
+	for layer in layers:
+		layer.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_ENABLED if layer == top else Control.FOCUS_BEHAVIOR_DISABLED
 
 
 static func _first_focusable(node: Node) -> Control:
@@ -446,31 +517,75 @@ func _update_mouse() -> void:
 
 # --- Match world ----------------------------------------------------------------------------
 
-func _load_world() -> void:
-	if _world != null or _loading_world:
+## The match load (Session LOADING): the match scene, reported to Session. PBZ-179: a new round's
+## arena (`arena_serial` > 0): its scene, reported to MatchArena.
+## Builds the match world (ArenaLoader, PBZ-088). `arena`: the record of a round change
+## (MatchArena.current_arena()); empty for the match load, which builds the current match's arena
+## record when there is one, waits for it when the match scene is generated, or else loads the
+## project's match scene (game/match_scene). `arena_serial` > 0 reports a round change's arena.
+func _load_world(arena := {}, arena_serial := 0) -> void:
+	if _world != null or _loader != null:
 		return
-	_loading_world = true
-	_world_path = Session.world_scene()
-	ResourceLoader.load_threaded_request(_world_path)
+	var record := arena
+	if record.is_empty():
+		record = MatchArena.match_arena()
+		if record.is_empty():
+			if ArenaLoader.is_generated(Session.world_scene()):
+				_awaiting_arena = true  # the host's arena record follows (_on_arena_known)
+				return
+			record = {scene = Session.world_scene()}
+	_awaiting_arena = false
+	_arena_serial = arena_serial
+	AppLog.info("app", "Loading the match world: %s%s." % [str(record.get("scene", "")) if (record.get("descriptor", PackedByteArray()) as PackedByteArray).is_empty()
+		else "generated arena " + MatchArena.arena_name(), (" (arena %d)" % arena_serial) if arena_serial > 0 else ""])
+	_loader = ArenaLoader.new()
+	_loader.finished.connect(_on_world_built)
+	add_child(_loader)
+	_loader.start(record)
 
 
-func _poll_world_load() -> void:
-	var status := ResourceLoader.load_threaded_get_status(_world_path)
-	if status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+## PBZ-088: the current match's arena record arrived while its match load waited for it.
+func _on_arena_known() -> void:
+	if _awaiting_arena and Session.state in [Session.State.STARTING, Session.State.LOADING] and not MatchArena.match_arena().is_empty():
+		_awaiting_arena = false
+		_load_world()
+
+
+## PBZ-179: a new round's arena replaces the match world while the match continues.
+func _on_arena_requested(arena: Dictionary) -> void:
+	_unload_world()
+	_load_world(arena, int(arena.get("serial", 0)))
+
+
+func _on_world_built(world: MatchWorld, error: String) -> void:
+	var loader := _loader
+	_loader = null
+	if error != "" or world == null:
+		AppLog.error("app", "The match world could not be built: %s" % error)
+		if loader != null and loader.arbiter != null:
+			return  # PBZ-089: an arena of the session: MatchArena.load_failed reports it and reconnects or leaves
+		Session.leave(error if error != "" else "The match scene could not be loaded.")
 		return
-	_loading_world = false
-	if status != ResourceLoader.THREAD_LOAD_LOADED:
-		AppLog.error("app", "Match scene '%s' (project setting game/match_scene) failed to load (status %d)." % [_world_path, status])
-		Session.leave("The match scene could not be loaded.")
-		return
-	var scene := ResourceLoader.load_threaded_get(_world_path) as PackedScene
-	_world = scene.instantiate()
+	if world is GeneratedArena:
+		var arena := world as GeneratedArena
+		AppLog.info("app", "Arena built: %s · generation %.0f ms (worker)%s · nodes %.0f ms." % [arena.generation_summary,
+			loader.generate_ms if loader else 0.0, (" · layout %.0f ms" % loader.transfer_ms) if loader and loader.from_layout else "",
+			loader.build_ms if loader else 0.0])
+		if arena.descriptor.fallback:
+			AppLog.warn("app", GenResult.FALLBACK_NOTICE)
+	_world = world
 	_world_root.add_child(_world)
-	Session.report_loaded()
+	if _arena_serial > 0:
+		MatchArena.report_loaded(_arena_serial)
+	else:
+		Session.report_loaded()
 
 
 func _unload_world() -> void:
-	_loading_world = false
+	_awaiting_arena = false
+	if _loader != null:
+		_loader.cancel()  # its generation finishes in the background and is discarded
+		_loader = null
 	if is_instance_valid(_world):
 		_world.queue_free()
 	_world = null

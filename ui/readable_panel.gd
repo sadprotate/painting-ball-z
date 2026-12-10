@@ -32,7 +32,10 @@ func _build(title: String, body: String) -> void:
 	var text := UIKit.label(body, &"", true)
 	text.custom_minimum_size.x = 520
 	box.add_child(text)
-	box.add_child(UIKit.label("Close: %s, %s or the button" % [PlayerInput.action_label(&"interact"), PlayerInput.action_label(&"pause_menu")], &"DimLabel"))
+	var close_hint := UIKit.label("", &"DimLabel")
+	UIKit.live_text(close_hint, func() -> String:  # PBZ-142: the keys follow the active device
+		return "Close: %s, %s or the button" % [PlayerInput.action_label(&"interact"), PlayerInput.action_label(&"pause_menu")])
+	box.add_child(close_hint)
 	var close_button := UIKit.button("Close", close, &"back")
 	box.add_child(close_button)
 	close_button.grab_focus.call_deferred()

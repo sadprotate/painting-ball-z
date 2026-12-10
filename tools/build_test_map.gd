@@ -1,12 +1,13 @@
 extends SceneTree
-## Generates the MFT test map scenes (world/test_map/). Run after changing this file:
+## Generates the inherited MFT demonstration map scenes, a test fixture since PBZ-010
+## (tests/fixtures/test_map/, excluded from exports). Run after changing this file:
 ##   godot --headless --path . -s res://tools/build_test_map.gd -- --provider=none
-## Output: world/test_map/test_map.tscn (root uses MatchWorld), one scene per area under
-## world/test_map/areas/, and shared materials under world/test_map/materials/.
+## Output: tests/fixtures/test_map/test_map.tscn (root uses MatchWorld), one scene per area under
+## tests/fixtures/test_map/areas/, and shared materials under tests/fixtures/test_map/materials/.
 ## The generated scenes are ordinary editable scenes, but regenerating overwrites them: change
 ## the map here, not in the editor. Layout: docs/features/testing_diagnostics.md "Test map".
 
-const OUT := "res://world/test_map/"
+const OUT := "res://tests/fixtures/test_map/"
 const CONCRETE := &"concrete"
 const METAL := &"metal"
 ## Doorway height under the header; doors are built to fill it (no see-through slot above a closed
@@ -32,7 +33,7 @@ func _initialize() -> void:
 	_add_area(root, "movement", _movement_area())
 	_add_area(root, "sound", _sound_area())
 	_add_area(root, "comms", _comms_area())
-	var ball := (load("res://world/test_map/objects/beach_ball.tscn") as PackedScene).instantiate() as Node3D
+	var ball := (load("res://tests/fixtures/test_map/objects/beach_ball.tscn") as PackedScene).instantiate() as Node3D
 	ball.name = "BeachBall"
 	ball.position = Vector3(0, 0.3, 0)
 	root.add_child(ball)
@@ -66,9 +67,9 @@ func _arena() -> Node3D:
 			wall.set_meta(&"acoustic_material", &"low_wall")  # 1.2 m: attenuates, does not block
 	_sign(a, "StartSign", Vector3(4.0, 0, -10.5), 0.0, "MFT test map",
 			"Technical test map, no objectives.\n\n"
-			+ "Move {move_forward} {move_left} {move_back} {move_right}, sprint {sprint}, jump {jump}, crouch {crouch} (hold).\n"
-			+ "Use, pick up, read: {interact}. Throw {throw}, drop {drop}. Flashlight {flashlight}. "
-			+ "First/third person {toggle_view}. Chat {chat_open}. Push-to-talk {push_to_talk}. "
+			+ "Move {move_forward} {move_left} {move_back} {move_right}, jump {jump}, crouch {crouch} (hold).\n"
+			+ "Use, pick up, read: {interact}. "
+			+ "Chat {chat_open}. "
 			+ "Players {player_management}. Diagnostics {toggle_diagnostics}. Menu {pause_menu}.\n\n"
 			+ "North: door, lamp switch, north radio. West: lighting building and dark room. "
 			+ "East: movement course and the out-of-bounds pier. South: sound rooms, L-shaped corridor and "
@@ -79,7 +80,7 @@ func _arena() -> Node3D:
 	_sign(a, "VoiceChatSign", Vector3(-4.0, 0, -10.5), 0.0, "Voice and text chat",
 			"Text chat is global: {chat_open} opens it, Enter sends, Escape cancels. Messages fade after a while.\n\n"
 			+ "Voice activation is the default: speak and you transmit. Settings > Voice > Transmission switches to "
-			+ "push-to-talk (hold {push_to_talk}) or Microphone off; the same page selects the microphone and sets "
+			+ "push-to-talk or Microphone off (voice is off in Painting Ball Z); the same page selects the microphone and sets "
 			+ "gain and activation threshold, and Microphone test plays your voice back to you only. "
 			+ "Settings > Audio > Incoming voice sets how loud others are.\n\n"
 			+ "Lobby voice is global. In a match voice is positional: a whisper carries about %d m, normal speech "
@@ -109,7 +110,7 @@ func _interaction_area() -> Node3D:
 			"Look at an object: the crosshair ring and prompt show what {interact} does.\n\n"
 			+ "Door: {interact} opens it away from you and closes it. It will not close on a player.\n"
 			+ "Switch: {interact} toggles the lamp above the door for everyone.\n"
-			+ "Beach ball (arena): {interact} picks it up, {throw} throws, {drop} drops. "
+			+ "Beach ball (arena): {interact} picks it up (throw and drop are scripted in tests). "
 			+ "Only one player can hold it; it stays where it is left.\n"
 			+ "Signs like this one open only on your screen.", true)
 	return a
@@ -152,7 +153,7 @@ func _lighting_area() -> Node3D:
 			"Two switches beside the entrance control the north and south ceiling lamps; the spotlight switch "
 			+ "is on the north wall (it lights the pillar: shadow test). Everyone sees the same light states.\n\n"
 			+ "With every lamp off, the doors closed and no flashlight, the hall is completely dark: only real "
-			+ "lights illuminate it. Use the flashlight ({flashlight}); other players see your beam. "
+			+ "lights illuminate it. A scripted test flashlight shows its beam to other players. "
 			+ "The door at the back leads to a dark room without a lamp; a machine hums in its far corner "
 			+ "(heard clearly with that door open, strongly muffled with it closed).")
 	# Environmental emitter: a low machine hum in the dark room's far corner (acoustics: the
@@ -195,7 +196,7 @@ func _movement_area() -> Node3D:
 			"North: blocks of 0.3 m (walk up), 0.6 m (jump {jump}), 1.0 and 1.5 m (jump from the block before).\n"
 			+ "Stairs to a platform with a walkable slope down the far side; beyond them a slope too steep to climb.\n"
 			+ "South: a low tunnel, hold {crouch} to pass. You cannot stand up under the roof.\n"
-			+ "Sprint {sprint} uses stamina; it refills after a short rest.")
+			+ "No sprint or stamina in Painting Ball Z.")
 	_sign(a, "OutOfBoundsSign", Vector3(46.0, 0, 2.5), -PI * 0.5, "Out-of-bounds test",
 			"Walk off the end of the metal pier. Falling out of the map returns you to a spawn point "
 			+ "(technical recovery, not a death): position and velocity reset, everyone sees it. "

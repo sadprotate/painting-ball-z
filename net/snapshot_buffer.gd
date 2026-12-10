@@ -6,6 +6,10 @@ extends RefCounted
 ## batching, then renders `delay_ms` in the past: interpolating between the two surrounding
 ## states, or extrapolating from the newest one for at most `max_extrapolation_ms`.
 ## Dictionaries must contain pos (Vector3) and may contain vel, yaw, pitch, rot (Quaternion).
+## PBZ-097: `local` (Vector3, a rider's offset from its moving platform `ride`) is interpolated only
+## between states on the same platform and extrapolated with `vel` (motion relative to the platform).
+## PBZ-101: two states with different portal counters (`hop`) are not interpolated: the earlier one
+## holds until halfway between them, then the later one (a player never slides across the arena).
 
 var delay_ms := 100.0
 var max_extrapolation_ms := 200.0
@@ -60,6 +64,8 @@ func sample(now_ms: int) -> Dictionary:
 	if _items.size() == 1:
 		return _extrapolate(a, target)
 	var b: Dictionary = _items[1]
+	if int((a.state as Dictionary).get("hop", 0)) != int((b.state as Dictionary).get("hop", 0)):
+		return a.state if target < (float(a.t) + float(b.t)) * 0.5 else b.state
 	var f := (target - float(a.t)) / maxf(1.0, float(b.t - a.t))
 	return _lerp_states(a.state, b.state, f)
 
@@ -73,6 +79,8 @@ func _extrapolate(item: Dictionary, target: float) -> Dictionary:
 	var s: Dictionary = item.state.duplicate()
 	if s.has("vel") and dt > 0.0:
 		s.pos = s.pos + (s.vel as Vector3) * dt
+		if s.has("local"):
+			s.local = (s.local as Vector3) + (s.vel as Vector3) * dt
 	if s.has("vel") and target - float(item.t) > max_extrapolation_ms:
 		s.vel = Vector3.ZERO  # B06-W01: no more states (player away): stand still, no walking in place
 	return s
@@ -89,4 +97,9 @@ static func _lerp_states(a: Dictionary, b: Dictionary, f: float) -> Dictionary:
 		s.pitch = lerpf(float(a.pitch), float(b.pitch), f)
 	if a.has("rot"):
 		s.rot = (a.rot as Quaternion).slerp(b.rot, f)
+	if a.has("local"):
+		if b.has("local") and int(a.get("ride", 0)) == int(b.get("ride", 0)):
+			s.local = (a.local as Vector3).lerp(b.local, f)
+		else:
+			s.erase("local")  # boarding or leaving: the world positions
 	return s

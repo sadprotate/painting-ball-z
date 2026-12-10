@@ -13,7 +13,7 @@ func _init() -> void:
 	_check("initial game version", Product.version() == "0.0.1" and Product.numeric_version() == "0.0.1.0")
 	_check("template origin recorded", Product.template_origin() == "MFT 1.1.0")
 	_check("executable name", Product.executable_name() == "PBZ")
-	_check("inherited network protocol kept", Product.protocol_version() == 5)
+	_check("network protocol 6 (PBZ-010: teleport RPC and player state changed)", Product.protocol_version() == 6)
 	_check("data namespace fixed, independent of the display name", bool(ProjectSettings.get_setting("application/config/use_custom_user_dir", false))
 		and OS.get_user_data_dir().replace("\\", "/").ends_with("Sad Dev/PBZ"))
 	_check("data namespace not MFT's or O.N.L.Y.'s", not OS.get_user_data_dir().replace("\\", "/").ends_with("app_userdata/MFT")

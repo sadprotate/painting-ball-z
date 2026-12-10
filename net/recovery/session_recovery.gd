@@ -333,7 +333,11 @@ func _take_over(new_epoch: int, env: Dictionary, departed: String, departed_leav
 		_fail("This PC could not start hosting.")
 		return
 	StateSync.registry.authority_changed(true)
-	if not env.is_empty() and WorldSync.world != null:
+	if not env.is_empty() and WorldSync.world != null and str(env.get("map", "")) != WorldSync.map_identity():
+		# PBZ-179: the handover snapshot holds another arena than this PC's world (a migration
+		# during an arena change): MatchArena continues the arena; this replica's world stays.
+		AppLog.info("recovery", "World continues from this PC's replica (the handover snapshot is of arena '%s')." % env.get("map", ""))
+	elif not env.is_empty() and WorldSync.world != null:
 		var restored := StateSync.registry.restore(env.sections, ctx, [StateRegistry.Scope.WORLD])
 		AppLog.info("recovery", "World restored from the handover snapshot: %s." % ", ".join(restored.restored))
 	elif env.is_empty() and WorldSync.world != null:
@@ -577,8 +581,8 @@ func answer_transfer(accept: bool) -> void:
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_transfer_reply(ep: Variant, accept: Variant) -> void:
 	var s := Session
-	if not s.is_host or int(ep) != s.epoch or _offer_out.is_empty():
-		return
+	if not s.is_host or typeof(ep) != TYPE_INT or typeof(accept) != TYPE_BOOL or int(ep) != s.epoch or _offer_out.is_empty():
+		return  # PBZ-118: wrong types are refused, never converted
 	var user_id := s.user_for_peer(multiplayer.get_remote_sender_id())
 	if user_id != str(_offer_out.user_id):
 		return
@@ -591,7 +595,7 @@ func _rpc_transfer_reply(ep: Variant, accept: Variant) -> void:
 	transfer_finished.emit(ok, ("%s is now the host." if ok else "The host role could not be transferred to %s.") % who)
 
 
-# --- Developer test aids (testing_diagnostics.md; `-- --dev-tools` only, never in menus) ---------
+# --- Developer test aids (testing_diagnostics.md; F5 developer menu in developer mode only, PBZ-153) 
 
 ## Client: drops the host connection without telling anyone (as a network interruption would).
 func dev_interrupt() -> void:

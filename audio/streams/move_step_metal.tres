@@ -1,0 +1,15 @@
+[gd_resource type="AudioStreamRandomizer" format=3]
+
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_step_metal_1.wav" id="1_owd1n"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_step_metal_2.wav" id="2_2m8yh"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_step_metal_3.wav" id="3_u1aeu"]
+[ext_resource type="AudioStream" path="res://assets/audio/movement/move_step_metal_4.wav" id="4_om6xp"]
+
+[resource]
+random_pitch = 1.08
+random_volume_offset_db = 1.5
+streams_count = 4
+stream_0/stream = ExtResource("1_owd1n")
+stream_1/stream = ExtResource("2_2m8yh")
+stream_2/stream = ExtResource("3_u1aeu")
+stream_3/stream = ExtResource("4_om6xp")

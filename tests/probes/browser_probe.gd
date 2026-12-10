@@ -1,5 +1,6 @@
 ## Lobby browser and host screen checks through the real UI (real EOS, one identity):
-## late-join option enabled and on (Batch 04); browser searches on entry; a lobby created afterwards appears
+## no late-join option on the host screen (PBZ-167: Painting Ball Z never allows joining a running match,
+## GAME.md §2; the inherited MFT check wanted the option on); browser searches on entry; a lobby created afterwards appears
 ## without pressing Refresh; refreshes ~online/browser_refresh_sec apart and never overlap.
 ## Run: godot --headless --path . res://tests/probes/browser_probe.tscn -- --profile=dev1
 extends Node
@@ -16,9 +17,9 @@ func _ready() -> void:
 
 	App.instance.show_host_screen()
 	await get_tree().process_frame
-	var boxes := App.instance.find_children("*", "CheckBox", true, false)
-	_check("late-join checkbox enabled and on by default (Batch 04)", boxes.size() == 1 and not boxes[0].disabled and boxes[0].button_pressed,
-		"found %d" % boxes.size())
+	var late := App.instance.find_children("*", "CheckBox", true, false).filter(func(box: Node) -> bool:
+		return (box as CheckBox).text.to_lower().contains("late") or (box as CheckBox).text.to_lower().contains("progress"))
+	_check("no late-join option on the host screen (PBZ: late joining disabled)", late.is_empty(), "found %d" % late.size())
 	App.instance.show_main_menu()
 
 	Session.open_browser()

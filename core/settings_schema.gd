@@ -32,6 +32,17 @@ static func _gameplay(s: Node) -> void:
 	s.define({id = "gameplay/show_fps", category = c, group = "Interface", label = "Show FPS", default = false})
 	s.define({id = "gameplay/show_ping", category = c, group = "Interface", label = "Show Ping", default = false})
 	s.define({id = "gameplay/show_crosshair", category = c, group = "Interface", label = "Show Crosshair", default = true})
+	# PBZ-028 (GAME.md §17 "Nameplates"): each player chooses whose names are shown; the project
+	# setting nameplates/visibility is the default. Hidden when the game has nameplates off.
+	s.define({id = "gameplay/nameplates", category = c, group = "Interface", label = "Nameplates",
+		default = NameplateConfig.project_visibility(), options = NameplateConfig.MODES,
+		option_labels = ["All Players", "Teammates", "Opponents", "Off"],
+		help = "Whose names appear above other players (never through walls).",
+		visible = func() -> bool: return bool(ProjectSettings.get_setting("nameplates/enabled", true)),
+		apply = func(v: String) -> void: NameplateConfig.current().visibility = v})
+	# PBZ-143 (GAME.md §13): the thin glow in each player's colour around other players (PlayerOutline).
+	s.define({id = "gameplay/player_outlines", category = c, group = "Interface", label = "Player Outlines", default = true,
+		help = "A thin glow in each player's colour around other players. Never shown through walls."})
 	s.define(_percent({id = "gameplay/screen_shake", category = c, group = "Comfort", label = "Screen Shake Intensity",
 		default = 1.0, help = "Camera jolts such as landing. 0% turns them off."}))
 	s.define(_percent({id = "gameplay/head_bob", category = c, group = "Comfort", label = "Head Bob Intensity",
@@ -41,9 +52,6 @@ static func _gameplay(s: Node) -> void:
 	s.define({id = "gameplay/motion_blur", category = c, group = "Comfort", label = "Motion Blur", default = false,
 		visible = func() -> bool: return PlayerCamera.motion_blur_provider.is_valid(),
 		apply = func(_v: bool) -> void: PlayerCamera.refresh_motion_blur()})
-	s.define({id = "gameplay/sprint_mode", category = c, group = "Movement", label = "Sprint Behavior", default = "hold",
-		options = ["hold", "toggle"], option_labels = ["Hold", "Toggle"],
-		apply = func(_v: String) -> void: PlayerInput.reset_toggles()})
 	s.define({id = "gameplay/crouch_mode", category = c, group = "Movement", label = "Crouch Behavior", default = "hold",
 		options = ["hold", "toggle"], option_labels = ["Hold", "Toggle"],
 		apply = func(_v: String) -> void: PlayerInput.reset_toggles()})
@@ -54,15 +62,6 @@ static func _camera(s: Node) -> void:
 	var cam := CameraConfig.load_default()
 	s.define({id = "camera/fov", category = c, group = "First Person", label = "Field of View", type = TYPE_INT,
 		default = clampi(roundi(cam.fov), 55, 95), min = 55, max = 95, step = 1, format = "%d° vertical"})
-	var third_person := func() -> bool: return PlayerCamera.third_person_enabled()
-	s.define({id = "camera/third_person_height", category = c, group = "Third Person", label = "Camera Height",
-		default = cam.third_person_offset.y, min = -0.2, max = 0.8, step = 0.05, format = "%.2f m", visible = third_person})
-	s.define({id = "camera/third_person_angle", category = c, group = "Third Person", label = "Camera Angle", type = TYPE_INT,
-		default = 0, min = -10, max = 25, step = 1, format = "%d°", visible = third_person,
-		help = "Positive values look down at your character from above."})
-	s.define({id = "camera/third_person_distance", category = c, group = "Third Person", label = "Camera Distance",
-		default = clampf(cam.third_person_distance, 1.5, 5.0), min = 1.5, max = 5.0, step = 0.1, format = "%.1f m",
-		visible = third_person})
 
 
 static func _video(s: Node) -> void:
@@ -125,6 +124,18 @@ static func _graphics(s: Node) -> void:
 	s.define({id = "graphics/ambient_occlusion", category = c, label = "Ambient Occlusion", default = preset_default.call("graphics/ambient_occlusion"),
 		options = ["off", "low", "medium", "high"], option_labels = ["Off", "Low", "Medium", "High"], apply = sync})
 	s.define({id = "graphics/bloom", category = c, label = "Bloom", default = preset_default.call("graphics/bloom"), apply = sync})
+	# PBZ-083: the stylized outline pass (OutlinePass applies the level itself).
+	s.define({id = "graphics/outlines", category = c, label = "Outlines", default = preset_default.call("graphics/outlines"),
+		options = ["off", "low", "high"], option_labels = ["Off", "Low", "High"],
+		help = "Stylized outlines around the world and players. Low costs less.", apply = sync})
+	# PBZ-103: live views through portals (PortalViews follows the level itself).
+	s.define({id = "graphics/portal_views", category = c, label = "Portal Views", default = preset_default.call("graphics/portal_views"),
+		options = ["off", "low", "medium", "high"], option_labels = ["Off", "Low", "Medium", "High"],
+		help = "How many portals show the view through them at once, and how sharp. Off shows coloured surfaces only.", apply = sync})
+	# PBZ-132: particle budgets of auras and effects (GraphicsSettings.effects()).
+	s.define({id = "graphics/effects", category = c, label = "Effects", default = preset_default.call("graphics/effects"),
+		options = ["low", "medium", "high"], option_labels = ["Low", "Medium", "High"],
+		help = "Particles of auras, movement and impacts, speed lines, paint splats kept, and arena scatter props (from the next arena). Low costs less.", apply = sync})
 	# Extension points, hidden in MFT (no textured content; materials use no anisotropic filter):
 	# a game with textures shows them with Settings.set_hidden(id, false) (Batch 05 Task 21).
 	s.define({id = "graphics/texture_quality", category = c, label = "Texture Quality", default = "high",
@@ -138,12 +149,13 @@ static func _audio(s: Node) -> void:
 	s.define({id = "audio/output_device", category = c, label = "Output Device", default = AudioManager.OUTPUT_DEFAULT,
 		choices = func() -> Array: return Array(AudioServer.get_output_device_list()),
 		visible = func() -> bool: return AudioServer.get_output_device_list().size() > 1,
-		help = "Voices play on this device too.",
+		help = "Voices play on this device too." if Product.voice_enabled() else "",  # PBZ-127: no voice in Painting Ball Z
 		apply = func(v: String) -> void: Audio.apply_output_device(v)})
 	for entry: Dictionary in AudioManager.VOLUME_SETTINGS:
 		AudioManager.define_volume(s, entry.bus, entry.label, entry.category)
 	s.define({id = "audio/mute_unfocused", category = c, label = "Mute When Unfocused", default = false,
-		help = "Silences all game sound, voices included, while another window is active. Your microphone is not affected.",
+		help = "Silences all game sound, voices included, while another window is active. Your microphone is not affected." \
+			if Product.voice_enabled() else "Silences all game sound while another window is active.",  # PBZ-127
 		apply = func(_v: bool) -> void: Audio.refresh_focus_mute()})
 
 
@@ -176,7 +188,7 @@ static func _controls(s: Node) -> void:
 	s.define({id = "controls/mouse_sensitivity_y", category = c, group = "Mouse Sensitivity", label = "Vertical Sensitivity",
 		default = 1.0, min = 0.1, max = 5.0, step = 0.05, format = "%.2f"})
 	s.define({id = "controls/invert_x", category = c, group = "Camera Input", label = "Invert X-axis", default = false,
-		help = "Mouse and controller, first and third person."})
+		help = "Mouse and controller."})
 	s.define({id = "controls/invert_y", category = c, group = "Camera Input", label = "Invert Y-axis", default = false})
 
 

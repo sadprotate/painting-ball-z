@@ -35,6 +35,21 @@ var hold_radius := 0.25
 var fp_hand_offset := Vector3.ZERO
 ## True for the locally controlled character in first-person view.
 var first_person := false
+## PBZ-134: sliding (crouch-held momentum, PlayerCharacter.sliding) and lowered (respawning: the
+## first-person marker stays down until the new life).
+var sliding := false
+var lowered := false
+## PBZ-135: progress 0..1 of a running hopper reload (the one-handed pod pour), -1 when none.
+var reload_progress := -1.0
+## PBZ-027: the stickman's shape and the body heights it is posed for, set by PlayerCharacter before
+## the rig enters the tree. The hit volumes use the same values (StickmanHitboxes), so a rig built
+## from them shows where the player can be hit. Null: the rig keeps its own proportions.
+var proportions: StickmanProportions
+var standing_height := 1.8
+var crouch_height := 1.15
+## PBZ-143: the outline's colour (null: none) and this rig's own outline material.
+var _outline_color: Variant = null
+var _outline_material: ShaderMaterial
 
 
 ## Local first-person view on/off: hide the head (keep its shadow), switch to view-space hands.
@@ -43,7 +58,8 @@ func set_view_mode(local_first_person: bool) -> void:
 
 
 ## One-shot animation: &"reach" (point = global target), &"throw", &"drop", &"jump",
-## &"land" (strength 0..1).
+## &"land" (strength 0..1); PBZ-134: &"dodge", &"fire", &"hit" (point = global impact point),
+## &"equip" (new equipment shown off) and &"raise" (the first-person marker comes up at a new life).
 func play_action(_action: StringName, _point: Vector3 = Vector3.ZERO, _strength: float = 1.0) -> void:
 	pass
 
@@ -51,6 +67,18 @@ func play_action(_action: StringName, _point: Vector3 = Vector3.ZERO, _strength:
 ## Apply the inputs above. Called every rendered frame.
 func update_pose(_delta: float) -> void:
 	pass
+
+
+## PBZ-133: the equipment this character holds (Loadout; null = the starting set). Rigs without
+## held equipment ignore it.
+func set_equipment(_loadout: Loadout) -> void:
+	pass
+
+
+## PBZ-133: global position of the held marker's muzzle as drawn (the first-person view model for the
+## local first-person character), or null when this rig shows no marker.
+func muzzle_position() -> Variant:
+	return null
 
 
 ## Cosmetic per-player variation for the neutral appearance (e.g. clothing shade by roster order;
@@ -65,6 +93,33 @@ func set_tint(_index: int) -> void:
 ## (tint_material multiplies the albedo).
 func set_skin_color(_color: Variant) -> void:
 	pass
+
+
+## PBZ-143: the outline around this character (PlayerOutline): its colour, or null for none. Kept,
+## so parts rebuilt later (a new marker) get it too (refresh_outline).
+func set_outline(color: Variant) -> void:
+	_outline_color = color
+	if color is Color:
+		if _outline_material == null:
+			_outline_material = PlayerOutline.new_material(color)
+		else:
+			_outline_material.set_shader_parameter(&"outline_color", color)
+	refresh_outline()
+
+
+## The outline colour set (null: none).
+func outline_color() -> Variant:
+	return _outline_color
+
+
+## Puts the outline on every character mesh (or takes it off); rigs call it after rebuilding parts.
+func refresh_outline() -> void:
+	PlayerOutline.apply(self, _outline_material if _outline_color is Color else null, _outline_skip())
+
+
+## Parts never outlined (the first-person view model); null for none.
+func _outline_skip() -> Node:
+	return null
 
 
 ## Global position just above the head, following posture (nameplates, player.md "Nameplates").

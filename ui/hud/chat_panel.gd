@@ -143,7 +143,10 @@ func _submit(text: String) -> void:
 
 func _update_placeholder() -> void:
 	var several := Groups.chat_channels(Session.local_user_id()).size() > 1
-	_field.placeholder_text = "%s (%sEnter to send, Escape to cancel)" % [channel_hint(_channel), "Tab: channel, " if several else ""]
+	# PBZ-142: typing needs the keyboard (Enter sends, Tab changes channel); the cancel key follows the
+	# active device (Escape, or B on a controller).
+	var cancel := PlayerInput.action_label(&"ui_cancel") if InputDevices.using_controller else "Escape"
+	_field.placeholder_text = "%s (%sEnter to send, %s to cancel)" % [channel_hint(_channel), "Tab: channel, " if several else "", cancel]
 
 
 ## "Message everyone" / "Message your team" / "Message your party".

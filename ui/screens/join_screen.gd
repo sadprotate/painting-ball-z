@@ -7,6 +7,7 @@ extends Control
 ## searches never overlap and stay well under EOS rate limits (at most ~12 per minute). Failures
 ## double the interval up to BROWSER_MAX_REFRESH_SEC. Refresh searches now; Cancel Search stops
 ## the current search and pauses automatic refresh until Refresh is pressed.
+## PBZ-126: Painting Ball Z panel with a painted title; the two join actions are accented.
 
 const BROWSER_MAX_REFRESH_SEC := 30.0
 
@@ -33,7 +34,7 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_interval = float(Product.online("browser_refresh_sec", 5.0))
 	var box := UIKit.centered_panel(self, Vector2(900, 560), 10)
-	box.add_child(UIKit.label("Join Game", &"HeaderLabel"))
+	box.add_child(UIKit.title_block("Join Game", "Enter a lobby code from a friend, or pick a public lobby."))
 	var code_row := UIKit.hbox()
 	code_row.add_child(UIKit.label("Lobby code"))
 	_code = UIKit.line_edit("e.g. 7K2QP9", 12)
@@ -46,13 +47,13 @@ func _ready() -> void:
 		_code.secret = not _code.secret
 		show_code.text = "Show Code" if _code.secret else "Hide Code")
 	code_row.add_child(show_code)
-	code_row.add_child(UIKit.button("Join by Code", _join_code, &"confirm"))
+	code_row.add_child(UIKit.accent(UIKit.button("Join by Code", _join_code, &"confirm")))
 	box.add_child(code_row)
 	_code_message = UIKit.label("Works for public and private lobbies.", &"DimLabel", true)
 	box.add_child(_code_message)
 	box.add_child(UIKit.spacer(4))
 	var list_row := UIKit.hbox()
-	list_row.add_child(UIKit.expand(UIKit.label("Public lobbies")))
+	list_row.add_child(UIKit.expand(UIKit.label("Public lobbies", &"SectionLabel")))
 	_refresh = UIKit.button("Refresh", _manual_refresh)
 	_cancel_search = UIKit.button("Cancel Search", _cancel, &"back")
 	list_row.add_child(_refresh)
@@ -75,9 +76,10 @@ func _ready() -> void:
 	var row := UIKit.hbox()
 	row.alignment = BoxContainer.ALIGNMENT_END
 	row.add_child(UIKit.button("Back", func() -> void: Session.close_browser(), &"back"))
-	_join_selected = UIKit.button("Join Selected", _join_selected_lobby, &"confirm")
+	_join_selected = UIKit.accent(UIKit.button("Join Selected", _join_selected_lobby, &"confirm"))
 	row.add_child(_join_selected)
 	box.add_child(row)
+	UIKit.reveal(self, box.get_children())
 	_auto_timer = Timer.new()
 	_auto_timer.one_shot = true
 	_auto_timer.timeout.connect(func() -> void: _search(false))

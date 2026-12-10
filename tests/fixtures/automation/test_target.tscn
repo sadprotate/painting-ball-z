@@ -1,0 +1,46 @@
+[gd_scene load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://tests/fixtures/automation/test_target.gd" id="1"]
+
+[sub_resource type="CapsuleShape3D" id="body_shape"]
+radius = 0.3
+height = 1.45
+
+[sub_resource type="SphereShape3D" id="head_shape"]
+radius = 0.2
+
+[sub_resource type="StandardMaterial3D" id="mat"]
+albedo_color = Color(0.95, 0.45, 0.1, 1)
+
+[sub_resource type="CapsuleMesh" id="body_mesh"]
+material = SubResource("mat")
+radius = 0.3
+height = 1.45
+
+[sub_resource type="SphereMesh" id="head_mesh"]
+material = SubResource("mat")
+radius = 0.2
+height = 0.4
+
+[node name="TestTarget" type="AnimatableBody3D"]
+collision_layer = 2
+collision_mask = 0
+script = ExtResource("1")
+
+[node name="Body" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.725, 0)
+shape = SubResource("body_shape")
+metadata/hit_part = "body"
+
+[node name="Head" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+shape = SubResource("head_shape")
+metadata/hit_part = "head"
+
+[node name="BodyMesh" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.725, 0)
+mesh = SubResource("body_mesh")
+
+[node name="HeadMesh" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+mesh = SubResource("head_mesh")

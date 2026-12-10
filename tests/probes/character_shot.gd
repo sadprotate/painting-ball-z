@@ -1,6 +1,8 @@
 ## Visual check of the character rig (not headless): captures the local first-person view while
-## looking down with another character in front, or the third-person view.
-## Run: godot --path . --resolution 960x540 res://tests/probes/character_shot.tscn -- --profile=dev7 --provider=none --shot=<png> [--tp] [--pitch=-50] [--walk]
+## looking down with another character in front, or (--tp) an external review camera behind the
+## local character with its full body shown (art review only: Painting Ball Z has no third-person
+## view since PBZ-010).
+## Run: godot --path . --resolution 960x540 res://tests/probes/character_shot.tscn -- --profile=dev7 --provider=none --shot=<png> [--tp] [--pitch=-50] [--walk] [--colors=Red,Blue]
 extends Node3D
 
 var _args := {}
@@ -47,10 +49,26 @@ func _ready() -> void:
 	add_child(me)
 	me.pitch = deg_to_rad(float(_args.get("--pitch", "-50")))
 	if _args.has("--tp"):
-		me.set_third_person(true)
 		me.rotation.y = deg_to_rad(-30)
+		me.rig.set_view_mode(false)
+		var review := Camera3D.new()
+		me.add_child(review)
+		review.position = Vector3(0.4, 1.9, 2.8)
+		review.look_at(me.global_position + Vector3(0, 1.2, 0))
+		review.current = true
 	if _args.has("--walk"):
 		me.input.move = Vector2(0, 1)
+	# PBZ-028: --colors=Red,Blue shows the local and the other character in palette colours
+	# (team colours in team play), the other's nameplate in its colour.
+	if _args.has("--colors"):
+		var names := str(_args["--colors"]).split(",")
+		var palette := SkinPalette.configured()
+		for pair: Array in [[me, names[0]], [other, names[names.size() - 1]]]:
+			var index := palette.index_of(str(pair[1]))
+			if index >= 0:
+				(pair[0] as PlayerCharacter).rig.set_skin_color(palette.color_at(index))
+				if (pair[0] as PlayerCharacter).nameplate:
+					(pair[0] as PlayerCharacter).nameplate.modulate = Nameplate.text_color(palette.color_at(index))
 	for i in 50:
 		await get_tree().process_frame
 	await RenderingServer.frame_post_draw

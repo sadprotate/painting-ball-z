@@ -1,47 +1,46 @@
 # Architecture and product configuration
 
-Painting Ball Z (PBZ) is built on the released MFT v1.1.0 template (tag `v1.1.0`, commit `52fa40c`, network protocol 5; provenance in `docs/archive/README.md`). This document describes the **actual** architecture. Intended Painting Ball Z behavior is in `GAME.md`; planned work is in `ROADMAP.md`. MFT's original version of this file is archived in `docs/archive/mft-1.1.0/features/architecture.md`.
+Painting Ball Z (PBZ) is built on the released MFT v1.1.0 template (tag `v1.1.0`, commit `52fa40c`, network protocol 5; provenance in `docs/archive/README.md`). This document describes the **actual** architecture. Intended Painting Ball Z behavior is in `GAME.md`; the task inventory is in `ROADMAP.md`. MFT's original version of this file is archived in `docs/archive/mft-1.1.0/features/architecture.md`.
 
-## Painting Ball Z status (PBZ-00 initialization, 2026-12-07)
+## Painting Ball Z status (Run 01 delivery, 2026-12-09)
 
-The four classes below are kept current as roadmap tasks land. "Inherited" means implemented and tested in MFT v1.1.0 and present unchanged in this repository; it does not mean adapted to Painting Ball Z.
+Every task of ROADMAP.md revision 3 is implemented with automated evidence (`docs/run/STATUS.md`; summary in GAME.md §18). "Inherited" means implemented and tested in MFT v1.1.0 and reused through the extension points below; what Painting Ball Z changed is in the second list.
 
-**1. Inherited and implemented (reuse through the extension points below):**
+**1. Inherited and reused:**
 - Engine and platform: Godot 4.7.2 stable Mono (`4.7.2.stable.mono.official.ed1daf0bf`), typed GDScript only (no C#), Forward+ renderer, D3D12 on Windows, Jolt Physics, Windows export with the EOS and Visual C++ runtime DLLs (export section).
 - Online services: `NetworkProvider` abstraction, EOS provider (EOSG 2.3.1, EOS SDK 1.19.1.2), development-only local ENet provider, device-ID sign-in, lobbies, public browser, masked six-character lobby codes, join handshake (app ID, protocol, admission), text chat (networking.md, sessions.md).
 - Session lifecycle, roster, host authority (peer 1), match start/end, return to lobby (sessions.md).
-- Recovery: reservations (three minutes), reconnection, late join, deliberate host transfer, unexpected host migration, state registry and chunked snapshots (recovery.md).
+- Recovery: reservations (three minutes), reconnection, deliberate host transfer, unexpected host migration, state registry and chunked snapshots (recovery.md); late join exists internally and is disabled.
 - Groups: parties, teams, team colours, player skin colours, team/party chat channels; nameplates (groups.md, player.md).
-- First-person `CharacterBody3D` controller with owner-simulated, host-validated movement, first-person camera, walk, crouch, jump and rig (player.md; sprint, stamina and third-person view removed by PBZ-010).
-- Shared-world entities (`net_entity`), interaction requests, physics props (interactions.md).
+- First-person `CharacterBody3D` controller with owner-simulated, host-validated movement and camera (player.md), extended by Painting Ball Z movement (movement.md).
+- Shared-world entities (`net_entity`), interaction requests, physics props (interactions.md; no generated arena places the inherited interaction objects).
 - Settings registry, video/display/graphics, audio buses, keyboard/mouse and controller input with rebinding and active-device prompts (settings_ui.md, controls.md, audio.md).
-- Administration (kick, vote kick, host controls), F3 diagnostics, development tools, logging, multi-instance profiles, headless test suite (administration.md, testing_diagnostics.md).
+- Administration (kick, vote kick, host controls), F3 diagnostics, logging, multi-instance profiles, headless test suite (administration.md, testing_diagnostics.md).
 - Product identity through project settings, adapted to Painting Ball Z by PBZ-00 (product configuration below).
 
-**2. Inherited but needing adaptation or removal (roadmap task):**
-| Inherited | Painting Ball Z requirement | Task |
+**2. Inherited and adapted or removed:**
+| Inherited | Painting Ball Z | Task |
 | --- | --- | --- |
-| Late join (`online/default_late_join=true`, Host dialog option) | Done (PBZ-008): `online/late_join_allowed=false`, option removed; reconnection stays | PBZ-008 |
-| Voice chat (`Voice`, voice devices, intercoms, radios, recorder, push-to-talk, voice settings) | Done (PBZ-009): `communication/voice_enabled=false`, no RTC room/transport/microphone, `push_to_talk` removed, Voice settings hidden, voice UI hidden; text chat and moderation stay (communication.md). Demo voice devices and recorder go with PBZ-010 | PBZ-009 |
-| Third-person view (`game/third_person_enabled=true`), sprint and stamina | Done (PBZ-010): removed (settings, actions, `Stamina`, HUD bar, codec stamina/sprint fields, host stamina model); the local body stays hidden in first person | PBZ-010 |
-| Demonstration map `world/test_map/` (beach ball, doors, switches, lights, signs, flashlight, sound station) | Done (PBZ-010): moved to `tests/fixtures/test_map/` (not exported); replaced by a graybox arena, then generated arenas | PBZ-010, PBZ-176 |
-| Input actions `sprint` (Left Shift), `throw` (left mouse), `drop`, `flashlight`, `toggle_view`, `push_to_talk` | Shift = dodge, left mouse = fire; new `fire`, `reload`, `dodge` actions with controller defaults | PBZ-009, PBZ-010, PBZ-015, PBZ-030, PBZ-033 |
-| Team mode as a project setting (`teams/enabled`); capacity 1..8 | Done: host chooses Team/FFA, shared income and rotation per lobby (`MatchSetup`, match.md); capacity 2–8 with a two-player start minimum and a development-only solo start | PBZ-177 |
-| Team, party and colour changes only in the lobby | Team switching through Tab during a match | PBZ-073 |
-| Host movement plausibility check (speed against walk speed since PBZ-010, teleport budget) | Must accept dodges, knockback, pads, portals, variable gravity and purchased speed | PBZ-026 |
-| `PlayerConfig` movement values (walk 3.5 m/s, jump 5.6, gravity 18; sprint removed by PBZ-010) | Done: BALANCE.md values in `BalanceConfig` (PBZ-011, progression.md), resolved per player by `MovementStats` for the simulation and the host check (PBZ-014, movement.md); `PlayerConfig` keeps controller technicalities only | PBZ-011, PBZ-014 |
-| One map scene per match (`game/match_scene`, `MatchWorld`) | A different arena every round, load barrier between rounds; generated arenas built from the arena record's descriptor (`GeneratedArena`, `ArenaLoader`) | PBZ-179, PBZ-088 |
-| Development keys F7 (voice setup preview), F8 (client interruption), F9 (host crash) | F4 inspection and F5 developer menu; consolidate F7–F9 | PBZ-153 |
-| Neutral grey MFT theme (removed by PBZ-124 for `ui/theme/pbz_theme.tres`), placeholder sounds | Original anime arcade presentation and audio | PBZ-124 to PBZ-150 |
+| Late join (`online/default_late_join=true`, Host dialog option) | `online/late_join_allowed=false`, option removed; reconnection stays | PBZ-008 |
+| Voice chat (`Voice`, voice devices, intercoms, radios, recorder, push-to-talk, voice settings) | `communication/voice_enabled=false`, no RTC room, transport or microphone (`audio/driver/enable_input` off), `push_to_talk` removed, voice settings and UI hidden; text chat and moderation stay (communication.md) | PBZ-009, PBZ-164 |
+| Third-person view, sprint and stamina | Removed (settings, actions, `Stamina`, HUD bar, codec fields, host stamina model) | PBZ-010 |
+| Demonstration map `world/test_map/` | Moved to `tests/fixtures/test_map/` (not exported); generated arenas, a new one every round; the graybox arena serves tests only and is not exported | PBZ-010, PBZ-176, PBZ-179, PBZ-164 |
+| Input actions `sprint`, `throw`, `drop`, `flashlight`, `toggle_view`, `push_to_talk` | Shift = dodge, left mouse = fire; `fire`, `reload`, `dodge` with controller defaults (controls.md) | PBZ-009, PBZ-010, PBZ-015, PBZ-030, PBZ-033 |
+| Team mode as a project setting; capacity 1..8 | Host chooses Team/FFA, shared income and rotation per lobby (`MatchSetup`, match.md); capacity 2–8, two-player start minimum, development-only solo start | PBZ-177 |
+| Team, party and colour changes only in the lobby | Team switching through Tab during a match (match.md) | PBZ-073 |
+| Host movement plausibility check (walk speed, teleport budget) | Accepts paid dodges, acknowledged knockback, pads, portals, variable gravity and purchased speed, within the safety envelope (movement.md) | PBZ-026, PBZ-161 |
+| `PlayerConfig` movement values | `BalanceConfig` values resolved per player by `MovementStats`; `PlayerConfig` keeps controller technicalities only | PBZ-011, PBZ-014 |
+| One map scene per match | A different arena every round with a load barrier (`MatchArena`, `GeneratedArena`, `ArenaLoader`; generation.md) | PBZ-179, PBZ-088 |
+| Development keys F7–F9 | F4 inspection and F5 developer menu with host-validated, announced shared actions (testing_diagnostics.md) | PBZ-153 to PBZ-155 |
+| Neutral grey MFT theme and template sounds | Original anime arcade presentation, interface and audio (presentation.md, settings_ui.md, audio.md) | PBZ-124 to PBZ-150, PBZ-164 |
 
-**3. Planned (not implemented; see ROADMAP.md):** dodge/jump charges, sliding and bunny hopping, markers/hopper/gas/reload, ballistic projectiles and hit registration, five-hit and three-headshot elimination, knockback and resistance, environmental attribution, round/cycle phase machine, respawn and protection, scoring, auras and bounties, wallets, shared income, upgrades and shop, continuation and endless, procedural arenas with hazards, gravity, portals, objectives and loot, seed library, cinematic, HUD and presentation, original audio, F4/F5 tools, performance work, final delivery.
+**3. Painting Ball Z systems (implemented, by feature document):** movement (dodge and jump charges, slides, bunny hopping, knockback, gravity; movement.md); combat (ballistic paintballs, hit registration with lag compensation, five-hit and three-headshot chains, knockback and resistance, environmental attribution, scoring; combat.md); equipment (markers, hopper, gas, reload, barrels, propellant; equipment.md); progression (balance configuration, builds, wallets, shared income, shop, auras and bounties; progression.md); match flow (phases, respawn and protection, ten-map cycles, continuation and endless; match.md); objectives and loot (objectives.md); procedural arenas, hazards, portals, gravity and the seed library (generation.md); presentation (presentation.md); developer tools and performance evidence (testing_diagnostics.md).
 
-**4. Limitations still to verify:**
-- Real-EOS behaviour beyond one identity: sign-in and the single-identity lobby probe pass under the Painting Ball Z identity (networking.md "Painting Ball Z EOS configuration"); two-PC sessions, cross-game invisibility against a running MFT and multi-player EOS behaviour are not tested.
-- Inherited human tests MFT deferred (real EOS with three to eight players, physical monitors and DPI, group host migration and others; `docs/run/PREPARATION.md`). They are not passed.
-- Whether `CharacterBody3D` with Jolt stays stable at the very high speeds that uncapped upgrades and launch pads allow (PBZ-161).
-- Projectile hit registration against owner-simulated, interpolated players (PBZ-178).
-- Determinism of procedural generation across machines with floating-point geometry (PROCEDURAL_GENERATION.md; PBZ-074). PBZ-089 detects a difference (the full resolved descriptor is compared) and recovers by the host's layout, so a nondeterministic PC still plays the host's arena; how often that happens between real PCs is untested.
+**4. Limits of the evidence (human playtest, `docs/run/PLAYTEST.md`):**
+- Real EOS: one identity only (sign-in, lobbies, peer-to-peer and lobby browser probes PASS, PBZ-167). Two-PC sessions, reconnection and migration over EOS, and cross-game invisibility against a running MFT are not tested.
+- Every multiplayer and performance result comes from headless processes on one PC over the development-only ENet transport; no GPU frame was measured and no sound was heard.
+- Inherited human tests MFT deferred (three to eight players on real EOS, physical monitors and DPI, group host migration) are not passed (`docs/run/PREPARATION.md`).
+- Generation is deterministic and compared across processes on one PC; between different real PCs a mismatch is detected and recovered with the host's layout (PBZ-089), but how often it happens is untested.
 
 ## How Painting Ball Z systems integrate
 
@@ -54,7 +53,7 @@ Rules for every new system (CLAUDE.md §4.2), using the inherited extension poin
 - **Packets:** compact binary (`PackedByteArray`), below the 1170-byte EOS limit; larger state through `SnapshotTransfer` chunks (networking.md).
 - **Configuration:** gameplay numbers come from `Balance.active()` (`BalanceConfig`, progression.md); other numeric values in typed `Resource` configurations or project settings read through one accessor (like `PlayerConfig` and `Product`), never scattered constants. Player-controlled options go through the `Settings` registry (settings_ui.md).
 - **Input:** new actions through `InputActions` with keyboard/mouse and controller defaults and rebinding (controls.md); prompts use the active device.
-- **Arenas:** an arena is a scene (graybox) or a generated node tree whose root extends `MatchWorld` and provides its integration points ("Maps"). Per-round replacement is planned (PBZ-179).
+- **Arenas:** an arena is a scene (graybox) or a generated node tree whose root extends `MatchWorld` and provides its integration points ("Maps"). Every round gets a new arena (PBZ-179, `MatchArena`).
 - **Developer features:** gated by `Product.developer_mode()`; the host still validates every shared-state change because any player can pass `--dev-tools` to a shipped build.
 
 ### GameSystem: the shape of a Painting Ball Z system (PBZ-012)
@@ -93,7 +92,7 @@ Clients only read them (host operations return 0 elsewhere). Limits: serials at 
 | `net/groups/`, `net/admin/` | Parties, teams and colours (`Groups`); administration and votes (`Admin`) | No |
 | `addons/epic-online-services-godot/` | Third-party EOSG GDExtension (patched, see networking.md) | Yes |
 | `audio/` | Audio manager (`Audio`), sound library resource, voice (`audio/voice/`, disabled in Painting Ball Z by PBZ-009, kept internally), acoustics (`audio/acoustics/`) | No |
-| `assets/audio/` | Generated placeholder sounds: `ui/`, `music/`, `player/`, `interactions/`, `environment/`. Demo-only: `interactions/ball_*` | No |
+| `assets/audio/` | Original sounds and music generated by this project (`tools/audio/`; audio.md provenance): `announcer/`, `aura/`, `environment/`, `feedback/`, `impact/`, `marker/`, `match/`, `movement/`, `music/`, `player/`, `ui/`; `interactions/` keeps the inherited test-fixture sounds | No |
 | `ui/` | Theme, screens, dialogs, overlays, HUD (no networking calls except through `Session`/`Online`/`Admin`/`Voice`) | No |
 | `game/` | Reusable gameplay systems: player character, rig, camera, interaction, networked objects, surfaces, appearance, gameplay noise, `MatchWorld`; Painting Ball Z systems: `game/balance/` (central balance configuration, PBZ-011), `game/state/` (`GameSystem`, `GameState`/`GameIds`, `Wire`, PBZ-012), `game/match/` (`MatchOptions`, `MatchSetup`, PBZ-177; `PhaseMachine`, `MatchPhases`, PBZ-051; `MatchArena`, PBZ-179; `Respawns`, PBZ-053), `game/progression/` (`Builds`, PBZ-029), `game/equipment/` (`Loadout`, PBZ-029; `MarkerTrigger`, `ShotClock`, `Markers`, PBZ-030), `game/environment/` (`MovementEnvironment`, `WaterVolume`, `ForceVolume`, `LaunchPad`, PBZ-022) | No |
 | `world/` | Map content only: Painting Ball Z arenas — `world/generated/` (the generated arena scene, the match scene since PBZ-088) and `world/graybox/` (static graybox development arena, PBZ-176, tests only: PBZ-164 leaves it out of the export). The inherited demonstration map is a test fixture in `tests/fixtures/test_map/` (PBZ-010). Removing a map never removes `game/` systems | No |

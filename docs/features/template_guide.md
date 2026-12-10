@@ -10,12 +10,12 @@ Painting Ball Z followed the quick start below. Status of each step in this repo
 | 3. Version it | Done: `0.0.1`; protocol 5 kept (architecture.md policy) |
 | 4. Identity and data folder | Done: `product/app_id=PBZ`, `Sad Dev/PBZ`, `product/template_origin=MFT 1.1.0`; also the new `product/executable_name=PBZ` (exe and package names) |
 | 5. Own EOS project | **Owner exception:** the inherited MFT EOS configuration is kept temporarily (networking.md "Painting Ball Z EOS configuration"); the gitignored credentials file was copied from MFT's local configuration with owner authorization (2026-12-07) |
-| 6. Restyle | Planned: original anime arcade presentation (PBZ-124 to PBZ-143). Step 6's "keep menus bland" is MFT's own rule and does not apply to Painting Ball Z |
-| 7. Replace the demonstration map | Graybox arena done (PBZ-176, `world/graybox/`, generation.md); generated arenas per round planned (PBZ-179, M05) |
-| 8. Remove demonstration content | Planned: PBZ-010 (keep valuable recovery tests by porting them) |
-| 9. Configure the environment | Planned: no late join (PBZ-008), no voice (PBZ-009), Team/FFA per lobby (PBZ-177) |
+| 6. Restyle | Done: original anime arcade presentation, interface and audio (PBZ-124 to PBZ-150, presentation.md). Step 6's "keep menus bland" is MFT's own rule and does not apply to Painting Ball Z |
+| 7. Replace the demonstration map | Graybox arena done (PBZ-176, `world/graybox/`, generation.md); generated arenas, a new one every round (PBZ-179, PBZ-088); the graybox arena is a test fixture left out of the export (PBZ-164) |
+| 8. Remove demonstration content | Done (PBZ-010): the demonstration map is a test fixture in `tests/fixtures/test_map/`, recovery tests kept |
+| 9. Configure the environment | Done: no late join (PBZ-008), no voice (PBZ-009), Team/FFA per lobby (PBZ-177) |
 | 10–11. Keep infrastructure, register systems | Rule for every task (CLAUDE.md §4) |
-| 12. Export and test | Offline export (`-AllowMissingCredentials`) and exported smoke test done; real-EOS sign-in and lobby probes pass; a signed-in export is possible but not made yet (PBZ-171) |
+| 12. Export and test | Offline export (`-AllowMissingCredentials`) and exported smoke test done; real-EOS sign-in and lobby probes pass; the Run 01 playtest build is exported with the credentials packed (PBZ-171 to PBZ-173, testing_diagnostics.md) |
 
 
 The practical path from the MFT template to a new game. Read it first, then only the category docs it points to. Applies to **MFT 1.1.0** (Git tag `v1.1.0`): MFT 1.0.0 (tag `v1.0.0`, the first official stable template) plus parties, teams, player skin colours, team and party text chat, player nameplates and expanded display settings (docs/archive/mft-1.1.0/v1.1.0/). The reuse path was validated in Batch 06 Tasks 52–56 on a disposable copy (architecture.md "Template reuse validation"); v1.1.0 adds only configurable, removable systems on top of it.

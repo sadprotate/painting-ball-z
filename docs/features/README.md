@@ -4,13 +4,13 @@ Actual implementation knowledge: what exists in this repository, how it works an
 
 | File | Purpose |
 | --- | --- |
-| [architecture.md](architecture.md) | Start here. Painting Ball Z status (inherited / needs adaptation / planned / to verify), how new systems integrate, module layout, responsibilities, maps and demonstration content to remove, product configuration (identity, app ID, data folder, version and protocol policy), instance profiles, Windows export |
-| [networking.md](networking.md) | Painting Ball Z network summary, temporary shared EOS configuration and application isolation, no late join, voice removal plan, planned network extensions; inherited EOS integration (EOSG), credentials, initialization, identity, lobbies, P2P transport |
+| [architecture.md](architecture.md) | Start here. Painting Ball Z status at the Run 01 delivery (inherited, adapted, Painting Ball Z systems, limits of the evidence), how new systems integrate, module layout, responsibilities, maps and demonstration content, product configuration (identity, app ID, data folder, version and protocol policy), instance profiles, Windows export |
+| [networking.md](networking.md) | Painting Ball Z network summary, temporary shared EOS configuration and application isolation, no late join, voice removal, Painting Ball Z network extensions (authority, transport and recovery per system), client request validation; inherited EOS integration (EOSG), credentials, initialization, identity, lobbies, P2P transport |
 | [template_guide.md](template_guide.md) | How MFT is meant to be extended (extension points, configuration recipes); Painting Ball Z's own creation steps and their status |
 | [player.md](player.md) | Player character scene, movement, rig/animation replacement, skin colours, nameplates, first-person body, cameras, flashlight, player state sync and validation, spawns, out-of-bounds recovery |
 | [interactions.md](interactions.md) | Interaction system, networked entities, prop ownership and beach ball, doors, light switches/fixtures, interior darkness zones, surfaces, shadows, readable signs |
 | [controls.md](controls.md) | Action registry, default keyboard/controller bindings, rebinding and conflicts, prompts, controllers, Hold/Toggle, input gating, sensitivity and inversion |
-| [communication.md](communication.md) | Text chat (global, team and party channels), voice architecture (to be removed from the game by PBZ-009), microphone, voice routing, devices, recorder |
+| [communication.md](communication.md) | Text chat (global, team and party channels), voice retired from the game by PBZ-009 (inherited voice architecture, microphone, routing, devices and recorder kept internally behind `communication/voice_enabled`) |
 | [administration.md](administration.md) | Player Stats & Management (Tab), host global mute, kick and session exclusion, vote kick, restart match, return to lobby, end session |
 | [groups.md](groups.md) | Parties, teams and player skin colours (configuration, rules, sync, recovery, lobby interface, queries for games) |
 | [sessions.md](sessions.md) | Session states, host authority, join handshake, roster, ready/start, chat, ping, leave/failure handling |

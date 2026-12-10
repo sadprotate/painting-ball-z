@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`172/177 completed | 97.2% | 0 in progress | 0 blocked | 5 pending | human validation pending: 145 tasks`
+`173/177 completed | 97.7% | 0 in progress | 0 blocked | 4 pending | human validation pending: 146 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 172 | |
+| Completed | 173 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 5 | Includes deferred tasks |
+| Pending (remaining) | 4 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 145 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 146 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | The F3 layout failure (`ui_layout_probe` 7 FAIL since PBZ-127) is fixed by PBZ-152 (Known issues) |
-| Overall completion | 97.2% | |
+| Overall completion | 97.7% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M11 |
-| Current task | PBZ-171 |
-| Last completed task | PBZ-170 |
-| Next eligible task | PBZ-171 |
+| Current task | PBZ-172 |
+| Last completed task | PBZ-171 |
+| Next eligible task | PBZ-172 |
 | Latest checkpoint commit | M06 checkpoint (recorded with PBZ-113; regression on `fa1403d`, pushed with PBZ-112 at `ef37335`; Milestones "M06") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -58,8 +58,8 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M08 | Presentation, art and interface | 21 | 21 | 100.0% |
 | M09 | Audio and effects | 8 | 8 | 100.0% |
 | M10 | Developer tools and performance | 12 | 12 | 100.0% |
-| M11 | Final integration and delivery | 12 | 7 | 58.3% |
-| **Total** | | **177** | **172** | **97.2%** |
+| M11 | Final integration and delivery | 12 | 8 | 66.7% |
+| **Total** | | **177** | **173** | **97.7%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -248,8 +248,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-167 | M11 | PBZ-166 | NET-05, NET-06, NET-07, NET-10, NET-11, NET-12 | completed | Final recovery/security regression, 29 ENet entries: 28 PASS (host leave/crash, recovery, migration, the five recovery groups clean and impaired, authorization, admin, vote, adverse, reserve, capacity, dev tools); stalehost FAIL only in the PBZ-151 presentation audit on the scenario's forced stale step: audit narrowed to that step, rerun PASS; real EOS one identity: online_ready, eos_lobbies, eos_p2p PASS, lobby_browser stale MFT late-join check replaced (no late join in PBZ), PASS | `d24b19e` | Real EOS with two identities (migration, reconnection, stale host between PCs): HUMAN TEST REQUIRED |
 | PBZ-168 | M11 | PBZ-167 | UI-01, UI-12, PERF-04 | completed | Final UI/audio/settings/stability regression: EOSG smoke, core config, compile 354/0, test map, acoustics, render load, settings persistence, endurance (two cycles and endless regenerations, nothing grew), UI layout 610 screens 0 failures PASS; unit suite PASS 223/223 (829 s beside the owner's game; runner limit raised from 600 s to 1200 s) | `c685401` | Visual quality, animated UI, audible sound and mix, controller navigation on real hardware, GPU performance: HUMAN TEST REQUIRED |
 | PBZ-169 | M11 | PBZ-168 | BASE-04 | completed | Defects found by the final regression fixed and retested in their tasks (shot spacing, recovery music, two stale test expectations, unit runner limit); quiet-PC retest of load (8 players, 2008 shots, 60 physics ticks/s, frame p99 68 ms), shots (worst delivery 95.2 %, 0 refused) and movement (0 corrections) PASS; every one of 106 ENet entries and 4 real-EOS probes PASS on its last run; no automated blocker remains | `35ceca6` | Two-identity real EOS, GPU performance, audio, controllers and feel: HUMAN TEST REQUIRED (PLAYTEST.md) |
-| PBZ-170 | M11 | PBZ-169 | NET-16, REL-05 | completed | Documentation only: feature docs finalized (architecture status for the delivery, stale planned wording removed, index), GAME.md section 18 delivery status with regression totals, docs/run/PLAYTEST.md written with four stages and limitations; checklist claims spot-checked against the code | (this commit) | NET-16 two-PC real EOS session and REL-05 clean-machine/physical-device testing: HUMAN TEST REQUIRED (PLAYTEST.md stages 2-4) |
-| PBZ-171 | M11 | PBZ-170 | REL-01 | pending | — | — | — |
+| PBZ-170 | M11 | PBZ-169 | NET-16, REL-05 | completed | Documentation only: feature docs finalized (architecture status for the delivery, stale planned wording removed, index), GAME.md section 18 delivery status with regression totals, docs/run/PLAYTEST.md written with four stages and limitations; checklist claims spot-checked against the code | `8d144d3` | NET-16 two-PC real EOS session and REL-05 clean-machine/physical-device testing: HUMAN TEST REQUIRED (PLAYTEST.md stages 2-4) |
+| PBZ-171 | M11 | PBZ-170 | REL-01 | completed | Export pipeline exit 0 from commit 8d144d3: PBZ.exe, PBZ.pck, EOS and Visual C++ runtime DLLs; clean-Windows dependency check OK; ZIP 57.7 MB, 8 files, SHA-256 d0ac65c4...900e; pack holds the credentials only inside PBZ.pck and no tests, graybox, concept art, tools or docs | (this commit) | Launch on a clean second PC: HUMAN TEST REQUIRED |
 | PBZ-172 | M11 | PBZ-171 | REL-02, NET-16 | pending | — | — | — |
 | PBZ-173 | M11 | PBZ-172 | REL-03 | pending | — | — | — |
 | PBZ-174 | M11 | PBZ-173 | REL-04 | pending | — | — | — |
@@ -442,6 +442,7 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-168 | UI-01, UI-12, PERF-04 | Final UI, audio, settings and resource stability regression (`REGRESSION_ONLY`, engine outside OneDrive, one PC, headless, the owner's game using about 2.3 of the 4 cores): eosg_smoke, core_config PASS; compile_all 354 files, 0 failed; test_map, acoustics (0 failures); render_load (2 arenas profiled, 0 failures); settings_set then settings_check PASS (values, muted bus, non-ASCII name, 7 buses restored); endure PASS (two ten-map cycles and the endless regenerations: no count grew, no container kept growing, no orphan; lobby and menu back to their baselines); `ui_layout_probe` 610 screens, 0 failures. unit: the runner's 600 s limit stopped the suite after 179 tests without a failure; the suite alone then PASS 223/223 in 829 s (404 s in PBZ-164 on a quieter PC); the runner's limit, a hang guard only, raised to 1200 s. GPU rendering, audible sound and windowed UI: NOT RUN (headless; human playtest) |
 | PBZ-169 | BASE-04 | Regression defects resolved within their tasks and retested: shot spacing after a backward step of the clock estimate (PBZ-165, MarkerTrigger), lobby music during a recovery reload (PBZ-166, MusicDirector), two stale test expectations (PBZ-167: the stalehost presentation audit, the inherited late-join browser check), the unit runner's limit (PBZ-168). Remaining retest on a quiet PC (the owner closed the game, CPU about 20 %): load PASS (8 players, 2008 shots accepted, 13 refused while respawning, 2008 results, none duplicated; physics 60.0 ticks/s firing, frame p99 68.5 ms), shots PASS (641 accepted, 0 refused, worst delivery 95.2 %), movement PASS (0 corrections). Final regression totals (PBZ-165 to PBZ-169): 106 ENet entries (25 + 42 + 29 + 10) and 4 real-EOS single-identity probes, every entry PASS on its last run; unit 223/223; UI layout 610/0. Correction: the PBZ-165 commit message says 23/26; the slice had 25 entries, 22 PASS on the rerun. Remaining blockers: none automated; two-identity real EOS, GPU, audio and feel stay human tests |
 | PBZ-170 | NET-16, REL-05 | Documentation only, no launch. Feature documents finalized: architecture.md status rewritten for the delivery (inherited, adapted, Painting Ball Z systems, limits of the evidence; module table lists the generated audio folders), stale "planned" wording removed from networking.md, template_guide.md and communication.md, index updated; GAME.md §18 rewritten as the delivery status with the final regression totals; `docs/run/PLAYTEST.md` written (setup outside OneDrive, logs, developer tools, controls, four stages, automated evidence at a glance, host-freeze check 2.6, known limitations). Checklist claims spot-checked against the code (`--solo-start`, lobby "Solo start (developer)", `--windowed`, the reservation chat line, Rejoin button, `online/host_silence_timeout_sec` 12 s). NET-16 (two-PC real EOS) and REL-05 (clean machine, physical devices): HUMAN TEST REQUIRED, stages 2 to 4 |
+| PBZ-171 | REL-01 | `tools/export_windows.ps1 -Godot <console exe> -Zip -ZipSuffix Run01` (engine hard-linked outside OneDrive) from commit 8d144d3: exit 0 in 39 s; credentials check passed (values never printed); `build/windows/`: PBZ.exe 109 410 304 B, PBZ.pck 13 706 456 B, EOSSDK-Win64-Shipping.dll, libeosg template_release, xaudio2_9redist.dll and the bundled Visual C++ runtime 14.51.36247.0 (vcruntime140, vcruntime140_1, msvcp140); dependency check "every dependency is available on clean Windows"; package `build/PBZ-v0.0.1-Run01-Windows.zip` 57.7 MB, 8 files, SHA-256 d0ac65c458fae9b23cda7409b9077366c6baf7f4923077d3d41d0207283c900e. Pack inventory from the export log: 1101 resources, 376 audio entries; `config/eos_credentials.cfg` only inside PBZ.pck; nothing from `tests/`, `world/graybox/`, `concept_art/`, `tools/` or `docs/`. `export_presets.cfg` unchanged |
 | PBZ-125, PBZ-138 to PBZ-141, PBZ-180 | (see ledger) | Evidence recorded in the task ledger rows |
 
 ## Technical decisions

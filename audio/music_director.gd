@@ -56,8 +56,19 @@ static func track_for(state: int, phase: int, round_id: int) -> StringName:
 			return MENU
 
 
+## PBZ-166 (NET-06): `track_for`, except while the match reloads during a recovery (`frozen`: a
+## client that could not build an arena reconnects and loads the match again, recovery.md): the
+## match music already `playing` goes on instead of about a second of lobby music between two
+## match tracks. A first match load (lobby music playing, nothing frozen) is unchanged.
+static func choose(state: int, phase: int, round_id: int, frozen: bool, playing: StringName) -> StringName:
+	var id := track_for(state, phase, round_id)
+	if id == LOBBY and state == Session.State.LOADING and frozen and not (playing in [&"", MENU, LOBBY]):
+		return playing
+	return id
+
+
 static func wanted() -> StringName:
-	return track_for(Session.state, MatchPhases.machine.phase, MatchPhases.machine.round_id)
+	return choose(Session.state, MatchPhases.machine.phase, MatchPhases.machine.round_id, Session.is_frozen(), Audio.current_music())
 
 
 ## Starts, crossfades to or fades out the wanted track when it differs from the one playing.

@@ -17145,6 +17145,17 @@ func test_music() -> void:
 		func(state: int) -> bool: return MusicDirector.track_for(state, P.NONE, 0) == MusicDirector.LOBBY)
 	var cinematic := [P.NONE, P.LOADING, P.OVERVIEW, P.COUNTDOWN].all(
 		func(phase: int) -> bool: return MusicDirector.track_for(S.ACTIVE, phase, 3) == MusicDirector.CINEMATIC)
+	# PBZ-166: the match reloading during a recovery keeps the match's music; a first load plays the
+	# lobby's; nothing else changes while frozen.
+	var held := (MusicDirector.choose(S.LOADING, P.NONE, 0, true, MusicDirector.CINEMATIC) == MusicDirector.CINEMATIC
+		and MusicDirector.choose(S.LOADING, P.LOADING, 2, true, MusicDirector.COMBAT[1]) == MusicDirector.COMBAT[1]
+		and MusicDirector.choose(S.LOADING, P.NONE, 0, false, MusicDirector.CINEMATIC) == MusicDirector.LOBBY
+		and MusicDirector.choose(S.LOADING, P.NONE, 0, true, MusicDirector.LOBBY) == MusicDirector.LOBBY
+		and MusicDirector.choose(S.LOADING, P.NONE, 0, true, MusicDirector.MENU) == MusicDirector.LOBBY
+		and MusicDirector.choose(S.LOADING, P.NONE, 0, true, &"") == MusicDirector.LOBBY
+		and MusicDirector.choose(S.ACTIVE, P.COMBAT, 1, true, MusicDirector.CINEMATIC) == MusicDirector.track_for(S.ACTIVE, P.COMBAT, 1)
+		and MusicDirector.choose(S.MAIN_MENU, P.NONE, 0, true, MusicDirector.CINEMATIC) == MusicDirector.MENU)
+	check(held, "music: a match reloading during a recovery keeps its music; a first load plays the lobby's")
 	var phases := (MusicDirector.track_for(S.ACTIVE, P.RESULTS, 3) == MusicDirector.ROUND_RESULTS
 		and MusicDirector.track_for(S.ACTIVE, P.SHOP, 3) == MusicDirector.SHOP
 		and MusicDirector.track_for(S.ACTIVE, P.CYCLE_RESULTS, 10) == MusicDirector.VICTORY

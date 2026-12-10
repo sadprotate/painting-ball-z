@@ -375,8 +375,13 @@ func _ready() -> void:
 ## match started and ended at once by a test) move the serial forward and are not.
 const MUSIC_FLICKER_MS := 3000
 ## PBZ-151: this process's music choices, a change each: {track, at (ms), frozen (recovering),
-## serial (the phase machine's)}.
+## serial (the phase machine's); PBZ-167: phase, session state and whether this PC hosted}.
 var _music_changes: Array[Dictionary] = []
+## PBZ-167: the phase serial of the stale host step the `stalehost` role forces on purpose (a woken
+## former host ends its round before it learns of the new host, PBZ-117); -1 otherwise. That step's
+## music, replaced when this PC follows the new host, is the scenario under test, not a flicker;
+## every other change of the role is audited as usual.
+var _forced_stale_serial := -1
 
 
 func _sample_music() -> void:
@@ -384,7 +389,8 @@ func _sample_music() -> void:
 		MusicDirector.update()  # what App does every frame (headless: the choice is recorded, nothing plays)
 	var track := Audio.current_music()
 	if _music_changes.is_empty() or _music_changes[-1].track != track:
-		_music_changes.append({track = track, at = Time.get_ticks_msec(), frozen = Session.is_frozen(), serial = MatchPhases.machine.serial})
+		_music_changes.append({track = track, at = Time.get_ticks_msec(), frozen = Session.is_frozen(), serial = MatchPhases.machine.serial,
+			phase = PhaseMachine.name_of(MatchPhases.phase()), state = Session.State.keys()[Session.state], host = Session.is_host})
 
 
 ## PBZ-151 (UI-10, NET-06): what this peer heard, for every role and its recoveries: no phase call
@@ -407,8 +413,14 @@ func _presentation_audit() -> bool:
 		var between: Dictionary = _music_changes[i - 1]
 		var after: Dictionary = _music_changes[i]
 		var bounced: bool = between.frozen or after.frozen or int(between.serial) < int(before.serial) or int(after.serial) < int(between.serial)
-		if before.track == after.track and int(after.at) - int(between.at) < MUSIC_FLICKER_MS and bounced:
-			flickers.append("%s -> %s for %d ms%s" % [before.track, between.track, int(after.at) - int(between.at), " (recovering)" if between.frozen else ""])
+		var forced_stale: bool = int(between.serial) == _forced_stale_serial and between.host and not after.host
+		if forced_stale:
+			_log("presentation audit: the forced stale host step's %s (%d ms) replaced on following the new host (expected)" % [between.track,
+				int(after.at) - int(between.at)])
+		if before.track == after.track and int(after.at) - int(between.at) < MUSIC_FLICKER_MS and bounced and not forced_stale:
+			flickers.append("%s -> %s for %d ms%s (phase/serial/state/host: %s)" % [before.track, between.track, int(after.at) - int(between.at),
+				" (recovering)" if between.frozen else "", ", ".join([before, between, after].map(func(c: Dictionary) -> String:
+					return "%s #%d %s %s" % [c.phase, int(c.serial), c.state, "host" if c.host else "client"]))])
 	var tracks: Array[String] = []
 	for change: Dictionary in _music_changes:
 		tracks.append("%s%s" % [change.track, "*" if change.frozen else ""])
@@ -10137,6 +10149,7 @@ func _host_stalehost() -> bool:
 	# Woken: one host step before noticing anything (the round's deadline has passed).
 	var still_host := Session.is_host
 	MatchPhases._process(0.0)
+	_forced_stale_serial = MatchPhases.machine.serial  # PBZ-167: this step's music is expected to be replaced
 	var stale := [PhaseMachine.name_of(MatchPhases.phase()), ScoreLedger.settled_round == round_1, Economy.paid_round == round_1,
 		MatchPhases.machine.serial, ScoreLedger.serial, Economy.serial]
 	_log("stalehost: woken as host %s; one stale host step: phase %s, settled %s, paid %s, serials %s; wallets %s" % [still_host, stale[0], stale[1], stale[2],

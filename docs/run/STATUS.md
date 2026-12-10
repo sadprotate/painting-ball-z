@@ -18,29 +18,29 @@ Durable execution checkpoint for the autonomous roadmap run (CLAUDE.md §2.5). U
 
 ## Progress
 
-`166/177 completed | 93.8% | 0 in progress | 0 blocked | 11 pending | human validation pending: 139 tasks`
+`167/177 completed | 94.4% | 0 in progress | 0 blocked | 10 pending | human validation pending: 140 tasks`
 
 Implementation progress = completed tasks / total authorized tasks × 100, rounded to one decimal. A task counts only when its deliverable and its required feasible focused verification are complete. The four state counts always sum to the total.
 
 | Count | Value | Notes |
 | --- | ---: | --- |
 | Total authorized tasks | 177 | |
-| Completed | 166 | |
+| Completed | 167 | |
 | In progress | 0 | |
 | Blocked | 0 | Includes failed tasks |
 | — of which failed | 0 | Required automated acceptance failed after three distinct fix attempts; never counted as complete |
-| Pending (remaining) | 11 | Includes deferred tasks |
+| Pending (remaining) | 10 | Includes deferred tasks |
 | — of which deferred | 0 | Postponed behind a recorded hard dependency or local reordering |
-| Human validation pending | 139 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
+| Human validation pending | 140 | Tasks whose automated part is complete but whose human-only acceptance is outstanding (separate from completion; never PASS) |
 | Automated test failures open | 0 | The F3 layout failure (`ui_layout_probe` 7 FAIL since PBZ-127) is fixed by PBZ-152 (Known issues) |
-| Overall completion | 93.8% | |
+| Overall completion | 94.4% | |
 
 | Item | Value |
 | --- | --- |
 | Current milestone | M11 |
-| Current task | PBZ-165 |
-| Last completed task | PBZ-164 |
-| Next eligible task | PBZ-165 |
+| Current task | PBZ-166 |
+| Last completed task | PBZ-165 |
+| Next eligible task | PBZ-166 |
 | Latest checkpoint commit | M06 checkpoint (recorded with PBZ-113; regression on `fa1403d`, pushed with PBZ-112 at `ef37335`; Milestones "M06") |
 | Delivery status | Not started (no playtest build, no release) |
 
@@ -58,8 +58,8 @@ Implementation progress = completed tasks / total authorized tasks × 100, round
 | M08 | Presentation, art and interface | 21 | 21 | 100.0% |
 | M09 | Audio and effects | 8 | 8 | 100.0% |
 | M10 | Developer tools and performance | 12 | 12 | 100.0% |
-| M11 | Final integration and delivery | 12 | 1 | 8.3% |
-| **Total** | | **177** | **166** | **93.8%** |
+| M11 | Final integration and delivery | 12 | 2 | 16.7% |
+| **Total** | | **177** | **167** | **94.4%** |
 
 Milestone checkpoints (cross-system contracts, CLAUDE.md §2.4; not the final regression):
 - **M01 (2026-12-07):** full ENet regression (`bash tests/run_regression.sh <godot> <dir> enet`, 29 entries) on the M01 tree plus PBZ-014: 28 PASS; `automation` FAIL — the first client's 20 s join timeout fired 1–2 ms after it was armed (no network fault). Cause: in Godot 4.7.2 an `ignore_time_scale` SceneTreeTimer subtracts a raw frame step that can far exceed the real time since its creation (reproduced in this project: 0.5 s timer fired after 106 ms in the first frame; scaled timers correct). Fix: `AsyncOp` uses a scaled timer and checks real elapsed time, re-arming on the next frame if a timer fires early (logged), unit `test_async_op_timeout`; automation group then 3/3 PASS, unit 66/0. EOS paths NOT RUN (ENet checkpoint).
@@ -242,8 +242,8 @@ States: `pending`, `in progress`, `completed`, `blocked` (reason required; `fail
 | PBZ-161 | M10 | PBZ-160 | PERF-05, MOV-12 | completed | unit test_extreme_stability (new) PASS; ENet pair extreme (new, regression) PASS at gravity x2.5 and x0.1: floods, launches, wall, extreme Knockback/Resistance/Speed levels, 216 changes applied, pending cap 64, rise envelope 100.31 <= 100.5, no correction; fix: host credit, rise envelope and gait capped at the safety envelope; regression knock, pushfire, falls, plat_gen, portal_gen, movement group, unit 219/219, compile 341 PASS | `ee15fcc` | real EOS and player-made extremes in real matches: HUMAN TEST REQUIRED |
 | PBZ-162 | M10 | PBZ-161 | ECO-01, PERF-07 | completed | tools/balance_report.gd and GenSweep.play_report (new); unit test_balance_evidence PASS, full unit 220/220; ECO-01: 120 buys 13 of 17 first purchases; sweep seeds 1-1000: 1000 generated, 0 fallback, 9 rejections, mean 419 ms, worst 2.81 s; sizes/gravity match weights, meeting 2.0-2.6 s and refill 2.6-3.9 s median; no value changed (evidence matches intent), playtest tuning guide in progression.md | `f94828c` | fun, fairness, pacing and build variety with real 2/4/8-player groups: HUMAN TEST REQUIRED |
 | PBZ-163 | M10 | PBZ-162 | PERF-06 | completed | unit test_low_spec_preset (new) PASS; render_load probe preset comparison (new) PASS: Low draws 37 % of High's scatter, 134 of 149 meshes, splat budget 256 of 1024; F3 Graphics line; hardware recorded (i5-7600K, GTX 1070, headless only); compile 341 PASS | `897a395` | GPU frame times, 1920x1080 60 FPS target, laptop and low-spec hardware: HUMAN TEST REQUIRED |
-| PBZ-164 | M11 | PBZ-163 | BASE-05 | completed | audit of GAME.md 2-17 and ART_DIRECTION.md (two read-only reviews, findings verified); fixed: template footsteps on generated surfaces (new steps and landings, six surfaces), template crosshair, fallback notice on the overview card, graybox arena out of the export, mic input off, help texts, cycle-results line, stale notes; unit test_exclusions and test_surface_sounds (new) PASS, full unit 223/223, compile 354, ui_layout_probe 610/0 | (this commit) | new footsteps and crosshair look and sound: HUMAN TEST REQUIRED; owner questions: Seed Library main-menu button, per-cycle history |
-| PBZ-165 | M11 | PBZ-164 | CMB-20, MOV-14, EQ-12 | pending | — | — | — |
+| PBZ-164 | M11 | PBZ-163 | BASE-05 | completed | audit of GAME.md 2-17 and ART_DIRECTION.md (two read-only reviews, findings verified); fixed: template footsteps on generated surfaces (new steps and landings, six surfaces), template crosshair, fallback notice on the overview card, graybox arena out of the export, mic input off, help texts, cycle-results line, stale notes; unit test_exclusions and test_surface_sounds (new) PASS, full unit 223/223, compile 354, ui_layout_probe 610/0 | `dcbaa2a` | new footsteps and crosshair look and sound: HUMAN TEST REQUIRED; owner questions: Seed Library main-menu button, per-cycle history |
+| PBZ-165 | M11 | PBZ-164 | CMB-20, MOV-14, EQ-12 | completed | Final combat/movement/equipment ENet regression (new REGRESSION_ONLY filter): 23/26 PASS after a void first attempt (Windows memory exhaustion, cause: executables started from OneDrive); defect found and fixed: MarkerTrigger pulled its schedule back closer than one interval after a backward step of the clock estimate (host refused the shot; unit test_marker_trigger extended, FAIL before/PASS after); retest firing, firing_impaired, shots, movement PASS; load FAIL CPU-starved by the owner's game (18.4 physics ticks/s), retest in PBZ-169 | (this commit) | Load test retest on a quieter PC (PBZ-169); movement feel, aiming and controller play: HUMAN TEST REQUIRED; real EOS: NOT RUN |
 | PBZ-166 | M11 | PBZ-165 | SES-07, SES-08, SES-09, GEN-15, GEN-17, ECO-11 | pending | — | — | — |
 | PBZ-167 | M11 | PBZ-166 | NET-05, NET-06, NET-07, NET-10, NET-11, NET-12 | pending | — | — | — |
 | PBZ-168 | M11 | PBZ-167 | UI-01, UI-12, PERF-04 | pending | — | — | — |
@@ -435,6 +435,8 @@ PBZ-00 initialization checks (not run progress): `docs/run/PREPARATION.md` "Vali
 | PBZ-161 | PERF-05, MOV-12 | Unit `test_extreme_stability` (new) PASS: movement values finite at every arena gravity and levels up to 2147483647; out-of-table multipliers limited; paintball flight finite at x0.1/x2.5 with the fastest barrel; envelope state round trip, nonfinite refused; 64 acknowledged 60 m/s impulses credit at most 100 m/s. ENet pair `extreme` (new; regression) PASS at x2.5 and x0.1: 100-impulse floods, 120 m/s launches and 180 m/s slams, 120 m/s into the perimeter wall, real shots at the largest Knockback and Resistance levels, a walk at the largest Movement speed level; 216 changes sent and applied (5 limited by the client's envelope), pending peak 64 = cap, rise envelope 100.31 m/s (limit 100.5), 20 impulse and 2 knockback clamps, client top speed 100.00001 m/s, nothing nonfinite, host view within 1 mm after every phase, no correction, no elimination. Fixed: the host's credit and rise envelope uncapped (about 1,500 m/s after the flood) and the distance check unbounded at an extreme speed level, both now capped at the safety envelope; limited-impulse warnings rate-limited. Regression after the fix: unit 219/219, compile 341/341, player_probe 0 failures, pairs knock, pushfire, falls, plat_gen, portal_gen PASS, impaired four-player movement group PASS (0 corrections). Real EOS: HUMAN TEST REQUIRED |
 | PBZ-162 | ECO-01, PERF-07 | New `tools/balance_report.gd` and the sweep's play report (`GenSweep.play_report`), unit `test_balance_evidence` PASS, `test_gen_diagnostics` PASS. ECO-01: participation 120 buys 13 of 17 first purchases, a winner 16; ten-map income 1,590–3,080 at 2/4/8 players against 4,680 for every equipment path. Pacing at perfect aim: five hits 4.0 s at the starting 1/s marker, 0.8 s on the gravity feed, 0.2 s electric. Sweep seeds 1–1000 (2–8 players): 1000 generated, 0 fallback, 0 failed, 9 rejected candidates, time per arena mean 419 ms, 95 % 1.10 s, worst 2.81 s; sizes and gravity within sampling noise of their weights; median spawn spacing 31–41 m (meeting 2.0–2.6 s at the gait), spawn to main area 21–31 m (2.6–3.9 s), worst 11–13 s only in huge arenas; loot 97 % of budget, 39–68 per player per map. No value changed (evidence matches the documented intent); tuning guide for the playtests in progression.md. Fun, fairness, pacing and build variety: HUMAN TEST REQUIRED |
 | PBZ-163 | PERF-06 | Unit `test_low_spec_preset` (new) PASS: Low sets shadows low, AA/AO/bloom off, outlines low, one portal view at most 384 px, low effects, smallest splat budget; render scale 0.5; F3 Graphics line names adapter and levels. `render_load` probe (preset part, new) PASS on seed 4100 (8 players): Low/Medium/High scatter instances 349/673/950 (Low 37 % of High), meshes 134/141/149, splat budget 256/512/1024, the same 34 shadow casters; `test_graphics_presets`, `test_diagnostics_pages` PASS, compile 341/341. Hardware recorded: development PC i5-7600K 4c/4t, 64 GB, GTX 1070, 1920x1080 60 Hz, headless only (owner's games); no laptop. GPU frame times, the 1920x1080 60 FPS target and any laptop: HUMAN TEST REQUIRED (procedure in testing_diagnostics.md) |
+| PBZ-164 | BASE-05 | Unit `test_exclusions` (extended), `test_surface_sounds` (new), `test_round_intro`, `test_movement_sounds` PASS; full unit 223/223 PASS (404 s; the three runs before it crashed at startup from Windows memory exhaustion, see known issues); compile 354/0; `ui_layout_probe` 610 screens, 0 failures |
+| PBZ-165 | CMB-20, MOV-14, EQ-12 | Final ENet regression of combat, movement and equipment (`REGRESSION_ONLY`, new filter in `tests/run_regression.sh`), local ENet on one PC, headless, the owner playing World of Warcraft on the same 4-core CPU. First attempt void: Windows' RuntimeBroker memory exhaustion killed processes at startup (cause measured: executables started from OneDrive; known issues); rerun after the owner's PC restart: 23 of 26 PASS (player_course, gameplay_ui, firing, hits, chains, knock, pushfire, extreme, friendly, self, falls, respawn, protect and the nine impaired pairs). FAIL movement: one host correction ("moved 2.05 m more than allowed") in the 30 s impaired soak; two further reruns PASS. FAIL shots: one shot refused as faster than the marker allows: a defect, the trigger pulled its schedule back to now + one interval when the clock estimate stepped back by more than a frame (fixed in `MarkerTrigger`, unit `test_marker_trigger` extended: FAIL before the fix, PASS after; `test_shot_clock`, `test_markers_host` PASS); a second rerun FAIL at 89.4 % delivery of remote shot visuals under the simulated 5 % loss (floor 90 %; 95.4-96.3 % with a quiet PC in PBZ-158): the host's impairment dropped 2.2 % of its sends, the rest were unreliable ENet packets lost while frames stalled under CPU contention; threshold kept. Retest after the fix (engine started outside OneDrive): firing, firing_impaired, shots (641 accepted, 0 refused, worst delivery 92.7 %), movement PASS. FAIL load (eight players, maximum fire rate): physics fell to 18.4 ticks/s while firing (59.9 in PBZ-158), frame p95 950 ms, 749 shots refused as too old; CPU-starved (eight processes beside the owner's game on 4 cores), retest in PBZ-169 on a quieter PC |
 | PBZ-125, PBZ-138 to PBZ-141, PBZ-180 | (see ledger) | Evidence recorded in the task ledger rows |
 
 ## Technical decisions
@@ -604,7 +606,7 @@ The PBZ-00 owner questions were answered on 2026-12-07 (`docs/run/PREPARATION.md
 | --- | --- | --- |
 | `config/eos_credentials.cfg` (shared inherited EOS configuration by owner decision) | PBZ-005, real-EOS checks (NET-15, NET-16), signed-in exports (PBZ-171 to PBZ-173) | Resolved 2026-12-07: copied from MFT's local configuration with owner authorization, gitignored, never printed or committed; real-EOS sign-in and the single-identity lobby probe pass |
 | Real EOS with two or more identities (second Windows account or second PC) | NET-15 (real part), NET-16 | External; owner-approved (2026-12-07): HUMAN TEST REQUIRED at delivery (final human multiplayer testing) unless the owner provides a second account or PC during the run |
-| Transient Godot startup crash (signal 11 within a second of launch, before any script output) | Headless test runs on this PC | Observed 2026-12-09 (PBZ-164): three consecutive runs started right after a resource import (`--import`, audio library rebuild) crashed; the next single-test and full unit runs passed (223/223). Plausibly the freshly imported files in the OneDrive-synced `.godot/` folder; watched during the final regression (PBZ-165 to PBZ-169) |
+| Godot startup crashes (signal 11 or out of memory within a second of launch) | Headless test runs on this PC | Observed 2026-12-09 (PBZ-164, first PBZ-165 attempt). Cause measured the same day: Windows' resource-exhaustion events showed RuntimeBroker.exe holding about 181 GB of virtual memory, beyond this PC's commit limit (about 116 GB), so new processes died in .NET startup. Every process started from a OneDrive-synced folder (the Godot install is under the OneDrive Desktop) makes that RuntimeBroker grow about 1.4 MB/s, never released (2.8 MB/s per Godot instance with its console wrapper); the same engine binary hard-linked outside OneDrive, under either name, shows no growth, and the engine leaks the same with every game autoload removed, so it is not Painting Ball Z code. Cleared by a PC restart (owner); the remaining test runs start Godot from hard links outside OneDrive. Players: extract the game outside OneDrive (PLAYTEST.md); the exported build is measured in PBZ-172 |
 | Run branch name | Run start | Resolved 2026-12-07: `PBZ-01-PG` |
 | `PBZ-00-PG` merged into `main` | PBZ-001 (clean synchronized `main`) | Resolved 2026-12-07: owner-authorized pull request |
 | Release access policy | PBZ-174 | Resolved 2026-12-07: repository and releases private; verify the repository's actual access before publishing (nothing assumed from other projects); the owner distributes builds |

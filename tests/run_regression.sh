@@ -6,18 +6,24 @@
 # tests/probes/input_gate_probe.tscn and the screenshot probe.
 # Painting Ball Z (PBZ-009): voice is retired (communication/voice_enabled = false), so the inherited
 # voice entries (voice_setup, voice_solo, voice_solo_eos, the voice pair) are no longer run.
+# PBZ-165: REGRESSION_ONLY=<regex> runs only the entries whose name matches it entirely (bash
+# regex, e.g. REGRESSION_ONLY='firing|hits|chains(_impaired)?'), for the final regression per area.
 G="$1"; W="$2"; P="${3:-enet}"
+ONLY="${REGRESSION_ONLY:-}"
+wanted() { [ -z "$ONLY" ] || [[ "$1" =~ ^($ONLY)$ ]]; }
 cd "$(dirname "$0")/.." || exit 2
 mkdir -p "$W"
 PA=""; [ "$P" = "enet" ] && PA="--provider=enet"
 declare -a RESULTS
 run() { # name, expected exit, command...
 	local name="$1" expect="$2"; shift 2
+	wanted "$name" || return 0
 	"$@" > "$W/$name.log" 2>&1; local code=$?
 	if [ "$code" = "$expect" ]; then RESULTS+=("PASS  $name"); else RESULTS+=("FAIL  $name (exit $code, see $W/$name.log)"); fi
 }
 pair() { # name, roles
 	local name="$1" roles="$2"
+	wanted "$name" || return 0
 	local out; out=$(bash tests/e2e/run_pair.sh "$G" "$W/$name" "$roles" $PA "${@:3}")
 	if grep -q "RESULT .* PASS" "$W/$name/client.log" && { [ "${roles%%:*}" = "client_badproto" ] || grep -q "RESULT .* PASS" "$W/$name/host.log" || [ "${roles%%:*}" = "host_crash" ]; }; then
 		RESULTS+=("PASS  $name ($roles)")
@@ -26,6 +32,7 @@ pair() { # name, roles
 	fi
 }
 group() { # name, host role, client roles (comma separated), extra args...
+	wanted "$1" || return 0
 	local name="$1"; local out; out=$(bash tests/e2e/run_group.sh "$G" "$W/$name" "$2" "$3" $PA "${@:4}")
 	local ok=1
 	for role in "$2" ${3//,/ }; do grep -q "RESULT $role PASS" "$W/$name/$role.log" || ok=0; done

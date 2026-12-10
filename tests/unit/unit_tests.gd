@@ -3725,6 +3725,21 @@ func test_marker_trigger() -> void:
 	var after := jump.update(5000.0, true, 1000.0)  # the host clock moved back (new host)
 	var later := jump.update(6000.0, true, 1000.0)
 	check(after.is_empty() and later.size() == 1 and later[0] == 6000.0, "trigger: a schedule left in the future is pulled back")
+	# PBZ-165: a jittery link lowers the clock estimate by 40 ms every second (more than a frame):
+	# the stamps stay at least one interval apart, as the host's ShotClock requires.
+	var jitter := MarkerTrigger.new()
+	var jittered: Array[float] = []
+	var real_t := 1000.0
+	var estimate_shift := 0.0
+	for i in 240:
+		if i % 60 == 59:
+			estimate_shift -= 40.0
+		jittered.append_array(jitter.update(real_t + estimate_shift, true, 50.0))
+		real_t += 1000.0 / 60.0
+	var jitter_ok := jittered.size() >= 70
+	for i in range(1, jittered.size()):
+		jitter_ok = jitter_ok and jittered[i] - jittered[i - 1] >= 50.0 - ShotClock.SPACING_TOLERANCE_MS
+	check(jitter_ok, "trigger: backward steps of the clock estimate never stamp a shot early (%d shots in 4 s)" % jittered.size())
 	check(jump.update(7000.0, false, 1000.0).is_empty() and jump.update(NAN, true, 1000.0).is_empty() and jump.update(8000.0, true, 0.0).is_empty(),
 		"trigger: nothing while released, without a clock or an interval")
 

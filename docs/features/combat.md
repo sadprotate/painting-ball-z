@@ -452,6 +452,8 @@ Worst case about 90–110 kB/s host upload (~0.9 Mbit/s) and 2–3 kB/s client u
 | Paint | 1164 balls on scenery, 512 drawn (the medium budget, oldest replaced); at most 6 splats on a character | 512 drawn of 1108–1157 landed |
 | 62 s after the last ball | 0 splats on scenery and characters; no new orphan; +44 nodes | the same; +41 to +43 nodes |
 
+**Final regression (PBZ-165, PBZ-169; current code):** on a quiet PC the run passed again: 2008 shots accepted, 13 refused (all fired while their shooter was counting down to a respawn), 23 eliminations, 2008 results without a duplicate, at most 182 in flight, 293 through portals; physics 60.0 ticks/s while firing, frames p95 26.4 ms, p99 68.5 ms, max 120.7 ms; memory 159.6 → 161.3 MB peak. Beside the owner's game using about 2.3 of the 4 cores (PBZ-165) it failed: physics fell to 18.4 ticks/s and 749 requests arrived too old. On one PC the eight processes need the whole CPU; this says nothing about a real eight-PC session.
+
 The nodes left are pools made on first use, logged by a census (parent/class) and bounded:
 
 - the positional voice pool (32, `Audio.POOL_SIZE`) and one or two other voices;

@@ -386,6 +386,7 @@ Flame height (share of the character's height), width, sparkle count and glow ra
 - A host hit result (`Projectiles._on_shot_result`) leaves a 0.12 to 0.18 m splat in the shooter's colour on the hit character's rig mesh nearest the contact point (`nearest_part`: visible meshes, never the first-person view model). It faces out from that part and follows it as the rig animates.
 - It copies the part's render layers, so the owner's own hidden body keeps its splats out of the first-person view.
 - At most `MAX_SPLATS` 6 per character, the oldest going first. They fade on the same hold and end times and are all removed when the character is eliminated or respawns.
+- Batch 01 crash stabilization: the registry also retires a splat synchronously when its owning mesh leaves the tree. Shop equipment rebuilds can destroy painted marker parts independently of the character; their splats must not remain in the fade list. Unchanged body paint stays. The focused `tests/probes/crash_stability_probe.tscn` covers rebuilds, auras, shields, scene replacement and menu paint with actual D3D12 rendering (results and native-crash limitations: `docs/run/CRASH_STABILITY.md`).
 - Same shader, with the colour and shape seed as instance uniforms (`tint`, `seed`).
 
 **Tests:**

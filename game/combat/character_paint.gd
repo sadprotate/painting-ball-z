@@ -90,12 +90,18 @@ func add_hit(point: Vector3, color: Color, key: String = "", now: float = -1.0) 
 	_splats.append(splat)
 	_born.append(now if now >= 0.0 else PaintMarks._now())
 	_color.append(color)
+	# Paint is parented to rig parts, not this registry. Shop equipment rebuilds remove those
+	# parts immediately; retire their entries before their rendering instances are destroyed.
+	splat.tree_exiting.connect(_forget_splat.bind(splat), CONNECT_ONE_SHOT)
 	return splat
 
 
 ## Fades splats past the hold and removes those past the end (`now` in seconds).
 func update_fade(now: float) -> void:
 	for i in range(_splats.size() - 1, -1, -1):
+		if not is_instance_valid(_splats[i]) or _splats[i].is_queued_for_deletion():
+			_remove(i)
+			continue
 		var age := now - _born[i]
 		if age >= fade_end_sec:
 			_remove(i)
@@ -132,11 +138,22 @@ func _process(_delta: float) -> void:
 
 
 func _remove(i: int) -> void:
-	if is_instance_valid(_splats[i]):
-		_splats[i].queue_free()
+	var splat := _splats[i]
 	_splats.remove_at(i)
 	_born.remove_at(i)
 	_color.remove_at(i)
+	if is_instance_valid(splat) and not splat.is_queued_for_deletion():
+		splat.queue_free()
+
+
+## Called synchronously when the owning body/equipment part leaves the tree. The parent owns
+## destruction; only release our bookkeeping here, without freeing during tree teardown.
+func _forget_splat(splat: MeshInstance3D) -> void:
+	var i := _splats.find(splat)
+	if i >= 0:
+		_splats.remove_at(i)
+		_born.remove_at(i)
+		_color.remove_at(i)
 
 
 static func _closest_on(box: AABB, point: Vector3) -> Vector3:

@@ -32,6 +32,7 @@ func _ready() -> void:
 	StateSync.registry.register("builds", SECTION_VERSION, _capture_section, _restore_section,
 		{scope = StateRegistry.Scope.SESSION, depends_on = ["session"], validate = validate_section})
 	Session.roster_changed.connect(_on_roster)
+	Session.player_sync_requested.connect(_on_player_sync_requested)
 	Session.state_changed.connect(_on_state)
 	Session.host_changed.connect(_on_host_changed)
 	DevControl.register("set_upgrade", "Set Upgrade Level", _dev_set_upgrade, {section = DevControl.PLAYER_SECTION,
@@ -216,6 +217,12 @@ func _on_roster() -> void:
 		if not Session.roster.has(user):
 			set_levels(user, {})
 	_send_to_new_peers()
+
+
+func _on_player_sync_requested(peer_id: int) -> void:
+	if Session.is_host:
+		_sent_peers.erase(peer_id)
+		_send_to_new_peers()
 
 
 func _send_to_new_peers() -> void:

@@ -26,7 +26,7 @@ palette="res://game/appearance/default_skin_palette.tres"
 [application]
 
 config/name="Painting Ball Z"
-config/version="0.0.1"
+config/version="0.0.2"
 run/main_scene="res://ui/app.tscn"
 config/use_custom_user_dir=true
 config/custom_user_dir_name="Sad Dev/PBZ"

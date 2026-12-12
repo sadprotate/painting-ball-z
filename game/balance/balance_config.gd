@@ -67,6 +67,8 @@ extends Resource
 @export var gravity_multipliers: PackedFloat64Array = [0.1, 0.5, 1.0, 1.5, 2.5]
 @export var gravity_weights: PackedFloat64Array = [5.0, 15.0, 60.0, 15.0, 5.0]
 @export var launch_pad_speed_range := Vector2(12.0, 22.0)
+## Runtime upward rise at normal gravity; independent of the approved generator's pad placement.
+@export_range(0.1, 100.0, 0.01, "suffix:m") var launch_pad_vertical_rise := 15.24
 @export var fan_acceleration_range := Vector2(3.0, 10.0)
 @export var moving_platform_speed_range := Vector2(2.0, 5.0)
 ## PBZ-098: how long a breaking or collapsing bridge shakes before it gives way, and how long it
@@ -77,7 +79,7 @@ extends Resource
 
 @export_group("Knockback")
 ## Velocity change of one impact at level 0, along the projectile's velocity at impact (§4).
-@export_range(0.0, 100.0, 0.1, "suffix:m/s") var base_impact_delta_v := 5.0
+@export_range(0.0, 100.0, 0.1, "suffix:m/s") var base_impact_delta_v := 10.0
 ## Seconds after an external impulse during which ground braking leaves the horizontal velocity
 ## alone (input still steers), so a grounded player is actually pushed (PBZ-024; like the dodge burst).
 @export_range(0.0, 1.0, 0.01, "suffix:s") var knockback_burst_seconds := 0.25
@@ -109,10 +111,10 @@ extends Resource
 ## Launch speed per barrel tier (Stock, Extended, Long, Advanced, Extreme-range).
 @export var barrel_speeds: PackedFloat64Array = [24.0, 30.0, 38.0, 48.0, 60.0]
 ## Projectile gravity at arena multiplier 1.0 (multiplied by the arena's gravity multiplier).
-@export_range(0.0, 100.0, 0.1, "suffix:m/s²") var projectile_gravity := 12.0
+@export_range(0.0, 100.0, 0.1, "suffix:m/s²") var projectile_gravity := 9.0
 @export_range(0.5, 60.0, 0.5, "suffix:s") var projectile_lifetime := 8.0
 ## PBZ-037: muzzle height of the level shot over level ground that defines a barrel's effective range
-## (Loadout.effective_range(); BALANCE.md §5.4 example: 1.5 m, so 12 m stock to 30 m extreme-range).
+## (Loadout.effective_range(); BALANCE.md §5.4 example: 1.5 m, so about 13.86 m stock to 34.64 m extreme-range).
 @export_range(0.1, 10.0, 0.05, "suffix:m") var range_reference_height := 1.5
 ## PBZ-039: the paintball's radius against player volumes (0.68 in = 17.3 mm calibre); world
 ## geometry is tested with the ball's centre.
@@ -708,6 +710,8 @@ func validate() -> PackedStringArray:
 			errors.append("%s is not a valid range" % prop.name)
 	if round_seconds <= 0.0 or move_speed <= 0.0 or gravity <= 0.0 or jump_speed <= 0.0 or dodge_cooldown <= 0.0:
 		errors.append("round, speed, gravity, jump and dodge cooldown must be positive")
+	if launch_pad_vertical_rise <= 0.0 or sqrt(2.0 * gravity * launch_pad_vertical_rise) > FeatureKit.MAX_LAUNCH:
+		errors.append("launch_pad_vertical_rise must give a positive upward speed within the launch safety limit")
 	if crouch_speed > move_speed:
 		errors.append("crouch_speed above move_speed")
 	var fastest_projectile := barrel_speeds[barrel_speeds.size() - 1] if not barrel_speeds.is_empty() else 0.0

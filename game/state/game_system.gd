@@ -98,6 +98,7 @@ func _ready() -> void:
 			{scope = _section_scope(), depends_on = _section_depends(), validate = _validate_state, on_authority = _authority_hook})
 	Session.state_changed.connect(_on_session_state)
 	Session.roster_changed.connect(_send_to_new_peers)
+	Session.player_sync_requested.connect(_on_player_sync_requested)
 	Session.host_changed.connect(_on_host_changed)
 
 
@@ -187,6 +188,12 @@ func _flush() -> void:
 	Session._rpc_clients(_replicate_state, data)
 	for peer_id in multiplayer.get_peers():
 		_sent_peers[peer_id] = true
+
+
+func _on_player_sync_requested(peer_id: int) -> void:
+	if Session.is_host:
+		_sent_peers.erase(peer_id)
+		_send_to_new_peers()
 
 
 func _send_to_new_peers() -> void:

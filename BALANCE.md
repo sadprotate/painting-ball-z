@@ -82,7 +82,7 @@ Use the same map multiplier for player and projectile gravity. Projectile base g
 
 ## 4. Knockback, resistance and unbounded purchasing
 
-Base impact velocity change: **5 m/s** (Initial), in the normalized actual incoming projectile direction in three dimensions. The direction uses velocity at impact, including downward arc or transformed portal trajectory. Do not substitute camera facing or horizontal-only direction. No escalating force from successive hits, headshots or aura tiers.
+Base impact velocity change: **10 m/s** (Batch 02: doubled from 5 m/s), in the normalized actual incoming projectile direction in three dimensions. The direction uses velocity at impact, including downward arc or transformed portal trajectory. Do not substitute camera facing or horizontal-only direction. No escalating force from successive hits, headshots or aura tiers.
 
 For outgoing knockback level A and defender resistance level R, initially use:
 
@@ -150,7 +150,7 @@ CO2 is starting type; compressed air conversion costs 200 and preserves capacity
 | Advanced | 48 | 230 |
 | Extreme-range | 60 | 360 |
 
-Initial projectile base gravity = 12 m/s², multiplied by the arena gravity factor. Use actual ballistic travel, not hitscan or random spread. Longer barrels increase launch velocity and effective range. Example stock horizontal shot from height 1.5 m reaches flat ground after 0.5 s and travels 12 m at normal gravity; extreme barrel travels 30 m at the same angle/height. Aimed arcs extend these ranges. Aim and muzzle collision must be intuitive and prevent wall bypass. Use swept collision suitable for thin stickman bodies; initial collision proxies derived from actual character model, with a large head and thin limbs, not a hidden oversized body. Initial projectile lifetime 8 s; validate extreme low gravity, long-range shots and portal traversal before choosing final limit. Bounds expiration resolves as a miss. No damage to scenery. Paintballs match shooter color as proposed in GAME.md.
+Projectile base gravity = 9 m/s² (Batch 02: 25% below 12 m/s²), multiplied by the arena gravity factor. Use actual ballistic travel, not hitscan or random spread. Longer barrels increase launch velocity and effective range. Example stock horizontal shot from height 1.5 m reaches flat ground after about 0.577 s and travels 13.86 m at normal gravity; extreme barrel travels 34.64 m at the same angle/height. Aimed arcs extend these ranges. Aim and muzzle collision must be intuitive and prevent wall bypass. Use swept collision suitable for thin stickman bodies; collision proxies derived from the character model, with body capsule radii multiplied by 1.25 (Batch 02); head radius and visible proportions are unchanged. Initial projectile lifetime 8 s; validate extreme low gravity, long-range shots and portal traversal before choosing final limit. Bounds expiration resolves as a miss. No damage to scenery. Paintballs match shooter color as proposed in GAME.md.
 
 ## 6. Character upgrade catalogue and prices
 
@@ -248,6 +248,8 @@ Initial lethal-surface density (PBZ-084, provisional): an arena has lava with ch
 Initial ice and water density (PBZ-094, provisional): ice sheets with chance 0.25 (0.7 in the snow biome), at most 3 per arena; walk-in water basins with chance 0.3, at most 2, outside the main area; both only where there is level natural ground (`ice_chance`, `ice_snow_chance`, `ice_max_patches`, `water_chance`, `water_max_pools`; generation.md "Ice and water"). Movement on them uses §3 (ice friction, water factor and drag).
 
 Initial wind and fan density (PBZ-095, provisional): wind zones with chance 0.25, at most 2 per arena, strength in the lower 60 % of the fan/wind range (3–7.2 m/s²); fans with chance 0.3, at most 3, strength 0.45–0.6 × the arena's gravity clamped to the range, and no fans where that range would lift standing players or barely help (default: none at ×0.1 and ×2.5 gravity) (`wind_chance`, `wind_max_zones`, `fan_chance`, `fan_max_units`; generation.md "Wind and fans").
+
+Batch 02 launch strength: runtime upward velocity is at least sqrt(2 × 18 × 15.24) = 23.423 m/s, targeting 15.24 m (50 ft) rise at normal gravity. The default straight-up pad previously launched at 16 m/s. Environmental gravity still modifies the flight. Approved generated pad placement, stored directions, 12–22 m/s directional speeds and map generation remain unchanged; runtime horizontal velocity is retained. Generated landing previews describe the original trajectory and are not a guarantee for the stronger launch.
 
 Initial launch pad density (PBZ-096, provisional): pads with chance 0.35, at most 2 per arena, each launching at 1.12 × the least speed reaching its validated landing area within the 12–22 m/s range (rare at ×2.5 gravity, practically none at ×0.1) (`pad_chance`, `pad_max_units`; generation.md "Launch pads").
 

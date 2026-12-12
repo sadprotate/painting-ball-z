@@ -14,6 +14,8 @@ extends Node
 
 signal state_changed(new_state: State)
 signal roster_changed
+## Host: resend authoritative client replicas once its world is ready, before the join snapshot.
+signal player_sync_requested(peer_id: int)
 signal chat_received(entry: Dictionary)
 signal code_visibility_changed(revealed: bool)
 ## The session authority moved to another player (transfer or migration); user_id = new host.
@@ -1575,6 +1577,10 @@ func _send_join_state(entry: Dictionary) -> void:
 	var peer := int(entry.peer_id)
 	if _syncing.has(peer) or WorldSync.world == null:
 		return
+	# A reconnect is a new initialization even when the transport reuses a peer ID.
+	# Progression snapshot copies are intentionally ignored by clients (they can lag
+	# reliable purchases). Put current replicas on that ordered channel first.
+	player_sync_requested.emit(peer)
 	var reason := "reconnect" if entry.get("returning", false) else "late_join"
 	var id := StateSync.send_to([peer], StateSync.capture(reason))
 	if id == 0:

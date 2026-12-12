@@ -61,6 +61,7 @@ var _requested_color := -1  # colour asked for, saved as the preference once the
 
 func _ready() -> void:
 	Session.roster_changed.connect(_on_roster)
+	Session.player_sync_requested.connect(_on_player_sync_requested)
 	Session.state_changed.connect(_on_state)
 	Session.host_changed.connect(_on_host_changed)
 	StateSync.registry.register("groups", SECTION_VERSION, _capture_section, _restore_section,
@@ -711,6 +712,12 @@ func _host_remove_player(user_id: String) -> void:
 	var id := GroupRules.party_of(parties, user_id)
 	if id > 0:
 		_remove_from_party(user_id, id)
+
+
+func _on_player_sync_requested(peer_id: int) -> void:
+	if Session.is_host:
+		_sent_peers.erase(peer_id)
+		_send_to_new_peers()
 
 
 func _send_to_new_peers() -> void:

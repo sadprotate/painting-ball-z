@@ -2,9 +2,9 @@ class_name LaunchPad
 extends Area3D
 ## Launch pad (PBZ-022; GAME.md §9.2 "Launch pads: propel players"): a character entering the
 ## trigger area has its velocity replaced by launch_velocity(), once per entry (it must leave the
-## area to be launched again). The speed is clamped to BalanceConfig.launch_pad_speed_range and the
-## direction always lifts off (at least MIN_LIFT upward), so flights and destinations are
-## predictable and ground braking never eats the launch. The trigger is the area's collision shape.
+## area to be launched again). The directional speed is clamped to launch_pad_speed_range; runtime
+## upward speed is at least sqrt(2 * normal gravity * launch_pad_vertical_rise). Environmental
+## gravity still changes the flight. The trigger is the area's collision shape.
 
 const MIN_LIFT := 0.25
 
@@ -30,4 +30,7 @@ func launch_velocity() -> Vector3:
 		flat = flat.normalized() if flat.length_squared() > 0.000001 else Vector3.ZERO
 		dir = (flat * sqrt(1.0 - MIN_LIFT * MIN_LIFT) + Vector3.UP * MIN_LIFT).normalized()
 	var s := clampf(speed, range_.x, range_.y) if is_finite(speed) else range_.x
-	return dir * s
+	var launch := dir * s
+	var balance := Balance.active()
+	launch.y = maxf(launch.y, sqrt(2.0 * balance.gravity * balance.launch_pad_vertical_rise))
+	return launch

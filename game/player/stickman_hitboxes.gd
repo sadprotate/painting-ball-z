@@ -12,6 +12,8 @@ extends RefCounted
 ## capsule), so a projectile of any speed cannot pass through a thin limb between two frames.
 
 enum Part { HEAD, BODY }
+## Batch 02: only invisible body projectile volumes; rig and movement collision are unchanged.
+const BODY_WIDTH_SCALE := 1.25
 
 const NAMES: Array[StringName] = [&"head", &"torso", &"upper_arm_r", &"forearm_r", &"glove_r",
 	&"upper_arm_l", &"forearm_l", &"glove_l", &"thigh_r", &"shin_r", &"boot_r", &"thigh_l", &"shin_l", &"boot_l"]
@@ -97,6 +99,8 @@ static func pose(p: StickmanProportions, xform: Transform3D, standing_height: fl
 	var low := Vector3.INF
 	var high := -Vector3.INF
 	for i in out.size():
+		if i > 0:
+			out.radius[i] *= BODY_WIDTH_SCALE
 		out.a[i] = xform * out.a[i]
 		out.b[i] = xform * out.b[i]
 		var r := Vector3.ONE * out.radius[i]

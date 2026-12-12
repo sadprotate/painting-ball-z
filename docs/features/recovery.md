@@ -66,6 +66,13 @@ Extend the validated star architecture; do not replace it.
    released) until they reconnect or the reservation (default 180 s, `online/reservation_sec`)
    expires. Intentional leaves notify the host first and release the slot at once; kicks never
    reserve.
+   Batch 02: after a late joiner or returning player's world reports loaded, the host
+   explicitly resends current group/team/colour, builds and GameSystem replicas (wallets,
+   scores and match progression) before the join snapshot on the reliable ordered channel.
+   A cached transient peer ID cannot skip initialization of a restarted client. Stable
+   authenticated user IDs still select the reserved state; no new rewards or purchases are
+   executed. Snapshot copies remain ignored for these client replicas to preserve purchases
+   made while an older snapshot was in transit.
 6. **Reconnection and migration share one client path:** on losing the host the client freezes,
    asks the arbiter who the authority is, and either reconnects to the same host (reservation),
    becomes the host (it is the new owner), or connects to the new owner (epoch + 1).
